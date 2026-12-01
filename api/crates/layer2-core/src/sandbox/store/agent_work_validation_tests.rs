@@ -95,6 +95,57 @@ fn immutable_skill_material_requires_the_exact_selected_skill() {
 }
 
 #[test]
+fn restart_positions_require_prior_readiness_and_the_matching_stop_intent() {
+    let (stopped, tree) = fixture_agent(AgentStatus::Stopped, WorktreeStatus::Ready);
+    let restarted = stopped.admit_owner_restart(&tree, AT.into()).unwrap();
+    assert_eq!(restarted.status, AgentStatus::Restarting);
+    assert_eq!(restarted.conversation, stopped.conversation);
+    assert_eq!(restarted.ready_at, stopped.ready_at);
+    assert_eq!(restarted.stop_reason, None);
+
+    for invalid in [
+        "before first readiness",
+        "unsettled Stop intent",
+        "other Stop reason",
+        "unready Worktree",
+        "outside Stopped",
+    ] {
+        let mut agent = stopped.clone();
+        let mut tree = tree.clone();
+        match invalid {
+            "before first readiness" => agent.ready_at = None,
+            "unsettled Stop intent" => agent.requested_stop_reason = Some(AgentStopReason::Owner),
+            "other Stop reason" => agent.stop_reason = Some(AgentStopReason::Operator),
+            "unready Worktree" => tree.status = WorktreeStatus::Creating,
+            "outside Stopped" => agent.status = AgentStatus::Ready,
+            _ => unreachable!(),
+        }
+        assert!(
+            agent.admit_owner_restart(&tree, AT.into()).is_err(),
+            "{invalid}"
+        );
+    }
+
+    let (stopping, tree, publication, response) = process_cleanup_tests::stopped_projection(None);
+    let validate = |agent: &Agent, tree: &Worktree| {
+        publication.validate_stopped(agent, tree, agent.conversation.last_seq, &response)
+    };
+    assert_eq!(validate(&stopping, &tree), Ok(()));
+    let mut no_stop = stopping.clone();
+    no_stop.requested_stop_reason = None;
+    assert_eq!(validate(&no_stop, &tree), Err(SandboxStoreError::Conflict));
+    let mut unready = tree.clone();
+    unready.status = WorktreeStatus::Creating;
+    assert_eq!(
+        validate(&stopping, &unready),
+        Err(SandboxStoreError::Conflict)
+    );
+    let mut ready = stopping;
+    ready.status = AgentStatus::Ready;
+    assert_eq!(validate(&ready, &tree), Err(SandboxStoreError::Conflict));
+}
+
+#[test]
 fn restart_ready_requires_the_original_conversation_and_current_receiver_fence() {
     use layer3_adapter::wire::v4::{Reopened, RestartAgentReceipt, RestartAgentResponse};
     let (mut current, _) = claimed_operation(

@@ -6,69 +6,110 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::{Agent, AgentLogEntry, TypedFailure};
 
-fn ordinary(current: &Agent, at: &str, due: &str, class: &str) -> AgentWorkMutation {
-    let mut next = current.clone();
-    let fence = current.work.lease.as_ref().unwrap().fence;
-    next.work.retry("worker", fence, due.into()).unwrap();
-    next.revision += 1;
-    next.updated_at = at.into();
-    next.conversation.last_seq += 1;
-    AgentWorkMutation {
-        expected_agent_revision: current.revision,
-        holder: "worker".into(),
-        fence,
-        agent: next,
-        worktree: None,
-        appended_at: at.into(),
-        sandbox_event: None,
-        agent_logs: vec![AgentLogKind::InitialPreparationFailed {
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use std::time::{Duration, SystemTime};
+
+async fn claim(
+    store: &super::super::InMemorySandboxStore,
+    agent: &Agent,
+    now: SystemTime,
+) -> (Agent, ActiveOpLease) {
+    let claim = claim_startup(store, agent, "worker", now).await.unwrap();
+    assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(claim.lease.owner_member, "worker");
+    // The memory startup claimant keeps custody in its Startup row. Project
+    // that exact custody onto the aggregate read by the work publisher.
+    let mut current = claim.agent;
+    current.hydrate_operation_lease(Some(claim.lease.clone()));
+    store
+        .lock()
+        .agents
+        .insert(current.id.clone(), current.clone());
+    (current, claim.lease)
+}
+
+async fn ordinary(
+    store: &super::super::InMemorySandboxStore,
+    current: &Agent,
+    lease: &ActiveOpLease,
+    now: SystemTime,
+    class: &str,
+) -> AgentWorkMutation {
+    let tail = store
+        .agent_log_entry(&current.id, current.conversation.last_seq)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut mutation = AgentWorkMutation::plan_scoped_retry(
+        current,
+        lease,
+        Some(&tail),
+        Some(&tail),
+        &crate::rfc3339_at(now),
+        &crate::rfc3339_at(now + Duration::from_secs(1)),
+    )
+    .unwrap();
+    mutation.agent.conversation.last_seq += 1;
+    mutation
+        .agent_logs
+        .push(AgentLogKind::InitialPreparationFailed {
             stage: AgentPreparationStage::AddWorktree,
             failure: TypedFailure {
                 class: class.into(),
                 detail: "temporary failure".into(),
             },
-        }],
-    }
+        });
+    mutation
 }
 
-fn repeat(current: &Agent, marker: &AgentLogEntry) -> AgentRepeatedFailure {
+fn repeat(
+    current: &Agent,
+    marker: &AgentLogEntry,
+    lease: &ActiveOpLease,
+    now: SystemTime,
+) -> AgentRepeatedFailure {
     plan_agent_repeated_failure(
         current,
         Some(marker),
         "runtime_unavailable",
-        "worker",
-        current.work.lease.as_ref().unwrap().fence,
-        MINUTE,
-        TWO_MINUTES,
+        &lease.owner_member,
+        lease.op_fence,
+        &crate::rfc3339_at(now),
+        &crate::rfc3339_at(now + Duration::from_secs(1)),
     )
     .unwrap()
     .unwrap()
+}
+
+async fn retained_failure(
+    store: &super::super::InMemorySandboxStore,
+    agent: &Agent,
+) -> (Agent, ActiveOpLease, AgentLogEntry, SystemTime) {
+    let now = SystemTime::now();
+    let (first, lease) = claim(store, agent, now).await;
+    let mutation = ordinary(store, &first, &lease, now, "runtime_unavailable").await;
+    store.commit_agent_work(mutation).await.unwrap();
+
+    let retry_at = now + ActiveOpLease::LEASE_DURATION + Duration::from_secs(1);
+    let (current, retry_lease) = claim(store, &first, retry_at).await;
+    assert_eq!(retry_lease.op_id, lease.op_id);
+    assert_eq!(retry_lease.originating_fence(), lease.originating_fence());
+    assert!(retry_lease.op_fence > lease.op_fence);
+    let marker = store
+        .agent_log_entry(&current.id, current.conversation.last_seq)
+        .await
+        .unwrap()
+        .unwrap();
+    (current, retry_lease, marker, retry_at)
 }
 
 #[tokio::test]
 async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
     let store = ready_store(1).await;
     let creation = created(store.admit_agent(admission("repeat")).await.unwrap());
-    // This fixture exercises retry for Agents with persisted step-based startup.
-    store.lock().agent_startup.remove(&creation.agent.id);
-    let current = store
-        .claim_agent_work(&creation.agent.id, "worker", NOW.into(), MINUTE.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let first = ordinary(&current, NOW, MINUTE, "runtime_unavailable");
-    store.commit_agent_work(first).await.unwrap();
-    let current = store
-        .claim_agent_work(&current.id, "worker", MINUTE.into(), TWO_MINUTES.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let marker = store
-        .agent_log_entry(&current.id, current.conversation.last_seq)
-        .await
-        .unwrap()
-        .unwrap();
-    let retry = repeat(&current, &marker);
+    let (current, lease, marker, now) = retained_failure(&store, &creation.agent).await;
+    let retry = repeat(&current, &marker, &lease, now);
+    let history = store.agent_log(&current.id, 0, 10).await.unwrap();
     assert_eq!(
         retry.mutation.agent.conversation.last_seq,
         current.conversation.last_seq
@@ -78,7 +119,13 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
         current.work.attempts + 1
     );
     assert_eq!(retry.mutation.agent.revision, current.revision + 1);
-    assert!(retry.mutation.agent.work.lease.is_none());
+    assert_eq!(retry.mutation.agent.operation_lease(), Some(&lease));
+    assert_eq!(retry.mutation.agent.operation_fence(), lease.op_fence);
+    assert_eq!(
+        retry.mutation.agent.work.ready_at,
+        crate::rfc3339_at(now + Duration::from_secs(1))
+    );
+    assert!(retry.mutation.agent_logs.is_empty());
     assert_eq!(retry.mutation.agent.work.receipts, current.work.receipts);
     assert_eq!(
         retry.mutation.agent.work.cleanup_debt,
@@ -96,9 +143,11 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
             6 => invalid.mutation.agent_logs.push(marker.kind.clone()),
             7 => invalid.mutation.holder = "stale".into(),
             8 => {
-                invalid.mutation.appended_at = TWO_MINUTES.into();
-                invalid.mutation.agent.updated_at = TWO_MINUTES.into();
-                invalid.mutation.agent.work.ready_at = "2026-09-05T00:03:00Z".into();
+                let expired = now + ActiveOpLease::LEASE_DURATION + Duration::from_secs(1);
+                invalid.mutation.appended_at = crate::rfc3339_at(expired);
+                invalid.mutation.agent.updated_at = invalid.mutation.appended_at.clone();
+                invalid.mutation.agent.work.ready_at =
+                    crate::rfc3339_at(expired + Duration::from_secs(1));
             }
             _ => {
                 if let AgentLogKind::InitialPreparationFailed { failure, .. } =
@@ -119,8 +168,9 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
             store.get_agent(&current.id).await.unwrap(),
             Some(current.clone())
         );
+        assert_eq!(store.agent_log(&current.id, 0, 10).await.unwrap(), history);
     }
-    // The old entry point cannot drop a diagnostic without explicit evidence.
+    // The ordinary publisher requires explicit evidence to omit a repeated diagnostic.
     assert_eq!(
         store.commit_agent_work(retry.mutation.clone()).await,
         Err(SandboxStoreError::Conflict)
@@ -145,50 +195,40 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
         Err(SandboxStoreError::Conflict)
     );
 
-    let next = store
-        .claim_agent_work(
-            &current.id,
-            "worker",
-            TWO_MINUTES.into(),
-            "2026-09-05T00:03:00Z".into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let changed = ordinary(&next, TWO_MINUTES, "2026-09-05T00:03:00Z", "different");
-    store.commit_agent_work(changed.clone()).await.unwrap();
-    assert_eq!(
-        changed.agent.conversation.last_seq,
-        current.conversation.last_seq + 1
-    );
+    assert_eq!(store.agent_log(&current.id, 0, 10).await.unwrap(), history);
+    let next_at = now + ActiveOpLease::LEASE_DURATION + Duration::from_secs(1);
+    let (next, next_lease) = claim(&store, &current, next_at).await;
+    assert!(plan_agent_repeated_failure(
+        &next,
+        Some(&marker),
+        "different",
+        &next_lease.owner_member,
+        next_lease.op_fence,
+        &crate::rfc3339_at(next_at),
+        &crate::rfc3339_at(next_at + Duration::from_secs(1)),
+    )
+    .unwrap()
+    .is_none());
+    let changed = ordinary(&store, &next, &next_lease, next_at, "different").await;
+    let changed_kind = changed.agent_logs[0].clone();
+    store.commit_agent_work(changed).await.unwrap();
+    let full_history = store.agent_log(&current.id, 0, 10).await.unwrap();
+    assert_eq!(&full_history[..history.len()], history.as_slice());
+    let [appended] = &full_history[history.len()..] else {
+        panic!("expected one new failure entry");
+    };
+    assert_eq!(appended.seq, current.conversation.last_seq + 1);
+    assert_eq!(appended.kind, changed_kind);
 }
 
 #[tokio::test]
 async fn repeated_failure_requires_same_stage_class_and_exact_snapshot_tail() {
     let store = ready_store(1).await;
     let creation = created(store.admit_agent(admission("repeat-marker")).await.unwrap());
-    // This fixture exercises retry for Agents with persisted step-based startup.
-    store.lock().agent_startup.remove(&creation.agent.id);
-    let current = store
-        .claim_agent_work(&creation.agent.id, "worker", NOW.into(), MINUTE.into())
-        .await
-        .unwrap()
-        .unwrap();
-    store
-        .commit_agent_work(ordinary(&current, NOW, MINUTE, "runtime_unavailable"))
-        .await
-        .unwrap();
-    let current = store
-        .claim_agent_work(&current.id, "worker", MINUTE.into(), TWO_MINUTES.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let marker = store
-        .agent_log_entry(&current.id, current.conversation.last_seq)
-        .await
-        .unwrap()
-        .unwrap();
-    let retry = repeat(&current, &marker);
+    let (current, lease, marker, now) = retained_failure(&store, &creation.agent).await;
+    let retry = repeat(&current, &marker, &lease, now);
+    let at = crate::rfc3339_at(now);
+    let due = crate::rfc3339_at(now + Duration::from_secs(1));
     for variant in 0..6 {
         let mut tail = marker.clone();
         match variant {
@@ -202,7 +242,7 @@ async fn repeated_failure_requires_same_stage_class_and_exact_snapshot_tail() {
             }
             3 => {
                 if let AgentLogKind::InitialPreparationFailed { stage, .. } = &mut tail.kind {
-                    *stage = AgentPreparationStage::MaterializeHome;
+                    *stage = AgentPreparationStage::PublishReady;
                 }
             }
             4 => {
@@ -225,10 +265,10 @@ async fn repeated_failure_requires_same_stage_class_and_exact_snapshot_tail() {
                 &current,
                 Some(&tail),
                 "runtime_unavailable",
-                "worker",
-                retry.mutation.fence,
-                MINUTE,
-                TWO_MINUTES
+                &lease.owner_member,
+                lease.op_fence,
+                &at,
+                &due
             )
             .unwrap()
             .is_none());
@@ -242,10 +282,10 @@ async fn repeated_failure_requires_same_stage_class_and_exact_snapshot_tail() {
         &current,
         None,
         "runtime_unavailable",
-        "worker",
-        retry.mutation.fence,
-        MINUTE,
-        TWO_MINUTES
+        &lease.owner_member,
+        lease.op_fence,
+        &at,
+        &due
     )
     .unwrap()
     .is_none());
