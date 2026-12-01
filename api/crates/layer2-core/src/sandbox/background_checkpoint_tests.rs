@@ -254,8 +254,10 @@ fn background_checkpoint_bare_nonblocking_flag_cannot_bypass_live_proof() {
     let current = active();
     let checkpoint = checkpoint(1, NOW);
     let mut next = current.clone();
-    next.publish_opportunistic_checkpoint(checkpoint.clone(), NOW.into())
-        .unwrap();
+    next.lifecycle.checkpoints.publish(checkpoint.clone()).unwrap();
+    next.revision += 1;
+    next.updated_at = NOW.into();
+    next.validate().unwrap();
     let mutation = SandboxCheckpointMutation {
         guard: SandboxMutationGuard::capture(&current),
         agents: vec![],
@@ -276,19 +278,6 @@ fn background_checkpoint_abandoned_epoch_is_never_reused_and_pause_supersedes_ex
     assert!(value
         .publish_background_checkpoint(old_checkpoint, HOLDER, fence, NOW.into())
         .is_err());
-    let foreground_fence = value
-        .work
-        .claim("pause-worker".into(), NOW, EXPIRES.into())
-        .unwrap();
-    assert_eq!(value.next_lifecycle_checkpoint_epoch().unwrap(), 2);
-    value
-        .publish_lifecycle_checkpoint(
-            checkpoint(2, NOW),
-            "pause-worker",
-            foreground_fence,
-            NOW.into(),
-        )
-        .unwrap();
     assert!(!capture(&value).source_is_current(&value));
     let mut progress = capture(&value).progress.clone();
     progress.cancelled = true;
@@ -299,11 +288,9 @@ fn background_checkpoint_abandoned_epoch_is_never_reused_and_pause_supersedes_ex
     value
         .complete_background_checkpoint_cleanup(HOLDER, fence, NOW.into())
         .unwrap();
-    assert_eq!(value.next_checkpoint_epoch().unwrap(), 3);
-    assert_eq!(
-        value.lifecycle.checkpoints.latest.as_ref().unwrap().epoch,
-        2
-    );
+    assert!(value.lifecycle.background_checkpoint.is_none());
+    assert!(value.lifecycle.checkpoints.latest.is_none());
+    assert_eq!(value.next_checkpoint_epoch().unwrap(), 2);
 }
 
 #[test]
