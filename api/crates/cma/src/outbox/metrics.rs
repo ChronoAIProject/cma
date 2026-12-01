@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use layer2_core::{CompensationDebtKind, OutboxStatus};
 
-use crate::store::outbox_debts::OutboxInventory;
+use crate::store::outbox_debts::{ClaimToken, OutboxInventory, WriteDisposition};
+
+pub(super) const INVENTORY_MAX_AGE: Duration = Duration::from_secs(5);
 
 const KINDS: [CompensationDebtKind; 3] = [
     CompensationDebtKind::CredentialRevoke,
@@ -55,6 +57,22 @@ pub(super) fn invalidate() {
 pub(super) fn settled(kind: CompensationDebtKind, elapsed: Duration) {
     metrics::histogram!("cma_outbox_settlement_duration_seconds", "kind" => kind.as_str())
         .record(elapsed.as_secs_f64());
+}
+
+pub(super) fn claim_completed(
+    claim: &ClaimToken,
+    started_at_ms: i64,
+    finished_at_ms: i64,
+    disposition: &WriteDisposition,
+) {
+    tracing::debug!(
+        debt_key = %claim.debt_key,
+        claim_revision = claim.revision,
+        started_at_ms,
+        finished_at_ms,
+        disposition = ?disposition,
+        "Outbox claim completed"
+    );
 }
 
 #[cfg(test)]

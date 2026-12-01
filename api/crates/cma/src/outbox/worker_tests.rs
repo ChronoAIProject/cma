@@ -1,5 +1,15 @@
 use super::*;
 
+impl OutboxWorker {
+    pub(crate) fn spawn_with_delayed_patrol(
+        dependencies: OutboxDependencies,
+        shutdown: watch::Receiver<bool>,
+        first_patrol: Instant,
+    ) -> JoinHandle<()> {
+        Self::spawn_at(dependencies, shutdown, first_patrol)
+    }
+}
+
 #[test]
 fn d4_outbox_backoffs_and_caps_at_60_seconds() {
     for (attempts, delay) in [

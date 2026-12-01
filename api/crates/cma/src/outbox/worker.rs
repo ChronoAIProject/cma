@@ -1,7 +1,6 @@
-use std::{sync::Arc, time::Duration};
-
 use futures_util::{stream, StreamExt};
 use layer2_core::{DerivedOpKey, OutboxStatus};
+use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{watch, Notify},
     task::{JoinHandle, JoinSet},
@@ -33,7 +32,6 @@ const EXTERNAL_LIMIT: usize = 16;
 const CLAIM_DURATION: Duration = Duration::from_secs(30);
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_PERIOD: Duration = Duration::from_secs(1);
-const INVENTORY_MAX_AGE: Duration = Duration::from_secs(5);
 
 pub(crate) struct QualifiedChannelDebt {
     pub owner: layer2_core::resource_access::ResourceOwner,
@@ -86,13 +84,28 @@ impl OutboxWorker {
         dependencies: OutboxDependencies,
         shutdown: watch::Receiver<bool>,
     ) -> JoinHandle<()> {
+        Self::spawn_at(dependencies, shutdown, Instant::now())
+    }
+
+    fn spawn_at(
+        dependencies: OutboxDependencies,
+        shutdown: watch::Receiver<bool>,
+        first_patrol: Instant,
+    ) -> JoinHandle<()> {
         let activity = dependencies.activity.clone();
         worker_supervision::spawn(
             (Arc::new(dependencies), JoinSet::new(), JoinSet::new()),
             activity,
             shutdown,
-            |(deps, passes, inventories), activity, shutdown| {
-                Box::pin(run(deps, passes, inventories, activity, shutdown))
+            move |(deps, passes, inventories), activity, shutdown| {
+                Box::pin(run(
+                    deps,
+                    passes,
+                    inventories,
+                    activity,
+                    shutdown,
+                    first_patrol,
+                ))
             },
             |(_, passes, inventories)| {
                 Box::pin(async move {
@@ -117,8 +130,9 @@ async fn run(
     inventories: &mut JoinSet<Option<InventoryTask>>,
     activity: Activity,
     shutdown: watch::Receiver<bool>,
+    first_patrol: Instant,
 ) {
-    let mut ticker = time::interval(POLL_PERIOD);
+    let mut ticker = time::interval_at(first_patrol.max(Instant::now()), POLL_PERIOD);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut published_revision = None;
     metrics::invalidate();
@@ -155,8 +169,8 @@ async fn run(
             let remaining = sample
                 .valid_until()
                 .saturating_duration_since(Instant::now());
-            let valid_until_ms =
-                add_duration(now_ms(), remaining).min(add_duration(at_ms, INVENTORY_MAX_AGE));
+            let valid_until_ms = add_duration(now_ms(), remaining)
+                .min(add_duration(at_ms, metrics::INVENTORY_MAX_AGE));
             if valid_until_ms > now_ms() {
                 metrics::publish(&rows, at_ms, valid_until_ms);
             }
@@ -172,7 +186,7 @@ async fn run(
             let store = deps.store.clone();
             inventories.spawn(async move {
                 let rows = time::timeout(
-                    INVENTORY_MAX_AGE,
+                    metrics::INVENTORY_MAX_AGE,
                     store.inventory(view.my_assigned_buckets()),
                 )
                 .await
@@ -297,16 +311,7 @@ async fn attempt(
         Err(Failure::CustodyLost) => return Ok(None),
     };
     let committed = store.finish_claim(&claim, result, finished).await?;
-    tracing::debug!(
-        debt_key = %row.debt_key,
-        shard = row.shard_id,
-        claim_revision = claim.revision,
-        attempts = row.attempts,
-        started_at_ms = started,
-        finished_at_ms = finished,
-        disposition = ?committed,
-        "Outbox claim completed"
-    );
+    metrics::claim_completed(&claim, started, finished, &committed);
     Ok(
         (committed == WriteDisposition::Applied(OutboxStatus::Settled))
             .then(|| remaining(finished, started)),
