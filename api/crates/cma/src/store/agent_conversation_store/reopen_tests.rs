@@ -7,11 +7,11 @@ use layer2_core::sandbox::store::{
     SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
 };
 use layer2_core::sandbox::{
-    AgentConversationError, AgentLogKind, AgentMessageAssembly, AgentStatus, AgentUpdateRecorder,
-    AgentWorkReceipt, AgentWorkStep, DurableAgentUpdateRecorder, SandboxCheckpointConversation,
-    SandboxCheckpointRef, SandboxEventKind, SandboxImageRotationPhase, SandboxLifecycleOperation,
-    SandboxRotationIdentity, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
-    SandboxWorkStep, TypedFailure,
+    AgentConversationError, AgentEffect, AgentLogKind, AgentMessageAssembly, AgentStatus,
+    AgentUpdateRecorder, AgentWorkReceipt, DurableAgentUpdateRecorder,
+    SandboxCheckpointConversation, SandboxCheckpointRef, SandboxEventKind,
+    SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRotationIdentity,
+    SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, TypedFailure,
 };
 use layer3_adapter::{
     CheckpointReceipt, ConversationSnapshot, ConversationUpdate, ReleasedRuntime,
@@ -321,9 +321,9 @@ async fn run_case(count: usize, park: bool, machine: bool) {
         ready
             .work
             .receipts
-            .retain(|receipt| receipt.step != AgentWorkStep::OpenConversation);
+            .retain(|receipt| receipt.effect != AgentEffect::OpenConversation);
         ready.work.receipts.push(AgentWorkReceipt {
-            step: AgentWorkStep::OpenConversation,
+            effect: AgentEffect::OpenConversation,
             operation_id: format!("agent:{}:open:v1", agent.id),
             request_sha256: "a".repeat(64),
             completed_at: at.clone(),
@@ -351,16 +351,11 @@ async fn run_case(count: usize, park: bool, machine: bool) {
             }],
             agent_scope: SandboxLifecycleAgentScope::RestoreParticipants,
             appended_at: at.clone(),
-            events: vec![
-                SandboxEventKind::AgentStatusChanged {
-                    agent_id: agent.id.clone(),
-                    from: AgentStatus::Paused,
-                    to: AgentStatus::Ready,
-                },
-                SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation,
-                },
-            ],
+            events: vec![SandboxEventKind::AgentStatusChanged {
+                agent_id: agent.id.clone(),
+                from: AgentStatus::Paused,
+                to: AgentStatus::Ready,
+            }],
         };
         let successor = ownership::publish(&store, mutation, authority.as_ref()).await;
         let checkpoint = store
@@ -416,7 +411,7 @@ async fn prove_refusal_fences(
     let mut parked = parent.clone();
     let lease = parent.work.lease.as_ref().unwrap();
     parked
-        .park_failed_runtime_update(failure.clone(), &lease.holder, lease.fence, at.clone())
+        .park_failed_runtime_update(failure, &lease.holder, lease.fence, at.clone())
         .unwrap();
     let mutation = SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(parent),
@@ -424,10 +419,7 @@ async fn prove_refusal_fences(
         agents: Vec::new(),
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: at,
-        events: vec![SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RunLifecycleOperation,
-            failure,
-        }],
+        events: Vec::new(),
     };
     let mut fence = ReopenRefusalFence {
         agent_id: agent.id.clone(),
@@ -461,10 +453,13 @@ async fn prove_refusal_fences(
         .heartbeat(&authority.token.instance_id, true)
         .await
         .unwrap();
+    let target = store.fixture_agent_placement(agent).await;
+    assert_eq!(target.sandbox_id, parent.id);
     let membership = owners.membership().await.unwrap();
-    let member = crate::agent_manager::shard_router::preferred_member(&parent.id, &membership)
-        .unwrap()
-        .unwrap();
+    let member =
+        crate::agent_manager::shard_router::preferred_member(&target.sandbox_id, &membership)
+            .unwrap()
+            .unwrap();
     let successor = owners
         .acquire(&agent.id, &member.instance_id)
         .await

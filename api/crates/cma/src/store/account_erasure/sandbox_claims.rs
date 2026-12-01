@@ -250,7 +250,7 @@ mod tests {
         tests::{count, database, drain, once, put, sandbox, NOW},
     };
     use crate::store::outbox_debts::CredentialTarget;
-    use cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+    use cma_service_migrations::lifecycle_convergence::OUTBOX_DEBTS;
     use layer2_core::account_deletion::ErasureInventory;
     use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
     use mongodb::bson::doc;
