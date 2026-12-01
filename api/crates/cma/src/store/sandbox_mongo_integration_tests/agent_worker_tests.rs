@@ -44,7 +44,7 @@ async fn seed_agent_with_due_skill(store: &MongoSandboxStore, id: &str, ready_at
     let mut skill = AgentSkillInstallation::new(SkillRef {
         source: SkillSource::Ornn,
         id: SkillId::new("fixture-skill"),
-        version: None,
+        version: Some("1.0".into()),
     });
     skill.origin = Some(AgentSkillAdmissionOrigin {
         operation_id: "install-skill:1".into(),
