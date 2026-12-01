@@ -79,7 +79,7 @@ pub(super) async fn claim_interaction_fence(store: &MongoSandboxStore, id: &Agen
         buckets: &buckets,
         placement_revision: candidate.placement_revision,
     };
-    let mut authority = Authority::new(
+    let authority = Authority::new(
         OwnershipToken {
             agent_id: id.clone(),
             instance_id: scope.member_instance_id.into(),
