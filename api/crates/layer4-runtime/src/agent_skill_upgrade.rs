@@ -22,6 +22,7 @@ mod retention;
 mod tests;
 #[path = "agent_skill_upgrade_tree.rs"]
 mod tree;
+pub(crate) use tree::exchange_entries;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

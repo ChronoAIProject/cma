@@ -217,23 +217,34 @@ pub(super) fn exchange(
     let source = CString::new("new").expect("literal");
     let target =
         CString::new(request.skill.id.as_str()).map_err(|_| conflict("invalid skill id"))?;
+    exchange_entries(&staged, &source, &parent, &target).map_err(io)
+}
+
+pub(crate) fn exchange_entries(
+    source_parent: &File,
+    source: &std::ffi::CStr,
+    target_parent: &File,
+    target: &std::ffi::CStr,
+) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
+    // SAFETY: the caller supplies two live directory descriptors and names.
     let result = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
-            staged.as_raw_fd(),
+            source_parent.as_raw_fd(),
             source.as_ptr(),
-            parent.as_raw_fd(),
+            target_parent.as_raw_fd(),
             target.as_ptr(),
             libc::RENAME_EXCHANGE,
         )
     };
     #[cfg(target_os = "macos")]
+    // SAFETY: the caller supplies two live directory descriptors and names.
     let result = unsafe {
         libc::renameatx_np(
-            staged.as_raw_fd(),
+            source_parent.as_raw_fd(),
             source.as_ptr(),
-            parent.as_raw_fd(),
+            target_parent.as_raw_fd(),
             target.as_ptr(),
             libc::RENAME_SWAP,
         )
@@ -241,7 +252,7 @@ pub(super) fn exchange(
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let result = -1;
     if result != 0 {
-        return Err(io(std::io::Error::last_os_error()));
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }

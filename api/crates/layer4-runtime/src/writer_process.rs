@@ -12,9 +12,15 @@ const POLL: Duration = Duration::from_millis(10);
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ProcessRecord {
     pub parent: i32,
+    pub group: i32,
     pub session: i32,
     pub state: char,
+    pub started: u64,
 }
+
+#[cfg(target_os = "linux")]
+#[path = "slot_process_group.rs"]
+pub(crate) mod slot_process_group;
 
 #[cfg(target_os = "linux")]
 pub(super) fn quiesce(
@@ -162,36 +168,47 @@ fn process_table_from(
             }
             Err(error) => return Err(format!("inspect process {pid}: {error}")),
         };
-        let fields = stat
-            .rsplit_once(')')
-            .map(|(_, fields)| fields.trim())
-            .ok_or_else(|| format!("process {pid} has malformed stat"))?;
-        let mut fields = fields.split_whitespace();
-        let state = fields
-            .next()
-            .and_then(|field| field.chars().next())
-            .ok_or_else(|| format!("process {pid} has no state"))?;
-        let parent = number(&mut fields, pid, "parent")?;
-        let _group = number(&mut fields, pid, "group")?;
-        let session = number(&mut fields, pid, "session")?;
-        table.insert(
-            pid,
-            ProcessRecord {
-                parent,
-                session,
-                state,
-            },
-        );
+        table.insert(pid, parse_stat(pid, &stat)?);
     }
     Ok(table)
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn number<'a>(
+fn parse_stat(pid: i32, stat: &str) -> Result<ProcessRecord, String> {
+    let (prefix, fields) = stat
+        .rsplit_once(')')
+        .ok_or_else(|| format!("process {pid} has malformed stat"))?;
+    let observed_pid = prefix
+        .split_once(" (")
+        .and_then(|(pid, _)| pid.parse().ok());
+    if observed_pid != Some(pid) {
+        return Err(format!("process {pid} has contradictory stat identity"));
+    }
+    let mut fields = fields.split_whitespace();
+    let state = fields
+        .next()
+        .filter(|field| field.len() == 1)
+        .and_then(|field| field.chars().next())
+        .ok_or_else(|| format!("process {pid} has no state"))?;
+    let parent = number(&mut fields, pid, "parent")?;
+    let group = number(&mut fields, pid, "group")?;
+    let session = number(&mut fields, pid, "session")?;
+    let started = number(&mut fields.skip(15), pid, "start time")?;
+    Ok(ProcessRecord {
+        parent,
+        group,
+        session,
+        state,
+        started,
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn number<'a, T: std::str::FromStr>(
     fields: &mut impl Iterator<Item = &'a str>,
     pid: i32,
     name: &str,
-) -> Result<i32, String> {
+) -> Result<T, String> {
     fields
         .next()
         .and_then(|field| field.parse().ok())
@@ -272,16 +289,20 @@ fn workspace_recovery_refuses_descendants_siblings_and_stopped_writers() {
             1,
             ProcessRecord {
                 parent: 0,
+                group: 1,
                 session: 1,
                 state: 'S',
+                started: 1,
             },
         ),
         (
             10,
             ProcessRecord {
                 parent: 1,
+                group: 10,
                 session: 10,
                 state: 'S',
+                started: 10,
             },
         ),
     ]);
@@ -292,8 +313,10 @@ fn workspace_recovery_refuses_descendants_siblings_and_stopped_writers() {
             pid,
             ProcessRecord {
                 parent,
+                group: pid,
                 session: pid,
                 state,
+                started: pid as u64,
             },
         );
     }

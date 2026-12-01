@@ -1,15 +1,170 @@
+use std::path::Path;
+
 use layer3_adapter::agent_capacity_recovery::{
     CapacityRecoveryError, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
 };
-use layer3_adapter::wire::{AgentHomeReceipt, AgentHomeRemoveReceipt, AgentOpenReceipt};
-use layer3_adapter::{AgentCloseRequest, AgentHomeRemoveRequest, AgentSlot};
+use layer3_adapter::wire::v4::{PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt};
+use layer3_adapter::AgentSlot;
 
+use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, HomeAdoption, SlotBinding};
+use super::agent_resources::{slot_home_plan, slot_workspace};
 use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
-use crate::mutation_journal::Subject;
-use crate::mutation_store::{Pending, Ticket};
+use crate::mutation_ledger::{Fenced, MutationPermit};
+use crate::workspace_removal_paths::{self, Presence};
 
 impl Supervisor {
+    pub(crate) async fn prepare_agent_resources_effect(
+        &self,
+        permit: &MutationPermit,
+        _started: bool,
+        request: PrepareAgentResourcesPayload,
+    ) -> Fenced<PrepareAgentResourcesReceipt> {
+        let slot = request.resources.agent_id.clone();
+        let workspace = slot_workspace(permit, &slot)?;
+        let mut binding =
+            SlotBinding::read(&self.config, &slot)?.ok_or_else(invalid_slot_record)?;
+        binding.require_workspace(workspace)?;
+        if binding.worktree != request.resources.worktree
+            || binding.conversation.as_ref() != Some(&request.conversation_id)
+            || workspace_removal_paths::inspect_live(
+                &self.config.home,
+                workspace,
+                &binding.worktree.workspace,
+            )? != Presence::Original
+        {
+            return Err(invalid_slot_record());
+        }
+        let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
+        binding
+            .worktree_identity
+            .ok_or_else(invalid_slot_record)?
+            .require(Path::new(&resources.worktree_path))?;
+        let observed_home = DirectoryIdentity::inspect(Path::new(&resources.home))?
+            .ok_or_else(invalid_slot_record)?;
+        if binding.home_identity != Some(observed_home)
+            && binding
+                .home_adoption
+                .as_ref()
+                .is_none_or(|adoption| adoption.replacement != observed_home)
+        {
+            return Err(invalid_slot_record());
+        }
+        let plan = slot_home_plan(&request.rt_op_id, request.resources);
+        if let Err(refusal) = self.check_slot_publication(permit).await? {
+            return Ok(Err(refusal));
+        }
+        self.install_credential(&layer3_adapter::CredentialFrame {
+            operation_id: request.rt_op_id.clone(),
+            value: request.credential.value,
+            custody_generation: request.credential.custody_generation,
+            github_route: request.credential.github_route,
+        })
+        .await?;
+        if binding.home_adoption.is_none()
+            && binding.home_plan_digest.as_ref() == Some(&plan.request_sha256)
+        {
+            let process = self
+                .agents
+                .read()
+                .await
+                .get(&slot)
+                .and_then(|agent| agent.slot.clone());
+            if let Some(process) = process.filter(|process| {
+                process.accepting_attachments()
+                    && process.launch.program == request.launch.program
+                    && process.launch.args == request.launch.args
+                    && process.launch.env == request.launch.env
+                    && binding.writer.as_ref().is_some_and(|writer| {
+                        writer.boot == self.boot_id
+                            && writer.operation == process.launch.operation_id
+                    })
+            }) {
+                let conversation = process.confirm(Some(&request.conversation_id)).await?;
+                let config = self.config.clone();
+                let operation = request.rt_op_id;
+                return self
+                    .mutations
+                    .mutation_ledger()?
+                    .publish_mutation(permit, move || {
+                        binding.operation = operation.clone();
+                        binding.write(&config)?;
+                        process.publish_operation(operation.clone());
+                        Ok(PrepareAgentResourcesReceipt {
+                            rt_op_id: operation,
+                            resources,
+                            conversation_id: conversation,
+                        })
+                    })
+                    .await;
+            }
+        }
+        if binding.operation != request.rt_op_id {
+            match &binding.home_adoption {
+                Some(adoption)
+                    if adoption.operation != request.rt_op_id
+                        || adoption.plan_digest != plan.request_sha256 =>
+                {
+                    return Err(invalid_slot_record());
+                }
+                Some(_) => {}
+                None => {
+                    if let Err(refusal) = self.check_slot_publication(permit).await? {
+                        return Ok(Err(refusal));
+                    }
+                    if let Err(refusal) = self.stop_owned_slot(permit, &slot).await? {
+                        return Ok(Err(refusal));
+                    }
+                    binding.writer = None;
+                    let stage =
+                        crate::agent_home::stage_home_plan(&self.config, &self.http, &plan, true)
+                            .await?;
+                    crate::conversation::stage_retained(
+                        &stage.target,
+                        &stage.staging,
+                        &request.conversation_id.0,
+                    )?;
+                    binding.home_adoption = Some(HomeAdoption {
+                        operation: request.rt_op_id.clone(),
+                        replacement: DirectoryIdentity::inspect(&stage.staging)?
+                            .ok_or_else(invalid_slot_record)?,
+                        plan_digest: plan.request_sha256,
+                    });
+                    if let Err(refusal) = self.write_slot_binding(permit, binding.clone()).await? {
+                        return Ok(Err(refusal));
+                    }
+                }
+            }
+            let config = self.config.clone();
+            if let Err(refusal) = self
+                .mutations
+                .mutation_ledger()?
+                .publish_mutation(permit, move || binding.publish_home_adoption(&config))
+                .await?
+            {
+                return Ok(Err(refusal));
+            }
+        }
+        let conversation = match self
+            .confirm_slot_process(
+                permit,
+                &request.rt_op_id,
+                &resources,
+                request.launch,
+                Some(&request.conversation_id),
+            )
+            .await?
+        {
+            Ok(conversation) => conversation,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        Ok(Ok(PrepareAgentResourcesReceipt {
+            rt_op_id: request.rt_op_id,
+            resources,
+            conversation_id: conversation,
+        }))
+    }
+
     pub(crate) async fn capacity_recovery(
         &self,
         request: CapacityRecoveryRequest,
@@ -58,121 +213,6 @@ impl Supervisor {
             .await
             .map_err(capacity_error)
     }
-
-    pub(super) async fn recover_agent_home(&self, pending: Pending) -> Result<()> {
-        let Subject::CreateAgentHome { agent_id } = &pending.operation.subject else {
-            return Err(corrupt("agent home recovery received another operation"));
-        };
-        match crate::agent_home::recover_materialization(
-            &self.config,
-            agent_id,
-            &pending.operation.operation_id,
-        ) {
-            Ok(Some(path)) => {
-                pending
-                    .ticket
-                    .complete(&AgentHomeReceipt {
-                        operation_id: pending.operation.operation_id,
-                        request_sha256: pending.operation.request_sha256,
-                        agent_id: AgentSlot::new(agent_id),
-                        path: path.to_string_lossy().into_owned(),
-                    })
-                    .await
-            }
-            Ok(None) => Ok(()),
-            Err(error) if error.retryable => Err(error),
-            Err(error) => {
-                tracing::warn!(detail = %error, "agent home recovery failed closed");
-                pending.ticket.indeterminate(
-                    "agent home creation left ambiguous staged or published state; explicit recovery is required",
-                ).await?;
-                Ok(())
-            }
-        }
-    }
-
-    pub(super) async fn recover_agent_open(&self, pending: Pending) -> Result<()> {
-        let Subject::OpenAgent {
-            agent_id,
-            cwd,
-            home,
-        } = &pending.operation.subject
-        else {
-            return Err(corrupt("agent open recovery received another operation"));
-        };
-        let agents = self.agents.read().await;
-        if let Some(process) = agents.get(&AgentSlot::new(agent_id)) {
-            let launch = &process.launch;
-            if launch.operation_id != pending.operation.operation_id
-                || launch.request_sha256 != pending.operation.request_sha256
-                || launch.payload_sha256() != pending.operation.payload_sha256
-                || launch.cwd != *cwd
-                || launch.home != *home
-            {
-                return Err(corrupt(
-                    "started agent open disagrees with its in-memory bridge",
-                ));
-            }
-            if !process.bridge.is_ended() {
-                return pending
-                    .ticket
-                    .complete(&AgentOpenReceipt {
-                        operation_id: pending.operation.operation_id,
-                        request_sha256: pending.operation.request_sha256,
-                        agent_id: AgentSlot::new(agent_id),
-                        cwd: cwd.clone(),
-                        home: home.clone(),
-                        conversation_id: None,
-                    })
-                    .await;
-            }
-        }
-        drop(agents);
-        pending.ticket.indeterminate(
-            "agent open may have spawned before runtime restart; a duplicate process will not be started",
-        ).await?;
-        Ok(())
-    }
-
-    pub(super) async fn recover_agent_close(
-        &self,
-        authority_fence: u64,
-        pending: Pending,
-    ) -> Result<()> {
-        let Subject::CloseAgent { agent_id } = &pending.operation.subject else {
-            return Err(corrupt("agent close recovery received another operation"));
-        };
-        let request = AgentCloseRequest {
-            operation_id: pending.operation.operation_id,
-            request_sha256: pending.operation.request_sha256,
-            agent_id: AgentSlot::new(agent_id),
-        };
-        let (ticket, terminal) = pending.ticket.track_terminal();
-        terminal.absorb(
-            self.execute_close_agent(authority_fence, request, ticket)
-                .await,
-        )
-    }
-
-    pub(super) async fn recover_agent_home_removal(&self, pending: Pending) -> Result<()> {
-        let Subject::RemoveAgentHome { agent_id } = &pending.operation.subject else {
-            return Err(corrupt(
-                "agent home removal recovery received another operation",
-            ));
-        };
-        let request = AgentHomeRemoveRequest {
-            operation_id: pending.operation.operation_id,
-            request_sha256: pending.operation.request_sha256,
-            agent_id: AgentSlot::new(agent_id),
-        };
-        let result =
-            crate::agent_home::remove(&self.config, agent_id).map(|_| AgentHomeRemoveReceipt {
-                operation_id: request.operation_id,
-                request_sha256: request.request_sha256,
-                agent_id: request.agent_id,
-            });
-        finish_recovery(pending.ticket, result).await
-    }
 }
 
 fn identity(detail: &str) -> RuntimeError {
@@ -198,22 +238,4 @@ fn capacity_error(error: CapacityRecoveryError) -> RuntimeError {
             RuntimeError::rejected("capacity_recovery_output", "retained output is unconfirmed")
         }
     }
-}
-
-async fn finish_recovery<T: serde::Serialize + Sync>(
-    ticket: Ticket,
-    result: Result<T>,
-) -> Result<()> {
-    match result {
-        Ok(receipt) => ticket.complete(&receipt).await,
-        Err(error) if error.retryable => Err(error),
-        Err(error) => {
-            ticket.fail(&error).await?;
-            Ok(())
-        }
-    }
-}
-
-fn corrupt(detail: &str) -> RuntimeError {
-    RuntimeError::rejected("mutation_journal_corrupt", detail)
 }

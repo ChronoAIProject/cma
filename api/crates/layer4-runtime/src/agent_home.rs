@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use layer3_adapter::{AgentHomePlan, HomeFile, HomeSymlink};
@@ -26,12 +27,66 @@ pub(crate) async fn materialize(
     client: &reqwest::Client,
     plan: &AgentHomePlan,
 ) -> Result<PathBuf> {
+    let staged = stage_home(config, client, plan).await?;
+    staged.publish()
+}
+
+pub(crate) struct StagedHome {
+    pub(crate) staging: PathBuf,
+    pub(crate) target: PathBuf,
+}
+
+impl StagedHome {
+    pub(crate) fn publish(self) -> Result<PathBuf> {
+        let parent = self.target.parent().expect("an agent home has a parent");
+        let directory = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(parent)
+            .map_err(home_io("open agent home parent"))?;
+        let staging_name = self
+            .staging
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("agent home stage name is generated from a digest");
+        if let Err(error) =
+            crate::agent_attachment::publish_directory(&directory, staging_name, "home")
+        {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(RuntimeError::rejected(
+                    "agent_home_exists",
+                    "agent home already exists",
+                ));
+            }
+            return Err(home_io("publish agent home")(error));
+        }
+        directory
+            .sync_all()
+            .map_err(home_io("sync published agent home"))?;
+        Ok(self.target)
+    }
+}
+
+pub(crate) async fn stage_home(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    plan: &AgentHomePlan,
+) -> Result<StagedHome> {
+    stage_home_plan(config, client, plan, false).await
+}
+
+pub(crate) async fn stage_home_plan(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    plan: &AgentHomePlan,
+    adopting: bool,
+) -> Result<StagedHome> {
     safe_component(plan.agent_id.as_str(), "agent id")?;
     let planned = validate_plan(plan)?;
     let target = config.agent_home(plan.agent_id.as_str());
     let agent_root = target.parent().expect("an agent home has a parent");
     ensure_parents(&config.home, agent_root)?;
-    if entry_exists(&target, "inspect existing agent home")? {
+    if !adopting && entry_exists(&target, "inspect existing agent home")? {
         return Err(RuntimeError::rejected(
             "agent_home_exists",
             "agent home already exists",
@@ -59,9 +114,8 @@ pub(crate) async fn materialize(
         write_symlink(&staging, &target, &config.home, link)?;
     }
     verify_materialized(&staging, &planned)?;
-    crate::fs_durability::rename(&staging, &target).map_err(home_io("publish agent home"))?;
     cleanup.disarm();
-    Ok(target)
+    Ok(StagedHome { staging, target })
 }
 
 pub(crate) fn preflight_materialize(config: &RuntimeConfig, plan: &AgentHomePlan) -> Result<()> {
@@ -287,7 +341,7 @@ fn write_symlink(root: &Path, final_root: &Path, sandbox: &Path, link: &HomeSyml
         .map_err(home_io("create agent home symlink"))
 }
 
-fn ensure_parents(root: &Path, parent: &Path) -> Result<()> {
+pub(crate) fn ensure_parents(root: &Path, parent: &Path) -> Result<()> {
     if !crate::paths::path_is_directory(root) {
         return Err(RuntimeError::rejected(
             "agent_home_invalid",
@@ -318,7 +372,7 @@ fn ensure_parents(root: &Path, parent: &Path) -> Result<()> {
     Ok(())
 }
 
-fn existing_parents_are_directories(root: &Path, parent: &Path) -> Result<bool> {
+pub(crate) fn existing_parents_are_directories(root: &Path, parent: &Path) -> Result<bool> {
     if !crate::paths::path_is_directory(root) {
         return Err(RuntimeError::rejected(
             "agent_home_invalid",
@@ -365,7 +419,7 @@ fn verify_materialized(root: &Path, planned: &BTreeMap<PathBuf, PlannedKind>) ->
     Ok(())
 }
 
-fn staging_path(config: &RuntimeConfig, agent_id: &str, operation_id: &str) -> PathBuf {
+pub(crate) fn staging_path(config: &RuntimeConfig, agent_id: &str, operation_id: &str) -> PathBuf {
     let digest = Sha256::digest(operation_id.as_bytes());
     let name = digest
         .iter()
