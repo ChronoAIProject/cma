@@ -64,10 +64,10 @@ pub(crate) fn aggregate_observing(
             let source = match metric {
                 Metric::Cpu => SourceMetric::CpuCounter,
                 Metric::Memory => SourceMetric::WorkingSet,
-                Metric::Disk => SourceMetric::PvcUsed,
+                Metric::Disk => SourceMetric::VolumeUsed,
             };
             let name = if *metric == Metric::Disk {
-                Some(binding.pvc_name.as_str())
+                Some(binding.volume_name.as_str())
             } else {
                 binding.pod_name.as_deref()
             };
@@ -85,8 +85,8 @@ pub(crate) fn aggregate_observing(
             }
             validate_samples(&samples.samples)?;
             let mut capacities = series.iter().filter(|s| {
-                s.metric == SourceMetric::PvcCapacity
-                    && s.name == binding.pvc_name
+                s.metric == SourceMetric::VolumeCapacity
+                    && s.name == binding.volume_name
                     && s.labels.get("cluster") == Some(&binding.cluster)
                     && s.labels.get("namespace") == Some(&binding.namespace)
             });

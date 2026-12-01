@@ -76,7 +76,7 @@ fn settle(
 }
 
 #[test]
-fn coverage_preserves_exact_clipping_pause_and_unmounted_pvc_pending() {
+fn coverage_preserves_exact_clipping_pause_and_unmounted_volume_pending() {
     let compute = binding(BindingKind::Compute);
     let home = binding(BindingKind::Home);
     let events = [
@@ -88,9 +88,9 @@ fn coverage_preserves_exact_clipping_pause_and_unmounted_pvc_pending() {
         sample(&compute, SourceMetric::CpuCounter, 60_000, 30.0),
         sample(&compute, SourceMetric::WorkingSet, 0, 1024.0),
         sample(&compute, SourceMetric::WorkingSet, 60_000, 2048.0),
-        sample(&home, SourceMetric::PvcUsed, 0, 100.0),
-        sample(&home, SourceMetric::PvcUsed, 60_000, 200.0),
-        sample(&home, SourceMetric::PvcUsed, 120_000, 300.0),
+        sample(&home, SourceMetric::VolumeUsed, 0, 100.0),
+        sample(&home, SourceMetric::VolumeUsed, 60_000, 200.0),
+        sample(&home, SourceMetric::VolumeUsed, 120_000, 300.0),
     ];
     let rows = settle(&raw, &events, 30_000, 150_000, 150_000);
     let find = |metric, from| {
@@ -114,10 +114,10 @@ fn coverage_preserves_exact_clipping_pause_and_unmounted_pvc_pending() {
     assert_eq!(paused.measurement_status, MeasurementStatus::NotRunning);
     assert_eq!(paused.expected_ms, 0);
     assert_eq!(paused.quantity, None);
-    let disk = find(SourceMetric::PvcUsed, 60_000);
+    let disk = find(SourceMetric::VolumeUsed, 60_000);
     assert_eq!(disk.measurement_status, MeasurementStatus::Measured);
     assert_eq!(disk.quantity, q(200 * 60_000, 1));
-    let pending = find(SourceMetric::PvcUsed, 120_000);
+    let pending = find(SourceMetric::VolumeUsed, 120_000);
     assert_eq!(pending.measurement_status, MeasurementStatus::Pending);
     assert_eq!(pending.expected_ms, 30_000);
     assert_eq!(pending.quantity, None);
@@ -196,19 +196,19 @@ fn disputed_and_foreign_samples_cannot_bridge_a_covered_interval() {
 fn overlapping_physical_series_are_unmapped_instead_of_double_counted() {
     let first = binding(BindingKind::Home);
     let mut second = first.clone();
-    second.pvc_uid = "other-volume".into();
+    second.volume_uid = "other-volume".into();
     second.id = "other-binding".into();
     let raw = [
-        sample(&first, SourceMetric::PvcUsed, 0, 100.0),
-        sample(&first, SourceMetric::PvcUsed, 60_000, 100.0),
-        sample(&second, SourceMetric::PvcUsed, 0, 200.0),
-        sample(&second, SourceMetric::PvcUsed, 60_000, 200.0),
+        sample(&first, SourceMetric::VolumeUsed, 0, 100.0),
+        sample(&first, SourceMetric::VolumeUsed, 60_000, 100.0),
+        sample(&second, SourceMetric::VolumeUsed, 0, 200.0),
+        sample(&second, SourceMetric::VolumeUsed, 60_000, 200.0),
     ];
     let events = [event(1, 0, 60, allocation(false), allocation(false))];
     let rows = settle(&raw, &events, 0, 60_000, 60_000);
     let disk = rows
         .iter()
-        .find(|row| row.metric == SourceMetric::PvcUsed)
+        .find(|row| row.metric == SourceMetric::VolumeUsed)
         .unwrap();
     assert_eq!(disk.measurement_status, MeasurementStatus::Unmapped);
     assert_eq!(disk.expected_ms, 60_000);
@@ -237,8 +237,8 @@ fn frozen_batches_replay_stably_and_bind_corrections_to_original_scope() {
     );
     let home = binding(BindingKind::Home);
     let raw = [
-        sample(&home, SourceMetric::PvcUsed, 0, 100.0),
-        sample(&home, SourceMetric::PvcUsed, 60_000, 200.0),
+        sample(&home, SourceMetric::VolumeUsed, 0, 100.0),
+        sample(&home, SourceMetric::VolumeUsed, 60_000, 200.0),
     ];
     let samples = raw
         .iter()
@@ -297,7 +297,7 @@ fn interrupted_disk_allocation_and_overlapping_series_invalidate_the_entire_gap(
     no_disk.disk_gib = 0;
     let mut raw = [(0, 10.0), (60_000, 10.0), (180_000, 30.0), (240_000, 30.0)]
         .into_iter()
-        .map(|(time, value)| sample(&home, SourceMetric::PvcUsed, time, value))
+        .map(|(time, value)| sample(&home, SourceMetric::VolumeUsed, time, value))
         .collect::<Vec<_>>();
     let interrupted = [
         event(1, 0, 90, disk.clone(), no_disk.clone()),
@@ -308,7 +308,9 @@ fn interrupted_disk_allocation_and_overlapping_series_invalidate_the_entire_gap(
         let gap = rows
             .iter()
             .filter(|row| {
-                row.metric == SourceMetric::PvcUsed && row.from_ms >= 60_000 && row.to_ms <= 180_000
+                row.metric == SourceMetric::VolumeUsed
+                    && row.from_ms >= 60_000
+                    && row.to_ms <= 180_000
             })
             .collect::<Vec<_>>();
         assert_eq!(gap.len(), 3);
@@ -323,10 +325,10 @@ fn interrupted_disk_allocation_and_overlapping_series_invalidate_the_entire_gap(
     );
     let mut other = home.clone();
     other.id = "second-home".into();
-    other.pvc_uid = "second-pvc".into();
+    other.volume_uid = "second-volume".into();
     raw.extend([
-        sample(&other, SourceMetric::PvcUsed, 90_000, 5.0),
-        sample(&other, SourceMetric::PvcUsed, 150_000, 5.0),
+        sample(&other, SourceMetric::VolumeUsed, 90_000, 5.0),
+        sample(&other, SourceMetric::VolumeUsed, 150_000, 5.0),
     ]);
     let continuous = [event(1, 0, 240, disk.clone(), disk)];
     check(
@@ -336,19 +338,19 @@ fn interrupted_disk_allocation_and_overlapping_series_invalidate_the_entire_gap(
 }
 
 #[test]
-fn singleton_competing_pvc_observation_refuses_an_interior_estimate() {
+fn singleton_competing_volume_observation_refuses_an_interior_estimate() {
     let home = binding(BindingKind::Home);
     let mut other = home.clone();
     other.id = "second-home".into();
-    other.pvc_uid = "second-pvc".into();
+    other.volume_uid = "second-volume".into();
     let mut raw = [(0, 10.0), (60_000, 10.0), (180_000, 30.0), (240_000, 30.0)]
         .into_iter()
-        .map(|(time, value)| sample(&home, SourceMetric::PvcUsed, time, value))
+        .map(|(time, value)| sample(&home, SourceMetric::VolumeUsed, time, value))
         .collect::<Vec<_>>();
     let events = [event(1, 0, 240, allocation(false), allocation(false))];
     let gap = |rows: Vec<CoverageInterval>| {
         rows.into_iter()
-            .find(|row| row.metric == SourceMetric::PvcUsed && row.from_ms == 60_000)
+            .find(|row| row.metric == SourceMetric::VolumeUsed && row.from_ms == 60_000)
             .unwrap()
     };
     let cutoff = 180_000 + LATE_GRACE_MS;
@@ -356,7 +358,7 @@ fn singleton_competing_pvc_observation_refuses_an_interior_estimate() {
         gap(settle(&raw, &events, 0, 240_000, cutoff)).measurement_status,
         MeasurementStatus::Estimated
     );
-    raw.push(sample(&other, SourceMetric::PvcUsed, 120_000, 5.0));
+    raw.push(sample(&other, SourceMetric::VolumeUsed, 120_000, 5.0));
     let unresolved = gap(settle(&raw, &events, 0, 240_000, cutoff));
     assert_eq!(unresolved.from_ms, 60_000);
     assert_eq!(unresolved.to_ms, 180_000);
@@ -365,11 +367,11 @@ fn singleton_competing_pvc_observation_refuses_an_interior_estimate() {
 }
 
 #[test]
-fn later_foreign_pvc_observations_cannot_change_the_original_owners_estimate() {
+fn later_foreign_volume_observations_cannot_change_the_original_owners_estimate() {
     let primary = binding(BindingKind::Home);
     let mut former = primary.clone();
     former.id = "former-home".into();
-    former.pvc_uid = "transferred-pvc".into();
+    former.volume_uid = "transferred-volume".into();
     former.valid_until = Some(50);
     former.observed_at = 50;
     let mut raw = [
@@ -379,16 +381,16 @@ fn later_foreign_pvc_observations_cannot_change_the_original_owners_estimate() {
         (540_000, 30.0),
     ]
     .into_iter()
-    .map(|(time, value)| sample(&primary, SourceMetric::PvcUsed, time, value))
+    .map(|(time, value)| sample(&primary, SourceMetric::VolumeUsed, time, value))
     .collect::<Vec<_>>();
-    raw.push(sample(&former, SourceMetric::PvcUsed, 20_000, 5.0));
+    raw.push(sample(&former, SourceMetric::VolumeUsed, 20_000, 5.0));
     let events = [event(1, 0, 540, allocation(false), allocation(false))];
     let cutoff = 480_000 + LATE_GRACE_MS;
     let baseline = settle(&raw, &events, 300_000, 540_000, cutoff);
     assert_eq!(
         baseline
             .iter()
-            .find(|row| row.metric == SourceMetric::PvcUsed && row.from_ms == 360_000)
+            .find(|row| row.metric == SourceMetric::VolumeUsed && row.from_ms == 360_000)
             .unwrap()
             .measurement_status,
         MeasurementStatus::Estimated
@@ -401,9 +403,9 @@ fn later_foreign_pvc_observations_cannot_change_the_original_owners_estimate() {
         foreign.valid_from = 50;
         foreign.valid_until = Some(600);
         foreign.observed_at = 600;
-        raw.push(sample(&foreign, SourceMetric::PvcUsed, 100_000, 5.0));
+        raw.push(sample(&foreign, SourceMetric::VolumeUsed, 100_000, 5.0));
         assert_eq!(settle(&raw, &events, 300_000, 540_000, cutoff), baseline);
-        raw.push(sample(&foreign, SourceMetric::PvcUsed, 420_000, 5.0));
+        raw.push(sample(&foreign, SourceMetric::VolumeUsed, 420_000, 5.0));
         assert_eq!(settle(&raw, &events, 300_000, 540_000, cutoff), baseline);
         raw.truncate(raw.len() - 2);
     }

@@ -124,7 +124,7 @@ fn normalize_pair(first: &ObservationV1, next: &ObservationV1) -> Result<Quantit
         .ok_or(Unresolved::Coverage)?;
     let quantity = match first.metric {
         SourceMetric::CpuCounter => Quantity::Cpu(cpu_delta(a, b)?),
-        SourceMetric::WorkingSet | SourceMetric::PvcUsed | SourceMetric::PvcCapacity => {
+        SourceMetric::WorkingSet | SourceMetric::VolumeUsed | SourceMetric::VolumeCapacity => {
             let bytes = u128::from(exact_bytes(a)?);
             exact_bytes(b)?;
             Quantity::ByteMilliseconds(bytes * u128::from(elapsed))
@@ -153,7 +153,7 @@ fn verify_continuity(first: &ObservationV1, next: &ObservationV1) -> Result<(), 
     if a.id != b.id
         || a.owner_subject != b.owner_subject
         || a.sandbox_id != b.sandbox_id
-        || (!first.metric.is_pvc()
+        || (!first.metric.is_volume()
             && (a.runtime_generation, &a.native_sandbox_uid, &a.claim_uid)
                 != (b.runtime_generation, &b.native_sandbox_uid, &b.claim_uid))
         || !(from..to).contains(&first.timestamp_ms)

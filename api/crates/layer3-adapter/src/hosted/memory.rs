@@ -33,6 +33,8 @@ mod home;
 mod mutations;
 #[path = "memory_observations.rs"]
 mod observations;
+#[path = "memory_prepared_bootstrap.rs"]
+mod prepared_bootstrap;
 #[path = "memory_probes.rs"]
 mod probes;
 #[path = "memory_process.rs"]
@@ -69,6 +71,7 @@ struct MemoryRuntime {
     request: ProviderSandboxRequest,
     boot_id: String,
     installation_ready: bool,
+    prepared_install: Option<lifecycle::BootstrapPreparedRuntimeReceipt>,
     bootstrap_operation: Option<String>,
     credential_delivered: bool,
     credential: Option<lifecycle::CredentialPlan>,

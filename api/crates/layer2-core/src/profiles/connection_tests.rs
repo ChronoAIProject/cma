@@ -17,7 +17,7 @@ fn subscription_requires_oauth_without_granting_managed_model_services() {
     let mut profile = content();
     let provider = profile.agent_provider.connection_services();
     profile.model_access = ModelAccess::OwnCredentials;
-    profile.nyxid_services = ["chrono-llm", "api-github", "ornn-api", "chrono-llm-public"]
+    profile.service_scopes = ["chrono-llm", "api-github", "ornn-api", "chrono-llm-public"]
         .map(ServiceId::new)
         .to_vec();
     let original = profile.clone();
@@ -46,7 +46,7 @@ fn subscription_requires_oauth_without_granting_managed_model_services() {
 fn managed_provider_is_required_even_when_absent_from_the_service_picker() {
     let mut profile = content();
     let provider = profile.agent_provider.connection_services();
-    profile.nyxid_services = ["api-github", "ornn-api"].map(ServiceId::new).to_vec();
+    profile.service_scopes = ["api-github", "ornn-api"].map(ServiceId::new).to_vec();
     assert_eq!(
         profile.connection_services(),
         ["api-github", "ornn-api", provider.managed].map(ServiceId::new)
@@ -55,9 +55,9 @@ fn managed_provider_is_required_even_when_absent_from_the_service_picker() {
         profile.credential_services(&[]),
         ["api-github", provider.managed, "ornn-api"].map(ServiceId::new)
     );
-    profile.nyxid_services.push(ServiceId::new("chrono-llm"));
+    profile.service_scopes.push(ServiceId::new("chrono-llm"));
     profile
-        .nyxid_services
+        .service_scopes
         .push(ServiceId::new(provider.managed));
     assert_eq!(
         profile.connection_services(),
@@ -73,7 +73,7 @@ fn managed_provider_is_required_even_when_absent_from_the_service_picker() {
 fn existing_grants_retain_integrations_and_legacy_route_until_migrated() {
     let mut profile = content();
     let provider = profile.agent_provider.connection_services();
-    profile.nyxid_services = ["api-github", "ornn-api"].map(ServiceId::new).to_vec();
+    profile.service_scopes = ["api-github", "ornn-api"].map(ServiceId::new).to_vec();
     let mut grants = ["ornn-api", "storage", provider.legacy_managed]
         .map(ServiceId::new)
         .to_vec();

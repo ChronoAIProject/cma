@@ -187,3 +187,77 @@ fn generic_saves_cannot_erase_or_inject_failed_allocation_evidence() {
     held.validate_runtime_generation_successor(&retired)
         .unwrap();
 }
+
+#[test]
+fn unfinished_empty_workspace_requires_process_absence_and_keeps_prepare_pending() {
+    use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
+    use crate::sandbox::WorkspaceWorkStep;
+    use crate::sandbox::{WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState};
+    let mut held = snapshot(false);
+    held.agents.clear();
+    held.sandbox.failure = Some(failure("provisioning_failed"));
+    let workspace = Workspace {
+        id: crate::WorkspaceId("wks_recovery".into()),
+        sandbox_id: held.sandbox.id.clone(),
+        owner: held.sandbox.owner.clone(),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: crate::WorkspaceProfileId("wkp_recovery".into()),
+            revision: 1,
+            digest: "a".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
+                    name: "project".into(),
+                },
+                name: "project".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+        },
+        name: "project".into(),
+        path: "/home/cma/project".into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: None,
+        status: WorkspaceStatus::Preparing,
+        work: WorkspaceWorkState::pending(NOW.into()),
+        next_worktree_number: 1,
+        created_at: NOW.into(),
+        ready_at: None,
+        failed: None,
+        removed_at: None,
+        revision: 1,
+    };
+    held.workspaces.push(workspace.clone());
+    let mut request = request(held.clone());
+    assert!(apply_unpublished_runtime_recovery(&held, &request).is_err());
+    request.proof.boot_id = None;
+    request.proof.runtime_process_absent = true;
+    let after = apply_unpublished_runtime_recovery(&held, &request).unwrap();
+    assert_eq!(request.snapshot.workspaces, vec![workspace]);
+    assert!(after
+        .sandbox
+        .require_unpublished_runtime_quiescence()
+        .is_err());
+    for step in [WorkspaceWorkStep::Setup, WorkspaceWorkStep::Remove] {
+        let mut changed = held.clone();
+        changed.workspaces[0].work.step = step;
+        assert!(changed.validate().is_err());
+    }
+    held.workspaces[0]
+        .work
+        .claim(HOLDER.into(), NOW, END.into())
+        .unwrap();
+    assert!(held.validate().is_err());
+}
+
+#[test]
+fn existing_owner_revive_and_active_runtime_update_eligibility_are_unchanged() {
+    let held = snapshot(false);
+    assert!(held.sandbox.revive_eligibility().is_err());
+    let mut active = native();
+    assert!(!active.unpublished_recovery_candidate());
+    assert!(active
+        .request_runtime_update("image-v3".into(), false, NOW.into())
+        .unwrap());
+    assert_eq!(active.status, SandboxStatus::Active);
+}
