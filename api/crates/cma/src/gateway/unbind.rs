@@ -149,10 +149,7 @@ pub(super) async fn unbind_targets(
             .delete_channel(grant.expose(), resource_owner, channel, version)
             .await
             .map_err(transport)?;
-        if reply.status() == StatusCode::CONFLICT {
-            return Err(UnbindFailure::VersionConflict);
-        }
-        exact_delete(reply).await?;
+        exact_delete(reply, true).await?;
     }
     for (id, custody) in &references {
         if *custody == ConnectionCustody::Shared {
@@ -165,7 +162,7 @@ pub(super) async fn unbind_targets(
             .delete_connection(grant.expose(), resource_owner, id)
             .await
             .map_err(transport)?;
-        exact_delete(reply).await?;
+        exact_delete(reply, false).await?;
     }
     if !is_current() {
         return Err(CustodyLost);
@@ -222,29 +219,34 @@ fn transport(error: BotError) -> UnbindFailure {
     }
 }
 
-async fn exact_delete(response: Response) -> Result<(), UnbindFailure> {
+async fn exact_delete(response: Response, channel: bool) -> Result<(), UnbindFailure> {
     use UnbindFailure::{Permanent, Retry};
 
-    match response.status().as_u16() {
-        202 => return Err(Retry(AttemptError::ProofUnavailable)),
-        408 | 429 | 500..=599 => return Err(Retry(AttemptError::Unavailable)),
-        401 => return Err(Retry(AttemptError::ReauthorizationRequired)),
-        403 | 409 => return Err(Permanent(AttemptError::AuthorityMismatch)),
-        200 | 204 | 404 if !gateway_protocol(&response) => {
-            return Err(Retry(AttemptError::ProofUnavailable));
-        }
-        200 | 204 => return Ok(()),
-        404 => {}
-        _ => return Err(Permanent(AttemptError::AuthorityMismatch)),
+    if !gateway_protocol(&response) {
+        return Err(Retry(AttemptError::ProofUnavailable));
     }
-    if documented_absence(response).await? {
-        Ok(())
-    } else {
-        Err(Retry(AttemptError::ProofUnavailable))
+    match response.status().as_u16() {
+        200 | 204 => Ok(()),
+        202 => Err(Retry(AttemptError::ProofUnavailable)),
+        408 | 429 | 500..=599 => Err(Retry(AttemptError::Unavailable)),
+        401 => Err(Retry(AttemptError::ReauthorizationRequired)),
+        409 if channel => match problem_code(response).await?.as_deref() {
+            Some("conflict") => Err(UnbindFailure::VersionConflict),
+            Some("provider_rejected") => Err(Permanent(AttemptError::AuthorityMismatch)),
+            _ => Err(Retry(AttemptError::ProofUnavailable)),
+        },
+        404 => {
+            if problem_code(response).await?.as_deref() == Some("channel_not_found") {
+                Ok(())
+            } else {
+                Err(Retry(AttemptError::ProofUnavailable))
+            }
+        }
+        _ => Err(Permanent(AttemptError::AuthorityMismatch)),
     }
 }
 
-async fn documented_absence(mut response: Response) -> Result<bool, UnbindFailure> {
+async fn problem_code(mut response: Response) -> Result<Option<String>, UnbindFailure> {
     const MAX_PROBLEM_BYTES: usize = 4096;
 
     #[derive(Deserialize)]
@@ -260,8 +262,9 @@ async fn documented_absence(mut response: Response) -> Result<bool, UnbindFailur
         .and_then(|value| value.split(';').next())
         != Some("application/problem+json")
     {
-        return Ok(false);
+        return Ok(None);
     }
+    let status = response.status().as_u16();
     let mut body = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -269,10 +272,12 @@ async fn documented_absence(mut response: Response) -> Result<bool, UnbindFailur
         .map_err(|_| UnbindFailure::Retry(AttemptError::Unavailable))?
     {
         if chunk.len() > MAX_PROBLEM_BYTES - body.len() {
-            return Ok(false);
+            return Ok(None);
         }
         body.extend_from_slice(&chunk);
     }
     Ok(serde_json::from_slice::<Problem>(&body)
-        .is_ok_and(|problem| problem.status == 404 && problem.code == "channel_not_found"))
+        .ok()
+        .filter(|problem| problem.status == status)
+        .map(|problem| problem.code))
 }

@@ -37,6 +37,8 @@ fn fixture_target() -> UnbindTarget {
 #[derive(Clone, Copy)]
 enum Reply {
     Gateway(u16),
+    Problem(u16, &'static str),
+    ProxyError(u16, Option<&'static str>),
     WrongProtocol,
     ProxyAbsence,
     Withheld,
@@ -191,6 +193,25 @@ async fn delete(State(state): State<Arc<PeerState>>, request: Request) -> Respon
             [("cmaeg-protocol-version", "1")],
         )
             .into_response(),
+        Reply::Problem(status, code) => (
+            StatusCode::from_u16(status).unwrap(),
+            [
+                ("cmaeg-protocol-version", "1"),
+                ("content-type", "application/problem+json"),
+            ],
+            json!({"status": status, "code": code}).to_string(),
+        )
+            .into_response(),
+        Reply::ProxyError(status, protocol) => {
+            let mut reply = StatusCode::from_u16(status).unwrap().into_response();
+            if let Some(protocol) = protocol {
+                reply.headers_mut().insert(
+                    "cmaeg-protocol-version",
+                    axum::http::HeaderValue::from_static(protocol),
+                );
+            }
+            reply
+        }
         Reply::WrongProtocol => {
             (StatusCode::NO_CONTENT, [("cmaeg-protocol-version", "2")]).into_response()
         }
@@ -236,7 +257,22 @@ async fn d3_outbox_202_conflict_and_wrong_owner_cannot_settle() {
             Reply::Gateway(202),
             UnbindFailure::Retry(AttemptError::ProofUnavailable),
         ),
-        (Reply::Gateway(409), UnbindFailure::VersionConflict),
+        (
+            Reply::Problem(409, "conflict"),
+            UnbindFailure::VersionConflict,
+        ),
+        (
+            Reply::Problem(409, "provider_rejected"),
+            UnbindFailure::Permanent(AttemptError::AuthorityMismatch),
+        ),
+        (
+            Reply::Problem(409, "unknown"),
+            UnbindFailure::Retry(AttemptError::ProofUnavailable),
+        ),
+        (
+            Reply::Gateway(409),
+            UnbindFailure::Retry(AttemptError::ProofUnavailable),
+        ),
         (
             Reply::Gateway(403),
             UnbindFailure::Permanent(AttemptError::AuthorityMismatch),
@@ -269,7 +305,7 @@ async fn d3_outbox_202_conflict_and_wrong_owner_cannot_settle() {
 #[tokio::test]
 async fn d3_outbox_requalifies_only_the_original_binding() {
     let peer = Peer::start([
-        Reply::Gateway(409),
+        Reply::Problem(409, "conflict"),
         Reply::Gateway(204),
         Reply::Gateway(204),
     ])
@@ -320,4 +356,33 @@ async fn d3_outbox_bot_deadline_and_gateway_protocol_stay_enforced() {
     .await;
     assert_eq!(refused, Err(BotError::Conflict));
     assert!(!dispatched.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn d3_outbox_connection_refusals_require_gateway_protocol() {
+    for (reply, failure) in [
+        (
+            Reply::ProxyError(403, None),
+            UnbindFailure::Retry(AttemptError::ProofUnavailable),
+        ),
+        (
+            Reply::ProxyError(409, Some("2")),
+            UnbindFailure::Retry(AttemptError::ProofUnavailable),
+        ),
+        (
+            Reply::Gateway(403),
+            UnbindFailure::Permanent(AttemptError::AuthorityMismatch),
+        ),
+        (
+            Reply::Gateway(409),
+            UnbindFailure::Permanent(AttemptError::AuthorityMismatch),
+        ),
+    ] {
+        let peer = Peer::start([Reply::Gateway(204), reply]).await;
+        assert_eq!(
+            peer.unbind(OWNER, ConnectionCustody::Exclusive).await,
+            Err(failure)
+        );
+        peer.assert_calls(&[CHANNEL, CONNECTION]);
+    }
 }
