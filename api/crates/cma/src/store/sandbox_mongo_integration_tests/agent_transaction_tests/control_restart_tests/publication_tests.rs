@@ -328,7 +328,68 @@ async fn publish_ready(segmented: bool) {
         .work
         .dispatch
         .is_some());
+    assert_restart_skill_claim(&store, &ready.id, &lease, &scope, &candidate).await;
     client.database(&name).drop().await.unwrap();
+}
+
+async fn assert_restart_skill_claim(
+    store: &Arc<MongoSandboxStore>,
+    id: &AgentId,
+    restart: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    scope: &WorkScope<'_>,
+    candidate: &ScopedCandidate<AgentId>,
+) {
+    use layer2_core::profiles::{SkillRef, SkillSource};
+    use layer2_core::sandbox::AgentOperationService;
+    use layer2_core::SkillId;
+
+    let ready = store.get_agent(id).await.unwrap().unwrap();
+    assert_eq!(ready.operation_fence(), restart.op_fence);
+    assert!(ready.operation_lease().is_none());
+    let reference = SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId::new("fixture-restart-skill"),
+        version: Some("1.0.0".into()),
+    };
+    let service = AgentOperationService::new(
+        store.clone(),
+        Arc::new(crate::sandbox::LiveAgentRegistry::default()),
+    );
+    let admitted = service
+        .install_skill(
+            &Caller::new(
+                ready.owner.clone(),
+                Authorization::new([Capability::UseOwnSandboxes]),
+            ),
+            id,
+            reference.clone(),
+        )
+        .await
+        .unwrap();
+    let pending = admitted.work.pending_skill().unwrap();
+    assert_eq!(pending.reference, reference);
+    assert_eq!(
+        pending.origin.as_ref().unwrap().originating_fence,
+        ready.work.next_fence
+    );
+    let now = SystemTime::now();
+    let due = store
+        .due_skills_in(scope, now, 10, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(due, [candidate.clone()]);
+    let claimed = store
+        .claim_skill_in(scope, candidate, now, Duration::from_secs(5))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.operation_fence(), restart.op_fence);
+    assert!(claimed.operation_lease().is_none());
+    assert_eq!(claimed.work.pending_skill(), Some(pending));
+    assert!(claimed
+        .work
+        .owns(scope.member_instance_id, ready.work.next_fence));
+    assert_eq!(store.get_agent(id).await.unwrap(), Some(claimed));
 }
 
 async fn assert_predecessor_output_refused(
