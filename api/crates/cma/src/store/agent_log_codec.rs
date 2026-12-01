@@ -2,8 +2,9 @@
 
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
-use mongodb::bson::{doc, Bson, Document};
+use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, TypedFailure};
+use mongodb::bson::{self, doc, Bson, Document};
+use serde::Deserialize;
 
 use super::sandbox_mongo::{
     i64_field_matches, read_record, record_bson, signed, string_field_matches,
@@ -59,7 +60,10 @@ pub(super) fn turn_log_document(
 }
 
 pub(super) fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreError> {
-    let entry: AgentLogEntry = read_record(document).map_err(SandboxStoreError::Corrupt)?;
+    let entry = read_historical_entry(document)?.map_or_else(
+        || read_record(document).map_err(SandboxStoreError::Corrupt),
+        Ok,
+    )?;
     let seq = signed(entry.seq, "agent log sequence").map_err(SandboxStoreError::Corrupt)?;
     if !string_field_matches(document, "_id", &log_id(&entry.agent_id, entry.seq))
         || !string_field_matches(document, "agent_id", entry.agent_id.as_str())
@@ -94,6 +98,101 @@ pub(super) fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxSt
     Ok(entry)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredAgentLogEntry {
+    agent_id: AgentId,
+    seq: u64,
+    appended_at: String,
+    kind: Document,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum HistoricalEvent {
+    WorkStepCompleted {
+        #[serde(rename = "step")]
+        _step: StoredAction,
+    },
+    WorkStepFailed {
+        step: StoredAction,
+        failure: TypedFailure,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoredAction {
+    WaitForWorkspace,
+    AddWorktree,
+    MaterializeHome,
+    InstallSkill,
+    OpenConversation,
+    PublishReady,
+    PublishConnection,
+    DispatchFirstMessage,
+    FenceInteraction,
+    CloseProcess,
+    PublishStopped,
+    EnsureProcessClosed,
+    RemoveHome,
+    RemoveWorktree,
+    PublishDeleted,
+    RestartConversation,
+    RestartTeardown,
+    None,
+}
+
+impl StoredAction {
+    fn is_initial_preparation(&self) -> bool {
+        matches!(
+            self,
+            Self::WaitForWorkspace
+                | Self::AddWorktree
+                | Self::MaterializeHome
+                | Self::InstallSkill
+                | Self::OpenConversation
+                | Self::PublishReady
+        )
+    }
+}
+
+fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
+    let tag = document
+        .get_document("record")
+        .and_then(|record| record.get_document("kind"))
+        .and_then(|kind| kind.get_str("type"));
+    if !matches!(tag, Ok("work_step_completed" | "work_step_failed")) {
+        return Ok(None);
+    }
+    let stored: StoredAgentLogEntry = read_record(document).map_err(SandboxStoreError::Corrupt)?;
+    let kind = bson::deserialize_from_document(stored.kind.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let preparation_failure = match kind {
+        HistoricalEvent::WorkStepFailed { step, failure } if step.is_initial_preparation() => {
+            // The canonical stage keeps the persisted spelling of these six actions.
+            let stored_stage = stored.kind.get("step").cloned().ok_or_else(|| {
+                SandboxStoreError::Corrupt("retained preparation failure has no action".into())
+            })?;
+            let stage = bson::deserialize_from_bson(stored_stage)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            Some((stage, failure))
+        }
+        _ => None,
+    };
+    let payload = bson::deserialize_from_document(stored.kind)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(Some(AgentLogEntry {
+        agent_id: stored.agent_id,
+        seq: stored.seq,
+        appended_at: stored.appended_at,
+        kind: AgentLogKind::Historical {
+            payload,
+            preparation_failure,
+        },
+    }))
+}
+
 #[cfg(test)]
 pub(super) fn verify_complete_log(
     agent_id: &AgentId,
@@ -111,4 +210,83 @@ pub(super) fn verify_complete_log(
         return Err(SandboxStoreError::SequenceConflict);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn historical_row(kind: Document) -> Document {
+        let agent_id = AgentId("agt_archived_history".into());
+        doc! {
+            "_id": log_id(&agent_id, 7),
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "agent_id": agent_id.as_str(),
+            "seq": 7_i64,
+            "record": {
+                "agent_id": agent_id.as_str(),
+                "seq": 7_i64,
+                "appended_at": "2026-01-01T00:00:00Z",
+                "kind": kind,
+            },
+        }
+    }
+
+    #[test]
+    fn retained_agent_step_failure_preserves_wire_payload_and_preparation_stage() {
+        for (step, is_preparation) in [
+            ("wait_for_workspace", true),
+            ("add_worktree", true),
+            ("materialize_home", true),
+            ("install_skill", true),
+            ("open_conversation", true),
+            ("publish_ready", true),
+            ("remove_home", false),
+        ] {
+            let kind = doc! {
+                "type": "work_step_failed",
+                "step": step,
+                "failure": { "class": "fixture", "detail": "retained failure" },
+            };
+            let entry = read_entry(&historical_row(kind.clone())).unwrap();
+            assert_eq!(entry.seq, 7);
+            assert_eq!(
+                entry
+                    .kind
+                    .initial_preparation_failure()
+                    .map(|(actual, failure)| {
+                        assert_eq!(failure.class, "fixture");
+                        assert_eq!(failure.detail, "retained failure");
+                        bson::serialize_to_bson(&actual).unwrap()
+                    }),
+                is_preparation.then(|| Bson::String(step.into())),
+            );
+            assert_eq!(bson::serialize_to_document(&entry.kind).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn retained_agent_step_completion_and_corruption_keep_their_semantics() {
+        let kind = doc! { "type": "work_step_completed", "step": "publish_ready" };
+        let entry = read_entry(&historical_row(kind.clone())).unwrap();
+        assert_eq!(entry.seq, 7);
+        assert_eq!(entry.kind.initial_preparation_failure(), None);
+        assert_eq!(bson::serialize_to_document(&entry.kind).unwrap(), kind);
+        for malformed in [
+            doc! { "type": "work_step_completed", "step": "unknown" },
+            doc! { "type": "work_step_failed", "step": "remove_home" },
+            doc! { "type": "work_step_completed", "step": "add_worktree", "extra": true },
+        ] {
+            assert!(matches!(
+                read_entry(&historical_row(malformed)),
+                Err(SandboxStoreError::Corrupt(_)),
+            ));
+        }
+        let mut conflicting = historical_row(kind);
+        conflicting.insert("seq", 8_i64);
+        assert!(matches!(
+            read_entry(&conflicting),
+            Err(SandboxStoreError::Corrupt(_)),
+        ));
+    }
 }
