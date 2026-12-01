@@ -235,9 +235,9 @@ pub(super) async fn seed_startup_custody(
         .await
         .unwrap()
         .unwrap();
+    let previous = row.get_document("op_lease").unwrap();
     let mut lease: ActiveOpLease =
-        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
-            .unwrap();
+        mongodb::bson::deserialize_from_document(previous.clone()).unwrap();
     assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
     assert_eq!(lease.op_fence, 1);
     assert_eq!(lease.owner_member, "unclaimed");
@@ -256,9 +256,7 @@ pub(super) async fn seed_startup_custody(
             doc! {
                 "_id": agent.id.as_str(),
                 "revision": i64::try_from(agent.revision).unwrap(),
-                "op_lease.op_kind": "start_agent",
-                "op_lease.op_fence": 1_i64,
-                "op_lease.owner_member": "unclaimed",
+                "op_lease": previous.clone(),
             },
             doc! {"$set": {
                 "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
@@ -335,7 +333,9 @@ pub(super) fn retained_step_completed(step: &str) -> AgentLogKind {
 
 pub(in crate::store) fn completion(agent: &Agent, tree: &Worktree) -> AgentWorkMutation {
     let stamp = NOW.to_string();
-    let fence = agent.work.lease.as_ref().unwrap().fence;
+    let lease = agent.operation_lease().unwrap();
+    assert_eq!(lease.owner_member, "open-worker");
+    let fence = lease.op_fence;
     let mut next = agent.clone();
     let debt = next.work.cleanup_debt.pop().unwrap();
     next.work.receipts.push(AgentWorkReceipt {
@@ -346,7 +346,6 @@ pub(in crate::store) fn completion(agent: &Agent, tree: &Worktree) -> AgentWorkM
     });
     next.conversation.conversation_id = next.work.warm_conversation_id.clone();
     next.conversation.runtime_generation = Some(1);
-    assert!(next.work.owns("open-worker", fence));
     next.work.settle(stamp.clone());
     next.transition(AgentStatus::Ready, stamp.clone(), None)
         .unwrap();

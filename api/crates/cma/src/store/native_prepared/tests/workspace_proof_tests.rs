@@ -168,10 +168,12 @@ fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     workspace.ready_at = None;
     workspace.work = WorkspaceWorkState::new(NOW.into());
     workspace.work.execution = Some(record.payload.plan.execution);
-    workspace
-        .work
-        .claim("worker".into(), NOW, LATER.into())
-        .unwrap();
+    workspace.work.next_fence = 2;
+    workspace.work.lease = Some(WorkspaceWorkLease {
+        holder: "worker".into(),
+        fence: 1,
+        expires_at: LATER.into(),
+    });
     (parent, workspace)
 }
 

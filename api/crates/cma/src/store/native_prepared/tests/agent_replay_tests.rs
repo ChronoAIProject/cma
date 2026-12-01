@@ -145,6 +145,8 @@ pub(in crate::store) fn intent(
         agent.profile.content.system_prompt.clone(),
         vec![],
     );
+    let lease = agent.operation_lease().unwrap();
+    assert_eq!(lease.owner_member, "pair-worker");
     let mut next = agent.clone();
     next.work.cleanup_debt = vec![
         AgentCleanupDebt {
@@ -162,7 +164,7 @@ pub(in crate::store) fn intent(
     AgentWorkMutation {
         expected_agent_revision: agent.revision,
         holder: "pair-worker".into(),
-        fence: agent.work.lease.as_ref().unwrap().fence,
+        fence: lease.op_fence,
         agent: next,
         worktree: None,
         appended_at: NOW.into(),
@@ -172,8 +174,9 @@ pub(in crate::store) fn intent(
 }
 
 pub(in crate::store) fn completion(agent: &Agent) -> AgentWorkMutation {
+    let lease = agent.operation_lease().unwrap();
+    assert_eq!(lease.owner_member, "pair-worker");
     let mut next = agent.clone();
-    let fence = agent.work.lease.as_ref().unwrap().fence;
     next.work.receipts = next
         .work
         .cleanup_debt
@@ -185,7 +188,6 @@ pub(in crate::store) fn completion(agent: &Agent) -> AgentWorkMutation {
             completed_at: NOW.into(),
         })
         .collect();
-    assert!(next.work.owns("pair-worker", fence));
     next.work.ready_at = NOW.into();
     next.work.lease = None;
     next.work.attempts = 0;
@@ -194,7 +196,7 @@ pub(in crate::store) fn completion(agent: &Agent) -> AgentWorkMutation {
     AgentWorkMutation {
         expected_agent_revision: agent.revision,
         holder: "pair-worker".into(),
-        fence,
+        fence: lease.op_fence,
         agent: next,
         worktree: None,
         appended_at: NOW.into(),
