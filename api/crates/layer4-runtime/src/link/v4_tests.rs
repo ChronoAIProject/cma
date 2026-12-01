@@ -299,7 +299,10 @@ fn agent_launch() -> Value {
         "program": "/bin/sh", "args": ["-c", r#"
 while IFS= read -r request; do
     case "$request" in
-        *session/new*) result='{"sessionId":"test-conversation"}' ;;
+        *session/new*)
+            mkdir -p "$HOME/sessions" || exit 16
+            printf '%s\n' '{"payload":{"id":"test-conversation"}}' > "$HOME/sessions/retained.jsonl" || exit 17
+            result='{"sessionId":"test-conversation"}' ;;
         *session/load*) result='{}' ;;
         *session/prompt*)
             printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-conversation"}}'

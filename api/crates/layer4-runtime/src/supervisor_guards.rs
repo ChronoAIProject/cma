@@ -428,7 +428,7 @@ mod mutation_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn expired_receiver_cannot_acknowledge_a_completed_effect() {
         let root = std::env::temp_dir()
             .canonicalize()
@@ -443,7 +443,9 @@ mod mutation_tests {
                 Box::pin(async move {
                     assert!(!started);
                     let sequence = attempts.fetch_add(1, Ordering::Relaxed) + 1;
+                    tokio::time::pause();
                     tokio::time::advance(Duration::from_millis(RECEIVER_LEASE_MS)).await;
+                    tokio::time::resume();
                     Ok(Ok(serde_json::json!({"effect_sequence": sequence})))
                 })
             };
@@ -461,6 +463,7 @@ mod mutation_tests {
             .await
             .unwrap_err();
         assert_eq!(expired.code, "manager_ownership_stale");
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
 
         let current = confirmed_owner(&supervisor, 2).await;
         let receipt = supervisor
