@@ -1,7 +1,7 @@
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::{
-    AdapterError, RuntimeAdoptionRequest, RuntimeCredential, RuntimeImage, RuntimeProvisionRequest,
-    SandboxAdapter, SandboxSpec, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+    AdapterError, RuntimeAdoptionRequest, RuntimeImage, RuntimeProvisionRequest, SandboxAdapter,
+    SandboxSpec, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
 };
 
 use super::{HostedDeployment, InMemoryHostedBackend};
