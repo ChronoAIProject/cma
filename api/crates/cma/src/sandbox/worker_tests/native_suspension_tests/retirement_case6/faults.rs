@@ -22,7 +22,6 @@ mod credential_hold;
 #[path = "../binding_authority_fixture.rs"]
 #[allow(dead_code)] // The binding tests also use in-flight mutation helpers.
 mod fixture;
-mod provider_trace;
 #[path = "../binding_authority_transport.rs"]
 #[allow(dead_code)] // The binding tests also drive a synthetic replacement boot.
 mod transport;
