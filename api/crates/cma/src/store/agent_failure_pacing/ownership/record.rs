@@ -76,15 +76,30 @@ pub(super) async fn capture(
     let operation: Option<ActiveOpLease> = row
         .get("op_lease")
         .filter(|value| !matches!(value, Bson::Null))
+        .filter(|value| {
+            value
+                .as_document()
+                .is_none_or(|lease| lease.contains_key("op_id"))
+        })
         .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
         .transpose()
         .map_err(|_| SandboxStoreError::Corrupt("invalid Agent operation lease".into()))?;
-    let (op_id, op_fence) = operation.as_ref().map_or(
+    let completed = row
+        .get_document("startup_ready_receipt")
+        .ok()
+        .and_then(|receipt| receipt.get_str("operation_id").ok());
+    let retained_fence = row
+        .get_document("op_lease")
+        .ok()
+        .and_then(|lease| lease.get_i64("op_fence").ok())
+        .and_then(|fence| u64::try_from(fence).ok());
+    let (op_id, op_fence) = operation
+        .as_ref()
+        .map(|operation| (operation.op_id.as_str(), operation.op_fence))
+        .or_else(|| completed.zip(retained_fence))
         // Historical observations still have the admitted Agent's immutable
         // creation identity and the durable worker claim's fence.
-        (claimed.creation_fingerprint.as_str(), lease.fence),
-        |operation| (operation.op_id.as_str(), operation.op_fence),
-    );
+        .unwrap_or((claimed.creation_fingerprint.as_str(), lease.fence));
     let id = observation_id(&claimed.id, op_id, op_fence, claimed.revision);
     let Some(until) = now
         .timestamp_millis()

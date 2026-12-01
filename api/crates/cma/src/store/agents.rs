@@ -1,10 +1,11 @@
 //! Mongo persistence for agent aggregates.
 
 use layer2_core::ids::{AgentId, SubjectId};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentStore, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::{Agent, AgentOrigin};
 use layer2_core::sandbox_shard_id;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::IndexOptions;
@@ -47,6 +48,10 @@ pub(super) fn agent_indexes() -> Vec<IndexModel> {
                     .name("agents_sandbox".to_string())
                     .build(),
             )
+            .build(),
+        IndexModel::builder()
+            .keys(doc! {"shard_id": 1, "status": 1, "op_lease.op_kind": 1, "work_ready_at": 1, "_id": 1})
+            .options(IndexOptions::builder().name("agents_scoped_startup".to_owned()).build())
             .build(),
         IndexModel::builder()
             .keys(doc! { "workspace_id": 1, "status": 1 })
@@ -122,6 +127,48 @@ pub(super) async fn ensure_indexes(
 
 pub(super) fn agent_updated_at(agent: &Agent) -> &str {
     &agent.updated_at
+}
+
+// Admission can happen on a member that does not own the parent's shard.
+// An initial claim fills this vacancy under fence 1. A takeover after an
+// actual dispatch must advance the fence.
+pub(super) const STARTUP_UNCLAIMED: &str = "unclaimed";
+
+pub(in crate::store) fn startup_operation_id(
+    origin: &AgentOrigin,
+    owner: &SubjectId,
+    creation_key: &str,
+) -> String {
+    match origin {
+        AgentOrigin::Lifecycle { operation_id } => operation_id.clone(),
+        _ => layer2_core::DeterministicKeyTree::ingress_scope_key(
+            owner.as_str(),
+            "start_agent",
+            creation_key,
+        ),
+    }
+}
+
+pub(super) fn insert_startup_lease(
+    agent: &Agent,
+    document: &mut Document,
+) -> Result<(), SandboxStoreError> {
+    let op_id = startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key);
+    let admitted_at_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let mut lease = ActiveOpLease::successor(
+        None,
+        op_id,
+        MajorOpKind::StartAgent,
+        STARTUP_UNCLAIMED.to_owned(),
+        admitted_at_ms,
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    lease.lease_until_ms = admitted_at_ms;
+    document.insert(
+        "op_lease",
+        record_bson(&lease).map_err(SandboxStoreError::Corrupt)?,
+    );
+    Ok(())
 }
 
 pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreError> {

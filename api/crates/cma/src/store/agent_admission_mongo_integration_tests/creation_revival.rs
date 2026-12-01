@@ -407,3 +407,94 @@ async fn operator_stop_keeps_profile_agent_reuse_and_its_launch_revival_exactly_
     assert_eq!(store.agents.count_documents(doc! {}).await.unwrap(), 1);
     client.database(&database).drop().await.unwrap();
 }
+use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
+
+pub(in crate::store) async fn c3b_startup_fixture(
+    suffix: &str,
+) -> (
+    Client,
+    String,
+    MongoSandboxStore,
+    AgentAdmission,
+    layer2_core::ids::AgentCommandId,
+) {
+    use layer2_core::budget::{BudgetPolicy, BudgetSettings};
+    let (client, database, store, mut sandbox, _, mut admission) = super::fixture(suffix).await;
+    let previous = sandbox.revision;
+    sandbox.revision += 1;
+    sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+        boot_id: None,
+        runtime_id: "fixture-runtime".into(),
+        runtime_version: "fixture".into(),
+        provision_generation: None,
+        bound_at: NOW.into(),
+    });
+    store.save_sandbox(previous, sandbox).await.unwrap();
+    let budget = BudgetSettings {
+        enabled: true,
+        default_policy: Some(BudgetPolicy {
+            owner_day_limit: 1000,
+            turn_limit: 50,
+            max_calls_per_turn: 4,
+            day_timezone: "UTC".into(),
+            input_token_units: 1,
+            output_token_units: 1,
+            max_unobserved_units: 2,
+            usage_timeout_seconds: 30,
+        }),
+        ..BudgetSettings::default()
+    };
+    assert_eq!(store.budget_settings.update_one(doc! {"_id": "platform"}, doc! {
+        "$set": {"settings.model_budget": mongodb::bson::serialize_to_bson(&budget).unwrap()},
+    }).await.unwrap().matched_count, 1);
+    admission.event_at = layer2_core::now_rfc3339();
+    use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
+    admission.capabilities =
+        layer2_core::RuntimeCapabilities::new([Conversation, Interrupt, Usage]);
+    admission.first_message = Some(
+        layer2_core::sandbox::FirstMessageRecord::new(
+            admission.creation_key.clone(),
+            "Test first command",
+            admission.event_at.clone(),
+        )
+        .unwrap(),
+    );
+    assert!(matches!(
+        store.admit_agent(admission.clone()).await.unwrap(),
+        AgentAdmissionResult::Created(_)
+    ));
+    let row = store
+        .agent_commands
+        .find_one(doc! {"agent_id": admission.agent_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("status").ok(), Some("pending_startup"));
+    let command_id = layer2_core::ids::AgentCommandId(row.get_str("_id").unwrap().to_owned());
+    (client, database, store, admission, command_id)
+}
+
+pub(super) async fn assert_pending_startup_unclaimable(
+    store: &MongoSandboxStore,
+    admission: &AgentAdmission,
+    command_id: &layer2_core::ids::AgentCommandId,
+) {
+    let now = std::time::SystemTime::now();
+    assert!(store
+        .claim_next_command(CommandClaimRequest {
+            agent_id: admission.agent_id.clone(),
+            holder: "fixture-command-worker".into(),
+            now: layer2_core::rfc3339_at(now),
+            expires_at: layer2_core::rfc3339_at(now + std::time::Duration::from_secs(5)),
+        })
+        .await
+        .unwrap()
+        .is_none());
+    let row = store
+        .agent_commands
+        .find_one(doc! {"_id": command_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("status").ok(), Some("pending_startup"));
+}
