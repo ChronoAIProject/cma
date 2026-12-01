@@ -257,12 +257,21 @@ impl AgentOperationClaim {
             ))?;
         let sampling_started = tokio::time::Instant::now();
         let sample_deadline = sampling_started + ActiveOpLease::LEASE_DURATION / 2;
-        let Some(incumbent) =
-            tokio::time::timeout_at(sample_deadline, store.startup_custody(startup, None))
-                .await
-                .map_err(|_| {
-                    SandboxStoreError::Unavailable("Agent custody read expired".into())
-                })??
+        let lease_reader = ScopedTimeout {
+            writes: &registered.startup_writes,
+            claim: startup,
+            scope_is_current,
+        };
+        let observe_custody = async {
+            if context.lease.phase == OpExecPhase::FencingRollback {
+                lease_reader.confirmed_rollback_lease(context).await
+            } else {
+                store.startup_custody(startup, None).await
+            }
+        };
+        let Some(incumbent) = tokio::time::timeout_at(sample_deadline, observe_custody)
+            .await
+            .map_err(|_| SandboxStoreError::Unavailable("Agent custody read expired".into()))??
         else {
             return Ok(Outcome::StaleFence);
         };
@@ -341,11 +350,9 @@ impl AgentOperationClaim {
             },
             async |rollback| {
                 if context.lease.phase == OpExecPhase::Executing {
-                    let mut rollback_claim = startup.clone();
-                    rollback_claim.lease.phase = OpExecPhase::FencingRollback;
                     let lease = tokio::time::timeout(
                         ActiveOpLease::LEASE_DURATION / 2,
-                        store.startup_custody(&rollback_claim, None),
+                        lease_reader.confirmed_rollback_lease(rollback),
                     )
                     .await
                     .map_err(|_| SandboxStoreError::Unavailable("Agent rollback custody read expired".into()))??;
@@ -548,6 +555,8 @@ impl AgentOperationClaim {
             Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
             Confirmed::Superseded => return Err(AgentOpenError::Superseded),
         }
+        let open_request_sha256 =
+            layer2_core::profiles::content_digest(&payload).map_err(|_| PhaseBError::Fatal)?;
         let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
         let runtime = self.inspect_claimed_runtime(worker).await?;
         let custody = worker
@@ -567,8 +576,13 @@ impl AgentOperationClaim {
             .adapter
             .open_agent_complete(&runtime, &request)
             .await?;
-        self.verify_open_reply(reply, &expected, conversation_generation)
-            .map_err(Into::into)
+        self.verify_open_reply(
+            reply,
+            &expected,
+            conversation_generation,
+            &open_request_sha256,
+        )
+        .map_err(Into::into)
     }
 
     pub(super) async fn inspect_claimed_runtime(
@@ -606,6 +620,7 @@ impl AgentOperationClaim {
         reply: OpenAgentCompleteResponse,
         expected: &PreparedAgentResources,
         conversation_generation: u64,
+        open_request_sha256: &str,
     ) -> Result<VerifiedAgentOpen, PhaseBError> {
         let QuiescenceTarget::AgentSlot {
             slot,
@@ -635,6 +650,7 @@ impl AgentOperationClaim {
         Ok(VerifiedAgentOpen(AgentStartupReady {
             agent_id: AgentId(slot.clone()),
             effect_key: reply.receipt.rt_op_id,
+            open_request_sha256: open_request_sha256.to_owned(),
             authority_fence: reply.authority_fence,
             runtime_generation: conversation_generation,
             conversation_id: conversation_id.to_string(),

@@ -113,11 +113,7 @@ pub(crate) struct AgentWorkerDependencies {
 
 #[derive(Clone)]
 pub(crate) struct AgentWorkerConfig {
-    pub capture_delivery: Option<super::native_retirement_delivery::CaptureDelivery>,
-    pub native_retirement_finality_enabled: bool,
     pub ownership_retry_hints: Option<Arc<dyn super::ownership_retry_hint::OwnershipRetryHints>>,
-    pub retirement_reporter:
-        Option<Arc<dyn crate::store::native_retirement_action::RetirementRecords>>,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     skip_ineligible_reconciliation: bool,
     defer_foreign_reconciliation: bool,
@@ -128,7 +124,6 @@ pub(crate) struct AgentWorkerConfig {
     pub work_retry_policy_enabled: bool,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
-    pub confirmed_open_close_enabled: bool,
     pub access_transport_migration: Option<crate::config::AgentAccessMigration>,
     pub managed_documents_enabled: bool,
     pub holder: String,
@@ -144,9 +139,6 @@ pub(crate) struct AgentWorkerConfig {
 impl AgentWorkerConfig {
     pub fn new(holder: impl Into<String>, deployment_id: impl Into<String>) -> Self {
         Self {
-            capture_delivery: None,
-            native_retirement_finality_enabled: false,
-            retirement_reporter: None,
             ownership: None,
             skip_ineligible_reconciliation: false,
             defer_foreign_reconciliation: false,
@@ -158,7 +150,6 @@ impl AgentWorkerConfig {
             work_retry_policy_enabled: false,
             cleanup_continuation_enabled: false,
             owner_stop_settlement_enabled: false,
-            confirmed_open_close_enabled: false,
             managed_documents_enabled: false,
             access_transport_migration: None,
             holder: holder.into(),

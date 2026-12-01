@@ -17,7 +17,7 @@ use cma_am_mongo_primitives::transactions::{
 };
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::execution_authority;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{
     OpenAgentCompletePayload, PurgeAgentSlotPayload, PurgeAgentSlotRequest, PurgeAgentSlotResponse,
@@ -340,10 +340,7 @@ impl ScopedTimeout<'_> {
         if matches!(&result, Ok(Confirmed::Replayed(()))) {
             return self.confirm_observation(&mut session, ()).await;
         }
-        session
-            .abort_transaction()
-            .await
-            .map_err(write_unavailable)?;
+        session.abort_guarded().await.map_err(write_unavailable)?;
         result
     }
 
@@ -431,6 +428,38 @@ impl ScopedTimeout<'_> {
         // committed with majority acknowledgement.
         let commit = commit_with(&mut StartupCommit(session)).await;
         confirm_startup_readback(commit, (self.scope_is_current)(), value)
+    }
+
+    pub(super) async fn confirmed_rollback_lease(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        let mut session = self.writes.begin().await?;
+        if self.check(context, &mut session).await? != Confirmed::Applied(()) {
+            session.abort_guarded().await.map_err(write_unavailable)?;
+            return Ok(None);
+        }
+        let Some(row) = self
+            .writes
+            .agents
+            .find_one(self.filter(StartupTiming::RollingBack)?)
+            .projection(doc! {"op_lease": 1})
+            .session(&mut session)
+            .await
+            .map_err(write_unavailable)?
+        else {
+            session.abort_guarded().await.map_err(write_unavailable)?;
+            return Ok(None);
+        };
+        let lease = row
+            .get_document("op_lease")
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let lease = mongodb::bson::deserialize_from_document(lease.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        match self.confirm_observation(&mut session, lease).await? {
+            Confirmed::Applied(lease) | Confirmed::Replayed(lease) => Ok(Some(lease)),
+            Confirmed::StaleFence | Confirmed::Superseded => Ok(None),
+        }
     }
 
     pub(super) async fn publish_failed(

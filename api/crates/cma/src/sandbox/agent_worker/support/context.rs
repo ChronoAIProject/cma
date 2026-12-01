@@ -1,7 +1,7 @@
 //! Parent validation and call-local prepared startup observations.
 use super::*;
 use layer2_core::agent_ownership::receiver_diagnostics::{with_root, Correlation, TARGET};
-use layer2_core::sandbox::{SandboxStatus, SandboxWorkStep, WorkspaceStatus};
+use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
 
 #[cfg(test)]
 #[path = "connection_diagnostics_tests.rs"]
@@ -187,7 +187,7 @@ impl AgentWorker {
     ) -> Result<AgentContext, WorkerFailure> {
         let inspection = self.inspection_correlation(agent);
         let inspection_started = tokio::time::Instant::now();
-        let inspect = super::super::inspection_park::observe(
+        let attached = super::super::inspection_park::observe(
             agent,
             &sandbox,
             self.config.inspection_refusal.as_ref(),
@@ -196,19 +196,8 @@ impl AgentWorker {
                 &sandbox,
                 &self.config.deployment_id,
             ),
-        );
-        let closing_retiring_receiver = agent.work.step == AgentWorkStep::CloseProcess
-            && sandbox.status == SandboxStatus::Retiring
-            && sandbox.work.step == SandboxWorkStep::StopAgents
-            && sandbox
-                .runtime
-                .as_ref()
-                .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:"));
-        let (attached, receiver_failure) = if closing_retiring_receiver {
-            layer3_adapter::receiver_failure::observe(inspect).await
-        } else {
-            (inspect.await, None)
-        };
+        )
+        .await;
         self.observe_runtime_startup(&sandbox, inspection_started, &attached);
         report_inspection(
             &inspection,
@@ -222,12 +211,7 @@ impl AgentWorker {
             // mutation outcome. Other operation failures retain their cadence.
             let eligible = agent.work.step == AgentWorkStep::PublishConnection
                 && matches!(error, AdapterError::Unavailable(_));
-            let observed_unavailable =
-                receiver_failure.is_some() && matches!(error, AdapterError::Unavailable(_));
             let mut failure = adapter_failure(error);
-            if observed_unavailable {
-                failure = receiver_close_failure(failure);
-            }
             if let Some(command_admission_generation) = command_generation.filter(|_| eligible) {
                 failure.observation = Some(AgentRetryObservation {
                     agent_revision: agent.revision,
