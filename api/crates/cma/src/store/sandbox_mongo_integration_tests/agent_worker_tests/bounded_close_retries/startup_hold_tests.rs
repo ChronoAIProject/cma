@@ -9,7 +9,7 @@ const FOURTH: &str = "2026-09-05T00:04:00Z";
 
 async fn full_history() -> Fixture {
     let mut f = Fixture::new(100).await;
-    let kind = retry(&f.agent).agent_logs.remove(0);
+    let kind = fixture::retained_failure(f.agent.work.step.operation_name(), "runtime_unavailable");
     let rows: Vec<_> = (f.agent.conversation.last_seq + 1..=10_000)
         .map(|seq| {
             log_document(&AgentLogEntry {

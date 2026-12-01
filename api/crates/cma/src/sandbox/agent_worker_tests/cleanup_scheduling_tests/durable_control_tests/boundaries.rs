@@ -464,7 +464,12 @@ async fn non_owner_stop_admission_does_not_claim_remote_attachment_termination()
     // remote owner's attachment remains until its valid worker executes.
     assert!(f.h.registry.resolve(&target).is_some());
     assert_eq!(f.h.backend.requests().await.len(), before);
-    assert_ne!(f.h.stored(&f.agent.id).await.work.step, AgentWorkStep::None);
+    let pending = f.h.stored(&f.agent.id).await;
+    assert_eq!(pending.status, AgentStatus::Stopping);
+    assert_eq!(
+        pending.operation_lease().map(|lease| lease.op_kind),
+        Some(MajorOpKind::StopAgent),
+    );
     f.complete().await;
     assert!(f.h.registry.resolve(&target).is_none());
     f.close().await;

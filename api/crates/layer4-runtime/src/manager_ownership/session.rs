@@ -3,13 +3,16 @@ use super::*;
 #[derive(Clone)]
 pub(crate) struct OwnerSession {
     pub(super) gate: Arc<Gate>,
-    pub(super) owner: Option<TransportOwner>,
+    pub(super) owner: Option<Owner>,
     pub(super) revision: u64,
 }
 
 impl OwnerSession {
     pub(crate) fn owner(&self) -> Option<TransportOwner> {
-        self.owner.clone()
+        match self.owner.as_ref() {
+            Some(Owner::Agent(owner)) => Some(owner.clone()),
+            _ => None,
+        }
     }
 
     pub(crate) async fn permit(&self) -> Result<OwnershipPermit> {
