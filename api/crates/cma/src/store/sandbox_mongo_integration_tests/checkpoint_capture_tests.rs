@@ -25,7 +25,7 @@ async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transact
     let (client, name) = database("capture_profile_priority").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = active_sandbox("sbx_capture_profile_priority");
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(parent.clone()).await.unwrap();
     let mut agent = ready_agent(&parent, "agt_capture_profile_priority");
     let mut workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
@@ -151,7 +151,7 @@ async fn checkpoint_capture_begin_requires_every_agent_log_to_match_its_head() {
 
 async fn capture_fixture(store: &MongoSandboxStore, suffix: &str) -> (Sandbox, Workspace, Agent) {
     let mut parent = active_sandbox(&format!("sbx_capture_{suffix}"));
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(parent.clone()).await.unwrap();
     let agent = ready_agent(&parent, &format!("agt_capture_{suffix}"));
     let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
@@ -256,7 +256,7 @@ async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgemen
         .await
         .unwrap();
     let revision = current.revision;
-    current.work = SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into());
+    current.work = SandboxWorkState::settled(NOW.into());
     current.revision += 1;
     store.save_sandbox(revision, current.clone()).await.unwrap();
     assert_no_writer_claims(&store, &current, &workspace, &agent).await;

@@ -12,7 +12,7 @@ use layer2_core::sandbox::{
     OperatorError, RuntimeBinding, SandboxOperatorService, SandboxPolicy, SandboxResourceReadError,
     SandboxResourceReader, SandboxResourceReading, SandboxService, SandboxServiceError,
     StoredSandboxRetirement, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
-    WorkspaceWorkState, WorkspaceWorkStep, Worktree, WorktreeStatus,
+    WorkspaceWorkState, Worktree, WorktreeStatus,
 };
 use layer2_core::{
     ActivityAction, ActivityQuery, ActivityService, ActivityStore, Authorization, Caller,
@@ -194,7 +194,7 @@ async fn setup(
         bound_at: NOW.into(),
     });
     current.lifecycle.runtime_generation_high_water = 1;
-    current.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    current.work = SandboxWorkState::settled(NOW.into());
     current.revision += 1;
     store.save_sandbox(1, current.clone()).await.unwrap();
     let agent = insert_hierarchy(&store, &current).await;
@@ -426,7 +426,7 @@ async fn insert_hierarchy(store: &MongoSandboxStore, parent: &Sandbox) -> Agent 
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+            work: WorkspaceWorkState::settled(NOW.into()),
             next_worktree_number: 2,
             created_at: NOW.into(),
             ready_at: Some(NOW.into()),

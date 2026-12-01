@@ -59,7 +59,7 @@ async fn working_agent(store: &InMemorySandboxStore) -> (Agent, AgentRuntimeTarg
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::new(AgentWorkStep::None, now.into()),
+        work: AgentWorkState::settled(now.into()),
         failure: None,
         title: None,
         created_at: now.into(),

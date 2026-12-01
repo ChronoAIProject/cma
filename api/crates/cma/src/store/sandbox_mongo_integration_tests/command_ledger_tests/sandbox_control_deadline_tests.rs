@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::{SandboxLifecycleResult, SandboxLifecycleResultState};
+use layer2_core::sandbox::{SandboxLifecycleResult, SandboxLifecycleResultState, SandboxWorkState};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -17,7 +17,7 @@ async fn queued_pause_and_retirement_deadlines_survive_application_and_store_res
             let mut paused = f.parent.clone();
             paused.status = SandboxStatus::Paused;
             paused.runtime = None;
-            paused.work.step = layer2_core::sandbox::SandboxWorkStep::None;
+            paused.work = SandboxWorkState::settled(paused.work.ready_at.clone());
             paused.lifecycle.checkpoints.latest = Some(crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::checkpoint_for_agents(&[], 1));
             paused.revision += 1;
             f.store
@@ -49,14 +49,14 @@ async fn queued_pause_and_retirement_deadlines_survive_application_and_store_res
         f.store.sandbox_controls.update_one(doc! {"_id":record.envelope.command_id.as_str()}, doc! {"$set": {
             "record.admitted_at": &record.admitted_at, "record.queue_deadline": &record.queue_deadline, "queue_deadline": &record.queue_deadline,
         }}).await.unwrap();
-        // Prior operation completion is logged while the control is queued.
+        // A credential event is logged while the control is queued.
         // Admission precedes this event; application must not backdate the next.
         f.store
             .append_sandbox_event(
                 &f.parent.id,
                 layer2_core::rfc3339_at(now - Duration::from_secs(50)),
-                layer2_core::sandbox::SandboxEventKind::WorkStepCompleted {
-                    step: layer2_core::sandbox::SandboxWorkStep::RunLifecycleOperation,
+                layer2_core::sandbox::SandboxEventKind::CredentialChanged {
+                    key_generation: f.parent.credential.key_generation,
                 },
             )
             .await

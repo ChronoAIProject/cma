@@ -1,4 +1,31 @@
 use super::*;
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+
+pub(super) async fn seal_retiring_fixture(
+    store: &MongoSandboxStore,
+    mut sandbox: Sandbox,
+) -> Sandbox {
+    sandbox.credential.current = None;
+    sandbox.credential.delivered = false;
+    store.create_sandbox(sandbox.clone()).await.unwrap();
+    let request = RetireRequest {
+        sandbox_id: &sandbox.id,
+        owner: &sandbox.owner,
+        op_id: "fixture-retirement",
+        member: "fixture-sealer",
+        now_ms: mongodb::bson::DateTime::now().timestamp_millis(),
+    };
+    assert!(matches!(
+        store
+            .seal_retirement_with_wake(&request, |_, _| {})
+            .await
+            .unwrap(),
+        RetirementOutcome::Sealed(_)
+    ));
+    let sealed = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+    assert_eq!(sealed.status, SandboxStatus::Retiring);
+    sealed
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -11,9 +38,7 @@ async fn live_sandbox_pages_filter_retirement_and_owner_before_limit_and_lookahe
     }
     let mut retiring = sandbox("sbx_03");
     retiring.name = retiring.id.to_string();
-    retiring.status = SandboxStatus::Retiring;
-    retiring.work = SandboxWorkState::new(SandboxWorkStep::StopAgents, NOW.into());
-    store.create_sandbox(retiring).await.unwrap();
+    seal_retiring_fixture(&store, retiring).await;
     let mut other = sandbox("sbx_05");
     other.owner = SubjectId::new("another-owner");
     store.create_sandbox(other).await.unwrap();

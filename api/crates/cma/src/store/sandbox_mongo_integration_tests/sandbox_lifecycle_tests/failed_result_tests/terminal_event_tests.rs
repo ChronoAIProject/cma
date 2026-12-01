@@ -130,7 +130,7 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         let client = Client::with_options(options).unwrap();
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let mut original = sandbox("sbx_terminal_event");
-        original.status = SandboxStatus::Installing;
+        original.status = SandboxStatus::Provisioning;
         original.work = SandboxWorkState::new(SandboxWorkStep::RunInstall, MINUTE.into());
         if lifecycle {
             original.status = SandboxStatus::Active;

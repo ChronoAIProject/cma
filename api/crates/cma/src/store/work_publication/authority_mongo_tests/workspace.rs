@@ -35,7 +35,7 @@ fn workspace(parent: &Sandbox) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, MINUTE.into()),
+        work: WorkspaceWorkState::pending(MINUTE.into()),
         next_worktree_number: 1,
         created_at: MINUTE.into(),
         ready_at: None,

@@ -5,9 +5,7 @@ use crate::store::agent_log_integrity::{parse_integrity, INTEGRITY_FIELD, QUARAN
 use crate::store::agent_log_telemetry::{isolated_test as isolated, snapshot, ScanCaller};
 
 fn kind() -> AgentLogKind {
-    AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::None,
-    }
+    AgentLogKind::AvailableCommandsSet { commands: vec![] }
 }
 
 async fn remove_metadata(store: &MongoSandboxStore, id: &AgentId) {

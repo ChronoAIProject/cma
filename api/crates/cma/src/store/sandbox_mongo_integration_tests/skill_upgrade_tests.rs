@@ -4,7 +4,7 @@ use layer2_core::sandbox::{AgentSkillInstallStatus, AgentSkillInstallation};
 
 fn initial(agent: &mut Agent, profile: bool) -> ResolvedAgentSkill {
     let material = selected_material().remove(0);
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.settle(NOW.into());
     if profile {
         select_reference(agent);
         agent.work.resolved_skills = Some(vec![material.clone()]);

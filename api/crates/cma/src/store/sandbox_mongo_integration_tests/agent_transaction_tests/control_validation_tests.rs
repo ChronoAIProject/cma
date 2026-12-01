@@ -24,7 +24,7 @@ fn mongo_agent_control_plans_exact_replays_and_conflicts() {
     );
 
     let mut stopped = scheduled.clone();
-    stopped.work.schedule(AgentWorkStep::None, MINUTE.into());
+    stopped.work.settle(MINUTE.into());
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -217,11 +217,13 @@ fn agent_control_receipts_reject_impossible_histories() {
 
     let mut cleared_stop_workflow = scheduled.clone();
     cleared_stop_workflow.requested_stop_reason = None;
-    cleared_stop_workflow.work.step = AgentWorkStep::None;
+    cleared_stop_workflow
+        .work
+        .settle(cleared_stop_workflow.work.ready_at.clone());
     assert_control_receipts_corrupt(&stop_receipt, &cleared_stop_workflow);
 
     let mut stopped = scheduled.clone();
-    stopped.work.schedule(AgentWorkStep::None, MINUTE.into());
+    stopped.work.settle(MINUTE.into());
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -307,7 +309,7 @@ fn agent_control_reconciliation_accepts_only_valid_workflow_descendants() {
     assert!(stop.durable_replay(&stopping, &scheduled));
 
     let mut stopped = scheduled.clone();
-    stopped.work.schedule(AgentWorkStep::None, MINUTE.into());
+    stopped.work.settle(MINUTE.into());
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -350,7 +352,7 @@ fn agent_control_reconciliation_accepts_only_valid_workflow_descendants() {
     assert!(!delete.durable_replay(&deleted, &deleting));
 
     let mut failed = agent_for_worker("agt_control_failed_descendant", NOW);
-    failed.work.schedule(AgentWorkStep::None, NOW.into());
+    failed.work.settle(NOW.into());
     failed
         .fail(
             TypedFailure {
@@ -441,9 +443,7 @@ fn historical_owner_stop_is_separate_from_the_replacement_stop() {
     let old_receipt = first_stop.receipt_update(&old_scheduled).unwrap();
     let mut replacement = original;
     replacement.revision = old_scheduled.revision + 4;
-    replacement
-        .work
-        .schedule(AgentWorkStep::None, MINUTE.into());
+    replacement.work.settle(MINUTE.into());
     replacement.status = AgentStatus::Starting;
     let close = AgentCloseRequest::new(
         AgentProcessAction::Close.operation_id(replacement.id.as_str(), 1),

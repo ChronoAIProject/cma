@@ -66,7 +66,7 @@ pub(in crate::store) fn sandbox(id: &str) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -268,7 +268,7 @@ pub(super) fn workspace(sandbox: &Sandbox, id: &str, name: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+        work: WorkspaceWorkState::pending(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
@@ -291,7 +291,7 @@ pub(in crate::store) fn ready_workspace(parent: &Sandbox, id: &str, name: &str) 
     let mut workspace = workspace(parent, id, name);
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.status = WorkspaceStatus::Ready;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
+    workspace.work = WorkspaceWorkState::settled(NOW.into());
     workspace.ready_at = Some(NOW.into());
     workspace
 }

@@ -1,7 +1,17 @@
 use super::*;
-use layer2_core::sandbox::{AgentWorkStep, InactivityPauseRefusal};
+use layer2_core::sandbox::InactivityPauseRefusal;
 
 const PROOF: &str = "inactivity_log_proof_v1";
+
+fn historical_connection_completion() -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({
+            "type": "work_step_completed",
+            "step": "publish_connection",
+        }),
+        preparation_failure: None,
+    }
+}
 
 async fn seed(
     f: &TestStore,
@@ -55,9 +65,7 @@ async fn dormant_legacy_log_certifies_across_sweeps_and_preview_is_read_only() {
     let f = TestStore::open().await;
     let (sandbox, agent) = seed(&f, "sbx_dormant_legacy", 257, |_| {}).await;
     let (recent, _) = seed(&f, "sbx_recent_publication", 3, |entries| {
-        entries[2].kind = AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection,
-        };
+        entries[2].kind = historical_connection_completion();
         entries[2].appended_at = LATER.into();
     })
     .await;
@@ -116,9 +124,7 @@ async fn dormant_legacy_certification_restarts_after_an_append_and_honours_sessi
     let mut entry = log(
         &agent,
         next.conversation.last_seq,
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection,
-        },
+        historical_connection_completion(),
     );
     entry.appended_at = LATER.into();
     let mut session = f.store.client.start_session().await.unwrap();

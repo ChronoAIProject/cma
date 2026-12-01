@@ -71,9 +71,7 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
     assert!(read_control_receipts(&row, &starting).is_ok());
 
     let mut ready_again = starting;
-    ready_again
-        .work
-        .schedule(AgentWorkStep::None, TWO_MINUTES.into());
+    ready_again.work.settle(TWO_MINUTES.into());
     ready_again.conversation.runtime_generation = Some(2);
     ready_again
         .transition(AgentStatus::Ready, TWO_MINUTES.into(), None)

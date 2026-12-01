@@ -16,7 +16,7 @@ async fn fixture() -> (
     let (client, name) = database("warm_hierarchy").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = sandbox("sbx_warm_hierarchy");
-    parent.status = SandboxStatus::Installing;
+    parent.status = SandboxStatus::Provisioning;
     let mut candidate = workspace(&parent, "wks_candidate", "prepared");
     let mut agent = agent_admission(&candidate, "test", "candidate").profile;
     agent.digest = content_digest(&agent.content).unwrap();
@@ -85,7 +85,7 @@ async fn admit_workspace(store: &MongoSandboxStore, candidate: Workspace) -> Wor
     };
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.status = WorkspaceStatus::Ready;
-    workspace.work.step = WorkspaceWorkStep::None;
+    workspace.work = WorkspaceWorkState::settled(workspace.work.ready_at.clone());
     workspace.ready_at = Some(NOW.into());
     workspace.revision += 1;
     store.save_workspace(1, workspace.clone()).await.unwrap();

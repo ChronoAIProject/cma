@@ -124,7 +124,7 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
     });
     store.commit_agent_work(stopped.clone()).await.unwrap();
     assert!(stopped.agent.work.lease.is_none());
-    assert_eq!(stopped.agent.work.step, AgentWorkStep::None);
+    assert!(stopped.agent.work.is_settled());
 
     store
         .schedule_agent_delete(AgentDeleteRequest {

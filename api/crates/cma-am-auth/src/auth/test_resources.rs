@@ -10,6 +10,7 @@ use layer2_core::{
     SubjectId, WorkspaceId, WorkspaceProfileId, WorktreeId,
 };
 
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::*;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
@@ -54,7 +55,7 @@ pub fn sandbox(id: &str, owner: &str) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 16,
             max_agents_per_workspace: 16,
@@ -91,7 +92,7 @@ pub fn workspace(id: &str, sandbox_id: &str, owner: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::settled(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -132,12 +133,8 @@ pub fn agent(
     status: AgentStatus,
 ) -> Agent {
     // Starting agents have an admitted startup and no conversation log yet.
-    let (startup, last_seq) = if status == AgentStatus::Starting {
-        (AgentWorkStep::AddWorktree, 0)
-    } else {
-        (AgentWorkStep::None, 1)
-    };
-    Agent {
+    let starting = status == AgentStatus::Starting;
+    let mut agent = Agent {
         id: AgentId(id.into()),
         worktree_id: WorktreeId(worktree_id.into()),
         workspace_id: WorkspaceId(workspace_id.into()),
@@ -172,13 +169,13 @@ pub fn agent(
             settings: None,
             conversation_id: None,
             runtime_generation: None,
-            last_seq,
+            last_seq: u64::from(!starting),
             first_message: None,
             active_turn: None,
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(startup, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
@@ -190,5 +187,18 @@ pub fn agent(
         deleted_at: None,
         origin: AgentOrigin::Manual,
         revision: 1,
+    };
+    if starting {
+        let admitted_at = i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap();
+        let lease = ActiveOpLease::successor(
+            None,
+            format!("fixture-start:{id}"),
+            MajorOpKind::StartAgent,
+            "fixture-member".into(),
+            admitted_at * 1000,
+        )
+        .unwrap();
+        agent.hydrate_operation_lease(Some(lease));
     }
+    agent
 }

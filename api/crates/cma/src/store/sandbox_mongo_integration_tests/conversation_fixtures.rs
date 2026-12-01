@@ -6,7 +6,7 @@ pub(super) fn conversation_agent_for_rules(id: &str) -> Agent {
     agent.conversation.conversation_id = Some(format!("conversation-{id}"));
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 2;
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    agent.work = AgentWorkState::settled(NOW.into());
     agent.ready_at = Some(NOW.into());
     agent.validate_conversation().unwrap();
     agent

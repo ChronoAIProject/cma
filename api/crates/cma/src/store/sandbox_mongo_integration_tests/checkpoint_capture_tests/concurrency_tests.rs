@@ -67,8 +67,7 @@ async fn checkpoint_capture_begin_and_sandbox_writer_claim_have_one_winner() {
     for index in 0..16 {
         let (mut parent, _, _) = capture_fixture(&store, &format!("claim_race_{index}")).await;
         let revision = parent.revision;
-        parent.work =
-            SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, MINUTE.into());
+        parent.work = SandboxWorkState::settled(MINUTE.into());
         parent.revision += 1;
         store.save_sandbox(revision, parent.clone()).await.unwrap();
         let request = begin(&parent);

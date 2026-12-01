@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::SandboxWorkState;
 
 use super::*;
 use crate::store::agent_access_requests::tests::approved_fixture;
@@ -58,7 +58,7 @@ async fn approved_access_waits_for_owner_resume_then_updates_the_live_runtime() 
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
     paused.lifecycle.operation = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    paused.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     paused.revision += 1;
     store
         .save_sandbox(pausing.revision, paused.clone())
@@ -99,7 +99,7 @@ async fn approved_access_waits_for_owner_resume_then_updates_the_live_runtime() 
     assert_eq!(parent.status, SandboxStatus::Active);
     assert_eq!(parent.runtime, resumed.runtime);
     assert_eq!(parent.lifecycle, resumed.lifecycle);
-    assert!(parent.lifecycle.operation.is_none());
+    assert!(parent.in_flight_operation().is_none());
     assert!(scheduled.progress.pause_operation_id.is_none());
     let hot = scheduled.progress.hot_update.as_ref().unwrap();
     assert_eq!(Some(&hot.runtime), resumed.runtime.as_ref());

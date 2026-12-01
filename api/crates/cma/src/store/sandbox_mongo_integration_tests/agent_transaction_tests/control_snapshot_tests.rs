@@ -35,7 +35,7 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
     assert!(control_snapshot_matches(&operation, &scheduled, &snapshot));
 
     let mut stopped = scheduled.clone();
-    stopped.work.schedule(AgentWorkStep::None, MINUTE.into());
+    stopped.work.settle(MINUTE.into());
     stopped
         .transition(
             AgentStatus::Stopped,

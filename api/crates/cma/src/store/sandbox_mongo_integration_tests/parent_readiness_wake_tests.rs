@@ -19,7 +19,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         ready_b.as_mut().enable();
         let mut parent = sandbox("sbx_parent_ready");
         if !workspace_ready {
-            parent.status = SandboxStatus::Installing;
+            parent.status = SandboxStatus::Provisioning;
             parent.work = SandboxWorkState::new(SandboxWorkStep::Activate, NOW.into());
         }
         store.create_sandbox(parent.clone()).await.unwrap();
@@ -31,7 +31,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
             next.resolved_commit = Some(commit.clone());
             next.status = WorkspaceStatus::Ready;
             next.ready_at = Some(MINUTE.into());
-            next.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, MINUTE.into());
+            next.work = WorkspaceWorkState::settled(MINUTE.into());
             next.revision += 1;
             SandboxTransaction::SaveWorkspaceAndAppend {
                 repository_runtime: None,
@@ -46,10 +46,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         } else {
             let mut next = parent.clone();
             next.status = SandboxStatus::Active;
-            next.work = SandboxWorkState::new(
-                SandboxWorkStep::WaitForCredentialRotation,
-                TWO_MINUTES.into(),
-            );
+            next.work = SandboxWorkState::settled(TWO_MINUTES.into());
             next.updated_at = MINUTE.into();
             next.revision += 1;
             SandboxTransaction::SaveSandboxAndAppend {
@@ -59,7 +56,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
                 sandbox: Box::new(next),
                 event_at: MINUTE.into(),
                 event: SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Installing,
+                    from: SandboxStatus::Provisioning,
                     to: SandboxStatus::Active,
                 },
             }

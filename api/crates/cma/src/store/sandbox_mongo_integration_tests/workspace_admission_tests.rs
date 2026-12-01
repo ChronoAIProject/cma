@@ -6,7 +6,7 @@ async fn sandbox_profile_workspace_origin_replays_the_existing_admission() {
     let (client, name) = database("workspace_origin").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = sandbox("sbx_workspace_origin");
-    parent.status = SandboxStatus::Installing;
+    parent.status = SandboxStatus::Provisioning;
     let mut first = workspace(&parent, "wks_origin_first", "profile-project");
     first.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
@@ -51,7 +51,7 @@ async fn concurrent_sandbox_profile_workspace_replays_create_one_aggregate() {
     let (client, name) = database("workspace_origin_concurrent").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = sandbox("sbx_workspace_origin_concurrent");
-    parent.status = SandboxStatus::Installing;
+    parent.status = SandboxStatus::Provisioning;
     let mut template = workspace(&parent, "wks_origin_concurrent_0", "concurrent-project");
     template.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
@@ -155,7 +155,7 @@ async fn workspace_service_records_each_mongo_profile_admission_once() {
         .unwrap();
     let mut automatic_parent = sandbox("sbx_workspace_service_automatic");
     automatic_parent.name = "workspace-service-automatic".into();
-    automatic_parent.status = SandboxStatus::Installing;
+    automatic_parent.status = SandboxStatus::Provisioning;
     automatic_parent.profile.content.workspace_profiles = vec![automatic_reference.clone()];
     sandbox_store
         .create_sandbox(automatic_parent.clone())
@@ -239,7 +239,7 @@ async fn sandbox_profile_workspace_rejects_a_forged_durable_slot_reference() {
     let (client, name) = database("workspace_origin_forged").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = sandbox("sbx_workspace_origin_forged");
-    parent.status = SandboxStatus::Installing;
+    parent.status = SandboxStatus::Provisioning;
     parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
         WorkspaceProfileId("wkp_expected".into()),
         7,
@@ -280,7 +280,7 @@ async fn durable_parent_slot_change_rejects_an_obsolete_workspace_replay() {
     let (client, name) = database("workspace_origin_changed").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut stale_parent = sandbox("sbx_workspace_origin_changed");
-    stale_parent.status = SandboxStatus::Installing;
+    stale_parent.status = SandboxStatus::Provisioning;
     let mut first = workspace(&stale_parent, "wks_origin_obsolete", "obsolete-project");
     first.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     stale_parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(

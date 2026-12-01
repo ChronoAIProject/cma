@@ -6,7 +6,7 @@ use layer2_core::profiles::{
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::{
     RepositoryCredentialRequirement, Sandbox, SandboxOrigin, SandboxRuntimeImageOrigin,
-    SandboxStatus, SandboxStoreError, SandboxWorkStep,
+    SandboxStatus, SandboxStoreError,
 };
 use mongodb::{bson::doc, ClientSession};
 
@@ -92,20 +92,14 @@ fn qualify_successor(current: &Sandbox, at: &str) -> Result<Sandbox, SandboxStor
 }
 
 fn original_image(sandbox: &Sandbox) -> Option<&str> {
-    // Managed credentials schedule their next rotation during activation.
-    // An unclaimed wait is idle for retained image rotation as well.
     if !matches!(
         sandbox.status,
         SandboxStatus::Active | SandboxStatus::Paused
     ) || sandbox.lifecycle.runtime_image_origin.is_some()
         || sandbox.lifecycle.custom_runtime.is_some()
         || sandbox.lifecycle.runtime_migration_admission.is_some()
-        || sandbox.lifecycle.operation.is_some()
-        || sandbox.work.lease.is_some()
-        || !matches!(
-            sandbox.work.step,
-            SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-        )
+        || sandbox.in_flight_operation().is_some()
+        || sandbox.credential.pending.is_some()
     {
         return None;
     }

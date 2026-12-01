@@ -2,10 +2,9 @@ use layer2_core::ids::SubjectId;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord,
-    AgentStatus, AgentStopReason, AgentWorkStep, RuntimeBinding, SandboxCheckpointConversation,
+    AgentStatus, AgentStopReason, RuntimeBinding, SandboxCheckpointConversation,
     SandboxCheckpointRef, SandboxEventKind, SandboxImageRotationPhase, SandboxLifecycleOperation,
-    SandboxPausePhase, SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, SandboxWorkStep,
-    TypedFailure,
+    SandboxPausePhase, SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, TypedFailure,
 };
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
 use mongodb::options::ClientOptions;

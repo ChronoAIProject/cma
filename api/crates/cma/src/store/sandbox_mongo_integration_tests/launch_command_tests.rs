@@ -1,25 +1,108 @@
-use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
+use crate::store::outbox_debts::{DebtResource, DebtWriter, Origin};
+use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use std::sync::Arc;
 
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     SandboxLaunchCommand, SandboxLaunchCommandDisposition, SandboxLaunchCommandResult,
     SandboxLaunchCommandStore,
 };
 use layer2_core::sandbox::{
-    RuntimeBinding, SandboxCheckpointRef, SandboxLifecycleOperation, SandboxReviveCause,
+    ProvisioningExecution, RuntimeBinding, SandboxCheckpointRef, SandboxCredentialSource,
+    SandboxLifecycleOperation, SandboxReviveCause,
 };
 use layer3_adapter::{CheckpointReceipt, WriterState};
 
 use super::*;
 
 const BOUND_AT: &str = "2026-09-05T00:00:30Z";
+const WORKSPACE_PIN: &str = "op_create_workspace";
+const ADDITIONAL_WORKSPACE_PINS: &str = "op_create_additional_workspaces";
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
+    check_concurrent_repair(true, SandboxCredentialSource::Managed).await;
+    check_concurrent_repair(false, SandboxCredentialSource::Managed).await;
+    check_concurrent_repair(
+        false,
+        SandboxCredentialSource::Provided {
+            key_sha256: "a".repeat(64),
+        },
+    )
+    .await;
+}
+
+async fn check_concurrent_repair(
+    numbered_predecessor: bool,
+    credential_source: SandboxCredentialSource,
+) {
     let (client, name) = database("launch_repair").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let failed = admit_failed(&store, "atomic", "launch-atomic").await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let profiles = install_workspace_profiles(&client, &name, numbered_predecessor).await;
+    let (failed, predecessor_guard) = fail_launch(
+        &store,
+        "atomic",
+        "launch-atomic",
+        true,
+        credential_source,
+        numbered_predecessor,
+        &profiles,
+    )
+    .await;
+    let mut requested = workspace(&failed, "wks_launch_requested", "requested-project");
+    requested.origin = WorkspaceOrigin::Trigger {
+        launch_id: "launch-atomic".into(),
+    };
+    requested.profile.digest =
+        layer2_core::profiles::content_digest(&requested.profile.content).unwrap();
+    store.create_workspace(requested.clone()).await.unwrap();
+    let original_keys = failed.operation_lease().map_or_else(
+        || {
+            layer2_core::DeterministicKeyTree::new(
+                failed.id.as_str(),
+                format!("create:{}", failed.id),
+                1,
+            )
+        },
+        |lease| lease.effect_keys(failed.id.as_str()),
+    );
+    let default_id = WorkspaceId(format!(
+        "wks_{}",
+        original_keys.supervisor_operation_key("default-workspace"),
+    ));
+    let mut default = workspace(&failed, default_id.as_str(), "default-project");
+    default.profile = profiles[0].clone();
+    let pin = doc! {
+        "id": default.id.as_str(),
+        "profile": mongodb::bson::serialize_to_document(&default.profile).unwrap(),
+    };
+    let mut seeds = doc! { WORKSPACE_PIN: &pin };
+    if let [_, additional] = profiles.as_slice() {
+        seeds.insert(
+            ADDITIONAL_WORKSPACE_PINS,
+            vec![additional_workspace_pin(
+                &failed,
+                failed.operation_lease().unwrap(),
+                additional,
+            )],
+        );
+    }
+    let result = store
+        .sandboxes
+        .update_one(
+            doc! { "_id": failed.id.as_str(), "status": "failed" },
+            doc! { "$set": seeds },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.matched_count, 1);
+    if numbered_predecessor {
+        assert_refuses_missing_epoch(&store, &failed).await;
+        assert_repair_rolls_back_when_event_is_rejected(&store, &failed).await;
+        assert_refuses_occupied_default(&store, &failed, &default).await;
+    }
 
     let results = futures_util::future::join_all((0..16).map(|_| {
         let store = store.clone();
@@ -38,10 +121,13 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
     .await;
     let mut scheduled = 0;
     let mut replayed = 0;
+    let replacement = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let stored = replacement.get_sandbox(&failed.id).await.unwrap().unwrap();
     for result in results {
         let SandboxLaunchCommandResult::Accepted(outcome) = result.unwrap() else {
             panic!("eligible repair was refused");
         };
+        assert_eq!(outcome.sandbox, stored);
         match outcome.disposition {
             SandboxLaunchCommandDisposition::Scheduled => scheduled += 1,
             SandboxLaunchCommandDisposition::AlreadyScheduled => replayed += 1,
@@ -51,13 +137,51 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
         }
     }
     assert_eq!((scheduled, replayed), (1, 15));
+    let row = sandbox_row(&replacement, &failed).await;
+    assert_eq!(row.get_document(WORKSPACE_PIN).unwrap(), &pin);
+    assert_eq!(
+        replacement.get_workspace(&requested.id).await.unwrap(),
+        Some(requested)
+    );
+    assert!(replacement
+        .get_workspace(&default.id)
+        .await
+        .unwrap()
+        .is_none());
 
-    let stored = store.get_sandbox(&failed.id).await.unwrap().unwrap();
     assert_eq!(stored.revision, failed.revision + 1);
-    assert_eq!(stored.status, SandboxStatus::Installing);
+    assert_eq!(stored.status, SandboxStatus::Provisioning);
     assert_eq!(stored.failure, None);
+    assert_eq!(stored.origin, failed.origin);
+    assert_eq!(stored.credential, failed.credential);
     assert_eq!(stored.runtime, failed.runtime);
-    assert_eq!(stored.work.step, SandboxWorkStep::MintInitialCredential);
+    assert_eq!(stored.lifecycle.home, failed.lifecycle.home);
+    assert_eq!(stored.work.execution, failed.work.execution);
+    let lease = stored
+        .in_flight_operation()
+        .expect("repair must publish an active lease");
+    assert_eq!(lease.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    if let [_, additional] = profiles.as_slice() {
+        assert_eq!(
+            row.get_array(ADDITIONAL_WORKSPACE_PINS).unwrap().as_slice(),
+            &[Bson::Document(additional_workspace_pin(
+                &stored, lease, additional
+            ))],
+        );
+        assert_ne!(
+            additional_workspace_pin(&stored, lease, additional),
+            additional_workspace_pin(&failed, failed.operation_lease().unwrap(), additional),
+        );
+    }
+    let predecessor = failed.operation_lease().map_or(0, |lease| lease.op_fence);
+    assert_eq!(lease.op_fence, predecessor + 1);
+    let admitted_at =
+        lease.lease_until_ms - i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap();
+    assert_eq!(
+        lease.deadline_at_ms - admitted_at,
+        i64::try_from(MajorOpKind::ProvisionSandbox.hard_deadline().as_millis()).unwrap()
+    );
     let events = store.sandbox_events(&failed.id, 0, 20).await.unwrap();
     assert_eq!(events.len(), 2);
     assert_eq!((events[0].seq, events[1].seq), (1, 2));
@@ -65,25 +189,61 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
         events[1].kind,
         SandboxEventKind::StatusChanged {
             from: SandboxStatus::Failed,
-            to: SandboxStatus::Installing,
+            to: SandboxStatus::Provisioning,
         }
     );
-    assert_eq!(
-        store.due_sandbox_work(MINUTE, 10).await.unwrap(),
-        vec![failed.id.clone()]
-    );
-    let claimed = store
-        .claim_sandbox_work(
-            &failed.id,
-            "launch-repair-worker",
-            MINUTE.into(),
-            work_lease_deadline(),
-        )
+    let shard = layer2_core::sandbox_shard_id(failed.id.as_str());
+    let view = store
+        .sandbox_admission_routing()
+        .unwrap()
+        .snapshot(tokio::time::Instant::now())
+        .unwrap();
+    let scope = view.work_scope().unwrap();
+    assert_eq!(lease.owner_member, scope.member_instance_id);
+    assert!(scope.buckets.contains(&shard));
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let due = replacement
+        .due_sandbox_operations(&scope, now_ms, None, 10)
+        .await
+        .unwrap();
+    let [candidate] = due.candidates.as_slice() else {
+        panic!("the admitted Launch repair must be visible in its member bucket");
+    };
+    assert!(scope.accepts(candidate));
+    assert_eq!(candidate.id, failed.id);
+    assert!(due.next.is_none());
+    let observed = replacement
+        .read_admitted_sandbox_operation(&failed.id, shard)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, SandboxWorkStep::MintInitialCredential);
-    assert_eq!(claimed.runtime, failed.runtime);
+    assert_eq!(&observed.lease, lease);
+    assert_eq!(
+        observed.owner_epoch,
+        if numbered_predecessor { 8 } else { 1 }
+    );
+    assert_eq!(observed.runtime_generation, 1);
+    assert_eq!(observed.attempt, 0);
+    assert_eq!(
+        replacement
+            .read_cold_create_workspace(&observed)
+            .await
+            .unwrap(),
+        Some((stored.clone(), default.id, default.profile)),
+    );
+    let debt = credential_debt(&replacement, &stored, lease).await;
+    if failed.credential.source.is_managed() {
+        assert_eq!(debt.unwrap().get_str("status").unwrap(), "guard_pending");
+    } else {
+        assert!(debt.is_none());
+    }
+    if let Some(guard) = predecessor_guard {
+        let predecessor = failed.operation_lease().unwrap();
+        assert_eq!(
+            credential_debt(&replacement, &failed, predecessor).await,
+            Some(guard)
+        );
+    }
     client.database(&name).drop().await.unwrap();
 }
 
@@ -92,7 +252,8 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
 async fn repair_rejections_do_not_mutate_state_or_append_events() {
     let (client, name) = database("launch_repair_reject").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let failed = admit_failed(&store, "reject", "launch-reject").await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let failed = admit_failed(&store, "reject", "launch-reject", false).await;
     let events = store.sandbox_events(&failed.id, 0, 10).await.unwrap();
 
     assert_eq!(
@@ -119,7 +280,19 @@ async fn repair_rejections_do_not_mutate_state_or_append_events() {
         SandboxLaunchCommandResult::OriginMismatch
     );
 
-    let invalid = admit_failed(&store, "state", "launch-state").await;
+    assert_eq!(
+        store
+            .schedule_sandbox_launch_command(SandboxLaunchCommand::repair_service_grant(
+                failed.id.clone(),
+                failed.owner.clone(),
+                "launch-reject".into(),
+                MINUTE.into(),
+            ))
+            .await
+            .unwrap(),
+        SandboxLaunchCommandResult::NotEligible(failed.clone())
+    );
+    let invalid = admit_failed(&store, "state", "launch-state", true).await;
     let mut wrong_state = invalid.clone();
     wrong_state.failure.as_mut().unwrap().detail = "calendar".into();
     wrong_state.revision += 1;
@@ -160,7 +333,297 @@ async fn repair_rejections_do_not_mutate_state_or_append_events() {
             .len(),
         1
     );
+    let unpinned = admit_failed(
+        &store,
+        "missing-workspace",
+        "launch-missing-workspace",
+        true,
+    )
+    .await;
+    let before = sandbox_row(&store, &unpinned).await;
+    assert!(!before.contains_key(WORKSPACE_PIN));
+    let events = store.sandbox_events(&unpinned.id, 0, 10).await.unwrap();
+    for with_requested_workspace in [false, true] {
+        if with_requested_workspace {
+            let mut requested = workspace(&unpinned, "wks_unproven_default", "requested");
+            requested.origin = WorkspaceOrigin::Trigger {
+                launch_id: "launch-missing-workspace".into(),
+            };
+            requested.profile.digest =
+                layer2_core::profiles::content_digest(&requested.profile.content).unwrap();
+            store.create_workspace(requested).await.unwrap();
+        }
+        assert_eq!(
+            store
+                .schedule_sandbox_launch_command(SandboxLaunchCommand::repair_service_grant(
+                    unpinned.id.clone(),
+                    unpinned.owner.clone(),
+                    "launch-missing-workspace".into(),
+                    MINUTE.into(),
+                ))
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(sandbox_row(&store, &unpinned).await, before);
+        assert_eq!(
+            store.sandbox_events(&unpinned.id, 0, 10).await.unwrap(),
+            events
+        );
+    }
     client.database(&name).drop().await.unwrap();
+}
+
+async fn sandbox_row(store: &MongoSandboxStore, sandbox: &Sandbox) -> Document {
+    store
+        .sandboxes
+        .find_one(doc! { "_id": sandbox.id.as_str() })
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn install_workspace_profiles(
+    client: &Client,
+    database: &str,
+    include_additional: bool,
+) -> Vec<WorkspaceProfileSnapshot> {
+    let store = MongoProfileStore::open(client, database).await.unwrap();
+    let mut profiles = Vec::new();
+    for name in ["default-project", "additional-project"]
+        .into_iter()
+        .take(if include_additional { 2 } else { 1 })
+    {
+        let profile = WorkspaceProfile {
+            internal: false,
+            id: WorkspaceProfileId(format!("wkp_{name}")),
+            owner: SubjectId::new("owner"),
+            name: name.into(),
+            description: String::new(),
+            visibility: ProfileVisibility::Private,
+            forked_from: None,
+            uses_count: 0,
+            draft: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory { name: name.into() },
+                name: name.into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+            draft_version: 1,
+            created_at: NOW.into(),
+            updated_at: NOW.into(),
+            retired_at: None,
+        };
+        let id = profile.id.clone();
+        store.create_workspace_profile(profile).await.unwrap();
+        let revision = store
+            .publish_workspace_profile(&id, 1, NOW.into())
+            .await
+            .unwrap();
+        profiles.push(WorkspaceProfileSnapshot::from(&revision));
+    }
+    profiles
+}
+
+fn additional_workspace_pin(
+    sandbox: &Sandbox,
+    lease: &ActiveOpLease,
+    profile: &WorkspaceProfileSnapshot,
+) -> Document {
+    let key = lease
+        .effect_keys(sandbox.id.as_str())
+        .supervisor_operation_key("profile-workspace-1");
+    doc! {
+        "index": 1_i32,
+        "id": format!("wks_{key}"),
+        "profile": mongodb::bson::serialize_to_document(profile).unwrap(),
+    }
+}
+
+async fn assert_refuses_occupied_default(
+    store: &MongoSandboxStore,
+    failed: &Sandbox,
+    default: &Workspace,
+) {
+    store.create_workspace(default.clone()).await.unwrap();
+    let before = sandbox_row(store, failed).await;
+    let events = store.sandbox_events(&failed.id, 0, 20).await.unwrap();
+    assert_eq!(
+        store
+            .schedule_sandbox_launch_command(SandboxLaunchCommand::repair_service_grant(
+                failed.id.clone(),
+                failed.owner.clone(),
+                "launch-atomic".into(),
+                MINUTE.into(),
+            ))
+            .await,
+        Err(SandboxStoreError::Conflict),
+    );
+    assert_eq!(sandbox_row(store, failed).await, before);
+    assert_eq!(
+        store.sandbox_events(&failed.id, 0, 20).await.unwrap(),
+        events
+    );
+    assert_eq!(
+        store.get_workspace(&default.id).await.unwrap().as_ref(),
+        Some(default)
+    );
+    let removed = store
+        .workspaces
+        .delete_one(doc! { "_id": default.id.as_str() })
+        .await
+        .unwrap();
+    assert_eq!(removed.deleted_count, 1);
+}
+
+async fn credential_debt(
+    store: &MongoSandboxStore,
+    sandbox: &Sandbox,
+    lease: &ActiveOpLease,
+) -> Option<Document> {
+    let debt_id = lease
+        .effect_keys(sandbox.id.as_str())
+        .compensation_debt_key(layer2_core::CompensationDebtKind::CredentialRevoke);
+    store
+        .client
+        .database(&store.sandboxes.namespace().db)
+        .collection::<Document>("outbox_debts")
+        .find_one(
+            doc! { "_id": debt_id, "owner_id": sandbox.owner.as_str(), "op_id": &lease.op_id },
+        )
+        .await
+        .unwrap()
+}
+
+async fn seed_numbered_predecessor(store: &MongoSandboxStore, id: &SandboxId) -> Document {
+    let sandbox = store.get_sandbox(id).await.unwrap().unwrap();
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let lease = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        "launch-fixture-predecessor".into(),
+        MajorOpKind::ProvisionSandbox,
+        "launch-fixture-am".into(),
+        now_ms,
+    )
+    .unwrap();
+    let mut session = store.client.start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .unwrap();
+    let write = store
+        .sandboxes
+        .update_one(
+            doc! { "_id": id.as_str(), "status": "provisioning" },
+            doc! { "$set": {
+                "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+                "owner_epoch": 7_i64,
+            }},
+        )
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert_eq!(write.matched_count, 1);
+    let origin = Origin {
+        resource: DebtResource::Sandbox(id.clone()),
+        sandbox_id: id.clone(),
+        owner_id: sandbox.owner.clone(),
+        op_id: lease.op_id.clone(),
+        op_fence: lease.originating_fence(),
+        write_fence: lease.op_fence,
+    };
+    store
+        .outbox_debts()
+        .put_guard(
+            &mut session,
+            &origin,
+            &lease.effect_keys(id.as_str()).credential_issuance_key(),
+            now_ms,
+        )
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+    credential_debt(store, &sandbox, &lease).await.unwrap()
+}
+
+async fn assert_refuses_missing_epoch(store: &MongoSandboxStore, failed: &Sandbox) {
+    assert!(failed.operation_lease().is_some());
+    let filter = doc! { "_id": failed.id.as_str(), "status": "failed" };
+    let events = store.sandbox_events(&failed.id, 0, 20).await.unwrap();
+    for update in [
+        doc! { "$unset": { "owner_epoch": "" } },
+        doc! { "$set": { "owner_epoch": Bson::Null } },
+    ] {
+        let write = store
+            .sandboxes
+            .update_one(filter.clone(), update)
+            .await
+            .unwrap();
+        assert_eq!(write.matched_count, 1);
+        let before = sandbox_row(store, failed).await;
+        let result = store
+            .schedule_sandbox_launch_command(SandboxLaunchCommand::repair_service_grant(
+                failed.id.clone(),
+                failed.owner.clone(),
+                "launch-atomic".into(),
+                MINUTE.into(),
+            ))
+            .await;
+        assert!(
+            matches!(result, Err(SandboxStoreError::Corrupt(message)) if message == "invalid Sandbox receiver epoch")
+        );
+        assert_eq!(sandbox_row(store, failed).await, before);
+        assert_eq!(
+            store.sandbox_events(&failed.id, 0, 20).await.unwrap(),
+            events
+        );
+    }
+    let restored = store
+        .sandboxes
+        .update_one(filter, doc! { "$set": { "owner_epoch": 7_i64 } })
+        .await
+        .unwrap();
+    assert_eq!(restored.matched_count, 1);
+}
+
+async fn assert_repair_rolls_back_when_event_is_rejected(
+    store: &MongoSandboxStore,
+    failed: &Sandbox,
+) {
+    let db = store.client.database(&store.sandbox_events.namespace().db);
+    let debts = db.collection::<Document>("outbox_debts");
+    let debt_filter = doc! { "sandbox_id": failed.id.as_str() };
+    let before = sandbox_row(store, failed).await;
+    let events = store.sandbox_events(&failed.id, 0, 20).await.unwrap();
+    let debt_count = debts.count_documents(debt_filter.clone()).await.unwrap();
+    db.run_command(doc! {
+        "collMod": store.sandbox_events.name(),
+        "validator": { "seq": { "$ne": 2_i64 } },
+        "validationLevel": "strict",
+        "validationAction": "error",
+    })
+    .await
+    .unwrap();
+    let result = store
+        .schedule_sandbox_launch_command(SandboxLaunchCommand::repair_service_grant(
+            failed.id.clone(),
+            failed.owner.clone(),
+            "launch-atomic".into(),
+            MINUTE.into(),
+        ))
+        .await;
+    db.run_command(doc! { "collMod": store.sandbox_events.name(), "validator": {} })
+        .await
+        .unwrap();
+    assert!(matches!(result, Err(SandboxStoreError::Unavailable(detail))
+        if detail.contains("Document failed validation")));
+    assert_eq!(sandbox_row(store, failed).await, before);
+    assert_eq!(
+        store.sandbox_events(&failed.id, 0, 20).await.unwrap(),
+        events
+    );
+    assert_eq!(
+        debts.count_documents(debt_filter).await.unwrap(),
+        debt_count
+    );
 }
 
 #[tokio::test]
@@ -261,10 +724,49 @@ async fn launch_revive_persists_trigger_cause_and_honors_reuse_origin_mode() {
     client.database(&name).drop().await.unwrap();
 }
 
-async fn admit_failed(store: &MongoSandboxStore, suffix: &str, launch_id: &str) -> Sandbox {
-    let fresh = fresh_launch_sandbox(suffix, launch_id);
-    admit(store, fresh.clone()).await;
-    let mut failed = fresh;
+async fn admit_failed(
+    store: &MongoSandboxStore,
+    suffix: &str,
+    launch_id: &str,
+    scoped_home: bool,
+) -> Sandbox {
+    fail_launch(
+        store,
+        suffix,
+        launch_id,
+        scoped_home,
+        SandboxCredentialSource::Managed,
+        false,
+        &[],
+    )
+    .await
+    .0
+}
+
+async fn fail_launch(
+    store: &MongoSandboxStore,
+    suffix: &str,
+    launch_id: &str,
+    scoped_home: bool,
+    credential_source: SandboxCredentialSource,
+    numbered_predecessor: bool,
+    workspace_profiles: &[WorkspaceProfileSnapshot],
+) -> (Sandbox, Option<Document>) {
+    let mut fresh = fresh_launch_sandbox(suffix, launch_id);
+    fresh.credential.source = credential_source;
+    fresh.profile.content.workspace_profiles = workspace_profiles
+        .iter()
+        .map(|profile| WorkspaceProfileRef::new(profile.id.clone(), profile.revision))
+        .collect();
+    fresh.profile.digest = layer2_core::profiles::content_digest(&fresh.profile.content).unwrap();
+    let id = fresh.id.clone();
+    seed_launch(store, &fresh).await;
+    let predecessor_guard = if numbered_predecessor {
+        Some(seed_numbered_predecessor(store, &id).await)
+    } else {
+        None
+    };
+    let mut failed = store.get_sandbox(&id).await.unwrap().unwrap();
     failed.status = SandboxStatus::Failed;
     failed.failure = Some(TypedFailure {
         class: "service_not_granted".into(),
@@ -278,21 +780,31 @@ async fn admit_failed(store: &MongoSandboxStore, suffix: &str, launch_id: &str) 
         bound_at: BOUND_AT.into(),
     });
     failed.lifecycle.runtime_generation_high_water = 1;
-    failed.work = SandboxWorkState::new(SandboxWorkStep::None, MINUTE.into());
+    failed.work = SandboxWorkState::settled(MINUTE.into());
+    if scoped_home {
+        let home = native_home(&failed.id);
+        let pool = &home.native_pool.as_ref().unwrap().request.pool;
+        let runtime = failed.runtime.as_mut().unwrap();
+        runtime.boot_id = Some("a".repeat(32));
+        runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+        runtime.runtime_version.clone_from(&pool.spec.image.uri);
+        failed.lifecycle.home = Some(Box::new(home));
+        failed.work.execution = Some(ProvisioningExecution::default());
+    }
     failed.updated_at = MINUTE.into();
     failed.revision = 2;
     store.save_sandbox(1, failed.clone()).await.unwrap();
-    failed
+    (failed, predecessor_guard)
 }
 
 async fn admit_paused(store: &MongoSandboxStore, suffix: &str, launch_id: &str) -> Sandbox {
     let fresh = fresh_launch_sandbox(suffix, launch_id);
-    admit(store, fresh.clone()).await;
+    seed_launch(store, &fresh).await;
     let mut paused = fresh;
     paused.status = SandboxStatus::Paused;
     paused.credential = sandbox("credential-template").credential;
     paused.credential.reaches = paused.profile.content.service_scopes.clone();
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, MINUTE.into());
+    paused.work = SandboxWorkState::settled(MINUTE.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(1));
     paused.updated_at = MINUTE.into();
     paused.revision = 2;
@@ -301,15 +813,18 @@ async fn admit_paused(store: &MongoSandboxStore, suffix: &str, launch_id: &str) 
     paused
 }
 
-async fn admit(store: &MongoSandboxStore, sandbox: Sandbox) {
-    let name = sandbox.name.clone();
-    store
-        .admit_sandbox(
-            SandboxAdmission::new(sandbox, SandboxAdmissionName::Exact(name), 100, NOW.into())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+async fn seed_launch(store: &MongoSandboxStore, sandbox: &Sandbox) {
+    // Reproduce the persisted shape of a Launch admitted before numbered Create.
+    let parent = crate::store::sandboxes::sandbox_document(sandbox, 1).unwrap();
+    let event = crate::store::sandbox_events::event_document(&SandboxEvent {
+        sandbox_id: sandbox.id.clone(),
+        seq: 1,
+        appended_at: NOW.into(),
+        kind: SandboxEventKind::Created,
+    })
+    .unwrap();
+    store.sandboxes.insert_one(parent).await.unwrap();
+    store.sandbox_events.insert_one(event).await.unwrap();
 }
 
 fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
@@ -329,7 +844,7 @@ fn manual_paused(suffix: &str) -> Sandbox {
     value.name = format!("launch-{suffix}");
     value.status = SandboxStatus::Paused;
     value.runtime = None;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, MINUTE.into());
+    value.work = SandboxWorkState::settled(MINUTE.into());
     value.lifecycle.checkpoints.latest = Some(checkpoint(2));
     value
 }

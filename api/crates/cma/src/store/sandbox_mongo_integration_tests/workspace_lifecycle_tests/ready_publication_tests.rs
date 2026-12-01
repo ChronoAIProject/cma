@@ -114,9 +114,9 @@ async fn ready_refuses_retiring_retired_and_missing_parent_without_event_or_wake
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ready_preserves_active_installing_progress_and_single_revision_publication() {
-    for status in [SandboxStatus::Active, SandboxStatus::Installing] {
+    for status in [SandboxStatus::Active, SandboxStatus::Provisioning] {
         let mut f = Fixture::new().await;
-        if status == SandboxStatus::Installing {
+        if status == SandboxStatus::Provisioning {
             f.parent.status = status;
             f.parent.revision += 1;
             f.peer.save_sandbox(1, f.parent.clone()).await.unwrap();

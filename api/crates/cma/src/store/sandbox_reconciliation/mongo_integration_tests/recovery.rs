@@ -100,7 +100,7 @@ async fn runtime_loss_recovers_checkpoint_agents_preserves_history_and_stops_new
     assert_eq!(parked.conversation.runtime_generation, Some(2));
     assert_eq!(parked.conversation.active_turn, None);
     assert_eq!(parked.work.lease, None);
-    assert_eq!(parked.work.step, AgentWorkStep::None);
+    assert!(parked.work.is_settled());
     let operation = parked.conversation.operation.unwrap();
     assert_eq!(operation.state, AgentOperationDelivery::RuntimeLost);
     assert_eq!(operation.write_confirmed_at, None);

@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::sandbox::store::SandboxTransaction;
 use layer3_adapter::{CheckpointReceipt, WriterState};
 
 #[tokio::test]
@@ -85,7 +84,7 @@ async fn binding_revival_with_shares(share_count: usize) {
         let revision = parent.revision;
         parent.status = SandboxStatus::Paused;
         parent.runtime = None;
-        parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+        parent.work = SandboxWorkState::settled(NOW.into());
         parent.lifecycle.checkpoints.latest = Some(
             SandboxCheckpointRef::seal(
                 &CheckpointReceipt {
@@ -133,22 +132,11 @@ async fn binding_revival_with_shares(share_count: usize) {
                 .save_binding_conversation(binding.revision, Some(2), conversation)
                 .await
                 .unwrap();
-            let mut next = parent.clone();
-            let at = layer2_core::now_rfc3339();
-            next.begin_revive(SandboxReviveCause::AgentMessage, at.clone())
-                .unwrap();
-            let transaction = SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: Some(proof),
-                released_runtime: None,
-                expected_revision: parent.revision,
-                sandbox: Box::new(next),
-                event_at: at,
-                event: SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Paused,
-                    to: SandboxStatus::Reviving,
-                },
-            };
-            assert!(store.commit(transaction).await.is_err());
+            assert!(execution
+                .context
+                .prepare_command_input(proof)
+                .await
+                .is_err());
             assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
         } else {
             execution

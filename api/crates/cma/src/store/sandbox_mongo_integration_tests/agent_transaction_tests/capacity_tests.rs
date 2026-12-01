@@ -81,7 +81,10 @@ fn agent_log_reserves_allow_cleanup_completion_but_never_an_unbounded_retry() {
         );
 
         let mut skipped = mutation.clone();
-        skipped.agent.work.step = AgentWorkStep::None;
+        skipped
+            .agent
+            .work
+            .settle(skipped.agent.work.ready_at.clone());
         assert_eq!(
             publication_capacity(&current, &skipped),
             AppendCapacity::Normal
@@ -101,7 +104,7 @@ fn agent_log_reconnect_does_not_consume_terminal_cleanup_headroom() {
     let mut current = conversation_agent_for_rules("agt_connection_capacity");
     current.work.step = AgentWorkStep::PublishConnection;
     let mut next = current.clone();
-    next.work.step = AgentWorkStep::None;
+    next.work.settle(next.work.ready_at.clone());
     next.updated_at = MINUTE.into();
     let mutation = AgentWorkMutation {
         expected_agent_revision: current.revision,

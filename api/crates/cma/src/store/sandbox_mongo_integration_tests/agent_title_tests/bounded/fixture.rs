@@ -39,7 +39,7 @@ impl Fixture {
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let mut agent = agent_for_worker("agt_title_prefix", NOW);
         agent.status = AgentStatus::Ready;
-        agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+        agent.work = AgentWorkState::settled(NOW.into());
         agent.conversation.conversation_id = Some("title-prefix-conversation".into());
         agent.conversation.runtime_generation = Some(1);
         if setup {

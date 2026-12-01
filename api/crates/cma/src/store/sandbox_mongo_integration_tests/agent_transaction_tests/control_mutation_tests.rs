@@ -62,7 +62,7 @@ async fn agent_control_delete_schedules_once_and_hides_foreign_owners() {
     let (parent, _, claimed) = claimed_agent_work_fixture(&store, "control_delete").await;
     let expected_revision = claimed.revision;
     let mut stopped = claimed;
-    stopped.work.schedule(AgentWorkStep::None, MINUTE.into());
+    stopped.work.settle(MINUTE.into());
     stopped
         .transition(
             AgentStatus::Stopped,

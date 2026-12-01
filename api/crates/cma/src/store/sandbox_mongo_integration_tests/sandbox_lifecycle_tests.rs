@@ -209,7 +209,7 @@ pub(in crate::store) async fn claimed_pause_fixture_at(
         bound_at: NOW.into(),
     });
     value.lifecycle.runtime_generation_high_water = 1;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    value.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(value.clone()).await.unwrap();
     let agents = vec![
         lifecycle_agent(&value, &format!("agt_{suffix}_a"), "conversation-a"),
@@ -246,7 +246,7 @@ fn lifecycle_agent(sandbox: &Sandbox, id: &str, conversation_id: &str) -> Agent 
     agent.conversation.conversation_id = Some(conversation_id.into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 0;
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    agent.work = AgentWorkState::settled(NOW.into());
     agent.ready_at = Some(NOW.into());
     agent
 }

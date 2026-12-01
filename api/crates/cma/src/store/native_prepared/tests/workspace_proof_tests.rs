@@ -135,6 +135,105 @@ pub(super) fn prepared_claim(parent: &Sandbox, holder: &str) -> ActiveOpLease {
     .unwrap()
 }
 
+#[test]
+fn initialized_workspace_proof_round_trips_and_rejects_changed_authority() {
+    use layer2_core::operation_keys::DeterministicKeyTree;
+    use layer3_adapter::wire::v4::{
+        CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceReceipt,
+        InitializeWorkspaceRequest, InitializeWorkspaceResponse, MutationProvenance,
+        PublishedWorkspace, RuntimeIdentity, WorkspacePlan,
+    };
+
+    let record = prepared_record();
+    let payload = &record.payload;
+    let runtime = payload.runtime.as_ref().unwrap();
+    let workspace_id = payload.workspaces[0].id.to_string();
+    let (prepare, setup) = workspace_proof::requests(payload).unwrap();
+    let effect_id = DeterministicKeyTree::new(
+        payload.id.as_str(),
+        format!("native-preparation:{}", payload.id),
+        1,
+    )
+    .supervisor_operation_key("initialize_workspace")
+    .to_string();
+    let request = InitializeWorkspaceRequest::new_v4(
+        2,
+        InitializeWorkspacePayload {
+            rt_op_id: effect_id.clone(),
+            workspace: WorkspacePlan {
+                workspace_id: workspace_id.clone(),
+                name: prepare.name,
+                source: prepare.source,
+                clone_depth: prepare.clone_depth,
+                repository_connection_id: None,
+            },
+            setup: CommandPlan {
+                commands: setup.commands,
+                timeout_seconds: setup.timeout_seconds,
+                total_timeout_seconds: setup.total_timeout_seconds,
+                output_limit_bytes: setup.output_limit_bytes,
+            },
+        },
+        MutationProvenance {
+            originating_fence: 1,
+            runtime: RuntimeIdentity {
+                sandbox_id: payload.id.to_string(),
+                generation: runtime.provision_generation.unwrap(),
+                home_identity: payload
+                    .home
+                    .as_ref()
+                    .unwrap()
+                    .attachment()
+                    .unwrap()
+                    .identity()
+                    .unwrap(),
+                boot_id: runtime.boot_id.clone().unwrap(),
+            },
+            workspace_id: Some(workspace_id.clone()),
+        },
+    );
+    let response = InitializeWorkspaceResponse::new(
+        2,
+        InitializeWorkspaceReceipt {
+            rt_op_id: effect_id,
+            workspace: PublishedWorkspace {
+                workspace_id,
+                name: "workspace".into(),
+                path: "/home/cma/workspace".into(),
+                resolved_commit: payload.workspaces[0].resolved_commit.clone().unwrap(),
+                source_commit: None,
+            },
+            setup_commands: vec![],
+        },
+    );
+    let proof =
+        NativePreparedWorkspaceProof::initialized(payload, &request, response.clone()).unwrap();
+    let stored = workspace_proof::document(&record, Some(&proof)).unwrap();
+    assert_eq!(
+        workspace_proof::read(&stored, payload).unwrap(),
+        Some(proof)
+    );
+
+    let mut stale = response.clone();
+    stale.authority_fence = 1;
+    assert!(NativePreparedWorkspaceProof::initialized(payload, &request, stale).is_err());
+
+    let mut foreign = request.clone();
+    foreign.provenance.as_mut().unwrap().runtime.boot_id = "c".repeat(32);
+    assert!(NativePreparedWorkspaceProof::initialized(payload, &foreign, response).is_err());
+
+    let mut corrupted = stored;
+    corrupted
+        .get_document_mut(workspace_proof::FIELD)
+        .unwrap()
+        .get_document_mut("initialization")
+        .unwrap()
+        .get_document_mut("response")
+        .unwrap()
+        .insert("authority_fence", 1_i64);
+    assert!(workspace_proof::read(&corrupted, payload).is_err());
+}
+
 fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     let (sandbox_profile, workspace_profile) = actual_profiles(&record.plan);
     let mut parent = crate::store::agent_access_fixtures::sandbox("workspace-proof");
@@ -168,7 +267,7 @@ fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     workspace.source = WorkspaceSource::Empty;
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    workspace.work = WorkspaceWorkState::pending(NOW.into());
     workspace.work.execution = Some(record.payload.plan.execution);
     workspace
         .work
@@ -314,7 +413,7 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    candidate.work = WorkspaceWorkState::pending(NOW.into());
     let WorkspaceAdmissionResult::Created(workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,

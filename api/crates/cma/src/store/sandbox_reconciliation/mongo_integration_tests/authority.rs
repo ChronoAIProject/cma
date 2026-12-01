@@ -6,12 +6,10 @@ async fn runtime_authority_pages_every_owner_and_lifecycle_state_and_validates_r
     let (client, name, store) = database().await;
     let states = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
         SandboxStatus::Retiring,

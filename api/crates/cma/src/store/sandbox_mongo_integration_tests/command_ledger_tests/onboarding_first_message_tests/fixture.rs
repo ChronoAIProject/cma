@@ -132,7 +132,7 @@ impl Fixture {
     pub(super) async fn from_agent(
         client: Client,
         database: String,
-        mut agent: Agent,
+        agent: Agent,
         lose_ack: bool,
     ) -> Self {
         let binding = agent
@@ -156,41 +156,6 @@ impl Fixture {
             store.agent_commands.count_documents(doc! {}).await.unwrap(),
             1
         );
-        let now = layer2_core::now_rfc3339();
-        let mut worktree = store
-            .get_worktree(&agent.worktree_id)
-            .await
-            .unwrap()
-            .unwrap();
-        worktree.status = WorktreeStatus::Ready;
-        worktree.revision += 1;
-        store
-            .worktrees
-            .replace_one(
-                doc! { "_id": worktree.id.as_str() },
-                crate::store::worktrees::worktree_document(&worktree).unwrap(),
-            )
-            .await
-            .unwrap();
-        agent.status = AgentStatus::Ready;
-        agent.ready_at = Some(now.clone());
-        agent.conversation.conversation_id = Some("onboarding-conversation".into());
-        agent.conversation.runtime_generation = Some(1);
-        agent.work = AgentWorkState::new(AgentWorkStep::DispatchFirstMessage, now.clone());
-        let expiry = layer2_core::rfc3339_at(
-            std::time::SystemTime::now() + std::time::Duration::from_secs(60),
-        );
-        agent.work.claim("startup".into(), &now, expiry).unwrap();
-        agent.revision += 1;
-        agent.updated_at = now.clone();
-        store
-            .agents
-            .update_one(
-                doc! { "_id": agent.id.as_str() },
-                doc! { "$set": crate::store::agents::agent_replacement_fields(&agent).unwrap() },
-            )
-            .await
-            .unwrap();
         let effects = Arc::new(Mutex::new(Vec::new()));
         let received = effects.clone();
         let setup_send_gate = Arc::new(SetupSendGate::default());
@@ -219,18 +184,6 @@ impl Fixture {
             super::super::super::execution_tests::fixture_interruptible_command_execution(
                 &store, &agent, input,
             );
-        let operations: &AgentOperationService = &execution.operations;
-        assert!(matches!(
-            operations
-                .dispatch_queued_first_message(
-                    &agent.id,
-                    AgentWorkAuthority::new("startup".into(), 1).unwrap(),
-                )
-                .await
-                .unwrap(),
-            FirstMessageDispatchOutcome::CommonCommand(_)
-        ));
-        assert_eq!(sends.load(Ordering::SeqCst), 0);
         let worker =
             AgentCommandWorker::new(store.clone(), execution.clone(), "onboarding-worker".into())
                 .unwrap();
@@ -247,16 +200,14 @@ impl Fixture {
             Some(source.clone())
         );
         assert_eq!(sends.load(Ordering::SeqCst), 0);
-        agent.work = AgentWorkState::new(AgentWorkStep::None, now);
-        agent.revision += 1;
-        store
-            .agents
-            .update_one(
-                doc! { "_id": agent.id.as_str() },
-                doc! { "$set": crate::store::agents::agent_replacement_fields(&agent).unwrap() },
-            )
+        let pending = store
+            .agent_commands
+            .find_one(doc! {"_id": source.receipt.envelope.command_id.as_str()})
             .await
+            .unwrap()
             .unwrap();
+        assert_eq!(pending.get_str("status").unwrap(), "pending_startup");
+        let agent = publish_startup(&store, &agent, &source.receipt).await;
 
         let access = Arc::new(ResourceAccessService::new(
             store.clone(),
@@ -342,6 +293,125 @@ impl Fixture {
     pub(super) async fn close(self) {
         self.client.database(&self.database).drop().await.unwrap();
     }
+}
+
+async fn publish_startup(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    receipt: &AdmissionReceipt,
+) -> Agent {
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{
+        AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery, AgentWorkerStore,
+        StartupWorkFilter,
+    };
+    use layer3_adapter::wire::v4::{
+        AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
+    };
+
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "onboarding-startup-fixture",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let now = SystemTime::now();
+    let holds = Default::default();
+    let page = store
+        .due_in(
+            &scope,
+            now,
+            None,
+            16,
+            AgentWorkDiscovery::new(&holds, StartupWorkFilter::All),
+        )
+        .await
+        .unwrap();
+    let candidate = page
+        .candidates
+        .iter()
+        .find(|candidate| candidate.id == agent.id)
+        .unwrap();
+    let claim = store
+        .claim_in(&scope, candidate, now, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.first_command.as_ref(), Some(receipt));
+    let effect_key = claim
+        .lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let base_commit = claim.workspace.resolved_commit.clone().unwrap();
+    let payload = OpenAgentCompletePayload {
+        rt_op_id: effect_key.to_string(),
+        resources: AgentResourcePlan {
+            agent_id: layer3_adapter::AgentSlot(agent.id.to_string()),
+            worktree: WorktreeTarget {
+                workspace: claim.workspace.id.to_string(),
+                name: claim.worktree.name.clone(),
+            },
+            base: base_commit.clone(),
+            files: vec![],
+            symlinks: vec![],
+            skills: vec![],
+        },
+        launch: AgentProcessPlan {
+            program: "fixture-agent".into(),
+            args: vec![],
+            env: Default::default(),
+        },
+    };
+    let proof = AgentStartupReady {
+        agent_id: agent.id.clone(),
+        effect_key: effect_key.to_string(),
+        open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
+        authority_fence: claim.lease.op_fence,
+        runtime_generation: 1,
+        conversation_id: "onboarding-conversation".into(),
+        worktree_path: claim.worktree.path.clone(),
+        worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
+        worktree_base_commit: base_commit,
+    };
+    let written = store
+        .agents
+        .update_one(
+            doc! {
+                "_id": agent.id.as_str(),
+                "status": "starting",
+                "op_lease.op_id": &claim.lease.op_id,
+                "op_lease.op_fence": i64::try_from(claim.lease.op_fence).unwrap(),
+            },
+            doc! { "$set": {
+                "startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(written.matched_count, 1);
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &layer2_core::rfc3339_at(now))
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed,
+    );
+    let published = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(published.status, AgentStatus::Ready);
+    assert_eq!(
+        published.conversation.conversation_id.as_deref(),
+        Some(proof.conversation_id.as_str())
+    );
+    let released = store
+        .get_command(&receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(released.receipt, *receipt);
+    assert_eq!(released.status, AgentResponseStatus::Queued);
+    published
 }
 
 pub(super) fn owner_context(subject: SubjectId) -> CallerContext {

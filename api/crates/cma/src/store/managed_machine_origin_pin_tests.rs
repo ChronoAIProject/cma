@@ -130,10 +130,7 @@ fn private_fixture(
             max_agents_per_workspace: 16,
         },
         lifecycle: Default::default(),
-        work: SandboxWorkState::new(
-            SandboxWorkStep::WaitForCredentialRotation,
-            "2026-09-05T12:00:00Z".into(),
-        ),
+        work: SandboxWorkState::settled("2026-09-05T12:00:00Z".into()),
         revision: 3,
         created_at: NOW.into(),
         updated_at: NOW.into(),

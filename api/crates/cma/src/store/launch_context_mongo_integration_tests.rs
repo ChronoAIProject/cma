@@ -11,10 +11,10 @@ use layer2_core::profiles::{
 };
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState, AgentWorkStep,
-    ConversationState, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep, TypedFailure, Workspace,
-    WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    Agent, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState, ConversationState, Sandbox,
+    SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus,
+    SandboxWorkState, SandboxWorkStep, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource,
+    WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::trigger_domain::{LaunchContextReader, LaunchResolutionError, TriggerId};
 use mongodb::Client;
@@ -429,7 +429,7 @@ fn workspace(
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, created_at.into()),
+        work: WorkspaceWorkState::settled(created_at.into()),
         next_worktree_number: 1,
         created_at: created_at.into(),
         ready_at: Some(created_at.into()),
@@ -486,7 +486,7 @@ fn agent(
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, created_at.into()),
+        work: AgentWorkState::settled(created_at.into()),
         failure: None,
         title: Some(format!("Agent {id}")),
         created_at: created_at.into(),

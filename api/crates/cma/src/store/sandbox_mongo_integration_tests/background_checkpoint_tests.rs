@@ -15,7 +15,7 @@ use std::time::Duration;
 
 fn parent() -> Sandbox {
     let mut sandbox = active_sandbox("sbx_background_checkpoint");
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     let mut home = SandboxHome::reserve(
         &sandbox.id,
         HomeVolumePolicy {

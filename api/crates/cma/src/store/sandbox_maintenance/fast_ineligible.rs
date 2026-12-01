@@ -86,7 +86,7 @@ mod tests {
     use layer2_core::ids::SandboxId;
     use layer2_core::sandbox::store::{InactivityPauseCause, SandboxInactivityPauseRequest};
     use layer2_core::sandbox::{
-        Sandbox, SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, SandboxWorkStep,
+        Sandbox, SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, SandboxWorkState,
         TypedFailure,
     };
 
@@ -117,8 +117,7 @@ mod tests {
 
     fn idle_active_sandbox(id: &str) -> Sandbox {
         let mut sandbox = active_sandbox(id);
-        sandbox.work.step = SandboxWorkStep::None;
-        sandbox.work.lease = None;
+        sandbox.work = SandboxWorkState::settled(sandbox.work.ready_at.clone());
         sandbox
     }
 
@@ -168,10 +167,7 @@ mod tests {
             other => {
                 let mut sandbox = idle_active_sandbox("fast_skip_status");
                 sandbox.status = other;
-                if matches!(
-                    other,
-                    SandboxStatus::Provisioning | SandboxStatus::Installing
-                ) {
+                if other == SandboxStatus::Provisioning {
                     sandbox.runtime = None;
                 }
                 sandbox
@@ -183,10 +179,8 @@ mod tests {
     fn non_active_non_pausing_sandboxes_short_circuit_unless_policy_revision_pinned() {
         for status in [
             SandboxStatus::Provisioning,
-            SandboxStatus::Installing,
             SandboxStatus::Paused,
             SandboxStatus::Reviving,
-            SandboxStatus::CredentialRotating,
             SandboxStatus::Rotating,
             SandboxStatus::Failed,
             SandboxStatus::Retiring,
