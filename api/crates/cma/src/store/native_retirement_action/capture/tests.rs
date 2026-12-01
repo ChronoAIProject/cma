@@ -218,6 +218,7 @@ fn historical_key_coverage_preserves_issuer_ambiguity() {
     assert!(!historical.covers_credential_key("historical-key", Some(2)));
     historical.credential.push(key("second-issuer"));
     assert!(!historical.covers_credential_key("historical-key", None));
+    assert!(!historical.covers_credential_key("unrelated-key", None));
 }
 
 #[tokio::test]
