@@ -2,7 +2,7 @@ use std::{io, sync::Arc};
 
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
-    http::{HeaderMap, StatusCode},
+    http::HeaderMap,
     response::Response,
     routing::post,
     Json, Router,
