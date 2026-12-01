@@ -283,10 +283,12 @@ fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut Shutdo
             .clone()
             .spawn_observations(shutdown.subscribe()),
     );
-    if let Some(discovery) = composition
-        .native_warm_pools
-        .spawn_cold_pool_discovery(shutdown.subscribe())
-    {
+    if let Some(discovery) = composition.agent_manager.as_ref().and_then(|manager| {
+        composition.native_warm_pools.spawn_cold_pool_discovery(
+            manager.coordinator.instance_id.clone(),
+            shutdown.subscribe(),
+        )
+    }) {
         shutdown.push("native_cold_pool_retirements", discovery);
     }
     shutdown.push(
