@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ResourceReading, RuntimeCredential};
+use crate::{AdapterError, ResourceReading, RuntimeCredential};
 use serde_json::json;
 
 #[test]
