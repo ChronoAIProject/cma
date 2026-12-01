@@ -62,9 +62,7 @@ async fn repeated_failure_policy_keeps_first_and_changed_class_full_audits() {
         mutation.appended_at = at.into();
         mutation.agent.updated_at = at.into();
         mutation.agent.work.ready_at = due.into();
-        if let AgentLogKind::WorkStepFailed { failure, .. } = &mut mutation.agent_logs[0] {
-            failure.class = class.into();
-        }
+        mutation.agent_logs = vec![fixture::retained_failure(f.agent.work.step, class)];
         scans::isolated_test(async {
             f.store.commit_agent_work(mutation).await.unwrap();
             assert_eq!(scans::snapshot(CALLER, true)[0], 1);

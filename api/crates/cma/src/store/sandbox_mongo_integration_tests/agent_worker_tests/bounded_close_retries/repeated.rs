@@ -36,11 +36,6 @@ async fn repeated_failure_scan_baseline() {
                     f.agent = claim(&f.store, &f.agent.id, &at).await;
                 }
                 let mut mutation = retry(&f.agent);
-                if let AgentLogKind::WorkStepFailed { step: logged, .. } =
-                    &mut mutation.agent_logs[0]
-                {
-                    *logged = step;
-                }
                 mutation.appended_at = at.clone();
                 mutation.agent.updated_at = at;
                 mutation.agent.work.ready_at = rfc3339_at(

@@ -205,6 +205,18 @@ pub(super) async fn claim(store: &MongoSandboxStore, id: &AgentId, at: &str) -> 
         .unwrap()
 }
 
+/// Historical diagnostic shape used by retained-history and rollback fixtures.
+pub(super) fn retained_failure(step: AgentWorkStep, class: &str) -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({
+            "type": "work_step_failed",
+            "step": step.operation_name(),
+            "failure": {"class": class, "detail": "retry"},
+        }),
+        preparation_failure: None,
+    }
+}
+
 pub(super) fn retry(agent: &Agent) -> AgentWorkMutation {
     let fence = agent.work.lease.as_ref().unwrap().fence;
     let mut next = agent.clone();
@@ -222,13 +234,7 @@ pub(super) fn retry(agent: &Agent) -> AgentWorkMutation {
         worktree: None,
         appended_at: MINUTE.into(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::CloseProcess,
-            failure: TypedFailure {
-                class: "runtime_unavailable".into(),
-                detail: "retry".into(),
-            },
-        }],
+        agent_logs: vec![retained_failure(agent.work.step, "runtime_unavailable")],
     }
 }
 

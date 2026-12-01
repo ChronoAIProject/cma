@@ -30,10 +30,7 @@ async fn seeded_step(step: AgentWorkStep) -> Fixture {
     // The first failure still appends. Separate bounded-close activation is
     // switched off here so this measurement includes its original full audit.
     f.store = f.store.with_bounded_close_retries(false);
-    let mut first = retry(&f.agent);
-    if let AgentLogKind::WorkStepFailed { step: logged, .. } = &mut first.agent_logs[0] {
-        *logged = step;
-    }
+    let first = retry(&f.agent);
     f.store.commit_agent_work(first).await.unwrap();
     f.agent = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
     f.store = f.store.with_bounded_close_retries(true);
@@ -248,9 +245,10 @@ async fn repeated_failure_restart_expiry_rollback_and_class_change() {
     changed.appended_at = "2026-09-05T00:08:00Z".into();
     changed.agent.updated_at = changed.appended_at.clone();
     changed.agent.work.ready_at = "2026-09-05T00:09:00Z".into();
-    if let AgentLogKind::WorkStepFailed { failure, .. } = &mut changed.agent_logs[0] {
-        failure.class = "different_class".into();
-    }
+    changed.agent_logs = vec![fixture::retained_failure(
+        f.agent.work.step,
+        "different_class",
+    )];
     f.store.commit_agent_work(changed).await.unwrap();
     f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:09:00Z").await;
     let tail = f

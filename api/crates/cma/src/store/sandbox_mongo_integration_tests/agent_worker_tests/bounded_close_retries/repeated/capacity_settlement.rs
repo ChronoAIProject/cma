@@ -12,13 +12,7 @@ async fn seeded(step: AgentWorkStep) -> Fixture {
     position(&mut f, step).await;
     // Keep the observed 10,001-row shape without duplicating 40 MiB of test
     // messages. Historical failures are legitimate retained, immutable rows.
-    let kind = retry(&f.agent).agent_logs.remove(0);
-    let kind = match kind {
-        AgentLogKind::WorkStepFailed { failure, .. } => {
-            AgentLogKind::WorkStepFailed { step, failure }
-        }
-        _ => unreachable!(),
-    };
+    let kind = fixture::retained_failure(step, "runtime_unavailable");
     let rows: Vec<_> = (f.agent.conversation.last_seq + 1..=10_000)
         .map(|seq| {
             log_document(&AgentLogEntry {
