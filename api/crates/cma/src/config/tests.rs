@@ -428,3 +428,8 @@ fn home_backup_expiry_cannot_enable_without_a_qualified_production_provider() {
     assert!(error.contains(key));
     assert!(error.contains("qualified deletion provider"));
 }
+
+#[test]
+fn registered_ci_coverage_probe() {
+    panic!("Synthetic known failure for coverage verification");
+}

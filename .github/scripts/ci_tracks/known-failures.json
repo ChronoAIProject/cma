@@ -75,5 +75,12 @@
     "reason": "The fixture anchors its parent lease to an elapsed timestamp, so the claim conflicts.",
     "since_commit": "26c9fad35879a901ad9610eed419d5d11429243a",
     "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma config::tests::registered_ci_coverage_probe",
+    "owner": "lifecycle",
+    "reason": "Synthetic assertion failure for coverage verification.",
+    "since_commit": "019af872dff1db51db23d9b1ca4c2ae194c8cf60",
+    "tracking_issue": 5229
   }
 ]
