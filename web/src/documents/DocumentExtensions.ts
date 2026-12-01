@@ -1,8 +1,15 @@
-import { Mark, Node, createInlineMarkdownSpec } from '@tiptap/core';
+import {
+  Mark,
+  Node,
+  createInlineMarkdownSpec,
+  decodeHtmlEntities,
+  encodeHtmlEntities,
+} from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from '@tiptap/markdown';
 import { TableKit } from '@tiptap/extension-table';
 import Image from '@tiptap/extension-image';
+import Paragraph from '@tiptap/extension-paragraph';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
@@ -98,8 +105,31 @@ const SafeImage = Image.extend({
   ],
   parseMarkdown: (token, helpers) =>
     safeDocumentImage(String(token.href ?? ''))
-      ? helpers.createNode('image', { src: token.href, title: token.title, alt: token.text })
+      ? helpers.createNode('image', {
+          src: token.href,
+          title: token.title,
+          alt: decodeHtmlEntities(String(token.text ?? '')),
+        })
       : helpers.createTextNode(String(token.text ?? 'Image')),
+  renderMarkdown(node, helpers, context) {
+    // Entities keep brackets and literal backslashes out of the image label grammar.
+    const alt = encodeHtmlEntities(String(node.attrs?.alt ?? '')).replace(
+      /[[\]\\\r\n]/g,
+      (character) => '&#' + character.charCodeAt(0) + ';',
+    );
+    return this.parent?.({ ...node, attrs: { ...node.attrs, alt } }, helpers, context) ?? '';
+  },
+});
+
+const DocumentParagraph = Paragraph.extend({
+  renderMarkdown(node, helpers, context) {
+    // Tiptap escapes inline syntax. Only paragraph text needs protection from block markers.
+    const rendered = this.parent?.(node, helpers, context) ?? '';
+    return rendered.replace(
+      /^( {0,3})(#(?=#{0,5}(?:[ \t]|$))|-(?=[ \t]|-+[ \t]*$|$)|=(?==*[ \t]*$))/gm,
+      '$1\\$2',
+    );
+  },
 });
 export function documentExtensions() {
   return [
@@ -107,7 +137,9 @@ export function documentExtensions() {
       codeBlock: false,
       heading: { HTMLAttributes: { tabindex: '-1' } },
       link: false,
+      paragraph: false,
     }),
+    DocumentParagraph,
     DocumentCodeBlock,
     DocumentLink,
     Markdown,
