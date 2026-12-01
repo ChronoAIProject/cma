@@ -197,14 +197,18 @@ impl Fixture {
 
     async fn verify(&self) -> Result<(), HomeReleaseFailure> {
         // The fixture begins with an exact provider plan and a previously fenced allocator.
-        clean_and_confirm(
-            self.client.warm_pools(),
-            &self.storage,
-            &self.original,
-            Some(&self.attachment),
-            &|| true,
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            clean_and_confirm(
+                self.client.warm_pools(),
+                &self.storage,
+                &self.original,
+                Some(&self.attachment),
+                &|| true,
+            ),
         )
         .await
+        .unwrap_or(Err(HomeReleaseFailure::Retry(AttemptError::Unavailable)))
     }
 
     fn calls(&self) -> Vec<(Method, String)> {
@@ -224,7 +228,7 @@ async fn response(
         .push((req.method().clone(), path.into()));
     let resource = path.rsplit('/').next().unwrap();
     if resource == "pods" && matches!(hold, Hold::Timeout) {
-        return status(StatusCode::GATEWAY_TIMEOUT, "Timeout");
+        return std::future::pending().await;
     }
     if resource.starts_with("cma-claim-") && matches!(hold, Hold::Claim) {
         return status(StatusCode::CONFLICT, "Conflict");
