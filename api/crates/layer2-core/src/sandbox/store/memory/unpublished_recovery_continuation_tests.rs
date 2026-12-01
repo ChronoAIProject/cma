@@ -233,9 +233,7 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: NOW.into(),
-            events: vec![
-                event,
-            ],
+            events: vec![event],
         })
         .await
         .unwrap();

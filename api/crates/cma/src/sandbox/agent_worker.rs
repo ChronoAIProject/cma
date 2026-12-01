@@ -39,8 +39,6 @@ pub(super) use connection_recovery_progress::same_recovery_claim;
 #[cfg(test)]
 pub(in crate::sandbox) use connection_retry::same_connection_claim;
 mod create_completion;
-mod first_message;
-mod first_message_publication;
 mod inspection_park;
 mod ledger_retry;
 mod ledger_telemetry;

@@ -123,7 +123,7 @@ async fn queued_message_recovers_closed_writer_without_binding_twice() {
         .await
         .unwrap();
     let ready = harness.stored(&agent.id).await;
-    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert!(ready.work.is_settled());
     assert_eq!(Harness::target(&ready), target);
     assert!(harness.registry.target_is_attached(&target));
 
@@ -366,7 +366,7 @@ async fn exercise<S: FixtureStore>(
     harness.run(&agent.id, SystemTime::now()).await;
     let recovered = harness.stored(&agent.id).await;
     assert_current_proof(database, &recovered).await;
-    assert_eq!(recovered.work.step, AgentWorkStep::None);
+    assert!(recovered.work.is_settled());
     assert_eq!(
         recovered.conversation.conversation_id,
         agent.conversation.conversation_id
@@ -412,7 +412,7 @@ async fn exercise<S: FixtureStore>(
     assert_eq!(scheduled, AgentConnectionRecoveryOutcome::Scheduled);
     harness.run(&agent.id, SystemTime::now()).await;
     let published = harness.stored(&agent.id).await;
-    assert_eq!(published.work.step, AgentWorkStep::None);
+    assert!(published.work.is_settled());
     resume.send(()).unwrap();
     delayed.await.unwrap();
     assert_eq!(

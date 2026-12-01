@@ -144,7 +144,7 @@ async fn ten_idle_upgrades_of_profile_and_live_skills_preserve_conversation_and_
                 .await
                 .unwrap());
             let installed = harness.stored(&ready.id).await;
-            assert_eq!(installed.work.step, AgentWorkStep::None);
+            assert!(installed.work.is_settled());
             assert_eq!(
                 installed.work.live_skills.last().unwrap().status,
                 AgentSkillInstallStatus::Installed
