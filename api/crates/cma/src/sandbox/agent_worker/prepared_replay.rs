@@ -3,15 +3,18 @@
 pub(in crate::sandbox) mod transfer_fixture {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
     use crate::sandbox::live_agents::LiveAgentRegistry;
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, PhaseBError};
-    use crate::sandbox::worker::native_create::PreparedCreateReceipt;
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
+    use crate::sandbox::worker::native_create::{PreparedCreateLineage, PreparedCreateReceipt};
     use crate::sandbox::worker::{
         ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker, SandboxWorkerConfig,
         SandboxWorkerDependencies,
     };
-    use crate::store::MongoSandboxStore;
+    use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
     use layer2_core::profiles::WorkspaceProfileRef;
-    use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder, Sandbox};
+    use layer2_core::sandbox::{
+        AgentOperationService, DurableAgentUpdateRecorder, Sandbox, SandboxCredentialAuthority,
+    };
+    use layer2_core::AgentId;
     use layer3_adapter::wire::v4::{PrepareAgentResourcesRequest, PrepareAgentResourcesResponse};
     use layer3_adapter::{
         AdapterCapabilities, AdapterError, ResourceReading, RuntimeAdoptionRequest, RuntimeHandle,
@@ -19,22 +22,20 @@ pub(in crate::sandbox) mod transfer_fixture {
         SandboxSpec,
     };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Arc;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::SystemTime;
 
     pub(in crate::sandbox) struct PreparedTransferFixture {
         pub(in crate::sandbox) database: mongodb::Database,
         pub(in crate::sandbox) store: Arc<MongoSandboxStore>,
-        pub(in crate::sandbox) custody: Arc<crate::store::MongoSandboxCredentialStore>,
+        pub(in crate::sandbox) custody: Arc<MongoSandboxCredentialStore>,
         provider: RoutedCredentialProvider,
-        pub(in crate::sandbox) operation: crate::sandbox::worker::fenced_timeout::OperationContext,
-        pub(in crate::sandbox) parent: layer2_core::sandbox::Sandbox,
-        pub(in crate::sandbox) lineage:
-            crate::sandbox::worker::native_create::PreparedCreateLineage,
-        credential: layer2_core::sandbox::SandboxCredentialAuthority,
-        pub(in crate::sandbox) result: layer3_adapter::wire::v4::PrepareAgentResourcesResponse,
-        pub(in crate::sandbox) agent_id: layer2_core::AgentId,
+        pub(in crate::sandbox) operation: OperationContext,
+        pub(in crate::sandbox) parent: Sandbox,
+        pub(in crate::sandbox) lineage: PreparedCreateLineage,
+        credential: SandboxCredentialAuthority,
+        pub(in crate::sandbox) result: PrepareAgentResourcesResponse,
+        pub(in crate::sandbox) agent_id: AgentId,
         pub(in crate::sandbox) at: String,
     }
 
@@ -142,10 +143,8 @@ pub(in crate::sandbox) mod transfer_fixture {
             }
         }
 
-        pub(in crate::sandbox) fn result(
-            &self,
-        ) -> crate::sandbox::worker::native_create::PreparedCreateReceipt {
-            crate::sandbox::worker::native_create::PreparedCreateReceipt {
+        pub(in crate::sandbox) fn result(&self) -> PreparedCreateReceipt {
+            PreparedCreateReceipt {
                 parent: self.parent.clone(),
                 lineage: self.lineage.clone(),
                 credential: self.credential.clone(),
@@ -312,8 +311,12 @@ pub(in crate::sandbox) mod transfer_fixture {
 
         async fn inspect_runtime(
             &self,
-            _: &RuntimeAdoptionRequest,
+            request: &RuntimeAdoptionRequest,
         ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
+            let observed = &self.inspection.observation;
+            assert_eq!(request.handle, observed.handle);
+            assert_eq!(request.generation, observed.generation);
+            assert_eq!(request.spec.sandbox_id, observed.sandbox_id);
             self.inspections.fetch_add(1, Ordering::SeqCst);
             if self.refuses_inspection.load(Ordering::SeqCst) {
                 return Err(AdapterError::Unavailable(
@@ -329,6 +332,23 @@ pub(in crate::sandbox) mod transfer_fixture {
             request: &PrepareAgentResourcesRequest,
         ) -> layer3_adapter::Result<PrepareAgentResourcesResponse> {
             assert_eq!(handle, &self.inspection.observation.handle);
+            let status = self.inspection.status.as_ref().unwrap();
+            let provenance = request
+                .provenance
+                .as_ref()
+                .expect("prepared transfer authority");
+            assert_eq!(provenance.runtime.sandbox_id, status.sandbox_id);
+            assert_eq!(provenance.runtime.generation, status.generation);
+            assert_eq!(provenance.runtime.boot_id, status.boot_id);
+            assert_eq!(provenance.runtime.home_identity, status.home_identity);
+            assert_eq!(
+                request.request.resources.agent_id,
+                self.response.receipt.resources.agent_id
+            );
+            assert_eq!(
+                request.request.conversation_id,
+                self.response.receipt.conversation_id
+            );
             {
                 let mut requests = self.requests.lock().unwrap();
                 if let Some(original) = requests.first() {
