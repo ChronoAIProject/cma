@@ -1765,6 +1765,17 @@ impl MongoSandboxStore {
             .map(read_agent)
             .collect::<Result<Vec<_>, _>>()
             .map_err(ApplyError::Domain)?;
+        if !matches!(request.cause, RetainedPauseCause::Manual)
+            && agent_sequence.iter().any(|agent| {
+                !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
+                    || agent.conversation.active_turn.is_some()
+                    || agent.work.step.is_pending()
+                    || agent.requested_stop_reason.is_some()
+                    || !agent.conversation.queued_messages.is_empty()
+            })
+        {
+            return Err(conflict());
+        }
         let mut changes = Vec::with_capacity(rows.len());
         for (row, previous) in rows.iter().zip(&agent_sequence) {
             if previous.sandbox_id != expected.id || previous.owner != expected.owner {

@@ -307,12 +307,14 @@ fn paused_retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
 }
 
 async fn verify_op6_admission_keeps_the_running_generation_and_home() {
+    use crate::store::agent_log_segments::transaction_scope::TransactionScope;
     use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{insert_agent, ready_agent};
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_transactions::ApplyError;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
-    use layer2_core::sandbox::SandboxStatus;
+    use layer2_core::sandbox::{AgentStatus, SandboxStatus};
     use mongodb::bson::doc;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
@@ -334,6 +336,27 @@ async fn verify_op6_admission_keeps_the_running_generation_and_home() {
         notice: None,
     };
     let mut session = client.start_session().await.unwrap();
+
+    let busy = retained_sandbox("sandbox-busy-during-pause");
+    store.create_sandbox(busy.clone()).await.unwrap();
+    let mut working = ready_agent(&busy, "agt_busy_during_pause");
+    working.status = AgentStatus::Working;
+    insert_agent(&store, &working, &at).await;
+    for cause in [
+        RetainedPauseCause::Inactivity { eligible_at: &at },
+        RetainedPauseCause::SpendStop,
+    ] {
+        let scope = TransactionScope::start(&mut session).await.unwrap();
+        assert!(matches!(
+            store
+                .stage_retained_pause_with_agents(scope, &busy, request(cause))
+                .await,
+            Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+        ));
+        session.abort_transaction().await.unwrap();
+    }
+    assert_eq!(store.get_sandbox(&busy.id).await.unwrap(), Some(busy));
+
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
