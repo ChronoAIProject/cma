@@ -1,12 +1,13 @@
 //! Explicit recovery of a never-started Agent without touching indeterminate Git data.
-use layer3_adapter::WorktreeRequest;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::store::AgentControlStoreError;
 use super::{
-    Agent, AgentCleanupDebt, AgentOrigin, AgentStatus, AgentWorkStep, FirstMessageDelivery,
-    Sandbox, SandboxModelError, SandboxStatus, SandboxWorkStep, TypedFailure, Workspace,
-    WorkspaceStatus, WorkspaceWorkStep, Worktree, WorktreeStatus,
+    Agent, AgentCleanupDebt, AgentOrigin, AgentStatus, FirstMessageDelivery, Sandbox,
+    SandboxModelError, SandboxStatus, TypedFailure, Workspace, WorkspaceStatus, Worktree,
+    WorktreeStatus,
 };
 use crate::{Caller, Capability, SubjectId, WorktreeId};
 
@@ -18,11 +19,61 @@ pub struct AgentWorktreeRecovery {
     pub admitted_at: String,
     pub original_worktree: Worktree,
     pub original_failure: TypedFailure,
-    pub original_cleanup_debt: AgentCleanupDebt,
+    pub original_cleanup_debt: WorktreeAddFailureEvidence,
     pub original_agent_revision: u64,
     pub original_log_sequence: u64,
     pub original_next_fence: u64,
     pub successor_worktree_id: WorktreeId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeAddFailureEvidence {
+    #[serde(rename = "step")]
+    action: WorktreeAddAction,
+    pub operation_id: String,
+    pub request_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum WorktreeAddAction {
+    #[serde(rename = "add_worktree")]
+    Add,
+}
+
+impl WorktreeAddFailureEvidence {
+    fn from_debt(debt: &AgentCleanupDebt) -> Option<Self> {
+        let worktree =
+            AgentCleanupDebt::worktree(debt.operation_id.clone(), debt.request_sha256.clone());
+        (debt == &worktree).then_some(Self {
+            action: WorktreeAddAction::Add,
+            operation_id: debt.operation_id.clone(),
+            request_sha256: debt.request_sha256.clone(),
+        })
+    }
+
+    fn matches(&self, worktree: &Worktree, workspace_name: &str) -> bool {
+        let operation_id = format!("worktree:{workspace_name}:{}:add:v1", worktree.name);
+        if self.operation_id != operation_id {
+            return false;
+        }
+        // The recorded add receipt used length-prefixed UTF-8 fields in this order.
+        let mut digest = Sha256::new();
+        digest.update(b"chrono.worktree.add.v1\0");
+        for field in [workspace_name, &worktree.name, &worktree.base_commit] {
+            digest.update(u32::try_from(field.len()).unwrap_or(u32::MAX).to_be_bytes());
+            digest.update(field.as_bytes());
+        }
+        self.request_sha256 == format!("{:x}", digest.finalize())
+    }
+
+    fn matches_recorded_worktree(&self, worktree: &Worktree) -> bool {
+        worktree
+            .path
+            .strip_prefix(super::workspace::SANDBOX_HOME)
+            .and_then(|path| path.strip_suffix(&format!("/.worktrees/{}", worktree.name)))
+            .is_some_and(|name| !name.is_empty() && self.matches(worktree, name))
+    }
 }
 
 pub struct AgentWorktreeRecoveryContext<'a> {
@@ -57,24 +108,9 @@ fn is_indeterminate_checkout(failure: &TypedFailure) -> bool {
             .starts_with("runtime_mutation_outcome_unknown: ")
 }
 
-fn exact_debt(debt: &AgentCleanupDebt, worktree: &Worktree, workspace_name: &str) -> bool {
-    let request = WorktreeRequest::new(
-        format!("worktree:{workspace_name}:{}:add:v1", worktree.name),
-        workspace_name.to_owned(),
-        worktree.name.clone(),
-        worktree.base_commit.clone(),
-    );
-    debt.step == AgentWorkStep::AddWorktree
-        && debt.operation_id == request.operation_id
-        && debt.request_sha256 == request.request_sha256
-}
-
 pub(super) fn exact_recorded_worktree_debt(debt: &AgentCleanupDebt, worktree: &Worktree) -> bool {
-    worktree
-        .path
-        .strip_prefix(super::workspace::SANDBOX_HOME)
-        .and_then(|path| path.strip_suffix(&format!("/.worktrees/{}", worktree.name)))
-        .is_some_and(|name| !name.is_empty() && exact_debt(debt, worktree, name))
+    WorktreeAddFailureEvidence::from_debt(debt)
+        .is_some_and(|evidence| evidence.matches_recorded_worktree(worktree))
 }
 
 impl Agent {
@@ -112,7 +148,9 @@ impl Agent {
                     .and_then(|v| v.parse::<u64>().ok())
                     .is_some_and(|v| v > 0)
                 && is_indeterminate_checkout(&attempt.original_failure)
-                && exact_recorded_worktree_debt(&attempt.original_cleanup_debt, original)
+                && attempt
+                    .original_cleanup_debt
+                    .matches_recorded_worktree(original)
                 && attempt.original_agent_revision > 0
                 && attempt.original_agent_revision < self.revision
                 && attempt.original_log_sequence <= self.conversation.last_seq
@@ -215,7 +253,7 @@ pub fn plan_agent_worktree_recovery(
             agent.origin,
             AgentOrigin::Manual | AgentOrigin::WorkspaceProfile { .. }
         )
-        || agent.work.step != AgentWorkStep::None
+        || agent.operation_lease().is_some()
         || agent.work.lease.is_some()
         || agent.work.cleanup_not_before.is_some()
         || agent.requested_stop_reason.is_some()
@@ -240,8 +278,7 @@ pub fn plan_agent_worktree_recovery(
         || worktree.status != WorktreeStatus::Failed
         || workspace.status != WorkspaceStatus::Ready
         || workspace.resolved_commit.is_none()
-        || workspace.work.step != WorkspaceWorkStep::None
-        || workspace.work.lease.is_some()
+        || !workspace.work_is_settled()
         || workspace.removed_at.is_some()
         || workspace.owner != agent.owner
         || workspace.sandbox_id != sandbox.id
@@ -254,18 +291,16 @@ pub fn plan_agent_worktree_recovery(
         || sandbox.lifecycle.unpublished_recovery.is_some()
         || sandbox.lifecycle.failed_provision.is_some()
         || sandbox.work.lease.is_some()
-        || !matches!(
-            sandbox.work.step,
-            SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-        )
     {
         return Err(Error::WorktreeRecoveryConflict);
     }
     worktree
         .validate_prerequisites(workspace)
         .map_err(|e| Error::Corrupt(e.to_string()))?;
-    if !exact_debt(&agent.work.cleanup_debt[0], worktree, &workspace.name)
-        || successor_id == &worktree.id
+    let debt = WorktreeAddFailureEvidence::from_debt(&agent.work.cleanup_debt[0])
+        .filter(|evidence| evidence.matches(worktree, &workspace.name))
+        .ok_or(Error::WorktreeRecoveryConflict)?;
+    if successor_id == &worktree.id
         || agent
             .work
             .worktree_recoveries
@@ -314,7 +349,7 @@ pub fn plan_agent_worktree_recovery(
         admitted_at: now.clone(),
         original_worktree: worktree.clone(),
         original_failure: agent.failure.clone().expect("validated failure"),
-        original_cleanup_debt: agent.work.cleanup_debt[0].clone(),
+        original_cleanup_debt: debt,
         original_agent_revision: agent.revision,
         original_log_sequence: agent.conversation.last_seq,
         original_next_fence: agent.work.next_fence,
@@ -331,7 +366,31 @@ pub fn plan_agent_worktree_recovery(
         .checked_add(1)
         .ok_or(Error::Conflict)?;
     next.work.cleanup_debt.clear(); // Exact original debt remains in the immutable archive above.
-    next.work.schedule(AgentWorkStep::AddWorktree, now);
+    let at_ms = crate::seconds_from_rfc3339(&now)
+        .and_then(|seconds| seconds.checked_mul(1000))
+        .and_then(|millis| i64::try_from(millis).ok())
+        .ok_or(Error::WorktreeRecoveryConflict)?;
+    let start_id = crate::DeterministicKeyTree::ingress_scope_key(
+        caller.subject.as_str(),
+        "recover_agent_worktree",
+        &format!("{}:{operation_id}", agent.id),
+    );
+    let mut startup = ActiveOpLease::successor(
+        None,
+        start_id,
+        MajorOpKind::StartAgent,
+        "unclaimed".into(),
+        at_ms,
+    )
+    .ok_or(Error::Conflict)?;
+    startup.op_fence = agent
+        .operation_fence()
+        .max(agent.work.next_fence)
+        .checked_add(1)
+        .ok_or(Error::Conflict)?;
+    startup.lease_until_ms = at_ms;
+    next.work.settle(now);
+    next.hydrate_operation_lease(Some(startup));
     next.validate_worktree_recoveries()
         .map_err(|e| Error::Corrupt(e.to_string()))?;
     let mut retained_worktree = worktree.clone();

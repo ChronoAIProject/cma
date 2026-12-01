@@ -3,10 +3,8 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{SandboxId, SubjectId, WorkspaceId};
 use crate::profiles::{validate_workspace_name, WorkspaceProfileSnapshot};
 
-use super::{
-    Sandbox, SandboxModelError, TypedFailure, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep,
-};
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
+use super::{Sandbox, SandboxModelError, TypedFailure, WorkspaceStatus, WorkspaceWorkState};
 
 /// The Sandbox home that every Workspace, Worktree and Agent file path is under.
 pub(crate) const SANDBOX_HOME: &str = "/home/cma/";
@@ -73,11 +71,29 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    pub fn operation_kind(&self) -> Option<MajorOpKind> {
+        match self.status {
+            WorkspaceStatus::Preparing => Some(MajorOpKind::CreateWorkspace),
+            WorkspaceStatus::Removing => Some(MajorOpKind::RemoveWorkspace),
+            WorkspaceStatus::Ready | WorkspaceStatus::Failed | WorkspaceStatus::Removed => None,
+        }
+    }
+
     pub fn has_pending_operation(&self) -> bool {
-        matches!(
-            self.status,
-            WorkspaceStatus::Preparing | WorkspaceStatus::Removing
-        )
+        self.operation_kind().is_some()
+    }
+
+    pub fn work_is_settled(&self) -> bool {
+        !self.has_pending_operation() && self.work.lease.is_none()
+    }
+
+    /// Read the exact numbered operation projected by the store.
+    pub fn operation_lease(&self) -> Option<&ActiveOpLease> {
+        self.work.op_lease.as_ref()
+    }
+
+    pub fn hydrate_operation_lease(&mut self, lease: Option<ActiveOpLease>) {
+        self.work.op_lease = lease;
     }
 
     pub fn is_initial_preparation(&self) -> bool {
@@ -174,8 +190,17 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn operation_id(&self, step: WorkspaceWorkStep) -> String {
-        format!("workspace:{}:{}:v1", self.id, step.operation_name())
+    /// Claim scheduling metadata after the caller checks numbered operation custody.
+    pub fn claim_work(
+        &mut self,
+        holder: String,
+        now: &str,
+        expires_at: String,
+    ) -> Result<u64, SandboxModelError> {
+        if !self.operation_is_due(now) {
+            return Err(SandboxModelError::invalid_value("workspace.work.lease"));
+        }
+        self.work.claim(holder, now, expires_at)
     }
 
     pub fn record_resolved_commit(&mut self, commit: String) -> Result<(), SandboxModelError> {
