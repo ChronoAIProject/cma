@@ -1,3 +1,4 @@
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
 
@@ -39,7 +40,7 @@ pub(crate) fn fixture() -> RetainedReopenRequest {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::settled(NOW.into()),
         next_worktree_number: 2,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -121,16 +122,12 @@ fn group_d_reopens_only_existing_conversations_without_image_or_generation_chang
                     request.proof.expected_runtime.boot_id.clone().unwrap();
             }
             let source = &request.snapshot.retained.sandbox;
+            let lease = reopen_lease(&request);
             let (next, receipt, event) =
-                apply_retained_reopen(&request.snapshot, &request).unwrap();
+                apply_retained_reopen(&request.snapshot, &request, lease.clone()).unwrap();
             assert_eq!(next.status, SandboxStatus::Reviving);
-            assert!(matches!(
-                next.lifecycle.operation,
-                Some(SandboxLifecycleOperation::Revive {
-                    phase: SandboxRevivePhase::ConversationReopen,
-                    ..
-                })
-            ));
+            assert_eq!(next.operation_lease(), Some(&lease));
+            assert_eq!(receipt.accepted.operation_id, lease.op_id);
             assert_eq!(
                 next.runtime.as_ref().unwrap().runtime_version,
                 source.runtime.as_ref().unwrap().runtime_version
@@ -162,8 +159,9 @@ fn group_d_reopens_only_existing_conversations_without_image_or_generation_chang
                     "generic boot rewrites remain forbidden"
                 );
             }
-            let decoded: Sandbox =
+            let mut decoded: Sandbox =
                 serde_json::from_slice(&serde_json::to_vec(&next).unwrap()).unwrap();
+            decoded.hydrate_operation_lease(Some(lease));
             decoded.validate().unwrap();
         }
     }
@@ -205,15 +203,28 @@ fn retained_reopen_rejects_unproved_history_and_changed_authority() {
             _ => unreachable!(),
         }
         assert!(
-            apply_retained_reopen(&request.snapshot, &request).is_err(),
+            apply_retained_reopen(&request.snapshot, &request, reopen_lease(&request)).is_err(),
             "case {case}"
         );
     }
     let request = fixture();
     let mut current = request.snapshot.clone();
     current.retained.agents[0].conversation.last_seq += 1;
-    assert!(apply_retained_reopen(&current, &request).is_err());
+    assert!(apply_retained_reopen(&current, &request, reopen_lease(&request)).is_err());
     current = request.snapshot.clone();
     current.event_seq += 1;
-    assert!(apply_retained_reopen(&current, &request).is_err());
+    assert!(apply_retained_reopen(&current, &request, reopen_lease(&request)).is_err());
+}
+
+fn reopen_lease(request: &RetainedReopenRequest) -> ActiveOpLease {
+    let now_ms =
+        i64::try_from(crate::seconds_from_rfc3339(&request.requested_at).unwrap()).unwrap() * 1_000;
+    ActiveOpLease::successor(
+        request.snapshot.retained.sandbox.operation_lease(),
+        "fixture-retained-reopen".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        now_ms,
+    )
+    .unwrap()
 }

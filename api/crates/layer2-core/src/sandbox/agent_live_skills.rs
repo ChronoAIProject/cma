@@ -1,7 +1,7 @@
 //! Durable skill installation history; profile material remains immutable.
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentStatus, AgentWorkState,
-    AgentWorkStep, ResolvedAgentSkill, SandboxModelError,
+    ResolvedAgentSkill, SandboxModelError,
 };
 use crate::profiles::{AgentProvider, SkillRef};
 use crate::{now_rfc3339, AgentId, Caller};
@@ -139,12 +139,7 @@ pub(super) fn validate_installations(
                         .as_ref()
                         .is_some_and(|e| !e.is_empty() && e.len() <= 256),
                 }
-        })
-        && (work.step != AgentWorkStep::InstallSkill
-            || work
-                .live_skills
-                .last()
-                .is_some_and(|i| i.status == AgentSkillInstallStatus::Pending));
+        });
     if valid {
         Ok(())
     } else {
@@ -255,7 +250,7 @@ pub fn is_install_admission(current: &Agent, next: &Agent) -> bool {
     }
     let mut expected = current.work.clone();
     expected.live_skills.push(item.clone());
-    expected.schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
+    expected.settle(next.updated_at.clone());
     let mut conversation = next.conversation.clone();
     conversation.last_seq = current.conversation.last_seq;
     expected == next.work && current.status == next.status && conversation == current.conversation
@@ -370,7 +365,7 @@ impl AgentOperationService {
             next.work
                 .live_skills
                 .push(admitted_intent(&current, reference.clone()));
-            next.work.schedule(AgentWorkStep::InstallSkill, at.clone());
+            next.work.settle(at.clone());
             let logs = vec![AgentLogKind::SkillInstallationChanged {
                 skill_id: reference.id.as_str().into(),
                 status: AgentSkillInstallStatus::Pending,

@@ -1,4 +1,5 @@
-use crate::sandbox::{Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
 
 use super::agent_restart::AgentRuntimeLineage;
 
@@ -8,11 +9,11 @@ pub fn missing_runtime_stop_is_eligible(agent: &Agent, sandbox: &Sandbox) -> boo
     let Some(generation) = missing_runtime_parent_generation(sandbox) else {
         return false;
     };
-    matches!(
-        agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && agent.requested_stop_reason.is_some()
-        && agent.work.step == AgentWorkStep::CloseProcess
+    agent.status == AgentStatus::Stopping
+        && agent.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::StopAgent && lease.phase == OpExecPhase::Executing
+        })
+        && agent.requested_stop_reason.is_some()
         && agent.work.cleanup_debt.is_empty()
         && agent.conversation.conversation_id.is_some()
         && agent.conversation.runtime_generation == Some(generation)
@@ -37,14 +38,14 @@ pub fn missing_runtime_restart_teardown_is_eligible(
         .as_ref()
         .and_then(|home| home.attachment())
         .and_then(|home| home.identity().ok());
-    agent.status == AgentStatus::Starting
+    agent.status == AgentStatus::Restarting
+        && agent.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::RestartAgent
+                && lease.phase == OpExecPhase::FencingRollback
+        })
         && agent.ready_at.is_some()
         && agent.requested_stop_reason.is_some()
-        && agent.work.step == AgentWorkStep::RestartTeardown
-        && matches!(
-            agent.work.cleanup_debt.as_slice(),
-            [debt] if debt.step == AgentWorkStep::OpenConversation
-        )
+        && agent.work.cleanup_debt.is_empty()
         && agent.conversation.conversation_id.is_some()
         && agent
             .conversation
@@ -61,12 +62,12 @@ pub fn missing_runtime_restart_teardown_is_eligible(
 fn missing_runtime_parent_generation(sandbox: &Sandbox) -> Option<u64> {
     let lifecycle = &sandbox.lifecycle;
     let eligible = sandbox.status == SandboxStatus::Retiring
-        && sandbox.work.step == SandboxWorkStep::StopAgents
+        && sandbox.in_flight_operation().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::RetireSandbox && lease.phase == OpExecPhase::Executing
+        })
         && sandbox.runtime.is_none()
         && lifecycle.suspended_runtime.is_none()
         && lifecycle.runtime_provision.is_none()
-        && lifecycle.operation.is_none()
-        && lifecycle.checkpoint_capture.is_none()
         && lifecycle.failed_provision.is_none()
         && lifecycle.home_recovery.is_none()
         && lifecycle.home_restore.is_none()
@@ -94,8 +95,9 @@ fn missing_runtime_parent_generation(sandbox: &Sandbox) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
-    use crate::sandbox::{AgentCleanupDebt, AgentStopReason, SandboxHome, SandboxNativePool};
+    use crate::sandbox::lifecycle::ActiveOpLease;
+    use crate::sandbox::lifecycle_test_support::{agent, sandbox};
+    use crate::sandbox::{AgentStopReason, SandboxHome, SandboxNativePool};
     use layer3_adapter::agent_sandbox::*;
     use layer3_adapter::{
         HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
@@ -185,16 +187,27 @@ mod tests {
         parent.runtime = None;
         parent.lifecycle.home = Some(Box::new(home));
         parent.lifecycle.runtime_generation_high_water = 1;
-        parent.begin_retirement(NOW.into()).unwrap();
+        parent.status = SandboxStatus::Retiring;
+        parent.hydrate_operation_lease(ActiveOpLease::successor(
+            None,
+            "retire-fixture".into(),
+            MajorOpKind::RetireSandbox,
+            "fixture-member".into(),
+            1,
+        ));
         let mut child = agent("agt_restart", "conversation", 2);
-        child.status = AgentStatus::Starting;
+        child.status = AgentStatus::Restarting;
         child.requested_stop_reason = Some(AgentStopReason::SandboxRetired);
-        child.work.step = AgentWorkStep::RestartTeardown;
-        child.work.cleanup_debt.push(AgentCleanupDebt {
-            step: AgentWorkStep::OpenConversation,
-            operation_id: "open-2".into(),
-            request_sha256: "b".repeat(64),
-        });
+        let mut restart = ActiveOpLease::successor(
+            None,
+            "restart-fixture".into(),
+            MajorOpKind::RestartAgent,
+            "fixture-member".into(),
+            1,
+        )
+        .unwrap();
+        restart.phase = OpExecPhase::FencingRollback;
+        child.hydrate_operation_lease(Some(restart));
         let source = AgentRuntimeLineage {
             sandbox_id: parent.id.clone(),
             generation: 1,
@@ -280,21 +293,24 @@ mod tests {
         ));
 
         let mut external_debt = child.clone();
-        external_debt.work.cleanup_debt.push(AgentCleanupDebt {
-            step: AgentWorkStep::DispatchFirstMessage,
-            operation_id: "first".into(),
-            request_sha256: "c".repeat(64),
-        });
+        external_debt.work.cleanup_debt.push(
+            serde_json::from_value(serde_json::json!({
+                "step": "dispatch_first_message",
+                "operation_id": "first",
+                "request_sha256": "c".repeat(64),
+            }))
+            .unwrap(),
+        );
         assert!(!missing_runtime_restart_teardown_is_eligible(
             &external_debt,
             &parent,
             &source
         ));
 
-        let mut no_debt = child.clone();
-        no_debt.work.cleanup_debt.clear();
+        let mut no_lease = child.clone();
+        no_lease.hydrate_operation_lease(None);
         assert!(!missing_runtime_restart_teardown_is_eligible(
-            &no_debt, &parent, &source
+            &no_lease, &parent, &source
         ));
     }
 }

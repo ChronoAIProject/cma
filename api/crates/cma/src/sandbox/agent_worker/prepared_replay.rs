@@ -17,7 +17,8 @@ pub(in crate::sandbox) mod transfer_fixture {
     use layer2_core::AgentId;
     use layer3_adapter::wire::v4::{PrepareAgentResourcesRequest, PrepareAgentResourcesResponse};
     use layer3_adapter::{
-        AdapterCapabilities, AdapterError, ResourceReading, RuntimeAdoptionRequest, RuntimeHandle,
+        AdapterCapabilities, AdapterError, AgentOpenRequest, ConversationChannel,
+        ConversationUpdate, ResourceReading, RuntimeAdoptionRequest, RuntimeHandle,
         RuntimeInspection, RuntimeLifecycle, RuntimeObservation, RuntimeStatus, SandboxAdapter,
         SandboxSpec,
     };
@@ -383,6 +384,17 @@ pub(in crate::sandbox) mod transfer_fixture {
 
         async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
             panic!("prepared transfer never provisions a replacement runtime");
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: u64,
+            _: &AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> layer3_adapter::Result<ConversationChannel> {
+            panic!("the guarded Sandbox transfer returns its retained attachment");
         }
 
         async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
