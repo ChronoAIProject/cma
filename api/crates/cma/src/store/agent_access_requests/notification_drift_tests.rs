@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::agent_access_requests::grant::tests::{
-    hot_notifying_fixture, hot_notifying_fixture_with_lease,
+    hot_notifying_fixture, hot_notifying_fixture_with_lease, pause_access_fixture,
+    put_access_fixture_sandbox,
 };
 use crate::store::sandbox_mongo::record_bson;
 use crate::store::sandboxes::sandbox_replacement_fields;
@@ -10,7 +11,6 @@ use layer2_core::sandbox::agent_io::{
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxMutationGuard, SandboxStore};
-use layer2_core::sandbox::SandboxWorkState;
 
 impl MongoSandboxStore {
     pub(in crate::store) async fn notification_reservation_for_test(
@@ -235,14 +235,8 @@ async fn mongo_notification_pause_before_intent_releases_scope_lock_for_later_re
     active.credential.reaches.push(ServiceId::new("api-github"));
     active.credential.reaches.sort();
     let mut paused = active.clone();
-    paused
-        .begin_pause(layer2_core::now_rfc3339(), None)
-        .unwrap();
-    paused.lifecycle.operation = None;
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
-    put_sandbox(&store, &paused).await;
+    pause_access_fixture(&mut paused);
+    put_access_fixture_sandbox(&store, &paused).await;
 
     let failed = store.prepare_access_notification(lease).await.unwrap();
     assert_eq!(failed.phase, AgentAccessPhase::Failed);
@@ -269,10 +263,18 @@ async fn mongo_notification_pause_before_intent_releases_scope_lock_for_later_re
 
     // A later owner resume has advanced the lifecycle authority. The old
     // callback remains failed and cannot block a fresh optional-scope removal.
-    active.lifecycle.next_authority = paused.lifecycle.next_authority + 1;
+    let revive = ActiveOpLease::successor(
+        paused.operation_lease(),
+        "notification-owner-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "notification-operation-holder".into(),
+        now_millis(),
+    )
+    .unwrap();
+    active.hydrate_operation_lease(Some(revive));
     active.revision = paused.revision + 1;
     active.updated_at = layer2_core::now_rfc3339();
-    put_sandbox(&reopened, &active).await;
+    put_access_fixture_sandbox(&reopened, &active).await;
     let Some(AgentAccessDecision::Approved { authorization, .. }) = &record.decision else {
         panic!()
     };
