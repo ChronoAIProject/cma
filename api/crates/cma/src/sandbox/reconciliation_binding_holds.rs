@@ -197,6 +197,12 @@ impl RuntimeProof {
         self.exact_sandbox.is_none() && Instant::now() >= self.valid_until
     }
 
+    pub(super) fn candidate_expired(&self, sandbox_id: &str) -> bool {
+        self.remaining != 0
+            && self.exact_sandbox.as_deref() == Some(sandbox_id)
+            && Instant::now() >= self.valid_until
+    }
+
     pub(super) fn protects(&self, sandbox_id: &str) -> bool {
         self.live_sandboxes.contains(sandbox_id)
     }

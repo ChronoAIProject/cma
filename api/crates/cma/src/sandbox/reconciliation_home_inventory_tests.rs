@@ -413,3 +413,72 @@ async fn repeated_slow_runtime_inventories_preserve_owned_home_and_reclaim_orpha
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn repeated_expiry_during_custody_checks_does_not_block_another_home() {
+    let local = Homes::new("local", 2);
+    let native = Homes::new("native", 0);
+    let (store, reconciler) = reconciler(&local, &native).await;
+    let lease = OrphanLease {
+        member_instance_id: "fixture-manager".into(),
+        placement_revision: 1,
+        fence: 1,
+    };
+    let authority = ConfirmedLeader(Mutex::new(Some(lease.clone())));
+    let delayed = &local.rows[0].request.sandbox_id;
+    let orphan = &local.rows[1].request.sandbox_id;
+    for count in 1..=2 {
+        let mut inventory = HomeInventory::new(lease.clone(), Default::default());
+        inventory.install_runtime_scan(Box::pin(async {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            Ok(Vec::new())
+        }));
+        let expected = delayed.clone();
+        inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+            Box::pin(async move {
+                assert_eq!(sandbox_id, expected);
+                tokio::time::sleep(Duration::from_millis(3500)).await;
+                Ok(false)
+            })
+        }));
+        for _ in 0..12 {
+            assert_eq!(
+                inventory.advance(&reconciler, &authority).await.unwrap(),
+                HomeInventoryStep::Yielded
+            );
+            if inventory.has_runtime_proof() {
+                break;
+            }
+        }
+        assert!(inventory.has_runtime_proof());
+        store.fail("get", delayed, Failure::Delay(Duration::from_secs(2)));
+        assert_eq!(
+            inventory.advance(&reconciler, &authority).await.unwrap(),
+            HomeInventoryStep::Yielded
+        );
+        assert!(!inventory.has_runtime_proof());
+        assert_eq!(local.removed.lock().unwrap().len(), count - 1);
+
+        let expected = orphan.clone();
+        inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+            Box::pin(async move {
+                assert_eq!(sandbox_id, expected);
+                Ok(false)
+            })
+        }));
+        for _ in 0..2 {
+            assert_eq!(
+                inventory.advance(&reconciler, &authority).await.unwrap(),
+                HomeInventoryStep::Yielded
+            );
+        }
+        assert_eq!(
+            inventory.advance(&reconciler, &authority).await.unwrap(),
+            HomeInventoryStep::Complete
+        );
+        assert_eq!(
+            *local.removed.lock().unwrap(),
+            vec![local.rows[1].request.volume_id.clone(); count]
+        );
+    }
+}

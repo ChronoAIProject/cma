@@ -211,6 +211,15 @@ impl HomeInventory {
             self.finish_candidate();
             return Ok(HomeInventoryStep::Yielded);
         }
+        if self
+            .runtime_proof
+            .as_ref()
+            .is_some_and(|proof| proof.candidate_expired(sandbox_id))
+        {
+            self.runtime_proof = None;
+            self.finish_candidate();
+            return Ok(HomeInventoryStep::Yielded);
+        }
         let Some(proof) = self
             .runtime_proof
             .as_mut()
@@ -244,8 +253,13 @@ impl HomeInventory {
         };
         if finished {
             proof.consume();
-            self.finish_candidate();
+        } else {
+            // The provider will list the deferred item again on the next sweep.
+            // A slow custody check must not pin the other inventory candidates.
+            self.use_exact_proof = true;
+            self.runtime_proof = None;
         }
+        self.finish_candidate();
         Ok(HomeInventoryStep::Yielded)
     }
 
