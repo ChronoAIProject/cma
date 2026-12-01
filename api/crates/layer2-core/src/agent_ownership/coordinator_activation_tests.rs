@@ -2,10 +2,8 @@ use std::sync::atomic::AtomicBool;
 
 use tokio::sync::Notify;
 
-use super::super::super::test_support::{
-    fixture_parent, fixture_parent_candidates, MemoryOwnershipStore,
-};
-use super::super::super::{Membership, OwnershipFailure, PROTOCOL_VERSION};
+use super::super::super::test_support::{fixture_parent, MemoryOwnershipStore};
+use super::super::super::{Membership, OwnershipFailure, ParentPlacement, PROTOCOL_VERSION};
 use super::*;
 
 fn member(id: &str) -> Member {
@@ -60,9 +58,11 @@ async fn a_prepared_member_is_invisible_and_acquires_nothing_until_activated() {
             .unwrap();
         let membership = store.membership().await.unwrap();
         assert_eq!(
-            fixture_parent_candidates(&fixture_parent(&agent("agent")), &membership, None).unwrap()
-                [0]
-            .instance_id,
+            store
+                .preferred_member(&fixture_parent(&agent("agent")), &membership)
+                .unwrap()
+                .unwrap()
+                .instance_id,
             "serving"
         );
         assert!(serving.acquire(&agent("agent")).await.unwrap().is_some());
@@ -76,7 +76,10 @@ async fn a_prepared_member_is_invisible_and_acquires_nothing_until_activated() {
         let preferred = (0..64)
             .map(|index| agent(&format!("agent-{index}")))
             .find(|id| {
-                fixture_parent_candidates(&fixture_parent(id), &membership, None).unwrap()[0]
+                store
+                    .preferred_member(&fixture_parent(id), &membership)
+                    .unwrap()
+                    .unwrap()
                     .instance_id
                     == "starting"
             })
