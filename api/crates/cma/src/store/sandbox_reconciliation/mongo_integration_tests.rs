@@ -48,6 +48,29 @@ fn sandbox_operation(sandbox: &Sandbox, kind: MajorOpKind, id: &str, at: &str) -
     .unwrap()
 }
 
+fn retain_home(sandbox: &mut Sandbox) {
+    let mut home = layer2_core::sandbox::SandboxHome::reserve(
+        &sandbox.id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 1,
+            template_name: "fixture-seed".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    )
+    .unwrap();
+    home.bind(layer3_adapter::HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-storage".into(),
+        storage_generation: "fixture-volume-generation".into(),
+    })
+    .unwrap();
+    sandbox.lifecycle.home = Some(Box::new(home));
+}
+
 fn loss(sandbox: &Sandbox) -> SandboxRuntimeLossRequest {
     SandboxRuntimeLossRequest {
         sandbox_id: sandbox.id.clone(),

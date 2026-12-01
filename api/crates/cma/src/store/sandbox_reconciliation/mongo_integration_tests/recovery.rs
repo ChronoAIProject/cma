@@ -191,6 +191,7 @@ async fn runtime_loss_resumes_mid_pause_revive_and_rotation_without_replaying_ol
     for mode in ["pause", "revive", "rotation"] {
         let (mut sandbox, _agent) = checkpoint_fixture(&store, &format!("sbx_mid_{mode}")).await;
         let revision = sandbox.revision;
+        retain_home(&mut sandbox);
         match mode {
             "pause" => {
                 let lease =
@@ -213,7 +214,7 @@ async fn runtime_loss_resumes_mid_pause_revive_and_rotation_without_replaying_ol
             }
             "revive" => {
                 sandbox.status = SandboxStatus::Paused;
-                sandbox.runtime = None;
+                sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
                 sandbox.work.settle(BEFORE.into());
                 let lease =
                     sandbox_operation(&sandbox, MajorOpKind::ReviveSandbox, "loss-revive", BEFORE);
