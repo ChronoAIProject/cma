@@ -118,6 +118,15 @@ fn standalone_dispatch_refuses_membership_expired_while_waiting_for_publication(
 
 #[tokio::test(start_paused = true)]
 async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain() {
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let metrics = recorder.handle();
+    let _recorder = metrics::set_default_local_recorder(&recorder);
+    let bucket_count = || {
+        metrics.render().lines().find_map(|line| {
+            line.strip_prefix("cma_shard_owned_buckets ")
+                .map(|count| count.parse::<usize>().unwrap())
+        })
+    };
     let (router, dispatch) = DispatchRouting::standalone("local".into());
     let held = dispatch.clone();
     assert!(held.snapshot(Instant::now()).is_none());
@@ -127,16 +136,19 @@ async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain()
         .unwrap();
     let initial = held.snapshot(started).unwrap();
     assert_eq!(initial.my_assigned_buckets().len(), BUCKETS);
+    assert_eq!(bucket_count(), Some(BUCKETS));
 
     tokio::time::advance(Duration::from_secs(8)).await;
     let renewed = Instant::now();
     assert!(held.snapshot(renewed).is_none());
+    assert_eq!(bucket_count(), Some(0));
     let change = router
         .replace_membership(&sample(renewed, 2, 1, vec![member("local")]), renewed)
         .unwrap();
     assert!(change.wake_local_lanes);
     let restored = held.snapshot(renewed).unwrap();
     assert_eq!(restored.my_assigned_buckets().len(), BUCKETS);
+    assert_eq!(bucket_count(), Some(BUCKETS));
     assert_ne!(restored.placement_revision(), initial.placement_revision());
 
     router.drain();
@@ -150,6 +162,7 @@ async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain()
         Err(OwnershipError::Stale)
     ));
     assert!(dispatch.snapshot(renewed).is_none());
+    assert_eq!(bucket_count(), Some(0));
 }
 
 #[test]
