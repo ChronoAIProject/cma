@@ -14,9 +14,9 @@ from staging_cd_receipts_tests import fixture_receipt
 
 
 def fixture_source(root):
-    values = {VERSION_FILE: json.dumps({"schema": "cma-runtime-versions-v1", "runtime_contract": "3",
+    values = {VERSION_FILE: json.dumps({"schema": "cma-runtime-versions-v1", "runtime_contract": "4",
                                        "bootstrap": "1", "home_layout": "2"}),
-              RECIPE: 'LABEL dev.chrono.cma.runtime-contract="3" '
+              RECIPE: 'LABEL dev.chrono.cma.runtime-contract="4" '
                       'dev.chrono.cma.runtime-bootstrap="1" dev.chrono.cma.home-layout="2"'}
     for path, content in values.items():
         target = Path(root) / path
@@ -41,14 +41,14 @@ class ContractTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         for component in GROUP:
             proof = from_source(component, "a" * 40, root)
-            self.assertEqual([proof[key] for key in ("runtime_contract", "bootstrap", "home_layout")], ["3", "1", "2"])
+            self.assertEqual([proof[key] for key in ("runtime_contract", "bootstrap", "home_layout")], ["4", "1", "2"])
         self.assertIsNone(from_source("web", "a" * 40, None))
 
     def test_duplicate_unknown_missing_and_noncanonical_declarations_refuse(self):
-        source = json.dumps({"schema": "cma-runtime-versions-v1", "runtime_contract": "3",
+        source = json.dumps({"schema": "cma-runtime-versions-v1", "runtime_contract": "4",
                              "bootstrap": "1", "home_layout": "2"})
-        self.assertEqual(declared_versions(source), {"runtime_contract": "3", "bootstrap": "1", "home_layout": "2"})
-        bad = [source.replace('"3"', value) for value in ('3', '"03"', '"0"', '"65536"', '"3\\n"', 'null', 'true')]
+        self.assertEqual(declared_versions(source), {"runtime_contract": "4", "bootstrap": "1", "home_layout": "2"})
+        bad = [source.replace('"4"', value) for value in ('3', '"03"', '"0"', '"65536"', '"3\\n"', 'null', 'true')]
         bad += [source.replace('versions-v1', 'versions-v2'), source.replace('"home_layout":', '"unknown":'),
                 source.replace('"bootstrap": "1", ', ''), source[:-1] + ', "home_layout": "3"}', ' ' * 1025]
         for text in bad:
@@ -72,15 +72,15 @@ class ContractTests(unittest.TestCase):
                             raise FileNotFoundError(path)
                         return absent
                     if path == RECIPE:
-                        return 'LABEL dev.chrono.cma.runtime-contract="3" dev.chrono.cma.runtime-bootstrap="1" dev.chrono.cma.home-layout="2"'
+                        return 'LABEL dev.chrono.cma.runtime-contract="4" dev.chrono.cma.runtime-bootstrap="1" dev.chrono.cma.home-layout="2"'
                     raise AssertionError('Rust source must not be inspected')
                 with self.subTest(code=code, absent=absent is None), self.assertRaises((ValueError, OSError)):
                     derive('am', 'a' * 40, read)
 
     def test_changed_declaration_cannot_be_overridden_by_a_disabled_legacy_comparison(self):
-        source = json.dumps({"schema": "cma-runtime-versions-v1", "runtime_contract": "3",
+        source = json.dumps({"schema": "cma-runtime-versions-v1", "runtime_contract": "4",
                              "bootstrap": "1", "home_layout": "3"})
-        recipe = 'LABEL dev.chrono.cma.runtime-contract="3" dev.chrono.cma.runtime-bootstrap="1" dev.chrono.cma.home-layout="2"'
+        recipe = 'LABEL dev.chrono.cma.runtime-contract="4" dev.chrono.cma.runtime-bootstrap="1" dev.chrono.cma.home-layout="2"'
         files = {VERSION_FILE: source, RECIPE: recipe,
                  "api/crates/layer3-adapter/src/agent_sandbox/pool/model.rs":
                      '#[cfg(any())] impl NativePoolSpec { fn unused(&self) { if self.image.labels.get('
