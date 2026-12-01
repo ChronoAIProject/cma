@@ -81,6 +81,14 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     let (store, owner) = manager(&fixture, "continuation-owner").await;
     let registry = Arc::new(LiveAgentRegistry::default());
     let manager = worker(store.clone(), owner.clone(), registry.clone(), true);
+    let connections = manager.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "continuation-owner",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     let first = attached_prefix(&fixture, "001_first").await;
     let slow = attached_prefix(&fixture, "002_slow").await;
     paused_rows(&fixture, 201).await;
@@ -104,7 +112,7 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     for expected in 1..=2 {
         let full = sliced_work(budget.clone(), deadline);
         assert!(full
-            .run(|| manager.reconcile_connections(now))
+            .run(|| connections.reconcile_in(&scope, now))
             .await
             .is_err());
         assert_eq!(first_probe.visits.load(Ordering::Relaxed), expected);
@@ -118,7 +126,7 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     let mut sweep = ConnectionSweep::default();
     let first_slice = sliced_work(budget.clone(), deadline);
     assert!(first_slice
-        .run_resumable(|| manager.reconcile_connection_slice(now, &mut sweep))
+        .run_resumable(|| connections.reconcile_slice_in(&scope, now, &mut sweep))
         .await
         .is_err());
     assert_eq!(sweep.visited(), (1, 2));
@@ -138,7 +146,7 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
         let previous = sweep.visited();
         let slice = sliced_work(budget.clone(), deadline);
         match slice
-            .run_resumable(|| manager.reconcile_connection_slice(now, &mut sweep))
+            .run_resumable(|| connections.reconcile_slice_in(&scope, now, &mut sweep))
             .await
             .unwrap()
         {
@@ -162,8 +170,8 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     );
     eprintln!("baseline_prefix_visits=2 cancelled_page=1 cancelled_page_rows=2 resumed_pages={slices} candidate_cap=32 tail_ms={} foreground_admissions_between_slices=1", started.elapsed().as_millis());
 
-    assert!(!manager
-        .reconcile_connection_slice(now, &mut sweep)
+    assert!(!connections
+        .reconcile_slice_in(&scope, now, &mut sweep)
         .await
         .unwrap());
     assert_eq!(
@@ -177,9 +185,10 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     );
     let restart_target =
         idle_connection_fixture(&fixture, "000_after_restart", AgentStatus::Ready).await;
-    let restarted = worker(store, owner, registry, true);
-    assert!(!restarted
-        .reconcile_connection_slice(now, &mut ConnectionSweep::default())
+    let restarted = worker(store.clone(), owner, registry, true);
+    let restarted_connections = restarted.scoped_connections(store);
+    assert!(!restarted_connections
+        .reconcile_slice_in(&scope, now, &mut ConnectionSweep::default())
         .await
         .unwrap());
     assert_eq!(
@@ -201,7 +210,15 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (store, owner) = manager(&fixture, "continuation-stall-owner").await;
     let registry = Arc::new(LiveAgentRegistry::default());
-    let worker = worker(store, owner.clone(), registry.clone(), true);
+    let worker = worker(store.clone(), owner.clone(), registry.clone(), true);
+    let connections = worker.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "continuation-stall-owner",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     let first = attached_prefix(&fixture, "001_first").await;
     let blocked = attached_prefix(&fixture, "002_blocked").await;
     paused_rows(&fixture, 32).await;
@@ -223,7 +240,7 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     let mut sweep = ConnectionSweep::default();
     let work = sliced_work(budget.clone(), Duration::from_secs(1));
     assert!(work
-        .run_resumable(|| worker.reconcile_connection_slice(SystemTime::now(), &mut sweep))
+        .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
         .await
         .is_err());
     assert_eq!(first_probe.visits.load(Ordering::Relaxed), 1);
@@ -235,7 +252,7 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
         let next = work.next_run_at();
         assert!(started < next, "a stalled admission must retain backoff");
         assert!(work
-            .run_resumable(|| worker.reconcile_connection_slice(SystemTime::now(), &mut sweep))
+            .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
             .await
             .is_err());
         assert!(tokio::time::Instant::now() >= next);
@@ -249,7 +266,7 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
 
     owner.maintain().await.unwrap();
     assert!(work
-        .run_resumable(|| worker.reconcile_connection_slice(SystemTime::now(), &mut sweep))
+        .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
         .await
         .is_err());
     assert_eq!(first_probe.visits.load(Ordering::Relaxed), 2);
@@ -274,14 +291,14 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     let resume = sliced_work(budget, Duration::from_secs(2));
     assert_eq!(
         resume
-            .run_resumable(|| worker.reconcile_connection_slice(SystemTime::now(), &mut sweep))
+            .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
             .await
             .unwrap(),
         Some(false)
     );
     assert_eq!(
         resume
-            .run_resumable(|| worker.reconcile_connection_slice(SystemTime::now(), &mut sweep))
+            .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
             .await
             .unwrap(),
         Some(true)
@@ -309,27 +326,42 @@ async fn agent_reconciliation_continuation_fences_one_tail_recovery_across_manag
     let second = MongoSandboxStore::open(&second_client, &name)
         .await
         .unwrap();
-    let (left, left_owner) = manager(&fixture, "left-continuation").await;
-    let (right, right_owner) = manager(&second, "right-continuation").await;
+    let (left_store, left_owner) = manager(&fixture, "left-continuation").await;
+    let (right_store, right_owner) = manager(&second, "right-continuation").await;
     let left = worker(
-        left,
+        left_store.clone(),
         left_owner,
         Arc::new(LiveAgentRegistry::default()),
         true,
     );
     let right = worker(
-        right,
+        right_store.clone(),
         right_owner,
         Arc::new(LiveAgentRegistry::default()),
         true,
     );
+    let left_connections = left.scoped_connections(left_store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let left_scope = WorkScope {
+        member_instance_id: "left-continuation",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let right_connections = right.scoped_connections(right_store.clone());
+    let right_scope = WorkScope {
+        member_instance_id: "right-continuation",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     let (mut left_sweep, mut right_sweep) =
         (ConnectionSweep::default(), ConnectionSweep::default());
     let now = SystemTime::now();
     for _ in 0..2 {
         let (left, right) = tokio::join!(
-            left.reconcile_connection_slice(now, &mut left_sweep),
-            right.reconcile_connection_slice(now, &mut right_sweep)
+            left_connections.reconcile_slice_in(&left_scope, now, &mut left_sweep),
+            right_connections.reconcile_slice_in(&right_scope, now, &mut right_sweep)
         );
         assert!(!left.unwrap() && !right.unwrap());
     }
@@ -340,8 +372,8 @@ async fn agent_reconciliation_continuation_fences_one_tail_recovery_across_manag
     replace_agent_fixture(&fixture, &tail).await;
     let started = std::time::Instant::now();
     let (left, right) = tokio::join!(
-        left.reconcile_connection_slice(now, &mut left_sweep),
-        right.reconcile_connection_slice(now, &mut right_sweep)
+        left_connections.reconcile_slice_in(&left_scope, now, &mut left_sweep),
+        right_connections.reconcile_slice_in(&right_scope, now, &mut right_sweep)
     );
     assert!(left.unwrap() && right.unwrap());
     let saved = fixture.get_agent(&tail.id).await.unwrap().unwrap();
@@ -409,10 +441,18 @@ async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellat
                     .to_vec(),
             })),
     );
+    let connections = worker.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "continuation-migration",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     let now = SystemTime::now();
     let mut sweep = ConnectionSweep::default();
     {
-        let reconciliation = worker.reconcile_connection_slice(now, &mut sweep);
+        let reconciliation = connections.reconcile_slice_in(&scope, now, &mut sweep);
         tokio::pin!(reconciliation);
         tokio::select! {
             outcome = &mut reconciliation => panic!("reconciliation settled before reaching the blocked probe: {outcome:?}"),
@@ -426,33 +466,56 @@ async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellat
     }
     assert_eq!(probes[0].visits.load(Ordering::Relaxed), 1);
     probes[0].blocked.store(false, Ordering::Relaxed);
-    assert!(!worker
-        .reconcile_connection_slice(now, &mut sweep)
+    assert!(!connections
+        .reconcile_slice_in(&scope, now, &mut sweep)
         .await
         .unwrap());
-    finish_connection_sweep(&worker, now, &mut sweep, PAUSED_ROWS + probes.len()).await;
+    finish_connection_sweep(
+        &worker,
+        store.clone(),
+        &scope,
+        now,
+        &mut sweep,
+        PAUSED_ROWS + probes.len(),
+    )
+    .await;
     assert_eq!(probes[0].visits.load(Ordering::Relaxed), 1);
     assert_eq!(probes[1].visits.load(Ordering::Relaxed), 1);
     assert_eq!(probes[2].visits.load(Ordering::Relaxed), 0);
-    assert!(!worker
-        .reconcile_connection_slice(now, &mut sweep)
+    assert!(!connections
+        .reconcile_slice_in(&scope, now, &mut sweep)
         .await
         .unwrap());
-    finish_connection_sweep(&worker, now, &mut sweep, PAUSED_ROWS + probes.len()).await;
+    finish_connection_sweep(
+        &worker,
+        store.clone(),
+        &scope,
+        now,
+        &mut sweep,
+        PAUSED_ROWS + probes.len(),
+    )
+    .await;
     assert_eq!(probes[2].visits.load(Ordering::Relaxed), 1);
     client.database(&name).drop().await.unwrap();
 }
 
 async fn finish_connection_sweep(
-    worker: &AgentWorker,
+    worker: &Arc<AgentWorker>,
+    store: Arc<MongoSandboxStore>,
+    scope: &WorkScope<'_>,
     now: SystemTime,
     sweep: &mut ConnectionSweep,
     candidates: usize,
 ) {
+    let connections = worker.scoped_connections(store);
     // A slow page may use additional slices. Each incomplete slice must settle a candidate.
     for _ in 0..candidates {
         let (_, previously_visited) = sweep.visited();
-        if worker.reconcile_connection_slice(now, sweep).await.unwrap() {
+        if connections
+            .reconcile_slice_in(scope, now, sweep)
+            .await
+            .unwrap()
+        {
             return;
         }
         assert!(sweep.visited().1 > previously_visited);
