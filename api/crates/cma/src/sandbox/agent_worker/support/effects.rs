@@ -431,6 +431,16 @@ impl AgentOperationClaim {
             plan.provenance,
         );
         let runtime = self.inspect_claimed_runtime(worker).await?;
+        let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let custody = worker
+            .dependencies
+            .store
+            .startup_custody(startup, None)
+            .await
+            .map_err(|_| PhaseBError::RetryAfter(Duration::from_millis(250)))?;
+        if custody.is_none() {
+            return Err(AgentOpenError::StaleFence);
+        }
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
         }

@@ -7,6 +7,7 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer3_adapter::wire::v4::{
     PurgeAgentSlotPayload, PurgeAgentSlotRequest, PurgeAgentSlotResponse,
 };
@@ -420,6 +421,18 @@ impl AgentOperationClaim {
             Ok(runtime) => runtime,
             Err(_) => return Ok(None),
         };
+        let Some(mut startup) = self.startup.as_deref().cloned() else {
+            return Err(ExecError::MismatchedProof);
+        };
+        startup.lease.phase = OpExecPhase::FencingRollback;
+        let custody = worker
+            .dependencies
+            .store
+            .startup_custody(&startup, None)
+            .await?;
+        if custody.is_none() {
+            return Ok(None);
+        }
         if !scope_is_current() {
             return Ok(None);
         }
