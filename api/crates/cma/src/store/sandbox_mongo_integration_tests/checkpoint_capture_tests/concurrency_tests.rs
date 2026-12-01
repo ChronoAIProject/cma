@@ -167,7 +167,7 @@ async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapsh
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
-async fn capture_and_child_writer_claims_reconcile_ambiguous_commits_once() {
+async fn offline_export_and_child_writer_claims_reconcile_ambiguous_commits_once() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let suffix = uuid::Uuid::new_v4().simple().to_string();
     let app_name = format!("cma-capture-claim-{suffix}");
@@ -177,19 +177,27 @@ async fn capture_and_child_writer_claims_reconcile_ambiguous_commits_once() {
     options.app_name = Some(app_name.clone());
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (parent, _, _) = capture_fixture(&store, "ambiguous_begin").await;
-    let request = begin(&parent);
+    let parent = export_parent();
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let agent = ready_agent(&parent, "agt_ambiguous_export");
+    insert_agent(&store, &agent, NOW).await;
+    let next = propose_export(&parent, &agent);
+    let request = export_mutation(&parent, next.clone());
+    let events = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
     ambiguous_commits(&admin, &app_name).await;
     let result = store.commit_sandbox_lifecycle(request.clone()).await;
     disable_failpoint(&admin).await;
     result.unwrap();
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    assert_eq!(peer.get_sandbox(&parent.id).await.unwrap(), Some(next));
+    assert_eq!(peer.get_agent(&agent.id).await.unwrap(), Some(agent));
     assert_eq!(
-        store.get_sandbox(&parent.id).await.unwrap(),
-        Some(request.sandbox)
+        peer.commit_sandbox_lifecycle(request).await,
+        Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
-        store.sandbox_events(&parent.id, 0, 10).await.unwrap().len(),
-        1
+        peer.sandbox_events(&parent.id, 0, 10).await.unwrap(),
+        events
     );
 
     for kind in ["agent", "workspace"] {
