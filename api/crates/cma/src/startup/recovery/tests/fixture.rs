@@ -95,9 +95,11 @@ pub(in crate::startup::recovery) struct Fixture {
 
 impl Fixture {
     pub(super) async fn seed_migrated_runtime_routes(&self, sandbox_count: u32) {
-        crate::store::runtime_routing::MongoRuntimeRouting::open(&self.db, "fixture", false)
-            .await
-            .unwrap();
+        crate::store::runtime_routing::MongoRuntimeRouting::migrate_legacy_for_test(
+            &self.db, "fixture",
+        )
+        .await
+        .unwrap();
         let routes = self.db.collection::<Document>("runtime_backend_routes");
         assert!(routes
             .find_one(doc! {"_id": "provider-routing-initialized:fixture"})

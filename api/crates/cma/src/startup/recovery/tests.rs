@@ -172,6 +172,59 @@ pub(super) mod mongo {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn provider_choice_survives_restart_and_respects_the_retained_generation() {
+        use crate::store::runtime_routing::MongoRuntimeRouting;
+        use layer3_adapter::hosted::RuntimeRoutingStore;
+
+        let fixture = Fixture::start(0, false).await;
+        let legacy_cutover = MongoRuntimeRouting::open(&fixture.db, "legacy-cutover", false)
+            .await
+            .unwrap();
+        let native = MongoRuntimeRouting::open(&fixture.db, "fixture", true)
+            .await
+            .unwrap();
+        let mut retained = historical_sandbox(0);
+        retained.insert("runtime_version", "fixture-version");
+        let record = retained.get_document_mut("record").unwrap();
+        record.insert(
+            "runtime",
+            doc! {
+                "runtime_id": "fixture-legacy-runtime", "runtime_version": "fixture-version",
+                "bound_at": "2020-01-01T00:00:00Z",
+            },
+        );
+        fixture
+            .db
+            .collection::<Document>("sandboxes")
+            .insert_one(retained)
+            .await
+            .unwrap();
+
+        let id = "sbx_fixture_00000";
+        assert!(!native.select(id, 1, true).await.unwrap());
+        assert!(native.select(id, 2, true).await.unwrap());
+        let legacy = MongoRuntimeRouting::open(&fixture.db, "fixture", false)
+            .await
+            .unwrap();
+        assert!(!legacy.select(id, 1, true).await.unwrap());
+        assert!(legacy.select(id, 2, false).await.unwrap());
+        assert!(!legacy.select(id, 3, false).await.unwrap());
+        let unknown = historical_sandbox(4);
+        fixture
+            .db
+            .collection::<Document>("sandboxes")
+            .insert_one(unknown)
+            .await
+            .unwrap();
+        assert!(!legacy_cutover
+            .select("sbx_fixture_00004", 1, true)
+            .await
+            .unwrap());
+        fixture.cleanup().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn malformed_migration_receipt_refuses_readyz() {
         let fixture = Fixture::start(0, false).await;
         fixture.verify_receipt_types().await;
