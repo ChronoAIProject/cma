@@ -106,7 +106,6 @@ pub(super) fn retired_sandbox(id: &str) -> Sandbox {
     sandbox.status = SandboxStatus::Retired;
     sandbox.credential.delivered = false;
     sandbox.credential.current = None;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::Purge, NOW.into());
     sandbox.retired_at = Some(NOW.into());
     sandbox.purge_after = Some(NOW.into());
     sandbox
