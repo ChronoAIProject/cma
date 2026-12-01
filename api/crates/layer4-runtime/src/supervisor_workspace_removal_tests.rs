@@ -4,10 +4,15 @@ use axum::{
     Router,
 };
 use layer3_adapter::wire::v4::{
-    BootstrapRuntimeResponse, ControlResponse, InitializeWorkspaceResponse,
-    OpenAgentCompleteResponse, PublishedWorkspace, RemoveWorkspaceResponse, BOOTSTRAP_RUNTIME_PATH,
-    INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH, REMOVE_WORKSPACE_PATH,
+    BootstrapRuntimeResponse, InitializeWorkspaceResponse, PublishedWorkspace,
+    RemoveWorkspaceResponse, BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH,
+    REMOVE_WORKSPACE_PATH,
 };
+#[cfg(target_os = "linux")]
+use layer3_adapter::wire::v4::{
+    ControlResponse, OpenAgentCompleteResponse, OPEN_AGENT_COMPLETE_PATH,
+};
+#[cfg(target_os = "linux")]
 use layer3_adapter::{AgentSlot, WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -15,9 +20,11 @@ use tower::ServiceExt as _;
 
 use crate::config::RuntimeConfig;
 use crate::supervisor::Supervisor;
+#[cfg(target_os = "linux")]
 use crate::workspace_journal::{self, Begin as WorkspaceBegin};
 use crate::writer_fence::SupervisorBoundary;
 
+#[cfg(target_os = "linux")]
 fn remove_journal(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveReceipt> {
     let request =
         WorkspaceRemoveRequest::new("workspace:target-id:remove:v1", "target-id", "target");
@@ -35,6 +42,7 @@ fn remove_journal(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveRecei
     .unwrap()
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_remove_keeps_gate_from_idle_check_through_queued_open() {
     let fixture = WorkspaceFixture::new("remove-open-race", SupervisorBoundary::default()).await;
@@ -74,6 +82,7 @@ async fn workspace_remove_keeps_gate_from_idle_check_through_queued_open() {
     fixture.stop(5, '8', &sibling, "agent-sibling").await;
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
     for restart in [false, true] {
@@ -174,19 +183,7 @@ async fn detached_workspace_remove_retains_transferred_gate_after_caller_cancell
 pub(super) struct WorkspaceFixture {
     root: PathBuf,
     pub(super) config: RuntimeConfig,
-    runtime: Option<WorkspaceRuntime>,
-}
-
-struct WorkspaceRuntime {
-    supervisor: Arc<Supervisor>,
-    router: Router,
-}
-
-impl WorkspaceRuntime {
-    fn new(supervisor: Arc<Supervisor>) -> Self {
-        let router = workspace_router(supervisor.clone());
-        Self { supervisor, router }
-    }
+    supervisor: Option<Arc<Supervisor>>,
 }
 
 impl WorkspaceFixture {
@@ -218,16 +215,16 @@ impl WorkspaceFixture {
         Self {
             root,
             config,
-            runtime: Some(WorkspaceRuntime::new(supervisor)),
+            supervisor: Some(supervisor),
         }
     }
 
     pub(super) fn supervisor(&self) -> &Supervisor {
-        &self.runtime.as_ref().unwrap().supervisor
+        self.supervisor.as_deref().unwrap()
     }
 
     pub(super) async fn restart(&mut self) {
-        drop(self.runtime.take());
+        drop(self.supervisor.take());
         let supervisor = tokio::time::timeout(Duration::from_secs(3), async {
             loop {
                 match Supervisor::start(self.config.clone(), SupervisorBoundary::default()).await {
@@ -241,7 +238,7 @@ impl WorkspaceFixture {
         })
         .await
         .expect("dropped runtime must release its retained ledger");
-        self.runtime = Some(WorkspaceRuntime::new(supervisor));
+        self.supervisor = Some(supervisor);
     }
 
     pub(super) fn request(&self, fence: u64, workspace_id: Option<&str>, request: Value) -> Value {
@@ -254,12 +251,7 @@ impl WorkspaceFixture {
     }
 
     pub(super) async fn post(&self, route: &str, body: Value) -> (StatusCode, Bytes) {
-        let response = self
-            .runtime
-            .as_ref()
-            .unwrap()
-            .router
-            .clone()
+        let response = workspace_router(self.supervisor.as_ref().unwrap().clone())
             .oneshot(
                 Request::post(route)
                     .header("content-type", "application/json")
@@ -339,6 +331,7 @@ impl WorkspaceFixture {
         }))
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn open_request(
         &self,
         fence: u64,
@@ -371,6 +364,7 @@ impl WorkspaceFixture {
         )
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) async fn open(
         &self,
         fence: u64,
@@ -394,6 +388,7 @@ impl WorkspaceFixture {
         }))
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) async fn stop(
         &self,
         fence: u64,
@@ -412,6 +407,7 @@ impl WorkspaceFixture {
         );
     }
 
+    #[cfg(target_os = "linux")]
     async fn live_sentinel(&self, slot: &str) -> PathBuf {
         let agents = self.supervisor().agents.read().await;
         let process = agents.get(&AgentSlot::new(slot)).unwrap();
@@ -429,7 +425,7 @@ fn workspace_router(supervisor: Arc<Supervisor>) -> Router {
 
 impl Drop for WorkspaceFixture {
     fn drop(&mut self) {
-        drop(self.runtime.take());
+        drop(self.supervisor.take());
         if let Err(error) = std::fs::remove_dir_all(&self.root) {
             eprintln!("could not clean workspace fixture: {error}");
         }

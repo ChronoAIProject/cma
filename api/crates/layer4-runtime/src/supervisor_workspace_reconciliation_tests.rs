@@ -234,6 +234,7 @@ async fn current_removal_started_before_lost_io_never_scrubs_from_startup_or_leg
     assert!(!fixture.config.home.join("target").exists());
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn archive_scrub_requires_no_live_or_durable_target_agent() {
     for restart in [false, true] {
@@ -370,6 +371,7 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_after_child_home() {
     let original = WorkspaceFixture::new("reconcile-source", SupervisorBoundary::default()).await;
