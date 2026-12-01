@@ -19,7 +19,11 @@ fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
     let mut pausing = active.clone();
     pausing.begin_pause(at.into(), None).unwrap();
     pausing.work.step = SandboxWorkStep::None;
-    let home = pausing.retained_home_recovery().unwrap().home_identity;
+    let home = pausing
+        .retained_home_recovery()
+        .unwrap()
+        .home_identity
+        .clone();
     let mut lease = ActiveOpLease::successor(
         None,
         "fixture-pause".into(),
