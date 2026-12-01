@@ -1,4 +1,5 @@
 use super::*;
+use crate::{RuntimeTransitionAction, RuntimeTransitionPermit};
 
 fn retained(
     generation: u64,
@@ -65,6 +66,114 @@ fn runtime(object: &Value) -> RuntimeHandle {
         "agent-sandbox:{}:original-crd",
         object["metadata"]["name"].as_str().unwrap()
     ))
+}
+
+#[tokio::test]
+async fn lost_suspend_reply_cannot_suspend_after_fencing_the_running_controller() {
+    transition_lost_reply_is_fenced(RuntimeTransitionAction::Suspend).await;
+}
+
+#[tokio::test]
+async fn lost_resume_reply_cannot_resume_after_fencing_the_old_suspended_generation() {
+    transition_lost_reply_is_fenced(RuntimeTransitionAction::Resume).await;
+}
+
+async fn transition_lost_reply_is_fenced(action: RuntimeTransitionAction) {
+    let (previous, mut original, pvc) = retained(2, None);
+    let handle = runtime(&original);
+    let name = original["metadata"]["name"].as_str().unwrap();
+    let (next, _, _) = retained(3, Some(name));
+    let operation_id = "a".repeat(64);
+    let marker = "cma/runtime-transition-fence";
+    let resuming = action == RuntimeTransitionAction::Resume;
+    let mode = if resuming { "Suspended" } else { "Running" };
+    original["spec"]["operatingMode"] = json!(mode);
+    let mut fenced = original.clone();
+    fenced["metadata"]["resourceVersion"] = json!("8");
+    fenced["metadata"]["annotations"][marker] = json!(&operation_id);
+
+    let mut replies = vec![(200, pvc.clone()), (200, original.clone())]; // prepare
+    replies.push((200, pvc.clone()));
+    if resuming {
+        replies.extend([
+            (200, pvc.clone()),
+            (200, original.clone()),
+            (200, original.clone()),
+            (200, list("PodList")),
+        ]);
+    }
+    replies.extend([
+        (200, original.clone()),
+        (0, Value::Null),      // first mutation dispatched, response lost
+        (200, original),       // the previous mode and generation still appear current
+        (200, fenced.clone()), // provider fence CAS
+        (200, fenced.clone()), // repeat the provider fence
+        (200, pvc.clone()),
+    ]);
+    if resuming {
+        replies.push((200, pvc));
+    }
+    replies.push((200, fenced)); // original operation retries after the fence
+
+    let fixture = Fixture::start(replies).await;
+    let client = &fixture.client;
+    let permit = client
+        .prepare_transition(&handle, &previous, &operation_id, action)
+        .await
+        .unwrap();
+    assert_eq!(
+        permit,
+        RuntimeTransitionPermit {
+            runtime: handle.clone(),
+            generation: 2,
+            controller_uid: "original-crd".into(),
+            resource_version: "7".into(),
+            operation_id: operation_id.clone(),
+            action,
+        }
+    );
+    let dispatch = || async {
+        match action {
+            RuntimeTransitionAction::Suspend => {
+                client
+                    .suspend_with_permit(&handle, &previous, &permit)
+                    .await
+            }
+            RuntimeTransitionAction::Resume => {
+                client
+                    .resume_with_permit(&handle, &previous, &next, None, &permit)
+                    .await
+            }
+        }
+    };
+    assert!(matches!(
+        dispatch().await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    client.fence_transition(&handle, &permit).await.unwrap();
+    client.fence_transition(&handle, &permit).await.unwrap();
+    assert!(matches!(dispatch().await, Err(AdapterError::Rejected(_))));
+
+    let calls = fixture.calls.lock().unwrap();
+    let patches: Vec<_> = calls
+        .iter()
+        .filter(|(line, _)| line.starts_with("PATCH "))
+        .collect();
+    let [(_, mutation), (_, fence)] = patches.as_slice() else {
+        panic!("expected one transition and one provider fence")
+    };
+    assert_eq!(mutation["metadata"]["uid"], "original-crd");
+    assert_eq!(mutation["metadata"]["resourceVersion"], "7");
+    assert_eq!(
+        mutation["spec"]["operatingMode"],
+        if resuming { "Running" } else { "Suspended" }
+    );
+    assert_eq!(
+        fence,
+        &json!({"metadata": {
+            "uid": "original-crd", "resourceVersion": "7", "annotations": {marker: operation_id},
+        }})
+    );
 }
 
 #[tokio::test]
