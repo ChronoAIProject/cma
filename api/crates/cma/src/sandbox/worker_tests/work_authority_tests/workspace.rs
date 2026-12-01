@@ -4,13 +4,20 @@ use super::*;
 use crate::sandbox::workspace_worker::{WorkspaceWorker, WorkspaceWorkerDependencies};
 use layer2_core::sandbox::store::{SandboxEventStore, WorkspaceStore, WorkspaceWorkerStore};
 use layer2_core::sandbox::{
-    CreateWorkspace, SandboxEventKind, Workspace, WorkspaceService, WorkspaceStatus,
+    CreateWorkspace, RuntimeBinding, SandboxEventKind, SandboxHome, Workspace, WorkspaceService,
+    WorkspaceStatus,
 };
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
+use layer3_adapter::wire::v4::{
+    BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, CredentialPlan,
+    InitializeWorkspaceRequest, MutationProvenance, RuntimeIdentity, WorkspacePlan,
+};
 use layer3_adapter::wire::ResponseFrame;
-use layer3_adapter::{AdapterError, RuntimeObservation};
+use layer3_adapter::{
+    AdapterError, RuntimeCredential, RuntimeObservation, RuntimeProvisionRequest,
+    WorkspaceSource as RuntimeWorkspaceSource,
+};
 
 #[derive(Clone, Copy)]
 enum PausePoint {
@@ -292,19 +299,8 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
 }
 
 async fn prepare_workspace(h: &Harness) -> PreparedWorkspace {
-    let admitted = h.create().await;
-    let now = start_time(&admitted);
     let homes = home_tests::Homes::new(h);
-    let worker = home_tests::worker(h, homes.clone(), "workspace-parent");
-    let mut parent = admitted;
-    for _ in 0..10 {
-        if parent.status == SandboxStatus::Active {
-            break;
-        }
-        assert!(worker.run_one(&parent.id, now).await.unwrap());
-        parent = h.stored(&parent.id).await;
-    }
-    assert_eq!(parent.status, SandboxStatus::Active);
+    let parent = ready_workspace_parent(h, homes.clone()).await;
     let profiles = Arc::new(InMemoryProfileStore::default());
     let profile = seed_workspace_profile(&profiles, 0).await;
     let service = WorkspaceService::new(h.store.clone(), profiles);
@@ -326,12 +322,113 @@ async fn prepare_workspace(h: &Harness) -> PreparedWorkspace {
         .save_workspace(revision, workspace.clone())
         .await
         .unwrap();
+    let now = SystemTime::now().max(start_time(&parent));
     PreparedWorkspace {
         workspace,
         parent,
         homes,
-        now: SystemTime::now().max(now),
+        now,
     }
+}
+
+async fn ready_workspace_parent(h: &Harness, homes: Arc<home_tests::Homes>) -> Sandbox {
+    let mut parent = h.create().await;
+    let now = start_time(&parent);
+    let at = rfc3339_at(now);
+    let adapter = home_tests::adapter(h, homes);
+    let mut reserved = SandboxHome::reserve(&parent.id, home_tests::home_policy()).unwrap();
+    let revision = parent.revision;
+    parent.lifecycle.home = Some(Box::new(reserved.clone()));
+    parent.revision += 1;
+    h.store
+        .save_sandbox(revision, parent.clone())
+        .await
+        .unwrap();
+
+    let home_store = adapter.home_volumes().unwrap();
+    let receipt = home_store.prepare(&reserved.request).await.unwrap();
+    reserved.bind(receipt).unwrap();
+    let revision = parent.revision;
+    parent.lifecycle.home = Some(Box::new(reserved));
+    parent.revision += 1;
+    h.store
+        .save_sandbox(revision, parent.clone())
+        .await
+        .unwrap();
+
+    let spec = crate::sandbox::runtime_mapping::sandbox_spec(&parent, "test").unwrap();
+    let handle = adapter
+        .provision_runtime(&RuntimeProvisionRequest::new(1, spec))
+        .await
+        .unwrap();
+    let status = adapter.runtime_status(&handle).await.unwrap();
+    let credential = h.credentials.issue(&parent, 1, now).await.unwrap();
+    let effect = layer2_core::DeterministicKeyTree::new(parent.id.as_str(), "workspace-parent", 1)
+        .supervisor_operation_key("bootstrap_runtime");
+    adapter
+        .bootstrap_runtime(
+            &handle,
+            &BootstrapRuntimeRequest::new_v4(
+                1,
+                BootstrapRuntimePayload {
+                    rt_op_id: effect.to_string(),
+                    credential: CredentialPlan {
+                        value: RuntimeCredential::new(credential.value.expose()),
+                        custody_generation: Some(credential.authority.generation),
+                        github_route: None,
+                    },
+                    install: CommandPlan {
+                        commands: Vec::new(),
+                        timeout_seconds: 10,
+                        total_timeout_seconds: 10,
+                        output_limit_bytes: 1024,
+                    },
+                    default_workspace: WorkspacePlan {
+                        workspace_id: layer2_core::WorkspaceId::generate().to_string(),
+                        name: "default-workspace".into(),
+                        source: RuntimeWorkspaceSource::Init,
+                        clone_depth: 1,
+                        repository_connection_id: None,
+                    },
+                },
+                MutationProvenance {
+                    originating_fence: 1,
+                    runtime: RuntimeIdentity {
+                        sandbox_id: status.sandbox_id,
+                        generation: status.generation,
+                        home_identity: status.home_identity,
+                        boot_id: status.boot_id.clone(),
+                    },
+                    workspace_id: None,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+
+    let revision = parent.revision;
+    parent.runtime = Some(RuntimeBinding {
+        runtime_id: handle.0,
+        runtime_version: runtime_image(),
+        provision_generation: Some(status.generation),
+        boot_id: Some(status.boot_id),
+        bound_at: at.clone(),
+    });
+    parent.lifecycle.runtime_generation_high_water = status.generation;
+    parent.credential.key_generation = credential.authority.generation;
+    parent.credential.current = Some(credential.authority);
+    parent.credential.delivered = true;
+    parent.hydrate_operation_lease(None);
+    parent.work.ready_at = at.clone();
+    parent.transition(SandboxStatus::Active, at, None).unwrap();
+    parent.validate().unwrap();
+    h.store
+        .save_sandbox(revision, parent.clone())
+        .await
+        .unwrap();
+    let stored = h.stored(&parent.id).await;
+    assert_eq!(stored, parent);
+    stored
 }
 
 fn workspace_worker(
