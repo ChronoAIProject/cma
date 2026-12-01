@@ -226,14 +226,8 @@ impl MongoAgentOwnership {
         tokens: &[OwnershipToken],
     ) -> Result<Vec<OwnershipLease>, OwnershipError> {
         let set = RenewalSet::new(tokens)?;
-        let count = set.row_limit();
         let rows = self
-            .owners
-            .find(set.owners)
-            .limit(i64::from(count))
-            .batch_size(count)
-            .read_concern(ReadConcern::majority())
-            .selection_criteria(ReadPreference::Primary.into())
+            .batch_read(&set)
             .await
             .map_err(unavailable)?
             .try_collect::<Vec<_>>()
@@ -242,34 +236,54 @@ impl MongoAgentOwnership {
         rows.iter().map(owner_from).collect()
     }
 
+    fn batch_read(&self, set: &RenewalSet<'_>) -> mongodb::action::Find<'_, Document> {
+        let count = set.row_limit();
+        self.owners
+            .find(set.owners.clone())
+            .limit(i64::from(count))
+            .batch_size(count)
+            .read_concern(ReadConcern::majority())
+            .selection_criteria(ReadPreference::Primary.into())
+    }
+
     async fn confirm_batch_after_unknown(
         &self,
         set: &RenewalSet<'_>,
         proposed: &[OwnershipLease],
     ) -> Result<bool, OwnershipError> {
-        // A majority read can race the commit point even on the primary.
-        // Within the caller's deadline, retry reads of this exact proposal.
-        for delay in [
-            Duration::ZERO,
-            Duration::from_millis(10),
-            Duration::from_millis(25),
-        ] {
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
-            }
-            if self.confirm_batch(set, proposed).await? {
-                return Ok(true);
-            }
+        // A commit reply can precede the majority commit point. The unique
+        // member read orders the causal readback after the primary's applied
+        // writes without issuing another renewal or writing a receipt.
+        let mut proof = self
+            .client
+            .start_session()
+            .causal_consistency(true)
+            .await
+            .map_err(unavailable)?;
+        let member = self
+            .members
+            .find_one(doc! {"_id": set.instance})
+            .projection(doc! {"_id": 1})
+            .read_concern(ReadConcern::linearizable())
+            .selection_criteria(ReadPreference::Primary.into())
+            .max_time(Duration::from_millis(750))
+            .session(&mut proof)
+            .await
+            .map_err(unavailable)?;
+        if member.is_none() || proof.operation_time().is_none() {
+            return Ok(false);
         }
-        Ok(false)
-    }
-
-    async fn confirm_batch(
-        &self,
-        set: &RenewalSet<'_>,
-        proposed: &[OwnershipLease],
-    ) -> Result<bool, OwnershipError> {
-        let observed = self.observe_batch(set.tokens).await?;
+        let mut cursor = self
+            .batch_read(set)
+            .session(&mut proof)
+            .await
+            .map_err(unavailable)?;
+        let rows = cursor
+            .stream(&mut proof)
+            .try_collect::<Vec<_>>()
+            .await
+            .map_err(unavailable)?;
+        let observed = rows.iter().map(owner_from).collect::<Result<Vec<_>, _>>()?;
         let by_id: BTreeMap<_, _> = observed
             .iter()
             .map(|lease| (&lease.token.agent_id, lease))
@@ -286,6 +300,7 @@ impl MongoAgentOwnership {
             .find_one(live_member(set.instance, set.tokens.len()))
             .read_concern(ReadConcern::majority())
             .selection_criteria(ReadPreference::Primary.into())
+            .session(&mut proof)
             .await
             .map_err(unavailable)?
             .is_some())
