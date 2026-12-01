@@ -1,4 +1,5 @@
 use super::*;
+use crate::rest::agents_tests::json_response;
 use tower::ServiceExt;
 
 #[tokio::test]
@@ -133,18 +134,23 @@ async fn task_experience_closure_preserves_exact_admitted_receipt_after_fresh_au
         } else {
             changed["input"] = json!("Different request");
         }
-        let reply = closed
-            .clone()
-            .oneshot(request(
+        let (status, problem) = json_response(
+            &closed,
+            request(
                 Method::POST,
                 path,
                 "owner-a",
                 Some("policy-original"),
                 Some(changed),
-            ))
-            .await
-            .unwrap();
-        assert_eq!(reply.status(), StatusCode::CONFLICT);
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        if protocol == "agui" {
+            assert_eq!(problem["code"], "idempotency_key_reused");
+        } else {
+            assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
+        }
         let (status, history) = response(
             &closed,
             request(

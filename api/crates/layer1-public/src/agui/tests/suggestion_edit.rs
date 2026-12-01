@@ -1,4 +1,5 @@
 use super::*;
+use crate::rest::agents_tests::json_response;
 use tower::ServiceExt;
 
 #[tokio::test]
@@ -122,13 +123,24 @@ async fn edited_reply_keeps_exact_body_owner_and_identity_in_public_history() {
                 } else {
                     changed_scope["answer_context"] = altered;
                 }
-                assert_eq!(
-                    read_receipt("owner-a", changed_scope)
-                        .await
-                        .unwrap()
-                        .status(),
-                    StatusCode::CONFLICT
-                );
+                let (status, problem) = json_response(
+                    &router,
+                    request(
+                        Method::POST,
+                        receipt_path,
+                        "owner-a",
+                        Some("edited-intent"),
+                        Some(changed_scope),
+                    ),
+                )
+                .await;
+                if protocol == "agui" {
+                    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+                    assert_eq!(problem["code"], "idempotency_key_reused");
+                } else {
+                    assert_eq!(status, StatusCode::CONFLICT);
+                    assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
+                }
             }
             let recovered = router
                 .clone()
@@ -149,18 +161,23 @@ async fn edited_reply_keeps_exact_body_owner_and_identity_in_public_history() {
             } else {
                 body["input"] = json!("Changed intent must use a fresh key");
             }
-            let overwritten = router
-                .clone()
-                .oneshot(request(
+            let (status, problem) = json_response(
+                &router,
+                request(
                     Method::POST,
                     path,
                     "owner-a",
                     Some("edited-intent"),
                     Some(body),
-                ))
-                .await
-                .unwrap();
-            assert_eq!(overwritten.status(), StatusCode::CONFLICT);
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            if protocol == "agui" {
+                assert_eq!(problem["code"], "idempotency_key_reused");
+            } else {
+                assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
+            }
             let history_path = "/api/v1/agui/events?thread_id=agt_edited&follow=false";
             let (status, history) = response(
                 &router,
