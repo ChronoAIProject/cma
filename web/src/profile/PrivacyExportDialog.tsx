@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, Cma, TimeoutError } from '@cma/client';
 import type { PrivacyExportInventory } from '../api-client/privacy-export';
 import { Button } from '../ui/Button';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Modal } from '../ui/Modal';
 
 const client = new Cma().privacyExports;
@@ -20,6 +21,14 @@ export function PrivacyExportDialog({
   const [selected, setSelected] = useState('');
   const download = useRef<AbortController | undefined>(undefined);
   const [downloading, setDownloading] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const agentSelect = useRef<HTMLSelectElement>(null);
+  const morePending = useRef(false);
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: ['more'],
+    fallbackRef: agentSelect,
+  });
 
   useEffect(() => {
     const { cursor } = inventoryRequest;
@@ -27,12 +36,19 @@ export function PrivacyExportDialog({
     void client.inventory(owner, cursor, { signal: request.signal }).then(
       (result) => {
         if (request.signal.aborted) return;
-        setPage(result);
-        setSelected(result.agents[0]?.id ?? '');
+        morePending.current = false;
+        setPage((previous) =>
+          result.agents.length === 0 && cursor !== undefined && previous
+            ? { ...result, agents: previous.agents }
+            : result,
+        );
+        if (result.agents.length > 0 || cursor === undefined)
+          setSelected(result.agents[0]?.id ?? '');
         setLoading(false);
       },
       () => {
         if (request.signal.aborted) return;
+        morePending.current = false;
         setError(
           cursor === undefined
             ? 'The Agent list could not be loaded. Reopen account export to try again.'
@@ -98,42 +114,50 @@ export function PrivacyExportDialog({
         </>
       }
     >
-      <p>
-        Workspace and saved-document exports are handled separately. This download covers only
-        retained Agent conversations.
-      </p>
-      {loading && <p role="status">Loading your Agents…</p>}
-      {!loading && page?.agents.length === 0 && <p>No Agents to export.</p>}
-      {!loading && page !== undefined && page.agents.length > 0 && (
-        <label>
-          Agent
-          <select
-            value={selected}
-            disabled={downloading}
-            onChange={(event) => setSelected(event.target.value)}
-          >
-            {page.agents.map(({ id, title }) => (
-              <option key={id} value={id}>
-                {title ?? id}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {!loading && page?.next != null && (
-        <Button
-          disabled={downloading}
-          onClick={() => {
-            setLoading(true);
-            setError(undefined);
-            // Each attempt must run, even when it retries the same continuation.
-            setInventoryRequest({ cursor: page.next ?? undefined });
-          }}
-        >
-          More Agents
-        </Button>
-      )}
-      {error !== undefined && <p role="alert">{error}</p>}
+      <div ref={rootRef} tabIndex={-1}>
+        <p>
+          Workspace and saved-document exports are handled separately. This download covers only
+          retained Agent conversations.
+        </p>
+        {loading && <p role="status">Loading your Agents…</p>}
+        {!loading && page?.agents.length === 0 && <p>No Agents to export.</p>}
+        {page !== undefined && page.agents.length > 0 && (
+          <label>
+            Agent
+            <select
+              ref={agentSelect}
+              value={selected}
+              disabled={downloading}
+              onChange={(event) => setSelected(event.target.value)}
+            >
+              {page.agents.map(({ id, title }) => (
+                <option key={id} value={id}>
+                  {title ?? id}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {page?.next != null && (
+          <div ref={itemRef('more')}>
+            <Button
+              disabled={downloading}
+              aria-disabled={loading || undefined}
+              onClick={() => {
+                if (morePending.current) return;
+                morePending.current = true;
+                setLoading(true);
+                setError(undefined);
+                // Each attempt must run, even when it retries the same continuation.
+                setInventoryRequest({ cursor: page.next ?? undefined });
+              }}
+            >
+              More Agents
+            </Button>
+          </div>
+        )}
+        {error !== undefined && <p role="alert">{error}</p>}
+      </div>
     </Modal>
   );
 }
