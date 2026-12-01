@@ -338,6 +338,16 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
             commit_failure(&fresh, status, &ctx, &failed, false).await,
             Confirmed::Replayed(())
         );
+        let mut altered = failed.clone();
+        altered.failure.as_mut().unwrap().detail = "different terminal result".into();
+        assert_eq!(
+            commit_failure(&fresh, status, &ctx, &altered, false).await,
+            Confirmed::Superseded
+        );
+        assert_eq!(
+            fresh.get_sandbox(&parent.id).await.unwrap(),
+            Some(persisted)
+        );
         assert_eq!(
             fresh.sandbox_events(&parent.id, 0, 200).await.unwrap(),
             events
