@@ -199,12 +199,13 @@ fn malformed_envelope_in_flight_status_and_identity_mismatches_fail_closed() {
     assert!(quarantined_blocks_target(&bad_profile, &other));
 
     for status in [
-        "provisioning",
+        SandboxStatus::Provisioning.name(),
+        SandboxStatus::Pausing.name(),
+        SandboxStatus::Reviving.name(),
+        SandboxStatus::Rotating.name(),
+        // Quarantined raw rows with retired statuses must still block.
         "installing",
-        "pausing",
-        "reviving",
         "credential_rotating",
-        "rotating",
         "unknown_status",
     ] {
         let mut row = marked.clone();
