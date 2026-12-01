@@ -337,7 +337,9 @@ mod tests {
         .unwrap()
     }
 
-    fn agent_position_changes() -> [(&'static str, fn(&mut Agent)); 8] {
+    type AgentPositionChange = (&'static str, fn(&mut Agent));
+
+    fn agent_position_changes() -> [AgentPositionChange; 8] {
         [
             ("Agent", |agent| agent.id = AgentId("agt_replaced".into())),
             ("owner", |agent| {
