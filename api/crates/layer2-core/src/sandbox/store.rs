@@ -374,6 +374,18 @@ impl From<SandboxTransactionError> for SandboxStoreError {
 pub trait SandboxTransactionStore: Send + Sync {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
 
+    /// Seal retirement of the authorized owner's Sandbox and return the
+    /// confirmed aggregate. Implementations compare the supplied preimage.
+    async fn retire_owned_sandbox(
+        &self,
+        _sandbox: &Sandbox,
+        _requested_at: &str,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "owner retirement is unavailable".into(),
+        ))
+    }
+
     async fn commit_with_outcome(
         &self,
         transaction: SandboxTransaction,
