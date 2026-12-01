@@ -96,8 +96,9 @@ mod b5_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn retirement_transfers_the_original_mint_guard_across_occupied_fences() {
+    async fn retirement_replays_reserved_mints_and_settles_distinct_homes() {
         crate::sandbox::worker_tests::base_retirement::exercise_retirement_mint_reservation().await;
+        super::super::retirement_retry_tests::exercise_distinct_home_finality().await;
     }
 
     #[tokio::test]

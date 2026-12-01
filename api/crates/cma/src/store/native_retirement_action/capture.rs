@@ -12,8 +12,8 @@ use mongodb::{
 use std::collections::BTreeSet;
 
 use crate::store::outbox_debts::{
-    CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef, Origin,
-    PendingIntent, RetirementNoEffectProof, UnbindTarget,
+    CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef,
+    HomeReleaseTarget, Origin, PendingIntent, RetirementNoEffectProof, UnbindTarget,
 };
 
 /// Inventory is read after fencing the parent, in the session that disables
@@ -23,7 +23,7 @@ pub(in crate::store) struct RetirementInventory {
     pub credential: Vec<CredentialTarget>,
     pub mint_guard: Option<GuardRef>,
     pub channels: Vec<UnbindTarget>,
-    pub home: Option<PendingIntent>,
+    pub home: Vec<HomeReleaseTarget>,
     pub prior_credential: Vec<DebtRef>,
     pub prior_channel: Vec<DebtRef>,
     pub prior_home: Vec<DebtRef>,
@@ -146,7 +146,11 @@ impl RetirementInventory {
                 (!self.channels.is_empty()).then_some(PendingIntent::ChannelUnbind(self.channels)),
                 self.prior_channel,
             ),
-            home: plan.group(HomeStorageRelease, self.home, self.prior_home),
+            home: plan.group(
+                HomeStorageRelease,
+                crate::sandbox::native_retire::retirement_home_intent(self.home),
+                self.prior_home,
+            ),
         };
         writer
             .upsert_pending(tx, origin, &plan.intents, now_ms)
@@ -376,7 +380,7 @@ pub(super) async fn retirement_inventory(
             inventory.credential.push(target);
         }
     }
-    inventory.home = historical.unpaid_home(&sandbox)?;
+    inventory.home = historical.unpaid_homes(&sandbox)?;
     Ok(inventory)
 }
 

@@ -15,7 +15,8 @@ use layer2_core::{SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use super::home::{
-    mark_home_released, original_home_intent, original_native_runtime_id,
+    mark_home_released, original_home_targets, original_native_runtime_id, retirement_home_intent,
+    retirement_home_payload_covers,
 };
 
 /// The caller must authenticate the request and resolve the actual Sandbox owner.
