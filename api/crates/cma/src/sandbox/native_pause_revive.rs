@@ -518,6 +518,15 @@ impl SandboxWorker {
             .adapter
             .verify_suspended_runtime(&adoption)
             .await?;
+        tracing::info!(
+            sandbox_id = %sandbox.id,
+            operation_id = %ctx.lease.op_id,
+            fence = ctx.lease.op_fence,
+            generation = adoption.generation,
+            home_identity = %home.home_identity,
+            deadline_at_ms = ctx.lease.deadline_at_ms,
+            "Pause confirmed provider compute absence"
+        );
         Ok(RetainedPauseReceipt {
             runtime: runtime.clone(),
             home_identity: home.home_identity.clone(),
@@ -540,11 +549,21 @@ impl SandboxWorker {
         let evidence = serde_json::to_vec(&(&receipt.runtime, &receipt.home_identity))
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let proof_sha256 = format!("{:x}", Sha256::digest(evidence));
-        store
+        let outcome = store
             .publish_retained_pause(ctx, &proof_sha256, |current| {
                 receipt.prepare_publication(current, at)
             })
-            .await
+            .await?;
+        if matches!(outcome, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+            tracing::info!(
+                sandbox_id = %ctx.sandbox_id,
+                operation_id = %ctx.lease.op_id,
+                fence = ctx.lease.op_fence,
+                receipt_sha256 = %proof_sha256,
+                "Pause publication confirmed"
+            );
+        }
+        Ok(outcome)
     }
 
     /// Op 6 can restore Active only after the DB closes dispatch and the
@@ -743,6 +762,17 @@ impl SandboxWorker {
                 "Op 7 successor boot did not confirm the retained home".into(),
             ));
         }
+        tracing::info!(
+            sandbox_id = %sandbox.id,
+            operation_id = %ctx.lease.op_id,
+            fence = ctx.lease.op_fence,
+            generation,
+            image = %admitted_image,
+            boot_id = %status.boot_id,
+            home_identity = %status.home_identity,
+            deadline_at_ms = ctx.lease.deadline_at_ms,
+            "Revive confirmed the retained image and successor boot"
+        );
         Ok((handle, status))
     }
 
@@ -818,6 +848,14 @@ impl SandboxWorker {
             .retained_home_recovery()
             .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
         let proved = |suspended_generation| {
+            tracing::info!(
+                sandbox_id = %sandbox.id,
+                operation_id = %ctx.lease.op_id,
+                fence = ctx.lease.op_fence,
+                suspended_generation,
+                home_identity = %home.home_identity,
+                "Revive rollback confirmed provider compute absence"
+            );
             Some(RetainedReviveRollback {
                 operation: ctx.clone(),
                 source: binding.clone(),
