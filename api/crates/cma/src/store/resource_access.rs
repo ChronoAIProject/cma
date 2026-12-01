@@ -29,6 +29,7 @@ mod observation;
 pub(super) mod records;
 mod sandbox_inventory;
 mod snapshot;
+pub(super) use snapshot::read_in_transaction as read_snapshot_in_transaction;
 pub(super) mod snapshot_lineage;
 mod snapshot_session;
 
