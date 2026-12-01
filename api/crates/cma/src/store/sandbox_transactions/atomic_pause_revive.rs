@@ -10,7 +10,7 @@ use layer2_core::sandbox::lifecycle::{
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxWorkStep};
-use mongodb::bson::{self, doc, Bson, DateTime, Document};
+use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
 
 /// A caller that admits a Paused image update supplies its authorized target,
@@ -78,12 +78,6 @@ impl MongoSandboxStore {
         {
             return Err(conflict());
         }
-        let lease = successor(
-            &row,
-            MajorOpKind::PauseSandbox,
-            request.operation_id,
-            request.owner_member,
-        )?;
         let mut next = expected.clone();
         next.begin_pause(request.at.into(), request.notice)
             .map_err(|_| conflict())?;
@@ -100,6 +94,14 @@ impl MongoSandboxStore {
         fields.insert("runtime_image", &runtime.runtime_version);
         fields.insert("op_pause_cause", cause);
         fields.insert("op_pause_eligible_at", eligible_at);
+        let lease = self
+            .retained_successor(
+                &row,
+                MajorOpKind::PauseSandbox,
+                request.operation_id,
+                request.owner_member,
+            )
+            .await?;
         self.stage_retained_operation(session, expected, &next, &lease, fields)
             .await?;
         Ok((next, lease))
@@ -129,12 +131,6 @@ impl MongoSandboxStore {
         {
             return Err(conflict());
         }
-        let lease = successor(
-            &row,
-            MajorOpKind::ReviveSandbox,
-            request.operation_id,
-            request.owner_member,
-        )?;
         let saved_generation = match row.get("runtime_generation") {
             None | Some(Bson::Null) => 0,
             Some(Bson::Int32(value)) => u64::try_from(*value)
@@ -163,6 +159,14 @@ impl MongoSandboxStore {
         if let Some(target) = request.pending_followup_update {
             fields.insert("pending_followup_update", target);
         }
+        let lease = self
+            .retained_successor(
+                &row,
+                MajorOpKind::ReviveSandbox,
+                request.operation_id,
+                request.owner_member,
+            )
+            .await?;
         self.stage_retained_operation(session, expected, &next, &lease, fields)
             .await?;
         Ok((next, lease))
@@ -198,6 +202,33 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         Ok(row)
+    }
+
+    async fn retained_successor(
+        &self,
+        row: &Document,
+        kind: MajorOpKind,
+        id: &str,
+        member: &str,
+    ) -> Result<ActiveOpLease, ApplyError> {
+        let previous = match row.get("op_lease") {
+            None | Some(Bson::Null) => None,
+            Some(value) => Some(
+                bson::deserialize_from_bson::<ActiveOpLease>(value.clone())
+                    .map_err(|error| corrupt(error.to_string()))?,
+            ),
+        };
+        let now = self
+            .client
+            .database("admin")
+            .run_command(doc! { "hello": 1 })
+            .await
+            .map_err(ApplyError::Driver)?
+            .get_datetime("localTime")
+            .map_err(|error| corrupt(error.to_string()))?
+            .timestamp_millis();
+        ActiveOpLease::successor(previous.as_ref(), id.into(), kind, member.into(), now)
+            .ok_or_else(conflict)
     }
 
     async fn stage_retained_operation(
@@ -307,29 +338,6 @@ fn retained_operation_fields(
         },
     );
     Ok(fields)
-}
-
-fn successor(
-    row: &Document,
-    kind: MajorOpKind,
-    id: &str,
-    member: &str,
-) -> Result<ActiveOpLease, ApplyError> {
-    let previous = match row.get("op_lease") {
-        None | Some(Bson::Null) => None,
-        Some(value) => Some(
-            bson::deserialize_from_bson::<ActiveOpLease>(value.clone())
-                .map_err(|error| corrupt(error.to_string()))?,
-        ),
-    };
-    ActiveOpLease::successor(
-        previous.as_ref(),
-        id.into(),
-        kind,
-        member.into(),
-        DateTime::now().timestamp_millis(),
-    )
-    .ok_or_else(conflict)
 }
 
 fn numeric_matches(value: &Bson, expected: i64) -> bool {
