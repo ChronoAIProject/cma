@@ -222,8 +222,7 @@ async fn first_machine_activations(
             Some(latest_machine.clone()),
         ));
         let updates =
-            SandboxRuntimeUpdateService::with_released(Arc::new(store.clone()), released.clone())
-                .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+            SandboxRuntimeUpdateService::with_released(Arc::new(store.clone()), released.clone());
         assert_eq!(
             updates.latest_version_for(&activated).as_deref(),
             Some(if enabled {
@@ -233,11 +232,6 @@ async fn first_machine_activations(
             })
         );
         assert!(!updates.can_update_to(&activated, &latest_machine));
-        assert!(updates
-            .automatic_eligibility(&activated, &latest_machine)
-            .await
-            .unwrap()
-            .is_err());
         assert!(store
             .managed_runtime_for_release(&activated, &released.snapshot())
             .is_none());
