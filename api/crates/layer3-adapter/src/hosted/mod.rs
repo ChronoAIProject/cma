@@ -16,6 +16,9 @@ mod acp_session_identity;
 mod acp_settings;
 mod acp_turn;
 mod adapter;
+mod agent_resources {
+    pub(super) use super::adapter::worktree_branch_operation;
+}
 mod agent_sandbox_backend;
 mod backend;
 mod retained_startup_policy;

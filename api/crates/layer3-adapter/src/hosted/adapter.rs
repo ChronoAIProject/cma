@@ -41,6 +41,10 @@ mod runtime_lifecycle;
 #[path = "adapter_workspace.rs"]
 mod workspace;
 
+pub(super) fn worktree_branch_operation<'a>(name: &str, branch: &'a str) -> Option<&'a str> {
+    agent_resources::worktree_branch_operation(name, branch)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RuntimeState {
     own_credential: bool,
