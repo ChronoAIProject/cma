@@ -27,6 +27,58 @@ async fn command_revival_recheck_uses_the_captured_runtime() {
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn admit_retained_pause_fixture(
+        &self,
+    ) -> (
+        layer2_core::sandbox::Sandbox,
+        crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) {
+        use crate::store::sandbox_controls::atomic_pause_revive::{
+            RetainedPause, RetainedPauseCause,
+        };
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandbox_transactions::ApplyError;
+        use layer2_core::sandbox::store::SandboxStore;
+
+        let active = retained_sandbox("sandbox-retained-pause");
+        self.create_sandbox(active.clone()).await.unwrap();
+        let mut session = self.client.start_session().await.unwrap();
+        start_transaction(&mut session).await.unwrap();
+        let at = layer2_core::now_rfc3339();
+        match self
+            .stage_retained_pause(
+                &mut session,
+                &active,
+                RetainedPause {
+                    operation_id: "fixture-pause",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    at: &at,
+                    cause: RetainedPauseCause::Manual,
+                    notice: None,
+                },
+            )
+            .await
+        {
+            Ok(_) => {}
+            Err(ApplyError::Domain(error)) => panic!("Pause admission: {error}"),
+            Err(ApplyError::Driver(error)) => panic!("Pause admission: {error}"),
+        }
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
+        let operation = self
+            .read_admitted_sandbox_operation(
+                &active.id,
+                layer2_core::sandbox_shard_id(active.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        (active, operation)
+    }
+
     pub(crate) async fn verify_all_revive_causes_use_the_retained_image() {
         use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};

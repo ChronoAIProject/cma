@@ -18,6 +18,32 @@ use layer3_adapter::{
 
 mod b3_mongo_contracts {
     use super::*;
+    use crate::store::MongoSandboxStore;
+
+    async fn retained_worker(
+        store: Arc<MongoSandboxStore>,
+        adapter: Arc<dyn SandboxAdapter>,
+    ) -> Arc<SandboxWorker> {
+        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let registry = Arc::new(LiveAgentRegistry::default());
+        SandboxWorker::new(
+            SandboxWorkerDependencies {
+                store: store.clone(),
+                adapter,
+                credentials: harness.credentials,
+                workspaces: Arc::new(WorkspaceRecorder {
+                    actions: harness.actions.clone(),
+                }),
+                agents: Arc::new(AgentStopRecorder {
+                    actions: harness.actions,
+                }),
+                registry: registry.clone(),
+                updates: DurableAgentUpdateRecorder::new(store.clone()),
+                operations: AgentOperationService::new(store, registry),
+            },
+            SandboxWorkerConfig::new("fixture-member", "test", runtime_image(), harness.policy),
+        )
+    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -39,17 +65,133 @@ mod b3_mongo_contracts {
             .await;
     }
 
+    #[derive(Default)]
+    struct SuspensionObservation {
+        checking_absence: tokio::sync::Notify,
+        compute_absent: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxAdapter for SuspensionObservation {
+        fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
+            Default::default()
+        }
+
+        async fn provision(
+            &self,
+            _: &layer3_adapter::SandboxSpec,
+        ) -> layer3_adapter::Result<RuntimeHandle> {
+            panic!("Pause must keep its runtime")
+        }
+
+        async fn resources(
+            &self,
+            _: &RuntimeHandle,
+        ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
+            panic!("Pause must rely on exact compute observation")
+        }
+
+        async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("Pause must keep its provider object and home")
+        }
+
+        async fn prepare_runtime_transition(
+            &self,
+            request: &layer3_adapter::RuntimeAdoptionRequest,
+            operation_id: &str,
+            action: layer3_adapter::RuntimeTransitionAction,
+        ) -> layer3_adapter::Result<layer3_adapter::RuntimeTransitionPermit> {
+            let authority = request
+                .spec
+                .home_volume
+                .as_ref()
+                .unwrap()
+                .receipt
+                .native_authority
+                .as_ref()
+                .unwrap();
+            Ok(layer3_adapter::RuntimeTransitionPermit {
+                runtime: request.handle.clone(),
+                generation: request.generation,
+                controller_uid: authority.sandbox_uid.clone(),
+                resource_version: "fixture-version".into(),
+                operation_id: operation_id.into(),
+                action,
+            })
+        }
+
+        async fn suspend_runtime_with_permit(
+            &self,
+            request: &layer3_adapter::RuntimeAdoptionRequest,
+            permit: &layer3_adapter::RuntimeTransitionPermit,
+        ) -> layer3_adapter::Result<()> {
+            assert_eq!(permit.runtime, request.handle);
+            assert_eq!(permit.generation, request.generation);
+            assert_eq!(
+                permit.action,
+                layer3_adapter::RuntimeTransitionAction::Suspend
+            );
+            Ok(())
+        }
+
+        async fn verify_suspended_runtime(
+            &self,
+            _: &layer3_adapter::RuntimeAdoptionRequest,
+        ) -> layer3_adapter::Result<()> {
+            self.checking_absence.notify_one();
+            self.compute_absent.notified().await;
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn pause_waits_for_pod_absence_and_keeps_bound_home() {
+        use crate::sandbox::worker::fenced_timeout::Confirmed;
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+        let database = format!("b3_pause_absence_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let (active, operation) = store.admit_retained_pause_fixture().await;
+        let adapter = Arc::new(SuspensionObservation::default());
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let paused = worker.execute_retained_pause(&store, &operation);
+        tokio::pin!(paused);
+        tokio::select! {
+            () = adapter.checking_absence.notified() => {}
+            result = &mut paused => panic!("Pause returned before the exact provider observation: {:?}", result.err()),
+        }
+        let waiting = store.get_sandbox(&active.id).await.unwrap().unwrap();
+        assert_eq!(waiting.status, SandboxStatus::Pausing);
+        assert_eq!(waiting.runtime, active.runtime);
+        assert_eq!(waiting.lifecycle.home, active.lifecycle.home);
+        adapter.compute_absent.notify_one();
+        let receipt = paused.await.unwrap();
+        let published = worker
+            .publish_admitted_pause(&store, &operation, receipt, &layer2_core::now_rfc3339())
+            .await
+            .unwrap();
+        assert_eq!(published, Confirmed::Applied(()));
+        let paused = store.get_sandbox(&active.id).await.unwrap().unwrap();
+        assert_eq!(paused.status, SandboxStatus::Paused);
+        assert!(paused.runtime.is_none());
+        assert_eq!(paused.retained_runtime_binding(), active.runtime.as_ref());
+        assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+        client.database(&database).drop().await.unwrap();
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn b3_late_batch_c_loses_to_same_fence_rollback() {
         use crate::sandbox::worker::fenced_timeout::{
             Confirmed, RollbackCause, TimeoutPersistence,
         };
-        use crate::store::MongoSandboxStore;
         use layer2_core::sandbox::agent_io::AgentCommandStore;
         use layer2_core::sandbox::lifecycle::OpExecPhase;
         use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
-        use mongodb::bson::{Bson, Document, doc};
+        use mongodb::bson::{doc, Bson, Document};
 
         let uri =
             std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
@@ -102,25 +244,7 @@ mod b3_mongo_contracts {
             runtime.clone(),
             false,
         ));
-        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-        let registry = Arc::new(LiveAgentRegistry::default());
-        let worker = SandboxWorker::new(
-            SandboxWorkerDependencies {
-                store: store.clone(),
-                adapter: adapter.clone(),
-                credentials: harness.credentials,
-                workspaces: Arc::new(WorkspaceRecorder {
-                    actions: harness.actions.clone(),
-                }),
-                agents: Arc::new(AgentStopRecorder {
-                    actions: harness.actions,
-                }),
-                registry: registry.clone(),
-                updates: DurableAgentUpdateRecorder::new(store.clone()),
-                operations: AgentOperationService::new(store.clone(), registry),
-            },
-            SandboxWorkerConfig::new("fixture-member", "test", runtime_image(), harness.policy),
-        );
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
         let phases = peer.sandbox_phases("reviving");
         let now_ms = phases.server_time_ms().await.unwrap();
         let observed = adapter.status().unwrap();
