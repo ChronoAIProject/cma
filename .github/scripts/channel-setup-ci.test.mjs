@@ -49,7 +49,7 @@ function verify(workflow, suite) {
     /failure\(\) && steps\.channel_setup\.outcome == 'failure'/,
   );
   for (const contract of [
-    /testMatch: \['channel-setup\.check\.ts', 'channel-setup-validation\.check\.ts'\]/,
+    /testMatch: \[\s*'channel-setup\.check\.ts',\s*'channel-setup-validation\.check\.ts',\s*'channel-refresh-focus\.check\.ts',?\s*\]/,
     /projects: browserProjects\(\)/,
     /workers: 1/,
     /retries: 0/,
@@ -70,6 +70,7 @@ test("omitted execution, filtered tests, retries and reused previews fail the co
     verify(workflow.replace(invocation, `${invocation} --grep touch`), config),
   );
   for (const [from, to] of [
+    ["'channel-refresh-focus.check.ts',", ""],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])

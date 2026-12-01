@@ -52,6 +52,7 @@ export function ActivityConnection({
   retry,
   refresh = false,
 }: Pick<ChannelActivityFeed, 'connection' | 'retry'> & { readonly refresh?: boolean }) {
+  const pending = connection === 'connecting' || connection === 'reconnecting';
   return (
     <div className="channel-activity__connection">
       <span role="status">
@@ -69,8 +70,10 @@ export function ActivityConnection({
           size="sm"
           variant={refresh ? 'primary' : 'ghost'}
           icon={<IconRefreshOutline16 />}
-          disabled={connection === 'connecting' || connection === 'reconnecting'}
-          onClick={retry}
+          aria-disabled={pending}
+          onClick={() => {
+            if (!pending) retry();
+          }}
         >
           {refresh ? 'Refresh activity' : 'Reconnect activity'}
         </Button>
