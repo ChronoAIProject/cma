@@ -1,5 +1,4 @@
 use super::*;
-use crate::sandbox::{SandboxInterruptionCause, SandboxLifecycleState};
 
 #[tokio::test]
 async fn interruption_cause_is_committed_with_recovery_and_stale_retry_cannot_replace_it() {
@@ -44,11 +43,16 @@ async fn interruption_cause_is_committed_with_recovery_and_stale_retry_cannot_re
 
 #[test]
 fn old_lifecycle_records_remain_readable_and_optional_interruption_round_trips() {
-    let state = SandboxLifecycleState::default();
-    let old = serde_json::to_value(&state).unwrap();
-    assert!(old.get("interruption").is_none());
-    assert_eq!(
-        serde_json::from_value::<SandboxLifecycleState>(old).unwrap(),
-        state
-    );
+    let mut sandbox = sandbox();
+    let old = serde_json::to_value(&sandbox).unwrap();
+    assert!(old["lifecycle"].get("interruption").is_none());
+    assert_eq!(serde_json::from_value::<Sandbox>(old).unwrap(), sandbox);
+
+    sandbox.lifecycle.interruption = Some(SandboxInterruption {
+        cause: SandboxInterruptionCause::OutOfMemory,
+        detected_at: NOW.into(),
+        memory_limit_mib: sandbox.profile.content.memory_mib,
+    });
+    let current = serde_json::to_value(&sandbox).unwrap();
+    assert_eq!(serde_json::from_value::<Sandbox>(current).unwrap(), sandbox);
 }
