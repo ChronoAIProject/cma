@@ -235,12 +235,7 @@ impl AgentOperationService {
         // A common command remains in its durable queue until the parent has
         // published Active. PublishActive is still a lifecycle phase; fencing
         // here would make the ordered writer refuse the same pending command.
-        if self.command_claim.is_some()
-            && !matches!(
-                sandbox.status,
-                SandboxStatus::Active | SandboxStatus::CredentialRotating
-            )
-        {
+        if self.command_claim.is_some() && sandbox.status != SandboxStatus::Active {
             return Err(AgentOperationError::StatusConflict {
                 status: agent.status,
             });
@@ -263,7 +258,7 @@ impl AgentOperationService {
                     "rotating sandbox lifecycle operation is inconsistent".into(),
                 )),
             },
-            SandboxStatus::Active | SandboxStatus::CredentialRotating => Ok(false),
+            SandboxStatus::Active => Ok(false),
             _ => Err(AgentOperationError::StatusConflict {
                 status: agent.status,
             }),

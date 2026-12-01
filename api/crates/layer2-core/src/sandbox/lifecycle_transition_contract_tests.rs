@@ -26,10 +26,7 @@ const SANDBOX_EDGES: &[(S, &[S])] = &[
         S::Pausing,
         &[S::Paused, S::Active, S::Reviving, S::Failed, S::Retiring],
     ),
-    (
-        S::Paused,
-        &[S::Reviving, S::Rotating, S::Failed, S::Retiring],
-    ),
+    (S::Paused, &[S::Reviving, S::Failed, S::Retiring]),
     (
         S::Reviving,
         &[S::Pausing, S::Paused, S::Active, S::Failed, S::Retiring],

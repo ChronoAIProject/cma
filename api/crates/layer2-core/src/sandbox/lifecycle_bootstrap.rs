@@ -15,6 +15,7 @@ impl Sandbox {
             && bootstrap_workspace(self, workspace)
             && workspace.status == WorkspaceStatus::Preparing
             && workspace.work.prepare_recovery.is_none()
+            && (!self.credential.delivered || self.runtime.is_none())
     }
 
     pub fn accepts_lifecycle_bootstrap(&self, operation_id: &str) -> bool {
