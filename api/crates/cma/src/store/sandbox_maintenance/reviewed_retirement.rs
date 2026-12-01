@@ -363,16 +363,19 @@ fn reviewed_replay_wakes_only_for_the_exact_in_flight_seal() {
 
 impl MongoSandboxStore {
     #[cfg(test)]
-    pub(crate) async fn seed_reviewed_retirement_wake_fixture(&self) -> ReviewedRetirementMember {
+    pub(crate) async fn seed_reviewed_retirement_wake_fixture(
+        &self,
+        sandbox_id: &str,
+    ) -> ReviewedRetirementMember {
         use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
         use crate::store::sandbox_operator_mongo_integration_tests::sandbox;
         use layer2_core::sandbox::store::SandboxStore;
         use layer2_core::sandbox::SandboxWorkStep;
 
         let mut sandbox = sandbox(
-            "sbx_reviewed_wake",
+            sandbox_id,
             "fixture-owner",
-            "reviewed wake",
+            sandbox_id,
             SandboxStatus::Active,
             "fixture-original-image",
         );

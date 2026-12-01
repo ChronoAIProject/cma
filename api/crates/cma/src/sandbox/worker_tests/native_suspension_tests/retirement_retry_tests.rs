@@ -190,7 +190,9 @@ async fn assert_reviewed_retirement_wakes(
 
     const NOW: &str = "2026-09-19T00:00:00Z";
     let store = Arc::new(store);
-    let member = store.seed_reviewed_retirement_wake_fixture().await;
+    let mut member = store
+        .seed_reviewed_retirement_wake_fixture("sbx_reviewed_uncertain")
+        .await;
     assert!(member.validate(NOW));
     let wakes = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&wakes);
@@ -219,6 +221,9 @@ async fn assert_reviewed_retirement_wakes(
                 .unwrap(),
             None
         );
+        member = store
+            .seed_reviewed_retirement_wake_fixture("sbx_reviewed_fresh")
+            .await;
         reviewed
             .admit_reviewed_retirement(&member, NOW)
             .await
@@ -230,7 +235,10 @@ async fn assert_reviewed_retirement_wakes(
         panic!("expected exactly one reviewed retirement wake");
     };
     assert_eq!(woken_id, &member.sandbox_id);
-    assert_eq!(matches!(seal, RetirementOutcome::Replayed(_)), committed);
+    assert!(matches!(
+        (committed, seal),
+        (true, RetirementOutcome::Replayed(_)) | (false, RetirementOutcome::Sealed(_))
+    ));
     let receipt = seal.receipt();
     assert_eq!(
         reviewed
