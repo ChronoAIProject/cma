@@ -109,3 +109,54 @@ fn f28_realism_is_required_with_healthy_and_fault_plans_intact() {
         check.check_id.as_str() == "realism" && check.verdict == Verdict::Blocked
     }));
 }
+
+#[test]
+fn f34_full_gate_preserves_blocked_checks_when_another_row_fails() {
+    use crate::alv2::{evidence::sample_for_case, types::Execution};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut bundle = planned_matrix(&coverage::registered_cases(), None);
+    let failed = bundle
+        .manifest
+        .cases
+        .iter()
+        .find(|case| case.row_id == Row::Row814 && case.variant.as_str() == "turn_admit")
+        .unwrap();
+    let missing = bundle
+        .manifest
+        .cases
+        .iter()
+        .find(|case| case.row_id == Row::Row815 && case.class == CaseClass::Sla)
+        .unwrap();
+    let failed_check = format!("case.{}", failed.case_id);
+    let missing_check = format!("case.{}", missing.case_id);
+    bundle.samples.push(
+        sample_for_case(
+            &bundle.manifest,
+            &bundle.manifest_sha256,
+            failed,
+            fixture::id("failed-turn"),
+            &fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(100), 1),
+            Execution::Failed,
+            fixture::id("failed-observation"),
+        )
+        .unwrap(),
+    );
+    let report = report::compute(root.path(), &bundle).unwrap();
+    assert_eq!(report.global_verdict, Verdict::Fail);
+    for (row, key, verdict) in [
+        (Row::Row814, failed_check, Verdict::Fail),
+        (Row::Row815, missing_check, Verdict::Blocked),
+    ] {
+        let observed = report
+            .rows
+            .iter()
+            .find(|entry| entry.row_id == row)
+            .unwrap();
+        assert_eq!(observed.verdict, verdict);
+        assert!(observed
+            .checks
+            .iter()
+            .any(|check| { check.check_id.as_str() == key && check.verdict == verdict }));
+    }
+}

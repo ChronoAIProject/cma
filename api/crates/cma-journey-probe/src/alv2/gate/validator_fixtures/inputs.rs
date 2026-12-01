@@ -267,6 +267,48 @@ fn check_review(directory: &Path, report: &Report, approvals: &Value) -> Verdict
 }
 
 #[test]
+fn f57_unadapted_elapsed_ns_fails_the_schema_and_canonical_measure_keeps_precision() {
+    use crate::alv2::types::{CaseClass, Row};
+
+    let manifest = fixture::manifest();
+    let (_, mut sample) = super::observations(
+        &manifest,
+        &evidence::digest(b"manifest"),
+        Row::Row814,
+        "turn_admit",
+        CaseClass::Sla,
+        &[("e2e", &[40_000_001])],
+    )
+    .pop()
+    .unwrap();
+    sample.elapsed_ms = Some(40.0);
+    let mut normalized = serde_json::to_value(&sample).unwrap();
+    assert_eq!(
+        normalized["measurements"]["e2e"]["value"],
+        json!("40000001")
+    );
+    let decoded = evidence::decode::<Sample>(&serde_json::to_vec(&normalized).unwrap()).unwrap();
+    let measure = &decoded.measurements["e2e"];
+    assert_eq!(decoded.elapsed_ms, Some(40.0));
+    assert_eq!(measure.value.get(), 40_000_001);
+    assert_eq!(
+        measure.end.at.mono_ns.unwrap().get() - measure.start.at.mono_ns.unwrap().get(),
+        measure.value.get()
+    );
+
+    normalized["elapsed_ns"] = json!(40_000_001);
+    let raw = serde_json::to_vec(&normalized).unwrap();
+    assert!(matches!(
+        evidence::decode::<Sample>(&raw),
+        Err(Error::Invalid("JSON schema"))
+    ));
+    let schema_error = serde_json::from_slice::<Sample>(&raw).unwrap_err();
+    assert!(schema_error
+        .to_string()
+        .contains("unknown field `elapsed_ns`"));
+}
+
+#[test]
 fn f59_approval_rejects_changed_input_payload_digest_and_run() {
     let frozen = FrozenInput::new();
     let directory = &frozen.directory;
