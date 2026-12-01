@@ -26,7 +26,12 @@ pub(super) struct SealedRetirements {
 }
 
 #[async_trait::async_trait]
-pub(super) trait ScopedSandboxOperations: Send + Sync {
+pub(in crate::sandbox) trait ScopedSandboxOperations: Send + Sync {
+    #[cfg(test)]
+    fn use_fixture_worker_member(&self) -> bool {
+        false
+    }
+
     async fn next_due_page(
         &self,
         routing: &DispatchRouting,
@@ -198,6 +203,18 @@ fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<Sand
 }
 
 impl SandboxWorker {
+    #[cfg(test)]
+    pub(in crate::sandbox) fn install_fixture_operations(
+        &self,
+        operations: Arc<dyn ScopedSandboxOperations>,
+    ) -> Result<(), SandboxStoreError> {
+        self.scoped_operations.set(operations).map_err(|_| {
+            SandboxStoreError::InvalidTransaction(
+                "Sandbox operation handlers are already registered",
+            )
+        })
+    }
+
     #[cfg(test)]
     pub(super) async fn run_fixture_operation(
         &self,

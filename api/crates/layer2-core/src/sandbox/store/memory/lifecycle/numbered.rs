@@ -2,6 +2,8 @@ use super::*;
 use crate::sandbox::{lifecycle::OpExecPhase, WorkspaceStatus};
 use layer3_adapter::HomeVolumeRequest;
 
+mod due;
+
 /// The admission transaction reserves the operation before a worker owns it.
 pub(super) const CREATE_ADMISSION_MEMBER: &str = "in-memory";
 
@@ -80,6 +82,7 @@ impl InMemorySandboxStore {
         if !holds_execution(current, lease, now_ms)
             || proposed.in_flight_operation() != Some(lease)
             || proposed.status != current.status
+            || proposed.work.attempts != current.work.attempts
         {
             return Err(SandboxStoreError::Conflict);
         }
@@ -220,6 +223,7 @@ impl InMemorySandboxStore {
         if !holds_execution(current, current_lease, now_ms)
             || Some(current_lease) != claimed.in_flight_operation()
             || current.revision != claimed.revision
+            || current.work.attempts != claimed.work.attempts
             || proposed.status == current.status
             || current.status.transition(proposed.status).is_err()
             || proposed.in_flight_operation().is_some()
@@ -293,6 +297,51 @@ impl InMemorySandboxStore {
         candidate.sandbox_numbered_cold_dispatch.remove(&dispatch);
         *state = candidate;
         Ok(())
+    }
+
+    /// Publish an R3 failure only if R1 closed dispatch before any effect could start.
+    pub fn publish_undispatched_numbered_create_failure(
+        &self,
+        id: &SandboxId,
+        lease: &ActiveOpLease,
+        now_ms: i64,
+        at: String,
+        failure: crate::sandbox::TypedFailure,
+    ) -> Result<bool, SandboxStoreError> {
+        let mut state = self.lock();
+        let Some(current) = state.sandboxes.get(id) else {
+            return Ok(false);
+        };
+        let key = cold_dispatch_key(id, lease);
+        if lease.op_kind != MajorOpKind::ProvisionSandbox
+            || lease.phase != OpExecPhase::FencingRollback
+            || Some(lease) != current.in_flight_operation()
+            || now_ms >= lease.lease_until_ms
+            || current.runtime.is_some()
+            || current.lifecycle.home.is_some()
+            || state.sandbox_numbered_cold_dispatch.contains_key(&key)
+        {
+            return Ok(false);
+        }
+        let mut failed = current.clone();
+        failed
+            .transition(SandboxStatus::Failed, at.clone(), Some(failure))
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        failed.work.settle(at.clone());
+        validate_candidate(current, &failed)?;
+        let mut candidate = state.clone();
+        save_record!(candidate, sandboxes, id.clone(), current.revision, failed)?;
+        append_sandbox_event(
+            &mut candidate,
+            id,
+            at,
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Provisioning,
+                to: SandboxStatus::Failed,
+            },
+        )?;
+        *state = candidate;
+        Ok(true)
     }
 }
 

@@ -45,6 +45,8 @@ mod provisioning;
 pub(crate) mod retirement;
 mod retry;
 mod scheduling;
+#[cfg(test)]
+pub(in crate::sandbox) use scheduling::ScopedSandboxOperations;
 mod startup_hold;
 mod support;
 

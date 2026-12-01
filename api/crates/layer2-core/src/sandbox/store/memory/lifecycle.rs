@@ -318,6 +318,9 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .sandbox_admissions
             .retain(|_, (sandbox_id, _, _)| sandbox_id != id);
         state.sandbox_events.remove(id);
+        state
+            .sandbox_numbered_cold_dispatch
+            .retain(|(sandbox, _, _), _| sandbox != id);
         state.workspaces.retain(|_, row| &row.sandbox_id != id);
         let state = &mut *state;
         let workspaces = &state.workspaces;
