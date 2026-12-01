@@ -30,7 +30,6 @@ impl MetricsWorkers {
     pub(crate) async fn new(
         config: &Config,
         capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
-        member: Option<&str>,
     ) -> Result<Self, String> {
         let key = config
             .auth_encryption_key
@@ -96,8 +95,7 @@ impl MetricsWorkers {
                         .ok_or("measured usage capture identity missing")?,
                 )
                 .await
-                .map_err(|e| e.to_string())?
-                .with_measured_member(member),
+                .map_err(|e| e.to_string())?,
             )
         } else {
             None
@@ -111,6 +109,14 @@ impl MetricsWorkers {
             enabled,
         })
     }
+
+    pub(crate) fn with_measured_member(mut self, member: Option<&str>) -> Self {
+        self.measured = self
+            .measured
+            .map(|capture| capture.with_measured_member(member));
+        self
+    }
+
     pub(crate) fn router(&self) -> axum::Router {
         layer1_public::rest::sandbox_metrics_router(MetricsService::new(self.store.clone()))
     }
