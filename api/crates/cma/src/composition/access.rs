@@ -144,12 +144,17 @@ pub(super) fn sandbox_operators(
     activity: &Arc<ActivityService>,
     features: crate::config::FeatureFlags,
     wake: WakeAfterCommit,
-) -> Arc<SandboxOperatorService> {
+) -> Result<Arc<SandboxOperatorService>, String> {
+    stores.sandbox_model.install_retirement_outbox_wake(wake)?;
     let retirement = Arc::new(StoredSandboxRetirement::new(stores.sandbox_model.clone()));
-    let reviewed_retirement = stores
-        .sandbox_model
-        .reviewed_retirement_with_wake(move |sandbox, outcome| wake.retirement(sandbox, outcome));
-    Arc::new(
+    let wake_store = stores.sandbox_model.clone();
+    let reviewed_retirement =
+        stores
+            .sandbox_model
+            .reviewed_retirement_with_wake(move |_, outcome| {
+                wake_store.wake_outbox_after_retirement(outcome);
+            });
+    Ok(Arc::new(
         SandboxOperatorService::new(
             stores.sandbox_model.clone(),
             stores.sandbox_profiles.clone(),
@@ -161,5 +166,5 @@ pub(super) fn sandbox_operators(
             reviewed_retirement,
             features.reviewed_sandbox_retirement_enabled,
         ),
-    )
+    ))
 }

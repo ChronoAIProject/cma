@@ -15,6 +15,7 @@ impl MongoSandboxStore {
         let database = client.database(name);
         Self {
             sandbox_admission_routing: Default::default(),
+            retirement_outbox_wake: Default::default(),
             missing_runtime_stop_enabled: false,
             retirement_wake_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             creation_writer_epoch: None,
@@ -166,6 +167,10 @@ impl MongoSandboxStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sandbox::native_retire::RetirementReceipt;
+    use futures_util::FutureExt as _;
+    use layer2_core::{SandboxId, SubjectId};
+    use tokio::sync::Notify;
 
     #[tokio::test]
     async fn sandbox_admission_routing_is_shared_across_store_clones() {
@@ -192,5 +197,48 @@ mod tests {
             original,
             clone.sandbox_admission_routing().unwrap()
         ));
+    }
+
+    #[tokio::test]
+    async fn retirement_outbox_wake_is_shared_and_ignores_terminal_replay() {
+        let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+        let store = MongoSandboxStore::audit_handles(&client, "retirement_outbox_wake_fixture");
+        let writer = store.clone();
+        let [sandbox, workspace, agent, outbox] = std::array::from_fn(|_| Arc::new(Notify::new()));
+        let wake = WakeAfterCommit::standalone(
+            DispatchRouting::fixture(),
+            "fixture-member".into(),
+            [
+                sandbox.clone(),
+                workspace.clone(),
+                agent.clone(),
+                outbox.clone(),
+            ],
+        );
+        store.install_retirement_outbox_wake(wake.clone()).unwrap();
+        assert!(writer.install_retirement_outbox_wake(wake).is_err());
+
+        let receipt = RetirementReceipt {
+            sandbox_id: SandboxId("sbx_retirement_wake_fixture".into()),
+            owner: SubjectId("fixture-owner".into()),
+            op_id: "retire-fixture".into(),
+            op_fence: 1,
+            accepted_at_ms: 1,
+        };
+        for outcome in [
+            RetirementOutcome::Sealed(receipt.clone()),
+            RetirementOutcome::Replayed(receipt.clone()),
+        ] {
+            writer.wake_outbox_after_retirement(&outcome);
+            assert!(outbox.notified().now_or_never().is_some());
+            assert!(outbox.notified().now_or_never().is_none());
+        }
+        writer.wake_outbox_after_retirement(&RetirementOutcome::Retired {
+            receipt,
+            purge_after: "2026-09-05T00:00:00Z".into(),
+        });
+        for lane in [sandbox, workspace, agent, outbox] {
+            assert!(lane.notified().now_or_never().is_none());
+        }
     }
 }

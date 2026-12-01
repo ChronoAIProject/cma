@@ -8,7 +8,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::{relay::WakeAfterCommit, shard_router::DispatchRouting};
+use crate::sandbox::native_retire::RetirementOutcome;
 
 mod handles;
 mod open_reply_loss;
@@ -78,6 +79,7 @@ use collections::SANDBOX_COLLECTIONS;
 #[derive(Clone)]
 pub struct MongoSandboxStore {
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
+    retirement_outbox_wake: Arc<OnceLock<WakeAfterCommit>>,
     pub(crate) missing_runtime_stop_enabled: bool,
     pub(crate) retirement_wake_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(super) creation_writer_epoch: Option<String>,
@@ -218,6 +220,22 @@ impl MongoSandboxStore {
 
     pub(crate) fn sandbox_admission_routing(&self) -> Option<&DispatchRouting> {
         self.sandbox_admission_routing.get()
+    }
+
+    pub(crate) fn install_retirement_outbox_wake(
+        &self,
+        wake: WakeAfterCommit,
+    ) -> Result<(), &'static str> {
+        self.retirement_outbox_wake
+            .set(wake)
+            .map_err(|_| "retirement Outbox wake is already installed")
+    }
+
+    /// Call after a confirmed seal, including readback of an uncertain commit.
+    pub(crate) fn wake_outbox_after_retirement(&self, outcome: &RetirementOutcome) {
+        if let Some(wake) = self.retirement_outbox_wake.get() {
+            wake.retirement(&outcome.receipt().sandbox_id, outcome);
+        }
     }
 
     #[cfg(test)]
