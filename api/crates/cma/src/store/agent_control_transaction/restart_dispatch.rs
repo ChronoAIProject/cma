@@ -1,6 +1,7 @@
 use super::*;
+use crate::sandbox::agent_process_proof::stop_matches_runtime;
 use crate::store::{
-    agent_control_lineage::{fence_restart_lineage, matches_retained_runtime},
+    agent_control_lineage::fence_restart_lineage,
     agent_control_receipt::matches_restart_predecessor,
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
@@ -147,7 +148,7 @@ async fn apply(
         || current.sandbox.lifecycle.operation.is_some()
         || current.sandbox.lifecycle.checkpoint_capture.is_some()
         || !current.sandbox.credential.delivered
-        || !matches_retained_runtime(&current.sandbox, &source.stop.runtime)
+        || !stop_matches_runtime(&source.stop, &current.sandbox)
         || current.worktree.revision != source.worktree_revision
         || current.workspace.status != WorkspaceStatus::Ready
         || current
