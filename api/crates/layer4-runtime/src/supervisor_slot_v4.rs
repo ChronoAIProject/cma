@@ -134,6 +134,9 @@ impl Supervisor {
         _started: bool,
         request: StopAgentPayload,
     ) -> Fenced<StopAgentReceipt> {
+        if matches!(permit.scope(), MutationScope::Sandbox) {
+            return Err(invalid_slot_record());
+        }
         if let Err(refusal) = self.check_slot_publication(permit).await? {
             return Ok(Err(refusal));
         }
@@ -238,13 +241,15 @@ impl Supervisor {
         slot: &AgentSlot,
     ) -> Fenced<()> {
         crate::paths::safe_component(slot.as_str(), "agent slot")?;
-        let workspace = match permit.scope() {
-            MutationScope::Workspace { workspace } => workspace,
-            _ => slot_workspace(permit, slot)?,
-        };
         let mut binding = SlotBinding::read(&self.config, slot)?;
         if let Some(binding) = &binding {
-            binding.require_workspace(workspace)?;
+            match permit.scope() {
+                MutationScope::Sandbox => {}
+                MutationScope::Workspace { workspace } => binding.require_workspace(workspace)?,
+                MutationScope::AgentSlot { .. } => {
+                    binding.require_workspace(slot_workspace(permit, slot)?)?;
+                }
+            }
         } else if self
             .mutations
             .active(crate::mutation_store::ProcessFilter::Agent(

@@ -3,17 +3,71 @@ use std::path::Path;
 use layer3_adapter::agent_capacity_recovery::{
     CapacityRecoveryError, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
 };
-use layer3_adapter::wire::v4::{PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt};
+use layer3_adapter::wire::v4::{
+    PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt, ReopenAgent,
+};
 use layer3_adapter::AgentSlot;
 
 use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, HomeAdoption, SlotBinding};
+use super::agent::slot_v4::finality;
 use super::agent_resources::{slot_home_plan, slot_workspace};
 use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
-use crate::mutation_ledger::{Fenced, MutationPermit};
+use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_removal_paths::{self, Presence};
 
 impl Supervisor {
+    /// Establish prior writer absence before a retained batch starts its new
+    /// bridges. Proving this inside an individual reopen would race its siblings.
+    pub(crate) async fn clear_prior_batch_slot_writers(
+        &self,
+        permit: &MutationPermit,
+        agents: &[ReopenAgent],
+    ) -> Fenced<()> {
+        if !matches!(permit.scope(), MutationScope::Sandbox) {
+            return Err(invalid_slot_record());
+        }
+        let mut prior = Vec::new();
+        for agent in agents {
+            let Some(binding) = SlotBinding::read(&self.config, &agent.agent_id)? else {
+                continue;
+            };
+            if binding
+                .writer
+                .as_ref()
+                .is_some_and(|writer| writer.boot != self.boot_id)
+                && binding.conversation.as_ref() == Some(&agent.conversation_id)
+                && binding.resources.as_ref().is_some_and(|resources| {
+                    resources.home == agent.home && resources.worktree_path == agent.cwd
+                })
+            {
+                prior.push(binding);
+            }
+        }
+        if prior.is_empty() {
+            return Ok(Ok(()));
+        }
+        self.writer_boundary
+            .require_no_writers()
+            .map_err(finality)?;
+        let config = self.config.clone();
+        self.mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || {
+                for mut binding in prior {
+                    let current = SlotBinding::read(&config, &binding.slot)?
+                        .ok_or_else(invalid_slot_record)?;
+                    if current.writer != binding.writer {
+                        return Err(invalid_slot_record());
+                    }
+                    binding.writer = None;
+                    binding.write(&config)?;
+                }
+                Ok(())
+            })
+            .await
+    }
+
     pub(crate) async fn prepare_agent_resources_effect(
         &self,
         permit: &MutationPermit,

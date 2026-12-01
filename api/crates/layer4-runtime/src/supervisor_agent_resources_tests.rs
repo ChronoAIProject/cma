@@ -48,7 +48,7 @@ pub(crate) mod v4_slots {
             let mut config = RuntimeConfig::for_test(directory.join("home"));
             config.home_identity = Some(HOME_IDENTITY.into());
             let transfer = directory.join("transfer");
-            config.checkpoint_root = transfer.join("checkpoints");
+            config.checkpoint_root = transfer.join("cma-checkpoints");
             config
                 .process_env
                 .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
@@ -102,20 +102,20 @@ pub(crate) mod v4_slots {
         }
 
         fn request<T>(&self, fence: u64, origin: u64, request: T) -> FencedRequest<T> {
-            FencedRequest::new_v4(
-                fence,
-                request,
-                MutationProvenance {
-                    originating_fence: origin,
-                    workspace_id: Some(WORKSPACE.into()),
-                    runtime: RuntimeIdentity {
-                        sandbox_id: self.config.sandbox_id.clone(),
-                        generation: self.config.generation,
-                        home_identity: HOME_IDENTITY.into(),
-                        boot_id: self.supervisor.boot_id().into(),
-                    },
+            FencedRequest::new_v4(fence, request, self.provenance(origin))
+        }
+
+        pub(crate) fn provenance(&self, origin: u64) -> MutationProvenance {
+            MutationProvenance {
+                originating_fence: origin,
+                workspace_id: Some(WORKSPACE.into()),
+                runtime: RuntimeIdentity {
+                    sandbox_id: self.config.sandbox_id.clone(),
+                    generation: self.config.generation,
+                    home_identity: HOME_IDENTITY.into(),
+                    boot_id: self.supervisor.boot_id().into(),
                 },
-            )
+            }
         }
 
         async fn post(&self, path: &str, body: &impl serde::Serialize) -> reqwest::Response {
@@ -308,6 +308,31 @@ pub(crate) mod v4_slots {
                 .unwrap()
                 .count(),
             0
+        );
+    }
+
+    #[tokio::test]
+    async fn v4_slot_retained_worktree_lookup_checks_registered_incarnation() {
+        let fixture = SlotFixture::new().await;
+        let opened = fixture.opened().await.receipt;
+        fixture.stop(2).await;
+        let matches = |operation: &str| {
+            crate::worktree::matches_retained_incarnation(
+                &fixture.config.home,
+                "project",
+                SLOT,
+                operation,
+            )
+        };
+        assert!(matches(&opened.rt_op_id).unwrap());
+        assert!(!matches(&"e".repeat(64)).unwrap());
+        let tree = PathBuf::from(opened.resources.worktree_path);
+        std::fs::rename(&tree, tree.with_extension("previous")).unwrap();
+        assert!(!matches(&opened.rt_op_id).unwrap());
+        std::fs::create_dir(&tree).unwrap();
+        assert_eq!(
+            matches(&opened.rt_op_id).unwrap_err().code,
+            "worktree_incarnation_unconfirmed"
         );
     }
 
