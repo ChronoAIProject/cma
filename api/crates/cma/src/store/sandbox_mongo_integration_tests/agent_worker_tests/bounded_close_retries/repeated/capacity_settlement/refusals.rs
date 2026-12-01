@@ -169,20 +169,17 @@ async fn capacity_settlement_unknown_commit_keeps_complete_receipt_reconciliatio
     result.unwrap();
     assert_eq!(f.ambiguous_commits.load(Ordering::SeqCst), 5);
     assert_eq!(f.complete_reads.load(Ordering::SeqCst) - before_reads, 1);
+    let peer = MongoSandboxStore::open(&f.client, &f.name).await.unwrap();
     assert_eq!(
-        f.store.get_agent(&f.agent.id).await.unwrap(),
+        peer.get_agent(&f.agent.id).await.unwrap(),
         Some(mutation.agent)
     );
     assert_eq!(
-        f.store
-            .agent_log_entry(&f.agent.id, sequence)
-            .await
-            .unwrap(),
+        peer.agent_log_entry(&f.agent.id, sequence).await.unwrap(),
         Some(retained_tail)
     );
     assert_eq!(
-        f.store
-            .agent_log
+        peer.agent_log
             .count_documents(doc! {"agent_id": f.agent.id.as_str()})
             .await
             .unwrap(),
