@@ -219,6 +219,11 @@ async fn apply(
     let mut fields = agent_replacement_fields(&next)
         .map_err(store_error)
         .map_err(ApplyError::Domain)?;
+    fields.extend(
+        current
+            .restart_predecessor_fields(&acceptance)
+            .map_err(ApplyError::Domain)?,
+    );
     fields.insert(
         "op_lease",
         record_bson(&restart_lease)

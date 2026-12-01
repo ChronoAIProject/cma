@@ -436,6 +436,15 @@ pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
         .restart(&caller, &ready.id, "restart-first-prompt")
         .await
         .unwrap();
+    let row = fixture.row(&ready.id).await;
+    let predecessor = row.get_document("control_restart_predecessor_v1").unwrap();
+    let stop_evidence = predecessor.get_document("stop_evidence").unwrap();
+    let stored_stop = mongodb::bson::deserialize_from_document::<
+        layer2_core::sandbox::store::AgentStopReceipt,
+    >(stop_evidence.clone())
+    .unwrap();
+    assert_eq!(stored_stop, ack.stop);
+    assert_eq!(predecessor.get_str("conversation_id").unwrap(), native_id);
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let restarted = harness.stored(&ready.id).await;
     assert_eq!(restarted.status, AgentStatus::Ready);
