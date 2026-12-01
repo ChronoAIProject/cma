@@ -1,0 +1,130 @@
+[
+  {
+    "issue": 5023,
+    "source": "src/trigger-publisher/QuickMessageFields.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery.check.ts",
+    "scenario": "LOCAL quick message removal restores its keyboard sequence",
+    "status": "migrated"
+  },
+  {
+    "issue": 5026,
+    "source": "src/services/channelForm/Fields.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery.check.ts",
+    "scenario": "LOCAL Gateway StringList removal restores its keyboard sequence",
+    "status": "migrated"
+  },
+  {
+    "issue": 4999,
+    "source": "src/agent/files/FileExplorerControls.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery.check.ts",
+    "scenario": "LOCAL Files cancel and error dismissal restore their keyboard sequence",
+    "status": "migrated"
+  },
+  {
+    "issue": 5085,
+    "source": "src/agent/files/FileExplorerControls.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery.check.ts",
+    "scenario": "LOCAL Files cancel and error dismissal restore their keyboard sequence",
+    "status": "migrated"
+  },
+  {
+    "issue": 4664,
+    "source": "src/shell/NavigationFilters.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery-pages.check.ts",
+    "scenario": "LOCAL Environments clear restores the status filter keyboard position",
+    "status": "migrated"
+  },
+  {
+    "issue": 5028,
+    "source": "src/shell/ManagerNavigation.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery-pages.check.ts",
+    "scenario": "LOCAL Tasks clear and Show all recover the filter keyboard position",
+    "status": "migrated"
+  },
+  {
+    "issue": 5175,
+    "source": "src/resources/AgentInventory.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery-pages.check.ts",
+    "scenario": "LOCAL Agents inventory retry recovers to Refresh while reading",
+    "status": "migrated"
+  },
+  {
+    "issue": 5192,
+    "source": "src/profile/PrivacyExportDialog.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery-pages.check.ts",
+    "scenario": "LOCAL Account export keeps More Agents focused until the final page",
+    "status": "migrated"
+  },
+  {
+    "issue": 5064,
+    "source": "src/documents/DocumentComments.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery-pages.check.ts",
+    "scenario": "LOCAL posting a document comment restores the composer keyboard position",
+    "status": "migrated"
+  },
+  {
+    "issue": 4336,
+    "source": "src/operator/ActivityRecords.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery-pages.check.ts",
+    "scenario": "LOCAL Operations Activity keeps pagination in keyboard order",
+    "status": "migrated"
+  },
+  {
+    "issue": 5174,
+    "source": "src/operator/ActivityRecords.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery-pages.check.ts",
+    "scenario": "LOCAL Operations Activity restores focus when a refresh removes the focused row",
+    "status": "migrated"
+  },
+  {
+    "issue": 4950,
+    "source": "src/operator/SpendPolicyLists.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery-pages.check.ts",
+    "scenario": "LOCAL spend policy removal keeps the next row or Add in keyboard order",
+    "status": "migrated"
+  },
+  {
+    "issue": 1479,
+    "source": "src/documents/DocumentPage.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery-pages.check.ts",
+    "scenario": "LOCAL document save retry returns to the title after acknowledgement",
+    "status": "migrated"
+  },
+  {
+    "issue": 5182,
+    "source": "src/documents/DocumentRegistry.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "artifacts-settings-focus.check.ts",
+    "scenario": "LOCAL Artifacts retry keeps focus in the library for empty and matching searches",
+    "status": "migrated"
+  },
+  {
+    "issue": 5182,
+    "source": "src/documents/useCommentsPanel.ts",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "artifacts-settings-focus.check.ts",
+    "scenario": "LOCAL document Comments returns focus to its opener and retains the composer draft",
+    "status": "migrated"
+  },
+  {
+    "issue": 5182,
+    "source": "src/operator/PlatformSettings.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "artifacts-settings-focus.check.ts",
+    "scenario": "LOCAL Platform settings retry keeps loading and recovered controls in keyboard order",
+    "status": "migrated"
+  }
+]

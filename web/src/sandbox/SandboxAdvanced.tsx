@@ -25,6 +25,7 @@ export function SandboxAdvanced({
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  const eventsHeading = useId();
   const eventsStatusId = useId();
   useEffect(() => {
     const abort = new AbortController();
@@ -135,9 +136,14 @@ export function SandboxAdvanced({
             ) : null}
           </section>
         ))}
-        <section className="sandbox-page__band">
-          <h3>Events</h3>
-          <AsyncStatus id={eventsStatusId} state={eventsStatus} eventKey={String(retry)} />
+        <section className="sandbox-page__band" aria-labelledby={eventsHeading}>
+          <h3 id={eventsHeading}>Events</h3>
+          <AsyncStatus
+            id={eventsStatusId}
+            state={eventsStatus}
+            eventKey={String(retry)}
+            presentation={eventsStatus.kind === 'success' ? 'sr-only' : 'visible'}
+          />
           {error !== undefined ? (
             <Button
               onClick={() => {

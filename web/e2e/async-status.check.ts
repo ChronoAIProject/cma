@@ -168,7 +168,7 @@ test('Sandbox Activity announces sync, reconnect, and completion outside its eve
   await expect(records).toHaveAttribute('aria-live', 'off');
   await expect(records.getByRole('status')).toHaveCount(0);
   recover.release();
-  await expect(status).toHaveText('Recorded activity is up to date.', { timeout: 10_000 });
+  await expect(status).toHaveText('Activity updates restored.', { timeout: 10_000 });
   await expect(records).toBeFocused();
   expect(boundary.writes).toEqual([]);
 });

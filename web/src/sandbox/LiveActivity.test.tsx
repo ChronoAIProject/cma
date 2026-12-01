@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import type { SandboxEvent } from '../api/types';
@@ -18,21 +18,6 @@ const event = (seq: number, kind: SandboxEvent['kind'] = { type: 'created' }): S
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-});
-
-it('announces activity connection changes outside the silent list', async () => {
-  const view = render(<LiveActivity entries={[]} loading announceConnection />);
-  const status = screen.getByRole('status');
-  const records = screen.getByRole('region', { name: 'Recorded activity' });
-  expect(records).toHaveAttribute('aria-live', 'off');
-  records.focus();
-  await waitFor(() => expect(status).toHaveTextContent('Syncing recorded activity.'));
-  view.rerender(<LiveActivity entries={[]} stale announceConnection />);
-  await waitFor(() => expect(status).toHaveTextContent('Activity updates interrupted.'));
-  view.rerender(<LiveActivity entries={[]} syncedAt={at} announceConnection />);
-  await waitFor(() => expect(status).toHaveTextContent('Recorded activity is up to date.'));
-  expect(screen.getByRole('status')).toBe(status);
-  expect(records).toHaveFocus();
 });
 
 it('orders a display copy by real time then source and numeric sequence without changing ingestion', () => {
@@ -261,6 +246,7 @@ it('retains last activity and sync time on network failure, then resumes increme
     'datetime',
     '2026-09-09T00:00:00.000Z',
   );
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByText('Activity updates interrupted. Reconnecting.')).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(readSandboxEvents.mock.calls.at(-1)?.[1].cursor).toBe(1);
@@ -333,4 +319,38 @@ it('shows a settled snapshot of activity once and clears the old sandbox on navi
   ).not.toBeInTheDocument();
   await act(async () => {});
   expect(client.readSandboxEvents).toHaveBeenCalledTimes(3);
+});
+
+it('announces synchronization and recovery through one status without moving focus', async () => {
+  vi.useFakeTimers();
+  let release!: (events: SandboxEvent[]) => void;
+  const first = new Promise<SandboxEvent[]>((resolve) => {
+    release = resolve;
+  });
+  const readSandboxEvents = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockRejectedValueOnce(new Error('Connection interrupted'))
+    .mockResolvedValue([]);
+  render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" />);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent('Syncing recorded activity.');
+  const history = screen.getByRole('region', { name: 'Recorded activity' });
+  expect(history).toHaveAttribute('aria-live', 'off');
+  expect(history).not.toContainElement(status);
+  history.focus();
+  await act(async () => release([]));
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(status).toHaveTextContent('Recorded activity is up to date.');
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(status).toHaveTextContent('Activity updates interrupted. Reconnecting.');
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(status).toHaveTextContent('Activity updates restored.');
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(status).toHaveTextContent('Activity updates restored.');
+  expect(screen.getByRole('status')).toBe(status);
+  expect(history).toHaveFocus();
 });

@@ -10,29 +10,7 @@ import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice, Timestamp, stateWord } from './records';
 import { ReferenceLink } from '../profiles/ReferenceLink';
-
-function failureCategoryLabel(category: string): string {
-  switch (category) {
-    case 'retryable_transient':
-      return 'Retryable failure';
-    case 'terminal_validation':
-      return 'Permanent failure';
-    case 'terminal_security':
-      return 'Security failure';
-    case 'resource_quota':
-      return 'Resource limit';
-    case 'service_not_granted':
-      return 'Service access required';
-    case 'provisioning_failed':
-      return 'Provisioning failure';
-    case 'restore_failed':
-      return 'Restore failure';
-    case 'runtime_lost':
-      return 'Runtime lost';
-    default:
-      return 'Unknown failure category';
-  }
-}
+import { failureCategoryLabel } from '../vocabulary/status';
 
 function adminSandboxObservation(detail: AdminSandboxDetail): SandboxStatusObservation {
   const { lifecycle } = detail;

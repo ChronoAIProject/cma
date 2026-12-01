@@ -7,6 +7,9 @@ import { ApiError } from '@cma/client';
 import { refusalSentence, refusalSentences } from './errors';
 import { progressDetail } from './steps';
 import { signupSentence } from './needs';
+import { wireEnumCopy } from '../../scripts/wire-enum-copy';
+import { defineVocabulary } from './catalog';
+import { effort, permission } from './agentSettings';
 
 const forbidden =
   /\b(launch|revision|digest|idempotency|reconcile|retained|capability|ceiling|checkpoint|reach|fence|userservice|mib|millis)\b|\b[a-z]+_[a-z_]+\b/gi;
@@ -74,6 +77,28 @@ function sources(directory: string): readonly string[] {
   );
 }
 
+function renderedEnums(source: string): string[] {
+  const name = 'copy.tsx';
+  const options = { noLib: true, strict: true, jsx: ts.JsxEmit.Preserve };
+  const host = ts.createCompilerHost(options, true);
+  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
+  host.getSourceFile = (path) => (path === name ? file : undefined);
+  const checker = ts.createProgram([name], options, host).getTypeChecker();
+  const found: string[] = [];
+  function visit(node: ts.Node) {
+    if (
+      ts.isJsxExpression(node) &&
+      node.expression !== undefined &&
+      (!ts.isJsxAttribute(node.parent) || visibleAttributes.has(node.parent.name.getText(file)))
+    ) {
+      found.push(...wireEnumCopy(node.expression, checker).map((token) => token.getText(file)));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return found;
+}
+
 describe('public vocabulary', () => {
   it('keeps ordinary visitor and creation literals free of wire words', () => {
     const failures = ['src/public', 'src/create']
@@ -93,6 +118,49 @@ describe('public vocabulary', () => {
     expect(
       values.flatMap((value) => [...value.matchAll(forbidden)].map((match) => match[0])),
     ).toEqual(['Launch', 'retry_ready', 'retained', 'checkpoint', 'Launch']);
+  });
+
+  it('detects API enum variables in visible JSX, even after aliasing or narrowing', () => {
+    expect(
+      renderedEnums(`
+        declare const task: { status: 'working' | 'waiting_approval' };
+        declare const busy: boolean;
+        declare const permission: 'guarded' | 'autonomous';
+        const { status: current } = task;
+        <p>{current}</p>;
+        <p>{busy && current}</p>;
+        <p>{busy ? 'Working' : task.status}</p>;
+        <button aria-label={\`Permission \${permission}\`} />;
+        if (permission === 'guarded') <p>{permission}</p>;
+      `),
+    ).toEqual(['current', 'current', 'task.status', 'permission', 'permission']);
+  });
+
+  it('accepts mapped copy and wire values used for behavior and attributes', () => {
+    expect(
+      renderedEnums(`
+        declare const state: 'paused' | 'pausing';
+        declare function label(value: typeof state): string;
+        <option value={state}>{label(state)}</option>;
+        <button data-state={state} aria-label={label(state)} disabled={state === 'paused'} />;
+        <p>{state === 'paused' ? 'Paused' : 'Pausing'}</p>;
+      `),
+    ).toEqual([]);
+  });
+
+  it('uses neutral fallbacks for unknown, malformed and inherited wire values', () => {
+    const status = defineVocabulary({ waiting_approval: 'Needs approval' }, 'Unknown status');
+    expect(status.label('waiting_approval')).toBe('Needs approval');
+    for (const value of [undefined, null, 404, {}, '__proto__', 'constructor', '<html>']) {
+      expect(status.fromWire(value)).toBe('Unknown status');
+    }
+    expect(effort.label('x_high')).toBe('Very high');
+    expect(effort.fromWire('automatic')).toBe('Unknown reasoning effort');
+    expect(permission.label('guarded')).toBe('Guarded');
+    expect(permission.fromWire('automatic')).toBe('Unknown permission level');
+    expect(refusalSentence(new ApiError(409, '<html>', 'unknown_refusal'))).toContain(
+      'CMA could not confirm the result.',
+    );
   });
 
   it.each(Object.entries(refusalSentences))(

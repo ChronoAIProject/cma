@@ -123,7 +123,7 @@ jobs:
         name: "Local browser guard mechanics"
         working-directory: "web"
         run: |
-          node --test ../.github/scripts/agent-v2-ci.test.mjs ../.github/scripts/tree-row-menu-ci.test.mjs ../.github/scripts/new-agent-request-ci.test.mjs ../.github/scripts/lifecycle-browser-ci.test.mjs ../.github/scripts/channel-setup-ci.test.mjs ../.github/scripts/connection-journey-ui-ci.test.mjs
+          node --test ../.github/scripts/agent-v2-ci.test.mjs ../.github/scripts/tree-row-menu-ci.test.mjs ../.github/scripts/new-agent-request-ci.test.mjs ../.github/scripts/lifecycle-browser-ci.test.mjs ../.github/scripts/channel-setup-ci.test.mjs ../.github/scripts/connection-journey-ui-ci.test.mjs ../.github/scripts/ui-primitives-ci.test.mjs ../.github/scripts/operations-effective-config-ci.test.mjs
           npm run e2e:mechanics
       -
         name: "Local compiled connection journeys"
@@ -162,6 +162,21 @@ jobs:
         with:
           name: "row-menu-failure"
           path: "${{ runner.temp }}/cma-row-menu"
+          retention-days: 1
+      -
+        name: "Local UI primitive contracts"
+        id: ui_primitives
+        timeout-minutes: 5
+        env:
+          CMA_UI_PRIMITIVES_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-primitives"
+        run: "node node_modules/playwright/cli.js test --config e2e/ui-primitives.config.ts"
+      -
+        name: "UI primitive failure evidence"
+        if: "failure() && steps.ui_primitives.outcome == 'failure'"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "ui-primitives-failure"
+          path: "${{ runner.temp }}/cma-ui-primitives"
           retention-days: 1
       -
         name: "Local channel setup validation"
@@ -498,6 +513,12 @@ jobs:
           CMA_E2E_MEASURED_USAGE: "true"
         run: "npx playwright test --config e2e/usage.config.ts account-usage.check.ts operations-usage.check.ts"
       -
+        name: "Document clipboard round-trip checks"
+        timeout-minutes: 5
+        env:
+          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
+        run: "npx playwright test --config e2e/documents.config.ts documents-paste.check.ts"
+      -
         name: "Operations accessibility browser checks"
         timeout-minutes: 5
         env:
@@ -508,7 +529,7 @@ jobs:
         timeout-minutes: 5
         env:
           CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
-        run: "npx playwright test --config e2e/documents.config.ts documents-unsaved.check.ts documents-legacy-history.check.ts documents-creation.check.ts documents-image-insertion.check.ts documents-outline.check.ts documents-quota.check.ts documents-editor-validation.check.ts"
+        run: "npx playwright test --config e2e/documents.config.ts documents-unsaved.check.ts documents-legacy-history.check.ts documents-creation.check.ts documents-image-insertion.check.ts documents-markdown-round-trip.check.ts documents-outline.check.ts documents-quota.check.ts documents-editor-validation.check.ts"
     timeout-minutes: 60
   # CI / Web sees only this workflow's aggregate result. Require each named
   # Web job here, so a skipped, cancelled or removed job cannot pass.

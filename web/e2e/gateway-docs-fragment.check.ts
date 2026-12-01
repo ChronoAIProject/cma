@@ -40,6 +40,15 @@ for (const [width, height] of [
       await page.goForward();
       await expect(page).toHaveURL(sectionURLs[1]!);
 
+      const bindingLink = article.getByRole('link', { name: 'the CMA binding API', exact: true });
+      const bindingHeading = article.getByRole('heading', {
+        name: 'CMA binding API verified sender line and replay',
+        exact: true,
+      });
+      await bindingLink.press('Enter');
+      await expect(page).toHaveURL(/#protocol-cma-binding-api-verified-sender-line-and-replay$/);
+      await expect(bindingHeading).toBeInViewport({ ratio: 1 });
+
       const direct = await page.context().newPage();
       await fixture.route(direct, baseURL!);
       await direct.goto(sectionURLs[0]!);
