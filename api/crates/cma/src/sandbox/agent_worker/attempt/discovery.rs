@@ -108,7 +108,14 @@ impl AgentWorker {
             Some(coordinator) => coordinator.background_cleanup_holds().await,
             None => Default::default(),
         };
-        let startup_filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+        let cooldowns = self
+            .acquisition_backoff
+            .cooling(tokio::time::Instant::now());
+        let startup_filter = AgentWorkDiscovery {
+            receiver_holds: &holds,
+            startup: StartupWorkFilter::All,
+            acquisition_cooldowns: (!cooldowns.is_empty()).then_some(&cooldowns),
+        };
         // Rotate the first lane so single-slot polls also service every kind
         // of work. A larger page reserves one slot for each unvisited lane.
         let mut lanes = DISCOVERY_LANES;

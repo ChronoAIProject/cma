@@ -72,9 +72,7 @@ pub(crate) struct AgentStartupWrites {
     ownership: std::sync::Arc<MongoAgentOwnership>,
 }
 
-pub(in crate::sandbox::agent_worker) trait AgentStartupPersistence:
-    Send + Sync
-{
+pub(in crate::sandbox) trait AgentStartupPersistence: Send + Sync {
     fn scope<'a>(
         &'a self,
         claim: &'a AgentStartupClaim,
@@ -83,7 +81,7 @@ pub(in crate::sandbox::agent_worker) trait AgentStartupPersistence:
 }
 
 #[async_trait::async_trait]
-pub(in crate::sandbox::agent_worker) trait StartupAttemptPersistence:
+pub(in crate::sandbox) trait StartupAttemptPersistence:
     TimeoutPersistence
 {
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError>;
