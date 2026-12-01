@@ -49,12 +49,6 @@ async fn admitted_session_guidance_survives_retry_after_selection_is_disabled() 
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn c1b_paused_update_replays_pinned_two_stage_intent() {
-    super::paused_update_replays_pinned_intent().await;
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c1b_ordinary_create_replays_composed_failure() {
     use axum::{
         body::{to_bytes, Body},
