@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) mod operation_completion;
+mod owner_retirement;
 pub(in crate::store) use operation_completion::settled_revive_mint;
 
 pub(super) mod launch_grant_repair {
@@ -324,10 +325,7 @@ impl SandboxTransactionStore for MongoSandboxStore {
         sandbox: &layer2_core::sandbox::Sandbox,
         requested_at: &str,
     ) -> Result<layer2_core::sandbox::Sandbox, SandboxStoreError> {
-        self.retire_owner_sandbox(sandbox, requested_at, |_, _| {
-            self.sandbox_admitted.notify_one();
-        })
-        .await
+        owner_retirement::retire(self, sandbox, requested_at).await
     }
 
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
