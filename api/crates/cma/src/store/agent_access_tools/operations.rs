@@ -152,11 +152,18 @@ impl MongoAgentAccessToolSource {
         }
         // A retained attachment may read an existing numbered binding. Only the
         // exact pinned dispatch can establish or change numbered authority.
-        let retained = previous
-            .as_ref()
-            .filter(|record| record.request == *request && record.fence == fence)
-            .and_then(|record| record.numbered.as_ref());
-        let numbered = numbered.or(retained).cloned();
+        let retained = previous.as_ref().filter(|record| {
+            record.numbered.is_some()
+                && record.fence == fence
+                && record.binding_request(&request.request_sha256).as_ref() == Some(request)
+        });
+        let authority_request = match (numbered, retained) {
+            (None, Some(record)) => &record.request,
+            _ => request,
+        };
+        let numbered = numbered
+            .or_else(|| retained.and_then(|record| record.numbered.as_ref()))
+            .cloned();
         if let Some(numbered) = numbered.as_ref() {
             self.require_owner_available(&snapshot.resource.lineage.sandbox.owner)
                 .await?;
@@ -166,7 +173,7 @@ impl MongoAgentAccessToolSource {
             if self
                 .numbered_publication(
                     &snapshot.resource.lineage,
-                    request,
+                    authority_request,
                     (fence, numbered, confirmed),
                     session,
                 )
@@ -187,6 +194,7 @@ impl MongoAgentAccessToolSource {
         let origin = transport_origin
             .as_deref()
             .unwrap_or(self.authority(authority)?.0);
+        let canonical_request = authority_request.clone();
         let conversation = previous.and_then(|record| record.conversation);
         require_conversation(&snapshot, conversation.as_deref(), false)?;
         let mut binding = HostedAccessToolBinding::new(
@@ -220,7 +228,7 @@ impl MongoAgentAccessToolSource {
                 authority,
                 transport_origin,
                 scope,
-                request: request.clone(),
+                request: canonical_request,
                 fence,
                 numbered,
                 conversation,
@@ -274,11 +282,14 @@ impl MongoAgentAccessToolSource {
             self.verify_open_in(&snapshot, &record.request, fence, session)
                 .await?;
         }
+        let binding_request = record
+            .binding_request(request_sha256)
+            .ok_or(Error::Refused)?;
         let mut expected = HostedAccessToolBinding::new(
             origin,
             capability.clone().into(),
             runtime.clone(),
-            &record.request,
+            &binding_request,
             fence,
             record.conversation.clone(),
         )
@@ -287,7 +298,7 @@ impl MongoAgentAccessToolSource {
             origin,
             capability.into(),
             runtime.clone(),
-            &record.request,
+            &binding_request,
             fence,
             None,
         )
@@ -319,7 +330,6 @@ impl MongoAgentAccessToolSource {
         // caller-constructed binding carrying another endpoint or capability.
         if record.scope != scope
             || record.fence != fence
-            || record.request.request_sha256 != request_sha256
             || (&expected != binding && &initial != binding)
             || record
                 .conversation

@@ -23,6 +23,25 @@ pub(super) struct OpenRecord {
     pub conversation: Option<String>,
 }
 
+impl OpenRecord {
+    pub(super) fn binding_request(&self, request_hash: &str) -> Option<AgentOpenRequest> {
+        if self.request.request_sha256 == request_hash {
+            return Some(self.request.clone());
+        }
+        // A settled numbered Open adds its confirmed conversation when attaching.
+        // Keep the original request and provenance as the authority for that alias.
+        if self.numbered.is_none() || self.request.resume_conversation.is_some() {
+            return None;
+        }
+        let resumed = AgentOpenRequest::new(
+            self.request.operation_id.clone(),
+            self.request.options.clone(),
+            Some(self.conversation.clone()?),
+        );
+        (resumed.request_sha256 == request_hash).then_some(resumed)
+    }
+}
+
 impl MongoAgentAccessToolSource {
     pub(super) async fn current_record(
         &self,
