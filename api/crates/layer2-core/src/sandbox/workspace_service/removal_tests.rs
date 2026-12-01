@@ -109,11 +109,7 @@ fn workspace(parent: &Sandbox, id: &str, name: &str, status: WorkspaceStatus) ->
         source: WorkspaceSource::Empty,
         resolved_commit: (status == WorkspaceStatus::Ready).then(|| "c".repeat(40)),
         status,
-        work: if status == WorkspaceStatus::Preparing {
-            WorkspaceWorkState::pending(NOW.into())
-        } else {
-            WorkspaceWorkState::settled(NOW.into())
-        },
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: (status == WorkspaceStatus::Ready).then(|| NOW.into()),
@@ -204,7 +200,7 @@ async fn workspace_work_cutover_preserves_removed_lineage_and_final_fence() {
     let owner = owner_caller();
     let removing = service.remove(&owner, &original.id).await.unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
-    assert!(!removing.work.is_settled());
+    assert!(!removing.work_is_settled());
     let at = removing.work.ready_at.clone();
     let claimed = store
         .claim_workspace_work(
@@ -252,7 +248,7 @@ async fn workspace_work_cutover_preserves_removed_lineage_and_final_fence() {
     assert_eq!(replayed.path, original.path);
     assert_eq!(replayed.resolved_commit, original.resolved_commit);
     assert_eq!(replayed.removed_at.as_deref(), Some(at.as_str()));
-    assert!(replayed.work.is_settled());
+    assert!(replayed.work_is_settled());
     assert_eq!(replayed.work.last_fence(), Some(fence));
     assert!(store.workspace_operation(&replayed).await.is_err());
     assert!(store

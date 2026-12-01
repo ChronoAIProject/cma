@@ -123,10 +123,24 @@ pub struct AgentWorkLease {
     pub expires_at: String,
 }
 
+/// Immutable physical effects retained as receipts or unresolved cleanup debt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentEffect {
+    AddWorktree,
+    MaterializeHome,
+    OpenConversation,
+    #[serde(alias = "ensure_process_closed")]
+    CloseProcess,
+    RemoveHome,
+    RemoveWorktree,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentWorkReceipt {
-    pub step: AgentWorkStep,
+    #[serde(rename = "step")]
+    pub effect: AgentEffect,
     pub operation_id: String,
     pub request_sha256: String,
     pub completed_at: String,
@@ -135,8 +149,8 @@ pub struct AgentWorkReceipt {
 impl AgentWorkReceipt {
     pub fn is_process_effect(&self) -> bool {
         matches!(
-            self.step,
-            AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess
+            self.effect,
+            AgentEffect::OpenConversation | AgentEffect::CloseProcess
         )
     }
 }
@@ -144,7 +158,8 @@ impl AgentWorkReceipt {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentCleanupDebt {
-    pub step: AgentWorkStep,
+    #[serde(rename = "step")]
+    pub effect: AgentEffect,
     pub operation_id: String,
     pub request_sha256: String,
 }
@@ -153,7 +168,7 @@ impl AgentCleanupDebt {
     /// Track the exact unresolved Open effect until its result or cleanup is proven.
     pub fn open(operation_id: String, request_sha256: String) -> Self {
         Self {
-            step: AgentWorkStep::OpenConversation,
+            effect: AgentEffect::OpenConversation,
             operation_id,
             request_sha256,
         }
@@ -161,22 +176,28 @@ impl AgentCleanupDebt {
 
     pub fn worktree(operation_id: String, request_sha256: String) -> Self {
         Self {
-            step: AgentWorkStep::AddWorktree,
+            effect: AgentEffect::AddWorktree,
+            operation_id,
+            request_sha256,
+        }
+    }
+
+    pub fn materialize_home(operation_id: String, request_sha256: String) -> Self {
+        Self {
+            effect: AgentEffect::MaterializeHome,
             operation_id,
             request_sha256,
         }
     }
 
     pub fn is_open(&self) -> bool {
-        self.step == AgentWorkStep::OpenConversation
+        self.effect == AgentEffect::OpenConversation
     }
 
     pub fn is_retirement_local(&self) -> bool {
         matches!(
-            self.step,
-            AgentWorkStep::AddWorktree
-                | AgentWorkStep::MaterializeHome
-                | AgentWorkStep::OpenConversation
+            self.effect,
+            AgentEffect::AddWorktree | AgentEffect::MaterializeHome | AgentEffect::OpenConversation
         )
     }
 }
@@ -386,14 +407,8 @@ impl AgentWorkState {
     pub(super) fn retire_runtime_effects(&mut self, retained_home: bool) {
         self.original_open = None;
         if retained_home {
-            self.receipts.retain(|receipt| {
-                !matches!(
-                    receipt.step,
-                    AgentWorkStep::OpenConversation
-                        | AgentWorkStep::PublishReady
-                        | AgentWorkStep::PublishConnection
-                )
-            });
+            self.receipts
+                .retain(|receipt| receipt.effect != AgentEffect::OpenConversation);
             self.cleanup_debt.retain(|debt| !debt.is_open());
         } else {
             self.receipts.clear();

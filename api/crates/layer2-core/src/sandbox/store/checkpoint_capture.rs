@@ -75,7 +75,7 @@ pub fn validate_checkpoint_capture_work(
                     workspace.status,
                     WorkspaceStatus::Preparing | WorkspaceStatus::Removing
                 )
-                || !workspace.work.is_settled()
+                || !workspace.work_is_settled()
                 || profile_agents_pending(workspace, agents)
         })
     {
