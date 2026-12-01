@@ -321,12 +321,16 @@ impl RuntimePointerController {
     ) -> Result<(), SandboxStoreError> {
         let lane = current.lane;
         let machine = lane == ReleasedLane::Machine;
+        let lane_name = if machine { "machine" } else { "agent" };
+        // The same-session lane revision CAS chooses a single observation.
+        // Retries from that predecessor therefore use the same identity.
+        let revision = current
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        let observation_id = format!("released:{lane_name}:{revision}");
         let mut next = current
-            .observe(
-                image,
-                uuid::Uuid::new_v4().to_string(),
-                &layer2_core::now_rfc3339(),
-            )
+            .observe(image, observation_id, &layer2_core::now_rfc3339())
             .map_err(|_| SandboxStoreError::Conflict)?;
         let mut session = self.release.lanes.session().await?;
         self.release
