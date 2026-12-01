@@ -236,8 +236,8 @@ impl Supervisor {
         Ok(Ok((requested, absent)))
     }
 
-    /// Start one worker for this durable home. A weak reference lets runtime
-    /// shutdown close the task after any in-flight isolated sweep has joined.
+    /// Sweep the durable Home and any separate runtime-state trash. Runtime
+    /// shutdown waits for in-flight isolated sweeps before releasing custody.
     pub(crate) fn start_workspace_sweeper(self: &Arc<Self>) {
         #[cfg(all(test, target_os = "linux"))]
         if Self::workspace_sweep_paused_for_test(&self.config.home) {
@@ -290,11 +290,18 @@ impl Supervisor {
                     runtime.block_on(ledger.trash_receipt_evidence(operation.to_owned()))
                 })),
             };
-            let worker = tokio::spawn(trash::run_sweeper(
+            let mut workers = vec![tokio::spawn(trash::run_sweeper(
                 config.home.clone(),
                 Some(Arc::new(legacy)),
-                receiver,
-            ));
+                receiver.clone(),
+            ))];
+            if config.state_root != config.home {
+                workers.push(tokio::spawn(trash::run_sweeper(
+                    config.state_root.clone(),
+                    None,
+                    receiver,
+                )));
+            }
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let Some(supervisor) = weak.upgrade() else {
@@ -302,7 +309,7 @@ impl Supervisor {
                 };
                 if supervisor.mutations.verify().is_err()
                     || crate::persistent_home::verify(&config).is_err()
-                    || worker.is_finished()
+                    || workers.iter().any(tokio::task::JoinHandle::is_finished)
                 {
                     break;
                 }
@@ -310,8 +317,10 @@ impl Supervisor {
             if shutdown.send(true).is_err() {
                 tracing::warn!("workspace trash worker exited before shutdown");
             }
-            if let Err(error) = worker.await {
-                tracing::warn!(%error, "workspace trash worker join failed");
+            for worker in workers {
+                if let Err(error) = worker.await {
+                    tracing::warn!(%error, "workspace trash worker join failed");
+                }
             }
             drop(lock);
         });
