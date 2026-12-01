@@ -475,6 +475,7 @@ pub(super) fn revoke_state(endpoint: &RuntimeEndpoint) -> Option<TransportState>
             BoundRuntime {
                 sandbox_id: sandbox_id.clone(),
                 request_sha256: captured.request_sha256.clone(),
+                #[cfg(test)]
                 store: None,
             },
         );
