@@ -86,6 +86,13 @@ impl Workspace {
             && self.work.prepare_recovery.is_none()
     }
 
+    pub fn is_unclaimed_initial_prepare(&self) -> bool {
+        self.is_initial_preparation()
+            && self.work.lease.is_none()
+            && self.work.next_fence == 1
+            && self.work.attempts == 0
+    }
+
     pub fn operation_is_due(&self, now: &str) -> bool {
         self.has_pending_operation()
             && self.work.ready_at.as_str() <= now

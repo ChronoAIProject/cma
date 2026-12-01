@@ -137,6 +137,12 @@ impl WorkspaceWorkState {
 
     pub fn schedule(&mut self, step: WorkspaceWorkStep, ready_at: String) {
         self.step = step;
+        self.reset_schedule(ready_at);
+    }
+
+    /// Reset scheduling at a numbered operation's admission or settlement.
+    /// The Workspace status and persisted operation determine whether it is runnable.
+    pub fn reset_schedule(&mut self, ready_at: String) {
         self.ready_at = ready_at;
         self.attempts = 0;
         self.lease = None;
