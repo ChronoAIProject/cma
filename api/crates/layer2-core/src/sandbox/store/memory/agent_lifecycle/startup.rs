@@ -1,5 +1,5 @@
 //! Startup custody and publication under the in-memory store mutex.
-use super::super::startup_commands::routed_epoch;
+use super::super::startup_commands::{open, routed_epoch};
 use super::*;
 use crate::agent_ownership::PROTOCOL_VERSION;
 use crate::sandbox::agent_io::AdmittedAgentCommand;
@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(in crate::sandbox::store) struct MemoryAgentStartup {
     pub lease: Option<ActiveOpLease>,
     pub receiver_epoch: Option<u64>,
-    pub open_request_sha256: Option<String>,
+    pub open: Option<std::sync::Arc<open::StartupOpen>>,
     pub first_command: Option<MemoryStartupCommand>,
     pub publication: Option<MemoryStartupPublication>,
 }
@@ -192,7 +192,7 @@ pub(super) fn publish(
         return Ok(StaleFence);
     }
     if !lease_matches(lease, &claim.lease)
-        || !startup.receiver_matches(claim)
+        || startup.receiver_epoch != claim.receiver_epoch
         || startup
             .first_command
             .as_ref()
@@ -206,14 +206,15 @@ pub(super) fn publish(
     {
         return Ok(Superseded);
     }
-    if !super::super::startup_commands::valid_open(claim, proof)
-        || crate::seconds_from_rfc3339(at).is_none()
-    {
+    if !open::valid_open(claim, proof) || crate::seconds_from_rfc3339(at).is_none() {
         return Err(SandboxStoreError::InvalidTransaction(
             "invalid Agent startup proof",
         ));
     }
-    let pin_matches = startup.open_request_sha256.as_ref() == Some(&proof.open_request_sha256);
+    let pin_matches = startup
+        .open
+        .as_ref()
+        .is_some_and(|pin| pin.matches_ready(claim, proof));
     if let Some(prior) = &startup.publication {
         if &prior.proof != proof || prior.source_tree != claim.worktree {
             return Ok(Superseded);
@@ -229,6 +230,7 @@ pub(super) fn publish(
     }
     let now = millis(SystemTime::now());
     if !pin_matches
+        || !startup.receiver_matches(claim)
         || !current_hierarchy(state, claim)
         || lease.lease_until_ms <= now
         || lease.deadline_at_ms <= now
@@ -378,9 +380,11 @@ fn same_parents(sandbox: &Sandbox, workspace: &Workspace, claim: &AgentStartupCl
         && sandbox.created_at == claim.sandbox.created_at
         && sandbox.runtime.is_some()
         && sandbox.runtime == claim.sandbox.runtime
+        && sandbox.lifecycle.home == claim.sandbox.lifecycle.home
         && sandbox.lifecycle.runtime_generation_high_water
             == claim.sandbox.lifecycle.runtime_generation_high_water
         && workspace.id == claim.workspace.id
+        && workspace.name == claim.workspace.name
         && workspace.created_at == claim.workspace.created_at
         && workspace.resolved_commit == claim.workspace.resolved_commit
 }
@@ -487,7 +491,7 @@ pub(in crate::sandbox::store::memory) fn stage_startup(
         MemoryAgentStartup {
             lease: Some(lease),
             receiver_epoch: None,
-            open_request_sha256: None,
+            open: None,
             first_command: None,
             publication: None,
         },

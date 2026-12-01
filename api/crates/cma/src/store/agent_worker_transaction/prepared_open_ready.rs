@@ -376,6 +376,7 @@ pub(super) fn same_startup_parents(
         && sandbox.lifecycle.runtime_generation_high_water
             == claim.sandbox.lifecycle.runtime_generation_high_water
         && workspace.id == claim.workspace.id
+        && workspace.name == claim.workspace.name
         && workspace.created_at == claim.workspace.created_at
         && workspace.resolved_commit == claim.workspace.resolved_commit
         && hierarchy.sandbox_fence == claim.sandbox_fence
