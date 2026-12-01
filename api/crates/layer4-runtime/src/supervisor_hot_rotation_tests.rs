@@ -16,9 +16,7 @@ use layer3_adapter::{AgentLaunch, AgentSlot, RuntimeCredential};
 use tokio::sync::{mpsc, Mutex};
 use tower::ServiceExt as _;
 
-use super::{
-    indexed_tests::fixture::retained_config, AgentProcess, Phase, Supervisor, SupervisorBoundary,
-};
+use super::{indexed_tests::fixture::retained_config, Phase, Supervisor, SupervisorBoundary};
 use crate::bridge::{Bridge, Outbound};
 
 struct FixtureRoot(std::path::PathBuf);
@@ -103,16 +101,7 @@ async fn open_echo(supervisor: &Supervisor) -> Arc<Bridge> {
         ],
         env: Default::default(),
     };
-    let bridge = Arc::new(Bridge::start(&launch, &config.process_env).unwrap());
-    supervisor.agents.write().await.insert(
-        launch.agent_id.clone(),
-        AgentProcess {
-            launch,
-            bridge: Arc::clone(&bridge),
-            slot: None,
-        },
-    );
-    bridge
+    supervisor.start_bridge_for_test(launch).await.unwrap()
 }
 
 #[tokio::test]

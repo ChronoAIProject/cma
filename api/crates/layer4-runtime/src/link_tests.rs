@@ -5,11 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
-use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame, WireOperation};
-use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentLaunch, AgentSlot, CredentialFrame, RuntimeCredential,
-    WorkspaceRequest, WorkspaceSource, WorktreeRequest,
-};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireOperation};
+use layer3_adapter::{AgentLaunch, AgentSlot, CredentialFrame, RuntimeCredential};
 use tokio_tungstenite::tungstenite::Message as ClientMessage;
 
 use super::*;
@@ -19,22 +16,6 @@ use crate::lanes;
 mod agent_resources;
 #[path = "link_workspace_recovery_tests.rs"]
 mod workspace_recovery;
-
-fn add_worktree_request(request: WorktreeRequest) -> RequestFrame {
-    RequestFrame::AddWorktree(FencedRequest::new(1, request))
-}
-
-fn materialize_home_request(request: AgentHomePlan) -> RequestFrame {
-    RequestFrame::MaterializeAgentHome(FencedRequest::new(1, request))
-}
-
-fn open_agent_request(request: AgentLaunch) -> RequestFrame {
-    RequestFrame::OpenAgent(FencedRequest::new(1, request))
-}
-
-fn close_agent_request(request: AgentCloseRequest) -> RequestFrame {
-    RequestFrame::CloseAgent(FencedRequest::new(1, request))
-}
 
 fn root(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("cma-link-{}-{name}", std::process::id()));
@@ -52,7 +33,9 @@ fn supervisor(home: PathBuf) -> Arc<Supervisor> {
     .unwrap()
 }
 
-async fn serve(supervisor: Arc<Supervisor>) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+pub(super) async fn serve(
+    supervisor: Arc<Supervisor>,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -95,15 +78,6 @@ async fn exchange(
     response.json().await.unwrap()
 }
 
-fn credential() -> RequestFrame {
-    RequestFrame::Credential(CredentialFrame {
-        operation_id: "credential-1".into(),
-        value: RuntimeCredential::new("secret"),
-        custody_generation: Some(1),
-        github_route: None,
-    })
-}
-
 async fn prepare_test_installation(supervisor: &Supervisor, operation: &str) {
     supervisor
         .prepare_installation_for_test(&crate::install::InstallIntent::new(operation, Vec::new()))
@@ -113,11 +87,15 @@ async fn prepare_test_installation(supervisor: &Supervisor, operation: &str) {
 
 async fn install_and_credential(supervisor: &Supervisor) {
     prepare_test_installation(supervisor, "install-link").await;
-    let credentialed = supervisor.dispatch(credential()).await;
-    assert!(
-        matches!(credentialed, ResponseFrame::Credential(_)),
-        "{credentialed:?}"
-    );
+    supervisor
+        .install_credential_for_test(&CredentialFrame {
+            operation_id: "credential-fixture".into(),
+            value: RuntimeCredential::new("credential-fixture"),
+            custody_generation: Some(1),
+            github_route: None,
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -184,65 +162,23 @@ async fn malformed_known_tag_returns_failure_for_that_operation() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
-async fn echo_supervisor(name: &str) -> (PathBuf, Arc<Supervisor>) {
+pub(super) async fn echo_supervisor(name: &str) -> (PathBuf, Arc<Supervisor>) {
     let home = root(name);
     let supervisor = supervisor(home.clone());
-    install_and_credential(&supervisor).await;
-    let workspace = match supervisor
-        .dispatch(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
-            "workspace:wks_link:prepare:v1",
-            "wks_link",
-            "project",
-            WorkspaceSource::Init,
-        )))
-        .await
-    {
-        ResponseFrame::PrepareWorkspace(receipt) => receipt,
-        other => panic!("workspace preparation failed: {other:?}"),
+    let launch = AgentLaunch {
+        operation_id: "a".repeat(64),
+        request_sha256: "b".repeat(64),
+        agent_id: AgentSlot::new("agent-1"),
+        cwd: home.to_str().unwrap().into(),
+        home: home.to_str().unwrap().into(),
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            "while IFS= read -r line; do printf '%s\\n' \"$line\"; done".into(),
+        ],
+        env: BTreeMap::new(),
     };
-    let worktree = match supervisor
-        .dispatch(add_worktree_request(WorktreeRequest::new(
-            "worktree:project:agent-1:add:v1",
-            "project",
-            "agent-1",
-            workspace.resolved_commit,
-        )))
-        .await
-    {
-        ResponseFrame::AddWorktree(receipt) => receipt,
-        other => panic!("worktree addition failed: {other:?}"),
-    };
-    let materialized = supervisor
-        .dispatch(materialize_home_request(AgentHomePlan {
-            operation_id: "agent:agent-1:home:create:v1".into(),
-            request_sha256: "a".repeat(64),
-            agent_id: AgentSlot::new("agent-1"),
-            files: Vec::new(),
-            symlinks: Vec::new(),
-            skills: Vec::new(),
-        }))
-        .await;
-    assert!(matches!(
-        materialized,
-        ResponseFrame::MaterializeAgentHome(_)
-    ));
-    let agent_home = crate::config::RuntimeConfig::for_test(home.clone()).agent_home("agent-1");
-    let opened = supervisor
-        .dispatch(open_agent_request(AgentLaunch {
-            operation_id: "agent:agent-1:open:v1".into(),
-            request_sha256: "b".repeat(64),
-            agent_id: AgentSlot::new("agent-1"),
-            cwd: worktree.receipt.path,
-            home: agent_home.to_string_lossy().into_owned(),
-            program: "/bin/sh".into(),
-            args: vec![
-                "-c".into(),
-                "while IFS= read -r line; do printf '%s\\n' \"$line\"; done".into(),
-            ],
-            env: BTreeMap::new(),
-        }))
-        .await;
-    assert!(matches!(opened, ResponseFrame::OpenAgent(_)), "{opened:?}");
+    supervisor.start_bridge_for_test(launch).await.unwrap();
     (home, supervisor)
 }
 
@@ -291,23 +227,17 @@ async fn websocket_announces_and_relays_the_opaque_conversation_lane() {
     let retained = bridge.retained_output.snapshot(0).await.unwrap();
     // Legacy delivery has no durable ACK and must not fill the retained window.
     assert!(retained.frames.is_empty());
-    let closed = supervisor
-        .dispatch(close_agent_request(AgentCloseRequest::new(
-            "agent:agent-1:close:v1",
-            AgentSlot::new("agent-1"),
-        )))
-        .await;
-    assert!(matches!(closed, ResponseFrame::CloseAgent(_)));
+    bridge.terminate().await.unwrap();
 
     server.abort();
     let _ = server.await;
     std::fs::remove_dir_all(home).unwrap();
 }
 
-type ClientSocket =
+pub(super) type ClientSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn reliable_socket(address: SocketAddr) -> (ClientSocket, uuid::Uuid) {
+pub(super) async fn reliable_socket(address: SocketAddr) -> (ClientSocket, uuid::Uuid) {
     let (mut socket, _) = tokio_tungstenite::connect_async(format!(
         "ws://{address}/runtime/agents/agent-1/conversation?outputAck=1"
     ))
@@ -323,7 +253,7 @@ async fn reliable_socket(address: SocketAddr) -> (ClientSocket, uuid::Uuid) {
     (socket, stream)
 }
 
-async fn next_conversation_message(socket: &mut ClientSocket) -> ClientMessage {
+pub(super) async fn next_conversation_message(socket: &mut ClientSocket) -> ClientMessage {
     tokio::time::timeout(Duration::from_secs(2), socket.next())
         .await
         .expect("conversation message deadline")
@@ -536,168 +466,6 @@ async fn reliable_terminal_remains_reachable_after_native_exit_until_final_ack()
         next_conversation_message(&mut replacement).await,
         ClientMessage::Close(_)
     ));
-    server.abort();
-    let _ = server.await;
-    std::fs::remove_dir_all(home).unwrap();
-}
-
-#[tokio::test]
-async fn reliable_backpressure_delivers_both_frames_and_releases_only_after_ack() {
-    tokio::time::timeout(Duration::from_secs(15), async {
-        let (home, supervisor) = echo_supervisor("reliable-backpressure").await;
-        let bridge = supervisor.bridge("agent-1").await.unwrap();
-        let first = vec![b'x'; crate::bridge::MAX_FRAME_BYTES];
-        let second = vec![b'y'; crate::bridge::MAX_FRAME_BYTES];
-        bridge.retained_output.retain(&first).await;
-        let retaining = bridge.retained_output.retain(&second);
-        tokio::pin!(retaining);
-        // Frame metadata makes two maximum-size payloads exceed the byte window.
-        // Keep this producer pending until the real socket consumer ACKs.
-        assert!(
-            tokio::time::timeout(Duration::from_millis(30), &mut retaining)
-                .await
-                .is_err()
-        );
-        let (address, server) = serve(Arc::clone(&supervisor)).await;
-        let (mut socket, stream) = reliable_socket(address).await;
-        assert!(
-            next_conversation_message(&mut socket).await
-                == ClientMessage::Binary(lanes::acknowledged_frame(stream, 1, &first)),
-            "the entire first frame must arrive with its original cursor"
-        );
-        // Sending the frame over the socket does not release durable ownership.
-        assert!(
-            tokio::time::timeout(Duration::from_millis(30), &mut retaining)
-                .await
-                .is_err()
-        );
-        let mut acknowledgement = lanes::acknowledged_frame(stream, 1, b"");
-        acknowledgement[0] = lanes::OUTPUT_ACKNOWLEDGEMENT;
-        socket
-            .send(ClientMessage::Binary(acknowledgement))
-            .await
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(2), &mut retaining)
-            .await
-            .expect("the first ACK must release the blocked producer");
-        assert!(
-            next_conversation_message(&mut socket).await
-                == ClientMessage::Binary(lanes::acknowledged_frame(stream, 2, &second)),
-            "the entire second frame must arrive next without a gap"
-        );
-        let mut changed = bridge.retained_output.subscribe();
-        let mut acknowledgement = lanes::acknowledged_frame(stream, 2, b"");
-        acknowledgement[0] = lanes::OUTPUT_ACKNOWLEDGEMENT;
-        socket
-            .send(ClientMessage::Binary(acknowledgement))
-            .await
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while !bridge
-                .retained_output
-                .snapshot(0)
-                .await
-                .unwrap()
-                .frames
-                .is_empty()
-            {
-                changed.changed().await.unwrap();
-            }
-        })
-        .await
-        .expect("both acknowledged frames must leave the retained window");
-        assert!(!bridge.is_ended());
-        socket
-            .send(ClientMessage::Binary(lanes::frame(
-                lanes::CONVERSATION,
-                b"still running",
-            )))
-            .await
-            .unwrap();
-        assert_eq!(
-            next_conversation_message(&mut socket).await,
-            ClientMessage::Binary(lanes::acknowledged_frame(stream, 3, b"still running"))
-        );
-        socket.close(None).await.unwrap();
-        bridge.terminate().await.unwrap();
-        server.abort();
-        let _ = server.await;
-        std::fs::remove_dir_all(home).unwrap();
-    })
-    .await
-    .expect("reliable backpressure test deadline");
-}
-
-#[tokio::test]
-async fn reliable_explicit_gap_closes_without_terminating_native_process() {
-    tokio::time::timeout(Duration::from_secs(15), async {
-        let (home, supervisor) = echo_supervisor("reliable-gap").await;
-        let bridge = supervisor.bridge("agent-1").await.unwrap();
-        bridge.retained_output.gap().await;
-        let (address, server) = serve(Arc::clone(&supervisor)).await;
-        let (mut socket, _) = reliable_socket(address).await;
-        let gap = next_conversation_message(&mut socket).await.into_data();
-        let (lane, payload) = lanes::unframe(&gap).unwrap();
-        assert_eq!(lane, lanes::CONVERSATION_GAP);
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(payload).unwrap()["frames"],
-            1
-        );
-        assert!(matches!(
-            next_conversation_message(&mut socket).await,
-            ClientMessage::Close(_)
-        ));
-        assert!(!bridge.is_ended());
-
-        let mut native = bridge.subscribe();
-        assert!(bridge.send(b"still running".to_vec()).await);
-        assert_eq!(
-            tokio::time::timeout(Duration::from_secs(2), native.recv())
-                .await
-                .unwrap()
-                .unwrap(),
-            crate::bridge::Outbound::Frame(b"still running".to_vec())
-        );
-        bridge.terminate().await.unwrap();
-        server.abort();
-        let _ = server.await;
-        std::fs::remove_dir_all(home).unwrap();
-    })
-    .await
-    .expect("reliable explicit gap test deadline");
-}
-
-#[tokio::test]
-async fn online_archive_routes_refuse_downloads_and_uploads() {
-    let home = root("archive-route-removed");
-    let supervisor = supervisor(home.clone());
-    let (address, server) = serve(supervisor).await;
-    let url = format!(
-        "http://{address}/runtime/checkpoints/home-{}.cma",
-        "a".repeat(64)
-    );
-    let client = reqwest::Client::new();
-
-    for response in [
-        client.get(&url).send().await.unwrap(),
-        client
-            .put(&url)
-            .body("former upload body")
-            .send()
-            .await
-            .unwrap(),
-    ] {
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    }
-    let archive_root = home.with_extension("checkpoints");
-    if archive_root.exists() {
-        assert!(!std::fs::read_dir(&archive_root).unwrap().any(|entry| {
-            let name = entry.unwrap().file_name();
-            let name = name.to_string_lossy();
-            name.starts_with(".upload-") || name.ends_with(".cma")
-        }));
-        std::fs::remove_dir_all(archive_root).unwrap();
-    }
     server.abort();
     let _ = server.await;
     std::fs::remove_dir_all(home).unwrap();

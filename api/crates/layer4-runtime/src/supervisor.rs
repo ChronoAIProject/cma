@@ -258,6 +258,31 @@ impl Supervisor {
     }
 
     #[cfg(test)]
+    pub(crate) async fn start_bridge_for_test(
+        &self,
+        launch: AgentLaunch,
+    ) -> std::io::Result<Arc<Bridge>> {
+        let bridge = Arc::new(Bridge::start(&launch, &self.config.process_env)?);
+        self.agents.write().await.insert(
+            launch.agent_id.clone(),
+            AgentProcess {
+                launch,
+                bridge: Arc::clone(&bridge),
+                slot: None,
+            },
+        );
+        Ok(bridge)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn install_credential_for_test(
+        &self,
+        frame: &layer3_adapter::CredentialFrame,
+    ) -> Result<()> {
+        self.install_credential(frame).await
+    }
+
+    #[cfg(test)]
     pub(crate) async fn prepare_installation_for_test(
         &self,
         request: &crate::install::InstallIntent,

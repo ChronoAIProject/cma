@@ -8,7 +8,7 @@ use layer3_adapter::wire::v4::{
     RotateCredentialReceipt, RuntimeIdentity,
 };
 use layer3_adapter::wire::{
-    AGENT_COMPUTER_STATUS_MEDIA_TYPE, AGENT_RESOURCES_STATUS_MEDIA_TYPE,
+    FencedRequest, AGENT_COMPUTER_STATUS_MEDIA_TYPE, AGENT_RESOURCES_STATUS_MEDIA_TYPE,
     AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE, GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE,
 };
 use layer3_adapter::RuntimeStatusRequest;
@@ -279,4 +279,40 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
     for path in cleanup {
         let _ = std::fs::remove_dir_all(path);
     }
+}
+
+#[tokio::test]
+async fn online_archive_routes_refuse_downloads_and_uploads() {
+    let home = root("archive-route-removed");
+    let supervisor = supervisor(home.clone());
+    let (address, server) = serve(supervisor).await;
+    let url = format!(
+        "http://{address}/runtime/checkpoints/home-{}.cma",
+        "a".repeat(64)
+    );
+    let client = reqwest::Client::new();
+
+    for response in [
+        client.get(&url).send().await.unwrap(),
+        client
+            .put(&url)
+            .body("former upload body")
+            .send()
+            .await
+            .unwrap(),
+    ] {
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    let archive_root = home.with_extension("checkpoints");
+    if archive_root.exists() {
+        assert!(!std::fs::read_dir(&archive_root).unwrap().any(|entry| {
+            let name = entry.unwrap().file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(".upload-") || name.ends_with(".cma")
+        }));
+        std::fs::remove_dir_all(archive_root).unwrap();
+    }
+    server.abort();
+    let _ = server.await;
+    std::fs::remove_dir_all(home).unwrap();
 }
