@@ -1,7 +1,9 @@
 //! Exercise the owning Sandbox operation and the original prepared Agent receipt.
 
 pub(in crate::sandbox) mod transfer_fixture {
-    use crate::sandbox::credential::tests::RoutedCredentialProvider;
+    use crate::sandbox::credential::tests::{
+        sandbox as provisioning_sandbox, RoutedCredentialProvider,
+    };
     use crate::sandbox::live_agents::LiveAgentRegistry;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
     use crate::sandbox::worker::native_create::{PreparedCreateLineage, PreparedCreateReceipt};
@@ -43,7 +45,6 @@ pub(in crate::sandbox) mod transfer_fixture {
     impl PreparedTransferFixture {
         pub(in crate::sandbox) async fn new() -> Self {
             use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
-            use layer2_core::sandbox::SandboxStatus;
             use layer3_adapter::wire::v4::{
                 PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse, PreparedAgentResources,
             };
@@ -77,14 +78,9 @@ pub(in crate::sandbox) mod transfer_fixture {
             store.install_sandbox_admission_routing_fixture().unwrap();
             let custody = Arc::new(store.create_credential_custody_fixture().await);
             let provider = RoutedCredentialProvider::new(custody.clone()).await;
-            let (_, mut admitted, _, _) =
-                crate::sandbox::agent_worker_tests::context_overlap_fixture::parents().await;
-            admitted.status = SandboxStatus::Provisioning;
-            admitted.credential.current = None;
-            admitted.credential.pending = None;
-            admitted.credential.delivered = false;
-            admitted.credential.key_generation = 0;
-            let admitted = store.claimed_prepared_create_fixture(admitted).await;
+            let admitted = store
+                .claimed_prepared_create_fixture(provisioning_sandbox())
+                .await;
             let at = layer2_core::now_rfc3339();
             let operation = store
                 .stage_prepared_create_fixture(&admitted, &at, true)
