@@ -378,7 +378,11 @@ pub(super) fn decode_payload(
             })
         }
         CompensationDebtKind::HomeStorageRelease => {
-            super::identity::validate_migrated_home(payload, string(row, "sandbox_id")?)?;
+            super::identity::validate_migrated_home(
+                payload,
+                string(row, "sandbox_id")?,
+                string(row, "owner_id")?,
+            )?;
             Ok(DebtPayload::MigratedHome(payload.clone()))
         }
         CompensationDebtKind::ChannelUnbind => Err(WriterError::Invalid("historical channel debt")),

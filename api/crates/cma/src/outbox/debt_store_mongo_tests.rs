@@ -1655,6 +1655,18 @@ async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
             }],
         },
     };
+    fn replace(payload: &mut Document, path: &str, value: &str) {
+        let (field, remaining) = path.split_once('.').unwrap_or((path, ""));
+        if remaining.is_empty() {
+            payload.insert(field, value);
+        } else {
+            replace(payload.get_document_mut(field).unwrap(), remaining, value);
+        }
+    }
+
+    let scope =
+        layer3_adapter::HomeVolumeScope::from_authority("fixture-store", &["fixture-scope"])
+            .unwrap();
     let home_request = layer3_adapter::HomeVolumeRequest {
         volume_id: "fixture-volume".into(),
         sandbox_id: retire.sandbox_id.to_string(),
@@ -1665,35 +1677,29 @@ async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
             template_name: "fixture-template".into(),
             template_generation: "fixture-generation".into(),
         },
-        scope: None,
+        scope: Some(scope.clone()),
     };
-    let request = mongodb::bson::serialize_to_document(&home_request).unwrap();
+    let mut request = mongodb::bson::serialize_to_document(&home_request).unwrap();
     let request_digest = home_request.computed_sha256();
-    let home_with_receipt = |volume: &str, digest: &str| {
-        doc! {
-            "legacy_home": {
-                "request": &request,
-                "receipt": {"volume_id": volume, "request_sha256": digest,
-                    "storage_reference": "fixture-home", "storage_generation": "fixture-generation"},
-            },
-            "home_pvc": "fixture-home",
-        }
+    request.extend(doc! {
+        "owner": FIXTURE_OWNER, "storage_reference": "fixture-home",
+        "storage_generation": "fixture-generation", "request_sha256": &request_digest,
+    });
+    let complete = doc! {
+        "legacy_home": {
+            "request": &request,
+            "receipt": {"volume_id": "fixture-volume", "sandbox_id": retire.sandbox_id.as_str(),
+                "owner_id": FIXTURE_OWNER, "request_sha256": &request_digest,
+                "scope": mongodb::bson::serialize_to_bson(&scope).unwrap(),
+                "storage_reference": "fixture-home", "storage_generation": "fixture-generation"},
+        },
+        "home_pvc": "fixture-home",
     };
-    let cases = [
-        (doc! {}, false),
+    let mut cases = vec![
+        ("empty payload", doc! {}, false),
+        ("home request and receipt agree", complete.clone(), true),
         (
-            doc! {"legacy_home": {"request": {
-                "sandbox_id": "sandbox-foreign", "volume_id": "fixture-volume",
-            }}},
-            false,
-        ),
-        (
-            home_with_receipt("different-volume", &request_digest),
-            false,
-        ),
-        (home_with_receipt("fixture-volume", &"b".repeat(64)), false),
-        (home_with_receipt("fixture-volume", &request_digest), true),
-        (
+            "U4b runtime only",
             doc! {"legacy_runtime": {
                 "runtime_id": "fixture-runtime", "runtime_version": "fixture-image",
                 "provision_generation": 2_i64, "bound_at": "2026-01-01T00:00:00Z",
@@ -1701,13 +1707,129 @@ async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
             true,
         ),
         (
+            "U4b reservation only",
             doc! {"legacy_runtime_provision": {
                 "operation_id": "fixture-provision", "generation": 3_i64,
             }},
             true,
         ),
     ];
-    for (payload, valid) in cases {
+    for (field, contradictory_value) in [
+        ("legacy_home.request.sandbox_id", "sandbox-foreign"),
+        ("legacy_home.receipt.sandbox_id", "sandbox-foreign"),
+        ("legacy_home.request.owner", "owner-foreign"),
+        ("legacy_home.receipt.owner_id", "owner-foreign"),
+        ("legacy_home.receipt.volume_id", "volume-foreign"),
+        ("legacy_home.receipt.storage_reference", "home-foreign"),
+        ("home_pvc", "home-foreign"),
+        (
+            "legacy_home.receipt.storage_generation",
+            "generation-foreign",
+        ),
+        ("legacy_home.receipt.scope", "scope-foreign"),
+        ("legacy_home.receipt.request_sha256", "digest-foreign"),
+    ] {
+        let mut payload = complete.clone();
+        replace(&mut payload, field, contradictory_value);
+        cases.push((field, payload, false));
+    }
+    let mut false_digest = complete;
+    let invalid_digest = "b".repeat(64);
+    replace(
+        &mut false_digest,
+        "legacy_home.request.request_sha256",
+        &invalid_digest,
+    );
+    replace(
+        &mut false_digest,
+        "legacy_home.receipt.request_sha256",
+        &invalid_digest,
+    );
+    cases.push((
+        "both digests contradict canonical request",
+        false_digest,
+        false,
+    ));
+
+    let native_request = layer3_adapter::HomeVolumeRequest {
+        policy: layer3_adapter::HomeVolumePolicy {
+            mode: layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2,
+            template_name: String::new(),
+            template_generation: String::new(),
+            ..home_request.policy.clone()
+        },
+        ..home_request
+    };
+    let home = mongodb::bson::serialize_to_document(&native_request).unwrap();
+    let claim_request = doc! {
+        "home": &home, "runtime_generation": 7_i64,
+        "pool": {
+            "name": "fixture-pool", "uid": "pool-uid", "template_name": "fixture-template",
+            "template_uid": "template-uid", "config_sha256": "c".repeat(64),
+            "spec": {"image": {"uri": "fixture-image", "labels": {}},
+                "cpu_millis": 1, "memory_mib": 1, "home": home.get_document("policy").unwrap()},
+            "pod_policy": {"service_account": "fixture-runtime", "image_pull_secrets": []},
+        },
+    };
+    let claim = doc! {"request": &claim_request, "name": "fixture-claim", "uid": "claim-uid",
+    "resource_version": "1", "sandbox_name": "fixture-member"};
+    let native = doc! {
+        "home_pvc": "home-fixture-member",
+        "legacy_home": {"request": &home,
+            "native_pool": {"request": &claim_request, "claim": &claim,
+                "cleanup": {"request": &claim_request, "claim": &claim,
+                    "members": [{"name": "fixture-member", "uid": "member-uid", "pvc_uid": "fixture-pvc"}]}},
+            "receipt": {"volume_id": "fixture-volume", "request_sha256": native_request.computed_sha256(),
+                "storage_reference": "home-fixture-member", "storage_generation": "fixture-pvc",
+                "native_authority": {"claim": &claim, "sandbox_uid": "member-uid", "pvc_uid": "fixture-pvc"}},
+        },
+    };
+    cases.push((
+        "native request, pool, claim and receipt agree",
+        native.clone(),
+        true,
+    ));
+    for (field, contradictory_value) in [
+        (
+            "legacy_home.native_pool.request.home.volume_id",
+            "volume-foreign",
+        ),
+        ("legacy_home.native_pool.cleanup.claim.uid", "claim-foreign"),
+        (
+            "legacy_home.receipt.native_authority.claim.uid",
+            "claim-foreign",
+        ),
+        (
+            "legacy_home.receipt.native_authority.claim.name",
+            "claim-foreign",
+        ),
+        (
+            "legacy_home.receipt.native_authority.claim.sandbox_name",
+            "member-foreign",
+        ),
+        (
+            "legacy_home.receipt.native_authority.claim.request.home.scope",
+            "scope-foreign",
+        ),
+        (
+            "legacy_home.receipt.native_authority.claim.request.pool.uid",
+            "pool-foreign",
+        ),
+        (
+            "legacy_home.receipt.native_authority.pvc_uid",
+            "pvc-foreign",
+        ),
+        (
+            "legacy_home.receipt.native_authority.sandbox_uid",
+            "member-foreign",
+        ),
+    ] {
+        let mut payload = native.clone();
+        replace(&mut payload, field, contradictory_value);
+        cases.push((field, payload, false));
+    }
+
+    for (case, payload, valid) in cases {
         fixture.rows().update_one(doc! {"_id": &key}, doc! {
             "$set": {"status": "pending", "payload": &payload}, "$unset": {"settlement": ""},
         }).await.unwrap();
@@ -1721,7 +1843,7 @@ async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
         } else {
             DebtPayload::Invalid(AttemptError::InvalidPayload)
         };
-        assert_eq!(candidates[0].payload, expected);
+        assert_eq!(candidates[0].payload, expected, "{case}");
         fixture.rows().update_one(doc! {"_id": &key}, doc! {"$set": {
             "status": "settled", "settlement": {"at_ms": 2_i64, "evidence_id": "fixture-receipt"},
         }}).await.unwrap();
@@ -1737,11 +1859,10 @@ async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
             .settled_for_owner(&mut session, &retire.owner_id)
             .await
             .unwrap();
-        assert_eq!(retirement.is_closed(), valid);
-        assert_eq!(owner.is_closed(), valid);
+        assert_eq!(retirement.is_closed(), valid, "{case}");
+        assert_eq!(owner, retirement, "{case}");
         if !valid {
             assert_eq!(retirement.unresolved, std::slice::from_ref(&key));
-            assert_eq!(owner.unresolved, std::slice::from_ref(&key));
         }
         session.abort_transaction().await.unwrap();
     }

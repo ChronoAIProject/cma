@@ -163,6 +163,7 @@ impl PreparedMintIdentity {
 pub(super) fn validate_migrated_home(
     payload: &Document,
     sandbox_id: &str,
+    owner_id: &str,
 ) -> Result<(), WriterError> {
     let home = optional_document(payload, "legacy_home")?;
     let runtime = optional_document(payload, "legacy_runtime")?;
@@ -171,29 +172,18 @@ pub(super) fn validate_migrated_home(
         return Err(WriterError::Invalid("missing historical home allocation"));
     }
 
-    let mut storage_reference = None;
-    if let Some(home) = home {
-        let request = home
-            .get_document("request")
-            .map_err(|_| WriterError::Invalid("historical home request"))?;
-        if string(request, "sandbox_id")? != sandbox_id {
-            return Err(WriterError::Invalid("historical home Sandbox"));
-        }
-        string(request, "volume_id")?;
-        if !matches!(home.get("receipt"), Some(Bson::Null)) {
-            storage_reference = optional_document(home, "receipt")?
-                .map(|receipt| migrated_home_reference(request, receipt))
-                .transpose()?;
-        }
+    for allocation in [Some(payload), home, runtime, reservation]
+        .into_iter()
+        .flatten()
+    {
+        validate_recorded_scope(allocation, sandbox_id, owner_id)?;
     }
+    let storage_reference = home
+        .map(|home| migrated_home_reference(home, sandbox_id, owner_id))
+        .transpose()?
+        .flatten();
     if payload.contains_key("home_pvc") && Some(string(payload, "home_pvc")?) != storage_reference {
         return Err(WriterError::Invalid("historical home reference"));
-    }
-    for allocation in [runtime, reservation].into_iter().flatten() {
-        if allocation.contains_key("sandbox_id") && string(allocation, "sandbox_id")? != sandbox_id
-        {
-            return Err(WriterError::Invalid("historical allocation Sandbox"));
-        }
     }
     if let Some(runtime) = runtime {
         string(runtime, "runtime_id")?;
@@ -207,40 +197,224 @@ pub(super) fn validate_migrated_home(
     Ok(())
 }
 
-fn migrated_home_reference<'a>(
-    request: &Document,
-    receipt: &'a Document,
-) -> Result<&'a str, WriterError> {
-    for field in ["volume_id", "sandbox_id"] {
-        if receipt.contains_key(field) && string(receipt, field)? != string(request, field)? {
-            return Err(WriterError::Invalid("historical home receipt identity"));
+const REPEATED_HOME_IDENTITIES: &[&str] = &[
+    "volume_id",
+    "storage_reference",
+    "storage_generation",
+    "scope",
+    "request_sha256",
+];
+
+fn validate_recorded_scope(
+    row: &Document,
+    sandbox_id: &str,
+    owner_id: &str,
+) -> Result<(), WriterError> {
+    for (field, expected) in [
+        ("sandbox_id", sandbox_id),
+        ("owner", owner_id),
+        ("owner_id", owner_id),
+    ] {
+        if row.contains_key(field) && string(row, field)? != expected {
+            return Err(WriterError::Invalid("historical home allocation scope"));
         }
     }
-    if receipt.contains_key("storage_generation") {
-        string(receipt, "storage_generation")?;
+    Ok(())
+}
+
+fn migrated_home_reference<'a>(
+    home: &'a Document,
+    sandbox_id: &str,
+    owner_id: &str,
+) -> Result<Option<&'a str>, WriterError> {
+    let request = home
+        .get_document("request")
+        .map_err(|_| WriterError::Invalid("historical home request"))?;
+    string(request, "sandbox_id")?;
+    string(request, "volume_id")?;
+    validate_recorded_scope(request, sandbox_id, owner_id)?;
+
+    let receipt = historical_optional_document(home, "receipt")?;
+    if let Some(receipt) = receipt {
+        validate_recorded_scope(receipt, sandbox_id, owner_id)?;
     }
-    // Some historical receipts retain only the storage reference. Compare the
-    // digest and native authority when the receipt records them.
-    let has_digest = receipt.contains_key("request_sha256");
-    let has_native_authority = receipt
-        .get("native_authority")
-        .is_some_and(|value| *value != Bson::Null);
-    if has_digest || has_native_authority {
-        let request: layer3_adapter::HomeVolumeRequest = super::decode(request)?;
+    let records = [Some(home), Some(request), receipt];
+    for field in REPEATED_HOME_IDENTITIES {
+        let mut observed = None;
+        for record in records.into_iter().flatten().filter(|record| {
+            record.contains_key(field)
+                && !(*field == "scope" && record.get(field) == Some(&Bson::Null))
+        }) {
+            let value = string(record, field)?;
+            if observed
+                .replace(value)
+                .is_some_and(|previous| previous != value)
+            {
+                return Err(WriterError::Invalid(
+                    "historical home request and receipt identity",
+                ));
+            }
+        }
+    }
+
+    let storage = receipt
+        .map(|receipt| string(receipt, "storage_reference"))
+        .transpose()?;
+    let native_pool = historical_optional_document(home, "native_pool")?;
+    let native_authority = receipt
+        .map(|receipt| historical_optional_document(receipt, "native_authority"))
+        .transpose()?
+        .flatten();
+    // Reference-only receipts predate the full request digest and native custody.
+    if records
+        .into_iter()
+        .flatten()
+        .any(|record| record.contains_key("request_sha256"))
+        || native_pool.is_some()
+        || native_authority.is_some()
+    {
+        let request: layer3_adapter::HomeVolumeRequest = decode_home_request(request)?;
         request
             .validate()
             .map_err(|_| WriterError::Invalid("historical home request"))?;
-        if has_digest && string(receipt, "request_sha256")? != request.computed_sha256() {
-            return Err(WriterError::Invalid("historical home receipt digest"));
+        let digest = request.computed_sha256();
+        for record in records
+            .into_iter()
+            .flatten()
+            .filter(|record| record.contains_key("request_sha256"))
+        {
+            if string(record, "request_sha256")? != digest {
+                return Err(WriterError::Invalid("historical home receipt digest"));
+            }
         }
-        if has_native_authority {
-            let authority: layer3_adapter::HomeVolumeReceipt = super::decode(receipt)?;
-            authority
-                .validate_for(&request)
-                .map_err(|_| WriterError::Invalid("historical native home authority"))?;
+        validate_native_home_identity(&request, native_pool, receipt, storage)?;
+    }
+    Ok(storage)
+}
+
+fn historical_optional_document<'a>(
+    row: &'a Document,
+    field: &str,
+) -> Result<Option<&'a Document>, WriterError> {
+    if row.get(field) == Some(&Bson::Null) {
+        return Ok(None);
+    }
+    optional_document(row, field)
+}
+
+fn decode_home_request(
+    record: &Document,
+) -> Result<layer3_adapter::HomeVolumeRequest, WriterError> {
+    // These duplicated fields are checked against custody before decoding the
+    // canonical adapter request used to compute its digest.
+    let mut request = record.clone();
+    for field in [
+        "owner",
+        "owner_id",
+        "storage_reference",
+        "storage_generation",
+        "request_sha256",
+    ] {
+        request.remove(field);
+    }
+    super::decode(&request)
+}
+
+fn validate_native_home_identity(
+    request: &layer3_adapter::HomeVolumeRequest,
+    pool: Option<&Document>,
+    receipt: Option<&Document>,
+    storage: Option<&str>,
+) -> Result<(), WriterError> {
+    let invalid = || WriterError::Invalid("historical native home authority");
+    let pool = pool
+        .map(super::decode::<layer2_core::sandbox::SandboxNativePool>)
+        .transpose()?;
+    if let Some(pool) = &pool {
+        let cleanup = pool.cleanup.as_ref();
+        let cleanup_claim = cleanup.and_then(|cleanup| cleanup.claim.as_ref());
+        if &pool.request.home != request
+            || pool.request.pool.spec.home != request.policy
+            || pool.request.runtime_generation == 0
+            || cleanup.is_some_and(|cleanup| cleanup.request != pool.request)
+            || [pool.claim.as_ref(), cleanup_claim]
+                .into_iter()
+                .flatten()
+                .any(|claim| {
+                    claim.request != pool.request || claim.name.is_empty() || claim.uid.is_empty()
+                })
+            || pool
+                .claim
+                .as_ref()
+                .zip(cleanup_claim)
+                .is_some_and(|(claim, cleanup)| !same_recorded_claim(claim, cleanup))
+        {
+            return Err(invalid());
+        }
+        if let Some((storage, name)) = storage.zip(
+            pool.claim
+                .as_ref()
+                .or(cleanup_claim)
+                .and_then(|claim| claim.sandbox_name.as_deref()),
+        ) {
+            if storage != format!("home-{name}") {
+                return Err(invalid());
+            }
         }
     }
-    string(receipt, "storage_reference")
+    let Some(receipt) = receipt else {
+        return Ok(());
+    };
+    if historical_optional_document(receipt, "native_authority")?.is_none() {
+        return Ok(());
+    }
+    let mut receipt = receipt.clone();
+    for field in ["sandbox_id", "owner", "owner_id", "scope"] {
+        receipt.remove(field);
+    }
+    let receipt: layer3_adapter::HomeVolumeReceipt = super::decode(&receipt)?;
+    receipt.validate_for(request).map_err(|_| invalid())?;
+    if let (Some(pool), Some(origin)) = (&pool, &receipt.native_authority) {
+        let cleanup = pool.cleanup.as_ref();
+        let claims = [
+            pool.claim.as_ref(),
+            cleanup.and_then(|cleanup| cleanup.claim.as_ref()),
+        ];
+        if origin.claim.request != pool.request
+            || claims
+                .into_iter()
+                .flatten()
+                .any(|claim| !same_recorded_claim(claim, &origin.claim))
+        {
+            return Err(invalid());
+        }
+        if let Some(cleanup) = cleanup {
+            if cleanup.members.iter().any(|member| {
+                Some(&member.name) == origin.claim.sandbox_name.as_ref()
+                    && (member.uid != origin.sandbox_uid
+                        || member
+                            .pvc_uid
+                            .as_ref()
+                            .is_some_and(|uid| *uid != origin.pvc_uid))
+            }) {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn same_recorded_claim(
+    left: &layer3_adapter::agent_sandbox::NativePoolClaim,
+    right: &layer3_adapter::agent_sandbox::NativePoolClaim,
+) -> bool {
+    left.name == right.name
+        && left.uid == right.uid
+        && left
+            .sandbox_name
+            .as_ref()
+            .zip(right.sandbox_name.as_ref())
+            .is_none_or(|(left, right)| left == right)
 }
 
 pub(super) fn digest(value: &str) -> bool {
