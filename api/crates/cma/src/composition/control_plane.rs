@@ -324,7 +324,7 @@ impl ControlPlaneComposition {
             sandbox_policy,
             broker,
             resource_access.clone(),
-            worker_holder,
+            worker_holder.clone(),
             access::ToolServices {
                 ownership,
                 cancel_wake,
@@ -427,15 +427,8 @@ impl ControlPlaneComposition {
             provenance_backfill,
             usage,
             usage_metrics,
-        } = usage::background_with_member(
-            config,
-            &stores,
-            adapters.runtime_capacity,
-            agent_manager
-                .as_ref()
-                .map(|manager| manager.coordinator.instance_id.as_str()),
-        )
-        .await?;
+        } = usage::background(config, &stores, adapters.runtime_capacity).await?;
+        let usage_metrics = usage_metrics.with_measured_member(Some(&worker_holder));
         let resource_routes = resource_routes.merge(usage_metrics.router());
         let tool_routes = agent_access.tool_routes.merge(provider_tool_routes);
         let tool_routes = routes::tools(tool_routes, &auth, config)?;
