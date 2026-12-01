@@ -11,9 +11,8 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{CommandReceipt, WorkspaceRequest, WorkspaceSource};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    checked_checkout, read_staging_json as read_json, staging_digest, validate_staging_request,
-};
+pub(crate) use super::validate_staging_request as validate;
+use super::{checked_checkout, read_staging_json as read_json, staging_digest};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::{fs_durability, paths::path_is_directory, workspace_source};
@@ -78,7 +77,7 @@ pub(super) async fn prepare_checkpoint(
     config: &RuntimeConfig,
     payload: &InitializeWorkspacePayload,
 ) -> Result<Stage> {
-    validate_staging_request(payload)?;
+    validate(payload)?;
     let plan = &payload.workspace;
     let staging = config.home.join(".cma/staging");
     ensure_directory(&config.home, &config.home.join(".cma"))?;
@@ -233,7 +232,7 @@ pub(crate) fn can_discard_without_setup_join(
 /// Call with proven setup writer absence while holding the workspace guard.
 /// The durable intent remains available to refuse ambiguous setup replays.
 pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePayload) -> Result<()> {
-    validate_staging_request(payload)?;
+    validate(payload)?;
     super::require_unpublished_workspace(config, payload)?;
     let directory = config.home.join(".cma/staging").join(&payload.rt_op_id);
     if !exists(&directory)? {

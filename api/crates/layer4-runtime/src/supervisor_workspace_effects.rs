@@ -18,7 +18,7 @@ use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit};
 use crate::mutation_store::ProcessFilter;
 use crate::workspace_removal_paths::{inspect_live, Presence};
-use crate::workspace_source::{staging, trash, validate_staging_request};
+use crate::workspace_source::{staging, trash};
 
 impl Supervisor {
     pub(crate) async fn initialize_workspace_effect(
@@ -29,7 +29,7 @@ impl Supervisor {
     ) -> Fenced<InitializeWorkspaceReceipt> {
         self.require_credentialed().await?;
         crate::persistent_home::verify(&self.config)?;
-        validate_staging_request(&request)?;
+        staging::validate(&request)?;
         let ledger = self.mutations.mutation_ledger()?;
         let config = &self.config;
         let operation = &request.rt_op_id;
