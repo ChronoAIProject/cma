@@ -14,7 +14,6 @@ pub(super) fn open(
     fence: u64,
 ) -> crate::Result<OpenAgentCompleteReceipt> {
     super::state::require_credential(runtime)?;
-    validate_launch(&request.launch)?;
     let resources =
         super::mutations::plan_resources(runtime, &request.resources, &request.rt_op_id)?;
     let conversation_id =
@@ -41,7 +40,7 @@ pub(super) fn adopt_prepared(
     fence: u64,
 ) -> crate::Result<PrepareAgentResourcesReceipt> {
     super::bootstrap::validate_replacement(runtime, &request.credential)?;
-    validate_launch(&request.launch)?;
+    validate_launch(runtime, &request.launch)?;
     validate_conversation(&request.conversation_id)?;
     let target = &request.resources.worktree;
     let mismatch = || {
@@ -109,7 +108,7 @@ pub(super) fn reopen(
     fence: u64,
 ) -> crate::Result<Reopened> {
     super::state::require_credential(runtime)?;
-    validate_launch(&agent.launch)?;
+    validate_launch(runtime, &agent.launch)?;
     validate_conversation(&agent.conversation_id)?;
     let resource = runtime.worktrees.values().find(|resource| {
         resource.agent_id == agent.agent_id
@@ -189,6 +188,7 @@ fn publish_process(
 pub(super) fn purge_request(
     runtime: &mut MemoryRuntime,
     request: &PurgeAgentSlotPayload,
+    workspace_id: &str,
 ) -> crate::Result<PurgeAgentSlotReceipt> {
     if !safe_identity(request.slot.as_str()) {
         return Err(AdapterError::Rejected("invalid agent slot".into()));
@@ -200,7 +200,7 @@ pub(super) fn purge_request(
             ));
         }
         let mismatch = match runtime.worktree_bindings.get(&request.slot) {
-            Some(recorded) => recorded != worktree,
+            Some(recorded) => recorded.worktree != *worktree,
             None => runtime
                 .worktrees
                 .contains_key(&(worktree.workspace.clone(), worktree.name.clone())),
@@ -211,14 +211,14 @@ pub(super) fn purge_request(
             ));
         }
     }
-    purge(runtime, &request.slot);
+    purge(runtime, &request.slot, workspace_id);
     Ok(PurgeAgentSlotReceipt {
         rt_op_id: request.rt_op_id.clone(),
         slot: request.slot.clone(),
     })
 }
 
-pub(super) fn purge(runtime: &mut MemoryRuntime, slot: &AgentSlot) {
+pub(super) fn purge(runtime: &mut MemoryRuntime, slot: &AgentSlot, workspace_id: &str) {
     runtime.agents.remove(slot);
     runtime
         .worktrees
@@ -226,18 +226,71 @@ pub(super) fn purge(runtime: &mut MemoryRuntime, slot: &AgentSlot) {
     runtime.homes.remove(slot);
     runtime.worktree_bindings.remove(slot);
     runtime.restored_conversations.remove(slot);
-    runtime.purged_slots.insert(slot.clone());
+    runtime
+        .purged_slots
+        .insert(slot.clone(), workspace_id.to_owned());
 }
 
-pub(super) fn validate_launch(launch: &AgentProcessPlan) -> crate::Result<()> {
-    if launch.program.trim().is_empty()
+pub(super) fn validate_launch(
+    runtime: &MemoryRuntime,
+    launch: &AgentProcessPlan,
+) -> crate::Result<()> {
+    if launch.program.is_empty()
         || launch.program.contains('\0')
         || launch.args.iter().any(|arg| arg.contains('\0'))
-        || launch.env.iter().any(|(name, value)| {
-            name.is_empty() || name.contains(['=', '\0']) || value.contains('\0')
-        })
     {
         return Err(AdapterError::Rejected("invalid agent process plan".into()));
+    }
+    let env = &runtime.request.env;
+    let github_proxy = env
+        .get("CHRONO_PLATFORM_BASE_URL")
+        .is_some_and(|url| !url.trim().is_empty());
+    let mut github_config = None;
+    for (name, value) in &launch.env {
+        if name.is_empty()
+            || value.contains('\0')
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err(AdapterError::Rejected("invalid agent environment".into()));
+        }
+        let configured = env.get(name).map(String::as_str);
+        let expected = match name.as_str() {
+            "HOME" => Some(runtime_home(runtime)),
+            "PATH" => configured.or(Some("/home/cma/.local/bin:/usr/local/bin:/usr/bin:/bin")),
+            "GH_HOST" if github_proxy => Some("github.com"),
+            "GH_TOKEN" if github_proxy => Some("local-proxy-no-credential-needed"),
+            "GH_PROMPT_DISABLED" if github_proxy => Some("1"),
+            "GH_CONFIG_DIR" if github_proxy => Some(
+                github_config
+                    .get_or_insert_with(|| {
+                        env.get("CHRONO_RUNTIME_STATE_ROOT").map_or_else(
+                            || format!("/var/lib/cma-runtime/{}/gh", env["CHRONO_SANDBOX_ID"]),
+                            |state| format!("{state}/gh"),
+                        )
+                    })
+                    .as_str(),
+            ),
+            _ => configured,
+        };
+        let reserved = matches!(name.as_str(), "HOME" | "PATH")
+            || name.starts_with("CHRONO_")
+            || name.starts_with("NYXID_")
+            || github_proxy
+                && matches!(
+                    name.as_str(),
+                    "GH_CONFIG_DIR"
+                        | "GH_HOST"
+                        | "GH_TOKEN"
+                        | "GH_PROMPT_DISABLED"
+                        | "CMA_GITHUB_ACCESS_PATH"
+                );
+        if reserved && expected != Some(value.as_str()) {
+            return Err(AdapterError::Rejected(
+                "agent environment conflicts with a reserved variable".into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -289,6 +342,9 @@ mod attachment_tests {
             .unwrap();
         let (opened, _) = lifecycle_tests::open(&adapter, &handle, &receiver, "first").await;
         let (sibling, _) = lifecycle_tests::open(&adapter, &handle, &receiver, "sibling").await;
+        let mut replay = lifecycle_tests::open_request(&receiver, "first");
+        replay.authority_fence = 2;
+        adapter.open_agent_complete(&handle, &replay).await.unwrap();
         let (updates, _receiver) = mpsc::channel(1);
         let conversation_id = opened.conversation_id.0.as_ref();
         let attach = |working_directory| {
@@ -321,14 +377,20 @@ mod attachment_tests {
             HostedAttachmentIdentity {
                 runtime: handle.clone(),
                 slot: opened.agent_id.clone(),
-                authority_fence: 1,
-                boot_id: receiver.boot_id,
+                authority_fence: agent.accepted_fence,
+                boot_id: receiver.boot_id.clone(),
                 rt_op_id: agent.rt_op_id.clone(),
                 conversation_id: opened.conversation_id.clone(),
                 stream_id: Some(agent.output_stream_id),
             }
         };
         let request = attach(opened.cwd);
+        assert!(matches!(
+            adapter
+                .reconnect_agent(&handle, 1, &request, conversation_id, updates.clone())
+                .await,
+            Err(AdapterError::StaleFence { current_fence: 2 })
+        ));
         for wrong in [
             HostedAttachmentIdentity {
                 runtime: crate::RuntimeHandle::new("other"),
@@ -365,7 +427,7 @@ mod attachment_tests {
         ] {
             let result = with_hosted_attachment_identity(
                 wrong,
-                adapter.reconnect_agent(&handle, 2, &request, conversation_id, updates.clone()),
+                adapter.reconnect_agent(&handle, 3, &request, conversation_id, updates.clone()),
             )
             .await;
             assert!(matches!(result, Err(AdapterError::Rejected(_))));
@@ -375,12 +437,44 @@ mod attachment_tests {
             );
         }
         let channel = with_hosted_attachment_identity(
-            identity,
-            adapter.reconnect_agent(&handle, 2, &request, conversation_id, updates),
+            identity.clone(),
+            adapter.reconnect_agent(&handle, 3, &request, conversation_id, updates.clone()),
         )
         .await
         .unwrap();
         assert_eq!(channel.conversation_id.as_deref(), Some(conversation_id));
+        replay.authority_fence = 4;
+        let receipt = adapter.open_agent_complete(&handle, &replay).await.unwrap();
+        assert_eq!(receipt.authority_fence, 4);
+        let (replacement, _replacement_rx) = mpsc::channel(1);
+        assert!(with_hosted_attachment_identity(
+            HostedAttachmentIdentity {
+                authority_fence: 3,
+                ..identity.clone()
+            },
+            adapter.reconnect_agent(&handle, 4, &request, conversation_id, replacement.clone()),
+        )
+        .await
+        .is_err());
+        assert!(
+            backend.runtimes.lock().await[&handle].agents[&opened.agent_id]
+                .updates
+                .same_channel(&updates)
+        );
+        with_hosted_attachment_identity(
+            HostedAttachmentIdentity {
+                authority_fence: receipt.authority_fence,
+                ..identity
+            },
+            adapter.reconnect_agent(&handle, 4, &request, conversation_id, replacement.clone()),
+        )
+        .await
+        .unwrap();
+        assert!(
+            backend.runtimes.lock().await[&handle].agents[&opened.agent_id]
+                .updates
+                .same_channel(&replacement)
+        );
         assert_eq!(backend.snapshot(&handle).await.unwrap().agents.len(), 2);
     }
 }

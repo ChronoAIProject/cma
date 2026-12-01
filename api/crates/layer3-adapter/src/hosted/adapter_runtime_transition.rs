@@ -313,3 +313,104 @@ fn validate_transition_permit(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod restore_preflight_tests {
+    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, envelope, fixture, open};
+    use crate::wire::v4::{
+        RestoreAndReopenBatchPayload, RetainedDirectoryTombstone, RotateCredentialPayload,
+    };
+    use crate::{AdapterError, AgentSlot, ConversationId, RuntimeCredential, SandboxAdapter};
+
+    #[tokio::test]
+    async fn v4_hosted_restore_rejects_a_malformed_batch_before_effects() {
+        let (adapter, backend, handle, receiver) = fixture().await;
+        let bootstrap = bootstrap_request(&receiver, "batch-preflight");
+        adapter
+            .bootstrap_runtime(&handle, &bootstrap)
+            .await
+            .unwrap();
+        let (writer, _) = open(&adapter, &handle, &receiver, "writer").await;
+        let (retired, _) = open(&adapter, &handle, &receiver, "retired").await;
+        let retired_open =
+            crate::hosted::memory::lifecycle_tests::open_request(&receiver, "retired");
+        let stop = envelope(
+            &receiver,
+            Some("workspace-id"),
+            2,
+            crate::wire::v4::StopAgentPayload {
+                rt_op_id: "a".repeat(64),
+                slot: retired.agent_id,
+            },
+        );
+        adapter.stop_agent(&handle, &stop).await.unwrap();
+        let before = backend.snapshot(&handle).await.unwrap();
+        let mut new_credential = bootstrap.request.credential.clone();
+        new_credential.custody_generation = Some(2);
+        new_credential.value = RuntimeCredential::new("fixture-replacement-credential");
+        let tombstone = RetainedDirectoryTombstone {
+            home_identity: receiver.home_identity.clone(),
+            incarnation_id: retired_open.request.rt_op_id,
+            path: retired.cwd,
+        };
+
+        for (index, fault) in ["limit", "home", "worktree", "slot", "conversation"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut malformed = writer.clone();
+            malformed.agent_id = AgentSlot::new("other");
+            malformed.home = writer.home.replace("/writer/", "/other/");
+            let mut agents = vec![writer.clone()];
+            match fault {
+                "limit" => agents.extend((0..16).map(|i| {
+                    let mut extra = malformed.clone();
+                    let slot = format!("extra-{i}");
+                    extra.agent_id = AgentSlot::new(&slot);
+                    extra.home = writer.home.replace("/writer/", &format!("/{slot}/"));
+                    extra
+                })),
+                "home" => malformed.home = "/foreign/.cma/agents/other/home".into(),
+                "worktree" => malformed.cwd = "/foreign/not-a-worktree".into(),
+                "slot" => malformed.agent_id = AgentSlot::new("../foreign"),
+                "conversation" => malformed.conversation_id = ConversationId::new(""),
+                _ => unreachable!(),
+            }
+            if fault != "limit" {
+                agents.push(malformed);
+            }
+            let request = envelope(
+                &receiver,
+                None,
+                4 + index as u64,
+                RestoreAndReopenBatchPayload {
+                    rt_op_id: format!("{:064x}", index + 100),
+                    credential: new_credential.clone(),
+                    pending_dir_tombstones: vec![tombstone.clone()],
+                    agents,
+                },
+            );
+            assert!(
+                matches!(
+                    adapter.restore_and_reopen_batch(&handle, &request).await,
+                    Err(AdapterError::Rejected(_))
+                ),
+                "{fault}"
+            );
+            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+        }
+        let prove_original_custody = envelope(
+            &receiver,
+            None,
+            10,
+            RotateCredentialPayload {
+                rt_op_id: "b".repeat(64),
+                credential: bootstrap.request.credential,
+            },
+        );
+        adapter
+            .rotate_credential(&handle, &prove_original_custody)
+            .await
+            .unwrap();
+    }
+}

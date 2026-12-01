@@ -20,19 +20,19 @@ pub(super) enum MutationScope {
 impl MutationScope {
     pub(super) fn agent<P>(request: &FencedRequest<P>, slot: &AgentSlot) -> crate::Result<Self> {
         Ok(Self::Agent {
-            workspace: workspace_scope(request)?,
+            workspace: workspace_scope(request)?.to_owned(),
             slot: slot.clone(),
         })
     }
 }
 
-fn workspace_scope<P>(request: &FencedRequest<P>) -> crate::Result<String> {
+pub(super) fn workspace_scope<P>(request: &FencedRequest<P>) -> crate::Result<&str> {
     request
         .provenance
         .as_ref()
         .and_then(|provenance| provenance.workspace_id.as_ref())
         .filter(|workspace| state::safe_identity(workspace))
-        .cloned()
+        .map(String::as_str)
         .ok_or_else(|| AdapterError::Rejected("slot mutation requires a parent workspace".into()))
 }
 
@@ -77,11 +77,14 @@ struct Admission<'a> {
 impl MutationLedger {
     /// The caller holds the runtime lock from admission through completion.
     /// An exact replay may carry a newer envelope around the same terminal result.
-    fn execute<R>(
+    fn execute<T, R>(
         &mut self,
         admission: Admission<'_>,
         fingerprint: String,
-        effect: impl FnOnce() -> crate::Result<R>,
+        runtime: &mut T,
+        preflight: impl FnOnce(&T) -> crate::Result<()>,
+        replay: impl FnOnce(&T, &serde_json::Value) -> crate::Result<()>,
+        effect: impl FnOnce(&mut T) -> crate::Result<R>,
     ) -> crate::Result<FencedReceipt<R>>
     where
         R: Serialize + DeserializeOwned,
@@ -122,6 +125,7 @@ impl MutationLedger {
         if parent_superseded || parent_blocked {
             return Err(superseded());
         }
+        preflight(runtime)?;
 
         let cached = self.receipts.get(rt_op_id);
         let is_new = cached.is_none();
@@ -143,6 +147,9 @@ impl MutationLedger {
                 return Err(superseded());
             }
             if cached.receiver == receiver {
+                if let Ok(stored) = &cached.result {
+                    replay(runtime, stored)?;
+                }
                 scope_ledger.current_fence = authority_fence;
                 tracing::debug!(
                     action,
@@ -190,7 +197,7 @@ impl MutationLedger {
             scope_ledger.descendants_blocked = true;
             scope_ledger.descendant_barrier += 1;
         }
-        let result = effect().and_then(|receipt| {
+        let result = effect(runtime).and_then(|receipt| {
             serde_json::to_value(&receipt)
                 .map(|stored| (receipt, stored))
                 .map_err(|_| AdapterError::Rejected("cannot encode runtime receipt".into()))
@@ -265,8 +272,11 @@ impl InMemoryHostedBackend {
                 let different_parent = runtime
                     .worktree_bindings
                     .get(slot)
-                    .and_then(|binding| runtime.workspaces.get(&binding.workspace))
-                    .is_some_and(|actual| &actual.workspace_id != workspace);
+                    .is_some_and(|binding| &binding.workspace_id != workspace)
+                    || runtime
+                        .purged_slots
+                        .get(slot)
+                        .is_some_and(|parent| parent != workspace);
                 let planned_parent_changed = envelope
                     .request
                     .workspace_name()
@@ -275,8 +285,11 @@ impl InMemoryHostedBackend {
                 different_parent
                     || planned_parent_changed
                     || runtime.removed_workspaces.contains(workspace)
-                    || (runtime.purged_slots.contains(slot)
+                    || (runtime.purged_slots.contains_key(slot)
                         && !matches!(action, "purge_agent_slot" | "stop_agent"))
+            }
+            MutationScope::Workspace(workspace) => {
+                action != "remove_workspace" && runtime.removed_workspaces.contains(workspace)
             }
             _ => false,
         };
@@ -305,11 +318,36 @@ impl InMemoryHostedBackend {
         state::require_current_authority()?;
         let mut ledger = std::mem::take(&mut runtime.ledger);
         let mut executed = false;
-        let receipt = ledger.execute(admission, fingerprint, || {
-            executed = true;
-            effect(runtime, &envelope.request)
-        });
+        let receipt = ledger.execute(
+            admission,
+            fingerprint,
+            runtime,
+            |runtime| envelope.request.before_admission(runtime),
+            |runtime, receipt| envelope.request.validate_replay(runtime, receipt),
+            |runtime| {
+                executed = true;
+                effect(runtime, &envelope.request)
+            },
+        );
         runtime.ledger = ledger;
+        if receipt.is_ok()
+            && !executed
+            && matches!(
+                action,
+                "open_agent_complete"
+                    | "prepare_agent_resources"
+                    | "restart_agent"
+                    | "restore_and_reopen_batch"
+            )
+        {
+            for agent in runtime.agents.values_mut().filter(|agent| {
+                agent.running
+                    && agent.boot_id == runtime.boot_id
+                    && agent.rt_op_id == envelope.request.rt_op_id()
+            }) {
+                agent.accepted_fence = agent.accepted_fence.max(envelope.authority_fence);
+            }
+        }
         if executed
             && receipt.is_ok()
             && self
@@ -392,7 +430,10 @@ mod tests {
                     parent_superseded: false,
                 },
                 key.to_string(),
-                || Ok(()),
+                &mut (),
+                |_| Ok(()),
+                |_, _| Ok(()),
+                |_| Ok(()),
             )
         };
         execute(workspace.clone(), "initialize_workspace", 'a', 1, 1).unwrap();
@@ -420,7 +461,10 @@ mod tests {
                     parent_superseded: false,
                 },
                 origin.to_string(),
-                || Ok(origin),
+                &mut (),
+                |_| Ok(()),
+                |_, _| Ok(()),
+                |_| Ok(origin),
             );
             assert_eq!(effect, Ok(FencedReceipt::new(origin, origin)));
         }
@@ -437,7 +481,10 @@ mod tests {
                     parent_superseded: false,
                 },
                 origin.to_string(),
-                || -> crate::Result<u64> { panic!("replay must never run the effect") },
+                &mut (),
+                |_| Ok(()),
+                |_, _| Ok(()),
+                |_| -> crate::Result<u64> { panic!("replay must never run the effect") },
             )
         };
         assert_eq!(ledger.receipts.len(), RECEIPTS_PER_SCOPE);

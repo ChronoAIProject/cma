@@ -112,8 +112,12 @@ pub(super) fn remove(
     let slots: BTreeSet<_> = request.agent_slots.iter().collect();
     if slots.len() != request.agent_slots.len()
         || slots.iter().any(|slot| !safe_identity(slot.as_str()))
-        || runtime.worktrees.iter().any(|((workspace, _), resource)| {
-            (workspace == &request.name) != slots.contains(&resource.agent_id)
+        || runtime.worktree_bindings.iter().any(|(slot, binding)| {
+            (binding.workspace_id == request.workspace_id) != slots.contains(slot)
+        })
+        || slots.iter().any(|slot| {
+            !runtime.worktree_bindings.contains_key(*slot)
+                && runtime.purged_slots.get(*slot) != Some(&request.workspace_id)
         })
     {
         return Err(AdapterError::Rejected(
@@ -121,7 +125,7 @@ pub(super) fn remove(
         ));
     }
     for slot in slots {
-        process::purge(runtime, slot);
+        process::purge(runtime, slot, &request.workspace_id);
     }
     retire(runtime, &request.name);
     runtime
@@ -145,74 +149,222 @@ mod workspace_lifecycle_tests {
 
     use super::super::{
         lifecycle_tests::{bootstrap_request, credential, envelope, fixture, open, open_request},
-        state, HostedMutation,
+        state,
     };
     use crate::wire::v4::{
         CommandPlan, InitializeWorkspacePayload, RemoveWorkspacePayload,
-        RestoreAndReopenBatchPayload, WorkspacePlan,
+        RestoreAndReopenBatchPayload, RetainedDirectoryTombstone, StopAgentPayload, WorkspacePlan,
     };
-    use crate::{AdapterError, SandboxAdapter};
+    use crate::{AdapterError, AgentSlot, SandboxAdapter};
 
     #[tokio::test]
-    async fn v4_hosted_records_reopen_before_workspace_initialization() {
+    async fn v4_hosted_workspace_removal_checks_retained_and_purged_slot_lineage() {
         let (adapter, backend, handle, receiver) = fixture().await;
-        let bootstrap = bootstrap_request(&receiver, "fixture-workspace-recovery");
+        let bootstrap = bootstrap_request(&receiver, "child-lineage");
         adapter
             .bootstrap_runtime(&handle, &bootstrap)
             .await
             .unwrap();
-        let mut reopen = envelope(
+        let opening = open_request(&receiver, "child-lineage");
+        let child = adapter
+            .open_agent_complete(&handle, &opening)
+            .await
+            .unwrap()
+            .receipt
+            .resources;
+        let stop = envelope(
+            &receiver,
+            Some("workspace-id"),
+            2,
+            StopAgentPayload {
+                rt_op_id: state::digest(b"stop-child-lineage"),
+                slot: child.agent_id.clone(),
+            },
+        );
+        adapter.stop_agent(&handle, &stop).await.unwrap();
+        let restore = envelope(
             &receiver,
             None,
             4,
             RestoreAndReopenBatchPayload {
-                rt_op_id: state::digest(b"fixture-workspace-reopen"),
+                rt_op_id: state::digest(b"tombstone-child-worktree"),
                 credential: credential(),
-                pending_dir_tombstones: vec![],
+                pending_dir_tombstones: vec![RetainedDirectoryTombstone {
+                    home_identity: receiver.home_identity.clone(),
+                    incarnation_id: opening.request.rt_op_id.clone(),
+                    path: child.worktree_path,
+                }],
                 agents: vec![],
             },
         );
         adapter
-            .restore_and_reopen_batch(&handle, &reopen)
+            .restore_and_reopen_batch(&handle, &restore)
             .await
             .unwrap();
-        assert!(backend.workspace_recovery_requests().is_empty());
-
-        backend.record_workspace_recovery_requests();
-        reopen.authority_fence = 5;
-        adapter
-            .restore_and_reopen_batch(&handle, &reopen)
-            .await
-            .unwrap();
-        let initialize = envelope(
+        let before = backend.snapshot(&handle).await.unwrap();
+        assert!(before.worktrees.is_empty());
+        assert!(before.homes.contains_key(&child.agent_id));
+        let mut removal = envelope(
             &receiver,
             None,
-            6,
+            1,
+            RemoveWorkspacePayload {
+                rt_op_id: state::digest(b"remove-foreign-child"),
+                workspace_id: "foreign-id".into(),
+                name: "foreign".into(),
+                agent_slots: vec![child.agent_id.clone()],
+            },
+        );
+        assert!(adapter.remove_workspace(&handle, &removal).await.is_err());
+        removal.request.rt_op_id = state::digest(b"remove-unknown-child");
+        removal.authority_fence = 2;
+        removal.provenance.as_mut().unwrap().originating_fence = 2;
+        removal.request.agent_slots = vec![AgentSlot::new("unknown")];
+        assert!(adapter.remove_workspace(&handle, &removal).await.is_err());
+        removal.request.rt_op_id = state::digest(b"remove-omit-child");
+        removal.request.workspace_id = "workspace-id".into();
+        removal.request.name = "main".into();
+        removal.request.agent_slots.clear();
+        assert!(adapter.remove_workspace(&handle, &removal).await.is_err());
+        assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+        let runtimes = backend.runtimes.lock().await;
+        let runtime = &runtimes[&handle];
+        assert!(runtime.restored_conversations.contains_key(&child.agent_id));
+        assert!(!runtime.agents[&child.agent_id].running);
+        assert!(!runtime
+            .purged_slots
+            .contains_key(&AgentSlot::new("unknown")));
+        assert_eq!(
+            runtime.worktree_bindings[&child.agent_id].workspace_id,
+            "workspace-id"
+        );
+    }
+
+    #[tokio::test]
+    async fn v4_hosted_restore_tombstone_invalidates_the_original_workspace_receipt() {
+        let (adapter, backend, handle, receiver) = fixture().await;
+        let bootstrap = bootstrap_request(&receiver, "workspace-tombstone");
+        adapter
+            .bootstrap_runtime(&handle, &bootstrap)
+            .await
+            .unwrap();
+        let mut original = envelope(
+            &receiver,
+            None,
+            1,
             InitializeWorkspacePayload {
-                rt_op_id: state::digest(b"fixture-recovered-workspace"),
+                rt_op_id: state::digest(b"workspace-original"),
                 workspace: WorkspacePlan {
-                    workspace_id: "recovered-workspace-id".into(),
-                    name: "recovered".into(),
+                    workspace_id: "original".into(),
+                    name: "reuse".into(),
                     ..bootstrap.request.default_workspace
                 },
                 setup: bootstrap.request.install,
             },
         );
-        adapter
-            .initialize_workspace(&handle, &initialize)
+        let published = adapter
+            .initialize_workspace(&handle, &original)
             .await
             .unwrap();
-
-        let requests = backend.workspace_recovery_requests();
-        let [(reopen_handle, HostedMutation::RestoreAndReopen(observed_reopen)), (initialize_handle, HostedMutation::InitializeWorkspace(observed_initialize))] =
-            requests.as_slice()
-        else {
-            panic!("expected one reopen followed by one workspace initialization");
+        let mut child = open_request(&receiver, "retired-child");
+        child.provenance.as_mut().unwrap().workspace_id = Some("original".into());
+        child.request.resources.worktree.workspace = "reuse".into();
+        let child = adapter
+            .open_agent_complete(&handle, &child)
+            .await
+            .unwrap()
+            .receipt;
+        let stop = |workspace: &str, fence| {
+            envelope(
+                &receiver,
+                Some(workspace),
+                fence,
+                StopAgentPayload {
+                    rt_op_id: state::digest(&fence.to_be_bytes()),
+                    slot: child.resources.agent_id.clone(),
+                },
+            )
         };
-        assert_eq!(reopen_handle, &handle);
-        assert_eq!(initialize_handle, &handle);
-        assert_eq!(observed_reopen, &reopen);
-        assert_eq!(observed_initialize, &initialize);
+        adapter
+            .stop_agent(&handle, &stop("original", 2))
+            .await
+            .unwrap();
+        let retirement = envelope(
+            &receiver,
+            None,
+            4,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: state::digest(b"workspace-retirement"),
+                credential: credential(),
+                pending_dir_tombstones: vec![RetainedDirectoryTombstone {
+                    home_identity: receiver.home_identity.clone(),
+                    incarnation_id: "original".into(),
+                    path: published.receipt.workspace.path,
+                }],
+                agents: vec![],
+            },
+        );
+        let retired = adapter
+            .restore_and_reopen_batch(&handle, &retirement)
+            .await
+            .unwrap();
+        original.authority_fence = 7;
+        assert!(adapter
+            .initialize_workspace(&handle, &original)
+            .await
+            .is_err());
+        let mut successor = original.clone();
+        successor.provenance.as_mut().unwrap().originating_fence = 7;
+        successor.request.rt_op_id = state::digest(b"workspace-successor");
+        successor.request.workspace.workspace_id = "successor".into();
+        let successor = adapter
+            .initialize_workspace(&handle, &successor)
+            .await
+            .unwrap();
+        assert!(adapter
+            .initialize_workspace(&handle, &original)
+            .await
+            .is_err());
+        assert!(adapter
+            .stop_agent(&handle, &stop("successor", 3))
+            .await
+            .is_err());
+        let foreign_child = envelope(
+            &receiver,
+            None,
+            8,
+            RemoveWorkspacePayload {
+                rt_op_id: state::digest(b"remove-successor-with-foreign-child"),
+                workspace_id: "successor".into(),
+                name: "reuse".into(),
+                agent_slots: vec![child.resources.agent_id.clone()],
+            },
+        );
+        assert!(adapter
+            .remove_workspace(&handle, &foreign_child)
+            .await
+            .is_err());
+        let retained = backend.runtimes.lock().await;
+        let runtime = &retained[&handle];
+        assert!(runtime.homes.contains_key(&child.resources.agent_id));
+        assert_eq!(
+            runtime
+                .restored_conversations
+                .get(&child.resources.agent_id),
+            Some(&child.conversation_id)
+        );
+        drop(retained);
+        assert_eq!(
+            adapter
+                .restore_and_reopen_batch(&handle, &retirement)
+                .await
+                .unwrap(),
+            retired
+        );
+        assert_eq!(
+            backend.snapshot(&handle).await.unwrap().workspaces["reuse"],
+            successor.receipt.workspace
+        );
     }
 
     #[tokio::test]

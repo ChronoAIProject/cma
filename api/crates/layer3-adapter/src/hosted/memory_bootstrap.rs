@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::state::{runtime_home, runtime_identity, safe_identity, successful_commands};
@@ -123,18 +122,13 @@ pub(super) fn restore_and_reopen(
     request: &RestoreAndReopenBatchPayload,
     fence: u64,
 ) -> crate::Result<RestoreAndReopenBatchReceipt> {
-    validate_replacement(runtime, &request.credential)?;
-    let mut agents = BTreeSet::new();
-    if !runtime.installation_ready
-        || request
-            .agents
-            .iter()
-            .any(|agent| !agents.insert(&agent.agent_id))
-    {
+    if !runtime.installation_ready {
         return Err(AdapterError::Rejected(
             "invalid retained reopen batch".into(),
         ));
     }
+    super::state::validate_reopen_batch(runtime, &request.agents)?;
+    validate_replacement(runtime, &request.credential)?;
 
     // Validate every tombstone before making any changes.
     let identity = runtime_identity(runtime)?;

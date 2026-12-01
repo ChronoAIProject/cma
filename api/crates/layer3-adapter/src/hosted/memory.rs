@@ -55,6 +55,12 @@ struct MemoryAgent {
 }
 
 #[derive(Debug, Clone)]
+struct SlotBinding {
+    workspace_id: String,
+    worktree: lifecycle::WorktreeTarget,
+}
+
+#[derive(Debug, Clone)]
 struct MemoryRuntime {
     request: ProviderSandboxRequest,
     boot_id: String,
@@ -65,12 +71,12 @@ struct MemoryRuntime {
     workspaces: BTreeMap<String, lifecycle::PublishedWorkspace>,
     ledger: MutationLedger,
     worktrees: BTreeMap<(String, String), lifecycle::PreparedAgentResources>,
-    worktree_bindings: BTreeMap<AgentSlot, lifecycle::WorktreeTarget>,
+    worktree_bindings: BTreeMap<AgentSlot, SlotBinding>,
     homes: BTreeMap<AgentSlot, AgentHomePlan>,
     agents: BTreeMap<AgentSlot, MemoryAgent>,
     restored_conversations: BTreeMap<AgentSlot, ConversationId>,
     removed_workspaces: BTreeSet<String>,
-    purged_slots: BTreeSet<AgentSlot>,
+    purged_slots: BTreeMap<AgentSlot, String>,
 }
 
 type WorkspaceRecoveryRequests = StdMutex<Vec<(RuntimeHandle, HostedMutation)>>;
@@ -270,7 +276,9 @@ impl HostedBackend for InMemoryHostedBackend {
             MutationScope::agent(request, &request.request.slot)?,
             "purge_agent_slot",
             request,
-            process::purge_request,
+            |runtime, payload| {
+                process::purge_request(runtime, payload, authority::workspace_scope(request)?)
+            },
         )
         .await
     }
@@ -440,8 +448,7 @@ impl HostedBackend for InMemoryHostedBackend {
         if let Some(identity) = super::hosted_control_transport::current_attachment_identity() {
             if &identity.runtime != handle
                 || &identity.slot != slot
-                || identity.authority_fence < agent.accepted_fence
-                || identity.authority_fence > authority_fence
+                || identity.authority_fence != agent.accepted_fence
                 || identity.boot_id != agent.boot_id
                 || identity.rt_op_id != agent.rt_op_id
                 || identity.conversation_id != agent.conversation_id
@@ -454,10 +461,9 @@ impl HostedBackend for InMemoryHostedBackend {
                 ));
             }
         }
-        if authority_fence < agent.connection_fence {
-            return Err(AdapterError::StaleFence {
-                current_fence: agent.connection_fence,
-            });
+        let current_fence = agent.connection_fence.max(agent.accepted_fence);
+        if authority_fence < current_fence {
+            return Err(AdapterError::StaleFence { current_fence });
         }
         state::require_current_authority()?;
         agent.connection_fence = authority_fence;

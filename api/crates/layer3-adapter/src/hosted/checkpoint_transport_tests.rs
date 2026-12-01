@@ -32,7 +32,7 @@ pub(in crate::hosted) fn bootstrap_request(
     )
 }
 
-pub(super) fn credential() -> CredentialPlan {
+pub(in crate::hosted) fn credential() -> CredentialPlan {
     CredentialPlan {
         value: RuntimeCredential::new("fixture-runtime-credential"),
         custody_generation: Some(1),
@@ -40,7 +40,7 @@ pub(super) fn credential() -> CredentialPlan {
     }
 }
 
-pub(super) fn envelope<T>(
+pub(in crate::hosted) fn envelope<T>(
     receiver: &RuntimeIdentity,
     workspace_id: Option<&str>,
     fence: u64,
@@ -137,7 +137,10 @@ fn launch() -> AgentProcessPlan {
     }
 }
 
-pub(super) fn open_request(receiver: &RuntimeIdentity, slot: &str) -> OpenAgentCompleteRequest {
+pub(in crate::hosted) fn open_request(
+    receiver: &RuntimeIdentity,
+    slot: &str,
+) -> OpenAgentCompleteRequest {
     let resources = AgentResourcePlan {
         agent_id: AgentSlot::new(slot),
         worktree: WorktreeTarget {
@@ -161,7 +164,7 @@ pub(super) fn open_request(receiver: &RuntimeIdentity, slot: &str) -> OpenAgentC
     )
 }
 
-pub(super) async fn open(
+pub(in crate::hosted) async fn open(
     adapter: &CodexAdapter,
     handle: &RuntimeHandle,
     receiver: &RuntimeIdentity,
@@ -297,13 +300,25 @@ async fn v4_hosted_purge_requires_the_slots_recorded_worktree() {
     }
     let exact = make_purge(first.agent_id.clone(), 4, Some(resources.worktree));
     adapter.purge_agent_slot(&handle, &exact).await.unwrap();
-    let without_hint = make_purge(sibling.agent_id, 5, None);
+    let without_hint = make_purge(sibling.agent_id.clone(), 5, None);
     adapter
         .purge_agent_slot(&handle, &without_hint)
         .await
         .unwrap();
     let after = backend.snapshot(&handle).await.unwrap();
     assert!(after.worktrees.is_empty() && after.homes.is_empty() && after.agents.is_empty());
+    let remove = envelope(
+        &receiver,
+        None,
+        1,
+        RemoveWorkspacePayload {
+            rt_op_id: state::digest(b"remove-prepurged-workspace"),
+            workspace_id: "workspace-id".into(),
+            name: "main".into(),
+            agent_slots: vec![first.agent_id, sibling.agent_id],
+        },
+    );
+    adapter.remove_workspace(&handle, &remove).await.unwrap();
 }
 
 #[tokio::test]

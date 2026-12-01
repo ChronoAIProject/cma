@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
@@ -8,7 +9,7 @@ use super::{HostedMutation, InMemoryHostedBackend, MemoryRuntime, WorkspaceRecov
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4::{
     BootstrapRuntimeRequest, InstallSkillRequest, PreparedAgentResources, PublishedWorkspace,
-    RotateCredentialRequest,
+    ReopenAgent, RotateCredentialRequest,
 };
 use crate::wire::{ResponseFrame, WireFailure, WireOperation};
 use crate::{
@@ -343,6 +344,44 @@ pub(super) fn safe_name(value: &str) -> bool {
 
 pub(super) fn safe_identity(value: &str) -> bool {
     value.len() <= 64 && !value.starts_with('.') && safe_name(value)
+}
+
+pub(super) fn validate_reopen_batch(
+    runtime: &MemoryRuntime,
+    agents: &[ReopenAgent],
+) -> crate::Result<()> {
+    const MAX_AGENT_SLOTS: usize = 16;
+    if agents.len() > MAX_AGENT_SLOTS {
+        return Err(AdapterError::Rejected(
+            "retained batch exceeds the runtime slot limit".into(),
+        ));
+    }
+    let mut slots = BTreeSet::new();
+    let home = Path::new(runtime_home(runtime));
+    for agent in agents {
+        let valid_worktree = Path::new(&agent.cwd)
+            .strip_prefix(home)
+            .is_ok_and(|relative| {
+                let parts: Vec<_> = relative
+                    .iter()
+                    .filter_map(std::ffi::OsStr::to_str)
+                    .collect();
+                matches!(parts.as_slice(), [workspace, ".worktrees", name]
+                if safe_identity(workspace) && safe_identity(name))
+            });
+        if !safe_identity(agent.agent_id.as_str())
+            || !slots.insert(&agent.agent_id)
+            || agent.conversation_id.0.is_empty()
+            || Path::new(&agent.home)
+                != Path::new(&super::process::expected_home(runtime, &agent.agent_id))
+            || !valid_worktree
+        {
+            return Err(AdapterError::Rejected(
+                "invalid or duplicated retained agent identity".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn valid_sha256(value: &str) -> bool {

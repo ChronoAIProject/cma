@@ -99,3 +99,77 @@ pub(super) fn validate_published_workspace(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod receipt_order_tests {
+    use crate::hosted::{
+        memory::lifecycle_tests::{bootstrap_request, credential, envelope, fixture},
+        HostedMutation,
+    };
+    use crate::wire::v4::{
+        InitializeWorkspacePayload, RestoreAndReopenBatchPayload, WorkspacePlan,
+    };
+    use crate::SandboxAdapter;
+
+    #[tokio::test]
+    async fn v4_hosted_records_reopen_before_workspace_initialization() {
+        let (adapter, backend, handle, receiver) = fixture().await;
+        let bootstrap = bootstrap_request(&receiver, "fixture-workspace-recovery");
+        adapter
+            .bootstrap_runtime(&handle, &bootstrap)
+            .await
+            .unwrap();
+        let mut reopen = envelope(
+            &receiver,
+            None,
+            4,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: "d".repeat(64),
+                credential: credential(),
+                pending_dir_tombstones: vec![],
+                agents: vec![],
+            },
+        );
+        adapter
+            .restore_and_reopen_batch(&handle, &reopen)
+            .await
+            .unwrap();
+        assert!(backend.workspace_recovery_requests().is_empty());
+
+        backend.record_workspace_recovery_requests();
+        reopen.authority_fence = 5;
+        adapter
+            .restore_and_reopen_batch(&handle, &reopen)
+            .await
+            .unwrap();
+        let initialize = envelope(
+            &receiver,
+            None,
+            6,
+            InitializeWorkspacePayload {
+                rt_op_id: "e".repeat(64),
+                workspace: WorkspacePlan {
+                    workspace_id: "recovered-workspace-id".into(),
+                    name: "recovered".into(),
+                    ..bootstrap.request.default_workspace
+                },
+                setup: bootstrap.request.install,
+            },
+        );
+        adapter
+            .initialize_workspace(&handle, &initialize)
+            .await
+            .unwrap();
+
+        let requests = backend.workspace_recovery_requests();
+        let [(reopen_handle, HostedMutation::RestoreAndReopen(observed_reopen)), (initialize_handle, HostedMutation::InitializeWorkspace(observed_initialize))] =
+            requests.as_slice()
+        else {
+            panic!("expected one reopen followed by one workspace initialization");
+        };
+        assert_eq!(reopen_handle, &handle);
+        assert_eq!(initialize_handle, &handle);
+        assert_eq!(observed_reopen, &reopen);
+        assert_eq!(observed_initialize, &initialize);
+    }
+}

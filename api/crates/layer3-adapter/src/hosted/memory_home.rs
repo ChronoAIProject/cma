@@ -45,7 +45,7 @@ impl InMemoryHostedBackend {
             agents: BTreeMap::new(),
             restored_conversations: BTreeMap::new(),
             removed_workspaces: BTreeSet::new(),
-            purged_slots: BTreeSet::new(),
+            purged_slots: BTreeMap::new(),
         };
         let retained = self.retained_homes.lock().await;
         attach(&mut runtime, &runtimes, &retained)?;

@@ -1,7 +1,7 @@
 use super::state::{self, refused, require_credential, runtime_home, safe_identity, safe_name};
 use super::{
     process, HostedBackend, HostedMutation, HostedMutationReceipt, InMemoryHostedBackend,
-    MemoryRuntime,
+    MemoryRuntime, SlotBinding,
 };
 use crate::wire::v4::{
     self, AgentResourcePlan, InstallSkillPayload, InstallSkillReceipt, PreparedAgentResources,
@@ -156,7 +156,7 @@ pub(super) fn expected_resources(
     if !safe_identity(plan.agent_id.as_str())
         || !safe_identity(&plan.worktree.workspace)
         || !safe_identity(&plan.worktree.name)
-        || runtime.purged_slots.contains(&plan.agent_id)
+        || runtime.purged_slots.contains_key(&plan.agent_id)
     {
         return Err(AdapterError::Rejected(
             "invalid or purged agent slot".into(),
@@ -216,9 +216,15 @@ pub(super) fn publish_resources(
     runtime
         .homes
         .insert(plan.agent_id.clone(), agent_home_plan(rt_op_id, plan));
-    runtime
-        .worktree_bindings
-        .insert(plan.agent_id.clone(), plan.worktree.clone());
+    runtime.worktree_bindings.insert(
+        plan.agent_id.clone(),
+        SlotBinding {
+            workspace_id: runtime.workspaces[&plan.worktree.workspace]
+                .workspace_id
+                .clone(),
+            worktree: plan.worktree.clone(),
+        },
+    );
     runtime.worktrees.insert(
         (plan.worktree.workspace.clone(), plan.worktree.name.clone()),
         resources.clone(),
@@ -286,6 +292,18 @@ pub(super) trait MutationPayload {
     fn workspace_name(&self) -> Option<&str> {
         None
     }
+
+    fn before_admission(&self, _runtime: &MemoryRuntime) -> crate::Result<()> {
+        Ok(())
+    }
+
+    fn validate_replay(
+        &self,
+        _runtime: &MemoryRuntime,
+        _receipt: &serde_json::Value,
+    ) -> crate::Result<()> {
+        Ok(())
+    }
 }
 
 macro_rules! mutation_payload {
@@ -327,6 +345,20 @@ impl MutationPayload for v4::OpenAgentCompletePayload {
 
     fn workspace_name(&self) -> Option<&str> {
         Some(&self.resources.worktree.workspace)
+    }
+
+    fn before_admission(&self, runtime: &MemoryRuntime) -> crate::Result<()> {
+        process::validate_launch(runtime, &self.launch)
+    }
+
+    fn validate_replay(
+        &self,
+        runtime: &MemoryRuntime,
+        receipt: &serde_json::Value,
+    ) -> crate::Result<()> {
+        let receipt = serde_json::from_value(receipt.clone())
+            .map_err(|_| AdapterError::Rejected("invalid stored Open receipt".into()))?;
+        validate_open_replay(runtime, self, &receipt)
     }
 }
 
@@ -408,4 +440,33 @@ fn credential_identity(
     credential: &v4::CredentialPlan,
 ) -> (Option<u64>, &Option<crate::GithubCredentialRoute>) {
     (credential.custody_generation, &credential.github_route)
+}
+
+fn validate_open_replay(
+    runtime: &MemoryRuntime,
+    request: &v4::OpenAgentCompletePayload,
+    receipt: &v4::OpenAgentCompleteReceipt,
+) -> crate::Result<()> {
+    let target = &request.resources.worktree;
+    let slot = &receipt.resources.agent_id;
+    let binding = runtime.worktree_bindings.get(slot);
+    let worktree = runtime
+        .worktrees
+        .get(&(target.workspace.clone(), target.name.clone()));
+    if binding.is_some_and(|binding| binding.worktree == *target)
+        && worktree == Some(&receipt.resources)
+        && runtime.homes.contains_key(slot)
+        && runtime.agents.get(slot).is_some_and(|agent| {
+            agent.running
+                && agent.boot_id == runtime.boot_id
+                && agent.rt_op_id == receipt.rt_op_id
+                && agent.conversation_id == receipt.conversation_id
+                && agent.launch == request.launch
+        })
+    {
+        return Ok(());
+    }
+    Err(AdapterError::Unavailable(
+        "the original OpenAgentComplete writer is no longer live".into(),
+    ))
 }
