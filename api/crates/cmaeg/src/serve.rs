@@ -370,9 +370,8 @@ pub(crate) async fn serve(
     };
     let _connection_worker = connections.start_completion_worker(completion_launcher);
     let (listener, ephemeral) = http_listener.bind(config.listen).await?;
-    let github_initialization = config
-        .github_enabled
-        .then(|| crate::github::Initialization::start(state.clone(), ingress.clone()));
+    let github_initialization =
+        crate::github::Initialization::start(state.clone(), ingress.clone());
     let ingress = ingress.with_receipt_observer(Arc::new(connections.clone()));
     let metrics =
         crate::serve_routed::start_metrics(config.metrics_listen, metrics, routed.as_ref()).await?;
@@ -444,7 +443,7 @@ pub(crate) async fn serve(
                 whatsapp_form_worker,
                 native_discord,
                 routed_workers,
-                github_initialization,
+                github_initialization: Some(github_initialization),
                 delivery_engine,
             }
             .run()
