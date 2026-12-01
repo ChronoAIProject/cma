@@ -1,7 +1,7 @@
 //! Real recorder progress must not strand a worker's failed reconnect lease.
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::store::{AgentStartupPublication, SandboxStoreError};
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder as _};
 
 mod capacity_cleanup_tests;
@@ -10,7 +10,8 @@ mod lease_handoff_tests;
 
 #[tokio::test]
 async fn capacity_failure_refreshes_metadata_and_settles_the_same_claim() {
-    let (harness, claimed, updated) = claimed_after_metadata().await;
+    let (harness, ready) = ready_with_retained_first_message().await;
+    let (claimed, updated) = claimed_after_metadata(&harness, ready).await;
     harness
         .worker
         .finish_capacity_attempt(
@@ -43,7 +44,9 @@ async fn capacity_failure_refreshes_metadata_and_settles_the_same_claim() {
 #[tokio::test]
 async fn capacity_recovery_never_interprets_unknown_commits_or_stale_claims_as_abort() {
     for replace in [false, true] {
-        let (harness, claimed, updated) = claimed_after_metadata().await;
+        let (harness, ready, _, _) =
+            super::first_message_cases::memory_ready_first_message("Retain this input").await;
+        let (claimed, updated) = claimed_after_metadata(&harness, ready).await;
         for error in [
             SandboxStoreError::Unavailable("ambiguous commit".into()),
             SandboxStoreError::Conflict,
@@ -78,10 +81,46 @@ async fn capacity_recovery_never_interprets_unknown_commits_or_stale_claims_as_a
     }
 }
 
-async fn claimed_after_metadata() -> (Harness, Agent, Agent) {
-    let (harness, ready, _, _) =
-        super::first_message_cases::memory_ready_first_message("Retain this input").await;
-    let claimed = put_turn_lease(&harness, ready, "agent-worker", harness.now).await;
+async fn ready_with_retained_first_message() -> (Harness, Agent) {
+    use super::startup_scheduling_tests::{claim_memory_startup, memory_startup_receipt};
+
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    harness.now = SystemTime::now();
+    let admitted = harness.admit("retained-first-input", vec![]).await;
+    let claim = claim_memory_startup(&harness, &admitted).await;
+    assert!(claim.first_command.is_none());
+    let proof = memory_startup_receipt(&harness, &claim).await;
+    assert_eq!(
+        harness
+            .store
+            .publish_startup_ready(&claim, &proof, &rfc3339_at(harness.now))
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
+    );
+    let mut ready = harness.stored(&admitted.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let previous = ready.revision;
+    // The pre-cutover Agent row carries its undispatched input in the conversation.
+    ready.conversation.first_message = Some(
+        FirstMessageRecord::new(
+            "retained-first-input",
+            "Retain this input",
+            rfc3339_at(harness.now),
+        )
+        .unwrap(),
+    );
+    ready.revision += 1;
+    harness
+        .store
+        .save_agent(previous, ready.clone())
+        .await
+        .unwrap();
+    (harness, ready)
+}
+
+async fn claimed_after_metadata(harness: &Harness, ready: Agent) -> (Agent, Agent) {
+    let claimed = put_turn_lease(harness, ready, "agent-worker", harness.now).await;
     harness
         .updates
         .record_update(
@@ -100,7 +139,7 @@ async fn claimed_after_metadata() -> (Harness, Agent, Agent) {
     let updated = harness.stored(&claimed.id).await;
     assert!(updated.revision > claimed.revision);
     assert!(updated.conversation.last_seq > claimed.conversation.last_seq);
-    (harness, claimed, updated)
+    (claimed, updated)
 }
 
 async fn put_turn_lease(
