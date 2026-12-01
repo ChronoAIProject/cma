@@ -227,6 +227,13 @@ impl HostedBackend for Recovery {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("no legacy exchange")
     }
+    async fn exchange_mutation(
+        &self,
+        _: &RuntimeHandle,
+        _: &super::super::HostedMutation,
+    ) -> Result<super::super::HostedMutationReceipt> {
+        panic!("no runtime mutation")
+    }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
         panic!("no teardown")
     }
