@@ -1,6 +1,9 @@
 //! Parent validation and call-local prepared startup observations.
+use std::time::SystemTime;
+
 use super::*;
 use layer2_core::agent_ownership::receiver_diagnostics::{with_root, Correlation, TARGET};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
 
 #[cfg(test)]
@@ -14,7 +17,7 @@ mod overlap;
 
 fn report_inspection(
     fields: &Correlation,
-    step: AgentWorkStep,
+    operation: Option<MajorOpKind>,
     elapsed: std::time::Duration,
     parent_overlap: bool,
     error: Option<&AdapterError>,
@@ -34,7 +37,7 @@ fn report_inspection(
         tracing::info!(target: TARGET, parent: None,
             agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
             instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
-            epoch = fields.epoch, step = ?step, elapsed_ms = elapsed.as_millis() as u64, parent_overlap,
+            epoch = fields.epoch, operation = ?operation, elapsed_ms = elapsed.as_millis() as u64, parent_overlap,
             succeeded = error.is_none(), reason, "Agent runtime inspection completed");
     });
 }
@@ -50,7 +53,7 @@ impl AgentWorker {
                 "startup work was scheduled for a non-starting agent",
             ));
         }
-        let context = self.context(agent).await?;
+        let context = self.overlapped_open_context(agent, None).await?;
         if context.sandbox.status != SandboxStatus::Active
             || !context.sandbox.credential.delivered
             || context.workspace.status != WorkspaceStatus::Ready
@@ -74,6 +77,7 @@ impl AgentWorker {
     pub(in crate::sandbox::agent_worker) async fn owner_stop_context(
         &self,
         agent: &Agent,
+        lease: &ActiveOpLease,
     ) -> Result<Option<AgentContext>, WorkerFailure> {
         let (sandbox, workspace, worktree) = self.read_parents(agent, None).await?;
         validate_parents(agent, &sandbox, &workspace, &worktree)?;
@@ -91,9 +95,16 @@ impl AgentWorker {
             .inspection_refusal
             .as_ref()
             .and_then(|control| control.process_close_expiry(&sandbox.id));
-        self.inspect_context(agent, sandbox, workspace, worktree, None, inspection_expiry)
-            .await
-            .map(Some)
+        self.inspect_context(
+            agent,
+            sandbox,
+            workspace,
+            worktree,
+            Some(lease),
+            inspection_expiry,
+        )
+        .await
+        .map(Some)
     }
 
     pub(in crate::sandbox::agent_worker) async fn context(
@@ -108,67 +119,10 @@ impl AgentWorker {
         agent: &Agent,
         parent: Option<layer2_core::sandbox::Sandbox>,
     ) -> Result<AgentContext, WorkerFailure> {
-        if agent.status == AgentStatus::Starting
-            && agent.work.step == AgentWorkStep::OpenConversation
-        {
-            return self.overlapped_open_context(agent).await;
-        }
         let (sandbox, workspace, worktree) = self.read_parents(agent, parent).await?;
         validate_parents(agent, &sandbox, &workspace, &worktree)?;
-        let command_generation = if agent.work.step == AgentWorkStep::PublishConnection {
-            self.dependencies
-                .store
-                .agent_command_admission_generation(&agent.id)
-                .await
-                .map_err(parent_store_failure)?
-        } else {
-            None
-        };
-        // This feature only observes parent readiness. It performs no native
-        // operation, so a delayed retry cannot conceal an uncertain effect.
-        // Capture command and parent revisions before inspection; the existing
-        // advisory hint wakes immediately if any of those authorities changes.
-        if self.config.parent_not_ready_pacing_enabled
-            && agent.work.step == AgentWorkStep::PublishConnection
-            && ((sandbox.status != SandboxStatus::Active
-                && !sandbox.restored_connection_is_ready(agent))
-                || workspace.status != WorkspaceStatus::Ready
-                || worktree.status != WorktreeStatus::Ready)
-        {
-            let mut failure = WorkerFailure::retryable(
-                "agent_parent_not_ready",
-                "the sandbox, workspace, or worktree is not ready for connection publication",
-            );
-            failure.observation =
-                command_generation.map(|command_admission_generation| AgentRetryObservation {
-                    agent_revision: agent.revision,
-                    command_admission_generation,
-                    sandbox_revision: sandbox.revision,
-                    workspace_revision: workspace.revision,
-                    worktree_revision: worktree.revision,
-                });
-            return Err(failure);
-        }
-        let inspection_expiry =
-            self.config
-                .inspection_refusal
-                .as_ref()
-                .and_then(|control| match agent.work.step {
-                    AgentWorkStep::CloseProcess => control.process_close_expiry(&sandbox.id),
-                    AgentWorkStep::PublishConnection => {
-                        control.connection_publication_expiry(&sandbox.id)
-                    }
-                    _ => None,
-                });
-        self.inspect_context(
-            agent,
-            sandbox,
-            workspace,
-            worktree,
-            command_generation,
-            inspection_expiry,
-        )
-        .await
+        self.inspect_context(agent, sandbox, workspace, worktree, None, None)
+            .await
     }
 
     async fn read_parents(
@@ -206,7 +160,7 @@ impl AgentWorker {
         sandbox: Sandbox,
         workspace: Workspace,
         worktree: Worktree,
-        command_generation: Option<u64>,
+        lease: Option<&ActiveOpLease>,
         inspection_expiry: Option<SystemTime>,
     ) -> Result<AgentContext, WorkerFailure> {
         let inspection = self.inspection_correlation(agent);
@@ -214,6 +168,7 @@ impl AgentWorker {
         let attached = super::super::inspection_park::observe(
             agent,
             &sandbox,
+            lease,
             inspection_expiry,
             crate::sandbox::runtime_attachment::inspect_bound_runtime(
                 self.dependencies.adapter.as_ref(),
@@ -225,29 +180,15 @@ impl AgentWorker {
         self.observe_runtime_startup(&sandbox, inspection_started, &attached);
         report_inspection(
             &inspection,
-            agent.work.step,
+            lease.map(|lease| lease.op_kind),
             inspection_started.elapsed(),
             false,
             attached.as_ref().err(),
         );
-        let (attached, _status) = attached.map_err(|error| {
-            // Inspection is read-only. A timeout here cannot hide an uncertain
-            // mutation outcome. Other operation failures retain their cadence.
-            let eligible = agent.work.step == AgentWorkStep::PublishConnection
-                && matches!(error, AdapterError::Unavailable(_));
-            let mut failure = adapter_failure(error);
-            if let Some(command_admission_generation) = command_generation.filter(|_| eligible) {
-                failure.observation = Some(AgentRetryObservation {
-                    agent_revision: agent.revision,
-                    command_admission_generation,
-                    sandbox_revision: sandbox.revision,
-                    workspace_revision: workspace.revision,
-                    worktree_revision: worktree.revision,
-                });
-            }
-            failure
-        })?;
-        self.confirm_inspection(agent, &sandbox).await?;
+        let (attached, _status) = attached.map_err(adapter_failure)?;
+        if let Some(lease) = lease {
+            self.confirm_inspection(agent, &sandbox, lease).await?;
+        }
         Ok(AgentContext {
             sandbox,
             workspace,
@@ -299,7 +240,6 @@ impl AgentWorker {
             .map_err(parent_store_failure)?
             .ok_or_else(missing_parent)?;
         if agent.status != AgentStatus::Starting
-            || agent.work.step != AgentWorkStep::OpenConversation
             || sandbox != prepared.sandbox
             || workspace != prepared.workspace
             || worktree != prepared.worktree
@@ -307,9 +247,8 @@ impl AgentWorker {
             return self.startup_context(agent).await;
         }
         validate_lineage(agent, &sandbox, &workspace, &worktree)?;
-        // Only the immediate caller that successfully published both replay
-        // receipts supplies this observation. The Open transport still proves
-        // the exact live Pod and applies the newly claimed runtime fence.
+        // Reuse the read only while all three records still describe the
+        // prepared attachment. The receiver verifies the live process.
         tracing::info!(agent_id = %agent.id, "Prepared Agent Open retained unchanged parent observation");
         Ok(prepared)
     }

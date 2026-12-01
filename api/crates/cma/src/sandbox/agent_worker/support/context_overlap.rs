@@ -10,9 +10,10 @@ type Read<T> = Result<Option<T>, SandboxStoreError>;
 type Parents = (Sandbox, Workspace, Worktree);
 
 impl AgentWorker {
-    pub(super) async fn overlapped_open_context(
+    pub(in crate::sandbox::agent_worker) async fn overlapped_open_context(
         &self,
         agent: &Agent,
+        lease: Option<&ActiveOpLease>,
     ) -> Result<AgentContext, WorkerFailure> {
         let started = tokio::time::Instant::now();
         let ((sandbox, workspace, worktree), attached) = read_and_inspect(
@@ -26,6 +27,7 @@ impl AgentWorker {
                 let attached = super::super::super::inspection_park::observe(
                     agent,
                     &sandbox,
+                    lease,
                     None,
                     crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
                         self.dependencies.adapter.as_ref(),
@@ -37,7 +39,7 @@ impl AgentWorker {
                 .await;
                 report_inspection(
                     &inspection,
-                    agent.work.step,
+                    lease.map(|lease| lease.op_kind),
                     inspection_started.elapsed(),
                     true,
                     attached.as_ref().err(),
@@ -57,7 +59,9 @@ impl AgentWorker {
                 "Agent parent reads and runtime inspection completed");
         });
         let (runtime, _status) = attached.map_err(adapter_failure)?;
-        self.confirm_inspection(agent, &sandbox).await?;
+        if let Some(lease) = lease {
+            self.confirm_inspection(agent, &sandbox, lease).await?;
+        }
         Ok(AgentContext {
             sandbox,
             workspace,
