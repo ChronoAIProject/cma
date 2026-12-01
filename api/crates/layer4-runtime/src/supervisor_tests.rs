@@ -245,12 +245,21 @@ async fn post_start_install_corruption_fences_every_mutation() {
         .unwrap_err();
     assert_eq!(blocked_credential.code, "install_state_invalid");
 
-    let ResponseFrame::Failure(blocked_control) =
-        supervisor.dispatch(RequestFrame::Resources).await
+    use sha2::{Digest, Sha256};
+    let bytes = b"fixture skill archive".to_vec();
+    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let archive = layer3_adapter::SkillArchive {
+        sha256: sha256.clone(),
+        bytes,
+    };
+    let ResponseFrame::Failure(blocked_control) = supervisor
+        .dispatch(RequestFrame::CacheSkillArchive(archive))
+        .await
     else {
-        panic!("ordinary control accepted a corrupt install journal");
+        panic!("skill cache accepted a corrupt install journal");
     };
     assert_eq!(blocked_control.code, "install_state_invalid");
+    assert!(!config.state_root.join("warm-skills").join(sha256).exists());
     cleanup(&home);
 }
 
