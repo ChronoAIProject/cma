@@ -1,5 +1,6 @@
 use super::*;
-use crate::sandbox::{SandboxEventKind, SandboxLifecycleState};
+use crate::sandbox::lifecycle_test_support::sandbox;
+use crate::sandbox::{Sandbox, SandboxEventKind};
 use serde_json::{json, Value};
 
 const AT: &str = "2026-11-16T00:00:00Z";
@@ -24,14 +25,15 @@ fn receipt() -> Value {
 }
 
 #[test]
-fn legacy_lifecycle_remains_readable_without_emitting_restore_fields() {
-    let old = json!({"next_authority": 1});
-    let lifecycle: SandboxLifecycleState = serde_json::from_value(old).unwrap();
-    assert!(lifecycle.home_restore.is_none());
-    assert!(lifecycle.superseded_homes.is_empty());
-    let encoded = serde_json::to_value(lifecycle).unwrap();
-    assert!(encoded.get("home_restore").is_none());
-    assert!(encoded.get("superseded_homes").is_none());
+fn older_sandbox_records_remain_readable_without_emitting_restore_fields() {
+    let mut old = serde_json::to_value(sandbox()).unwrap();
+    old["lifecycle"] = json!({"next_authority": 1});
+    let decoded: Sandbox = serde_json::from_value(old).unwrap();
+    assert!(decoded.lifecycle.home_restore.is_none());
+    assert!(decoded.lifecycle.superseded_homes.is_empty());
+    let encoded = serde_json::to_value(decoded).unwrap();
+    assert!(encoded["lifecycle"].get("home_restore").is_none());
+    assert!(encoded["lifecycle"].get("superseded_homes").is_none());
 }
 
 #[test]
@@ -195,7 +197,7 @@ fn home(name: &str) -> SandboxHome {
 
 #[test]
 fn superseded_home_retains_original_authority_and_cannot_become_current_again() {
-    let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
+    let mut sandbox = sandbox();
     let old = home("original-home");
     sandbox.lifecycle.runtime_generation_high_water = 2;
     sandbox.lifecycle.home = Some(Box::new(home("current-home")));
@@ -210,9 +212,9 @@ fn superseded_home_retains_original_authority_and_cannot_become_current_again() 
             superseded_at: AT.into(),
         });
     sandbox.validate_home_restore().unwrap();
-    let encoded = serde_json::to_value(&sandbox.lifecycle).unwrap();
-    let decoded: SandboxLifecycleState = serde_json::from_value(encoded.clone()).unwrap();
-    assert_eq!(decoded, sandbox.lifecycle);
+    let encoded = serde_json::to_value(&sandbox).unwrap();
+    let decoded: Sandbox = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(decoded, sandbox);
     sandbox.lifecycle.home = Some(Box::new(old));
     assert!(sandbox.validate_home_restore().is_err());
     let mut alias = sandbox.lifecycle.home.as_ref().unwrap().as_ref().clone();
@@ -237,13 +239,13 @@ fn superseded_home_retains_original_authority_and_cannot_become_current_again() 
         .storage_generation = "new-storage-incarnation".into();
     sandbox.validate_home_restore().unwrap();
     let mut invalid = encoded;
-    invalid["superseded_homes"][0]["unknown"] = json!(true);
-    assert!(serde_json::from_value::<SandboxLifecycleState>(invalid).is_err());
+    invalid["lifecycle"]["superseded_homes"][0]["unknown"] = json!(true);
+    assert!(serde_json::from_value::<Sandbox>(invalid).is_err());
 }
 
 #[test]
 fn superseded_home_refuses_wrong_identity_generation_and_duplicates() {
-    let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
+    let mut sandbox = sandbox();
     let old = home("original-home");
     sandbox.lifecycle.runtime_generation_high_water = 2;
     let superseded = SandboxSupersededHome {
