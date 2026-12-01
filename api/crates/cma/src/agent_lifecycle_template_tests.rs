@@ -34,6 +34,7 @@ async fn predecessor_spreadsheet_v1_replays_its_original_effects_after_reopen() 
     // This is the predecessor configuration for admitting Spreadsheet v1.
     let predecessor = fixture::facade(store.clone(), profiles, operations.clone())
         .with_task_experience(fixture::task_policy());
+    predecessor.resume_pending();
     let receipt = predecessor
         .create(&owner.caller, Some(&owner), None, request.clone(), KEY)
         .await
@@ -114,6 +115,11 @@ async fn predecessor_spreadsheet_v1_replays_its_original_effects_after_reopen() 
         .find_one(doc! {"_id": &receipt.id})
         .await
         .unwrap()
+        .unwrap();
+    predecessor
+        .drain_handle()
+        .drain(Duration::from_secs(5))
+        .await
         .unwrap();
     drop(predecessor);
     drop(operations);
