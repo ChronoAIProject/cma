@@ -242,7 +242,7 @@ impl ControlPlaneComposition {
             ),
         )?;
         let wake =
-            shard_membership.post_commit_wake(relay.as_ref(), routing, worker_holder.clone())?;
+            shard_membership.install_creation_wake(relay.as_ref(), routing, &inline_lifecycle)?;
         let admin = runtime_inventory::admin_state(
             config.features,
             Arc::clone(&settings),

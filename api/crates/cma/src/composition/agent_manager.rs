@@ -122,16 +122,33 @@ impl ShardMembership {
         self.router.clone()
     }
 
-    pub(super) fn post_commit_wake(
+    pub(super) fn install_creation_wake(
         &self,
         relay: Option<&Arc<Relay>>,
         routing: DispatchRouting,
-        local: String,
+        lifecycle: &crate::agent_lifecycle::InlineAgentLifecycle,
     ) -> Result<WakeAfterCommit, String> {
-        let lanes = self.wakes.clone();
+        let wake = self.post_commit_wake(relay, routing, Some(lifecycle.creation_wake()))?;
+        lifecycle.install_post_commit_wake(wake.clone())?;
+        Ok(wake)
+    }
+
+    fn post_commit_wake(
+        &self,
+        relay: Option<&Arc<Relay>>,
+        routing: DispatchRouting,
+        creation_wake: Option<Arc<Notify>>,
+    ) -> Result<WakeAfterCommit, String> {
+        let lanes = (self.wakes.clone(), creation_wake);
         match relay {
             Some(relay) => relay.install_wake_after_commit(routing, lanes),
-            None => Ok(WakeAfterCommit::standalone(routing, local, lanes)),
+            None => {
+                let local = match &self.source {
+                    ShardSource::Distributed(coordinator) => &coordinator.instance_id,
+                    ShardSource::Standalone(member) => &member.instance_id,
+                };
+                Ok(WakeAfterCommit::standalone(routing, local.clone(), lanes))
+            }
         }
     }
 
@@ -281,11 +298,13 @@ pub(super) fn internal_router(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_manager::relay::WorkKind;
+    use futures_util::FutureExt as _;
     use layer2_core::SHARD_BUCKET_COUNT;
 
     #[test]
     fn standalone_shard_routing_uses_the_generation_incarnation() {
-        let (router, routing, _) =
+        let (router, routing, member) =
             standalone_routing("fixture-member", "https://example.invalid").unwrap();
         let view = routing
             .snapshot(Instant::now())
@@ -295,8 +314,26 @@ mod tests {
         assert_eq!(scope.member_instance_id, "fixture-member");
         assert_eq!(scope.buckets.len(), usize::from(SHARD_BUCKET_COUNT));
         assert!(view.is_rank_zero());
+
+        let membership = ShardMembership {
+            source: ShardSource::Standalone(member),
+            router: router.clone(),
+            wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
+        };
+        let creation = Arc::new(Notify::new());
+        let wake = membership
+            .post_commit_wake(None, routing.clone(), Some(creation.clone()))
+            .unwrap();
+        let [_, _, agent_worker, _] = &membership.wakes;
+        wake.committed_bucket(0, WorkKind::Agent);
+        assert!(creation.notified().now_or_never().is_some());
+        assert!(agent_worker.notified().now_or_never().is_some());
+
         router.drain();
         assert!(routing.snapshot(Instant::now()).is_none());
+        wake.committed_bucket(0, WorkKind::Agent);
+        assert!(creation.notified().now_or_never().is_none());
+        assert!(agent_worker.notified().now_or_never().is_none());
         assert!(standalone_routing("", "https://example.invalid").is_err());
     }
 
@@ -394,7 +431,7 @@ mod outbox_mongo_tests {
             wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
         };
         let wake = membership
-            .post_commit_wake(None, routing.clone(), local.into())
+            .post_commit_wake(None, routing.clone(), None)
             .unwrap();
         let [_, _, _, outbox_wake] = membership.wakes.clone();
         let workers = Workers::new();
