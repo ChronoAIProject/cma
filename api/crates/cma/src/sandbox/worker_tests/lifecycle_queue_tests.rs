@@ -71,6 +71,7 @@ mod b3_mongo_contracts {
         compute_absent: tokio::sync::Notify,
         cancellation_boot: std::sync::Mutex<Option<String>>,
         fenced_permit: std::sync::Mutex<Option<layer3_adapter::RuntimeTransitionPermit>>,
+        absence_request: std::sync::Mutex<Option<layer3_adapter::RuntimeAdoptionRequest>>,
     }
 
     #[async_trait::async_trait]
@@ -138,8 +139,9 @@ mod b3_mongo_contracts {
 
         async fn verify_suspended_runtime(
             &self,
-            _: &layer3_adapter::RuntimeAdoptionRequest,
+            request: &layer3_adapter::RuntimeAdoptionRequest,
         ) -> layer3_adapter::Result<()> {
+            *self.absence_request.lock().unwrap() = Some(request.clone());
             self.checking_absence.notify_one();
             self.compute_absent.notified().await;
             Ok(())
@@ -317,6 +319,145 @@ mod b3_mongo_contracts {
                 .keys()
                 .supervisor_operation_key("pause.suspend")
                 .as_str()
+        );
+        client.database(&database).drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn revive_timeout_fences_before_failing_wake_command() {
+        use crate::sandbox::worker::fenced_timeout::{
+            Confirmed, RollbackCause, TimeoutPersistence,
+        };
+        use layer2_core::sandbox::agent_io::{
+            AgentCommandStore, AgentResponseStatus, CommandFailureCode,
+        };
+        use mongodb::bson::{doc, Document};
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let database = format!("b3_revive_timeout_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let peer_client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let peer = MongoSandboxStore::open(&peer_client, &database)
+            .await
+            .unwrap();
+        let at = layer2_core::now_rfc3339();
+        let (reviving, lease, agent, command) = store.admit_reopen_fixture(&at).await;
+        let command_id = &command.receipt.envelope.command_id;
+        let phases = store.sandbox_phases("reviving");
+        let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
+        let operation = store
+            .read_admitted_sandbox_operation(&reviving.id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        let adapter = Arc::new(SuspensionObservation::default());
+        let source = crate::sandbox::runtime_attachment::retained_runtime_request(
+            &reviving,
+            reviving.retained_runtime_binding().unwrap(),
+            "test",
+        )
+        .unwrap();
+        let resume_key = operation.keys().supervisor_operation_key("revive.resume");
+        let permit = adapter
+            .prepare_runtime_transition(
+                &source,
+                resume_key.as_str(),
+                layer3_adapter::RuntimeTransitionAction::Resume,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .retained_transition_permit(&operation, &reviving, Some(&permit))
+                .await
+                .unwrap(),
+            Confirmed::Applied(Some(permit.clone()))
+        );
+
+        let now_ms = phases.server_time_ms().await.unwrap();
+        let sandboxes = client
+            .database(&database)
+            .collection::<Document>("sandboxes");
+        let deadline = sandboxes
+            .update_one(
+                doc! {"_id": reviving.id.as_str(), "op_lease.op_id": &lease.op_id},
+                doc! {"$set": {"op_lease.deadline_at_ms": now_ms - 1}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(deadline.modified_count, 1);
+        let operation = store
+            .read_admitted_sandbox_operation(&reviving.id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            phases
+                .mark_fencing_rollback(&operation, Some(RollbackCause::Deadline))
+                .await
+                .unwrap(),
+            Confirmed::Applied(RollbackCause::Deadline)
+        );
+        let rollback = peer
+            .read_admitted_sandbox_operation(&reviving.id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let publication = async {
+            let receipt = worker
+                .fence_retained_revive_for_rollback(&store, &rollback, &reviving)
+                .await
+                .unwrap()
+                .expect("exact retained runtime has no compute");
+            receipt
+                .publish(&store, &rollback, RollbackCause::Deadline, &at)
+                .await
+        };
+        tokio::pin!(publication);
+        tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::select! {
+                () = adapter.checking_absence.notified() => {}
+                result = &mut publication => panic!("rollback published ahead of provider proof: {result:?}"),
+            }
+            assert_eq!(*adapter.fenced_permit.lock().unwrap(), Some(permit));
+            let absence_request = adapter.absence_request.lock().unwrap().clone().unwrap();
+            assert_eq!(absence_request.handle, source.handle);
+            assert_eq!(absence_request.generation, source.generation);
+            assert_eq!(
+                absence_request.spec.home_volume.as_ref().unwrap().identity().unwrap(),
+                reviving.retained_home_recovery().unwrap().home_identity,
+            );
+            let waiting = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
+            assert_eq!(waiting.status, SandboxStatus::Reviving);
+            assert_eq!(peer.get_command(command_id).await.unwrap().as_ref(), Some(&command));
+            adapter.compute_absent.notify_one();
+            assert_eq!(publication.await.unwrap(), Confirmed::Applied(()));
+        })
+        .await
+        .expect("provider proof must arrive within the admitted lease");
+
+        let paused = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        assert_eq!(paused.status, SandboxStatus::Paused);
+        assert!(paused.runtime.is_none());
+        assert_eq!(
+            paused.retained_runtime_binding(),
+            reviving.retained_runtime_binding()
+        );
+        assert_eq!(paused.lifecycle.home, reviving.lifecycle.home);
+        let persisted = peer.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(persisted.status, AgentStatus::Paused);
+        assert_eq!(persisted.conversation, agent.conversation);
+        let failed = peer.get_command(command_id).await.unwrap().unwrap();
+        assert_eq!(failed.receipt, command.receipt);
+        assert_eq!(failed.status, AgentResponseStatus::Failed);
+        assert_eq!(failed.revision, command.revision + 1);
+        assert_eq!(
+            failed.work.failure.unwrap().code,
+            CommandFailureCode::SandboxReviveTimeout
         );
         client.database(&database).drop().await.unwrap();
     }
