@@ -18,7 +18,7 @@ use layer2_core::binding_diagnostics::{
 };
 use layer2_core::{
     agent_ownership::WorkScope,
-    sandbox::{lifecycle::ActiveOpLease, SandboxStatus, SandboxStoreError},
+    sandbox::{lifecycle::ActiveOpLease, RuntimeBinding, SandboxStatus, SandboxStoreError},
     sandbox_shard_id,
 };
 use layer3_adapter::RuntimeStatus;
@@ -194,13 +194,13 @@ impl BindingObservation<'_> {
             layer2_core::rfc3339_at(self.observed_at),
         )
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        Ok(sandboxes
+        let row = sandboxes
             .find_one(self.row_filter(&next)?)
-            .projection(doc! { "_id": 1 })
+            .projection(doc! { "record.runtime": 1 })
             .read_concern(ReadConcern::majority())
             .await
-            .map_err(mongo_error)?
-            .is_some())
+            .map_err(mongo_error)?;
+        matches_runtime(row, next.runtime.as_ref())
     }
 
     fn row_filter(&self, sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
@@ -220,7 +220,6 @@ impl BindingObservation<'_> {
                 doc! { "runtime_generation": signed(self.generation, "runtime generation")? },
                 lease,
                 doc! { "status": value(&sandbox.status)? },
-                doc! { "record.runtime": value(&sandbox.runtime)? },
                 doc! { "record.lifecycle.home": value(&sandbox.lifecycle.home)? },
                 doc! { "status": { "$nin": ["failed", "retiring", "retired"] } },
             ],
@@ -251,14 +250,13 @@ impl BindingObservation<'_> {
         else {
             return Ok(Publication::Superseded);
         };
-        if sandboxes
+        let row = sandboxes
             .find_one(self.row_filter(sandbox)?)
-            .projection(doc! { "_id": 1 })
+            .projection(doc! { "record.runtime": 1 })
             .session(&mut *session)
             .await
-            .map_err(|error| guard_error(error.into()))?
-            .is_none()
-        {
+            .map_err(|error| guard_error(error.into()))?;
+        if !matches_runtime(row, Some(runtime))? {
             return Ok(Publication::Superseded);
         }
 
@@ -309,6 +307,24 @@ impl BindingObservation<'_> {
         })
         .map_err(guard_error)
     }
+}
+
+fn matches_runtime(
+    row: Option<Document>,
+    expected: Option<&RuntimeBinding>,
+) -> Result<bool, SandboxStoreError> {
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    // Mongo appends a newly written boot_id. Compare the decoded binding
+    // because embedded-document equality also compares BSON key order.
+    let runtime = row
+        .get_document("record")
+        .and_then(|record| record.get_document("runtime"))
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let observed: RuntimeBinding = bson::deserialize_from_document(runtime.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(expected == Some(&observed))
 }
 
 fn value<T: serde::Serialize>(value: &T) -> Result<Bson, SandboxStoreError> {
