@@ -1,12 +1,125 @@
 use super::*;
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+    InMemoryHostedBackend,
+};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::{AdapterError, RuntimeObservation};
+
+#[derive(Default)]
+pub(super) struct OpenFault {
+    next: Mutex<Option<(AgentId, bool)>>,
+    requests: Mutex<Vec<(RuntimeHandle, AgentId)>>,
+}
+
+impl OpenFault {
+    pub(super) fn inject(&self, agent: &AgentId, lose_reply: bool) {
+        assert!(self
+            .next
+            .lock()
+            .unwrap()
+            .replace((agent.clone(), lose_reply))
+            .is_none());
+    }
+
+    pub(super) fn sends(&self, agent: &AgentId) -> Vec<RuntimeHandle> {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, slot)| slot == agent)
+            .map(|(handle, _)| handle.clone())
+            .collect()
+    }
+}
+
+pub(super) struct FaultBackend(pub(super) InMemoryHostedBackend, pub(super) Arc<OpenFault>);
+
+#[async_trait::async_trait]
+impl HostedBackend for FaultBackend {
+    async fn provision(
+        &self,
+        request: ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        self.0.provision(request).await
+    }
+
+    async fn adopt(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+        self.0.adopt(handle, request).await
+    }
+
+    async fn exchange(
+        &self,
+        handle: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> layer3_adapter::Result<ResponseFrame> {
+        self.0.exchange(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        if let HostedMutation::OpenComplete(open) = request {
+            let agent = AgentId(open.request.resources.agent_id.as_str().to_owned());
+            self.1
+                .requests
+                .lock()
+                .unwrap()
+                .push((handle.clone(), agent.clone()));
+            let fault = self
+                .1
+                .next
+                .lock()
+                .unwrap()
+                .take_if(|(target, _)| *target == agent);
+            match fault {
+                Some((_, true)) => self
+                    .0
+                    .lose_next_lifecycle_response(handle, &open.request.rt_op_id),
+                Some((_, false)) => {
+                    return Err(AdapterError::Rejected(
+                        "synthetic native Open refusal".into(),
+                    ))
+                }
+                None => {}
+            }
+        }
+        self.0.exchange_mutation(handle, request).await
+    }
+
+    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        self.0.teardown(handle).await
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &layer3_adapter::AgentSlot,
+        fence: u64,
+        conversation_id: &str,
+        cwd: &str,
+        settings: HostedAgentOpenSettings,
+        updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+    ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+        self.0
+            .attach_agent(handle, slot, fence, conversation_id, cwd, settings, updates)
+            .await
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
 async fn native_failure_refuses_replacement_before_first_publication() {
-    use layer3_adapter::wire::RequestFrame;
-
     for response_lost in [false, true] {
-        let fixture = Fixture::new().await;
+        let mut fixture = Fixture::new().await;
+        fixture.install_open_fault();
         let h = &fixture.bootstrap.harness;
         let waiting = fixture.bootstrap.admit(None).await;
         fixture.bootstrap.ready().await;
@@ -25,18 +138,8 @@ async fn native_failure_refuses_replacement_before_first_publication() {
             .unwrap()
             .runtime
             .unwrap();
-        let previous_requests = h.backend.requests().await.len();
-        if response_lost {
-            h.backend.lose_next_response(WireOperation::AddWorktree);
-        } else {
-            h.backend.fail_next(
-                WireOperation::AddWorktree,
-                "runtime_mutation_outcome_unknown",
-                "synthetic native worktree refusal",
-            );
-        }
-        *fixture.trace.replace_before_failure.lock().unwrap() =
-            Some((claimed.id.clone(), h.backend.clone()));
+        fixture.trace.open_fault.inject(&claimed.id, response_lost);
+        *fixture.trace.replace_before_failure.lock().unwrap() = Some(claimed.id.clone());
         *fixture.trace.pending_fault.lock().unwrap() =
             Some((claimed.id.clone(), Fault::KnownAbort));
 
@@ -56,11 +159,7 @@ async fn native_failure_refuses_replacement_before_first_publication() {
             .runtime
             .unwrap();
         let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
-        let requests = h.backend.requests().await;
-        let sends: Vec<_> = requests[previous_requests..]
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::AddWorktree(_)))
-            .collect();
+        let sends = fixture.trace.open_fault.sends(&claimed.id);
         fixture.cleanup().await;
 
         assert!(fixture
@@ -71,7 +170,7 @@ async fn native_failure_refuses_replacement_before_first_publication() {
             .is_none());
         assert_ne!(replacement, original_runtime);
         assert_eq!(sends.len(), 1);
-        assert_eq!(sends[0].0 .0, original_runtime.runtime_id);
+        assert_eq!(sends[0].as_str(), original_runtime.runtime_id);
         assert_eq!(result, Err(SandboxStoreError::Conflict));
         assert_eq!(
             current, prepared,

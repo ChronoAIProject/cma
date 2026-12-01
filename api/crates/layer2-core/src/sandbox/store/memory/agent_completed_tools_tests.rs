@@ -65,14 +65,20 @@ async fn completed_tools_then_reconnect_preserve_one_identified_terminal_in_1000
             AgentLogKind::UsageUpdated { .. }
         ));
 
-        let replacement = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
-        let reattached = store.get_agent(&working.id).await.unwrap().unwrap();
-        assert_eq!(reattached, before);
-        assert_eq!(
-            reattached.conversation.active_turn,
-            working.conversation.active_turn
-        );
+        let attachment =
+            crate::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&before)
+                .expect("the original conversation remains attached");
+        assert_eq!(attachment.agent_id, working.id);
+        assert_eq!(attachment.runtime_generation, 1);
+        assert_eq!(attachment.revision, before.revision);
 
+        // The replacement recorder resumes the same conversation without
+        // publishing another lifecycle state or ending the active turn.
+        let replacement = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
+        assert_eq!(
+            store.get_agent(&working.id).await.unwrap(),
+            Some(before.clone())
+        );
         let mut fresh = AgentMessageAssembly::default();
         if final_text {
             cursor += 1;
