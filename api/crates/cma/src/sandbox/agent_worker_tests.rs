@@ -88,6 +88,18 @@ mod lifecycle_mongo {
     async fn c3_delete_during_open_never_resurrects() {
         super::settings_replay_tests::exercise_delete_during_open().await;
     }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_corrupt_attachment_does_not_starve_later_agents() {
+        super::settings_replay_tests::exercise_corrupt_attachment().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_reconcile_replaces_unowned_recording_and_keeps_current_recording() {
+        super::settings_replay_tests::exercise_unowned_recording().await;
+    }
 }
 
 mod sign_in_tests;

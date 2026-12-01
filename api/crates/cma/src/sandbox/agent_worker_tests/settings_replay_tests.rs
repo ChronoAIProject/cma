@@ -67,6 +67,59 @@ pub(super) async fn exercise_settings_replay() {
     fixture.database.drop().await.unwrap();
 }
 
+pub(super) async fn exercise_corrupt_attachment() {
+    let fixture = Fixture::new(test_client().await).await;
+    let harness = &fixture.harness;
+    let mut agents = [
+        harness.admit("attachment-one", Vec::new()).await,
+        harness.admit("attachment-two", Vec::new()).await,
+    ];
+    // Scoped connection discovery scans by ascending Agent ID.
+    agents.sort_by(|left, right| left.id.cmp(&right.id));
+    for agent in &mut agents {
+        assert_eq!(
+            fixture.run_startup(&agent.id).await,
+            ScheduleOutcome::Completed
+        );
+        *agent = harness.stored(&agent.id).await;
+        assert_eq!(agent.status, AgentStatus::Ready);
+        let authority = fixture.authority(agent).await;
+        harness.registry.detach_owner(&authority.token);
+        assert!(harness.registry.resolve(&Harness::target(agent)).is_none());
+    }
+    let [corrupt, healthy] = agents;
+    let rows = fixture.database.collection::<Document>("agents");
+    let before = rows
+        .find_one(doc! {"_id": corrupt.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(before.contains_key("runtime_attachment"));
+    assert_eq!(
+        rows.update_one(
+            doc! {"_id": corrupt.id.as_str()},
+            doc! {"$set": {"runtime_attachment": "invalid attachment evidence"}},
+        )
+        .await
+        .unwrap()
+        .modified_count,
+        1
+    );
+
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert!(harness
+        .registry
+        .resolve(&Harness::target(&corrupt))
+        .is_none());
+    assert!(harness
+        .registry
+        .resolve(&Harness::target(&healthy))
+        .is_some());
+    assert_eq!(harness.stored(&corrupt.id).await, corrupt);
+    assert_eq!(harness.stored(&healthy.id).await, healthy);
+    fixture.database.drop().await.unwrap();
+}
+
 async fn test_client() -> Client {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
         .expect("C3 requires a disposable MongoDB replica set");
@@ -213,16 +266,103 @@ pub(super) async fn exercise_lost_open_reply() {
     fixture.database.drop().await.unwrap();
 }
 
-pub(super) async fn exercise_delete_during_open() {
+pub(super) async fn exercise_unowned_recording() {
+    let client = test_client().await;
+    let mut fixture = Fixture::new(client.clone()).await;
+    let unowned = fixture.harness.admit("unowned-recording", Vec::new()).await;
+    let current = fixture.harness.admit("current-recording", Vec::new()).await;
+    for agent in [&unowned, &current] {
+        assert_eq!(
+            fixture.run_startup(&agent.id).await,
+            ScheduleOutcome::Completed
+        );
+    }
+    let unowned = fixture.harness.stored(&unowned.id).await;
+    let current = fixture.harness.stored(&current.id).await;
+    assert_eq!(unowned.status, AgentStatus::Ready);
+    assert_eq!(current.status, AgentStatus::Ready);
+    let unowned_target = Harness::target(&unowned);
+    let current_target = Harness::target(&current);
+    let unowned_owner = fixture.authority(&unowned).await;
+    let current_owner = fixture.authority(&current).await;
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let unowned_fence = fixture
+        .harness
+        .registry
+        .published_attachment(&unowned_target)
+        .unwrap()
+        .identity()
+        .authority_fence;
+    let current_fence = fixture
+        .harness
+        .registry
+        .published_attachment(&current_target)
+        .unwrap()
+        .identity()
+        .authority_fence;
+    let (unowned_input, unowned_output, _unowned_updates) = channels();
+    let orphan = registry
+        .attach(
+            unowned.id.clone(),
+            unowned_target.conversation_id.clone(),
+            unowned_target.runtime_generation,
+            unowned_fence,
+            unowned.capabilities.clone(),
+            unowned_input,
+            unowned_output,
+            Arc::new(NoopRecorder),
+        )
+        .unwrap();
+    registry.publish_and_activate(&orphan).unwrap();
+    registry.install_ownership(fixture.coordinator.clone());
+
+    let (current_input, current_output, _current_updates) = channels();
+    let retained = current_owner
+        .run(async {
+            let attachment = registry
+                .attach(
+                    current.id.clone(),
+                    current_target.conversation_id.clone(),
+                    current_target.runtime_generation,
+                    current_fence,
+                    current.capabilities.clone(),
+                    current_input,
+                    current_output,
+                    Arc::new(NoopRecorder),
+                )
+                .unwrap();
+            registry.publish_and_activate(&attachment).unwrap();
+            attachment.identity()
+        })
+        .await
+        .unwrap();
+    assert!(registry.target_is_attached(&unowned_target));
+    assert!(!registry.owned_target_is_recording(&unowned_target, &unowned_owner.token));
+    assert!(registry.owned_target_is_recording(&current_target, &current_owner.token));
+    fixture.harness.registry.detach_owner(&unowned_owner.token);
+    fixture.harness.registry.detach_owner(&current_owner.token);
+    fixture.harness.registry = registry.clone();
+    install_mongo_worker(&mut fixture, client).await;
+
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert!(registry.owned_target_is_recording(&unowned_target, &unowned_owner.token));
+    assert!(registry.owned_target_is_recording(&current_target, &current_owner.token));
+    assert_eq!(
+        registry
+            .published_attachment(&current_target)
+            .unwrap()
+            .identity(),
+        retained
+    );
+    fixture.database.drop().await.unwrap();
+}
+
+async fn install_mongo_worker(fixture: &mut Fixture, client: Client) {
     use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
     use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
     use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
     use crate::store::agent_ownership::MongoAgentOwnership;
-    use layer2_core::sandbox::lifecycle::MajorOpKind;
-    use layer2_core::sandbox::store::AgentControlResult;
 
-    let client = test_client().await;
-    let mut fixture = Fixture::new(client.clone()).await;
     let store = fixture.harness.store.clone();
     let ownership = Arc::new(
         MongoAgentOwnership::open(&client, fixture.database.name())
@@ -257,6 +397,15 @@ pub(super) async fn exercise_delete_during_open() {
         )
         .unwrap();
     fixture.harness.worker = worker;
+}
+
+pub(super) async fn exercise_delete_during_open() {
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::store::AgentControlResult;
+
+    let client = test_client().await;
+    let mut fixture = Fixture::new(client.clone()).await;
+    install_mongo_worker(&mut fixture, client).await;
     let harness = &fixture.harness;
     let agent = harness.admit("delete-during-open", Vec::new()).await;
     let startup = fixture.admitted_lease(&agent.id).await;
