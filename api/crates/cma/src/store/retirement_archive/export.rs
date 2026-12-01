@@ -48,6 +48,14 @@ pub(crate) async fn capture(
     let closure =
         super::census::identities(&store.database, &request.sandbox_id, &mut session).await?;
     super::census::validate_catalog()?;
+    // Apply the outbox policy in the same snapshot without archiving recovery authority.
+    super::census::selection(
+        &store.database,
+        cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS,
+        &closure,
+        &mut session,
+    )
+    .await?;
     let mut records = Vec::new();
     let mut external = Vec::new();
     let mut total = 0;

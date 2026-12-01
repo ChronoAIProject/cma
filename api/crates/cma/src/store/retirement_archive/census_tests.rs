@@ -196,6 +196,13 @@ async fn every_unsupported_nonempty_namespace_refuses_and_never_copies_unrelated
                 .is_err(),
             "{name}"
         );
+        if *name == cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS {
+            assert!(
+                export::build(&store, &request, &bytes, &Custody::default(), None)
+                    .await
+                    .is_err()
+            );
+        }
         store
             .database
             .collection::<Document>(name)

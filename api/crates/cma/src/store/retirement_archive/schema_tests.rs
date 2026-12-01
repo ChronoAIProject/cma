@@ -11,6 +11,11 @@ async fn frozen_census_before_legal_receipts_still_matches() {
     assert_eq!(schema_sha256(), pre_legal_consent::SHA256);
     let current = manifest().await;
     assert!(matches_current(&current, current.clone()).unwrap());
+    for name in [OUTBOX_DEBTS, cma_service_migrations::lifecycle_v2::LEDGER] {
+        let mut extra = current.clone();
+        extra.database[0].collection = name.into();
+        assert!(validate_manifest_census(&extra).is_err());
+    }
     let mut missing = current;
     missing.database.pop();
     assert!(validate_manifest_census(&missing).is_err());

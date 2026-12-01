@@ -12,14 +12,15 @@ pub(super) enum Policy {
     Empty,
 }
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
+use cma_service_migrations::lifecycle_v2::{LEDGER, OUTBOX_DEBTS};
 use Policy::*;
 
-// Deployment release and pool retirement authority is independent of any Sandbox. Keep it out
-// of the persisted census so the preceding build can read these archives.
+// Deployment authority is independent of any Sandbox and stays out of archive custody.
 pub(super) const DEPLOYMENT_ONLY: &[&str] = &[
     crate::store::released_runtimes::COLLECTION,
     crate::store::released_runtimes::TRANSITIONS_COLLECTION,
     COLD_POOL_RETIREMENTS,
+    LEDGER,
 ];
 
 // Detached custody and disposable report projections have no Sandbox archive entry.
@@ -37,6 +38,9 @@ pub(super) const OUTSIDE_MANIFEST: &[&str] = &[
 pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("account_deletions", Independent),
     ("account_deletion_events", Independent),
+    (LEDGER, Independent),
+    // The legacy closure cannot verify debt settlement or restore recovery authority.
+    (OUTBOX_DEBTS, Empty),
     ("model_budget_reservations", Budget),
     ("sandbox_metric_bindings", Sandbox(&["sandbox_id"])),
     ("sandbox_metric_rollups", Sandbox(&["sandbox_id"])),
