@@ -72,14 +72,6 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
             mutation.guard.expected_revision,
             mutation.sandbox
         )?;
-        append_sandbox_event(
-            &mut candidate,
-            &mutation.guard.sandbox_id,
-            mutation.appended_at,
-            SandboxEventKind::CheckpointSealed {
-                object_reference: mutation.checkpoint.object_reference,
-            },
-        )?;
         *state = candidate;
         Ok(())
     }
