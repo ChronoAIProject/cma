@@ -68,6 +68,17 @@ fn corrupt() -> CredentialCustodyError {
 }
 
 impl MongoSandboxCredentialStore {
+    #[cfg(test)]
+    pub(crate) async fn open_maintenance_fixture(client: &mongodb::Client, database: &str) -> Self {
+        let key = crate::store::AuthEncryptionKey::from_base64(
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        .unwrap();
+        Self::open(client, database, "credential-maintenance-fixture", &key)
+            .await
+            .unwrap()
+    }
+
     /// Read original issuance evidence in the caller's R3 transaction.
     pub(crate) async fn revive_issuance_for_rollback(
         &self,

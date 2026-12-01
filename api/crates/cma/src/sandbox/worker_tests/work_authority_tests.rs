@@ -91,19 +91,31 @@ mod b1_mongo_contracts {
             assert_eq!(handle.0, "credential-test-runtime");
             assert_eq!(runtime.generation, 3);
             assert_eq!(runtime.boot_id, "b".repeat(32));
-            assert_eq!(request.request.credential.custody_generation, Some(2));
             let row = self
                 .0
                 .find_one(doc! { "_id": &runtime.sandbox_id })
                 .await
                 .unwrap()
                 .unwrap();
+            let generation = row
+                .get_document("record")
+                .unwrap()
+                .get_document("credential")
+                .unwrap()
+                .get_document("pending")
+                .unwrap()
+                .get_i64("generation")
+                .unwrap();
+            assert_eq!(
+                request.request.credential.custody_generation,
+                u64::try_from(generation).ok()
+            );
             let grant = row.get_document("credential_maintenance").unwrap();
             assert_eq!(grant.get_str("member").unwrap(), "fixture-member");
             assert_eq!(grant.get_i64("owner_epoch").unwrap(), 2);
             let keys = layer2_core::DeterministicKeyTree::new(
                 &runtime.sandbox_id,
-                "credential-maintenance:2",
+                format!("credential-maintenance:{generation}"),
                 request.authority_fence,
             );
             assert_eq!(
@@ -487,6 +499,219 @@ mod b1_mongo_contracts {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn managed_credential_mint_runs_once_through_routed_maintenance() {
+        use crate::agent_manager::shard_router::DispatchRouting;
+        use crate::sandbox::credential::tests::{
+            sandbox as managed_sandbox, RoutedCredentialProvider,
+        };
+        use crate::store::MongoSandboxCredentialStore;
+        use layer2_core::sandbox::store::SandboxStore as _;
+        use layer2_core::sandbox::{
+            RuntimeBinding, SandboxCredentialAuthority, SandboxStatus, SandboxWorkStep,
+        };
+        use std::sync::Arc;
+        use std::time::{Duration, SystemTime};
+
+        for cause in ["scope", "age", "expiry"] {
+            let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+            fixture
+                .rows
+                .delete_one(doc! { "_id": fixture.ctx.resource_id() })
+                .await
+                .unwrap();
+            let database_name = fixture.rows.namespace().db;
+            let custody = Arc::new(
+                MongoSandboxCredentialStore::open_maintenance_fixture(
+                    &fixture.client,
+                    &database_name,
+                )
+                .await,
+            );
+            let provider = RoutedCredentialProvider::new(custody.clone()).await;
+            let harness = super::Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+            let routing = DispatchRouting::fixture();
+            let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
+            let scope = placement.work_scope().unwrap();
+            let now = SystemTime::now();
+            let at = layer2_core::rfc3339_at(now);
+            let mut sandbox = managed_sandbox();
+            sandbox.status = SandboxStatus::Active;
+            sandbox.updated_at = at.clone();
+            sandbox.work.schedule(SandboxWorkStep::None, at.clone());
+            sandbox.runtime = Some(RuntimeBinding {
+                boot_id: Some("b".repeat(32)),
+                runtime_id: "credential-test-runtime".into(),
+                runtime_version: super::runtime_image(),
+                provision_generation: Some(3),
+                bound_at: at.clone(),
+            });
+            sandbox.lifecycle.runtime_generation_high_water = 3;
+            let previous = SandboxCredentialAuthority {
+                generation: 1,
+                provider_key_id: "fixture-previous-key".into(),
+                provider_state_version: 1,
+                issued_at: layer2_core::rfc3339_at(if cause == "age" {
+                    now - Duration::from_secs(43_300)
+                } else {
+                    now
+                }),
+                expires_at: layer2_core::rfc3339_at(
+                    now + Duration::from_secs(if cause == "expiry" { 60 } else { 86_400 }),
+                ),
+                grant_fingerprint: layer2_core::profiles::content_digest(
+                    &sandbox.credential.effective_reaches(),
+                )
+                .unwrap(),
+            };
+            sandbox.credential.current = Some(previous.clone());
+            sandbox.credential.key_generation = 1;
+            sandbox.credential.delivered = true;
+            fixture.store.create_sandbox(sandbox.clone()).await.unwrap();
+            fixture
+                .rows
+                .update_one(
+                    doc! { "_id": sandbox.id.as_str() },
+                    doc! { "$set": {
+                        "owner_epoch": 2_i64,
+                        "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str())),
+                    } },
+                )
+                .await
+                .unwrap();
+            if cause == "scope" {
+                super::super::hot_scope_tests::assert_live_scope_revision_discovered(
+                    &fixture, &scope, &sandbox,
+                )
+                .await;
+            }
+            let before = fixture
+                .store
+                .get_sandbox(&sandbox.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(before.credential.pending.is_none());
+            let generation = before.credential.next_generation().unwrap();
+            let store = Arc::new(fixture.store.clone());
+            let worker = super::SandboxWorker::new(
+                harness.worker_dependencies(
+                    store.clone(),
+                    Arc::new(CredentialDeliveryAdapter(fixture.rows.clone())),
+                    provider.controller.clone(),
+                ),
+                super::SandboxWorkerConfig::new(
+                    "fixture-holder",
+                    "test",
+                    super::runtime_image(),
+                    harness.policy.clone(),
+                ),
+            );
+            worker
+                .install_scoped_operations(
+                    store,
+                    ActiveCredentialReceiver,
+                    fenced_rollback::unused_revive_effects(&fixture),
+                )
+                .unwrap();
+            worker
+                .install_managed_credential_maintenance(provider.controller.clone(), custody)
+                .unwrap();
+
+            assert_eq!(
+                worker
+                    .run_due_in(SystemTime::now(), &routing)
+                    .await
+                    .unwrap(),
+                1,
+                "{cause}"
+            );
+            let minted = fixture
+                .store
+                .get_sandbox(&sandbox.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(minted.credential.current.as_ref(), Some(&previous));
+            let authority = minted.credential.pending.as_ref().unwrap();
+            assert_eq!(authority.generation, generation);
+            assert!(generation > before.credential.service_access_generation_floor());
+            let requests = provider.mint_requests();
+            assert_eq!(requests.len(), 1);
+            let mint_key = layer2_core::DeterministicKeyTree::new(
+                sandbox.id.as_str(),
+                format!("credential-maintenance:{generation}"),
+                crate::sandbox::worker::credential_rotation::HISTORICAL_CREDENTIAL_WIRE_FENCE,
+            )
+            .credential_issuance_key();
+            assert_eq!(
+                requests[0]["name"],
+                format!("cma:test:{}", mint_key.as_str())
+            );
+            let services = requests[0]["allowed_service_ids"].as_array().unwrap();
+            assert!(services.contains(&serde_json::json!("provider-service-id")));
+            assert_eq!(
+                services.contains(&serde_json::json!("provider-github-id")),
+                cause == "scope"
+            );
+            assert!(provider.revoked().is_empty());
+
+            assert_eq!(
+                worker
+                    .run_due_in(SystemTime::now(), &routing)
+                    .await
+                    .unwrap(),
+                1,
+                "{cause}"
+            );
+            let delivered = fixture
+                .store
+                .get_sandbox(&sandbox.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(delivered.credential.current.as_ref(), Some(authority));
+            assert!(delivered.credential.pending.is_none());
+            assert_eq!(
+                delivered.credential.revoke_debt[0].provider_key_id,
+                previous.provider_key_id
+            );
+            assert!(provider.revoked().is_empty());
+
+            assert_eq!(
+                worker
+                    .run_due_in(SystemTime::now(), &routing)
+                    .await
+                    .unwrap(),
+                1,
+                "{cause}"
+            );
+            let settled = fixture
+                .store
+                .get_sandbox(&sandbox.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(settled.status, SandboxStatus::Active);
+            assert_eq!(settled.runtime, before.runtime);
+            assert_eq!(settled.lifecycle, before.lifecycle);
+            assert_eq!(settled.work, before.work);
+            assert!(settled.credential.revoke_debt.is_empty());
+            assert_eq!(
+                worker
+                    .run_due_in(SystemTime::now(), &routing)
+                    .await
+                    .unwrap(),
+                0,
+                "{cause}"
+            );
+            assert_eq!(provider.revoked(), [previous.provider_key_id]);
+            assert_eq!(provider.mint_requests(), requests);
+            fixture.drop_database().await;
+        }
     }
 
     #[tokio::test]

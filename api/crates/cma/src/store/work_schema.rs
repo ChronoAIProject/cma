@@ -524,9 +524,6 @@ pub(crate) mod credential_maintenance {
             if !before.credential.source.is_managed()
                 || before.credential.pending.is_some()
                 || before.credential.next_generation() != Some(authority.generation)
-                || layer2_core::profiles::content_digest(&before.credential.effective_reaches())
-                    .map_err(unavailable)?
-                    != authority.grant_fingerprint
             {
                 return Err(SandboxStoreError::Conflict);
             }
@@ -615,16 +612,29 @@ pub(crate) mod credential_maintenance {
                 .as_ref()
                 .ok_or(domain(SandboxStoreError::Conflict))?;
             let mut next = before.clone();
-            next.complete_live_credential_delivery(binding, delivered, at)
-                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-            if next.revision == before.revision {
-                return Ok(TransitionOutcome::Superseded);
-            }
             let supplied = !before.credential.source.is_managed();
             if supplied {
+                next.complete_live_credential_delivery(binding, delivered, at)
+                    .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+                if next.revision == before.revision {
+                    return Ok(TransitionOutcome::Superseded);
+                }
                 next.credential
                     .revoke_debt
                     .retain(|debt| debt.provider_key_id != previous.provider_key_id);
+            } else {
+                // The managed digest binds the provider's returned grant. The
+                // guarded source and pending authority bind the owner scope.
+                if before.credential.pending.as_ref() != Some(delivered)
+                    || before.credential.key_generation != delivered.generation
+                    || previous.provider_key_id == delivered.provider_key_id
+                {
+                    return Ok(TransitionOutcome::Superseded);
+                }
+                next.credential
+                    .queue_revoke(previous.provider_key_id.clone(), at.clone());
+                next.credential.current = next.credential.pending.take();
+                advance_revision(&mut next, at).map_err(domain)?;
             }
             let outcome = self
                 .update_credential_state(session, before, &next, grant)
