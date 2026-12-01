@@ -73,12 +73,19 @@ async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn close_retry_capacity_and_metadata_only_settlement_keep_full_audits() {
     let f = Fixture::new(10_000).await;
+    f.change(doc! { "$unset": { INTEGRITY_FIELD: "" } }).await;
     scans::isolated_test(async {
         assert_eq!(
-            f.store.commit_agent_work(retry(&f.agent)).await,
+            f.store
+                .append_agent_log(
+                    &f.agent.id,
+                    MINUTE.into(),
+                    fixture::retained_failure("close_process", "runtime_unavailable"),
+                )
+                .await,
             Err(SandboxStoreError::AgentLogCapacityExceeded)
         );
-        assert_eq!(scans::snapshot(CALLER, true)[0], 1);
+        assert_eq!(scans::snapshot(ScanCaller::Other, true)[0], 1);
     })
     .await;
     for (at, ready_at) in [(MINUTE, TWO_MINUTES), (TWO_MINUTES, "2026-09-05T00:03:00Z")] {

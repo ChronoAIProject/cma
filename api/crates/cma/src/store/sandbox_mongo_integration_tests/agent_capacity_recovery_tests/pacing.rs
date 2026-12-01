@@ -1,6 +1,10 @@
 use super::*;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::store::{plan_agent_repeated_failure, AgentRetryObservation};
-use std::time::{Duration, SystemTime};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, SystemTime},
+};
 
 const PARENT: &str = "agent_parent_not_ready";
 const FIELD: &str = "worker_failure_pacing_v1";
@@ -177,9 +181,27 @@ async fn parent_pacing_class_changes_reset_and_owner_stop_wakes() {
         })
         .await
         .unwrap();
+    let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let buckets = [shard_id];
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let due = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&stamp(121)).unwrap());
     assert_eq!(
-        store.due_agent_work(&stamp(121), 1).await.unwrap(),
-        vec![agent.id.clone()]
+        store
+            .due_scoped_agent_controls(&scope, due, 1, &BTreeSet::new())
+            .await
+            .unwrap(),
+        vec![ScopedCandidate {
+            id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+            shard_id,
+            placement_revision: scope.placement_revision,
+        }]
     );
     let stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(stopped.requested_stop_reason, Some(AgentStopReason::Owner));
