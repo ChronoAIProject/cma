@@ -50,9 +50,7 @@ pub(super) async fn publish_connection(
             worktree: None,
             appended_at: NOW.into(),
             sandbox_event: None,
-            agent_logs: vec![AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::PublishConnection,
-            }],
+            agent_logs: vec![AgentLogKind::Historical { payload: serde_json::json!({"type": "work_step_completed", "step": "publish_connection"}), preparation_failure: None, }],
         })
         .await
         .unwrap();
@@ -415,8 +413,9 @@ async fn recovery_rejects_semantic_foreign_gapped_or_excessive_log_suffix_withou
                     }
                 }
                 2 => {
-                    entry.kind = AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::PublishReady,
+                    entry.kind = AgentLogKind::Historical {
+                        payload: serde_json::json!({"type": "work_step_completed", "step": "publish_ready"}),
+                        preparation_failure: None,
                     }
                 }
                 3 => entry.agent_id = AgentId("agt_foreign".into()),

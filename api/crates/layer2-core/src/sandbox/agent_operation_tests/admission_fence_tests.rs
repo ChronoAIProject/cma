@@ -79,8 +79,9 @@ async fn checkpoint_between_policy_read_and_commit_refuses_without_retry_or_admi
         .append_agent_log(
             &ready.id,
             "2026-09-04T23:58:00Z".into(),
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None,
+            AgentLogKind::Historical {
+                payload: serde_json::json!({"type": "work_step_completed", "step": "none"}),
+                preparation_failure: None,
             },
         )
         .await

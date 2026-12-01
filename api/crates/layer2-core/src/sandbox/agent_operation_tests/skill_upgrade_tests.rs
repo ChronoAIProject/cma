@@ -94,8 +94,7 @@ fn upgrade_admission_requires_exact_previous_evidence_and_retains_failed_attempt
     next.work.live_skills[1].previous = Some(material("1.0"));
     next.work.live_skills[1].status = AgentSkillInstallStatus::Failed;
     next.work.live_skills[1].error = Some("destination_changed".into());
-    next.work
-        .schedule(AgentWorkStep::None, next.updated_at.clone());
+    next.work.settle(next.updated_at.clone());
     assert!(agent_live_skills::validate_installations(&next.work, &[]).is_ok());
     assert_eq!(
         agent_live_skills::effective(&next.work, &reference("1.0").id),

@@ -377,7 +377,7 @@ async fn seed_queue_sandbox(store: &InMemorySandboxStore) -> crate::sandbox::San
         ))
         .unwrap();
     sandbox.status = SandboxStatus::Paused;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     sandbox
         .begin_revive(SandboxReviveCause::AgentMessage, NOW.into())
         .unwrap();

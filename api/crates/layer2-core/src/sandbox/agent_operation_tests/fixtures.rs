@@ -98,7 +98,7 @@ pub(super) fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Ag
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

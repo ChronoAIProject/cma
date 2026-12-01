@@ -65,7 +65,7 @@ pub(super) async fn ready_store() -> Arc<InMemorySandboxStore> {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 16,
             max_agents_per_workspace: 16,
@@ -191,7 +191,7 @@ pub(super) async fn ready_store() -> Arc<InMemorySandboxStore> {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

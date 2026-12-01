@@ -348,9 +348,7 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
             // Represent the recovery worker's completed publication: the
             // same conversation and generation now have an available sender.
             let mut published = pending.clone();
-            published
-                .work
-                .schedule(AgentWorkStep::None, crate::now_rfc3339());
+            published.work.settle(crate::now_rfc3339());
             published.revision += 1;
             store.save_agent(pending.revision, published).await.unwrap();
             runtime.available.store(true, Ordering::SeqCst);

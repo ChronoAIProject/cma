@@ -9,7 +9,7 @@ use super::agent_operation_dispatch::{
 use super::agent_operation_service::operation_store_error;
 use super::queued_message::{
     queued_message_origin, QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS, QUEUED_MESSAGE_RECOVERY_CODE,
-    QUEUED_MESSAGE_RECOVERY_DETAIL, QUEUED_MESSAGE_RECOVERY_EVENT_CLASS,
+    QUEUED_MESSAGE_RECOVERY_DETAIL,
 };
 use super::store::{
     AgentStore, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
@@ -18,7 +18,7 @@ use super::store::{
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationFailure, AgentOperationIntent,
     AgentOperationReceipt, AgentOperationService, AgentStatus, QueuedMessageState, Sandbox,
-    SandboxEventKind, SandboxWorkStep, TypedFailure,
+    SandboxEventKind,
 };
 
 impl AgentOperationService {
@@ -115,13 +115,7 @@ impl AgentOperationService {
                 }],
                 agent_scope: SandboxLifecycleAgentScope::Touched,
                 appended_at: at,
-                events: vec![SandboxEventKind::WorkStepFailed {
-                    step: SandboxWorkStep::RunLifecycleOperation,
-                    failure: TypedFailure {
-                        class: QUEUED_MESSAGE_RECOVERY_EVENT_CLASS.into(),
-                        detail: QUEUED_MESSAGE_RECOVERY_DETAIL.into(),
-                    },
-                }],
+                events: Vec::new(),
             },
         )
         .await
@@ -215,16 +209,11 @@ impl AgentOperationService {
                 }],
                 agent_scope: SandboxLifecycleAgentScope::Touched,
                 appended_at: at,
-                events: vec![
-                    SandboxEventKind::AgentStatusChanged {
-                        agent_id: current.id,
-                        from: AgentStatus::Ready,
-                        to: AgentStatus::Working,
-                    },
-                    SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::RunLifecycleOperation,
-                    },
-                ],
+                events: vec![SandboxEventKind::AgentStatusChanged {
+                    agent_id: current.id,
+                    from: AgentStatus::Ready,
+                    to: AgentStatus::Working,
+                }],
             },
         )
         .await
@@ -316,8 +305,7 @@ fn require_queue_dispatchable(
         });
     }
     if agent.conversation.active_turn.is_some()
-        || agent.work.step.is_pending()
-        || agent.work.lease.is_some()
+        || !agent.work.is_settled()
         || agent.requested_stop_reason.is_some()
         || agent
             .conversation

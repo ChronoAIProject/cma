@@ -12,7 +12,7 @@ use crate::{
         agent_io::{AdmittedAgentCommand, AgentOwner, AgentResponseStatus, CommandDispatch},
         conversation_fold::{fold_update, FoldedConversationUpdate},
         Agent, AgentLogEntry, AgentOperationDelivery, AgentOperationKind, AgentOperationRecord,
-        AgentStatus, AgentUpdateOutcome, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep,
+        AgentSkillInstallStatus, AgentStatus, AgentUpdateOutcome, Sandbox, SandboxStatus,
     },
     seconds_from_rfc3339,
 };
@@ -148,18 +148,18 @@ impl StaleTurnSettlement {
         if agent.status != AgentStatus::Working
             || agent.requested_stop_reason.is_some()
             || agent.work.cleanup_not_before.is_some()
-            || agent.work.step != AgentWorkStep::None
+            || agent.operation_lease().is_some()
+            || agent
+                .work
+                .live_skills
+                .iter()
+                .any(|skill| skill.status == AgentSkillInstallStatus::Pending)
             || owner.agent_id != agent.id
             || owner.protocol != PROTOCOL_VERSION
             || parent.id != agent.sandbox_id
             || parent.owner != agent.owner
             || parent.status != SandboxStatus::Active
-            || parent.lifecycle.operation.is_some()
-            || parent.work.lease.is_some()
-            || !matches!(
-                parent.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
+            || parent.in_flight_operation().is_some()
             || command.status != AgentResponseStatus::InProgress
             || command_envelope.agent_id != agent.id
             || command_envelope.command.kind() != AgentOperationKind::SendMessage

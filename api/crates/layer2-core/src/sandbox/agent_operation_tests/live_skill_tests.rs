@@ -191,7 +191,6 @@ fn live_skill_persistence_rejects_changed_version_and_forged_admission_confirmat
     );
     assert!(!agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[0].status = AgentSkillInstallStatus::Installed;
-    next.work
-        .schedule(AgentWorkStep::None, next.updated_at.clone());
+    next.work.settle(next.updated_at.clone());
     assert!(!agent_live_skills::is_install_admission(&ready, &next));
 }
