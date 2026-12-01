@@ -29,7 +29,7 @@ trait IdentifiedPayload {
 }
 
 macro_rules! identified_payloads {
-    ($($payload:ty),+ $(,)?) => {
+    ($($payload:ident),+ $(,)?) => {
         $(impl IdentifiedPayload for layer3_adapter::wire::v4::$payload {
             fn rt_op_id(&self) -> &str {
                 &self.rt_op_id
