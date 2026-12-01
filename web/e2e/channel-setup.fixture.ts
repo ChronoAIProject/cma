@@ -3,7 +3,7 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { channelCapabilities, cmaSession, gatewaySession } from '../build/fixtures/eventGateway';
 
 /** `identity` holds the CMA sign-in answer until it settles. */
-export async function setup(
+export async function installChannelSetupFixture(
   page: Page,
   baseURL: string,
   identity?: Promise<unknown>,
@@ -75,6 +75,23 @@ export async function setup(
       return route.fulfill({ json: { items: [], next_cursor: null } });
     return route.fulfill({ status: 404, json: { detail: 'Unexpected local request' } });
   });
+  return writes;
+}
+
+export async function setup(
+  page: Page,
+  baseURL: string,
+  identity?: Promise<unknown>,
+  managedSetup = true,
+  serviceAuthorization = false,
+) {
+  const writes = await installChannelSetupFixture(
+    page,
+    baseURL,
+    identity,
+    managedSetup,
+    serviceAuthorization,
+  );
   await page.goto('/event-gateway');
   await page
     .getByRole('region', { name: 'Channel workspace', exact: true })

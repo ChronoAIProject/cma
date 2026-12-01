@@ -1,9 +1,10 @@
+import { useId } from 'react';
 import { Button } from '../ui/Button';
-import { DeliveryFlow } from './DeliveryFlow';
+import { ChannelNodeContent } from './ChannelNodeContent';
 import type { ChannelNode } from './channelTopology';
 import './ChannelMap.css';
 
-const illustration: readonly (readonly ChannelNode[])[] = [
+const illustration: readonly (readonly [ChannelNode, ...ChannelNode[]])[] = [
   [
     {
       key: 'app',
@@ -51,6 +52,8 @@ export function GatewayWelcome({
   readonly onCreate?: () => void;
   readonly loading?: boolean;
 }) {
+  const titleId = useId();
+  const descriptionId = useId();
   return (
     <section
       className="gateway-welcome"
@@ -71,10 +74,35 @@ export function GatewayWelcome({
         ) : null}
         {loading ? <p role="status">Loading {kind}s…</p> : null}
       </div>
-      <div className="gateway-welcome__diagram" aria-label="Illustrative event journey">
-        <DeliveryFlow groups={illustration} illustrative />
-        <p>From your sources to your agents · An example of what you can connect</p>
-      </div>
+      <figure
+        className="gateway-welcome__diagram"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+      >
+        <div className="gateway-welcome__flow">
+          {illustration.map((group) => (
+            <div className="gateway-welcome__stage" key={group[0].key}>
+              {group.map((node) => (
+                <div
+                  className="channel-map__node channel-map__node--illustration"
+                  key={node.key}
+                  data-kind={node.selection.kind}
+                >
+                  <ChannelNodeContent node={node} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+        <figcaption>
+          <span className="sr-only" id={titleId}>
+            Illustrative event journey
+          </span>
+          <span id={descriptionId}>
+            Custom events and conversations flow through an event channel to a Chrono Agent.
+          </span>
+        </figcaption>
+      </figure>
     </section>
   );
 }

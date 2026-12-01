@@ -20,7 +20,7 @@ import {
   type NodeProps,
   type Edge,
 } from '@xyflow/react';
-import { ChannelNodeIcon } from './ChannelNodeIcon';
+import { ChannelNodeContent } from './ChannelNodeContent';
 import type { ChannelNode, ChannelSelection } from './channelTopology';
 import '@xyflow/react/dist/style.css';
 
@@ -35,20 +35,6 @@ type CardNode = Node<CardData, 'delivery'>;
 function Card({ data }: NodeProps<CardNode>) {
   const { value } = data;
   const label = `${value.key === 'toolsets' ? 'Toolsets' : value.selection.kind === 'producer' ? 'Producer' : value.selection.kind === 'consumer' ? 'Consumer' : 'Channel'}: ${value.title} (${value.subtitle})`;
-  const content = (
-    <>
-      <span className="channel-map__icon" aria-hidden="true" data-identity={value.identity}>
-        <ChannelNodeIcon node={value} />
-      </span>
-      <span className="channel-map__text">
-        <strong title={value.title}>{value.title}</strong>
-        <span title={value.subtitle}>{value.subtitle}</span>
-        <small title={value.detail} data-pending={value.pending || undefined}>
-          {value.detail}
-        </small>
-      </span>
-    </>
-  );
   return (
     <>
       {value.selection.kind !== 'producer' && value.key !== 'toolsets' ? (
@@ -67,14 +53,14 @@ function Card({ data }: NodeProps<CardNode>) {
             data.onSelect?.(value.selection);
           }}
         >
-          {content}
+          <ChannelNodeContent node={value} />
         </button>
       ) : (
         <div
           className="channel-map__node channel-map__node--illustration"
           data-kind={value.selection.kind}
         >
-          {content}
+          <ChannelNodeContent node={value} />
         </div>
       )}
       {value.selection.kind !== 'consumer' ? (
@@ -98,7 +84,6 @@ export function DeliveryFlowCanvas({
   selected,
   onSelect,
   inspectorId,
-  illustrative = false,
 }: {
   readonly groups: readonly (readonly ChannelNode[])[];
   readonly toolsets?: ChannelNode;
@@ -106,7 +91,6 @@ export function DeliveryFlowCanvas({
   readonly selected?: string;
   readonly onSelect?: (selection: ChannelSelection) => void;
   readonly inspectorId?: string;
-  readonly illustrative?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [stacked, setStacked] = useState(false);
@@ -226,12 +210,7 @@ export function DeliveryFlowCanvas({
     <div
       ref={container}
       className="delivery-flow"
-      data-illustrative={illustrative || undefined}
-      style={
-        stacked && !illustrative
-          ? { minHeight: overlayHeight + nodes.length * 120 + 120 }
-          : undefined
-      }
+      style={stacked ? { minHeight: overlayHeight + nodes.length * 120 + 120 } : undefined}
     >
       <ReactFlow
         nodes={nodes}
@@ -247,11 +226,7 @@ export function DeliveryFlowCanvas({
         edgesFocusable={false}
         elementsSelectable={false}
         onNodeClick={onSelect ? (_event, node) => onSelect(node.data.value.selection) : undefined}
-        panOnDrag={!illustrative}
-        zoomOnScroll={!illustrative}
-        zoomOnPinch={!illustrative}
         zoomOnDoubleClick={false}
-        preventScrolling={!illustrative}
         ariaLabelConfig={{
           'controls.zoomIn.ariaLabel': 'Zoom in delivery map',
           'controls.zoomOut.ariaLabel': 'Zoom out delivery map',
@@ -260,7 +235,7 @@ export function DeliveryFlowCanvas({
       >
         <ViewportFit container={container} reduced={reduced} padding={padding} />
         <Background gap={24} size={1} />
-        {!illustrative ? <Controls showInteractive={false} fitViewOptions={{ padding }} /> : null}
+        <Controls showInteractive={false} fitViewOptions={{ padding }} />
       </ReactFlow>
       {overlay ? (
         <div ref={overlayElement} className="delivery-flow__overlay">

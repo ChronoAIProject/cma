@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { setup } from './channel-setup.fixture';
+import { installChannelSetupFixture, setup } from './channel-setup.fixture';
 import { registerRedesignChannelCases } from './redesign-channel.cases';
 import { registerChannelActivityAccessibilityCases } from './channel-activity-accessibility.cases';
 import { registerChannelAdmissionCases } from './channel-admission.cases';
@@ -380,6 +380,48 @@ for (const width of [390, 1600]) {
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       await exerciseListDeletion(page, 'Route IDs');
       await exerciseListDeletion(page, 'Service scope');
+      expect(writes).toEqual([]);
+    });
+
+    test(`LOCAL welcome illustration has text semantics at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const writes = await installChannelSetupFixture(page, baseURL!);
+      await page.goto('/event-gateway');
+      const workspace = page.getByRole('region', { name: 'Channel workspace', exact: true });
+      const figure = workspace.getByRole('figure', { name: 'Illustrative event journey' });
+      for (const load of ['initial', 'reload']) {
+        if (load === 'reload') await page.reload();
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await expect(figure).toBeVisible();
+        await expect(figure).toMatchAriaSnapshot(`
+          - figure "Illustrative event journey":
+            - strong: Your application
+            - strong: Your conversations
+            - strong: Event channel
+            - strong: Chrono Agent
+        `);
+        await expect(figure).toHaveAccessibleDescription(
+          'Custom events and conversations flow through an event channel to a Chrono Agent.',
+        );
+        await expect(workspace.getByRole('application')).toHaveCount(0);
+        await expect(
+          figure.locator('a[href], button, input, select, textarea, [contenteditable], [tabindex]'),
+        ).toHaveCount(0);
+        await workspace.getByRole('button', { name: 'New channel', exact: true }).focus();
+        await page.keyboard.press('Tab');
+        expect(await figure.evaluate((element) => element.contains(document.activeElement))).toBe(
+          false,
+        );
+      }
+      expect(await figure.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+      await figure.screenshot({ path: info.outputPath('welcome-illustration.png') });
       expect(writes).toEqual([]);
     });
   }
