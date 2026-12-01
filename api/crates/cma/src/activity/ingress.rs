@@ -11,7 +11,14 @@ use layer2_core::{
     ActivityChannel, ActivityOutcome, ActivityRecord, ActivityService, ActivityTarget, DetailKey,
     StoreError, ACTIVITY_OUTCOME_UNCONFIRMED,
 };
-use std::{sync::Arc, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tokio::sync::Semaphore;
 use tower_http::request_id::RequestId;
 
@@ -24,6 +31,8 @@ pub(super) struct AuditedPeerHop;
 pub(crate) struct Admission {
     activity: Arc<ActivityService>,
     slots: Semaphore,
+    occurrence_namespace: uuid::Uuid,
+    occurrence_sequence: AtomicU64,
     relay: Option<Arc<crate::agent_manager::relay::Relay>>,
 }
 
@@ -35,8 +44,25 @@ impl Admission {
         Arc::new(Self {
             activity: recorder.activity.clone(),
             slots: Semaphore::new(IN_FLIGHT),
+            occurrence_namespace: uuid::Uuid::new_v4(),
+            occurrence_sequence: AtomicU64::new(0),
             relay: relay.cloned(),
         })
+    }
+
+    fn occurrence_id(&self) -> String {
+        // Each arrival needs its own audit record even when the operation's
+        // ingress key elects the same durable work. Preserve the UUID wire shape.
+        let sequence = self.occurrence_sequence.fetch_add(1, Ordering::Relaxed);
+        let mut digest = Sha256::new();
+        digest.update(self.occurrence_namespace.as_bytes());
+        digest.update(sequence.to_be_bytes());
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&digest.finalize()[..16]);
+        uuid::Builder::from_random_bytes(bytes)
+            .into_uuid()
+            .hyphenated()
+            .to_string()
     }
 }
 
@@ -89,7 +115,7 @@ pub(crate) async fn audit(
     let target = matched_target(route, request.uri().path());
     let route = route.to_owned();
     let method = request.method().clone();
-    let key = uuid::Uuid::new_v4().hyphenated().to_string();
+    let key = admission.occurrence_id();
     let header = HeaderValue::from_str(&key).expect("UUID is an HTTP header value");
     let reported_channel = match request
         .headers()
