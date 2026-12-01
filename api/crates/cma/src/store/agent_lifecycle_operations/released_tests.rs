@@ -28,7 +28,7 @@ fn plain_sandbox(owner: &str, key: &str, operation_id: &str) -> Sandbox {
         runtime_image: None,
         cpu_millis: 2_000,
         memory_mib: 4_096,
-        nyxid_services: vec![],
+        service_scopes: vec![],
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: 16,

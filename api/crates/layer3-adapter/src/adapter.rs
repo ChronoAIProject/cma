@@ -293,6 +293,14 @@ pub trait SandboxAdapter: Send + Sync {
         Err(unsupported("runtime bootstrap is unavailable"))
     }
 
+    async fn bootstrap_prepared_runtime(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &v4::BootstrapPreparedRuntimeRequest,
+    ) -> Result<v4::BootstrapPreparedRuntimeResponse> {
+        Err(unsupported("prepared runtime bootstrap is unavailable"))
+    }
+
     async fn initialize_workspace(
         &self,
         _handle: &RuntimeHandle,

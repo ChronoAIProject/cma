@@ -3,7 +3,7 @@ use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentStatus, AgentWorkState,
     AgentWorkStep, ResolvedAgentSkill, SandboxModelError,
 };
-use crate::profiles::SkillRef;
+use crate::profiles::{AgentProvider, SkillRef};
 use crate::{now_rfc3339, AgentId, Caller};
 use serde::{Deserialize, Serialize};
 
@@ -82,7 +82,7 @@ fn valid_reference(reference: &SkillRef) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        && !matches!(id, "nyxid" | "ornn-agent-manual-cli")
+        && !AgentProvider::reserved_skill_ids().any(|reserved| reserved == id)
         && reference.version.as_ref().is_some_and(|v| {
             !v.is_empty()
                 && !v.starts_with('@')

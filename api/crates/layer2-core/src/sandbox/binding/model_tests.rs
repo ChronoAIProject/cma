@@ -94,7 +94,7 @@ fn metadata_reconfiguration_preserves_generation_and_never_schedules_cleanup() {
                 .as_mut()
                 .unwrap()
                 .sandbox
-                .nyxid_services
+                .service_scopes
                 .push(crate::ServiceId::new("extra")),
             "resources" => profile.environment.as_mut().unwrap().sandbox.cpu_millis += 250,
             "workspace" => profile
