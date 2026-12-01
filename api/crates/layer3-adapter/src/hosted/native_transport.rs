@@ -407,7 +407,7 @@ impl ProviderHostedControlTransport {
             );
         }
         let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_status(status.as_u16()));
-        if !status.is_success() {
+        if !status.is_success() && !endpoint.expects_mutation_response() {
             let desktop_state = if status == http::StatusCode::SERVICE_UNAVAILABLE {
                 crate::desktop_ownership::wire::desktop_refusal_state(response.headers())
             } else {
@@ -423,6 +423,13 @@ impl ProviderHostedControlTransport {
                 lease,
             });
         }
+        // Only the mutation decoder needs error bodies. Its allowlisted
+        // fields are interpreted separately from untrusted diagnostic detail.
+        let limit = if status.is_success() {
+            limit
+        } else {
+            limit.min(super::super::provider_http::MUTATION_REFUSAL_BYTES)
+        };
         if response
             .headers()
             .get(http::header::CONTENT_LENGTH)

@@ -149,42 +149,29 @@ async fn native_lifecycle_sweep_yields_after_retry_without_replaying_effects_bef
 }
 
 #[tokio::test]
-async fn native_lifecycle_sweep_respects_active_lease_and_rejects_stale_completion() {
-    let (f, active, now, worker) = active_fixture().await;
-    schedule_pause(&f, &active, now).await;
-    worker.run_one(&active.id, now).await.unwrap();
-    worker.run_one(&active.id, now).await.unwrap();
-    let expires = now + Duration::from_secs(2);
-    let stale = f
-        .harness
-        .store
-        .claim_sandbox_work(&active.id, "chained", rfc3339_at(now), rfc3339_at(expires))
-        .await
-        .unwrap()
-        .unwrap();
-    let before = f.backend.calls.snapshot();
-    assert_eq!(worker.run_due(now).await.unwrap(), 0);
-    assert_eq!(f.backend.calls.snapshot(), before);
-    assert_eq!(worker.run_due(expires).await.unwrap(), 1);
-    let paused = f.harness.stored(&active.id).await;
-    assert_eq!(paused.status, SandboxStatus::Paused);
-    let completed = f.backend.calls.snapshot();
-    assert!(worker
-        .execute_claimed_for_test(stale, expires)
-        .await
-        .is_err());
-    assert_eq!(f.harness.stored(&active.id).await, paused);
-    assert_eq!(f.backend.calls.snapshot(), completed);
-}
-
-#[tokio::test]
 async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
     let (f, active, now, worker) = active_fixture().await;
     schedule_pause(&f, &active, now).await;
     worker.run_due(now).await.unwrap();
     let paused = f.harness.stored(&active.id).await;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let admitted_at_ms = i64::try_from(
+        now.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        paused.operation_lease(),
+        format!("retire:{}", paused.id),
+        MajorOpKind::RetireSandbox,
+        "fixture-member".into(),
+        admitted_at_ms,
+    )
+    .unwrap();
     let mut retiring = paused.clone();
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
+    retiring.begin_retirement(rfc3339_at(now), lease).unwrap();
     f.harness
         .store
         .save_sandbox(paused.revision, retiring)
@@ -200,6 +187,7 @@ async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
     );
     assert!(retired.lifecycle.home.as_ref().unwrap().released);
     assert!(retired.lifecycle.suspended_runtime.is_none());
-    assert_eq!(retired.work.step, SandboxWorkStep::WaitForPurge);
+    assert!(retired.in_flight_operation().is_none());
+    assert!(stamp_time(retired.purge_after.as_deref().unwrap()) > now);
     assert_eq!(worker.run_due(now).await.unwrap(), 0);
 }

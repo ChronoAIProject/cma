@@ -78,19 +78,16 @@ it('does not open a late Agent observation after the owner closes creation', asy
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toContain('same-key');
 });
 
-it.each(['provisioning', 'installing'] as const)(
-  'opens the admitted bootstrap Agent during parent %s with its actual Starting status',
-  async (status) => {
-    const client = clientFor({
-      readAgent: async () => BOOTSTRAP_AGENT,
-      readSandbox: async () => ({ ...bootstrapSandbox(status), owner: 'owner' }),
-    });
-    const view = show(client, 'wsp_1', 'sbx_1');
-    await advance();
-    expect(view.onCreated).toHaveBeenCalledExactlyOnceWith({ id: 'agt_1', status: 'starting' });
-    expect(client.createAgentLifecycle).not.toHaveBeenCalled();
-  },
-);
+it('opens the admitted bootstrap Agent during provisioning with its actual Starting status', async () => {
+  const client = clientFor({
+    readAgent: async () => BOOTSTRAP_AGENT,
+    readSandbox: async () => ({ ...bootstrapSandbox(), owner: 'owner' }),
+  });
+  const view = show(client, 'wsp_1', 'sbx_1');
+  await advance();
+  expect(view.onCreated).toHaveBeenCalledExactlyOnceWith({ id: 'agt_1', status: 'starting' });
+  expect(client.createAgentLifecycle).not.toHaveBeenCalled();
+});
 
 it.each([
   [
@@ -184,7 +181,7 @@ it.each([
       ...active,
       lifecycle: {
         ...active.lifecycle!,
-        operation: { purpose: 'pause', phase: 'pause_agents', startedAt: starting.createdAt },
+        operation: { opKind: 'pause_sandbox', phase: 'executing', opId: starting.createdAt },
       },
     },
   ],

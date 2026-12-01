@@ -15,7 +15,7 @@ fn release(key: &str, lane: &str, name: &str, digit: &str, desktop: &str) -> Val
             "uri": format!("{name}@sha256:{}", digit.repeat(64)),
             "labels": {
                 "org.opencontainers.image.revision": source,
-                "dev.chrono.cma.runtime-contract": "4",
+                "dev.chrono.cma.runtime-contract": layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
                 "dev.chrono.cma.runtime-bootstrap": "1",
                 "dev.chrono.cma.home-layout": "2",
                 "dev.chrono.cma.runtime-desktop": desktop
@@ -277,6 +277,11 @@ fn catalog_checks_runtime_contract_bootstrap_home_and_desktop_lane() {
             "{label}"
         );
     }
+    let mut old_contract = agent();
+    old_contract["image"]["labels"]["dev.chrono.cma.runtime-contract"] = json!("3");
+    assert!(native_runtime(Some(&json!([old_contract]).to_string()))
+        .unwrap_err()
+        .contains(CATALOG));
     let mut wrong_lane = agent();
     wrong_lane["lane"] = json!("debian_desktop");
     assert!(native_runtime(Some(&json!([wrong_lane]).to_string()))

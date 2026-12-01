@@ -1,16 +1,27 @@
+use super::cleanup_scheduling_tests::ScopedDeleteFixture;
+use super::connection_recovery_cases::settled_agent_fence;
+use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
 use super::*;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::{Authorization, Caller, Capability};
+use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_startup() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let (fixture, receiver) = scoped_receiver().await;
+    let harness = &fixture.harness;
     let original = harness.admit("worktree-recovery", vec![]).await;
-    harness.backend.fail_next(
-        WireOperation::AddWorktree,
-        "runtime_mutation_outcome_unknown",
-        "worktree addition left partial or mismatched Git state; explicit recovery is required",
+    let operation = fixture.lease(&original.id).await;
+    assert_eq!(operation.op_kind, MajorOpKind::StartAgent);
+    receiver.refuse(
+        ReceiverEffect::Open,
+        AdapterError::Rejected(
+            "worktree addition left partial or mismatched Git state; explicit recovery is required"
+                .into(),
+        ),
     );
-    harness.run(&original.id, harness.now).await;
+    fixture.run(&fixture.candidate(&original.id).await).await;
     let failed = harness.stored(&original.id).await;
     assert_eq!(failed.status, AgentStatus::Failed);
     assert_eq!(
@@ -45,7 +56,14 @@ async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_start
         next.work.worktree_recoveries[0].original_worktree,
         original_worktree
     );
-    let ready = harness.drive_ready(&original.id).await;
+    let recovery = fixture.lease(&original.id).await;
+    assert_eq!(recovery.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(recovery.phase, OpExecPhase::Executing);
+    assert_ne!(recovery.op_id, operation.op_id);
+    assert!(recovery.op_fence > operation.op_fence);
+    fixture.run(&fixture.candidate(&original.id).await).await;
+    let ready = harness.stored(&original.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
     assert!(ready.conversation.conversation_id.is_some());
     assert_eq!(
         ready.work.worktree_recoveries,
@@ -62,93 +80,77 @@ async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_start
     assert_eq!(retained.branch, original_worktree.branch);
     let logs = harness.store.agent_log(&ready.id, 0, 100).await.unwrap();
     assert_eq!(&logs[..old_logs.len()], &old_logs);
-    let requests = harness.backend.requests().await;
+    let requests = receiver.mutations();
     let additions = requests
         .iter()
-        .filter_map(|(_, request)| match request {
-            layer3_adapter::wire::RequestFrame::AddWorktree(value) => {
-                Some(value.request.name.as_str())
+        .filter_map(|request| match request {
+            HostedMutation::OpenComplete(value) => {
+                Some(value.request.resources.worktree.name.as_str())
             }
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(additions, ["wt-1", "wt-2"]);
-    assert!(!requests.iter().any(|(_, request)| matches!(
-        request,
-        layer3_adapter::wire::RequestFrame::RemoveWorktree(_)
-    )));
+    assert!(!requests
+        .iter()
+        .any(|request| matches!(request, HostedMutation::PurgeSlot(_))));
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn published_agent_stop_does_not_wait_for_old_connection_lease_and_fences_old_publication() {
-    use layer2_core::sandbox::store::{AgentStopRequest, AgentWorkMutation, SandboxStoreError};
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    use layer2_core::agent_ownership::AgentPlacementTarget;
+    use layer2_core::sandbox::store::AgentStopRequest;
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
     let agent = harness.admit("stop-published-lease", vec![]).await;
-    let mut ready = harness.drive_ready(&agent.id).await;
-    let expected = ready.revision;
-    ready
-        .work
-        .schedule(AgentWorkStep::PublishConnection, rfc3339_at(harness.now));
-    ready.revision += 1;
-    harness
-        .store
-        .save_agent(expected, ready.clone())
-        .await
-        .unwrap();
-    let stale = harness
-        .store
-        .claim_agent_work(
-            &agent.id,
-            "old-connection-worker",
-            rfc3339_at(harness.now),
-            rfc3339_at(harness.now + Duration::from_secs(18 * 60)),
-        )
+    let candidate = fixture.candidate(&agent.id).await;
+    fixture.run(&candidate).await;
+    let ready = harness.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let original_fence = settled_agent_fence(&fixture, &agent.id).await;
+    let owner = fixture
+        .coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: ready.id.clone(),
+            sandbox_id: ready.sandbox_id.clone(),
+        })
         .await
         .unwrap()
         .unwrap();
-    let stop_at = harness.now + Duration::from_secs(1);
-    let stopped = harness
+    let witness = harness
+        .store
+        .read_runtime_attachment(&owner.token, None)
+        .await
+        .unwrap()
+        .expect("Ready attachment witness before Stop");
+    assert_eq!(witness.attachment.authority_fence, original_fence);
+
+    let stopping = harness
         .store
         .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&stale),
+            target: AgentControlTarget::from(&ready),
             reason: AgentStopReason::BindingRetired,
-            requested_at: rfc3339_at(stop_at),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap()
         .into_agent();
-    assert!(stopped.work.cleanup_not_before.is_none());
-    let old_fence = stale.work.lease.as_ref().unwrap().fence;
-    let mut late = stale.clone();
-    late.work
-        .advance(
-            "old-connection-worker",
-            old_fence,
-            AgentWorkStep::None,
-            rfc3339_at(stop_at),
-        )
-        .unwrap();
-    late.revision += 1;
-    assert_eq!(
-        harness
-            .store
-            .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision: stale.revision,
-                holder: "old-connection-worker".into(),
-                fence: old_fence,
-                agent: late,
-                worktree: None,
-                appended_at: rfc3339_at(stop_at),
-                sandbox_event: None,
-                agent_logs: vec![],
-            })
-            .await
-            .unwrap_err(),
-        SandboxStoreError::Conflict
-    );
-    for _ in 0..3 {
-        assert!(harness.worker.run_one(&agent.id, stop_at).await.unwrap());
-    }
+    assert_eq!(stopping.status, AgentStatus::Stopping);
+    assert!(stopping.work.cleanup_not_before.is_none());
+    let stop = fixture.lease(&agent.id).await;
+    assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
+    assert!(stop.op_fence > original_fence);
+    assert!(harness
+        .store
+        .read_runtime_attachment(&owner.token, None)
+        .await
+        .unwrap()
+        .is_none());
+
+    fixture.run(&candidate).await;
     let terminal = harness.stored(&agent.id).await;
     assert_eq!(terminal.status, AgentStatus::Stopped);
     assert_eq!(terminal.stop_reason, Some(AgentStopReason::BindingRetired));
@@ -164,4 +166,5 @@ async fn published_agent_stop_does_not_wait_for_old_connection_lease_and_fences_
         .unwrap()
         .homes
         .contains_key(&AgentSlot::new(agent.id.to_string())));
+    fixture.database.drop().await.unwrap();
 }

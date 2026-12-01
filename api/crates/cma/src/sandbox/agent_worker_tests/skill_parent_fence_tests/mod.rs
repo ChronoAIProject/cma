@@ -16,6 +16,19 @@ mod store;
 use fixture::ProbeFixture;
 use store::ProbeStore;
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn live_skill_install_replays_pinned_material_after_lost_response() {
+    super::exercise_live_skill_install_replays_pinned_material_after_lost_response().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_native_session_reaches_ready_through_owned_home_intent() {
+    super::super::warm_handoff_tests::prepared_native_session_reaches_ready_through_owned_home_intent()
+        .await;
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Case {
     KnownAbort,
@@ -51,6 +64,7 @@ async fn run(case: Case, segmented: bool) {
         app,
         database,
         observation,
+        faults,
     } = fixture::create(case, segmented).await;
     let ownership = if matches!(case, Case::Owner) {
         let store = Arc::new(MongoAgentOwnership::open(&admin, &database).await.unwrap());
@@ -129,7 +143,8 @@ async fn run(case: Case, segmented: bool) {
     crate::store::test_visibility::majority_barrier(&admin, &database).await;
     let saved = h.stored(&claimed.id).await;
     let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
-    let requests = h.backend.install_skill_requests();
+    let mut requests = h.backend.install_skill_requests();
+    requests.extend(faults.refused_skills.lock().unwrap().iter().cloned());
     let installs = requests.len();
     let terminals = logs
         .iter()
@@ -171,16 +186,7 @@ async fn run(case: Case, segmented: bool) {
         super::skill_material_tests::install_skill_key(&claimed).as_str()
     );
     assert_eq!(saved.profile, claimed.profile);
-    if matches!(case, Case::Delete) {
-        assert!(saved.work.receipts.starts_with(&claimed.work.receipts));
-        assert!(saved
-            .work
-            .receipts
-            .iter()
-            .any(|receipt| receipt.step == AgentWorkStep::CloseProcess));
-    } else {
-        assert_eq!(saved.work.receipts, claimed.work.receipts);
-    }
+    assert_eq!(saved.work.original_open, claimed.work.original_open);
     assert_eq!(
         saved.conversation.conversation_id,
         claimed.conversation.conversation_id

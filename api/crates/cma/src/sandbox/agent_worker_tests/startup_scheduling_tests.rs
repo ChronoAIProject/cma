@@ -29,7 +29,12 @@ pub(super) async fn try_claim_memory_startup(
         .store
         .claim_in(&scope, &candidate, SystemTime::now(), None)
         .await
-        .unwrap()
+        .unwrap_or_else(|error| {
+            panic!(
+                "startup claim failed: {} ({:?})",
+                error.store_error, error.detail
+            )
+        })
 }
 
 pub(super) async fn memory_startup_receipt(
@@ -64,7 +69,7 @@ pub(super) async fn memory_startup_receipt(
         &CodexConfig::default(),
     )
     .unwrap();
-    let request_sha256 = harness.store.pin_startup_open(claim, &payload).unwrap();
+    let request_sha256 = layer2_core::profiles::content_digest(&payload).unwrap();
     let status = harness
         .adapter
         .runtime_status(&harness.runtime)
@@ -121,8 +126,8 @@ pub(super) async fn memory_startup_receipt(
 async fn worker_dispatch_fits_the_default_tokio_stack() {
     let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
     let mut agent = harness.admit("startup-stack-budget", Vec::new()).await;
-    // Even the no-op branch used to reserve space for all step constructors.
-    agent.work.step = AgentWorkStep::None;
+    // A stale observation must fit on the same stack as a runnable claim.
+    agent.revision += 1;
     let worker = harness.worker.clone();
     let now = harness.now;
     std::thread::Builder::new()
@@ -143,80 +148,87 @@ async fn worker_dispatch_fits_the_default_tokio_stack() {
 }
 
 #[tokio::test]
-async fn fresh_agent_startup_drains_to_ready_with_each_effect_receipted_once() {
+async fn fresh_agent_startup_publishes_one_open_for_its_worktree_home_and_conversation() {
+    use layer2_core::sandbox::store::AgentStartupPublication;
+
     let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
     let admitted = harness.admit("fresh-scheduled", vec![]).await;
     assert!(admitted.work.warm_conversation_id.is_none());
-    assert!(harness
-        .worker
-        .run_scheduled(&admitted.id, harness.now)
-        .await
-        .unwrap());
+    let claim = claim_memory_startup(&harness, &admitted).await;
+    let proof = memory_startup_receipt(&harness, &claim).await;
+    let repeated = memory_startup_receipt(&harness, &claim).await;
+    assert_eq!(repeated, proof);
+    let now = rfc3339_at(SystemTime::now());
+    assert_eq!(
+        harness
+            .store
+            .publish_startup_ready(&claim, &proof, &now)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
+    );
+    assert_eq!(
+        harness
+            .store
+            .publish_startup_ready(&claim, &proof, &now)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Replayed
+    );
     let ready = harness.stored(&admitted.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.step, AgentWorkStep::None);
-    assert!(ready.conversation.conversation_id.is_some());
-    assert!(ready.work.cleanup_debt.is_empty());
+    assert!(ready.operation_lease().is_none());
     assert_eq!(
-        ready
-            .work
-            .receipts
-            .iter()
-            .map(|r| r.step)
-            .collect::<Vec<_>>(),
-        [
-            AgentWorkStep::AddWorktree,
-            AgentWorkStep::MaterializeHome,
-            AgentWorkStep::OpenConversation,
-        ]
+        ready.conversation.conversation_id.as_deref(),
+        Some(proof.conversation_id.as_str())
+    );
+    assert_eq!(
+        ready.conversation.runtime_generation,
+        Some(proof.runtime_generation)
     );
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert_eq!(snapshot.worktrees.len(), 1);
     assert_eq!(snapshot.homes.len(), 1);
+    assert_eq!(snapshot.agents.len(), 1);
 }
 
 #[tokio::test]
-async fn startup_drain_stops_at_retry_deadline_and_resumes_without_repeating_worktree() {
-    let skills = ScriptedSkills::new([
-        Err(AgentSkillResolutionError::Unavailable("outage".into())),
-        Ok(vec![]),
-    ]);
-    let harness = Harness::new(skills.clone()).await;
+async fn startup_drain_stops_at_retry_deadline_without_issuing_open_early() {
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
     let admitted = harness.admit("scheduled-retry", vec![]).await;
-    assert!(harness
-        .worker
-        .run_scheduled(&admitted.id, harness.now)
+    let mut pending = admitted.clone();
+    pending.revision += 1;
+    pending.work.ready_at = rfc3339_at(SystemTime::now() + Duration::from_secs(30));
+    harness
+        .store
+        .save_agent(admitted.revision, pending.clone())
         .await
-        .unwrap());
-    let pending = harness.stored(&admitted.id).await;
-    assert_eq!(pending.status, AgentStatus::Starting);
-    assert_eq!(pending.work.step, AgentWorkStep::MaterializeHome);
-    assert_eq!(pending.work.attempts, 1);
-    assert_eq!(skills.calls.load(Ordering::Relaxed), 1);
-    assert!(pending.conversation.conversation_id.is_none());
-    assert_eq!(pending.work.receipts.len(), 1);
-    assert_eq!(pending.work.receipts[0].step, AgentWorkStep::AddWorktree);
-    assert!(!harness
-        .worker
-        .run_scheduled(&admitted.id, harness.now)
-        .await
-        .unwrap());
-    let retry_at = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&pending.work.ready_at).unwrap());
-    assert!(harness
-        .worker
-        .run_scheduled(&admitted.id, retry_at)
-        .await
-        .unwrap());
-    let ready = harness.stored(&admitted.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.step, AgentWorkStep::None);
-    assert_eq!(skills.calls.load(Ordering::Relaxed), 2);
-    assert_eq!(ready.work.receipts.len(), 3);
-    assert_eq!(ready.work.receipts[0], pending.work.receipts[0]);
+        .unwrap();
+    assert!(try_claim_memory_startup(&harness, &pending).await.is_none());
+    assert_eq!(harness.stored(&admitted.id).await, pending);
+    let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    assert!(snapshot.worktrees.is_empty());
+    assert!(snapshot.homes.is_empty());
+    assert!(snapshot.agents.is_empty());
+
+    let revision = pending.revision;
+    pending.revision += 1;
+    pending.work.ready_at = rfc3339_at(SystemTime::now());
+    harness.store.save_agent(revision, pending).await.unwrap();
+    let claim = claim_memory_startup(&harness, &admitted).await;
+    assert_eq!(
+        claim.lease.op_id,
+        admitted
+            .operation_lease()
+            .expect("admitted startup custody")
+            .op_id
+    );
+    let proof = memory_startup_receipt(&harness, &claim).await;
+    assert_eq!(proof, memory_startup_receipt(&harness, &claim).await);
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert_eq!(snapshot.worktrees.len(), 1);
     assert_eq!(snapshot.homes.len(), 1);
+    assert_eq!(snapshot.agents.len(), 1);
 }
 
 #[tokio::test]

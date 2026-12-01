@@ -1,22 +1,300 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use layer3_adapter::agent_capacity_recovery::{
     CapacityRecoveryError, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
 };
-use layer3_adapter::wire::{AgentHomeReceipt, AgentHomeRemoveReceipt, AgentOpenReceipt};
-use layer3_adapter::{AgentCloseRequest, AgentHomeRemoveRequest, AgentSlot};
+use layer3_adapter::wire::v4::{
+    PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt, ReopenAgent,
+};
+use layer3_adapter::{AgentHomePlan, AgentSlot};
 
+use crate::agent_home::StagedHome;
+
+use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, HomeAdoption, SlotBinding};
+use super::agent::slot_v4::finality;
+use super::agent_resources::{slot_home_plan, slot_workspace};
 use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
-use crate::mutation_journal::Subject;
-use crate::mutation_store::{Pending, Ticket};
+use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
+use crate::workspace_removal_paths::{self, Presence};
 
 impl Supervisor {
+    /// Prove prior writer absence before any sibling launches. Return binding
+    /// faults per slot so the batch can continue with independently valid slots.
+    pub(crate) async fn clear_prior_batch_slot_writers(
+        &self,
+        permit: &MutationPermit,
+        agents: &[ReopenAgent],
+    ) -> Fenced<BTreeMap<AgentSlot, RuntimeError>> {
+        if !matches!(permit.scope(), MutationScope::Sandbox) {
+            return Err(invalid_slot_record());
+        }
+        let mut prior = Vec::new();
+        let mut faults = BTreeMap::new();
+        for agent in agents {
+            let binding = SlotBinding::read(&self.config, &agent.agent_id);
+            match binding {
+                Ok(Some(binding)) if matches_retained_plan(&self.config, &binding, agent) => {
+                    if binding
+                        .writer
+                        .as_ref()
+                        .is_some_and(|writer| writer.boot != self.boot_id)
+                    {
+                        prior.push(binding);
+                    }
+                }
+                _ => {
+                    faults.insert(agent.agent_id.clone(), invalid_slot_record());
+                }
+            }
+        }
+        if prior.is_empty() {
+            return Ok(Ok(faults));
+        }
+        self.writer_boundary
+            .require_no_writers()
+            .map_err(finality)?;
+        let config = self.config.clone();
+        self.mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || {
+                for previous in prior {
+                    match SlotBinding::read(&config, &previous.slot) {
+                        Ok(Some(mut current)) if current.same_writer_lineage(&previous) => {
+                            current.writer = None;
+                            if current.write(&config).is_err() {
+                                faults.insert(current.slot, invalid_slot_record());
+                            }
+                        }
+                        _ => {
+                            faults.insert(previous.slot, invalid_slot_record());
+                        }
+                    }
+                }
+                Ok(faults)
+            })
+            .await
+    }
+
+    pub(crate) async fn prepare_agent_resources_effect(
+        &self,
+        permit: &MutationPermit,
+        _started: bool,
+        request: PrepareAgentResourcesPayload,
+    ) -> Fenced<PrepareAgentResourcesReceipt> {
+        let slot = request.resources.agent_id.clone();
+        let workspace = slot_workspace(permit, &slot)?;
+        let mut binding =
+            SlotBinding::read(&self.config, &slot)?.ok_or_else(invalid_slot_record)?;
+        binding.require_workspace(workspace)?;
+        if binding.worktree != request.resources.worktree
+            || binding.conversation.as_ref() != Some(&request.conversation_id)
+            || workspace_removal_paths::inspect_live(
+                &self.config.home,
+                workspace,
+                &binding.worktree.workspace,
+            )? != Presence::Original
+        {
+            return Err(invalid_slot_record());
+        }
+        let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
+        binding
+            .worktree_identity
+            .ok_or_else(invalid_slot_record)?
+            .require(Path::new(&resources.worktree_path))?;
+        let observed_home = DirectoryIdentity::inspect(Path::new(&resources.home))?
+            .ok_or_else(invalid_slot_record)?;
+        if binding.home_identity != Some(observed_home)
+            && binding
+                .home_adoption
+                .as_ref()
+                .is_none_or(|adoption| adoption.replacement != observed_home)
+        {
+            return Err(invalid_slot_record());
+        }
+        let plan = slot_home_plan(&request.rt_op_id, request.resources);
+        if let Err(refusal) = self.check_slot_publication(permit).await? {
+            return Ok(Err(refusal));
+        }
+        self.install_credential(&request.rt_op_id, &request.credential)
+            .await?;
+        if binding.home_adoption.is_none()
+            && binding.home_plan_digest.as_ref() == Some(&plan.request_sha256)
+        {
+            let process = self
+                .agents
+                .read()
+                .await
+                .get(&slot)
+                .and_then(|agent| agent.slot.clone());
+            if let Some(process) = process.filter(|process| {
+                process.accepting_attachments()
+                    && process.launch.program == request.launch.program
+                    && process.launch.args == request.launch.args
+                    && process.launch.env == request.launch.env
+                    && binding.writer.as_ref().is_some_and(|writer| {
+                        writer.boot == self.boot_id
+                            && writer.operation == process.launch.operation_id
+                    })
+            }) {
+                let conversation = process.confirm(Some(&request.conversation_id)).await?;
+                let config = self.config.clone();
+                let operation = request.rt_op_id;
+                return self
+                    .mutations
+                    .mutation_ledger()?
+                    .publish_mutation(permit, move || {
+                        binding.operation = operation.clone();
+                        binding.write(&config)?;
+                        process.publish_operation(operation.clone());
+                        Ok(PrepareAgentResourcesReceipt {
+                            rt_op_id: operation,
+                            resources,
+                            conversation_id: conversation,
+                            output_stream_id: process.bridge.retained_output.stream_id(),
+                        })
+                    })
+                    .await;
+            }
+        }
+        if binding.operation != request.rt_op_id {
+            if binding.home_adoption.as_ref().is_some_and(|adoption| {
+                adoption.operation != request.rt_op_id
+                    || adoption.plan_digest != plan.request_sha256
+            }) {
+                return Err(invalid_slot_record());
+            }
+            if binding
+                .home_adoption
+                .as_ref()
+                .is_none_or(|adoption| !adoption.populated)
+            {
+                if let Err(refusal) = self.stop_owned_slot(permit, &slot).await? {
+                    return Ok(Err(refusal));
+                }
+                binding.writer = None;
+                let (mut staged_binding, stage) = match self
+                    .reserve_slot_home_stage(permit, binding, &plan, true)
+                    .await?
+                {
+                    Ok(reserved) => reserved,
+                    Err(refusal) => return Ok(Err(refusal)),
+                };
+                crate::agent_home::populate_home_stage(&self.config, &self.http, &plan, &stage)
+                    .await?;
+                crate::conversation::stage_retained(
+                    &stage.target,
+                    &stage.staging,
+                    &request.conversation_id.0,
+                )?;
+                let adoption = staged_binding
+                    .home_adoption
+                    .as_mut()
+                    .ok_or_else(invalid_slot_record)?;
+                adoption.replacement.require(&stage.staging)?;
+                adoption.populated = true;
+                if let Err(refusal) = self
+                    .write_slot_binding(permit, staged_binding.clone())
+                    .await?
+                {
+                    return Ok(Err(refusal));
+                }
+                binding = staged_binding;
+            }
+            let config = self.config.clone();
+            if let Err(refusal) = self
+                .mutations
+                .mutation_ledger()?
+                .publish_mutation(permit, move || binding.publish_home_adoption(&config))
+                .await?
+            {
+                return Ok(Err(refusal));
+            }
+        }
+        let conversation = match self
+            .confirm_slot_process(
+                permit,
+                &request.rt_op_id,
+                &resources,
+                request.launch,
+                Some(&request.conversation_id),
+            )
+            .await?
+        {
+            Ok(conversation) => conversation,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        Ok(Ok(PrepareAgentResourcesReceipt {
+            rt_op_id: request.rt_op_id,
+            resources,
+            conversation_id: conversation,
+            output_stream_id: self
+                .bridge(slot.as_str())
+                .await
+                .ok_or_else(invalid_slot_record)?
+                .retained_output
+                .stream_id(),
+        }))
+    }
+
+    pub(in crate::supervisor) async fn reserve_slot_home_stage(
+        &self,
+        permit: &MutationPermit,
+        mut binding: SlotBinding,
+        plan: &AgentHomePlan,
+        replacing: bool,
+    ) -> Fenced<(SlotBinding, StagedHome)> {
+        let config = self.config.clone();
+        let plan = plan.clone();
+        self.mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || {
+                if let Some(previous) = &binding.home_adoption {
+                    if previous.operation != plan.operation_id
+                        || previous.plan_digest != plan.request_sha256
+                        || previous.populated
+                    {
+                        return Err(invalid_slot_record());
+                    }
+                    let old_path = crate::agent_home::adoption_stage_path(
+                        &config,
+                        binding.slot.as_str(),
+                        &previous.operation,
+                        previous.stage_attempt,
+                    );
+                    if let Some(owned) = super::agent::receipts::owned_if_present(
+                        &config.home,
+                        &old_path,
+                        Some(previous.replacement),
+                    )? {
+                        crate::workspace_source::trash::atomic_move_to_trash(
+                            &config.home,
+                            &owned,
+                            &previous.operation,
+                        )?;
+                    }
+                }
+                let (stage, stage_attempt) =
+                    crate::agent_home::create_home_stage(&config, &plan, replacing)?;
+                binding.home_adoption = Some(HomeAdoption {
+                    operation: plan.operation_id,
+                    replacement: DirectoryIdentity::inspect(&stage.staging)?
+                        .ok_or_else(invalid_slot_record)?,
+                    plan_digest: plan.request_sha256,
+                    populated: false,
+                    stage_attempt,
+                });
+                binding.write(&config)?;
+                Ok((binding, stage))
+            })
+            .await
+    }
+
     pub(crate) async fn capacity_recovery(
         &self,
         request: CapacityRecoveryRequest,
     ) -> Result<CapacityRecoveryNativeProof> {
-        if !self.config.capacity_recovery_enabled {
-            return Err(capacity_error(CapacityRecoveryError::Unsupported));
-        }
         request
             .validate()
             .map_err(|_| identity("capacity recovery request is invalid"))?;
@@ -58,121 +336,6 @@ impl Supervisor {
             .await
             .map_err(capacity_error)
     }
-
-    pub(super) async fn recover_agent_home(&self, pending: Pending) -> Result<()> {
-        let Subject::CreateAgentHome { agent_id } = &pending.operation.subject else {
-            return Err(corrupt("agent home recovery received another operation"));
-        };
-        match crate::agent_home::recover_materialization(
-            &self.config,
-            agent_id,
-            &pending.operation.operation_id,
-        ) {
-            Ok(Some(path)) => {
-                pending
-                    .ticket
-                    .complete(&AgentHomeReceipt {
-                        operation_id: pending.operation.operation_id,
-                        request_sha256: pending.operation.request_sha256,
-                        agent_id: AgentSlot::new(agent_id),
-                        path: path.to_string_lossy().into_owned(),
-                    })
-                    .await
-            }
-            Ok(None) => Ok(()),
-            Err(error) if error.retryable => Err(error),
-            Err(error) => {
-                tracing::warn!(detail = %error, "agent home recovery failed closed");
-                pending.ticket.indeterminate(
-                    "agent home creation left ambiguous staged or published state; explicit recovery is required",
-                ).await?;
-                Ok(())
-            }
-        }
-    }
-
-    pub(super) async fn recover_agent_open(&self, pending: Pending) -> Result<()> {
-        let Subject::OpenAgent {
-            agent_id,
-            cwd,
-            home,
-        } = &pending.operation.subject
-        else {
-            return Err(corrupt("agent open recovery received another operation"));
-        };
-        let agents = self.agents.read().await;
-        if let Some(process) = agents.get(&AgentSlot::new(agent_id)) {
-            let launch = &process.launch;
-            if launch.operation_id != pending.operation.operation_id
-                || launch.request_sha256 != pending.operation.request_sha256
-                || launch.payload_sha256() != pending.operation.payload_sha256
-                || launch.cwd != *cwd
-                || launch.home != *home
-            {
-                return Err(corrupt(
-                    "started agent open disagrees with its in-memory bridge",
-                ));
-            }
-            if !process.bridge.is_ended() {
-                return pending
-                    .ticket
-                    .complete(&AgentOpenReceipt {
-                        operation_id: pending.operation.operation_id,
-                        request_sha256: pending.operation.request_sha256,
-                        agent_id: AgentSlot::new(agent_id),
-                        cwd: cwd.clone(),
-                        home: home.clone(),
-                        conversation_id: None,
-                    })
-                    .await;
-            }
-        }
-        drop(agents);
-        pending.ticket.indeterminate(
-            "agent open may have spawned before runtime restart; a duplicate process will not be started",
-        ).await?;
-        Ok(())
-    }
-
-    pub(super) async fn recover_agent_close(
-        &self,
-        authority_fence: u64,
-        pending: Pending,
-    ) -> Result<()> {
-        let Subject::CloseAgent { agent_id } = &pending.operation.subject else {
-            return Err(corrupt("agent close recovery received another operation"));
-        };
-        let request = AgentCloseRequest {
-            operation_id: pending.operation.operation_id,
-            request_sha256: pending.operation.request_sha256,
-            agent_id: AgentSlot::new(agent_id),
-        };
-        let (ticket, terminal) = pending.ticket.track_terminal();
-        terminal.absorb(
-            self.execute_close_agent(authority_fence, request, ticket)
-                .await,
-        )
-    }
-
-    pub(super) async fn recover_agent_home_removal(&self, pending: Pending) -> Result<()> {
-        let Subject::RemoveAgentHome { agent_id } = &pending.operation.subject else {
-            return Err(corrupt(
-                "agent home removal recovery received another operation",
-            ));
-        };
-        let request = AgentHomeRemoveRequest {
-            operation_id: pending.operation.operation_id,
-            request_sha256: pending.operation.request_sha256,
-            agent_id: AgentSlot::new(agent_id),
-        };
-        let result =
-            crate::agent_home::remove(&self.config, agent_id).map(|_| AgentHomeRemoveReceipt {
-                operation_id: request.operation_id,
-                request_sha256: request.request_sha256,
-                agent_id: request.agent_id,
-            });
-        finish_recovery(pending.ticket, result).await
-    }
 }
 
 fn identity(detail: &str) -> RuntimeError {
@@ -200,20 +363,123 @@ fn capacity_error(error: CapacityRecoveryError) -> RuntimeError {
     }
 }
 
-async fn finish_recovery<T: serde::Serialize + Sync>(
-    ticket: Ticket,
-    result: Result<T>,
-) -> Result<()> {
-    match result {
-        Ok(receipt) => ticket.complete(&receipt).await,
-        Err(error) if error.retryable => Err(error),
-        Err(error) => {
-            ticket.fail(&error).await?;
-            Ok(())
-        }
-    }
+fn matches_retained_plan(
+    config: &crate::config::RuntimeConfig,
+    binding: &SlotBinding,
+    agent: &ReopenAgent,
+) -> bool {
+    binding.home_adoption.is_none()
+        && binding.conversation.as_ref() == Some(&agent.conversation_id)
+        && binding.resources.as_ref().is_some_and(|resources| {
+            resources.agent_id == agent.agent_id
+                && resources.home == agent.home
+                && resources.worktree_path == agent.cwd
+                && matches!(
+                    workspace_removal_paths::inspect_live(
+                        &config.home,
+                        &binding.workspace,
+                        &binding.worktree.workspace
+                    ),
+                    Ok(Presence::Original)
+                )
+                && binding
+                    .home_identity
+                    .is_some_and(|identity| identity.require(Path::new(&agent.home)).is_ok())
+                && binding
+                    .worktree_identity
+                    .is_some_and(|identity| identity.require(Path::new(&agent.cwd)).is_ok())
+        })
 }
 
-fn corrupt(detail: &str) -> RuntimeError {
-    RuntimeError::rejected("mutation_journal_corrupt", detail)
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime};
+    use layer3_adapter::wire::v4::AgentProcessPlan;
+
+    #[tokio::test]
+    async fn batch_writer_preflight_retries_and_isolates_a_malformed_slot_in_either_order() {
+        use super::super::agent::receipts::SlotWriter;
+
+        let fixture = Supervisor::opened_slot_fixture().await;
+        let supervisor = &fixture.supervisor;
+        let opened = fixture.opened().await.receipt;
+        fixture.stop(2).await;
+        let config = &supervisor.config;
+        let healthy = ReopenAgent {
+            agent_id: opened.resources.agent_id,
+            conversation_id: opened.conversation_id,
+            cwd: opened.resources.worktree_path,
+            home: opened.resources.home,
+            launch: AgentProcessPlan {
+                program: "/bin/false".into(),
+                args: vec![],
+                env: Default::default(),
+            },
+        };
+        let mut broken = healthy.clone();
+        broken.agent_id = AgentSlot::new("broken");
+        let bad_home = config.agent_home(broken.agent_id.as_str());
+        let bad_dir = bad_home.parent().unwrap();
+        std::fs::create_dir(bad_dir).unwrap();
+        let bad_record = bad_dir.join("slot.json");
+        std::fs::write(&bad_record, b"invalid").unwrap();
+
+        let mut original = SlotBinding::read(config, &healthy.agent_id)
+            .unwrap()
+            .unwrap();
+        original.writer = Some(SlotWriter {
+            boot: "f".repeat(32),
+            operation: original.operation.clone(),
+        });
+        original.write(config).unwrap();
+        let mut changed = original.clone();
+        changed.home_plan_digest = Some("e".repeat(64));
+        assert!(!changed.same_writer_lineage(&original));
+        assert!(original.same_writer_lineage(&original));
+
+        let ledger = supervisor.mutations.mutation_ledger().unwrap();
+        let permit = ledger
+            .admit_mutation(
+                3,
+                Mutation {
+                    scope: MutationScope::Sandbox,
+                    action: "restore_and_reopen_batch",
+                    rt_op_id: "c".repeat(64),
+                    originating_fence: 3,
+                    fingerprint: [0; 32],
+                    descendants: Descendants::Preserve,
+                    lifetime: MutationLifetime::Runtime {
+                        boot_id: supervisor.boot_id().into(),
+                    },
+                    historical_workspace: None,
+                    historical_worktree: None,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        ledger.begin_mutation(&permit).await.unwrap().unwrap();
+        original.writer = None;
+        for agents in [
+            vec![broken.clone(), healthy.clone()],
+            vec![healthy.clone(), broken.clone()],
+        ] {
+            let faults = supervisor
+                .clear_prior_batch_slot_writers(&permit, &agents)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(faults.len(), 1);
+            assert_eq!(faults[&broken.agent_id].code, "agent_slot_identity_changed");
+            let observed = SlotBinding::read(config, &healthy.agent_id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(observed).unwrap(),
+                serde_json::to_value(&original).unwrap()
+            );
+            assert_eq!(std::fs::read(&bad_record).unwrap(), b"invalid");
+        }
+    }
 }

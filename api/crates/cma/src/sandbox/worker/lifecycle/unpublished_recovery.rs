@@ -6,16 +6,22 @@ use layer2_core::{
         store::SandboxLifecycleAgentScope,
         work_retry::{WorkRetryFailure, WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET},
         Sandbox, SandboxEventKind, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence,
-        SandboxWorkStep,
     },
 };
 use layer3_adapter::{
-    AdapterError, RecoveryConversation, RuntimeHandle, RuntimeRecoveryInspectionRequest,
-    RuntimeRecoveryQuiescenceRequest, RuntimeStatusRequest,
+    AdapterError, RecoveryConversation, RuntimeAdoptionRequest, RuntimeHandle,
+    RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescenceRequest, RuntimeStatusRequest,
+    RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
 use super::super::{support::WorkerFailure, SandboxWorker};
+use super::home_recovery::retained_revive_successor;
 use super::support::{lifecycle_lease, model_error};
+use crate::sandbox::runtime_attachment::retained_runtime_request;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, OperationResource};
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::SandboxStatus;
 
 impl SandboxWorker {
     /// This phase records the provider's durable receipt before the existing
@@ -67,12 +73,7 @@ impl SandboxWorker {
             vec![],
             SandboxLifecycleAgentScope::Touched,
             stamp,
-            vec![
-                event,
-                SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation,
-                },
-            ],
+            vec![event],
         )
         .await
     }
@@ -311,6 +312,167 @@ mod tests {
                 assert!(!hold.is_retryable());
                 assert_eq!(hold.typed().class, "terminal_validation");
             }
+        }
+    }
+}
+
+pub(in crate::sandbox) struct RetainedReviveRollback {
+    pub(super) operation: OperationContext,
+    pub(super) source: layer2_core::sandbox::RuntimeBinding,
+    pub(super) home_identity: String,
+    pub(super) suspended_generation: u64,
+}
+
+impl RetainedReviveRollback {
+    pub(in crate::sandbox) fn quiescence_proof(
+        &self,
+        ctx: &OperationContext,
+    ) -> Option<crate::sandbox::worker::fenced_timeout::QuiescenceProof> {
+        use crate::sandbox::worker::fenced_timeout::{
+            QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget,
+        };
+
+        let observed = &self.operation;
+        if observed.sandbox_id != ctx.sandbox_id
+            || observed.lease.op_id != ctx.lease.op_id
+            || observed.lease.op_fence != ctx.lease.op_fence
+            || observed.quiescence_target != ctx.quiescence_target
+            || !matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. })
+        {
+            return None;
+        }
+        QuiescenceProof::confirm(
+            ctx,
+            QuiescenceEvidence::Allocation {
+                authority: QuiescenceAuthority {
+                    action_key: observed.quiescence_key().to_string(),
+                    runtime_generation: observed.runtime_generation,
+                    owner_member: observed.lease.owner_member.clone(),
+                    owner_epoch: observed.owner_epoch,
+                },
+                target: observed.quiescence_target.clone(),
+                late_requests_fenced: true,
+                inventory_complete: true,
+                surviving_pods: 0,
+            },
+        )
+    }
+}
+
+impl SandboxWorker {
+    /// Fence the original resume and confirm that the exact retained
+    /// predecessor or attempted successor has no surviving compute.
+    pub(in crate::sandbox) async fn fence_retained_revive_for_rollback(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+    ) -> layer3_adapter::Result<Option<RetainedReviveRollback>> {
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.sandbox_id != sandbox.id
+            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
+            || ctx.lease.phase != OpExecPhase::FencingRollback
+            || sandbox.status != SandboxStatus::Reviving
+            || ctx.runtime_generation != sandbox.lifecycle.runtime_generation_high_water
+        {
+            return Ok(None);
+        }
+        let binding = sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_deref()
+            .ok_or_else(|| AdapterError::Rejected("Op 7 retained runtime is absent".into()))?;
+        let home = sandbox
+            .retained_home_recovery()
+            .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
+        let proved = |suspended_generation| {
+            tracing::info!(
+                sandbox_id = %sandbox.id,
+                operation_id = %ctx.lease.op_id,
+                fence = ctx.lease.op_fence,
+                suspended_generation,
+                home_identity = %home.home_identity,
+                "Revive rollback confirmed provider compute absence"
+            );
+            Some(RetainedReviveRollback {
+                operation: ctx.clone(),
+                source: binding.clone(),
+                home_identity: home.home_identity.clone(),
+                suspended_generation,
+            })
+        };
+        let source = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
+        let adapter = self.dependencies.adapter.as_ref();
+        match store
+            .retained_transition_permit(ctx, sandbox, None)
+            .await
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))?
+        {
+            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+                adapter.fence_runtime_transition(&source, &permit).await?;
+            }
+            Confirmed::Applied(None) | Confirmed::Replayed(None) => {
+                adapter.verify_suspended_runtime(&source).await?;
+                return Ok(proved(source.generation));
+            }
+            Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
+        }
+        if adapter.verify_suspended_runtime(&source).await.is_ok() {
+            return Ok(proved(source.generation));
+        }
+
+        let attempted = retained_revive_successor(sandbox, &source, ctx.runtime_generation);
+        if adapter.verify_suspended_runtime(&attempted).await.is_err() {
+            let Some(permit) = self
+                .retained_revive_rollback_permit(store, ctx, sandbox, &attempted)
+                .await?
+            else {
+                return Ok(None);
+            };
+            adapter
+                .suspend_runtime_with_permit(&attempted, &permit)
+                .await?;
+            adapter.verify_suspended_runtime(&attempted).await?;
+        }
+        Ok(proved(attempted.generation))
+    }
+
+    async fn retained_revive_rollback_permit(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        attempted: &RuntimeAdoptionRequest,
+    ) -> layer3_adapter::Result<Option<RuntimeTransitionPermit>> {
+        let unavailable = |error: layer2_core::sandbox::store::SandboxStoreError| {
+            AdapterError::Unavailable(error.to_string())
+        };
+        match store
+            .retained_revive_rollback_permit(ctx, sandbox, None)
+            .await
+            .map_err(unavailable)?
+        {
+            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+                return Ok(Some(permit));
+            }
+            Confirmed::Applied(None) | Confirmed::Replayed(None) => {}
+            Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
+        }
+        let key = ctx
+            .keys()
+            .supervisor_operation_key("revive.rollback_suspend");
+        let proposed = self
+            .dependencies
+            .adapter
+            .prepare_runtime_transition(attempted, key.as_str(), RuntimeTransitionAction::Suspend)
+            .await?;
+        match store
+            .retained_revive_rollback_permit(ctx, sandbox, Some(&proposed))
+            .await
+            .map_err(unavailable)?
+        {
+            Confirmed::Applied(permit) | Confirmed::Replayed(permit) => Ok(permit),
+            Confirmed::StaleFence | Confirmed::Superseded => Ok(None),
         }
     }
 }

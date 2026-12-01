@@ -1,117 +1,150 @@
 use super::*;
-use crate::store::native_retirement_action::{
-    fence_obligation, RetirementAction, RetirementObservation, RetirementPhase, RetirementRecords,
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
 };
-use layer2_core::sandbox::store::SandboxWorkerStore;
-use layer2_core::sandbox::{AgentCleanupDebt, SandboxHome};
-use layer3_adapter::owner_protocol::{TransportOwner, OWNER_PROTOCOL_VERSION};
-use layer3_adapter::receiver_failure::RetirementReceiver;
-use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, RetirementPod, RuntimeHandle};
-use std::time::{Duration, SystemTime};
+use crate::store::native_retirement_action::fence_obligation;
+use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition};
+use layer2_core::sandbox::{AgentCleanupDebt, AgentLogEntry};
+use layer2_core::{sandbox_shard_id, OutboxStatus};
+use mongodb::bson::DateTime;
+use std::time::Duration;
 
-async fn candidate(
-    store: &MongoSandboxStore,
-    segmented: bool,
-) -> (Sandbox, Vec<Agent>, RetirementAction) {
-    let (mut sandbox, children) = retirement::retiring(store, segmented).await;
-    let mut home = SandboxHome::reserve(
-        &sandbox.id,
-        HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "local-test".into(),
-            capacity_gib: 64,
-            template_name: "empty".into(),
-            template_generation: "seed".into(),
-        },
-    )
-    .unwrap();
-    home.bind(HomeVolumeReceipt {
-        native_authority: None,
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "synthetic-home".into(),
-        storage_generation: "synthetic-home-uid".into(),
-    })
-    .unwrap();
-    sandbox.lifecycle.home = Some(Box::new(home));
-    let revision = sandbox.revision;
-    sandbox.revision += 1;
-    store.save_sandbox(revision, sandbox.clone()).await.unwrap();
-    let now = SystemTime::now();
+async fn seed(store: &MongoSandboxStore, segmented: bool) -> (Sandbox, [Agent; 2]) {
+    let member = store
+        .seed_native_retirement_fixture("sbx_retirement_custody")
+        .await;
     let parent = store
-        .claim_sandbox_work(
-            &sandbox.id,
-            "retirement-actor",
-            layer2_core::rfc3339_at(now),
-            layer2_core::rfc3339_at(now + Duration::from_secs(180)),
-        )
+        .get_sandbox(&member.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let binding = parent.runtime.clone().unwrap();
-    let observation = RetirementObservation {
-        owner: parent.owner.clone(),
-        receiver: RetirementReceiver {
-            runtime: RuntimeHandle::new(&binding.runtime_id),
-            pod: RetirementPod {
-                uid: "original-pod".into(),
-                container_id: Some("original-container".into()),
-                restart_count: Some(0),
-            },
-            owner: TransportOwner {
-                protocol: OWNER_PROTOCOL_VERSION,
-                agent_id: children[0].id.to_string(),
-                instance_id: "synthetic-replica".into(),
-                epoch: 1,
-            },
+    let mut child = ready_agent(&parent, "agt_retirement_custody");
+    child.conversation.last_seq = 2;
+    store
+        .agents
+        .insert_one(crate::store::agents::agent_document(&child).unwrap())
+        .await
+        .unwrap();
+    for (index, kind) in [
+        AgentLogKind::Created {
+            workspace_id: child.workspace_id.clone(),
+            worktree_id: child.worktree_id.clone(),
         },
-        binding,
+        AgentLogKind::ConversationOpened {
+            conversation_id: child.conversation.conversation_id.clone().unwrap(),
+            runtime_generation: 1,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let entry = AgentLogEntry {
+            agent_id: child.id.clone(),
+            seq: index as u64 + 1,
+            appended_at: BEFORE.into(),
+            kind,
+        };
+        store
+            .agent_log
+            .insert_one(crate::store::agent_log::log_document(&entry).unwrap())
+            .await
+            .unwrap();
+    }
+    if segmented {
+        let db = store.client.database(&store.agents.namespace().db);
+        crate::store::agent_log_segments::schema::migrate(&db)
+            .await
+            .unwrap();
+        crate::store::migrations::agent_log_source_keys::prepare_for_test(&db).await;
+        child = scoped::admit(store, &child, 0).await;
+    }
+    let sibling = ready_agent(&parent, "agt_retirement_sibling");
+    insert_agent(store, &sibling, BEFORE).await;
+    (parent, [child, sibling])
+}
+
+fn request(parent: &Sandbox) -> RetireRequest<'_> {
+    RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-retirement",
+        member: "fixture-manager",
+        now_ms: DateTime::now().timestamp_millis(),
+    }
+}
+
+fn target(receipt: &RetirementReceipt) -> RetireTarget<'_> {
+    RetireTarget {
+        sandbox_id: &receipt.sandbox_id,
+        owner: &receipt.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    }
+}
+
+async fn settle_original_home(store: &MongoSandboxStore, parent: &Sandbox, at: i64) {
+    let writer = store.outbox_debts();
+    let due = writer
+        .due_in(&[sandbox_shard_id(parent.id.as_str())], at, 10)
+        .await
+        .unwrap();
+    let [candidate] = due.as_slice() else {
+        panic!("one original home obligation")
     };
-    store.note(&parent, &observation).await.unwrap();
-    let (observation, fences) = store.observation(&parent.id).await.unwrap().unwrap();
-    let action = RetirementAction::new(&parent, observation, &children, fences).unwrap();
-    (parent, children, action)
+    let DebtPayload::Home(home) = &candidate.payload else {
+        panic!("original home debt")
+    };
+    let original = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert_eq!(home.home, original.request);
+    assert_eq!(home.receipt.as_ref(), Some(&original.receipt));
+    let ClaimOutcome::Claimed(claim) = writer
+        .claim_in(candidate, "fixture-worker", at, at + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("claim the original home debt")
+    };
+    assert_eq!(
+        writer
+            .finish_claim(
+                &claim,
+                AttemptResult::Settled {
+                    evidence_id: "fixture-home-absence".into(),
+                },
+                at
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
 }
 
 fn external_debt(child: &Agent) -> Agent {
     let mut next = child.clone();
     next.revision += 1;
     next.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::DispatchFirstMessage,
-        operation_id: "concurrent-external".into(),
+        effect: AgentEffect::CloseProcess,
+        operation_id: "fixture-concurrent-external-work".into(),
         request_sha256: "c".repeat(64),
     });
     next
 }
 
-fn new_child(parent: &Sandbox) -> Agent {
-    let mut child = ready_agent(parent, "agt_attached_after_enumeration");
-    child.conversation.last_seq = 0;
-    child
-}
-
-async fn seed_close_retry(store: &MongoSandboxStore, child: &Agent, ready_at: &str) -> Agent {
-    let update = store
-        .agents
-        .update_one(
-            doc! { "_id": child.id.as_str(), "revision": i64::try_from(child.revision).unwrap() },
-            doc! {
-                "$inc": {
-                    "revision": 1_i64, "record.revision": 1_i64, "record.work.attempts": 1_i64,
-                },
-                "$set": {
-                    "work_ready_at": ready_at, "record.work.ready_at": ready_at,
-                    "work_lease_holder": mongodb::bson::Bson::Null,
-                    "work_lease_fence": mongodb::bson::Bson::Null,
-                    "work_lease_expires_at": mongodb::bson::Bson::Null,
-                },
-                "$unset": { "record.work.lease": "" },
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(update.matched_count, 1);
-    store.get_agent(&child.id).await.unwrap().unwrap()
+async fn fault_client(label: &str) -> (Client, Client, String, String) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let admin = Client::with_uri_str(&uri).await.unwrap();
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let name = format!("retirement_{label}_{suffix}");
+    let app = format!("retirement-{label}-{suffix}");
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(app.clone());
+    (admin, Client::with_options(options).unwrap(), name, app)
 }
 
 #[tokio::test]
@@ -119,155 +152,81 @@ async fn seed_close_retry(store: &MongoSandboxStore, child: &Agent, ready_at: &s
 async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
     for segmented in [false, true] {
         let (client, name, store) = database().await;
-        let (parent, children, action) = candidate(&store, segmented).await;
-        let now = SystemTime::now();
-        let at = layer2_core::rfc3339_at(now);
-        let due = layer2_core::rfc3339_at(now + Duration::from_secs(90));
-        let failed = AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::CloseProcess,
-            failure: TypedFailure {
-                class: crate::sandbox::work_retry::CLOSE_RECEIVER_UNAVAILABLE.into(),
-                detail: "synthetic status exchange unavailable".into(),
-            },
-        };
-        if segmented {
-            use crate::store::agent_log_segments::publication::request_digest;
-            use layer2_core::sandbox::store::AgentLogPublicationIdentity;
-            let identity = AgentLogPublicationIdentity {
-                key: "synthetic-close-attempt".into(),
-                appended_at: at.clone(),
-                fingerprint: request_digest(&failed).unwrap().bytes.try_into().unwrap(),
-            };
-            store
-                .append_agent_log_keyed(&children[0].id, &identity, failed)
-                .await
-                .unwrap();
-        } else {
-            store
-                .append_agent_log(&children[0].id, at.clone(), failed)
-                .await
-                .unwrap();
-        }
-        let child = store.get_agent(&children[0].id).await.unwrap().unwrap();
-        let backed_off = seed_close_retry(&store, &child, &due).await;
-        let row = store
-            .agents
-            .find_one(doc! { "_id": backed_off.id.as_str() })
+        let (parent, children) = seed(&store, segmented).await;
+        let before = &children[0];
+        let mut newer = before.clone();
+        newer.revision += 1;
+        newer.updated_at = OBSERVED.into();
+        store
+            .save_agent(before.revision, newer.clone())
             .await
-            .unwrap()
             .unwrap();
+        let history = store.agent_log(&before.id, 0, 100).await.unwrap();
+        let request = request(&parent);
+        let result = store
+            .seal_retirement_with_wake(&request, |_, _| {})
+            .await
+            .unwrap();
+        let retired = store.get_agent(&before.id).await.unwrap().unwrap();
+        assert_eq!(retired.status, AgentStatus::Deleted);
+        assert_eq!(retired.revision, newer.revision + 1);
+        let logs = store.agent_log(&before.id, 0, 100).await.unwrap();
+        assert_eq!(&logs[..history.len()], history);
         assert_eq!(
-            row.get_i64("document_schema_version").unwrap(),
-            if segmented { 2 } else { 1 }
-        );
-
-        store.admit(&parent, &action).await.unwrap();
-        let mut stale_parent = parent.clone();
-        stale_parent.revision += 1;
-        assert_eq!(
-            store
-                .resume_close_retry(&stale_parent, Some(&action), Some(&backed_off), &at)
-                .await,
+            store.save_agent(before.revision, newer).await,
             Err(SandboxStoreError::Conflict)
         );
         assert_eq!(
-            store.action(&parent.id).await.unwrap(),
-            Some(action.clone())
-        );
-        assert_eq!(
-            store.get_agent(&backed_off.id).await.unwrap(),
-            Some(backed_off.clone())
-        );
-
-        store
-            .resume_close_retry(&parent, Some(&action), Some(&backed_off), &at)
-            .await
-            .unwrap();
-        assert!(store.action(&parent.id).await.unwrap().is_none());
-        let mut expected = backed_off.clone();
-        expected.revision += 1;
-        expected.work.ready_at = at.clone();
-        assert_eq!(
-            store.get_agent(&backed_off.id).await.unwrap(),
-            Some(expected.clone())
-        );
-        let row = store
-            .agents
-            .find_one(doc! { "_id": backed_off.id.as_str() })
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.get_str("work_ready_at").unwrap(), at);
-        assert_eq!(
-            row.get_document("record")
-                .unwrap()
-                .get_document("work")
-                .unwrap()
-                .get_str("ready_at")
+            store
+                .seal_retirement_with_wake(&request, |_, _| {})
+                .await
                 .unwrap(),
-            at
+            RetirementOutcome::Replayed(result.receipt().clone())
         );
-        let later_retry = layer2_core::rfc3339_at(now + Duration::from_secs(120));
-        let requeued = seed_close_retry(&store, &expected, &later_retry).await;
-        store
-            .resume_close_retry(&parent, None, Some(&backed_off), &at)
-            .await
-            .unwrap();
-        assert_eq!(
-            store.get_agent(&backed_off.id).await.unwrap(),
-            Some(requeued)
-        );
-        assert_eq!(
-            store.get_agent(&children[1].id).await.unwrap(),
-            Some(children[1].clone())
-        );
+        assert_eq!(store.get_agent(&before.id).await.unwrap(), Some(retired));
+        assert_eq!(store.agent_log(&before.id, 0, 100).await.unwrap(), logs);
         client.database(&name).drop().await.unwrap();
     }
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn maintenance_preserves_the_native_retirement_receiver_observation() {
+async fn retirement_publication_preserves_the_sealed_runtime_and_home_on_a_foreign_fence() {
     let (client, name, store) = database().await;
-    let (parent, _, _) = candidate(&store, false).await;
-    let (original, _) = store.observation(&parent.id).await.unwrap().unwrap();
-    let mut replacement = original.clone();
-    replacement.receiver.pod.restart_count =
-        Some(replacement.receiver.pod.restart_count.unwrap() + 1);
-    let replica = mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+    let (parent, _) = seed(&store, false).await;
+    let request = request(&parent);
+    let sealed = store
+        .seal_retirement_with_wake(&request, |_, _| {})
         .await
         .unwrap();
-    let parents = replica
-        .database(&name)
-        .collection::<mongodb::bson::Document>("sandboxes");
-    let filter = doc! { "_id": parent.id.as_str() };
-    for hold in [
-        doc! { "phase": "requested" }.into(),
-        mongodb::bson::Bson::Null,
-    ] {
-        parents
-            .update_one(
-                filter.clone(),
-                doc! { "$set": { "ledger_maintenance": hold } },
-            )
-            .write_concern(mongodb::options::WriteConcern::majority())
-            .await
-            .unwrap();
-        let held = parents.find_one(filter.clone()).await.unwrap().unwrap();
-        assert_eq!(
-            store.note(&parent, &replacement).await,
-            Err(SandboxStoreError::Conflict)
-        );
-        assert_eq!(parents.find_one(filter.clone()).await.unwrap(), Some(held));
-    }
-    parents
-        .update_one(filter, doc! { "$unset": { "ledger_maintenance": "" } })
-        .await
-        .unwrap();
-    store.note(&parent, &replacement).await.unwrap();
+    let original = target(sealed.receipt());
+    let replacement = RetireTarget {
+        write_fence: original.write_fence + 1,
+        ..target(sealed.receipt())
+    };
+    let restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let before = restarted.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(before.runtime, parent.runtime);
+    assert_eq!(before.lifecycle.home, parent.lifecycle.home);
+    let now = DateTime::now().timestamp_millis();
+    let retention = Duration::from_secs(60);
     assert_eq!(
-        store.observation(&parent.id).await.unwrap().unwrap().0,
-        replacement
+        restarted
+            .publish_retirement(&replacement, now, retention)
+            .await
+            .unwrap(),
+        RetirementPublication::StaleFence
+    );
+    assert_eq!(
+        restarted.get_sandbox(&parent.id).await.unwrap(),
+        Some(before)
+    );
+    assert_eq!(
+        restarted
+            .publish_retirement(&original, now, retention)
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
     );
     client.database(&name).drop().await.unwrap();
 }
@@ -276,79 +235,72 @@ async fn maintenance_preserves_the_native_retirement_receiver_observation() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_custody_fences_earlier_and_prestarted_child_writers() {
     for writer_wins in [true, false] {
-        for attach in [true, false] {
-            let (client, name, store) = database().await;
-            let (parent, children, action) = candidate(&store, false).await;
-            let later = new_child(&parent);
-            let next = external_debt(&children[1]);
-            if writer_wins {
-                if attach {
-                    store.create_agent(later.clone()).await.unwrap();
-                } else {
-                    store
-                        .save_agent(children[1].revision, next.clone())
-                        .await
-                        .unwrap();
-                }
-                assert_eq!(
-                    store.admit(&parent, &action).await,
-                    Err(SandboxStoreError::Conflict)
-                );
-                assert_eq!(store.action(&parent.id).await.unwrap(), None);
-            } else {
-                // The other writer already started and pinned a snapshot without
-                // custody. Its write must conflict and its retry must refuse.
-                let mut writer = client.start_session().await.unwrap();
-                start_transaction(&mut writer).await.unwrap();
-                let row = store
-                    .sandboxes
-                    .find_one(doc! {"_id": parent.id.as_str()})
-                    .session(&mut writer)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert!(!row.contains_key(crate::store::native_retirement_action::FIELD));
-                store.admit(&parent, &action).await.unwrap();
-                let result = fence_obligation(&store, &parent.id, &mut writer).await;
-                assert!(matches!(result, Err(error) if is_transient(&error)));
-                let _ = writer.abort_transaction().await;
-                if attach {
-                    assert_eq!(
-                        store.create_agent(later.clone()).await,
-                        Err(SandboxStoreError::Conflict)
-                    );
-                    assert_eq!(store.get_agent(&later.id).await.unwrap(), None);
-                } else {
-                    assert_eq!(
-                        store.save_agent(children[1].revision, next).await,
-                        Err(SandboxStoreError::Conflict)
-                    );
-                    assert_eq!(
-                        store.get_agent(&children[1].id).await.unwrap(),
-                        Some(children[1].clone())
-                    );
-                }
-                assert_eq!(store.action(&parent.id).await.unwrap(), Some(action));
-            }
-            client.database(&name).drop().await.unwrap();
+        let (client, name, store) = database().await;
+        let (parent, children) = seed(&store, false).await;
+        let request = request(&parent);
+        let child = &children[1];
+        let mut later = ready_agent(&parent, "agt_retirement_race");
+        later.conversation.last_seq = 0;
+        let mut writer = client.start_session().await.unwrap();
+        start_transaction(&mut writer).await.unwrap();
+        let row = store
+            .sandboxes
+            .find_one(doc! {"_id": parent.id.as_str()})
+            .session(&mut writer)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!row.contains_key("retirement_seal"));
+
+        if writer_wins {
+            assert!(fence_obligation(&store, &parent.id, &mut writer)
+                .await
+                .unwrap());
+            writer.commit_transaction().await.unwrap();
+            let mut updated = child.clone();
+            updated.revision += 1;
+            updated.updated_at = OBSERVED.into();
+            store
+                .save_agent(child.revision, updated.clone())
+                .await
+                .unwrap();
+            store
+                .seal_retirement_with_wake(&request, |_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(
+                store.get_agent(&child.id).await.unwrap().unwrap().revision,
+                updated.revision + 1
+            );
+        } else {
+            store
+                .seal_retirement_with_wake(&request, |_, _| {})
+                .await
+                .unwrap();
+            let result = fence_obligation(&store, &parent.id, &mut writer).await;
+            assert!(matches!(result, Err(error) if is_transient(&error)));
+            let _ = writer.abort_transaction().await;
+            assert_eq!(
+                store.create_agent(later.clone()).await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert!(store.get_agent(&later.id).await.unwrap().is_none());
+            let after = store.get_agent(&child.id).await.unwrap().unwrap();
+            assert_eq!(after.status, AgentStatus::Deleted);
+            assert_eq!(after.revision, child.revision + 1);
         }
+        client.database(&name).drop().await.unwrap();
     }
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatched_action() {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    let admin = Client::with_uri_str(&uri).await.unwrap();
     for committed in [false, true] {
-        let suffix = uuid::Uuid::new_v4().simple().to_string();
-        let name = format!("retirement_custody_{suffix}");
-        let app = format!("custody-{suffix}");
-        let mut options = ClientOptions::parse(&uri).await.unwrap();
-        options.app_name = Some(app.clone());
-        let client = Client::with_options(options).unwrap();
+        let (admin, client, name, app) = fault_client("custody").await;
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-        let (parent, children, mut action) = candidate(&store, committed).await;
+        let (parent, children) = seed(&store, committed).await;
+        let request = request(&parent);
         let mut data = doc! {"failCommands":["commitTransaction"],"appName":app};
         if committed {
             data.insert("writeConcernError", doc!{"code":50_i32,"codeName":"MaxTimeMSExpired","errmsg":"simulated lost custody acknowledgement"});
@@ -363,42 +315,55 @@ async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatc
             )
             .await
             .unwrap();
-        let admitted = store.admit(&parent, &action).await;
+        let attempted = store.seal_retirement_with_wake(&request, |_, _| {}).await;
         disable_failpoint(&admin).await;
-        if committed {
-            assert_eq!(admitted, Ok(()));
-        } else {
-            assert!(matches!(admitted, Err(SandboxStoreError::Unavailable(_))));
-            assert_eq!(store.action(&parent.id).await.unwrap(), None);
-            store.admit(&parent, &action).await.unwrap();
-        }
         let restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let sealed = if committed {
+            let result = attempted.unwrap();
+            assert_eq!(
+                restarted
+                    .seal_retirement_with_wake(&request, |_, _| {})
+                    .await
+                    .unwrap(),
+                RetirementOutcome::Replayed(result.receipt().clone())
+            );
+            result
+        } else {
+            assert!(matches!(attempted, Err(SandboxStoreError::Unavailable(_))));
+            assert_eq!(
+                restarted.get_sandbox(&parent.id).await.unwrap(),
+                Some(parent.clone())
+            );
+            assert_eq!(
+                restarted.get_agent(&children[0].id).await.unwrap(),
+                Some(children[0].clone())
+            );
+            restarted
+                .seal_retirement_with_wake(&request, |_, _| {})
+                .await
+                .unwrap()
+        };
+        let target = target(sealed.receipt());
+        let now = DateTime::now().timestamp_millis();
+        let retention = Duration::from_secs(60);
         assert_eq!(
-            restarted.action(&parent.id).await.unwrap(),
-            Some(action.clone())
+            restarted
+                .publish_retirement(&target, now, retention)
+                .await
+                .unwrap(),
+            RetirementPublication::Pending
         );
-        let previous = action.clone();
-        action.phase = RetirementPhase::Dispatching;
-        restarted
-            .transition(&parent, &previous, Some(&action))
-            .await
-            .unwrap();
+        settle_original_home(&restarted, &parent, now).await;
         assert!(matches!(
             restarted
-                .recover_runtime_loss(retirement::finality_loss(&parent))
-                .await,
-            Err(SandboxStoreError::Conflict)
+                .publish_retirement(&target, now, retention)
+                .await
+                .unwrap(),
+            RetirementPublication::Retired { .. }
         ));
-        let mut proof = retirement::finality_loss(&parent);
-        proof.observed_at = layer2_core::rfc3339_at(SystemTime::now());
-        assert_eq!(
-            restarted.settle(proof, &action).await.unwrap(),
-            SandboxRuntimeLossOutcome::RecoveryScheduled
-        );
-        assert_eq!(restarted.action(&parent.id).await.unwrap(), None);
         let after = restarted.get_sandbox(&parent.id).await.unwrap().unwrap();
         assert!(after.runtime.is_none());
-        assert_eq!(after.lifecycle.home, parent.lifecycle.home);
+        assert!(after.lifecycle.home.as_ref().unwrap().released);
         assert_eq!(
             restarted
                 .get_agent(&children[0].id)
@@ -406,7 +371,7 @@ async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatc
                 .unwrap()
                 .unwrap()
                 .status,
-            AgentStatus::Stopped
+            AgentStatus::Deleted
         );
         client.database(&name).drop().await.unwrap();
     }
@@ -415,19 +380,15 @@ async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatc
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn retirement_custody_does_not_retry_an_uncertain_transaction_body() {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    let admin = Client::with_uri_str(&uri).await.unwrap();
-    let suffix = uuid::Uuid::new_v4().simple().to_string();
-    let name = format!("retirement_mixed_labels_{suffix}");
-    let app = format!("retirement-mixed-{suffix}");
-    let mut options = ClientOptions::parse(&uri).await.unwrap();
-    options.app_name = Some(app.clone());
-    let client = Client::with_options(options).unwrap();
+    let (admin, client, name, app) = fault_client("mixed-labels").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (parent, children, action) = candidate(&store, false).await;
-    let new_child = new_child(&parent);
-    let child = &children[1];
-    for operation in ["admit", "attach", "add_obligation"] {
+    let (parent, children) = seed(&store, false).await;
+    let request = request(&parent);
+    let mut new_child = ready_agent(&parent, "agt_retirement_aborted");
+    new_child.conversation.last_seq = 0;
+    let before_events = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
+    let before_log = store.agent_log(&children[0].id, 0, 100).await.unwrap();
+    for operation in ["seal", "attach", "add_obligation"] {
         admin
             .database("admin")
             .run_command(doc! {
@@ -443,9 +404,18 @@ async fn retirement_custody_does_not_retry_an_uncertain_transaction_body() {
             .await
             .unwrap();
         let result = match operation {
-            "admit" => store.admit(&parent, &action).await,
+            "seal" => store
+                .seal_retirement_with_wake(&request, |_, _| {
+                    panic!("uncertain body woke retirement")
+                })
+                .await
+                .map(|_| ()),
             "attach" => store.create_agent(new_child.clone()).await,
-            "add_obligation" => store.save_agent(child.revision, external_debt(child)).await,
+            "add_obligation" => {
+                store
+                    .save_agent(children[1].revision, external_debt(&children[1]))
+                    .await
+            }
             _ => unreachable!(),
         };
         disable_failpoint(&admin).await;
@@ -453,11 +423,24 @@ async fn retirement_custody_does_not_retry_an_uncertain_transaction_body() {
             matches!(result, Err(SandboxStoreError::Unavailable(_))),
             "{operation}: {result:?}"
         );
-        assert_eq!(store.action(&parent.id).await.unwrap(), None);
-        assert_eq!(store.get_agent(&new_child.id).await.unwrap(), None);
         assert_eq!(
-            store.get_agent(&child.id).await.unwrap().as_ref(),
-            Some(child)
+            store.get_sandbox(&parent.id).await.unwrap(),
+            Some(parent.clone())
+        );
+        assert_eq!(store.get_agent(&new_child.id).await.unwrap(), None);
+        for child in &children {
+            assert_eq!(
+                store.get_agent(&child.id).await.unwrap().as_ref(),
+                Some(child)
+            );
+        }
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
+            before_events
+        );
+        assert_eq!(
+            store.agent_log(&children[0].id, 0, 100).await.unwrap(),
+            before_log
         );
     }
     client.database(&name).drop().await.unwrap();

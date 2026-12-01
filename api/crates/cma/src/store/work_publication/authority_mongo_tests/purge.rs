@@ -11,7 +11,7 @@ async fn terminal_purge_retries_aborted_authority_fence_and_removes_hierarchy_on
     parent.status = SandboxStatus::Retired;
     parent.credential.delivered = false;
     parent.credential.current = None;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::Purge, MINUTE.into());
+    parent.work = SandboxWorkState::settled(MINUTE.into());
     parent.retired_at = Some(MINUTE.into());
     parent.purge_after = Some(MINUTE.into());
     f.independent.create_sandbox(parent.clone()).await.unwrap();

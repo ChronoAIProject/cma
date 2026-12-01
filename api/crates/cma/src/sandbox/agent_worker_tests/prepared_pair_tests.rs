@@ -1,365 +1,395 @@
 use super::*;
-use layer3_adapter::wire::RequestFrame;
+use crate::sandbox::agent_worker::prepared_replay::transfer_fixture::{
+    PreparedReceiver, PreparedTransferFixture,
+};
+use crate::sandbox::worker::fenced_timeout::Confirmed;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use mongodb::bson::{doc, Document};
+
 mod batch_tests;
+#[path = "prepared_pair_tests/continuation_tests.rs"]
+mod continuation_tests;
 
-async fn prepared() -> (Harness, Agent) {
-    prepared_with_prompt(crate::agent_lifecycle::guidance::managed_v2()).await
-}
-
-async fn prepared_with_prompt(prompt: &str) -> (Harness, Agent) {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let mut profile = agent_profile(vec![]);
-    profile.content.system_prompt = prompt.into();
-    profile.digest = layer2_core::profiles::content_digest(&profile.content).unwrap();
-    let origin = AgentOrigin::Lifecycle {
-        operation_id: "prepared-lifecycle".into(),
-    };
-    let creation_key = format!(
-        "lifecycle:{}",
-        layer2_core::profiles::content_digest(&origin).unwrap()
-    );
-    let creation = harness
+async fn assert_pending(fixture: &PreparedTransferFixture, expected: &Document) {
+    assert_eq!(fixture.command().await, *expected);
+    let child = fixture
         .store
-        .admit_agent(AgentAdmission {
-            binding: None,
-            created_by: None,
-            owner: harness.workspace.owner.clone(),
-            workspace_id: harness.workspace.id.clone(),
-            agent_id: AgentId::generate(),
-            worktree_id: WorktreeId::generate(),
-            profile,
-            capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
-            title: None,
-            first_message: None,
-            origin,
-            creation_key,
-            event_at: rfc3339_at(harness.now),
-        })
-        .await
-        .unwrap();
-    let id = creation.creation().agent.id.clone();
-    // Prepare real runtime resources first. Owned replay must then execute the
-    // same requests with a later resource fence, without creating duplicates.
-    harness.run(&id, harness.now).await;
-    harness.run(&id, harness.now).await;
-    let mut agent = harness.stored(&id).await;
-    let parent = harness
-        .store
-        .get_sandbox(&agent.sandbox_id)
+        .get_agent(&fixture.agent_id)
         .await
         .unwrap()
         .unwrap();
-    let tree = harness
+    assert_eq!(child.status, AgentStatus::Starting);
+    assert!(child.conversation.conversation_id.is_none());
+    let row = agent_row(fixture).await;
+    assert!(row.get("runtime_attachment").is_none());
+    assert!(row.get("op_create_prepared_result").is_none());
+    assert_eq!(row.get_str("status").unwrap(), "starting");
+    let workspace = fixture
+        .store
+        .get_workspace(&child.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let worktree = fixture
+        .store
+        .get_worktree(&child.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(workspace.status, WorkspaceStatus::Preparing);
+    assert_eq!(worktree.status, WorktreeStatus::Creating);
+}
+
+async fn agent_row(fixture: &PreparedTransferFixture) -> Document {
+    fixture
+        .database
+        .collection::<Document>("agents")
+        .find_one(doc! { "_id": fixture.agent_id.as_str() })
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn assert_published(fixture: &PreparedTransferFixture, original: &Document) -> Document {
+    let command = fixture.command().await;
+    assert_eq!(command.get("_id"), original.get("_id"));
+    assert_eq!(command.get_str("status").unwrap(), "queued");
+    let row = agent_row(fixture).await;
+    assert_eq!(row.get_str("status").unwrap(), "ready");
+    let attachment = row.get_document("runtime_attachment").unwrap();
+    let mut expected = fixture.result.clone();
+    expected.authority_fence = fixture.operation.lease.op_fence;
+    assert_eq!(
+        row.get_document("op_create_prepared_result").unwrap(),
+        &mongodb::bson::serialize_to_document(&expected).unwrap()
+    );
+    let agent = fixture
+        .store
+        .get_agent(&fixture.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(agent.status, AgentStatus::Ready);
+    assert_eq!(agent.profile, fixture.lineage.agent_profile);
+    assert_eq!(
+        agent.conversation.conversation_id.as_deref(),
+        Some(expected.receipt.conversation_id.0.as_ref())
+    );
+    assert_eq!(
+        agent.conversation.runtime_generation,
+        Some(fixture.operation.runtime_generation)
+    );
+    let parent = fixture
+        .store
+        .get_sandbox(&fixture.parent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = fixture
+        .store
+        .get_workspace(&agent.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let worktree = fixture
         .store
         .get_worktree(&agent.worktree_id)
         .await
         .unwrap()
         .unwrap();
-    let (updates, _receiver) = mpsc::channel(256);
-    let channel = harness
-        .adapter
-        .open_agent(
-            &harness.runtime,
-            agent.work.next_fence,
-            &layer3_adapter::AgentOpenRequest::new(
-                format!("agent:{}:open:v1", agent.id),
-                crate::sandbox::runtime_options(&agent, &parent, &tree),
-                None,
-            ),
-            updates,
-        )
+    assert_eq!(parent.status, SandboxStatus::Active);
+    assert_eq!(workspace.status, WorkspaceStatus::Ready);
+    assert_eq!(worktree.status, WorktreeStatus::Ready);
+    assert_eq!(worktree.path, expected.receipt.resources.worktree_path);
+    assert_eq!(worktree.branch, expected.receipt.resources.branch);
+    assert_eq!(worktree.base_commit, expected.receipt.resources.base_commit);
+    assert_eq!(
+        attachment.get_str("rt_op_id").unwrap(),
+        fixture.result.receipt.rt_op_id
+    );
+    assert_eq!(
+        attachment.get_str("conversation_id").unwrap(),
+        fixture.result.receipt.conversation_id.to_string()
+    );
+    assert_eq!(
+        attachment.get_str("stream_id").unwrap(),
+        fixture.result.receipt.output_stream_id.to_string()
+    );
+    assert_eq!(
+        attachment.get_i64("authority_fence").unwrap(),
+        i64::try_from(fixture.operation.lease.op_fence).unwrap()
+    );
+    command
+}
+
+async fn write_create_lease(fixture: &PreparedTransferFixture, lease: &ActiveOpLease) {
+    let collection = fixture.database.collection::<Document>("sandboxes");
+    let filter = doc! {
+        "_id": fixture.parent.id.as_str(),
+        "op_lease.op_id": &fixture.operation.lease.op_id,
+        "op_lease.op_fence": i64::try_from(fixture.operation.lease.op_fence).unwrap(),
+    };
+    let row = mongodb::bson::serialize_to_document(lease).unwrap();
+    let result = collection
+        .update_one(filter, doc! { "$set": { "op_lease": row } })
         .await
         .unwrap();
-    let revision = agent.revision;
-    agent.work.warm_conversation_id = channel.conversation_id;
-    agent.work.resolved_skills = Some(vec![]);
-    agent.work.step = AgentWorkStep::AddWorktree;
-    agent.work.receipts.clear();
-    agent.work.cleanup_debt.clear();
-    agent.work.next_fence += 1;
-    agent.revision += 1;
-    harness
-        .store
-        .save_agent(revision, agent.clone())
-        .await
-        .unwrap();
-    (harness, agent)
+    assert_eq!(result.matched_count, 1);
 }
 
-async fn claim(harness: &Harness, agent: &Agent, now: SystemTime) -> Agent {
-    harness
-        .store
-        .claim_agent_work(
-            &agent.id,
-            "agent-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(30)),
-        )
-        .await
-        .unwrap()
-        .unwrap()
+async fn take_over(fixture: &mut PreparedTransferFixture) {
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    let mut expired = fixture.operation.lease.clone();
+    expired.lease_until_ms = now - 1;
+    let successor = expired.take_over("prepared-successor".into(), now).unwrap();
+    write_create_lease(fixture, &successor).await;
+    fixture.operation.lease = successor;
 }
 
-#[tokio::test]
-async fn prepared_pair_retains_each_legacy_prompt_and_conversation() {
-    for prompt in ["", crate::agent_lifecycle::guidance::GITHUB_API_V1] {
-        let (harness, agent) = prepared_with_prompt(prompt).await;
-        let claimed = claim(&harness, &agent, harness.now).await;
-        harness
-            .worker
-            .replay_prepared_for_test(claimed, harness.now)
-            .await
-            .unwrap();
-        let after = harness.stored(&agent.id).await;
-        assert_eq!(after.profile, agent.profile);
-        assert_eq!(after.work.step, AgentWorkStep::OpenConversation);
-        assert_eq!(
-            after.work.warm_conversation_id,
-            agent.work.warm_conversation_id
-        );
-    }
-}
-
-#[tokio::test]
-async fn prepared_pair_replays_both_resource_fences_with_one_fresh_observation() {
-    let (mut harness, agent) = prepared().await;
-    let observed = super::startup_publication_tests::interleave(
-        &mut harness,
-        &agent,
-        super::startup_publication_tests::StartupEffect::RuntimeStatus,
-        super::startup_publication_tests::Interleaving::ObserveOnly,
-    );
-    let before = harness.backend.requests().await.len();
-    let claimed = claim(&harness, &agent, harness.now).await;
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    harness
-        .worker
-        .replay_prepared_for_test(claimed, harness.now)
-        .await
-        .unwrap();
-    let requests = harness.backend.requests().await;
-    let replay = &requests[before..];
-    assert_eq!(observed.adoptions.load(Ordering::SeqCst), 1);
-    let fences: Vec<_> = replay
-        .iter()
-        .filter_map(|(_, r)| match r {
-            RequestFrame::AddWorktree(r) => Some((WireOperation::AddWorktree, r.authority_fence)),
-            RequestFrame::MaterializeAgentHome(r) => {
-                Some((WireOperation::MaterializeAgentHome, r.authority_fence))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        fences,
-        vec![
-            (WireOperation::AddWorktree, fence),
-            (WireOperation::MaterializeAgentHome, fence)
-        ]
-    );
-    let after = harness.stored(&agent.id).await;
-    assert_eq!(after.work.step, AgentWorkStep::OpenConversation);
-    assert!(after.work.cleanup_debt.is_empty());
-    assert_eq!(after.work.receipts.len(), 2);
-    assert_eq!(
-        after.work.receipts[0].completed_at,
-        after.work.receipts[1].completed_at
-    );
-    assert_eq!(
-        after.work.warm_conversation_id,
-        agent.work.warm_conversation_id
-    );
-    let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
-    assert_eq!(
-        (
-            snapshot.worktrees.len(),
-            snapshot.homes.len(),
-            snapshot.agents.len()
-        ),
-        (1, 1, 1)
-    );
-    for _ in 0..3 {
-        harness.run(&agent.id, harness.now).await;
-    }
-    let ready = harness.stored(&agent.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(
-        ready.conversation.conversation_id,
-        agent.work.warm_conversation_id
-    );
-}
-
-#[tokio::test]
-async fn prepared_pair_unknown_effect_retains_both_debts_and_replays_after_reclaim() {
-    for operation in [
-        WireOperation::AddWorktree,
-        WireOperation::MaterializeAgentHome,
-    ] {
-        let (harness, agent) = prepared().await;
-        harness.backend.lose_next_response(operation);
-        let claimed = claim(&harness, &agent, harness.now).await;
-        harness
-            .worker
-            .replay_prepared_for_test(claimed, harness.now)
-            .await
-            .unwrap();
-        let failed = harness.stored(&agent.id).await;
-        assert_eq!(failed.work.step, AgentWorkStep::AddWorktree);
-        assert_eq!(failed.work.cleanup_debt.len(), 2);
-        assert!(failed.work.receipts.is_empty());
-        assert!(failed.work.lease.is_none());
-        let later = harness.now + Duration::from_secs(2);
-        let claimed = claim(&harness, &failed, later).await;
-        harness
-            .worker
-            .replay_prepared_for_test(claimed, later)
-            .await
-            .unwrap();
-        let completed = harness.stored(&agent.id).await;
-        assert_eq!(completed.work.step, AgentWorkStep::OpenConversation);
-        assert_eq!(completed.work.receipts.len(), 2);
-        assert!(completed.work.cleanup_debt.is_empty());
-        let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
-        assert_eq!((snapshot.worktrees.len(), snapshot.homes.len()), (1, 1));
-    }
-}
-
-#[tokio::test]
-async fn prepared_pair_debts_recover_through_ordinary_worker_when_proof_is_unavailable() {
-    let (harness, agent) = prepared().await;
-    harness
-        .backend
-        .lose_next_response(WireOperation::MaterializeAgentHome);
-    let claimed = claim(&harness, &agent, harness.now).await;
-    harness
-        .worker
-        .replay_prepared_for_test(claimed, harness.now)
-        .await
-        .unwrap();
-    // The in-memory port defaults to false, modeling a missing preparation.
-    let later = harness.now + Duration::from_secs(2);
-    assert!(harness.worker.run_one(&agent.id, later).await.unwrap());
-    let middle = harness.stored(&agent.id).await;
-    assert_eq!(middle.work.step, AgentWorkStep::MaterializeHome);
-    assert_eq!(middle.work.cleanup_debt.len(), 1);
-    assert!(harness.worker.run_one(&agent.id, later).await.unwrap());
-    assert_eq!(
-        harness.stored(&agent.id).await.work.step,
-        AgentWorkStep::OpenConversation
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn prepared_pair_concurrent_first_prompt_publication_does_not_repeat_effects() {
-    let (mut harness, agent) = prepared().await;
-    let _backend = super::startup_publication_tests::interleave(
-        &mut harness,
-        &agent,
-        super::startup_publication_tests::StartupEffect::PrepareResources,
-        super::startup_publication_tests::Interleaving::FirstPrompt,
-    );
-    let before = harness.backend.requests().await.len();
-    let claimed = claim(&harness, &agent, harness.now).await;
-    harness
-        .worker
-        .replay_prepared_for_test(claimed, harness.now)
-        .await
-        .unwrap();
-    let completed = harness.stored(&agent.id).await;
-    assert_eq!(completed.work.step, AgentWorkStep::OpenConversation);
-    assert_eq!(
-        completed.conversation.first_message.unwrap().text,
-        "Inspect the workspace"
-    );
-    assert_eq!(
-        completed.title.as_deref(),
-        Some("Owner's title during startup")
-    );
-    let requests = harness.backend.requests().await;
-    for operation in [
-        WireOperation::AddWorktree,
-        WireOperation::MaterializeAgentHome,
-    ] {
-        assert_eq!(
-            requests[before..]
-                .iter()
-                .filter(|(_, r)| r.operation() == operation)
-                .count(),
-            1
-        );
-    }
-    assert_eq!(completed.work.receipts.len(), 2);
-}
-
-#[tokio::test]
-async fn prepared_pair_refuses_stale_worker_and_stopped_parent_before_effects() {
-    for pause in [false, true] {
-        let (harness, agent) = prepared().await;
-        let claimed = claim(&harness, &agent, harness.now).await;
-        if pause {
-            let mut parent = harness
-                .store
-                .get_sandbox(&agent.sandbox_id)
-                .await
-                .unwrap()
-                .unwrap();
-            let revision = parent.revision;
-            parent.begin_pause(rfc3339_at(harness.now), None).unwrap();
-            harness.store.save_sandbox(revision, parent).await.unwrap();
-        } else {
-            let mut current = claimed.clone();
-            current.work.lease.as_mut().unwrap().holder = "successor".into();
-            current.revision += 1;
-            harness
-                .store
-                .save_agent(claimed.revision, current)
-                .await
-                .unwrap();
+async fn pause_effect(
+    fixture: &Arc<PreparedTransferFixture>,
+    receiver: &Arc<PreparedReceiver>,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<
+        Result<
+            crate::sandbox::worker::native_create::PreparedCreateReceipt,
+            crate::sandbox::worker::fenced_timeout::PhaseBError,
+        >,
+    >,
+) {
+    let (entered, resume) = receiver.pause_after_effect();
+    let mut run = tokio::spawn({
+        let fixture = fixture.clone();
+        let receiver = receiver.clone();
+        async move { fixture.execute(receiver).await }
+    });
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::select! {
+            entered = entered => entered.expect("the original transfer reached the receiver"),
+            outcome = &mut run => panic!("transfer ended before the receipt: {:?}", outcome.err()),
         }
-        let before = harness.backend.requests().await.len();
-        assert!(matches!(
-            harness
-                .worker
-                .replay_prepared_for_test(claimed, harness.now)
-                .await,
-            Err(layer2_core::sandbox::SandboxStoreError::Conflict)
-        ));
-        let requests = harness.backend.requests().await;
-        assert!(!requests[before..].iter().any(|(_, r)| matches!(
-            r.operation(),
-            WireOperation::AddWorktree | WireOperation::MaterializeAgentHome
-        )));
-        assert!(harness.stored(&agent.id).await.work.receipts.is_empty());
+    })
+    .await
+    .expect("prepared transfer reaches the receiver");
+    (resume, run)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_pair_retains_each_legacy_prompt_and_conversation() {
+    use crate::sandbox::native_prepared::prepared_create_request;
+    use layer3_adapter::wire::v4::CredentialPlan;
+
+    let fixture = PreparedTransferFixture::new().await;
+    for prompt in ["", crate::agent_lifecycle::guidance::GITHUB_API_V1] {
+        let mut reserved = fixture.lineage.reserved.clone();
+        let profile = &mut reserved.plan.workspaces[0].agents[0];
+        profile.content.system_prompt = prompt.into();
+        profile.digest = layer2_core::profiles::content_digest(&profile.content).unwrap();
+        let request = prepared_create_request(
+            &fixture.parent,
+            &reserved,
+            &fixture.operation,
+            CredentialPlan {
+                value: layer3_adapter::RuntimeCredential::new("synthetic-credential"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+        )
+        .unwrap();
+        let guidance = request
+            .request
+            .resources
+            .files
+            .iter()
+            .find(|file| file.path == "AGENTS.md")
+            .unwrap();
+        assert_eq!(guidance.bytes, prompt.as_bytes());
+        assert_eq!(
+            request.request.conversation_id,
+            fixture.result.receipt.conversation_id
+        );
+        assert_eq!(
+            request.request.resources.agent_id.as_str(),
+            fixture.agent_id.as_str()
+        );
+    }
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_pair_replays_both_resource_fences_with_one_fresh_observation() {
+    let fixture = PreparedTransferFixture::new().await;
+    let original = fixture.command().await;
+    let receiver = fixture.receiver();
+    let proof = fixture.execute(receiver.clone()).await.unwrap();
+    assert_eq!(receiver.inspections.load(Ordering::SeqCst), 1);
+    let requests = receiver.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request.authority_fence, fixture.operation.lease.op_fence);
+    assert_eq!(proof.resources.authority_fence, request.authority_fence);
+    assert_eq!(proof.resources.receipt.rt_op_id, request.request.rt_op_id);
+    assert_eq!(
+        proof.resources.receipt.resources,
+        fixture.result.receipt.resources
+    );
+    assert_eq!(
+        proof.resources.receipt.conversation_id,
+        fixture.result.receipt.conversation_id
+    );
+    assert!(!proof.resources.receipt.output_stream_id.is_nil());
+    assert_pending(&fixture, &original).await;
+    assert_eq!(
+        fixture.publish(proof).await.unwrap(),
+        Confirmed::Applied(())
+    );
+    assert_published(&fixture, &original).await;
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_pair_unknown_effect_retains_both_debts_and_replays_after_reclaim() {
+    let mut fixture = PreparedTransferFixture::new().await;
+    let original = fixture.command().await;
+    let receiver = fixture.receiver();
+    receiver.loses_reply.store(true, Ordering::SeqCst);
+    assert!(fixture.execute(receiver.clone()).await.is_err());
+    assert_pending(&fixture, &original).await;
+    let settled = receiver.settled.lock().unwrap().clone().unwrap();
+    take_over(&mut fixture).await;
+    let proof = fixture.execute(receiver.clone()).await.unwrap();
+    assert_eq!(proof.resources.receipt, settled.receipt);
+    assert!(proof.resources.authority_fence > settled.authority_fence);
+    {
+        let requests = receiver.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].request, requests[1].request);
+        assert_eq!(requests[0].provenance, requests[1].provenance);
+    }
+    assert_eq!(
+        fixture.publish(proof).await.unwrap(),
+        Confirmed::Applied(())
+    );
+    assert_published(&fixture, &original).await;
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_pair_debts_recover_through_ordinary_worker_when_proof_is_unavailable() {
+    let fixture = PreparedTransferFixture::new().await;
+    let original = fixture.command().await;
+    let receiver = fixture.receiver();
+    receiver.loses_reply.store(true, Ordering::SeqCst);
+    assert!(fixture.execute(receiver.clone()).await.is_err());
+    receiver.refuses_inspection.store(true, Ordering::SeqCst);
+    assert!(fixture.execute(receiver.clone()).await.is_err());
+    assert_eq!(receiver.requests.lock().unwrap().len(), 1);
+    assert_pending(&fixture, &original).await;
+    receiver.refuses_inspection.store(false, Ordering::SeqCst);
+    let proof = fixture.execute(receiver.clone()).await.unwrap();
+    assert_eq!(receiver.inspections.load(Ordering::SeqCst), 3);
+    assert_eq!(receiver.requests.lock().unwrap().len(), 2);
+    assert_eq!(
+        fixture.publish(proof).await.unwrap(),
+        Confirmed::Applied(())
+    );
+    assert_published(&fixture, &original).await;
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_pair_concurrent_first_prompt_publication_does_not_repeat_effects() {
+    let fixture = Arc::new(PreparedTransferFixture::new().await);
+    let original = fixture.command().await;
+    let receiver = fixture.receiver();
+    let (resume, run) = pause_effect(&fixture, &receiver).await;
+    let owner = fixture
+        .store
+        .get_agent(&fixture.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut edited = owner.clone();
+    edited.title = Some("Owner's title during startup".into());
+    edited.revision += 1;
+    fixture
+        .store
+        .save_agent(owner.revision, edited.clone())
+        .await
+        .unwrap();
+    assert_pending(&fixture, &original).await;
+    resume.send(()).unwrap();
+    let proof = run.await.unwrap().unwrap();
+    assert_eq!(
+        fixture.publish(proof).await.unwrap(),
+        Confirmed::Applied(())
+    );
+    let command = assert_published(&fixture, &original).await;
+    assert_eq!(fixture.command().await, command);
+    let ready = fixture
+        .store
+        .get_agent(&fixture.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready.title, edited.title);
+    assert_eq!(receiver.requests.lock().unwrap().len(), 1);
+    fixture.database.clone().drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_pair_refuses_stale_worker_and_stopped_parent_before_effects() {
+    for replace_kind in [false, true] {
+        let fixture = PreparedTransferFixture::new().await;
+        let original = fixture.command().await;
+        let receiver = fixture.receiver();
+        let mut successor = fixture.operation.lease.clone();
+        if replace_kind {
+            successor.op_kind = MajorOpKind::RetireSandbox;
+        } else {
+            successor.owner_member = "foreign-owner".into();
+        }
+        write_create_lease(&fixture, &successor).await;
+        assert!(fixture.execute(receiver.clone()).await.is_err());
+        assert!(receiver.requests.lock().unwrap().is_empty());
+        assert_eq!(receiver.inspections.load(Ordering::SeqCst), 0);
+        assert_pending(&fixture, &original).await;
+        fixture.database.drop().await.unwrap();
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_pair_does_not_publish_after_stop_or_worker_takeover_during_effects() {
-    use super::startup_publication_tests::{interleave, Interleaving, StartupEffect};
-    for action in [
-        Interleaving::Stop,
-        Interleaving::Holder,
-        Interleaving::Fence,
-        Interleaving::Expire,
-    ] {
-        let (mut harness, agent) = prepared().await;
-        let _backend = interleave(
-            &mut harness,
-            &agent,
-            StartupEffect::PrepareResources,
-            action,
-        );
-        let claimed = claim(&harness, &agent, harness.now).await;
-        assert!(matches!(
-            harness
-                .worker
-                .replay_prepared_for_test(claimed, harness.now)
-                .await,
-            Err(layer2_core::sandbox::SandboxStoreError::Conflict)
+    for case in 0..4 {
+        let fixture = Arc::new(PreparedTransferFixture::new().await);
+        let original = fixture.command().await;
+        let receiver = fixture.receiver();
+        let (resume, run) = pause_effect(&fixture, &receiver).await;
+        let mut changed = fixture.operation.lease.clone();
+        match case {
+            0 => changed.op_kind = MajorOpKind::RetireSandbox,
+            1 => changed.owner_member = "foreign-owner".into(),
+            2 => changed.op_fence += 1,
+            _ => changed.lease_until_ms = mongodb::bson::DateTime::now().timestamp_millis() - 1,
+        }
+        write_create_lease(&fixture, &changed).await;
+        resume.send(()).unwrap();
+        let proof = run.await.unwrap().unwrap();
+        assert!(!matches!(
+            fixture.publish(proof).await,
+            Ok(Confirmed::Applied(()) | Confirmed::Replayed(()))
         ));
-        let current = harness.stored(&agent.id).await;
-        assert!(current.work.receipts.is_empty());
-        assert_eq!(current.work.cleanup_debt.len(), 2);
-        assert!(current.conversation.conversation_id.is_none());
+        assert_pending(&fixture, &original).await;
+        assert_eq!(receiver.requests.lock().unwrap().len(), 1);
+        assert!(receiver.settled.lock().unwrap().is_some());
+        fixture.database.clone().drop().await.unwrap();
     }
 }

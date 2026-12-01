@@ -1,18 +1,25 @@
 use super::*;
-
-use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
-use layer2_core::sandbox::{SandboxLifecycleOperation, SandboxRevivePhase};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::sandbox::worker::lifecycle::reopen_owned::{
+    ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
+};
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStoreError};
+use layer2_core::sandbox::{Agent, AgentStatus};
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, CredentialPlan, ReopenAgent, RetainedDirectoryTombstone, RuntimeIdentity,
+};
+use layer3_adapter::{AgentSlot, ConversationId, RuntimeCredential};
 use mongodb::{bson::doc, options::ClientOptions, Client};
 
-use super::lifecycle_queue_tests::{begin_queue_phase, ready_agent};
-use crate::store::MongoSandboxStore;
+use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn lifecycle_queue_write_conflicts_release_the_original_lease_and_settle_once() {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    // Five conflicts exhaust the queue transaction; fifteen also exhaust its
-    // first retry publication and the outer worker's first lease-release try.
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+        .expect("disposable failpoint-enabled Mongo URI is required");
     for failures in [1_i32, 5, 15] {
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let app = format!("cma-lifecycle-contention-{suffix}");
@@ -22,54 +29,57 @@ async fn lifecycle_queue_write_conflicts_release_the_original_lease_and_settle_o
         options.app_name = Some(app.clone());
         let client = Client::with_options(options).unwrap();
         let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-        let created = harness.create().await;
-        let now = start_time(&created);
-        harness.drive_active(&created.id, now).await;
-        let agent = ready_agent(&created, now);
-        harness.store.create_agent(agent.clone()).await.unwrap();
-        let queue_at = now + Duration::from_secs(1);
-        begin_queue_phase(&harness, &created.id, queue_at).await;
-        // Copy the valid phase fixture as this disposable store's first row;
-        // create_sandbox requires initial persistence revision one.
-        let mut queue = harness.stored(&created.id).await;
-        queue.revision = 1;
-        store.create_sandbox(queue).await.unwrap();
-        store.create_agent(agent.clone()).await.unwrap();
-        let mut config =
-            SandboxWorkerConfig::new("worker-a", "test", runtime_image(), harness.policy.clone());
-        config.retry_delay = Duration::from_secs(30);
-        let lease_duration = config.lease_duration;
-        assert!(lease_duration >= Duration::from_secs(15 * 60));
-        let worker = SandboxWorker::new(
-            SandboxWorkerDependencies {
-                store: store.clone(),
-                adapter: harness.adapter.clone(),
-                credentials: harness.credentials.clone(),
-                workspaces: Arc::new(WorkspaceRecorder {
-                    actions: harness.actions.clone(),
-                }),
-                agents: Arc::new(AgentStopRecorder {
-                    actions: harness.actions.clone(),
-                }),
-                registry: harness.registry.clone(),
-                updates: DurableAgentUpdateRecorder::new(store.clone()),
-                operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
-            },
-            config,
-        );
-        wait_until_server_due(&admin, queue_at).await;
-        let claimed = store
-            .claim_sandbox_work(
-                &created.id,
-                "worker-a",
-                rfc3339_at(queue_at),
-                rfc3339_at(queue_at + lease_duration),
-            )
+        let reader = Arc::new(MongoSandboxStore::open(&admin, &database).await.unwrap());
+
+        let at = layer2_core::now_rfc3339();
+        let (reviving, admitted, agent, command, tombstones) =
+            store.admit_reopen_fixture(&at).await;
+        let command_id = &command.receipt.envelope.command_id;
+        let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
+        let original = reader
+            .read_admitted_sandbox_operation(&reviving.id, shard)
             .await
             .unwrap()
             .unwrap();
-        let requests = harness.backend.requests().await;
+        assert_eq!(original.lease, admitted);
+        let source = reviving.retained_runtime_binding().unwrap();
+        let handle = RuntimeHandle::new(source.runtime_id.clone());
+        let runtime = RuntimeIdentity {
+            sandbox_id: reviving.id.to_string(),
+            generation: original.runtime_generation,
+            home_identity: reviving
+                .retained_home_recovery()
+                .unwrap()
+                .home_identity
+                .clone(),
+            boot_id: "b".repeat(32),
+        };
+        let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
+            runtime.clone(),
+            false,
+        ));
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let status = adapter.status().unwrap();
+        let phases = reader.sandbox_phases("reviving");
+        let original_log = reader.agent_log(&agent.id, 0, 20).await.unwrap();
+        let before_dispatch_ms = phases.server_time_ms().await.unwrap();
+        let first = batch(&original, &runtime, &agent, &tombstones, before_dispatch_ms);
+        let effect = first.dispatch_identity(&handle).unwrap();
+        let (receipt, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(
+                worker.dispatch_retained_reopen(
+                    &store, &original, &reviving, &handle, &status, first
+                ),
+                adapter.before_releasing_reply(async {}),
+            )
+        })
+        .await
+        .expect("the first batch must receive its intact acknowledgement");
+        let receipt = receipt.unwrap();
+        assert_eq!(adapter.executions(), 1);
+        let before_publish_ms = phases.server_time_ms().await.unwrap();
+        assert!(before_publish_ms < original.lease.lease_until_ms);
+
         admin
             .database("admin")
             .run_command(doc! {
@@ -79,51 +89,130 @@ async fn lifecycle_queue_write_conflicts_release_the_original_lease_and_settle_o
             })
             .await
             .unwrap();
-        let result = worker.run_claimed_for_test(claimed.clone(), queue_at).await;
+        let result = receipt
+            .publish(&store, &original, before_publish_ms, &at)
+            .await;
         admin
             .database("admin")
             .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
             .await
-            .expect("disable owned failpoint before assertions");
-        assert!(result.unwrap());
-        let stored = store.get_sandbox(&created.id).await.unwrap().unwrap();
-        assert!(stored.work.lease.is_none());
-        let settle_at = if failures >= 5 {
-            assert_eq!(stored.lifecycle.operation, claimed.lifecycle.operation);
-            assert_eq!(stored.runtime, claimed.runtime);
-            assert_eq!(stored.credential, claimed.credential);
-            assert_eq!(stored.work.attempts, 1);
-            assert_eq!(stored.work.next_fence, claimed.work.next_fence);
-            assert_eq!(
-                store.get_agent(&agent.id).await.unwrap(),
-                Some(agent.clone())
-            );
-            let retry_at = SystemTime::UNIX_EPOCH
-                + Duration::from_secs(seconds_from_rfc3339(&stored.work.ready_at).unwrap());
-            let delay = if failures == 5 { 5 } else { 30 };
-            assert!(retry_at >= queue_at + Duration::from_secs(delay));
-            assert!(retry_at <= queue_at + Duration::from_secs(delay + 3));
-            assert!(!worker.run_one(&created.id, queue_at).await.unwrap());
-            wait_until_server_due(&admin, retry_at).await;
-            assert!(worker.run_one(&created.id, retry_at).await.unwrap());
-            retry_at
-        } else {
-            queue_at
+            .expect("disable the fixture failpoint before inspecting the transaction");
+        assert!(
+            matches!(result, Err(SandboxStoreError::Unavailable(_))),
+            "Phase C must report the injected conflict: {result:?}"
+        );
+
+        let after_conflict = reader.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        assert_eq!(after_conflict.status, SandboxStatus::Reviving);
+        assert_eq!(after_conflict.lifecycle.home, reviving.lifecycle.home);
+        assert_eq!(after_conflict.retained_runtime_binding(), Some(source));
+        assert_eq!(
+            reader.get_agent(&agent.id).await.unwrap(),
+            Some(agent.clone())
+        );
+        assert_eq!(
+            reader.agent_log(&agent.id, 0, 20).await.unwrap(),
+            original_log
+        );
+        assert_eq!(
+            reader.get_command(command_id).await.unwrap(),
+            Some(command.clone())
+        );
+        assert_eq!(
+            reader
+                .read_admitted_sandbox_operation(&reviving.id, shard)
+                .await
+                .unwrap(),
+            Some(original.clone()),
+        );
+
+        wait_until_server_due(
+            &admin,
+            SystemTime::UNIX_EPOCH + Duration::from_millis(original.lease.lease_until_ms as u64),
+        )
+        .await;
+        let claimed = phases
+            .claim_expired_operation(
+                &original,
+                &original.lease.owner_member,
+                original.owner_epoch,
+            )
+            .await
+            .unwrap();
+        let Confirmed::Applied(retry) = claimed else {
+            panic!("the expired holder must release custody: {claimed:?}");
         };
-        let settled = store.get_sandbox(&created.id).await.unwrap().unwrap();
-        assert!(matches!(
-            settled.lifecycle.operation,
-            Some(SandboxLifecycleOperation::Revive {
-                phase: SandboxRevivePhase::PublishActive,
-                ..
-            })
-        ));
-        assert!(worker.run_one(&created.id, settle_at).await.unwrap());
-        let active = store.get_sandbox(&created.id).await.unwrap().unwrap();
+        assert!(retry.lease.op_fence > original.lease.op_fence);
+        assert_eq!(retry.lease.op_id, original.lease.op_id);
+        assert_eq!(retry.lease.originating_fence(), original.lease.op_fence);
+        assert_eq!(retry.lease.deadline_at_ms, original.lease.deadline_at_ms);
+        assert_eq!(retry.runtime_generation, original.runtime_generation);
+
+        let retry_ms = phases.server_time_ms().await.unwrap();
+        let repeated = batch(&retry, &runtime, &agent, &tombstones, retry_ms);
+        let repeated_effect = repeated.dispatch_identity(&handle).unwrap();
+        assert_eq!(repeated_effect.payload_sha256, effect.payload_sha256);
+        let restarted = retained_worker(store.clone(), adapter.clone()).await;
+        let (receipt, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(
+                restarted.dispatch_retained_reopen(
+                    &store,
+                    &retry,
+                    &after_conflict,
+                    &handle,
+                    &status,
+                    repeated
+                ),
+                adapter.before_releasing_reply(async {}),
+            )
+        })
+        .await
+        .expect("the successor must recover the same runtime acknowledgement");
+        assert_eq!(
+            receipt
+                .unwrap()
+                .publish(&store, &retry, retry_ms, &at)
+                .await
+                .unwrap(),
+            Confirmed::Applied(())
+        );
+        assert_eq!(adapter.executions(), 1);
+
+        let active = reader.get_sandbox(&reviving.id).await.unwrap().unwrap();
         assert_eq!(active.status, SandboxStatus::Active);
-        assert_eq!(active.runtime, claimed.runtime);
-        assert!(active.work.lease.is_none());
-        let events = store.sandbox_events(&created.id, 0, 50).await.unwrap();
+        assert_eq!(active.lifecycle.home, reviving.lifecycle.home);
+        let binding = active.runtime.as_ref().unwrap();
+        assert_eq!(binding.runtime_id, source.runtime_id);
+        assert_eq!(binding.runtime_version, source.runtime_version);
+        assert_eq!(binding.provision_generation, Some(retry.runtime_generation));
+        assert_eq!(binding.boot_id.as_deref(), Some(runtime.boot_id.as_str()));
+        let retained = reader.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(retained.status, AgentStatus::Ready);
+        assert_eq!(
+            retained.conversation.conversation_id,
+            agent.conversation.conversation_id
+        );
+        assert_eq!(
+            retained.conversation.last_seq,
+            agent.conversation.last_seq + 2
+        );
+        let log = reader.agent_log(&agent.id, 0, 20).await.unwrap();
+        assert_eq!(log.len(), original_log.len() + 2);
+        assert_eq!(&log[..original_log.len()], original_log.as_slice());
+        assert_eq!(
+            log[original_log.len()].kind,
+            layer2_core::sandbox::AgentLogKind::ConversationOpened {
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                runtime_generation: retry.runtime_generation,
+            }
+        );
+        let resolved = reader.get_command(command_id).await.unwrap().unwrap();
+        assert_eq!(resolved.receipt, command.receipt);
+        assert_eq!(resolved.queue_deadline, command.queue_deadline);
+        assert_eq!(resolved.work, command.work);
+        assert_eq!(resolved.status, AgentResponseStatus::Queued);
+        assert_eq!(resolved.revision, command.revision + 1);
+        let events = reader.sandbox_events(&reviving.id, 0, 50).await.unwrap();
         assert_eq!(
             events
                 .iter()
@@ -131,12 +220,50 @@ async fn lifecycle_queue_write_conflicts_release_the_original_lease_and_settle_o
                 .count(),
             1
         );
-        let retained = store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(retained.conversation, agent.conversation);
-        assert!(store.agent_log(&agent.id, 0, 20).await.unwrap().is_empty());
-        assert_eq!(harness.backend.requests().await, requests);
         client.database(&database).drop().await.unwrap();
     }
+}
+
+fn batch(
+    ctx: &OperationContext,
+    runtime: &RuntimeIdentity,
+    agent: &Agent,
+    tombstones: &[RetainedDirectoryTombstone],
+    now_ms: i64,
+) -> RetainedReopenBatch {
+    RetainedReopenBatch::new(
+        ReopenAuthority {
+            lease: &ctx.lease,
+            originating_fence: ctx.lease.originating_fence(),
+            owner_epoch: ctx.owner_epoch,
+            runtime: runtime.clone(),
+            attempt: ReopenAttempt::Revive,
+            now_ms,
+        },
+        CredentialPlan {
+            value: RuntimeCredential::new(""),
+            custody_generation: None,
+            github_route: None,
+        },
+        tombstones.to_vec(),
+        vec![(
+            agent,
+            ReopenAgent {
+                agent_id: AgentSlot::new(agent.id.to_string()),
+                conversation_id: ConversationId::new(
+                    agent.conversation.conversation_id.as_deref().unwrap(),
+                ),
+                cwd: "/home/test/work".into(),
+                home: "/home/test/agent".into(),
+                launch: AgentProcessPlan {
+                    program: "fixture-agent".into(),
+                    args: Vec::new(),
+                    env: Default::default(),
+                },
+            },
+        )],
+    )
+    .unwrap()
 }
 
 async fn wait_until_server_due(client: &Client, due: SystemTime) {
@@ -148,7 +275,6 @@ async fn wait_until_server_due(client: &Client, due: SystemTime) {
     let now = server.get_datetime("localTime").unwrap().to_system_time();
     let remaining = due.duration_since(now).unwrap_or_default();
     assert!(remaining <= Duration::from_secs(40));
-    // This fixture exercises real authority now: advancing its caller clock
-    // must not bypass the persisted retry schedule at the acquisition write.
+    // Acquisition uses Mongo's clock, so the persisted owner must actually expire.
     tokio::time::sleep(remaining + Duration::from_millis(20)).await;
 }

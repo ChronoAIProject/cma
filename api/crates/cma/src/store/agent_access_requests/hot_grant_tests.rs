@@ -2,8 +2,11 @@
 mod exact_connection;
 
 use super::*;
+use crate::store::agent_access_requests::grant::tests::{
+    pause_access_fixture, put_access_fixture_sandbox,
+};
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{SandboxStatus, SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::SandboxStatus;
 use std::sync::Arc;
 
 async fn sandbox(store: &MongoSandboxStore, record: &AgentAccessRecord) -> Sandbox {
@@ -71,8 +74,8 @@ async fn mongo_hot_scope_is_atomic_restart_durable_and_replay_does_not_rotate_ag
         granted.progress.hot_update.as_ref().unwrap().runtime,
         before.runtime.clone().unwrap()
     );
-    assert!(after.work.is_due(&layer2_core::now_rfc3339()));
-    assert_eq!(after.work.step, SandboxWorkStep::WaitForCredentialRotation);
+    assert!(after.needs_service_access_credential());
+    assert_eq!(after.work, before.work);
     assert!(granted.progress.pause_operation_id.is_none());
     assert!(granted.progress.revive_operation_id.is_none());
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -123,14 +126,8 @@ async fn mongo_hot_scope_refuses_expired_claim_paused_runtime_and_missing_event_
         Err(AgentAccessError::Conflict)
     );
     let mut paused = before.clone();
-    paused
-        .begin_pause(layer2_core::now_rfc3339(), None)
-        .unwrap();
-    paused.lifecycle.operation = None;
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
-    put(&store, &paused).await;
+    pause_access_fixture(&mut paused);
+    put_access_fixture_sandbox(&store, &paused).await;
     assert_eq!(
         store.grant_live_access_request_services(lease).await,
         Err(AgentAccessError::Conflict)
@@ -140,7 +137,7 @@ async fn mongo_hot_scope_refuses_expired_claim_paused_runtime_and_missing_event_
         store.read_access_request(&record.id).await.unwrap(),
         Some(record.clone())
     );
-    put(&store, &before).await;
+    put_access_fixture_sandbox(&store, &before).await;
     store
         .sandbox_events
         .delete_many(doc! {"sandbox_id":before.id.as_str()})

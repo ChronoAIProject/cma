@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::{
-    Agent, AgentOperationDelivery, AgentOperationIntent, AgentStatus, AgentWorkStep,
-    ConversationState, Sandbox, SandboxStatus,
+    Agent, AgentOperationDelivery, AgentOperationIntent, AgentStatus, ConversationState, Sandbox,
+    SandboxStatus,
 };
 
 macro_rules! changed_fields {
@@ -85,11 +85,46 @@ impl RevisionRefresh {
     ) -> Vec<&'static str> {
         match self {
             Self::Disabled => vec!["refresh_disabled"],
-            Self::Creation => Vec::new(),
+            Self::Creation => creation_target_mismatches(previous, next),
             Self::Retained if fresh.binding.is_some() => vec!["binding"],
             Self::Retained => retained_target_mismatches(previous, next),
         }
     }
+}
+
+fn creation_target_mismatches(
+    previous: &AuthorizedResource,
+    next: &AuthorizedResource,
+) -> Vec<&'static str> {
+    let previous = &previous.snapshot.lineage;
+    let next = &next.snapshot.lineage;
+    let (Some(agent), Some(updated)) = (&previous.agent, &next.agent) else {
+        return vec!["agent_missing"];
+    };
+    let (Some(workspace), Some(refreshed_workspace)) = (&previous.workspace, &next.workspace)
+    else {
+        return vec!["workspace_missing"];
+    };
+    let (Some(worktree), Some(refreshed_worktree)) = (&previous.worktree, &next.worktree) else {
+        return vec!["worktree_missing"];
+    };
+    let mut fields = Vec::new();
+    changed_fields!(fields, agent, updated, "agent.";
+        id, owner, sandbox_id, workspace_id, worktree_id, creation_key,
+        creation_fingerprint, created_at, origin);
+    changed_fields!(fields, previous.sandbox, next.sandbox, "sandbox.";
+        id, owner, created_at, origin);
+    changed_fields!(fields, workspace, refreshed_workspace, "workspace.";
+        id, owner, sandbox_id, origin, profile, path, created_at);
+    changed_fields!(fields, worktree, refreshed_worktree, "worktree.";
+        id, owner, sandbox_id, workspace_id, agent_id, path);
+    if updated.revision < agent.revision {
+        fields.push("agent.revision_regressed");
+    }
+    if next.sandbox.revision < previous.sandbox.revision {
+        fields.push("sandbox.revision_regressed");
+    }
+    fields
 }
 
 /// Only the exact first, bound setup dispatch can move an idle append target
@@ -123,7 +158,7 @@ pub(super) fn onboarding_setup_transition<'a>(
     let operation = updated.conversation.operation.as_ref()?;
     if agent.status != AgentStatus::Ready
         || updated.status != AgentStatus::Working
-        || agent.work.step != AgentWorkStep::None
+        || !agent.work.is_settled()
         || agent.conversation.active_turn.is_some()
         || agent.conversation.operation.is_some()
         || first.state != FirstMessageDelivery::Queued
@@ -236,37 +271,6 @@ fn retained_target_mismatches(
     let mut comparable_agent = updated_agent.clone();
     comparable_agent.revision = agent.revision;
     comparable_agent.updated_at.clone_from(&agent.updated_at);
-    // Ready precedes publication of the already-open connection. A claim or
-    // completion of that work changes scheduling, while the comparison below
-    // still requires the same conversation, boot, incarnation and custody.
-    if agent.status == AgentStatus::Ready
-        && updated_agent.status == AgentStatus::Ready
-        && agent.work.step == AgentWorkStep::PublishConnection
-        && matches!(
-            updated_agent.work.step,
-            AgentWorkStep::PublishConnection | AgentWorkStep::None
-        )
-        && updated_agent.work.next_fence >= agent.work.next_fence
-        && (updated_agent.work.step.is_pending() || updated_agent.work.lease.is_none())
-        && agent.conversation.first_message.is_none()
-        && agent.conversation.active_turn.is_none()
-    {
-        comparable_agent.work.step = agent.work.step;
-        comparable_agent.work.next_fence = agent.work.next_fence;
-        comparable_agent.work.attempts = agent.work.attempts;
-        comparable_agent.work.lease.clone_from(&agent.work.lease);
-        comparable_agent
-            .work
-            .ready_at
-            .clone_from(&agent.work.ready_at);
-        if updated_agent.work.step == AgentWorkStep::None
-            && agent.conversation.last_seq.checked_add(1)
-                == Some(updated_agent.conversation.last_seq)
-        {
-            // Completing PublishConnection appends its single work-step receipt.
-            comparable_agent.conversation.last_seq = agent.conversation.last_seq;
-        }
-    }
     // Output can advance the history cursor while the same turn is active.
     // Keep the turn, retained boot, settings and lifecycle in the comparison.
     let conversation = &agent.conversation;
@@ -349,7 +353,8 @@ fn record_agent_fields(fields: &mut Vec<&'static str>, previous: &Agent, next: &
     let (previous_work, next_work) = (&previous.work, &next.work);
     let before = fields.len();
     changed_fields!(fields, previous_work, next_work, "agent.work.";
-        worktree_recoveries, live_skills, warm_conversation_id, step, ready_at, next_fence,
+        worktree_recoveries, live_skills, warm_conversation_id, op_lease, operation_fence,
+        ready_at, next_fence,
         pre_restart_command_order, attempts, lease, receipts, cleanup_debt, cleanup_not_before,
         resolved_skills);
     if fields.len() == before && previous_work != next_work {

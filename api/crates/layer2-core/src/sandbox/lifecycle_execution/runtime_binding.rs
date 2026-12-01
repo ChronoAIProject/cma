@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::{
     lifecycle_execution_support::valid_runtime_binding, RetainedRuntimePolicyBinding,
     RuntimeBinding,
@@ -61,36 +62,31 @@ impl Sandbox {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate_resumed_binding(&binding)?;
-        if self.runtime.is_some()
+        let lease = self.in_flight_operation().ok_or_else(invalid_execution)?;
+        let target = match lease.op_kind {
+            MajorOpKind::ReviveSandbox => self
+                .lifecycle
+                .suspended_runtime
+                .as_deref()
+                .map(|runtime| runtime.runtime_version.as_str()),
+            MajorOpKind::UpdateSandboxImage => self.admitted_runtime_update_target(),
+            _ => None,
+        };
+        if target != Some(binding.runtime_version.as_str())
+            || self.runtime.is_some()
             || !valid_runtime_binding(&binding, &at)
             || self
                 .lifecycle
                 .runtime_provision
                 .as_ref()
                 .is_none_or(|reservation| {
-                    binding.provision_generation != Some(reservation.generation)
+                    reservation.operation_id != lease.op_id
+                        || binding.provision_generation != Some(reservation.generation)
                 })
         {
             return Err(invalid_execution());
         }
         self.apply_claimed(holder, fence, at.clone(), at, |next| {
-            match next.lifecycle.operation.as_mut() {
-                Some(SandboxLifecycleOperation::Revive { phase, .. })
-                    if *phase == SandboxRevivePhase::RuntimeProvisioning =>
-                {
-                    *phase = SandboxRevivePhase::CredentialDelivery;
-                }
-                Some(SandboxLifecycleOperation::ImageRotation {
-                    phase,
-                    target_runtime_version,
-                    ..
-                }) if *phase == SandboxImageRotationPhase::RuntimeProvisioning
-                    && *target_runtime_version == binding.runtime_version =>
-                {
-                    *phase = SandboxImageRotationPhase::CredentialDelivery;
-                }
-                _ => return Err(invalid_execution()),
-            }
             next.runtime = Some(binding);
             if let Some(observation) = observation {
                 next.lifecycle.retained_startup_policy =

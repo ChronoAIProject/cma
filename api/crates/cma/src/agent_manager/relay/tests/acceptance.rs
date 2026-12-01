@@ -263,3 +263,107 @@ async fn receiver_rejects_tampered_and_replayed_peer_proofs() {
     assert_eq!(probes[owner].effects.load(Ordering::SeqCst), 1);
     assert_eq!(probes[peer].effects.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn audited_cancel_handoff_preserves_ordinary_and_control_capacity() {
+    let config = crate::config::RelayCapacityConfig {
+        ordinary_limit: 1,
+        control_limit: 1,
+        ..Default::default()
+    };
+    let (store, instances) = cluster_fixture::audited_cluster(2, config).await;
+    let id = AgentId("agt-cancel-isolated".into());
+    let (owner, _authority) = acquire(&store, &instances, &id).await;
+    let _pressure: Vec<_> = instances
+        .iter()
+        .map(|instance| {
+            (
+                instance.relay.acquire(capacity::Class::Ordinary).unwrap(),
+                instance
+                    .relay
+                    .body_budget
+                    .clone()
+                    .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
+                    .unwrap(),
+            )
+        })
+        .collect();
+    let peer = &instances[1 - owner];
+    let api = client();
+    let request = || {
+        api.post(format!(
+            "{}/api/v2/agents/{id}/responses/resp_fixture/queued-cancellation",
+            peer.address
+        ))
+        .bearer_auth("synthetic-authorized")
+        .body("{}")
+    };
+    let mut response = request().send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.chunk().await.unwrap().unwrap().as_ref(),
+        b"control entered"
+    );
+    assert!(instances
+        .iter()
+        .all(|instance| instance.relay.available_slots(capacity::Class::Control) == 0));
+    assert_eq!(
+        request().send().await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    drop(response);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while instances
+            .iter()
+            .any(|instance| instance.relay.available_slots(capacity::Class::Control) != 1)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(instances
+        .iter()
+        .all(|instance| instance.relay.available_test_ordinary_slots() == 0));
+
+    let source_body = peer
+        .relay
+        .control_body_budget
+        .clone()
+        .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
+        .unwrap();
+    let refused = request().send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.headers()["retry-after"], "1");
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["code"],
+        "relay_capacity_exhausted"
+    );
+    let local = api
+        .post(format!(
+            "{}/api/v2/agents/{id}/responses/resp_unclaimed/queued-cancellation",
+            peer.address
+        ))
+        .bearer_auth("synthetic-authorized")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(local.status(), StatusCode::NO_CONTENT);
+    drop(source_body);
+    let receiver_body = instances[owner]
+        .relay
+        .control_body_budget
+        .clone()
+        .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
+        .unwrap();
+    let refused = request().send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.headers()["retry-after"], "1");
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["code"],
+        "relay_capacity_exhausted"
+    );
+    drop(receiver_body);
+    assert_eq!(request().send().await.unwrap().status(), StatusCode::OK);
+}

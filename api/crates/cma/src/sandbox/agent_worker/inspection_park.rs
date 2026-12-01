@@ -3,11 +3,12 @@ use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Or
 use super::support::WorkerFailure;
 use super::*;
 use layer2_core::agent_ownership::OwnershipToken;
-use layer2_core::sandbox::{RuntimeBinding, Sandbox};
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, RuntimeBinding, Sandbox};
 use layer3_adapter::owner_protocol::{InspectionRefusal, StagingInspectionRefusal};
 
 pub(super) struct Inspection {
     claimed: Agent,
+    lease: ActiveOpLease,
     binding: RuntimeBinding,
     refusal: InspectionRefusal,
 }
@@ -19,11 +20,15 @@ tokio::task_local! {
 pub(super) async fn observe<F: Future>(
     agent: &Agent,
     sandbox: &Sandbox,
+    lease: Option<&ActiveOpLease>,
     staging_expiry: Option<SystemTime>,
     read: F,
 ) -> F::Output {
-    if let (Ok(Some(attempt)), Some(binding)) = (ATTEMPT.try_with(Clone::clone), &sandbox.runtime) {
+    if let (Ok(Some(attempt)), Some(binding), Some(lease)) =
+        (ATTEMPT.try_with(Clone::clone), &sandbox.runtime, lease)
+    {
         let claimed = agent.clone();
+        let lease = lease.clone();
         let binding = binding.clone();
         let staging_refusal = staging_expiry
             .map(|expiry| StagingInspectionRefusal::new(binding.runtime_id.clone(), expiry));
@@ -31,6 +36,7 @@ pub(super) async fn observe<F: Future>(
             move |refusal| {
                 let _ = attempt.set(Inspection {
                     claimed: claimed.clone(),
+                    lease: lease.clone(),
                     binding: binding.clone(),
                     refusal,
                 });
@@ -50,6 +56,7 @@ impl AgentWorker {
         &self,
         agent: &Agent,
         sandbox: &Sandbox,
+        lease: &ActiveOpLease,
     ) -> Result<(), WorkerFailure> {
         if !self.dependencies.store.agent_inspection_parking_enabled() {
             return Ok(());
@@ -57,7 +64,7 @@ impl AgentWorker {
         if let Some(binding) = &sandbox.runtime {
             self.dependencies
                 .store
-                .confirm_agent_inspection(agent, binding)
+                .confirm_agent_inspection(agent, lease, binding)
                 .await
                 .map_err(|_| {
                     WorkerFailure::retryable(
@@ -92,6 +99,7 @@ impl AgentWorker {
             .park_agent_inspection(
                 token,
                 &inspection.claimed,
+                &inspection.lease,
                 &inspection.binding,
                 refusal.failure,
             )

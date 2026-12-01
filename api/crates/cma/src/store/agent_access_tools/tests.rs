@@ -2,6 +2,7 @@ use super::*;
 use base64::Engine as _;
 use fixtures::NOW;
 use layer2_core::resource_access::{ResourceAccessSnapshot, ResourceLineage, ResourceOwner};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::*;
 use layer2_core::sandbox::*;
 use layer2_core::SubjectId;
@@ -55,15 +56,8 @@ fn snapshot() -> AgentProvenanceSnapshot {
     )
     .unwrap();
     let mut agent = creation.agent;
-    agent.work.step = AgentWorkStep::OpenConversation;
-    agent.work.next_fence = 2;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: "access-worker".into(),
-        fence: 1,
-        expires_at: layer2_core::rfc3339_at(
-            std::time::SystemTime::now() + std::time::Duration::from_secs(300),
-        ),
-    });
+    let lease = startup_lease(&agent, "access-worker");
+    agent.hydrate_operation_lease(Some(lease));
     AgentProvenanceSnapshot {
         resource: ResourceAccessSnapshot {
             lineage: ResourceLineage {
@@ -78,6 +72,46 @@ fn snapshot() -> AgentProvenanceSnapshot {
         creation: Some(provenance),
         first_log: Some(creation.initial_log),
     }
+}
+
+pub(in crate::store) fn startup_lease(agent: &Agent, member: &str) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        None,
+        crate::store::agents::startup_operation_id(
+            &agent.origin,
+            &agent.owner,
+            &agent.creation_key,
+        ),
+        MajorOpKind::StartAgent,
+        member.to_owned(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap()
+}
+
+pub(in crate::store) fn take_over_startup(agent: &mut Agent, original: &ActiveOpLease) {
+    let lease = original
+        .take_over(
+            "replacement-worker".into(),
+            mongodb::bson::DateTime::now().timestamp_millis(),
+        )
+        .unwrap();
+    agent.hydrate_operation_lease(Some(lease));
+}
+
+pub(in crate::store) async fn write_open_fence(store: &MongoSandboxStore, agent: &Agent) {
+    let custody = agent.operation_lease().map_or_else(
+        || doc! {"op_fence": i64::try_from(agent.operation_fence()).unwrap()},
+        |lease| mongodb::bson::serialize_to_document(lease).unwrap(),
+    );
+    store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"op_lease": custody}},
+        )
+        .await
+        .unwrap();
 }
 
 pub(in crate::store) fn request(snapshot: &AgentProvenanceSnapshot) -> AgentOpenRequest {
@@ -103,8 +137,8 @@ fn access_capability_tracks_incarnation_not_worker_or_resume_request() {
     assert!(records::valid_capability(&initial));
     let mut takeover = state.clone();
     let agent = takeover.resource.lineage.agent.as_mut().unwrap();
-    agent.work.next_fence += 1;
-    agent.work.lease.as_mut().unwrap().fence += 1;
+    let original = agent.operation_lease().unwrap().clone();
+    take_over_startup(agent, &original);
     agent.conversation.conversation_id = Some("original-native".into());
     agent.conversation.runtime_generation = Some(1);
     assert_eq!(validation::scope(&takeover, &runtime).ok().unwrap(), scope);
@@ -192,17 +226,10 @@ fn access_authority_refuses_changed_lineage_provenance_and_open_fence() {
         );
     }
     let mut changed = original.clone();
-    changed
-        .resource
-        .lineage
-        .agent
-        .as_mut()
-        .unwrap()
-        .work
-        .lease
-        .as_mut()
-        .unwrap()
-        .expires_at = NOW.into();
+    let agent = changed.resource.lineage.agent.as_mut().unwrap();
+    let mut expired = agent.operation_lease().unwrap().clone();
+    expired.lease_until_ms = 0;
+    agent.hydrate_operation_lease(Some(expired));
     assert!(validation::request(&changed, &open, 1).is_err());
     let mut open = open;
     open.options.home_directory.push_str("/foreign");
@@ -221,7 +248,11 @@ fn access_rollout_enrolls_only_initial_open_and_capability_parser_is_exact() {
             0 => retained.ready_at = Some(NOW.into()),
             1 => retained.conversation.conversation_id = Some("retained".into()),
             2 => retained.status = AgentStatus::Ready,
-            _ => retained.work.step = AgentWorkStep::PublishConnection,
+            _ => {
+                let mut closing = retained.operation_lease().unwrap().clone();
+                closing.phase = OpExecPhase::FencingRollback;
+                retained.hydrate_operation_lease(Some(closing));
+            }
         }
         assert!(!validation::new_agent(&retained));
     }
@@ -336,7 +367,8 @@ async fn persist_snapshot(
         .unwrap();
     let mut agent = state.resource.lineage.agent.clone().unwrap();
     agent.revision += 1;
-    store.save_agent(1, agent).await.unwrap();
+    store.save_agent(1, agent.clone()).await.unwrap();
+    write_open_fence(&store, &agent).await;
     let state = store
         .agent_provenance_snapshot(&state.creation.unwrap().agent_id)
         .await
@@ -356,12 +388,15 @@ pub(in crate::store) async fn publish(store: &MongoSandboxStore, id: &AgentId) {
     store.save_worktree(tree.revision - 1, tree).await.unwrap();
     agent.status = AgentStatus::Ready;
     agent.ready_at = Some(NOW.into());
-    agent.work.step = AgentWorkStep::None;
-    agent.work.lease = None;
+    agent.hydrate_operation_lease(None);
     agent.conversation.conversation_id = Some("original-native".into());
     agent.conversation.runtime_generation = Some(1);
     agent.revision += 1;
-    store.save_agent(agent.revision - 1, agent).await.unwrap();
+    store
+        .save_agent(agent.revision - 1, agent.clone())
+        .await
+        .unwrap();
+    write_open_fence(store, &agent).await;
 }
 
 #[tokio::test]
@@ -483,23 +518,22 @@ async fn mongo_agent_access_tools_require_confirmed_open_and_preserve_worker_tak
         .await
         .unwrap()
         .unwrap();
-    agent.work.step = AgentWorkStep::PublishConnection;
-    agent.work.lease = state
+    let original = state
         .resource
         .lineage
         .agent
         .as_ref()
         .unwrap()
-        .work
-        .lease
-        .clone();
-    agent.work.lease.as_mut().unwrap().fence = 2;
-    agent.work.next_fence = 3;
+        .operation_lease()
+        .unwrap();
+    agent.status = AgentStatus::Starting;
+    take_over_startup(&mut agent, original);
     agent.revision += 1;
     reopened
-        .save_agent(agent.revision - 1, agent)
+        .save_agent(agent.revision - 1, agent.clone())
         .await
         .unwrap();
+    write_open_fence(&reopened, &agent).await;
     assert!(source.resolve(&runtime, &open, 1).await.is_err());
     assert!(source
         .confirm_open(&binding, "original-native")
@@ -595,10 +629,14 @@ async fn mongo_agent_access_tools_pending_discovery_has_no_conversation_authorit
         .await
         .unwrap()
         .unwrap();
-    agent.work.lease.as_mut().unwrap().fence = 2;
-    agent.work.next_fence = 3;
+    let original = agent.operation_lease().unwrap().clone();
+    take_over_startup(&mut agent, &original);
     agent.revision += 1;
-    store.save_agent(agent.revision - 1, agent).await.unwrap();
+    store
+        .save_agent(agent.revision - 1, agent.clone())
+        .await
+        .unwrap();
+    write_open_fence(&store, &agent).await;
     assert!(source.authenticate_setup(&bearer).await.is_err());
     source.resolve(&runtime, &open, 2).await.unwrap().unwrap();
     source.authenticate_setup(&bearer).await.unwrap();

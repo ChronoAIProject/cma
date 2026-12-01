@@ -13,7 +13,7 @@ pub(in crate::store) async fn for_claim(
     row: &Document,
     current: &Agent,
     parent: &Sandbox,
-    claimed: &Agent,
+    successor: &ActiveOpLease,
     session: &mut ClientSession,
 ) -> Result<ClaimPark, SandboxStoreError> {
     if !store.agent_inspection_parking {
@@ -22,17 +22,29 @@ pub(in crate::store) async fn for_claim(
     let Ok(marker) = row.get_document(FIELD) else {
         return Ok(ClaimPark::Proceed);
     };
+    if !row.contains_key("op_lease") || marker.get_str("operation").is_err() {
+        return Ok(ClaimPark::Proceed);
+    }
+    let incumbent = row_lease(row)?;
     if marker.get_i64("version").ok() != Some(1)
         || marker.get_bool("inspection_confirmed").unwrap_or(false)
         || marker.get_str("id").is_err()
-        || marker.get_str("step").ok() != Some(current.work.step.operation_name())
-        || marker.get_str("ready_at").ok() != Some(current.work.ready_at.as_str())
-        || marker.get_i64("attempts").ok() != Some(i64::from(current.work.attempts))
+        || marker.get_str("operation").ok() != Some(incumbent.op_id.as_str())
         || marker
             .get_i64("fence")
             .ok()
-            .and_then(|fence| u64::try_from(fence).ok())
-            != Some(current.work.next_fence)
+            .and_then(|value| u64::try_from(value).ok())
+            != Some(incumbent.op_fence)
+        || marker
+            .get_i64("originating_fence")
+            .ok()
+            .and_then(|value| u64::try_from(value).ok())
+            != Some(incumbent.originating_fence())
+        || successor.op_id != incumbent.op_id
+        || successor.op_kind != incumbent.op_kind
+        || successor.originating_fence() != incumbent.originating_fence()
+        || successor.deadline_at_ms != incumbent.deadline_at_ms
+        || successor.op_fence <= incumbent.op_fence
         || marker
             .get_document("binding")
             .ok()
@@ -64,12 +76,12 @@ pub(in crate::store) async fn for_claim(
     consumed.insert("probe_spent", true);
     consumed.insert("retry_claimed", true);
     let generation = next_observation_generation(Some(marker))?;
-    consumed.insert("id", observation_id(claimed, row, generation)?);
+    consumed.insert("id", observation_id(&current.id, successor, generation)?);
     consumed.insert("generation", generation);
-    consumed.insert("ready_at", claimed.work.ready_at.clone());
     consumed.insert(
         "fence",
-        signed(claimed.work.next_fence, "retry work fence").map_err(SandboxStoreError::Corrupt)?,
+        signed(successor.op_fence, "inspection retry operation fence")
+            .map_err(SandboxStoreError::Corrupt)?,
     );
     Ok(ClaimPark::Retry(consumed))
 }

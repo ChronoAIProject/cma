@@ -9,7 +9,9 @@ use layer2_core::agent_ownership::{
     bounded, OwnershipError, OwnershipFailure, OwnershipStore, OwnershipToken,
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, RuntimeBinding};
+use layer2_core::sandbox::{
+    lifecycle::ActiveOpLease, store::SandboxStoreError, Agent, RuntimeBinding,
+};
 use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
@@ -48,10 +50,8 @@ pub(super) fn filter(store: &MongoSandboxStore, matching: bool) -> Vec<Document>
     let active = doc! {"$and": [
         {"$eq": [format!("{marker}.version"), 1_i64]},
         {"$eq": [{"$type": format!("{marker}.id")}, "string"]},
-        {"$eq": [format!("{marker}.step"), "$record.work.step"]},
-        {"$eq": [format!("{marker}.fence"), "$record.work.next_fence"]},
-        {"$eq": [format!("{marker}.ready_at"), "$record.work.ready_at"]},
-        {"$eq": [format!("{marker}.attempts"), "$record.work.attempts"]},
+        {"$eq": [format!("{marker}.operation"), "$op_lease.op_id"]},
+        {"$eq": [format!("{marker}.fence"), "$op_lease.op_fence"]},
         {"$ne": [format!("{marker}.retry"), true]},
         {"$ne": [format!("{marker}.inspection_confirmed"), true]},
         {"$or": [
@@ -93,6 +93,7 @@ pub(super) async fn park(
     store: &MongoSandboxStore,
     owner: &OwnershipToken,
     claimed: &Agent,
+    lease: &ActiveOpLease,
     binding: &RuntimeBinding,
     failure: OwnershipFailure,
 ) -> Result<bool, SandboxStoreError> {
@@ -102,24 +103,26 @@ pub(super) async fn park(
     let Some(ownership) = &store.agent_ownership else {
         return Ok(false);
     };
-    let Some(lease) = &claimed.work.lease else {
+    if lease.owner_member != owner.instance_id || lease.op_id.is_empty() || lease.op_fence == 0 {
         return Ok(false);
-    };
+    }
     let signed = |value, field| signed(value, field).map_err(SandboxStoreError::Corrupt);
     let revision = signed(claimed.revision, "Agent revision")?;
     let epoch = signed(owner.epoch, "owner epoch")?;
     let agent_filter = doc! {
         "_id": claimed.id.as_str(), "owner": claimed.owner.as_str(), "revision": revision,
         "record.revision": revision, "record.sandbox_id": claimed.sandbox_id.as_str(),
-        "record.work.step": claimed.work.step.operation_name(), "agent_manager_work_epoch": epoch,
-        "work_lease_holder": &lease.holder, "work_lease_fence": signed(lease.fence, "work fence")?,
-        "work_lease_expires_at": &lease.expires_at,
-        "$expr": {"$gt": ["$work_lease_expires_at", {"$dateToString": {"date": "$$NOW", "format": "%Y-%m-%dT%H:%M:%SZ"}}]},
+        "op_lease.op_id": &lease.op_id,
+        "op_lease.op_fence": signed(lease.op_fence, "Agent operation fence")?,
+        "op_lease.owner_member": &lease.owner_member,
+        "op_lease.deadline_at_ms": lease.deadline_at_ms,
+        "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase).map_err(unavailable)?,
+        "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
     };
     let marker = doc! {
-        "version": 1_i64, "revision": revision, "step": claimed.work.step.operation_name(),
-        "fence": signed(claimed.work.next_fence, "next work fence")?, "epoch": epoch,
-        "ready_at": &claimed.work.ready_at, "attempts": i64::from(claimed.work.attempts),
+        "version": 1_i64, "revision": revision, "operation": &lease.op_id,
+        "fence": signed(lease.op_fence, "Agent operation fence")?, "epoch": epoch,
+        "originating_fence": signed(lease.originating_fence(), "Agent originating fence")?,
         "phase": failure.phase.as_str(), "reason": failure.reason.as_str(),
         "http_status": failure.http_status.map(i32::from),
     };
@@ -198,7 +201,7 @@ pub(super) async fn park(
     if let Some(id) = &result {
         tracing::warn!(
             agent_hash = %agent_hash(&claimed.id), epoch, park_id = %id,
-            step = claimed.work.step.operation_name(), phase = failure.phase.as_str(),
+            operation = ?lease.op_kind, phase = failure.phase.as_str(),
             reason = failure.reason.as_str(), http_status = failure.http_status,
             "Agent runtime inspection parked"
         );
@@ -250,10 +253,9 @@ async fn block_work(
             && [
                 "revision",
                 "epoch",
-                "step",
+                "operation",
                 "fence",
-                "ready_at",
-                "attempts",
+                "originating_fence",
                 "binding",
                 "phase",
                 "reason",
@@ -291,12 +293,13 @@ async fn block_work(
         return Ok(None);
     }
     let generation = next_observation_generation(previous).map_err(FenceError::Domain)?;
-    let id = observation_id(claimed, &agent, generation).map_err(FenceError::Domain)?;
+    let lease = row_lease(&agent).map_err(FenceError::Domain)?;
+    let id = observation_id(&claimed.id, &lease, generation).map_err(FenceError::Domain)?;
     marker.insert("generation", generation);
     marker.insert("id", &id);
     let had_probe = previous.is_some_and(|prior| {
         (prior.contains_key("probe_at") || prior.get_bool("probe_spent").unwrap_or(false))
-            && ["step", "ready_at", "attempts", "binding"]
+            && ["operation", "originating_fence", "binding"]
                 .iter()
                 .all(|field| prior.get(field) == marker.get(field))
     });
@@ -332,30 +335,24 @@ fn next_observation_generation(previous: Option<&Document>) -> Result<i64, Sandb
     }
 }
 
+fn row_lease(row: &Document) -> Result<ActiveOpLease, SandboxStoreError> {
+    let lease = row
+        .get_document("op_lease")
+        .map_err(|_| invalid_observation())?;
+    mongodb::bson::deserialize_from_document(lease.clone()).map_err(|_| invalid_observation())
+}
+
 fn observation_id(
-    agent: &Agent,
-    row: &Document,
+    agent: &AgentId,
+    lease: &ActiveOpLease,
     generation: i64,
 ) -> Result<String, SandboxStoreError> {
-    let (operation, fence) = match row.get_document("op_lease") {
-        Ok(lease) if lease.contains_key("op_id") => {
-            let operation = lease.get_str("op_id").map_err(|_| invalid_observation())?;
-            let origin = lease
-                .get("admitted_fence")
-                .or_else(|| lease.get("op_fence"));
-            let Some(Bson::Int64(origin)) = origin else {
-                return Err(invalid_observation());
-            };
-            (
-                operation,
-                u64::try_from(*origin).map_err(|_| invalid_observation())?,
-            )
-        }
-        // Historical rows lack a stored operation identity. The creation key
-        // and exact work fence identify the scope of their existing marker.
-        _ => (agent.creation_key.as_str(), agent.work.next_fence),
-    };
-    observation_key(agent.id.as_str(), operation, fence, generation)
+    observation_key(
+        agent.as_str(),
+        &lease.op_id,
+        lease.originating_fence(),
+        generation,
+    )
 }
 
 fn observation_key(

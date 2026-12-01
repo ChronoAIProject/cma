@@ -1,9 +1,22 @@
 use layer2_core::ids::SandboxId;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     RuntimeMigrationAdmissionBasis, SandboxCustomRuntimeMigrationAdmission,
     SandboxImageRotationRequest, SandboxInactivityPauseRequest,
 };
-use layer2_core::sandbox::{RetainedRuntimeTransition, RetainedRuntimeTransitionRequest};
+use layer2_core::sandbox::{
+    runtime_update_agents_are_idle, RetainedRuntimeTransition, RetainedRuntimeTransitionRequest,
+    Sandbox,
+};
+use layer2_core::DeterministicKeyTree;
+use mongodb::bson::{Bson, Document};
+use mongodb::ClientSession;
+
+use super::{
+    load_sandbox_agents, ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError,
+    TransactionEventError, TransactionLogError,
+};
+use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 
 pub(in crate::store::sandbox_maintenance) enum MaintenanceRequest {
     Inactivity(SandboxInactivityPauseRequest),
@@ -55,5 +68,191 @@ impl MaintenanceRequest {
             Self::RetainedTransition { requested_at, .. }
             | Self::RetainedTransitionAbort { requested_at, .. } => requested_at,
         }
+    }
+}
+
+impl MongoSandboxStore {
+    /// Use the same participant writes as maintenance admission so a turn
+    /// committed after the snapshot forces the image-update attempt to retry.
+    pub(in crate::store) async fn fence_image_update_idle(
+        &self,
+        current: &Sandbox,
+        at: &str,
+        session: &mut ClientSession,
+    ) -> Result<(), LifecycleError> {
+        use super::super::evidence;
+        use crate::store::agent_conversation_store::ApplyError as BudgetError;
+        use crate::store::settings_barrier;
+        let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
+        let now = layer2_core::seconds_from_rfc3339(at).ok_or_else(conflict)?;
+        let agents = load_sandbox_agents(self, &current.id, session)
+            .await
+            .map_err(ApplyError::from)
+            .map_err(maintenance_error)?;
+        if !runtime_update_agents_are_idle(&agents)
+            || agents
+                .iter()
+                .any(|agent| agent.owner != current.owner || agent.sandbox_id != current.id)
+            || evidence::queued_control(self, &current.id, session)
+                .await
+                .map_err(maintenance_error)?
+            || !evidence::agent_commands_clear(self, &agents, session)
+                .await
+                .map_err(maintenance_error)?
+            || evidence::open_session(self, current, at, session)
+                .await
+                .map_err(maintenance_error)?
+            || !evidence::fence_idle_workspaces(self, current, session)
+                .await
+                .map_err(maintenance_error)?
+        {
+            return Err(conflict());
+        }
+        let protected =
+            settings_barrier::acquire(&self.budget_settings, self.initial_settings, session)
+                .await
+                .map_err(|error| match error {
+                    settings_barrier::Error::Driver(error) => LifecycleError::Driver(error),
+                    settings_barrier::Error::Unreadable => LifecycleError::Domain(
+                        SandboxStoreError::Budget(layer2_core::budget::BudgetError::Unavailable),
+                    ),
+                })?;
+        crate::store::budget::require_open_protected(
+            &self.budget_settings,
+            &self.model_budget,
+            &protected,
+            now,
+            layer2_core::admission::AdmissionCause::Fresh,
+            self.platform_counter_shards,
+            session,
+        )
+        .await
+        .map_err(|error| match error {
+            BudgetError::Domain(error) => LifecycleError::Domain(error),
+            BudgetError::Driver(error) => LifecycleError::Driver(error),
+        })?;
+        evidence::fence_agents(self, &agents, session)
+            .await
+            .map_err(maintenance_error)
+    }
+}
+
+fn maintenance_error(error: ApplyError) -> LifecycleError {
+    match error {
+        ApplyError::Domain(error) => LifecycleError::Domain(error),
+        ApplyError::Driver(error) => LifecycleError::Driver(error),
+    }
+}
+
+impl From<LifecycleLoadError> for ApplyError {
+    fn from(error: LifecycleLoadError) -> Self {
+        match error {
+            LifecycleLoadError::Domain(error) => Self::Domain(error),
+            LifecycleLoadError::Driver(error) => Self::Driver(error),
+        }
+    }
+}
+
+impl From<TransactionEventError> for ApplyError {
+    fn from(error: TransactionEventError) -> Self {
+        match error {
+            TransactionEventError::Domain(error) => Self::Domain(error),
+            TransactionEventError::Driver(error) => Self::Driver(error),
+        }
+    }
+}
+
+impl From<TransactionLogError> for ApplyError {
+    fn from(error: TransactionLogError) -> Self {
+        match error {
+            TransactionLogError::Domain(error) => Self::Domain(error),
+            TransactionLogError::Driver(error) => Self::Driver(error),
+        }
+    }
+}
+
+pub(super) struct Admission {
+    pub(super) member: String,
+    pub(super) epoch: u64,
+    pub(super) id: String,
+    pub(super) at_ms: i64,
+}
+
+impl Admission {
+    pub(super) async fn observe(
+        store: &MongoSandboxStore,
+        row: &Document,
+        sandbox: &Sandbox,
+        request: &MaintenanceRequest,
+    ) -> Result<Self, SandboxStoreError> {
+        let (scope, key) = match request {
+            MaintenanceRequest::Inactivity(_) => {
+                ("sandbox-maintenance-pause", request.requested_at())
+            }
+            MaintenanceRequest::Rotation(request)
+            | MaintenanceRequest::FleetRotation(request, _) => (
+                "sandbox-maintenance-image-update",
+                request.expected_runtime_version.as_str(),
+            ),
+            MaintenanceRequest::RetainedTransition { request, .. } => {
+                ("sandbox-retained-runtime-grant", request.grant_id.as_str())
+            }
+            _ => return Err(SandboxStoreError::Conflict),
+        };
+        let shard = layer2_core::sandbox_shard_id(sandbox.id.as_str());
+        let member = store
+            .sandbox_admission_routing()
+            .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+            .and_then(|view| view.owner_of(shard).map(|owner| owner.instance_id.clone()))
+            .ok_or_else(|| {
+                SandboxStoreError::Unavailable(
+                    "Sandbox maintenance placement is unavailable".into(),
+                )
+            })?;
+        let epoch = match row.get("owner_epoch") {
+            Some(Bson::Int32(epoch)) if *epoch > 0 => *epoch as u64,
+            Some(Bson::Int64(epoch)) if *epoch > 0 => *epoch as u64,
+            None => 1,
+            _ => return Err(SandboxStoreError::Conflict),
+        };
+        let id = DeterministicKeyTree::ingress_scope_key(
+            sandbox.owner.as_str(),
+            scope,
+            &format!("{}:{}:{key}", sandbox.id.as_str(), sandbox.revision),
+        );
+        let at_ms = store
+            .sandbox_phases(sandbox.status.as_str())
+            .server_time_ms()
+            .await?;
+        Ok(Self {
+            member,
+            epoch,
+            id,
+            at_ms,
+        })
+    }
+
+    pub(super) fn operation_id(&self, sandbox: &Sandbox, kind: MajorOpKind) -> String {
+        if kind == MajorOpKind::ReviveSandbox {
+            return DeterministicKeyTree::new(sandbox.id.as_str(), &self.id, 0)
+                .supervisor_operation_key("maintenance.revive")
+                .to_string();
+        }
+        self.id.clone()
+    }
+
+    pub(super) fn lease(
+        &self,
+        sandbox: &Sandbox,
+        kind: MajorOpKind,
+    ) -> Result<ActiveOpLease, SandboxStoreError> {
+        ActiveOpLease::successor(
+            sandbox.operation_lease(),
+            self.operation_id(sandbox, kind),
+            kind,
+            self.member.clone(),
+            self.at_ms,
+        )
+        .ok_or(SandboxStoreError::Conflict)
     }
 }

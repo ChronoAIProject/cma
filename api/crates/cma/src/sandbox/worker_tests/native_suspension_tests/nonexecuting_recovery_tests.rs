@@ -5,54 +5,22 @@ use layer2_core::sandbox::work_retry::WORK_RETRY_EXTERNAL_BUDGET;
 use layer2_core::sandbox::{
     SandboxLifecycleResult, SandboxRuntimeUpdateService, SandboxUnpublishedRecoveryRequest,
     SandboxUnpublishedRecoveryVerifier, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::{Authorization, Caller, Capability};
 
 const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-async fn advance_fixture(f: &Fixture, id: &SandboxId, now: SystemTime, phase: usize) {
-    let claimed = f
-        .harness
-        .store
-        .claim_sandbox_work(
-            id,
-            "old-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let lease = claimed.work.lease.as_ref().unwrap();
-    let mut next = claimed.clone();
-    match phase {
-        0 => next
-            .complete_lifecycle_home_verification(
-                claimed.retained_home_recovery().unwrap(),
-                &lease.holder,
-                lease.fence,
-                rfc3339_at(now),
-            )
-            .unwrap(),
-        1 => {
-            next.reserve_lifecycle_runtime_generation(
-                2,
-                &lease.holder,
-                lease.fence,
-                rfc3339_at(now),
-            )
-            .unwrap();
-        }
-        _ => next
-            .retry_lifecycle(rfc3339_at(now), &lease.holder, lease.fence, rfc3339_at(now))
-            .unwrap(),
-    }
-    f.harness
-        .store
-        .save_sandbox(claimed.revision, next)
-        .await
-        .unwrap();
+fn assert_same_recovery_operation(original: &Sandbox, current: &Sandbox, phase: OpExecPhase) {
+    let admitted = original.operation_lease().unwrap();
+    let observed = current.operation_lease().unwrap();
+    assert_eq!(observed.op_id, admitted.op_id);
+    assert_eq!(observed.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(observed.op_kind, admitted.op_kind);
+    assert_eq!(observed.originating_fence(), admitted.originating_fence());
+    assert_eq!(observed.deadline_at_ms, admitted.deadline_at_ms);
+    assert!(observed.op_fence >= admitted.op_fence);
+    assert_eq!(observed.phase, phase);
 }
 
 async fn admitted() -> (Fixture, Sandbox, Workspace, SystemTime) {
@@ -60,7 +28,7 @@ async fn admitted() -> (Fixture, Sandbox, Workspace, SystemTime) {
 }
 
 #[tokio::test]
-async fn refused_quiescence_parks_same_runtime_update_and_owner_retry_reuses_its_proof() {
+async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_replace_its_proof() {
     let (fixture, admitted, _, mut now) = admitted().await;
     fixture.backend.nonexecuting.store(false, Ordering::SeqCst);
     for attempt in 0..=WORK_RETRY_EXTERNAL_BUDGET {
@@ -77,16 +45,25 @@ async fn refused_quiescence_parks_same_runtime_update_and_owner_retry_reuses_its
             current.lifecycle.unpublished_recovery,
             admitted.lifecycle.unpublished_recovery
         );
-        assert_eq!(current.lifecycle.operation, admitted.lifecycle.operation);
+        let phase = if attempt < WORK_RETRY_EXTERNAL_BUDGET {
+            OpExecPhase::Executing
+        } else {
+            OpExecPhase::FencingRollback
+        };
+        assert_same_recovery_operation(&admitted, &current, phase);
         assert!(current.runtime.is_none());
         assert!(current.work.lease.is_none());
         if attempt < WORK_RETRY_EXTERNAL_BUDGET {
-            assert_eq!(current.work.step, SandboxWorkStep::RunLifecycleOperation);
+            assert_eq!(
+                current.in_flight_operation().unwrap().op_kind,
+                MajorOpKind::UpdateSandboxImage
+            );
+            assert!(current.runtime_update_request().unwrap().failure.is_none());
             assert_eq!(current.work.attempts, attempt + 1);
         }
     }
     let parked = fixture.harness.stored(&admitted.id).await;
-    assert_eq!(parked.work.step, SandboxWorkStep::None);
+    assert!(parked.runtime_update_request().unwrap().failure.is_some());
     assert_eq!(
         parked
             .runtime_update_request()
@@ -98,8 +75,12 @@ async fn refused_quiescence_parks_same_runtime_update_and_owner_retry_reuses_its
         "terminal_validation"
     );
     let result = SandboxLifecycleResult::observe(&parked, None, now, true).unwrap();
-    assert_eq!(result.code, Some("runtime_update_parked"));
-    assert!(!result.continuing);
+    assert_eq!(
+        result.operation_id.as_deref(),
+        Some(parked.operation_lease().unwrap().op_id.as_str())
+    );
+    assert!(result.continuing);
+    assert_ne!(result.code, Some("runtime_update_parked"));
     assert!(
         !fixture.backend.calls.snapshot().iter().any(|call| matches!(
             call.as_str(),
@@ -107,24 +88,13 @@ async fn refused_quiescence_parks_same_runtime_update_and_owner_retry_reuses_its
         ))
     );
 
-    let retried = retry_parked_update(&fixture, &parked).await;
-    assert_eq!(retried.work.step, SandboxWorkStep::RunLifecycleOperation);
-    assert_eq!(retried.work.attempts, 0);
-    assert!(retried.runtime_update_request().unwrap().failure.is_none());
-    assert_eq!(retried.lifecycle.operation, parked.lifecycle.operation);
-    assert_eq!(
-        retried.lifecycle.unpublished_recovery,
-        parked.lifecycle.unpublished_recovery
-    );
-}
-
-async fn retry_parked_update(fixture: &Fixture, parked: &Sandbox) -> Sandbox {
     let service = SandboxRuntimeUpdateService::new(fixture.harness.store.clone(), TARGET.into());
     let caller = Caller {
         subject: parked.owner.clone(),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
     };
-    service.request(&caller, &parked.id, TARGET).await.unwrap()
+    assert!(service.request(&caller, &parked.id, TARGET).await.is_err());
+    assert_eq!(fixture.harness.stored(&parked.id).await, parked);
 }
 
 #[path = "quiescence_recovery_tests.rs"]
@@ -173,7 +143,7 @@ pub(super) async fn stalled(
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, stamp.clone()),
+        work: WorkspaceWorkState::new(stamp.clone()),
         next_worktree_number: 1,
         created_at: stamp.clone(),
         ready_at: None,
@@ -202,9 +172,30 @@ pub(super) async fn stalled(
         .unwrap();
     // Reproduce the old persisted revival: source generation 1 remains in its
     // original provider object while generation 2 is reserved but never applied.
-    for phase in 0..3 {
-        advance_fixture(&f, &active.id, now, phase).await;
-    }
+    let current = f.harness.stored(&active.id).await;
+    let mut reserved = current.clone();
+    let lease = reserved.in_flight_operation().unwrap().clone();
+    let source = reserved.retained_home_recovery().unwrap();
+    reserved.verify_revive_home(source, &lease).unwrap();
+    let generation = reserved
+        .reserve_lifecycle_runtime_generation(2, &lease.owner_member, lease.op_fence, stamp.clone())
+        .unwrap();
+    assert_eq!(generation, 2);
+    f.harness
+        .store
+        .save_sandbox(current.revision, reserved.clone())
+        .await
+        .unwrap();
+    let revision = reserved.revision;
+    reserved
+        .retry_lifecycle(stamp.clone(), &lease.owner_member, lease.op_fence, stamp)
+        .unwrap();
+    assert_eq!(reserved.in_flight_operation(), Some(&lease));
+    f.harness
+        .store
+        .save_sandbox(revision, reserved)
+        .await
+        .unwrap();
     f.backend.nonexecuting.store(true, Ordering::SeqCst);
     let snapshot = f
         .harness
@@ -381,7 +372,7 @@ async fn recovered_sandbox_serves_while_interrupted_workspace_parks_terminally()
         .unwrap()
         .unwrap();
     assert_eq!(failed.status, WorkspaceStatus::Failed);
-    assert_eq!(failed.work.step, WorkspaceWorkStep::None);
+    assert!(failed.work_is_settled());
     assert!(failed.work.lease.is_none());
     assert_eq!(
         failed.failed.as_ref().unwrap().class,

@@ -1,4 +1,8 @@
 use super::*;
+use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::store::sandboxes::sandbox_replacement_fields;
+use cma_am_mongo_primitives::guarded::{transition_with_fence, TransitionOutcome};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource};
 use mongodb::options::ClientOptions;
 use std::sync::Arc;
@@ -71,7 +75,7 @@ async fn first_machine_activations(
             profile.content.clone(),
             workspace.content.clone(),
             machine.warm.workspaces[0].agents[0].content.clone(),
-            profile.content.nyxid_connection_services(),
+            profile.content.integration_connection_services(),
             machine.warm.runtime_version.clone(),
             machine.warm.execution,
             machine.home_policy.clone(),
@@ -132,10 +136,6 @@ async fn first_machine_activations(
             .unwrap();
         let original_image = sandbox.profile.content.runtime_image.clone();
         let original_home = sandbox.lifecycle.home.clone();
-        let expected_revision = sandbox.revision;
-        sandbox
-            .transition(SandboxStatus::Installing, NOW.into(), None)
-            .unwrap();
         sandbox.lifecycle.runtime_generation_high_water = 1;
         sandbox.credential.key_generation = 1;
         sandbox.credential.delivered = true;
@@ -147,58 +147,54 @@ async fn first_machine_activations(
             expires_at: EXPIRED.into(),
             grant_fingerprint: "a".repeat(64),
         });
-        sandbox.work.schedule(SandboxWorkStep::Activate, NOW.into());
-        sandbox
-            .work
-            .claim("first-worker".into(), NOW, LATER.into())
-            .unwrap();
-        store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision,
-                sandbox: Box::new(sandbox.clone()),
-                event_at: NOW.into(),
-                event: SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Provisioning,
-                    to: SandboxStatus::Installing,
-                },
-            })
-            .await
-            .unwrap();
-        let mut transaction = activation(&sandbox, NOW);
-        if enabled {
-            assert!(matches!(
-                store.commit(activation(&sandbox, LATER)).await,
-                Err(SandboxStoreError::Conflict)
-            ));
-            let at = layer2_core::now_rfc3339();
-            let claimed = store
-                .claim_sandbox_work(
-                    &sandbox.id,
-                    "replacement-worker",
-                    at.clone(),
-                    lease_deadline(),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(matches!(
-                store.commit(transaction).await,
-                Err(SandboxStoreError::Conflict)
-            ));
-            transaction = activation(&claimed, &at);
-        }
-        let result = if enabled && ambiguous_commit {
-            commit_without_ack(&client, name, &store, transaction.clone()).await
+        let now = mongodb::bson::DateTime::now().timestamp_millis();
+        let origin_kind = if prepared {
+            MajorOpKind::ClaimPreparedSandbox
         } else {
-            store.commit(transaction.clone()).await
+            MajorOpKind::ProvisionSandbox
         };
-        result.unwrap();
-        assert!(matches!(
-            store.commit(transaction).await,
+        let create_id = format!("create:{}", sandbox.id);
+        let admitted = ActiveOpLease::successor(
+            None,
+            create_id,
+            origin_kind,
+            "first-worker".into(),
+            if enabled { now - 6_000 } else { now },
+        )
+        .unwrap();
+        sandbox.revision += 1;
+        seed_create_snapshot(&store, &mut sandbox, &admitted).await;
+        let active_lease = if enabled {
+            assert_eq!(
+                publish_activation(&store, &sandbox, &admitted).await,
+                Err(SandboxStoreError::Conflict)
+            );
+            let successor = admitted
+                .take_over("replacement-worker".into(), now)
+                .unwrap();
+            assert_eq!(successor.op_id, admitted.op_id);
+            assert_eq!(successor.deadline_at_ms, admitted.deadline_at_ms);
+            assert_eq!(successor.op_fence, admitted.op_fence + 1);
+            seed_create_snapshot(&store, &mut sandbox, &successor).await;
+            assert_eq!(
+                publish_activation(&store, &sandbox, &admitted).await,
+                Err(SandboxStoreError::Conflict)
+            );
+            successor
+        } else {
+            admitted
+        };
+        let committed = if enabled && ambiguous_commit {
+            commit_without_ack(&client, name, &store, &sandbox, &active_lease).await
+        } else {
+            publish_activation(&store, &sandbox, &active_lease).await
+        };
+        let committed = committed.unwrap();
+        assert_eq!(
+            publish_activation(&store, &sandbox, &active_lease).await,
             Err(SandboxStoreError::Conflict)
-        ));
+        );
+        assert_eq!(committed.operation_lease(), Some(&active_lease));
         let events = store.sandbox_events(&sandbox.id, 0, 10).await.unwrap();
         assert_eq!(
             events
@@ -206,7 +202,7 @@ async fn first_machine_activations(
                 .filter(|event| matches!(
                     event.kind,
                     SandboxEventKind::StatusChanged {
-                        from: SandboxStatus::Installing,
+                        from: SandboxStatus::Provisioning,
                         to: SandboxStatus::Active
                     }
                 ))
@@ -226,8 +222,7 @@ async fn first_machine_activations(
             Some(latest_machine.clone()),
         ));
         let updates =
-            SandboxRuntimeUpdateService::with_released(Arc::new(store.clone()), released.clone())
-                .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+            SandboxRuntimeUpdateService::with_released(Arc::new(store.clone()), released.clone());
         assert_eq!(
             updates.latest_version_for(&activated).as_deref(),
             Some(if enabled {
@@ -237,11 +232,8 @@ async fn first_machine_activations(
             })
         );
         assert!(!updates.can_update_to(&activated, &latest_machine));
-        assert!(updates
-            .automatic_eligibility(&activated, &latest_machine)
-            .await
-            .unwrap()
-            .is_err());
+        assert!(activated.runtime_update_request().is_none());
+        assert!(activated.pending_followup_update().is_none());
         assert!(store
             .managed_runtime_for_release(&activated, &released.snapshot())
             .is_none());
@@ -251,29 +243,103 @@ async fn first_machine_activations(
     database.drop().await.unwrap();
 }
 
-fn activation(sandbox: &Sandbox, at: &str) -> SandboxTransaction {
-    let mut next = sandbox.clone();
-    let lease = sandbox.work.lease.as_ref().unwrap();
-    let step = if next.credential.source.is_managed() {
-        SandboxWorkStep::WaitForCredentialRotation
-    } else {
-        SandboxWorkStep::None
+async fn seed_create_snapshot(
+    store: &MongoSandboxStore,
+    sandbox: &mut Sandbox,
+    lease: &ActiveOpLease,
+) {
+    sandbox.hydrate_operation_lease(Some(lease.clone()));
+    let mut fields = sandbox_replacement_fields(sandbox).unwrap();
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(lease).unwrap(),
+    );
+    let seeded = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": sandbox.id.as_str(), "status": "provisioning"},
+            doc! {"$set": fields},
+        )
+        .await
+        .unwrap();
+    assert_eq!(seeded.matched_count, 1);
+}
+
+// B2 performs the guarded transition immediately before calling the same-session
+// origin handoff. Exercise the handoff under that write and event boundary.
+async fn publish_activation(
+    store: &MongoSandboxStore,
+    current: &Sandbox,
+    lease: &ActiveOpLease,
+) -> Result<Sandbox, SandboxStoreError> {
+    let unavailable =
+        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    let mut session = store.client.start_session().await.map_err(unavailable)?;
+    start_transaction(&mut session).await.map_err(unavailable)?;
+    let at = layer2_core::now_rfc3339();
+    let mut next = current.clone();
+    next.status = SandboxStatus::Active;
+    next.revision += 1;
+    next.updated_at.clone_from(&at);
+    let fields = sandbox_replacement_fields(&next)?;
+    let staged = transition_with_fence(
+        &store.sandboxes,
+        &mut session,
+        next.id.as_str(),
+        lease.op_fence,
+        "provisioning",
+        doc! {"$set": fields},
+    )
+    .await
+    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let qualify = match staged {
+        TransitionOutcome::Applied => {
+            crate::store::fresh_machine_origin::activate(store, current, &next, lease, &mut session)
+                .await
+                .map_err(event_error)
+        }
+        _ => Err(SandboxStoreError::Conflict),
     };
-    next.work
-        .advance(&lease.holder, lease.fence, step, at.into())
-        .unwrap();
-    next.transition(SandboxStatus::Active, at.into(), None)
-        .unwrap();
-    SandboxTransaction::SaveSandboxAndAppend {
-        command_revival: None,
-        released_runtime: None,
-        expected_revision: sandbox.revision,
-        sandbox: Box::new(next),
-        event_at: at.into(),
-        event: SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Installing,
+    let next = match qualify {
+        Ok(qualified) => qualified.unwrap_or(next),
+        Err(error) => {
+            session.abort_transaction().await.map_err(unavailable)?;
+            return Err(error);
+        }
+    };
+    let event = crate::store::sandbox_events::append_in_transaction(
+        store,
+        &mut session,
+        &next.id,
+        at,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Provisioning,
             to: SandboxStatus::Active,
         },
+    )
+    .await
+    .map_err(event_error)?;
+    match commit_transaction(&mut session).await {
+        CommitOutcome::Committed => Ok(next),
+        CommitOutcome::Unknown(error) => {
+            let parent = store.get_sandbox(&next.id).await?;
+            let events = store.sandbox_events(&next.id, event.seq - 1, 1).await?;
+            if parent.as_ref() == Some(&next) && events.as_slice() == [event] {
+                Ok(next)
+            } else {
+                Err(unavailable(error))
+            }
+        }
+        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
+    }
+}
+
+fn event_error(error: crate::store::sandbox_events::TransactionEventError) -> SandboxStoreError {
+    match error {
+        crate::store::sandbox_events::TransactionEventError::Domain(error) => error,
+        crate::store::sandbox_events::TransactionEventError::Driver(error) => {
+            SandboxStoreError::Unavailable(error.to_string())
+        }
     }
 }
 
@@ -281,8 +347,9 @@ async fn commit_without_ack(
     client: &mongodb::Client,
     app_name: &str,
     store: &MongoSandboxStore,
-    transaction: SandboxTransaction,
-) -> Result<(), SandboxStoreError> {
+    sandbox: &Sandbox,
+    lease: &ActiveOpLease,
+) -> Result<Sandbox, SandboxStoreError> {
     let admin = client.database("admin");
     admin
         .run_command(doc! {
@@ -300,7 +367,7 @@ async fn commit_without_ack(
         })
         .await
         .unwrap();
-    let result = store.commit(transaction).await;
+    let result = publish_activation(store, sandbox, lease).await;
     let disabled = admin
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await

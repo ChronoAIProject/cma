@@ -279,7 +279,8 @@ async fn first_prompt_attached_before_sign_in_notice_preserves_both_logs() {
         Some("Owner's title during startup")
     );
     assert!(current.conversation.conversation_id.is_none());
-    assert_eq!(current.work.step, AgentWorkStep::OpenConversation);
+    assert_eq!(current.status, AgentStatus::Starting);
+    assert!(current.ready_at.is_none());
     assert_eq!(current.work.cleanup_debt.len(), 1);
     let logs = harness.store.agent_log(&agent.id, 0, 40).await.unwrap();
     assert_eq!(

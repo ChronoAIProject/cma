@@ -121,10 +121,10 @@ async fn ten_idle_upgrades_of_profile_and_live_skills_preserve_conversation_and_
                     .unwrap(),
                 pending
             );
-            let key = super::skill_material_tests::install_skill_key(&pending);
-            harness
-                .backend
-                .lose_next_lifecycle_response(&harness.runtime, key.as_str());
+            harness.backend.lose_next_lifecycle_response(
+                &harness.runtime,
+                super::install_skill_key(&pending).as_str(),
+            );
             harness.run(&ready.id, SystemTime::now()).await;
             let pinned = harness.stored(&ready.id).await;
             assert_eq!(
@@ -144,7 +144,7 @@ async fn ten_idle_upgrades_of_profile_and_live_skills_preserve_conversation_and_
                 .await
                 .unwrap());
             let installed = harness.stored(&ready.id).await;
-            assert_eq!(installed.work.step, AgentWorkStep::None);
+            assert!(installed.work.is_settled());
             assert_eq!(
                 installed.work.live_skills.last().unwrap().status,
                 AgentSkillInstallStatus::Installed
@@ -183,7 +183,8 @@ async fn rejected_upgrade_retains_effective_previous_and_all_failure_evidence() 
         vec![runtime_skill("1.1", 'b', "new")],
         vec![runtime_skill("1.2", 'c', "newer")],
     ]);
-    let harness = Harness::with_upgrade_support(versions).await;
+    let mut harness = Harness::with_upgrade_support(versions.clone()).await;
+    let faults = super::attach_mutation_faults(&mut harness, versions);
     let admitted = harness
         .admit("failed-upgrade", vec![reference("1.0")])
         .await;
@@ -198,11 +199,7 @@ async fn rejected_upgrade_retains_effective_previous_and_all_failure_evidence() 
         .install_skill(&caller, &ready.id, reference("1.1"))
         .await
         .unwrap();
-    harness.backend.fail_next(
-        WireOperation::InstallAgentSkill,
-        "request_rejected",
-        "unexpected destination",
-    );
+    faults.refuse_skill(AdapterError::Rejected("unexpected destination".into()));
     harness.run(&ready.id, SystemTime::now()).await;
     let failed = harness.stored(&ready.id).await;
     assert_eq!(
@@ -321,7 +318,8 @@ async fn terminal_upgrade_reasons_reach_the_owner_and_keep_the_confirmed_version
             vec![runtime_skill("1.0", 'a', "original")],
             vec![runtime_skill("1.1", 'b', "next")],
         ]);
-        let harness = Harness::with_upgrade_support(versions).await;
+        let mut harness = Harness::with_upgrade_support(versions.clone()).await;
+        let faults = super::attach_mutation_faults(&mut harness, versions);
         let admitted = harness.admit("named-upgrade", vec![reference("1.0")]).await;
         let ready = harness.drive_ready(&admitted.id).await;
         let caller = Caller::new(
@@ -337,11 +335,7 @@ async fn terminal_upgrade_reasons_reach_the_owner_and_keep_the_confirmed_version
             .unwrap();
         // A new default-closed service refuses new admission; the admitted worker still settles.
         assert!(!operations.skill_upgrades_enabled());
-        harness.backend.fail_next(
-            WireOperation::InstallAgentSkill,
-            reason.code(),
-            "owner action required",
-        );
+        faults.refuse_skill(AdapterError::SkillUpgradeRefused(reason));
         harness.run(&ready.id, SystemTime::now()).await;
         let failed = harness.stored(&ready.id).await;
         let item = failed.work.live_skills.last().unwrap();

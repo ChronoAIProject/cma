@@ -1,6 +1,8 @@
 //! Assembled control-plane services and worker handles.
 use super::*;
 use axum::Router;
+
+use crate::outbox::worker::{OutboxDependencies, OutboxWorker};
 mod openapi;
 
 pub(crate) enum StartupComposition {
@@ -14,7 +16,13 @@ impl StartupComposition {
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
-        let stores = stores::connect(config).await?;
+        let incarnation = uuid::Uuid::new_v4();
+        let worker_holder = if config.agent_manager_replicas.is_some() {
+            incarnation.to_string()
+        } else {
+            format!("{}:{incarnation}", config.deployment_id)
+        };
+        let stores = stores::connect(config, &worker_holder).await?;
         if stores
             .runtime_pointer
             .as_ref()
@@ -28,6 +36,7 @@ impl StartupComposition {
             ControlPlaneComposition::assemble(
                 config,
                 stores,
+                worker_holder,
                 #[cfg(feature = "qualification-hooks")]
                 qualification,
             )
@@ -42,6 +51,10 @@ pub(crate) struct ControlPlaneComposition {
     pub router: Router,
     pub agent_manager: Option<Arc<crate::agent_manager::AgentManager>>,
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,
+    pub shard_router: Arc<crate::agent_manager::shard_router::ShardRouter>,
+    pub(super) shard_membership: Option<agent_manager::ShardMembership>,
+    pub(super) creation_dispatcher: Option<Arc<crate::agent_lifecycle::InlineAgentLifecycle>>,
+    pub(super) outbox: Option<OutboxDependencies>,
     pub activity_worker: Option<crate::activity::queue::ActivityWorker>,
     pub workers: crate::worker_supervision::Workers,
     pub worker_observations: crate::store::worker_observations::Observations,
@@ -60,4 +73,110 @@ pub(crate) struct ControlPlaneComposition {
     pub runtime_pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
     pub native_prepared: crate::sandbox::native_prepared::NativePreparedWorker,
     pub agent_access_worker: crate::agent_access_worker::AgentAccessWorker,
+}
+
+impl ControlPlaneComposition {
+    pub(crate) fn start_lifecycle_generation(
+        &mut self,
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+    ) {
+        if let Some(membership) = self.shard_membership.take() {
+            membership.register(shutdown);
+        }
+        if let Some(dispatcher) = self.creation_dispatcher.take() {
+            dispatcher.resume_pending();
+        }
+        Self::register_outbox_worker(&mut self.outbox, shutdown, OutboxWorker::spawn);
+    }
+
+    /// Consume the prepared worker once so a repeated start cannot register it again.
+    pub(super) fn register_outbox_worker(
+        outbox: &mut Option<OutboxDependencies>,
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+        spawn: impl FnOnce(
+            OutboxDependencies,
+            tokio::sync::watch::Receiver<bool>,
+        ) -> tokio::task::JoinHandle<()>,
+    ) {
+        if let Some(dependencies) = outbox.take() {
+            let handle = spawn(dependencies, shutdown.subscribe());
+            shutdown.push("outbox", handle);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    pub(in crate::composition) struct NoProviderEffects;
+
+    #[async_trait::async_trait]
+    impl layer3_adapter::SandboxAdapter for NoProviderEffects {
+        fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
+            panic!("unexpected provider capability lookup")
+        }
+
+        async fn provision(
+            &self,
+            _: &layer3_adapter::SandboxSpec,
+        ) -> layer3_adapter::Result<layer3_adapter::RuntimeHandle> {
+            panic!("unexpected runtime provision")
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+            _: u64,
+            _: &layer3_adapter::AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+        ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+            panic!("unexpected Agent reconnect")
+        }
+
+        async fn resources(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+        ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
+            panic!("unexpected resource lookup")
+        }
+
+        async fn teardown(&self, _: &layer3_adapter::RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("unexpected runtime teardown")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::outbox::home::HomeRetirementAuthority for NoProviderEffects {
+        async fn fence_allocator(
+            &self,
+            _: &crate::store::outbox_debts::DebtCandidate,
+            _: &crate::store::outbox_debts::HomeReleaseTarget,
+            _: &str,
+            _: &(dyn Fn() -> bool + Send + Sync),
+        ) -> Result<(), crate::outbox::home::HomeReleaseFailure> {
+            panic!("unexpected home fence")
+        }
+
+        async fn recover_migrated(
+            &self,
+            _: &crate::store::outbox_debts::DebtCandidate,
+            _: &mongodb::bson::Document,
+        ) -> Result<crate::outbox::home::RecoveredHome, crate::outbox::home::HomeReleaseFailure>
+        {
+            panic!("unexpected home recovery")
+        }
+
+        async fn checkpoint_cleanup(
+            &self,
+            _: &crate::store::outbox_debts::ClaimToken,
+            _: &str,
+            _: &layer3_adapter::agent_sandbox::NativePoolCleanup,
+            _: &layer3_adapter::agent_sandbox::NativePoolCleanup,
+        ) -> Result<
+            layer3_adapter::agent_sandbox::NativePoolCleanup,
+            crate::outbox::home::HomeReleaseFailure,
+        > {
+            panic!("unexpected home checkpoint")
+        }
+    }
 }

@@ -5,9 +5,9 @@ use layer2_core::agent_ownership::{
     test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, AgentResponseStatus};
-use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome, AgentLogPublicationIdentity,
-};
+use layer2_core::sandbox::store::AgentLogPublicationIdentity;
+use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+use layer3_adapter::{AgentOpenRequest, ConversationId};
 use tower::ServiceExt;
 
 fn member(id: &str) -> Member {
@@ -81,7 +81,7 @@ async fn queued_message_recovers_closed_writer_without_binding_twice() {
     });
     harness.registry.detach_owner(&owner.token);
     let _updates_open = owner
-        .run(async { harness.replace_input(&agent, agent.work.next_fence - 1, writer.clone()) })
+        .run(async { harness.replace_input(&agent, agent.operation_fence(), writer.clone()) })
         .await
         .unwrap();
     assert!(harness.registry.target_is_attached(&target));
@@ -114,16 +114,14 @@ async fn queued_message_recovers_closed_writer_without_binding_twice() {
     assert_eq!(queued.receipt, command.receipt);
     assert!(queued.work.dispatch.is_none() && queued.work.lease.is_none());
     assert!(probe.inputs().is_empty());
-    let recovering = harness.stored(&agent.id).await;
-    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(recovering.conversation, agent.conversation);
-
+    assert_eq!(harness.stored(&agent.id).await, agent);
+    harness.registry.detach_owner(&owner.token);
     owner
-        .run(harness.run(&agent.id, SystemTime::now()))
+        .run(install_retained_receiver(&harness, &agent))
         .await
         .unwrap();
     let ready = harness.stored(&agent.id).await;
-    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert!(ready.work.is_settled());
     assert_eq!(Harness::target(&ready), target);
     assert!(harness.registry.target_is_attached(&target));
 
@@ -255,6 +253,75 @@ async fn assert_current_proof(database: Option<&mongodb::Database>, agent: &Agen
     );
 }
 
+async fn install_retained_receiver<S: FixtureStore>(harness: &Harness<S>, agent: &Agent) {
+    let sandbox = harness
+        .store
+        .get_sandbox(&agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let worktree = harness
+        .store
+        .get_worktree(&agent.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let open = agent
+        .work
+        .original_open
+        .as_ref()
+        .expect("original Open receipt");
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let conversation_id = agent.conversation.conversation_id.as_ref().unwrap();
+    let generation = agent.conversation.runtime_generation.unwrap();
+    let fence = agent.operation_fence();
+    assert!(fence > 0);
+    assert_eq!(harness.runtime.as_str(), binding.runtime_id);
+    let options = crate::sandbox::runtime_options(agent, &sandbox, &worktree);
+    let identity = HostedAttachmentIdentity {
+        runtime: harness.runtime.clone(),
+        slot: options.slot.clone(),
+        authority_fence: fence,
+        boot_id: binding.boot_id.clone().unwrap(),
+        rt_op_id: open.operation_id.clone(),
+        conversation_id: ConversationId::new(conversation_id.as_str()),
+        stream_id: None,
+    };
+    let request = AgentOpenRequest::new(&open.operation_id, options, Some(conversation_id.clone()));
+    let (updates, receive) = mpsc::channel(256);
+    let channel = with_hosted_attachment_identity(
+        identity,
+        harness.adapter.reconnect_agent(
+            &harness.runtime,
+            fence,
+            &request,
+            conversation_id,
+            updates,
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        channel.conversation_id.as_deref(),
+        Some(conversation_id.as_str())
+    );
+    assert_eq!(&harness.stored(&agent.id).await, agent);
+    let attachment = harness
+        .registry
+        .attach(
+            agent.id.clone(),
+            conversation_id.clone(),
+            generation,
+            fence,
+            agent.capabilities.clone(),
+            channel.input,
+            receive,
+            harness.updates.clone(),
+        )
+        .unwrap();
+    harness.registry.publish_and_activate(&attachment).unwrap();
+}
+
 async fn admitted<S: FixtureStore>(harness: &Harness<S>) -> AdmittedAgentCommand {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -352,34 +419,19 @@ async fn exercise<S: FixtureStore>(
     assert_eq!(queued.queue_deadline, command.queue_deadline);
     assert!(queued.work.dispatch.is_none() && queued.work.lease.is_none());
     assert!(probe.inputs().is_empty());
-    let recovering = harness.stored(&agent.id).await;
-    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(recovering.conversation, agent.conversation);
-    assert_current_proof(database, &recovering).await;
-
-    assert!(harness
+    assert_eq!(harness.stored(&agent.id).await, agent);
+    assert_current_proof(database, &agent).await;
+    assert!(!harness
         .store
         .due_agent_work(&layer2_core::now_rfc3339(), 32)
         .await
         .unwrap()
         .contains(&agent.id));
-    harness.run(&agent.id, SystemTime::now()).await;
-    let recovered = harness.stored(&agent.id).await;
-    assert_current_proof(database, &recovered).await;
-    assert_eq!(recovered.work.step, AgentWorkStep::None);
-    assert_eq!(
-        recovered.conversation.conversation_id,
-        agent.conversation.conversation_id
-    );
-    assert_eq!(
-        recovered.conversation.runtime_generation,
-        agent.conversation.runtime_generation
-    );
     let current_owner = next.acquire(&agent.id).await.unwrap().unwrap();
-    harness.registry.fence(
-        &agent.id,
-        Some(target.runtime_generation),
-        recovered.work.next_fence - 1,
+    assert!(
+        AgentRuntimeRegistry::resolve(harness.registry.as_ref(), &target)
+            .await
+            .is_err()
     );
     let (observed, observed_rx) = oneshot::channel();
     let (resume, resume_rx) = oneshot::channel();
@@ -402,24 +454,34 @@ async fn exercise<S: FixtureStore>(
         .await
         .unwrap()
         .unwrap();
-    let candidate = AgentConnectionRecoveryCandidate::from_agent(&recovered).unwrap();
-    let request = candidate.restart_request(layer2_core::now_rfc3339());
-    let scheduled = current_owner
-        .run(harness.store.schedule_agent_connection_recovery(request))
+    current_owner
+        .run(install_retained_receiver(&harness, &agent))
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(scheduled, AgentConnectionRecoveryOutcome::Scheduled);
-    harness.run(&agent.id, SystemTime::now()).await;
-    let published = harness.stored(&agent.id).await;
-    assert_eq!(published.work.step, AgentWorkStep::None);
+    let target_key = LiveAgentTarget {
+        agent_id: target.agent_id.clone(),
+        conversation_id: target.conversation_id.clone(),
+        runtime_generation: target.runtime_generation,
+    };
+    let published = harness
+        .registry
+        .published_attachment(&target_key)
+        .unwrap()
+        .identity();
+    assert_eq!(published.authority_fence, agent.operation_fence());
+    assert_current_proof(database, &agent).await;
     resume.send(()).unwrap();
     delayed.await.unwrap();
     assert_eq!(
-        harness.stored(&agent.id).await,
+        harness
+            .registry
+            .published_attachment(&target_key)
+            .unwrap()
+            .identity(),
         published,
         "a concurrent publication wins after the initial missing-receiver observation"
     );
+    assert_eq!(harness.stored(&agent.id).await, agent);
     worker.run_scheduled(id).await.unwrap();
     let response = tokio::time::timeout(Duration::from_secs(5), pending)
         .await
@@ -507,18 +569,15 @@ async fn exercise<S: FixtureStore>(
         .await
         .unwrap();
     drop(guard);
-    let scheduled = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let agent = harness.stored(&agent.id).await;
-            if agent.work.step == AgentWorkStep::PublishConnection {
-                break agent;
-            }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while AgentRuntimeRegistry::resolve(harness.registry.as_ref(), &target)
+            .await
+            .is_ok()
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
     .unwrap();
-    assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(scheduled.revision, ready.revision + 1);
-    assert_eq!(scheduled.conversation, ready.conversation);
+    assert_eq!(harness.stored(&agent.id).await, ready);
 }

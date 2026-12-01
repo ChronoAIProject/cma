@@ -1,9 +1,10 @@
 use super::super::lifecycle_failure::{CauseClass, DetailCode, LifecycleAttempt, Origin, Phase};
 use super::*;
 use layer2_core::agent_ownership::{
-    test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, OwnershipStore,
-    PROTOCOL_VERSION,
+    test_support::MemoryOwnershipStore, AgentPlacementTarget, Member, OwnershipCoordinator,
+    OwnershipStore, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 #[path = "acquisition_backoff_tests.rs"]
@@ -104,29 +105,71 @@ async fn acquisition_stale_and_unavailable_keep_conflict_without_claiming() {
 #[tokio::test]
 async fn authority_cancellation_retains_claim_without_inventing_execution_or_replay() {
     let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let agent = h.admit("observed-cancellation", vec![]).await;
-    let store = fixture::Store::new(h.store.clone());
-    let (_, owner) = owner().await;
-    let authority = owner.acquire(&agent.id).await.unwrap().unwrap();
-    *store.cancel_claim.lock().unwrap() = Some(authority);
-    let worker = runner(&h, store.clone(), Some(owner));
+    let key = "observed-cancellation";
+    let agent = h.admit(key, vec![]).await;
+    let (ownership, owner) = owner().await;
+    let target = AgentPlacementTarget {
+        agent_id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+    };
+    ownership.set_parent(target.agent_id.clone(), target.sandbox_id.clone());
+    let authority = owner.acquire_target(&target).await.unwrap().unwrap();
+    let shard_id = layer2_core::sandbox_shard_id(target.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: &authority.token.instance_id,
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&shard_id),
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: target.agent_id,
+        sandbox_id: target.sandbox_id,
+        shard_id,
+        placement_revision: scope.placement_revision,
+    };
     let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
-    let before = h.backend.requests().await.len();
-    let failure = worker
-        .run_scheduled_observed(&agent.id, h.now, &attempt)
+    let before = h.backend.requests().await;
+    let now = SystemTime::now();
+    let mut claimed = None;
+    let error = authority
+        .run(async {
+            claimed = h
+                .store
+                .claim_in(&scope, &candidate, now, None)
+                .await
+                .unwrap_or_else(|error| panic!("startup claim failed: {}", error.store_error));
+            authority.revoke();
+            std::future::pending::<()>().await;
+        })
         .await
         .unwrap_err();
+    let failure = attempt.ownership(Origin::AuthorityScope, error);
     assert_eq!(failure.observation.origin, Origin::AuthorityScope);
     assert_eq!(failure.observation.cause_class, CauseClass::OwnershipStale);
     assert_eq!(failure.into_compatibility(), SandboxStoreError::Conflict);
-    let claimed = h.stored(&agent.id).await;
-    assert!(claimed.work.lease.is_some());
-    assert_eq!(claimed.work.step, agent.work.step);
-    assert_eq!(h.backend.requests().await.len(), before);
+    let claimed = claimed.expect("cancellation followed the committed claim");
+    let lease = h.store.startup_custody(&claimed, None).await.unwrap();
+    assert_eq!(lease.as_ref(), Some(&claimed.lease));
+    let lease = &claimed.lease;
+    assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
     assert_eq!(
-        store.calls.lock().unwrap().get("claim_agent_work"),
-        Some(&1)
+        lease.op_id,
+        layer2_core::DeterministicKeyTree::ingress_scope_key(
+            agent.owner.as_str(),
+            "start_agent",
+            key
+        )
     );
+    assert_eq!(lease.originating_fence(), lease.op_fence);
+    assert_eq!(lease.owner_member, scope.member_instance_id);
+    assert_eq!(claimed.receiver_epoch, Some(authority.token.epoch));
+    assert!(matches!(
+        h.store.claim_in(&scope, &candidate, now, None).await,
+        Ok(None)
+    ));
+    assert_eq!(h.stored(&agent.id).await, agent);
+    assert_eq!(h.backend.requests().await, before);
 }
 
 struct Receiver;
@@ -243,7 +286,8 @@ async fn post_work_and_continuation_read_failures_keep_inner_origin() {
             SandboxStoreError::Unavailable("private-read".into())
         );
         let saved = h.stored(&agent.id).await;
-        assert_eq!(saved.work.step, AgentWorkStep::MaterializeHome);
+        assert_eq!(saved.status, AgentStatus::Starting);
+        assert!(saved.conversation.conversation_id.is_none());
         assert_eq!(saved.work.receipts.len(), 1);
     }
 }
@@ -304,7 +348,8 @@ async fn sequential_claim_failure_retains_admission_context_and_prior_committed_
         Some(&2)
     );
     let saved = h.stored(&agent.id).await;
-    assert_eq!(saved.work.step, AgentWorkStep::MaterializeHome);
+    assert_eq!(saved.status, AgentStatus::Starting);
+    assert!(saved.conversation.conversation_id.is_none());
     assert_eq!(saved.work.receipts.len(), 1);
     assert!(saved.work.lease.is_none());
 }
@@ -327,7 +372,8 @@ async fn waiting_retry_publication_and_claim_loss_remain_successful_observed_res
         .unwrap());
     let pending = h.stored(&agent.id).await;
     assert_eq!(pending.work.attempts, 1);
-    assert_eq!(pending.work.step, AgentWorkStep::MaterializeHome);
+    assert_eq!(pending.status, AgentStatus::Starting);
+    assert!(pending.conversation.conversation_id.is_none());
     assert_eq!(pending.work.receipts.len(), 1);
     let lost_claim = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
     assert!(!h

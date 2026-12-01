@@ -1,4 +1,6 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
 async fn create_installs_before_credential_then_builds_workspaces_in_order() {
@@ -8,14 +10,21 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         Duration::from_secs(60),
     )
     .await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     assert_eq!(created.status, SandboxStatus::Provisioning);
+    let admitted = created.operation_lease().unwrap();
+    assert_eq!(admitted.op_kind, MajorOpKind::ProvisionSandbox);
     let active = harness
         .drive_active(&created.id, start_time(&created))
         .await;
 
     assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(active.work.step, SandboxWorkStep::WaitForCredentialRotation);
+    let completed = active.operation_lease().unwrap();
+    assert_eq!(completed.op_id, admitted.op_id);
+    assert_eq!(completed.originating_fence(), admitted.originating_fence());
+    assert!(active.work.lease.is_none());
+    assert!(active.credential.delivered);
     assert_eq!(active.credential.key_generation, 1);
     assert!(active.credential.current.is_some());
     assert!(active.credential.pending.is_none());
@@ -25,11 +34,20 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         .await
         .unwrap()
         .is_some());
-    let requests = harness.backend.requests().await;
-    assert!(matches!(&requests[0].1, RequestFrame::Install(request)
-        if request.commands == ["apt-get update", "apt-get install -y git"]));
-    assert!(matches!(&requests[1].1, RequestFrame::Credential(frame)
-        if frame.value.expose() == "one-time-secret-1"));
+    let bootstraps = harness.backend.bootstrap_requests();
+    let [(handle, bootstrap)] = bootstraps.as_slice() else {
+        panic!("expected one bootstrap for the created runtime");
+    };
+    assert_eq!(handle.as_str(), active.runtime.as_ref().unwrap().runtime_id);
+    assert_eq!(
+        bootstrap.request.install.commands,
+        ["apt-get update", "apt-get install -y git"]
+    );
+    assert_eq!(
+        bootstrap.request.credential.value.expose(),
+        "one-time-secret-1"
+    );
+    assert_eq!(bootstrap.request.credential.custody_generation, Some(1));
     assert_eq!(
         harness.actions.snapshot(),
         [
@@ -56,55 +74,42 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         .sandbox_events(&created.id, 0, 20)
         .await
         .unwrap();
-    assert_eq!(events.len(), 8);
     assert_eq!(events[0].kind, SandboxEventKind::Created);
-    assert_eq!(
-        events[1].kind,
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Provisioning,
-            to: SandboxStatus::Installing,
+    let default_workspace = &bootstrap.request.default_workspace.workspace_id;
+    let mut created_workspace = None;
+    let mut ready_workspace = None;
+    let mut activated = None;
+    for event in &events {
+        match &event.kind {
+            SandboxEventKind::WorkspaceCreated { workspace_id }
+                if workspace_id.as_str() == default_workspace =>
+            {
+                assert!(created_workspace.replace(event.seq).is_none());
+            }
+            SandboxEventKind::WorkspaceReady {
+                workspace_id,
+                resolved_commit,
+            } if workspace_id.as_str() == default_workspace => {
+                assert!(!resolved_commit.is_empty());
+                assert!(ready_workspace.replace(event.seq).is_none());
+            }
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Provisioning,
+                to: SandboxStatus::Active,
+            } => assert!(activated.replace(event.seq).is_none()),
+            _ => {}
         }
-    );
-    assert_eq!(
-        events[2].kind,
-        SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunInstall,
-        }
-    );
-    assert_eq!(
-        events[3].kind,
-        SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::MintInitialCredential,
-        }
-    );
-    assert_eq!(
-        events[4].kind,
-        SandboxEventKind::CredentialChanged { key_generation: 1 }
-    );
-    assert_eq!(
-        events[5].kind,
-        SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::CreateProfileWorkspace(0),
-        }
-    );
-    assert_eq!(
-        events[6].kind,
-        SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::CreateProfileWorkspace(1),
-        }
-    );
-    assert_eq!(
-        events[7].kind,
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Installing,
-            to: SandboxStatus::Active,
-        }
-    );
+    }
+    let created_workspace = created_workspace.expect("Bootstrap workspace was recorded");
+    let ready_workspace = ready_workspace.expect("Bootstrap workspace became ready");
+    let activated = activated.expect("Sandbox became active");
+    assert!(created_workspace < ready_workspace && ready_workspace < activated);
 }
 
 #[tokio::test]
 async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    harness.backend.record_workspace_recovery_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
@@ -127,7 +132,11 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     let paused = harness.stored(&active.id).await;
     assert_eq!(paused.status, SandboxStatus::Paused);
     assert!(paused.runtime.is_none());
-    assert!(paused.lifecycle.operation.is_none());
+    assert!(paused.work.lease.is_none());
+    assert_eq!(
+        paused.operation_lease().unwrap().op_kind,
+        MajorOpKind::PauseSandbox
+    );
     assert_eq!(
         paused
             .lifecycle
@@ -156,7 +165,11 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     }
     let revived = harness.stored(&paused.id).await;
     assert_eq!(revived.status, SandboxStatus::Active);
-    assert!(revived.lifecycle.operation.is_none());
+    assert!(revived.work.lease.is_none());
+    assert_eq!(
+        revived.operation_lease().unwrap().op_kind,
+        MajorOpKind::ReviveSandbox
+    );
     assert!(revived.lifecycle.paused_notice.is_none());
     assert_ne!(revived.runtime.as_ref().unwrap().runtime_id, old_runtime.0);
     assert_eq!(
@@ -169,37 +182,32 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
         .await
         .unwrap()
         .is_some());
-    let requests = harness.backend.requests().await;
-    assert!(requests
-        .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::BootstrapRestore(_))));
-    assert!(requests
-        .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::Restore(_))));
+    let requests = harness.backend.workspace_recovery_requests();
+    let [(handle, HostedMutation::RestoreAndReopen(restore))] = requests.as_slice() else {
+        panic!("expected one combined restore and reopen request");
+    };
+    assert_eq!(
+        handle.as_str(),
+        revived.runtime.as_ref().unwrap().runtime_id
+    );
+    assert!(restore.request.agents.is_empty());
 }
 
 #[tokio::test]
-async fn worker_rotates_an_image_through_checkpoint_restore_without_installing_again() {
+async fn worker_updates_a_retained_image_without_installing_again() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
+    harness.backend.record_workspace_recovery_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
-    let old_runtime = active.runtime.as_ref().unwrap().runtime_id.clone();
-    let before = harness
-        .backend
-        .requests()
-        .await
-        .iter()
-        .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-        .count();
+    let original = active.runtime.as_ref().unwrap();
+    let before = harness.backend.bootstrap_requests().len();
     let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let identity = SandboxRotationIdentity::capture(&active, &[]).unwrap();
     let expected_revision = active.revision;
     let rotation_at = now + Duration::from_secs(1);
-    let mut rotating = active.clone();
-    rotating
-        .begin_image_rotation(target.clone(), identity, rfc3339_at(rotation_at))
-        .unwrap();
+    let rotating = admit_fixture_image_update(&active, &target, rotation_at);
+    let admitted = rotating.in_flight_operation().unwrap().clone();
     harness
         .store
         .save_sandbox(expected_revision, rotating)
@@ -213,38 +221,43 @@ async fn worker_rotates_an_image_through_checkpoint_restore_without_installing_a
         Arc::new(CodexAdapter::with_backend(harness.backend.clone(), spec)),
     );
     for _ in 0..11 {
+        if harness.stored(&active.id).await.status == SandboxStatus::Active {
+            break;
+        }
         assert!(worker.run_one(&active.id, rotation_at).await.unwrap());
     }
     let rotated = harness.stored(&active.id).await;
     assert_eq!(rotated.status, SandboxStatus::Active);
     assert_eq!(rotated.lifecycle.rotation.rotations, 1);
-    assert_ne!(rotated.runtime.as_ref().unwrap().runtime_id, old_runtime);
-    assert_eq!(rotated.runtime.as_ref().unwrap().runtime_version, target);
-    let requests = harness.backend.requests().await;
+    assert_eq!(rotated.lifecycle.home, active.lifecycle.home);
+    assert!(rotated.in_flight_operation().is_none());
+    let settled = rotated.operation_lease().unwrap();
+    assert_eq!(settled.op_id, admitted.op_id);
+    assert_eq!(settled.originating_fence(), admitted.originating_fence());
+    let successor = rotated.runtime.as_ref().unwrap();
+    assert_ne!(successor.boot_id, original.boot_id);
+    assert!(successor.provision_generation.unwrap() > original.provision_generation.unwrap());
+    assert_eq!(successor.runtime_version, target);
+    assert_eq!(harness.backend.bootstrap_requests().len(), before);
+    let requests = harness.backend.workspace_recovery_requests();
+    let [(handle, HostedMutation::RestoreAndReopen(_))] = requests.as_slice() else {
+        panic!("expected one restore for the successor runtime");
+    };
     assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-            .count(),
-        before
+        handle.as_str(),
+        rotated.runtime.as_ref().unwrap().runtime_id
     );
-    assert!(requests
-        .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::BootstrapRestore(_))));
 }
 
 #[tokio::test]
 async fn worker_rejects_unpinned_rotation_target_before_bootstrap_restore() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    harness.backend.record_workspace_recovery_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
-    let identity = SandboxRotationIdentity::capture(&active, &[]).unwrap();
     let rotation_at = now + Duration::from_secs(1);
-    let mut rotating = active.clone();
-    rotating
-        .begin_image_rotation("runtime-v3".into(), identity, rfc3339_at(rotation_at))
-        .unwrap();
+    let rotating = admit_fixture_image_update(&active, "runtime-v3", rotation_at);
     harness
         .store
         .save_sandbox(active.revision, rotating)
@@ -268,15 +281,44 @@ async fn worker_rejects_unpinned_rotation_target_before_bootstrap_restore() {
     assert!(failed.runtime.is_none());
     assert!(!harness
         .backend
-        .requests()
-        .await
+        .workspace_recovery_requests()
         .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::BootstrapRestore(_))));
+        .any(|(_, request)| matches!(request, HostedMutation::RestoreAndReopen(_))));
+}
+
+fn admit_fixture_image_update(active: &Sandbox, target: &str, at: SystemTime) -> Sandbox {
+    let at_ms = i64::try_from(
+        at.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        active.operation_lease(),
+        format!("fixture-image-update:{}", active.id),
+        MajorOpKind::UpdateSandboxImage,
+        "rotation-worker".into(),
+        at_ms,
+    )
+    .unwrap();
+    let at = rfc3339_at(at);
+    let mut rotating = active.clone();
+    assert!(rotating
+        .request_runtime_update(target.to_owned(), false, at.clone())
+        .unwrap());
+    rotating
+        .begin_image_rotation(target.to_owned(), at, lease.clone())
+        .unwrap();
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(rotating.in_flight_operation(), Some(&lease));
+    assert_eq!(rotating.admitted_runtime_update_target(), Some(target));
+    rotating
 }
 
 #[tokio::test]
 async fn restarted_worker_reattaches_before_install_with_a_fence_independent_identity() {
     let harness = Harness::new(vec!["touch installed".into()], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     harness.run(&created.id, now).await;
@@ -309,13 +351,24 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
     assert!(worker.run_one(&created.id, now).await.unwrap());
 
     let installed = harness.stored(&created.id).await;
-    assert_eq!(installed.work.step, SandboxWorkStep::MintInitialCredential);
+    assert_eq!(installed.status, SandboxStatus::Active);
+    assert_eq!(installed.credential.key_generation, 1);
+    assert!(installed.credential.delivered);
     assert_eq!(
         installed.runtime.as_ref().unwrap().runtime_id,
         expected_runtime
     );
-    let requests = harness.backend.requests().await;
-    assert!(matches!(&requests[0].1, RequestFrame::Install(request)
-        if request.operation_id == format!("sandbox-install-v1:{}", created.id)
-            && request.commands == ["touch installed"]));
+    let bootstraps = harness.backend.bootstrap_requests();
+    let [(handle, bootstrap)] = bootstraps.as_slice() else {
+        panic!("expected one bootstrap after reattachment");
+    };
+    assert_eq!(handle.as_str(), expected_runtime);
+    assert_eq!(bootstrap.request.install.commands, ["touch installed"]);
+    let provenance = bootstrap.provenance.as_ref().unwrap();
+    assert_eq!(provenance.runtime.sandbox_id, created.id.as_str());
+    assert_eq!(provenance.runtime.generation, 1);
+    assert_eq!(
+        provenance.runtime.boot_id,
+        installing.runtime.unwrap().boot_id.unwrap()
+    );
 }

@@ -2,34 +2,40 @@ use std::sync::Arc;
 
 use layer3_adapter::{ConversationInput, ConversationUpdate, PromptResponse, TurnStopReason};
 
-use crate::sandbox::store::{AgentLogStore, AgentStore, SandboxStore, SandboxWorkerStore};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::lifecycle_tests::lease;
+use crate::sandbox::runtime_update_lifecycle_tests::image;
+use crate::sandbox::runtime_update_test_support::native;
+use crate::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
 use crate::sandbox::{
-    AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOperationError,
+    Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOperationError,
     AgentOperationService, AgentStatus, AgentTaskStatus, AgentUpdateRecorder,
-    DurableAgentUpdateRecorder, InMemorySandboxStore, QueuedMessageState,
-    SandboxImageRotationPhase, SandboxReviveCause, SandboxRevivePhase, SandboxRotationIdentity,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    DurableAgentUpdateRecorder, InMemorySandboxStore, QueuedMessageState, Sandbox,
+    SandboxReviveCause, SandboxRotationIdentity, SandboxStatus,
 };
 
 use super::fixtures::*;
 
-const LEASE_END: &str = "2026-09-06T00:00:00Z";
 const BEFORE_GRACE: &str = "2026-09-05T00:14:59Z";
-const BEFORE_GRACE_LEASE_END: &str = "2026-09-05T00:15:00Z";
 const GRACE_ELAPSED: &str = "2026-09-05T00:15:01Z";
-const RECOVERY_RETRY: &str = "2026-09-05T00:15:31Z";
 
 #[tokio::test]
 async fn lifecycle_queue_fences_exactly_once_without_relogging_owner_input() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox = seed_queue_sandbox(&store).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
     let service = AgentOperationService::new(store.clone(), registry.clone());
     let first = queue(&service, &agent, "first queued message").await;
     queue(&service, &agent, "second queued message").await;
+    assert_eq!(
+        service
+            .dispatch_lifecycle_queued_message(&sandbox, &agent.id, first, LATER.into())
+            .await,
+        Err(AgentOperationError::StaleWorkAuthority)
+    );
+    assert!(inputs.lock().unwrap().is_empty());
+    let sandbox = publish_active(&store, sandbox).await;
 
     let receipt = service
         .dispatch_lifecycle_queued_message(&sandbox, &agent.id, first, LATER.into())
@@ -66,21 +72,19 @@ async fn lifecycle_queue_fences_exactly_once_without_relogging_owner_input() {
         .count();
     assert_eq!(owner_messages, 2);
     let progressed = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
-    assert!(progressed.work.lease.is_none());
-    assert_eq!(progressed.lifecycle.operation, sandbox.lifecycle.operation);
+    assert_eq!(progressed, sandbox);
     assert_eq!(registry.resolutions(), 1);
 }
 
 #[tokio::test]
 async fn lifecycle_queue_pre_write_failure_requeues_the_same_item() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox = seed_queue_sandbox(&store).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender).fail_on_resolution(1);
     let service = AgentOperationService::new(store.clone(), registry);
     let sequence = queue(&service, &agent, "retry me").await;
+    let sandbox = publish_active(&store, sandbox).await;
 
     assert!(matches!(
         service
@@ -106,15 +110,14 @@ async fn lifecycle_queue_pre_write_failure_requeues_the_same_item() {
 #[tokio::test]
 async fn lifecycle_queue_ambiguous_write_waits_for_execution_evidence() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox = seed_queue_sandbox(&store).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let (sender, inputs) = recording_sender(Err(layer3_adapter::AdapterError::Rejected(
         "receipt disappeared".into(),
     )));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
     let service = AgentOperationService::new(store.clone(), registry);
     let sequence = queue(&service, &agent, "only once").await;
+    let sandbox = publish_active(&store, sandbox).await;
 
     assert!(matches!(
         service
@@ -184,14 +187,13 @@ async fn lifecycle_queue_ambiguous_write_waits_for_execution_evidence() {
 #[tokio::test]
 async fn lifecycle_queue_rejects_a_non_fifo_sequence_before_runtime_input() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox = seed_queue_sandbox(&store).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
     let service = AgentOperationService::new(store.clone(), registry.clone());
     queue(&service, &agent, "first").await;
     let second = queue(&service, &agent, "second").await;
+    let sandbox = publish_active(&store, sandbox).await;
     let before = store.get_agent(&agent.id).await.unwrap().unwrap();
 
     assert_eq!(
@@ -208,9 +210,7 @@ async fn lifecycle_queue_rejects_a_non_fifo_sequence_before_runtime_input() {
 #[tokio::test]
 async fn image_rotation_queues_input_while_an_agent_is_transiently_ready() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let agent = test_agent(AgentStatus::Ready, None);
-    let sandbox = seed_rotation_queue_sandbox(&store, &agent).await;
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::UpdateSandboxImage).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
     let service = AgentOperationService::new(store.clone(), registry.clone());
@@ -243,9 +243,7 @@ async fn image_rotation_queues_input_while_an_agent_is_transiently_ready() {
 #[tokio::test]
 async fn abandoned_queue_fence_requires_grace_then_enters_recovery_without_resend() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let sandbox = seed_queue_sandbox(&store).await;
-    let agent = test_agent(AgentStatus::Ready, None);
-    store.create_agent(agent.clone()).await.unwrap();
+    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let inputs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -268,6 +266,7 @@ async fn abandoned_queue_fence_requires_grace_then_enters_recovery_without_resen
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
     let service = AgentOperationService::new(store.clone(), registry.clone());
     let sequence = queue(&service, &agent, "write once").await;
+    let sandbox = publish_active(&store, sandbox).await;
     let dispatch = tokio::spawn({
         let service = service.clone();
         let sandbox = sandbox.clone();
@@ -289,49 +288,21 @@ async fn abandoned_queue_fence_requires_grace_then_enters_recovery_without_resen
         fenced.conversation.queued_messages[0].state,
         QueuedMessageState::DispatchFenced
     );
-    let progressed = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
-    let early = store
-        .claim_sandbox_work(
-            &sandbox.id,
-            "early-worker",
-            BEFORE_GRACE.into(),
-            BEFORE_GRACE_LEASE_END.into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
     assert_eq!(
         service
             .recover_stale_lifecycle_queue_dispatch(
-                &early,
+                &sandbox,
                 &agent.id,
                 sequence,
-                RECOVERY_RETRY.into(),
-                BEFORE_GRACE.into(),
+                BEFORE_GRACE.into()
             )
             .await,
         Err(AgentOperationError::Conflict)
     );
     assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), fenced);
 
-    let stale = store
-        .claim_sandbox_work(
-            &sandbox.id,
-            "recovery-worker",
-            GRACE_ELAPSED.into(),
-            LEASE_END.into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
     service
-        .recover_stale_lifecycle_queue_dispatch(
-            &stale,
-            &agent.id,
-            sequence,
-            RECOVERY_RETRY.into(),
-            GRACE_ELAPSED.into(),
-        )
+        .recover_stale_lifecycle_queue_dispatch(&sandbox, &agent.id, sequence, GRACE_ELAPSED.into())
         .await
         .unwrap();
 
@@ -345,15 +316,12 @@ async fn abandoned_queue_fence_requires_grace_then_enters_recovery_without_resen
         recovered.conversation.queued_messages[0].state,
         QueuedMessageState::RecoveryRequired
     );
-    let retried = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
-    assert_eq!(retried.work.ready_at, RECOVERY_RETRY);
-    assert_eq!(retried.work.attempts, progressed.work.attempts + 1);
-    assert!(retried.work.lease.is_none());
+    assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
     assert_eq!(inputs.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(registry.resolutions(), 1);
 }
 
-async fn queue(service: &AgentOperationService, agent: &crate::sandbox::Agent, text: &str) -> u64 {
+async fn queue(service: &AgentOperationService, agent: &Agent, text: &str) -> u64 {
     match service
         .send_message(&owner(), &agent.id, text.into())
         .await
@@ -364,71 +332,89 @@ async fn queue(service: &AgentOperationService, agent: &crate::sandbox::Agent, t
     }
 }
 
-async fn seed_queue_sandbox(store: &InMemorySandboxStore) -> crate::sandbox::Sandbox {
-    let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
-    sandbox.id = crate::SandboxId("sbx_operations".into());
-    let runtime = sandbox.runtime.take().unwrap();
-    sandbox
-        .lifecycle
-        .checkpoints
-        .publish(crate::sandbox::lifecycle_test_support::checkpoint(
-            1,
-            crate::sandbox::lifecycle_test_support::NOW,
-        ))
-        .unwrap();
-    sandbox.status = SandboxStatus::Paused;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
-    sandbox
-        .begin_revive(SandboxReviveCause::AgentMessage, NOW.into())
-        .unwrap();
-    let Some(crate::sandbox::SandboxLifecycleOperation::Revive { phase, .. }) =
-        sandbox.lifecycle.operation.as_mut()
-    else {
-        unreachable!()
+async fn seed_transition(store: &InMemorySandboxStore, kind: MajorOpKind) -> (Sandbox, Agent) {
+    let mut sandbox = native();
+    let mut agent = test_agent(AgentStatus::Ready, None);
+    agent.sandbox_id = sandbox.id.clone();
+    sandbox.updated_at = NOW.into();
+    sandbox.last_activity_at = NOW.into();
+    let agent_generation = agent.conversation.runtime_generation.unwrap();
+    let source_generation = if kind == MajorOpKind::ReviveSandbox {
+        agent_generation - 1
+    } else {
+        agent_generation
     };
-    *phase = SandboxRevivePhase::QueuedMessageDelivery;
-    sandbox.runtime = Some(runtime);
-    sandbox
-        .work
-        .claim("lifecycle-worker".into(), NOW, LEASE_END.into())
-        .unwrap();
+    sandbox.lifecycle.runtime_generation_high_water = source_generation;
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(source_generation);
+    let admitted = match kind {
+        MajorOpKind::ReviveSandbox => {
+            let pause = lease(
+                sandbox.operation_lease(),
+                "queue-pause",
+                MajorOpKind::PauseSandbox,
+                NOW,
+            );
+            sandbox.begin_pause(NOW.into(), None, pause).unwrap();
+            sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+            sandbox
+                .transition(SandboxStatus::Paused, NOW.into(), None)
+                .unwrap();
+            sandbox.validate().unwrap();
+            let admitted = lease(sandbox.operation_lease(), "queue-revive", kind, NOW);
+            sandbox
+                .begin_revive(
+                    SandboxReviveCause::AgentMessage,
+                    NOW.into(),
+                    admitted.clone(),
+                )
+                .unwrap();
+            admitted
+        }
+        MajorOpKind::UpdateSandboxImage => {
+            let target = image('b');
+            SandboxRotationIdentity::capture(&sandbox, std::slice::from_ref(&agent)).unwrap();
+            assert!(sandbox
+                .request_runtime_update(target.clone(), false, NOW.into())
+                .unwrap());
+            let admitted = lease(sandbox.operation_lease(), "queue-update", kind, NOW);
+            sandbox
+                .begin_image_rotation(target, NOW.into(), admitted.clone())
+                .unwrap();
+            admitted
+        }
+        _ => panic!("queue fixture does not cover {kind:?}"),
+    };
+    assert_eq!(admitted.op_kind, kind);
+    assert_eq!(admitted.phase, OpExecPhase::Executing);
+    assert_eq!(sandbox.in_flight_operation(), Some(&admitted));
     sandbox.revision = 1;
     sandbox.validate().unwrap();
     store.create_sandbox(sandbox.clone()).await.unwrap();
-    sandbox
+    store.create_agent(agent.clone()).await.unwrap();
+    (sandbox, agent)
 }
 
-async fn seed_rotation_queue_sandbox(
-    store: &InMemorySandboxStore,
-    agent: &crate::sandbox::Agent,
-) -> crate::sandbox::Sandbox {
-    let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
-    sandbox.id = crate::SandboxId("sbx_operations".into());
-    sandbox
+async fn publish_active(store: &InMemorySandboxStore, mut sandbox: Sandbox) -> Sandbox {
+    let revision = sandbox.revision;
+    let mut runtime = sandbox
         .lifecycle
-        .checkpoints
-        .publish(crate::sandbox::lifecycle_test_support::checkpoint(
-            1,
-            crate::sandbox::lifecycle_test_support::NOW,
-        ))
-        .unwrap();
-    let identity = SandboxRotationIdentity::capture(&sandbox, std::slice::from_ref(agent)).unwrap();
+        .suspended_runtime
+        .as_deref()
+        .unwrap()
+        .clone();
+    let generation = sandbox.lifecycle.runtime_generation_high_water + 1;
+    runtime.provision_generation = Some(generation);
+    runtime.boot_id = Some("c".repeat(32));
+    runtime.bound_at = LATER.into();
+    sandbox.validate_resumed_binding(&runtime).unwrap();
+    sandbox.lifecycle.suspended_runtime = None;
+    sandbox.lifecycle.runtime_generation_high_water = generation;
+    sandbox.runtime = Some(runtime);
+    sandbox.lifecycle.cancel_operation();
     sandbox
-        .begin_image_rotation("image-v2".into(), identity, NOW.into())
+        .transition(SandboxStatus::Active, LATER.into(), None)
         .unwrap();
-    let Some(crate::sandbox::SandboxLifecycleOperation::ImageRotation {
-        phase,
-        checkpoint_epoch,
-        ..
-    }) = sandbox.lifecycle.operation.as_mut()
-    else {
-        unreachable!()
-    };
-    *phase = SandboxImageRotationPhase::QueuedMessageDelivery;
-    *checkpoint_epoch = Some(1);
-    sandbox.runtime.as_mut().unwrap().runtime_version = "image-v2".into();
-    sandbox.revision = 1;
     sandbox.validate().unwrap();
-    store.create_sandbox(sandbox.clone()).await.unwrap();
+    store.save_sandbox(revision, sandbox.clone()).await.unwrap();
     sandbox
 }

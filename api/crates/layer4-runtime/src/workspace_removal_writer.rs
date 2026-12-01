@@ -3,6 +3,7 @@
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -105,20 +106,28 @@ pub(crate) fn publish_claim(config: &RuntimeConfig, boot_id: &str) -> Result<()>
     }
     crate::persistent_home::verify(config)?.ok_or_else(invalid)?;
     let next = identity(config, boot_id)?;
-    let temporary = config.state_root.join(format!(
-        ".workspace-removal-writer-{}.tmp",
-        uuid::Uuid::new_v4().simple()
-    ));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)
-        .map_err(io_error)?;
+    let bytes = serde_json::to_vec(&next).map_err(|_| invalid())?;
+    let digest = Sha256::digest(&bytes);
+    let (temporary, mut file) = (0..256)
+        .find_map(|index| {
+            let path = config
+                .state_root
+                .join(format!(".workspace-removal-writer-{digest:x}-{index}.tmp"));
+            match OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&path)
+            {
+                Ok(file) => Some(Ok((path, file))),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) => Some(Err(io_error(error))),
+            }
+        })
+        .ok_or_else(invalid)??;
     let result = (|| {
-        file.write_all(&serde_json::to_vec(&next).map_err(|_| invalid())?)
-            .map_err(io_error)?;
+        file.write_all(&bytes).map_err(io_error)?;
         file.sync_all().map_err(io_error)?;
         crate::fs_durability::rename(&temporary, &record_path(config)).map_err(io_error)
     })();

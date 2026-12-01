@@ -69,12 +69,21 @@ async fn admission_reconciliation_rejects_an_above_high_water_orphan() {
         .session(&mut anchor_session)
         .await
         .unwrap();
-    let snapshot_time = anchor_session.operation_time().unwrap();
-    assert!(matches!(
-        reconcile_created(&store, &receipt, snapshot_time).await,
-        Err(SandboxStoreError::Corrupt(_))
-    ));
-    assert_quarantined(&store, &admission.agent_id).await;
+    let filter = doc! {"_id": admission.agent_id.as_str()};
+    let before = store.agents.find_one(filter.clone()).await.unwrap();
+    for at in [None, anchor_session.operation_time()] {
+        let result = reconcile_created(&store, &receipt, at).await;
+        assert!(
+            matches!(
+                result,
+                Ok(false)
+                    | Err(SandboxStoreError::Corrupt(_) | SandboxStoreError::SequenceConflict)
+            ),
+            "an above-high-water row must prevent confirmation: {result:?}"
+        );
+
+        assert_eq!(store.agents.find_one(filter.clone()).await.unwrap(), before);
+    }
 
     client.database(&database).drop().await.unwrap();
 }
@@ -251,7 +260,9 @@ async fn admission_reconciles_every_artifact_at_the_ambiguous_commit_time() {
             "worktrees",
             "agents",
             "trigger_first_message_bindings",
+            "agent_reuse_bindings", // Check that no reuse attached a held command.
             "agent_creation_provenance",
+            "agents",    // Select the log format in the same snapshot.
             "agents",    // Validate the same-snapshot integrity envelope.
             "agent_log", // Exact retained tail.
             "agent_log", // Probe beyond the trusted head.

@@ -2,7 +2,12 @@ use super::*;
 use crate::sandbox::native_prepared::{prepare_step, retire_step};
 use layer2_core::profiles::{content_digest, AgentProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::{
-    ProvisioningExecution, WarmSandbox, WarmSandboxPlan, WarmSandboxState, WarmWorkspacePlan,
+    ProvisioningExecution, RuntimeBinding, WarmSandbox, WarmSandboxPlan, WarmSandboxState,
+    WarmWorkspacePlan,
+};
+use layer3_adapter::wire::v4::{
+    CredentialPlan, MutationProvenance, RotateCredentialPayload, RotateCredentialRequest,
+    RuntimeIdentity,
 };
 
 #[path = "installation_transfer_tests.rs"]
@@ -12,10 +17,44 @@ mod workspace_transfer_tests;
 
 #[path = "native_prepared_guard_tests.rs"]
 mod native_prepared_guard_tests;
+pub(in crate::sandbox::worker_tests) use native_prepared_guard_tests::assert_prepared_terminal_transactions;
 #[path = "native_prepared_guidance_tests.rs"]
 mod native_prepared_guidance_tests;
 #[path = "native_prepared_health_tests.rs"]
 mod native_prepared_health_tests;
+
+fn rotate_request(
+    id: &SandboxId,
+    binding: &RuntimeBinding,
+    home: &HomeVolumeAttachment,
+    action: &str,
+) -> RotateCredentialRequest {
+    let fence = 1;
+    let rt_op_id = layer2_core::DeterministicKeyTree::new(id.as_str(), action, fence)
+        .supervisor_operation_key("rotate_credential")
+        .to_string();
+    RotateCredentialRequest::new_v4(
+        fence,
+        RotateCredentialPayload {
+            rt_op_id,
+            credential: CredentialPlan {
+                value: layer3_adapter::RuntimeCredential::new("opaque-native-fixture"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+        },
+        MutationProvenance {
+            originating_fence: fence,
+            runtime: RuntimeIdentity {
+                sandbox_id: id.to_string(),
+                generation: binding.provision_generation.unwrap(),
+                home_identity: home.identity().unwrap(),
+                boot_id: binding.boot_id.clone().unwrap(),
+            },
+            workspace_id: None,
+        },
+    )
+}
 
 async fn reservation(harness: &Harness) -> WarmSandbox {
     let mut parent = harness.create().await;
@@ -170,6 +209,7 @@ async fn native_workspace_proof_captures_real_receipts_across_preparation_restar
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let pools = pools(&harness, &[]);
     let mut record = reservation(&harness).await;
+    harness.backend.record_workspace_recovery_requests();
     let mut proof: Option<NativePreparedWorkspaceProof> = None;
     for _ in 0..20 {
         (record, proof) = prepare_step_with_proof(
@@ -193,21 +233,15 @@ async fn native_workspace_proof_captures_real_receipts_across_preparation_restar
     assert_eq!(record.state, WarmSandboxState::Ready);
     let proof = proof.unwrap();
     assert!(proof.setup.is_some());
-    let requests = harness.backend.requests().await;
+    let requests = harness.backend.workspace_recovery_requests();
+    let [(_, HostedMutation::InitializeWorkspace(initialize))] = requests.as_slice() else {
+        panic!("expected one Workspace initialization across preparation restarts");
+    };
     assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, frame)| matches!(frame, RequestFrame::PrepareWorkspace(_)))
-            .count(),
-        1
+        initialize.request.workspace.workspace_id,
+        record.workspaces[0].id.as_str()
     );
-    assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, frame)| matches!(frame, RequestFrame::WorkspaceSetup(_)))
-            .count(),
-        1
-    );
+    assert!(initialize.request.setup.commands.is_empty());
     let (retained, retained_proof) = prepare_step_with_proof(
         adapter(&harness, pools.clone()).as_ref(),
         "test",
@@ -279,16 +313,13 @@ async fn native_prepared_owner_credential_contamination_retires_exact_runtime() 
     )
     .await
     .unwrap();
-    let handle = RuntimeHandle::new(&prepared.runtime.as_ref().unwrap().runtime_id);
+    let binding = prepared.runtime.as_ref().unwrap();
+    let home = prepared.home.as_ref().unwrap().attachment().unwrap();
+    let handle = RuntimeHandle::new(&binding.runtime_id);
     adapter
-        .deliver_credential(
+        .rotate_credential(
             &handle,
-            layer3_adapter::CredentialFrame {
-                operation_id: "fixture-contamination".into(),
-                value: layer3_adapter::RuntimeCredential::new("opaque-native-fixture"),
-                custody_generation: Some(1),
-                github_route: None,
-            },
+            &rotate_request(&prepared.id, binding, &home, "fixture-contamination"),
         )
         .await
         .unwrap();

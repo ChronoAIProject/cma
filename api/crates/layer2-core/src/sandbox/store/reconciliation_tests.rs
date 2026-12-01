@@ -1,5 +1,6 @@
 use super::*;
-use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::lifecycle_test_support::{agent, retained_launch_home, sandbox, NOW};
 use crate::sandbox::*;
 use crate::{SandboxId, SubjectId};
 
@@ -7,13 +8,21 @@ use crate::{SandboxId, SubjectId};
 fn retirement_requires_native_finality_for_pending_restart_custody() {
     let mut parent = sandbox();
     parent.status = SandboxStatus::Retiring;
+    parent.hydrate_operation_lease(Some(retirement_lease(&parent)));
     let mut request = loss_request(&parent);
-    for step in [
-        AgentWorkStep::RestartConversation,
-        AgentWorkStep::RestartTeardown,
-    ] {
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let mut pending = agent("agt_restart", "conversation", 1);
-        pending.work.step = step;
+        pending.status = AgentStatus::Restarting;
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "fixture-restart".into(),
+            MajorOpKind::RestartAgent,
+            "fixture-worker".into(),
+            i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+        )
+        .unwrap();
+        lease.phase = phase;
+        pending.hydrate_operation_lease(Some(lease));
         request.native_retirement_finality = false;
         assert_eq!(
             precheck_agent_recovery(&parent, &pending, &request).unwrap(),
@@ -53,25 +62,31 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
     parent.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
     parent.runtime.as_mut().unwrap().provision_generation = Some(1);
     parent.lifecycle.runtime_generation_high_water = 1;
-    parent.begin_retirement(NOW.into()).unwrap();
+    let lease = retirement_lease(&parent);
+    parent.begin_retirement(NOW.into(), lease).unwrap();
     let request = loss_request(&parent);
 
-    for step in [
-        AgentWorkStep::RestartConversation,
-        AgentWorkStep::RestartTeardown,
-    ] {
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let mut pending = agent("agt_restart", "conversation", 1);
-        pending.status = AgentStatus::Starting;
-        pending.work.step = step;
-        pending.work.cleanup_debt.push(AgentCleanupDebt {
-            step: AgentWorkStep::OpenConversation,
-            operation_id: "open-2".into(),
-            request_sha256: "b".repeat(64),
-        });
+        pending.status = AgentStatus::Restarting;
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "fixture-restart".into(),
+            MajorOpKind::RestartAgent,
+            "fixture-worker".into(),
+            i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+        )
+        .unwrap();
+        lease.phase = phase;
+        pending.hydrate_operation_lease(Some(lease));
+        pending
+            .work
+            .cleanup_debt
+            .push(AgentCleanupDebt::open("open-2".into(), "b".repeat(64)));
         assert_eq!(
             precheck_agent_recovery(&parent, &pending, &request).unwrap(),
             None,
-            "{step:?}"
+            "{phase:?}"
         );
         let evidence = [(pending.clone(), pending.conversation.last_seq)];
         assert!(
@@ -79,19 +94,18 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
                 apply_sandbox_runtime_loss(&parent, &evidence, &request).unwrap(),
                 SandboxRuntimeLossApplication::Persist(_)
             ),
-            "{step:?}"
+            "{phase:?}"
         );
 
         let mut external_debt = pending.clone();
-        external_debt.work.cleanup_debt.push(AgentCleanupDebt {
-            step: AgentWorkStep::DispatchFirstMessage,
-            operation_id: "first-msg".into(),
-            request_sha256: "c".repeat(64),
-        });
+        // Unsettled process closure remains an external obligation until finality is proved.
+        external_debt.work.cleanup_debt.push(serde_json::from_value(serde_json::json!({
+            "step": "close_process", "operation_id": "close-process", "request_sha256": "c".repeat(64),
+        })).unwrap());
         assert_eq!(
             precheck_agent_recovery(&parent, &external_debt, &request).unwrap(),
             Some(SandboxRuntimeLossOutcome::NotEligible),
-            "external debt refused for {step:?}"
+            "external debt refused for {phase:?}"
         );
 
         let mut native_parent = parent.clone();
@@ -101,7 +115,7 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
         assert_eq!(
             precheck_agent_recovery(&native_parent, &pending, &native_request).unwrap(),
             Some(SandboxRuntimeLossOutcome::NotEligible),
-            "native runtime must keep finality mandatory for {step:?}"
+            "native runtime must keep finality mandatory for {phase:?}"
         );
 
         let mut vct_parent = parent.clone();
@@ -121,7 +135,7 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
         assert_eq!(
             precheck_agent_recovery(&vct_parent, &pending, &vct_request).unwrap(),
             Some(SandboxRuntimeLossOutcome::NotEligible),
-            "native VCT home must keep finality mandatory for {step:?}"
+            "native VCT home must keep finality mandatory for {phase:?}"
         );
 
         let mut retain_request = request.clone();
@@ -129,9 +143,20 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
         assert_eq!(
             precheck_agent_recovery(&parent, &pending, &retain_request).unwrap(),
             Some(SandboxRuntimeLossOutcome::NotEligible),
-            "retain_runtime refused for {step:?}"
+            "retain_runtime refused for {phase:?}"
         );
     }
+}
+
+fn retirement_lease(parent: &Sandbox) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        parent.operation_lease(),
+        "fixture-retirement".into(),
+        MajorOpKind::RetireSandbox,
+        "fixture-worker".into(),
+        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+    )
+    .unwrap()
 }
 
 fn loss_request(value: &Sandbox) -> SandboxRuntimeLossRequest {
@@ -154,9 +179,17 @@ use crate::sandbox::store::{
 #[test]
 fn sandbox_precheck_matches_full_application_for_every_row_refusal() {
     for case in [
-        "eligible", "request", "identity", "revision", "runtime", "status", "updated", "invalid",
+        "eligible", "no_home", "request", "identity", "revision", "runtime", "status", "updated",
+        "invalid",
     ] {
         let mut row = sandbox();
+        if case == "eligible" {
+            row.lifecycle.home = Some(Box::new(retained_launch_home(&row.id)));
+            row.lifecycle.runtime_generation_high_water = 4;
+            let runtime = row.runtime.as_mut().unwrap();
+            runtime.provision_generation = Some(4);
+            runtime.boot_id = Some("a".repeat(32));
+        }
         let mut request = loss_request(&row);
         match case {
             "request" => request.expected_revision = 0,
@@ -174,6 +207,22 @@ fn sandbox_precheck_matches_full_application_for_every_row_refusal() {
         }
         let precheck = precheck_sandbox_runtime_loss(&row, &request);
         let full = apply_sandbox_runtime_loss(&row, &[], &request);
+        if case == "eligible" {
+            let Ok(SandboxRuntimeLossApplication::Persist(mutation)) = &full else {
+                panic!("retained home recovery must be admitted");
+            };
+            assert_eq!(mutation.sandbox.status, SandboxStatus::Reviving);
+            assert_eq!(mutation.sandbox.lifecycle.home, row.lifecycle.home);
+            assert!(mutation.sandbox.runtime.is_none());
+            assert_eq!(
+                mutation
+                    .sandbox
+                    .retained_home_recovery()
+                    .unwrap()
+                    .source_generation,
+                4
+            );
+        }
         match precheck {
             Ok(Some(expected)) => assert!(
                 matches!(full, Ok(SandboxRuntimeLossApplication::Complete(actual)) if actual == expected),

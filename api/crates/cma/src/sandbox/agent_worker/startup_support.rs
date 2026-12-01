@@ -1,6 +1,6 @@
 use layer2_core::agent_ownership::{Authority, OwnershipToken};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentWorkStep};
+use layer2_core::sandbox::Agent;
 use layer3_adapter::owner_protocol::TransportAuthority;
 use layer3_adapter::{
     AdapterError, AgentOpenRequest, AgentProcessAction, WorktreeReceipt, WorktreeRequest,
@@ -69,15 +69,6 @@ pub(super) fn registry_failure(error: LiveAgentRegistryError) -> WorkerFailure {
     }
 }
 
-pub(super) fn has_startup_evidence(agent: &Agent, step: AgentWorkStep) -> bool {
-    agent
-        .work
-        .receipts
-        .iter()
-        .any(|receipt| receipt.step == step)
-        || agent.work.cleanup_debt.iter().any(|debt| debt.step == step)
-}
-
 pub(super) fn initial_open_request(agent: &Agent, context: &AgentContext) -> AgentOpenRequest {
     AgentOpenRequest::new(
         AgentProcessAction::Open.operation_id(agent.id.as_str(), 1),
@@ -115,6 +106,27 @@ fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
     }
 }
 
+pub(super) enum AttachmentFailure {
+    Store(SandboxStoreError),
+    InspectionUnavailable(SandboxStoreError),
+}
+
+impl From<SandboxStoreError> for AttachmentFailure {
+    fn from(error: SandboxStoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl From<AttachmentFailure> for SandboxStoreError {
+    fn from(error: AttachmentFailure) -> Self {
+        match error {
+            AttachmentFailure::Store(error) | AttachmentFailure::InspectionUnavailable(error) => {
+                error
+            }
+        }
+    }
+}
+
 impl super::AgentWorker {
     /// Returns whether this attempt installed a recording. Recovery callers
     /// can skip a redundant wake when the exact recording was already live.
@@ -125,9 +137,9 @@ impl super::AgentWorker {
         target: &LiveAgentTarget,
         sandbox_id: &layer2_core::SandboxId,
         startup: Option<(&AgentStartupClaim, &AgentStartupReady)>,
-    ) -> Result<bool, SandboxStoreError> {
+    ) -> Result<bool, AttachmentFailure> {
         if authority.token.agent_id != target.agent_id || !authority.is_current() {
-            return Err(SandboxStoreError::Conflict);
+            return Err(SandboxStoreError::Conflict.into());
         }
         authority
             .check()
@@ -142,7 +154,7 @@ impl super::AgentWorker {
             || observed.attachment.conversation_generation != target.runtime_generation
             || !authority.is_current()
         {
-            return Err(SandboxStoreError::Conflict);
+            return Err(SandboxStoreError::Conflict.into());
         }
         let registry = &self.dependencies.registry;
         let fence = observed.attachment.authority_fence;
@@ -152,14 +164,14 @@ impl super::AgentWorker {
                 .published_attachment(target)
                 .is_some_and(|recording| recording.identity().authority_fence > fence)
             {
-                return Err(SandboxStoreError::Conflict);
+                return Err(SandboxStoreError::Conflict.into());
             }
             let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
             let channel = self
                 .reconnect_runtime_witness(authority, &observed, updates)
                 .await?;
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
-                return Err(SandboxStoreError::Conflict);
+                return Err(SandboxStoreError::Conflict.into());
             }
             let current = store
                 .read_runtime_attachment(&authority.token, startup)
@@ -172,7 +184,7 @@ impl super::AgentWorker {
                 || current.agent.conversation.active_turn != observed.agent.conversation.active_turn
                 || current.agent.conversation.settings != observed.agent.conversation.settings
             {
-                return Err(SandboxStoreError::Conflict);
+                return Err(SandboxStoreError::Conflict.into());
             }
             let attachment = registry
                 .attach(
@@ -188,12 +200,12 @@ impl super::AgentWorker {
                 .map_err(|_| SandboxStoreError::Conflict)?;
             if registry.publish_and_activate(&attachment).is_err() {
                 registry.rollback(&attachment);
-                return Err(SandboxStoreError::Conflict);
+                return Err(SandboxStoreError::Conflict.into());
             }
         }
         if !authority.is_current() || !records_attachment(registry, target, &authority.token, fence)
         {
-            return Err(SandboxStoreError::Conflict);
+            return Err(SandboxStoreError::Conflict.into());
         }
         Ok(!reuse)
     }
@@ -203,7 +215,7 @@ impl super::AgentWorker {
         authority: &Authority,
         observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
         updates: mpsc::Sender<layer3_adapter::ConversationUpdate>,
-    ) -> Result<layer3_adapter::ConversationChannel, SandboxStoreError> {
+    ) -> Result<layer3_adapter::ConversationChannel, AttachmentFailure> {
         use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 
         let receipt = &observed.attachment;
@@ -222,9 +234,15 @@ impl super::AgentWorker {
             &self.config.deployment_id,
         )
         .await
-        .map_err(attachment_refusal)?;
+        .map_err(|error| {
+            if matches!(error, AdapterError::Unavailable(_)) {
+                AttachmentFailure::InspectionUnavailable(attachment_refusal(error))
+            } else {
+                AttachmentFailure::Store(attachment_refusal(error))
+            }
+        })?;
         if runtime.as_str() != receipt.runtime_id {
-            return Err(SandboxStoreError::Conflict);
+            return Err(SandboxStoreError::Conflict.into());
         }
         let options = runtime_options(&observed.agent, &observed.sandbox, &observed.worktree);
         let identity = HostedAttachmentIdentity {
@@ -249,7 +267,7 @@ impl super::AgentWorker {
             )
         });
         if !authority.is_current() {
-            return Err(SandboxStoreError::Conflict);
+            return Err(SandboxStoreError::Conflict.into());
         }
         let attach = with_hosted_attachment_identity(
             identity,
@@ -267,7 +285,7 @@ impl super::AgentWorker {
             .map_err(|_| {
                 SandboxStoreError::Unavailable("Startup conversation reattachment timed out".into())
             })?
-            .map_err(attachment_refusal)
+            .map_err(|error| attachment_refusal(error).into())
     }
 }
 

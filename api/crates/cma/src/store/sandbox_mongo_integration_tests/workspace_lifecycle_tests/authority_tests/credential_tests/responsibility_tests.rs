@@ -1,6 +1,10 @@
 use super::legacy_admission_tests::{independent_custody, retained};
 use super::*;
-use crate::sandbox::{CredentialRevocation, IssuanceState};
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
+use crate::sandbox::{CredentialRevocation, IssuanceIdentity, IssuanceState};
+use crate::store::outbox_debts::{CredentialTarget, DebtPayload};
 
 async fn reject_command(f: &Fixture, app: &str, command: &str) -> i32 {
     f.client
@@ -106,26 +110,70 @@ async fn rejected_result_write_keeps_discoverable_responsibility_after_return() 
     assert_eq!(unresolved.state, IssuanceState::Unknown);
     assert_eq!(unresolved.original_fence, intent.original_fence);
 
-    let (worker, _) = retirement_fixture::begin(&f).await;
-    for _ in 0..2 {
-        assert!(worker
-            .run_one(&f.claim.id, SystemTime::now())
-            .await
-            .unwrap());
-    }
-    let blocked = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-    assert_eq!(blocked.status, SandboxStatus::Retiring);
-    assert_eq!(
-        blocked.work.step,
-        SandboxWorkStep::RevokeRetirementCredentials
-    );
-    assert!(blocked.purge_after.is_none());
-    assert!(f
+    let IssuanceIdentity::Prepared {
+        provider_identity,
+        request_digest,
+    } = &unresolved.identity
+    else {
+        panic!("the rejected result must retain the original mint authority");
+    };
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: "fixture-retire-rejected-result",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(receipt) = f
         .store
-        .due_sandbox_work(&blocked.work.ready_at, 10)
+        .seal_retirement_with_wake(&request, |_, _| {})
         .await
         .unwrap()
-        .contains(&blocked.id));
+    else {
+        panic!("retirement must seal with the unresolved mint debt");
+    };
+    let successor = peer(&f.name).await;
+    let target = RetireTarget {
+        sandbox_id: request.sandbox_id,
+        owner: request.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    let events = successor.sandbox_events(&f.claim.id, 0, 100).await.unwrap();
+    assert_eq!(
+        successor
+            .publish_retirement(&target, now_ms, Duration::ZERO)
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    let blocked = successor.get_sandbox(&f.claim.id).await.unwrap().unwrap();
+    assert_eq!(blocked.status, SandboxStatus::Retiring);
+    assert!(blocked.purge_after.is_none());
+    assert_eq!(
+        successor.sandbox_events(&f.claim.id, 0, 100).await.unwrap(),
+        events
+    );
+    let shard = layer2_core::sandbox_shard_id(f.claim.id.as_str());
+    let due = successor
+        .outbox_debts()
+        .due_in(&[shard], now_ms, 10)
+        .await
+        .unwrap();
+    let [debt] = due.as_slice() else {
+        panic!("only the original mint debt may be eligible");
+    };
+    assert_eq!(debt.owner_id, f.claim.owner);
+    assert_eq!(debt.origin_fence, Some(receipt.op_fence));
+    assert_eq!(
+        debt.payload,
+        DebtPayload::Credentials(vec![CredentialTarget::Mint {
+            mint_op_id: unresolved.operation_id.clone(),
+            provider_identity: provider_identity.clone(),
+            request_digest: request_digest.clone(),
+        }])
+    );
     assert_eq!(
         f.custody.issuance(&blocked).await.unwrap(),
         Some(unresolved)

@@ -1,119 +1,466 @@
-use super::*;
+use std::sync::Arc;
+
+use layer3_adapter::wire::v4::*;
+use layer3_adapter::{AgentSlot, HomeFile, WorkspaceSource};
+
+use crate::supervisor::restore_tests::{bootstrap, credential, post, receipt, Fixture};
 
 #[tokio::test]
 async fn warm_process_and_setup_are_reused_after_credential_binding() {
-    let config = RuntimeConfig::for_test(root("warm-handoff"));
-    let supervisor = Supervisor::new(config.clone(), SupervisorBoundary::default()).unwrap();
-    let installed = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::new(
-            "install-warm-test",
-            Vec::new(),
-        )))
-        .await;
-    assert!(
-        matches!(installed, ResponseFrame::Install(_)),
-        "{installed:?}"
+    let fixture = Fixture::new();
+    let supervisor = fixture.start().await;
+    let workspace = WorkspacePlan {
+        workspace_id: "workspace-warm".into(),
+        name: "warm".into(),
+        source: WorkspaceSource::Init,
+        clone_depth: 1,
+        repository_connection_id: None,
+    };
+    let setup = CommandPlan {
+        commands: vec![
+            "printf prepared >> preparation-count".into(),
+            "printf owner >> identity-count".into(),
+        ],
+        timeout_seconds: 5,
+        total_timeout_seconds: 10,
+        output_limit_bytes: 1024,
+    };
+    let init = |operation: u64| InitializeWorkspacePayload {
+        rt_op_id: format!("{operation:064x}"),
+        workspace: workspace.clone(),
+        setup: setup.clone(),
+    };
+    let before = fixture.request(&supervisor, 1, init(100));
+    let (status, body) = post(&supervisor, INITIALIZE_WORKSPACE_PATH, &before).await;
+    assert!(!status.is_success());
+    assert!(String::from_utf8_lossy(&body).contains("credential_not_installed"));
+    assert!(!fixture.config.home.join("warm/identity-count").exists());
+
+    let bootstrap = fixture.request(&supervisor, 2, bootstrap(101, vec![]));
+    let _: BootstrapRuntimeResponse =
+        receipt(&supervisor, BOOTSTRAP_RUNTIME_PATH, &bootstrap).await;
+    let initialize = fixture.request(&supervisor, 3, init(102));
+    let prepared: InitializeWorkspaceResponse =
+        receipt(&supervisor, INITIALIZE_WORKSPACE_PATH, &initialize).await;
+    let slot = AgentSlot::new("warm-agent");
+    let resources = AgentResourcePlan {
+        agent_id: slot.clone(),
+        worktree: WorktreeTarget {
+            workspace: workspace.name,
+            name: "agent-tree".into(),
+        },
+        base: prepared.receipt.workspace.resolved_commit.clone(),
+        files: vec![HomeFile {
+            path: "profile.txt".into(),
+            bytes: b"prepared profile".to_vec(),
+        }],
+        symlinks: vec![],
+        skills: vec![],
+    };
+    let launch = AgentProcessPlan {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            r#"
+while IFS= read -r request; do
+    id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
+    case "$request" in
+        *session/new*) result='{"sessionId":"warm-conversation"}' ;;
+        *session/load*) result='{}' ;;
+        *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
+    esac
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+done
+"#
+            .into(),
+        ],
+        env: Default::default(),
+    };
+    let mut open = fixture.request(
+        &supervisor,
+        4,
+        OpenAgentCompletePayload {
+            rt_op_id: format!("{:064x}", 103),
+            resources: resources.clone(),
+            launch: launch.clone(),
+        },
     );
-    let workspace = prepare_workspace(&supervisor).await;
-    let setup = WorkspaceSetupRequest::new(
-        "workspace:wks_mutations:setup:v1",
-        "wks_mutations",
-        "project",
-        vec!["printf prepared >> preparation-count".into()],
-    );
-    let prepared = supervisor
-        .dispatch(RequestFrame::WorkspaceSetup(setup.clone()))
-        .await;
-    assert!(
-        matches!(prepared, ResponseFrame::WorkspaceSetup(_)),
-        "{prepared:?}"
-    );
-    let (_, worktree) = add_worktree(&supervisor, workspace.resolved_commit).await;
-    let plan = home_plan("agent-1", b"prepared profile");
-    let home = supervisor
-        .dispatch(materialize_home_request(plan.clone()))
-        .await;
-    assert!(
-        matches!(home, ResponseFrame::MaterializeAgentHome(_)),
-        "{home:?}"
-    );
-    let request = launch(&config, &worktree, "while IFS= read -r line; do :; done");
-    let opened = supervisor
-        .dispatch(open_agent_request(request.clone()))
-        .await;
-    assert!(matches!(opened, ResponseFrame::OpenAgent(_)), "{opened:?}");
-    let bridge = supervisor.bridge("agent-1").await.unwrap();
+    open.provenance.as_mut().unwrap().workspace_id = Some("workspace-warm".into());
+    let opened: OpenAgentCompleteResponse =
+        receipt(&supervisor, OPEN_AGENT_COMPLETE_PATH, &open).await;
+    let bridge = supervisor.bridge(slot.as_str()).await.unwrap();
     assert!(!bridge.is_ended());
-    assert_eq!(supervisor.phase().await, Phase::Installed);
 
-    let owner_setup = WorkspaceSetupRequest::new(
-        "workspace:wks_mutations:credential-setup:v1",
-        "wks_mutations",
-        "project",
-        vec!["printf owner >> identity-count".into()],
+    let mut credential = credential();
+    credential.custody_generation = Some(2);
+    let mut adopt = fixture.request(
+        &supervisor,
+        5,
+        PrepareAgentResourcesPayload {
+            rt_op_id: format!("{:064x}", 104),
+            credential,
+            resources,
+            conversation_id: opened.receipt.conversation_id.clone(),
+            launch,
+        },
     );
+    adopt.provenance.as_mut().unwrap().workspace_id = Some("workspace-warm".into());
+    let route = "/runtime/control";
+    let adopt = ControlRequest::PrepareAgentResources(Box::new(adopt));
+    let result: ControlResponse = receipt(&supervisor, route, &adopt).await;
+    let ControlResponse::PrepareAgentResources(adopted) = result else {
+        panic!("expected prepared adoption receipt");
+    };
+    assert_eq!(adopted.receipt.resources, opened.receipt.resources);
     assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::WorkspaceSetup(owner_setup.clone()))
-                .await
-        )
-        .code,
-        "credential_not_installed"
+        adopted.receipt.conversation_id,
+        opened.receipt.conversation_id
     );
-    assert!(!config.home.join("project/identity-count").exists());
-
-    credential(&supervisor).await;
+    let replay: ControlResponse = receipt(&supervisor, route, &adopt).await;
+    assert_eq!(replay, ControlResponse::PrepareAgentResources(adopted));
+    assert!(Arc::ptr_eq(
+        &bridge,
+        &supervisor.bridge(slot.as_str()).await.unwrap()
+    ));
+    let replay: InitializeWorkspaceResponse =
+        receipt(&supervisor, INITIALIZE_WORKSPACE_PATH, &initialize).await;
+    assert_eq!(replay, prepared);
+    let workspace = fixture.config.home.join("warm");
     assert_eq!(
-        supervisor
-            .dispatch(RequestFrame::WorkspaceSetup(setup))
-            .await,
-        prepared
-    );
-    let identity = supervisor
-        .dispatch(RequestFrame::WorkspaceSetup(owner_setup.clone()))
-        .await;
-    assert!(
-        matches!(identity, ResponseFrame::WorkspaceSetup(_)),
-        "{identity:?}"
-    );
-    assert_eq!(
-        supervisor
-            .dispatch(RequestFrame::WorkspaceSetup(owner_setup))
-            .await,
-        identity
-    );
-    assert_eq!(
-        std::fs::read(config.home.join("project/preparation-count")).unwrap(),
+        std::fs::read(workspace.join("preparation-count")).unwrap(),
         b"prepared"
     );
     assert_eq!(
-        std::fs::read(config.home.join("project/identity-count")).unwrap(),
+        std::fs::read(workspace.join("identity-count")).unwrap(),
         b"owner"
     );
-    let replay = supervisor
-        .dispatch(RequestFrame::OpenAgent(FencedRequest::new(2, request)))
-        .await;
-    assert!(matches!(replay, ResponseFrame::OpenAgent(_)), "{replay:?}");
-    assert!(Arc::ptr_eq(
-        &bridge,
-        &supervisor.bridge("agent-1").await.unwrap()
-    ));
-    let replay_home = supervisor
-        .dispatch(RequestFrame::MaterializeAgentHome(FencedRequest::new(
-            2, plan,
-        )))
-        .await;
-    assert!(
-        matches!(replay_home, ResponseFrame::MaterializeAgentHome(_)),
-        "{replay_home:?}"
+    assert_eq!(
+        std::fs::read(fixture.config.agent_home(slot.as_str()).join("profile.txt")).unwrap(),
+        b"prepared profile"
     );
-    let closed = supervisor
-        .dispatch(RequestFrame::CloseAgent(FencedRequest::new(
-            3,
-            AgentCloseRequest::new("agent:agent-1:close:v1", AgentSlot::new("agent-1")),
-        )))
-        .await;
-    assert!(matches!(closed, ResponseFrame::CloseAgent(_)), "{closed:?}");
-    cleanup(&config);
+
+    // The strict Stop endpoint requires Linux process evidence.
+    #[cfg(target_os = "linux")]
+    {
+        let mut stop = fixture.request(
+            &supervisor,
+            6,
+            StopAgentPayload {
+                rt_op_id: format!("{:064x}", 105),
+                slot,
+            },
+        );
+        stop.provenance.as_mut().unwrap().workspace_id = Some("workspace-warm".into());
+        let response: ControlResponse =
+            receipt(&supervisor, route, &ControlRequest::StopAgent(stop)).await;
+        let ControlResponse::StopAgent(stopped) = response else {
+            panic!("expected process-zero receipt");
+        };
+        assert_eq!(stopped.receipt.live_processes, 0);
+        assert!(supervisor.bridge("warm-agent").await.is_none());
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod batch {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
+    use layer3_adapter::wire::{v4::*, FencedRequest};
+    use layer3_adapter::AgentSlot;
+
+    use crate::supervisor::restore_tests::{bootstrap, credential, receipt, Fixture};
+    use crate::supervisor::{Supervisor, SupervisorBoundary};
+
+    impl Fixture {
+        async fn start_before_sweeper(&self) -> Arc<Supervisor> {
+            let prepared =
+                Supervisor::prepare_supervisor(self.config.clone(), SupervisorBoundary::default())
+                    .await
+                    .unwrap();
+            Supervisor::finish_startup(prepared).await.unwrap()
+        }
+
+        async fn restart_before_sweeper(&self) -> Arc<Supervisor> {
+            use std::time::Duration;
+
+            // SQLite closes its connection and releases custody on its worker.
+            let prepared = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    match Supervisor::prepare_supervisor(
+                        self.config.clone(),
+                        SupervisorBoundary::default(),
+                    )
+                    .await
+                    {
+                        Err(error) if error.code == "mutation_ledger_writer_held" => {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                        result => return result.unwrap(),
+                    }
+                }
+            })
+            .await
+            .expect("previous runtime ledger writer released custody");
+            Supervisor::finish_startup(prepared).await.unwrap()
+        }
+    }
+
+    const AGENT: &str = r#"
+while IFS= read -r request; do
+    id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
+    case "$request" in
+        *session/new*)
+            mkdir -p "$HOME/sessions" || exit 16
+            printf '{"payload":{"id":"%s"}}\n' "$1" > "$HOME/sessions/retained.jsonl" || exit 17
+            result=$(printf '{"sessionId":"%s"}' "$1") ;;
+        *session/load*)
+            if [ -d "$2/deleted-project" ]; then exit 13; fi
+            case "$request" in *"\"sessionId\":\"$1\""*) ;; *) exit 14 ;; esac
+            printf 'load\n' >> "$3/$1"
+            if [ "$1" = bad ]; then
+                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"unreadable fixture"}}\n' "$id"
+                continue
+            fi
+            attempts=0
+            until [ -s "$3/left" ] && [ -s "$3/right" ]; do
+                attempts=$((attempts + 1))
+                [ "$attempts" -lt 300 ] || exit 15
+                sleep 0.02
+            done
+            result='{}' ;;
+        *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
+    esac
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+done
+"#;
+
+    fn launch(fixture: &Fixture, slot: &str) -> AgentProcessPlan {
+        AgentProcessPlan {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                AGENT.into(),
+                "fixture-agent".into(),
+                slot.into(),
+                fixture.config.home.to_str().unwrap().into(),
+                fixture.root.to_str().unwrap().into(),
+            ],
+            env: BTreeMap::new(),
+        }
+    }
+
+    async fn retained_batch() -> (
+        Fixture,
+        Arc<Supervisor>,
+        FencedRequest<RestoreAndReopenBatchPayload>,
+    ) {
+        let mut fixture = Fixture::new();
+        let original = fixture.start_before_sweeper().await;
+        let install = fixture.request(&original, 1, bootstrap(11, vec![]));
+        let initialized: BootstrapRuntimeResponse =
+            receipt(&original, BOOTSTRAP_RUNTIME_PATH, &install).await;
+        let workspace = initialized.receipt.default_workspace;
+        let mut agents = Vec::new();
+        for (index, name) in ["left", "bad", "right"].into_iter().enumerate() {
+            let slot = AgentSlot::new(name);
+            let launch = launch(&fixture, name);
+            let mut open = fixture.request(
+                &original,
+                2,
+                OpenAgentCompletePayload {
+                    rt_op_id: format!("{:064x}", 20 + index),
+                    resources: AgentResourcePlan {
+                        agent_id: slot.clone(),
+                        worktree: WorktreeTarget {
+                            workspace: workspace.name.clone(),
+                            name: name.into(),
+                        },
+                        base: workspace.resolved_commit.clone(),
+                        files: vec![],
+                        symlinks: vec![],
+                        skills: vec![],
+                    },
+                    launch: launch.clone(),
+                },
+            );
+            open.provenance.as_mut().unwrap().workspace_id = Some(workspace.workspace_id.clone());
+            let opened: OpenAgentCompleteResponse =
+                receipt(&original, OPEN_AGENT_COMPLETE_PATH, &open).await;
+            let mut stop = fixture.request(
+                &original,
+                3,
+                StopAgentPayload {
+                    rt_op_id: format!("{:064x}", 30 + index),
+                    slot: slot.clone(),
+                },
+            );
+            stop.provenance.as_mut().unwrap().workspace_id = Some(workspace.workspace_id.clone());
+            let response: ControlResponse = receipt(
+                &original,
+                "/runtime/control",
+                &ControlRequest::StopAgent(stop),
+            )
+            .await;
+            let ControlResponse::StopAgent(stopped) = response else {
+                panic!("missing strict Stop receipt");
+            };
+            assert_eq!(stopped.receipt.live_processes, 0);
+            agents.push(ReopenAgent {
+                agent_id: slot,
+                conversation_id: opened.receipt.conversation_id,
+                cwd: opened.receipt.resources.worktree_path,
+                home: opened.receipt.resources.home,
+                launch,
+            });
+        }
+        drop(original);
+
+        let deleted = fixture.config.home.join("deleted-project");
+        std::fs::create_dir_all(deleted.join(".git/info")).unwrap();
+        std::fs::write(
+            deleted.join(".git/info/cma-workspace-id"),
+            b"retired-workspace",
+        )
+        .unwrap();
+        fixture.config.generation += 1;
+        // The test inspects the rename before the background sweeper reclaims it.
+        let successor = fixture.restart_before_sweeper().await;
+        let request = fixture.request(
+            &successor,
+            4,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: format!("{:064x}", 40),
+                credential: credential(),
+                pending_dir_tombstones: vec![RetainedDirectoryTombstone {
+                    home_identity: fixture.config.home_identity.clone().unwrap(),
+                    incarnation_id: "retired-workspace".into(),
+                    path: deleted.to_str().unwrap().into(),
+                }],
+                agents,
+            },
+        );
+        (fixture, successor, request)
+    }
+
+    #[tokio::test]
+    async fn v4_restore_tombstones_precede_concurrent_reopen() {
+        let (fixture, supervisor, request) = retained_batch().await;
+        let response: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &response).unwrap();
+        assert!(!fixture.config.home.join("deleted-project").exists());
+        let mut entries = std::fs::read_dir(fixture.config.home.join(".trash")).unwrap();
+        let directory = entries.next().unwrap().unwrap().path();
+        assert_eq!(
+            std::fs::read(directory.join(".git/info/cma-workspace-id")).unwrap(),
+            b"retired-workspace"
+        );
+        assert_eq!(std::fs::read(fixture.root.join("left")).unwrap(), b"load\n");
+        assert_eq!(
+            std::fs::read(fixture.root.join("right")).unwrap(),
+            b"load\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn v4_restore_one_bad_session_keeps_two_original_conversations() {
+        let (fixture, supervisor, request) = retained_batch().await;
+        let response: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &response).unwrap();
+        let [AgentReopenOutcome::Reopened(left), AgentReopenOutcome::AgentFault(bad), AgentReopenOutcome::Reopened(right)] =
+            response.receipt.agents.as_slice()
+        else {
+            panic!("expected two healthy slots and an isolated bad slot");
+        };
+        assert_eq!(
+            left.conversation_id,
+            request.request.agents[0].conversation_id
+        );
+        assert_eq!(
+            right.conversation_id,
+            request.request.agents[2].conversation_id
+        );
+        assert_eq!(bad.agent_id.as_str(), "bad");
+        assert!(supervisor.bridge("bad").await.is_none());
+        assert!(fixture.config.agent_home("bad").is_dir());
+    }
+
+    #[tokio::test]
+    async fn v4_batch_reply_loss_cannot_reopen_an_agent_twice() {
+        let (fixture, supervisor, mut request) = retained_batch().await;
+        let first: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        let left = supervisor.bridge("left").await.unwrap();
+        request.authority_fence = 5;
+        let replay: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &replay).unwrap();
+        assert_eq!(replay.receipt, first.receipt);
+        assert_eq!(replay.authority_fence, 5);
+        assert!(Arc::ptr_eq(
+            &left,
+            &supervisor.bridge("left").await.unwrap()
+        ));
+        for slot in ["left", "right", "bad"] {
+            assert_eq!(std::fs::read(fixture.root.join(slot)).unwrap(), b"load\n");
+        }
+    }
+
+    #[tokio::test]
+    async fn v4_batch_successor_reloads_conversations_before_receipting() {
+        let (mut fixture, original, mut request) = retained_batch().await;
+        let first: RestoreAndReopenBatchResponse =
+            receipt(&original, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &first).unwrap();
+        let overlap =
+            Supervisor::prepare_supervisor(fixture.config.clone(), SupervisorBoundary::default())
+                .await
+                .err()
+                .expect("the live predecessor holds the runtime ledger");
+        assert_eq!(overlap.code, "mutation_ledger_writer_held");
+        for slot in ["left", "right"] {
+            // Reap the old processes without clearing their durable writer records.
+            original
+                .bridge(slot)
+                .await
+                .unwrap()
+                .terminate()
+                .await
+                .unwrap();
+        }
+        drop(original);
+
+        fixture.config.generation += 1;
+        let successor = fixture.restart_before_sweeper().await;
+        assert!(successor.bridge("left").await.is_none());
+        assert!(successor.bridge("right").await.is_none());
+        assert!(!crate::supervisor::restore_tests::post(
+            &successor,
+            RESTORE_AND_REOPEN_BATCH_PATH,
+            &request
+        )
+        .await
+        .0
+        .is_success());
+
+        let provenance = request.provenance.as_mut().unwrap();
+        provenance.runtime.generation = fixture.config.generation;
+        provenance.runtime.boot_id = successor.boot_id().into();
+        request.authority_fence += 1;
+        let replay: RestoreAndReopenBatchResponse =
+            receipt(&successor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &replay).unwrap();
+        assert_eq!(replay.receipt, first.receipt);
+        assert!(successor.bridge("left").await.is_some());
+        assert!(successor.bridge("right").await.is_some());
+        for slot in ["left", "right", "bad"] {
+            assert_eq!(
+                std::fs::read(fixture.root.join(slot)).unwrap(),
+                b"load\nload\n"
+            );
+        }
+    }
 }

@@ -1,12 +1,18 @@
-//! Per-Pod assignment delivered over Kubernetes exec after a native pool claim.
-use std::collections::BTreeMap;
+//! Runtime lifecycle receipts and the independent native pool assignment protocol.
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AdapterError, Result};
+use crate::{AdapterError, Result, WorkspaceSource};
 
 pub use crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION;
+pub use crate::wire::v4::{
+    AgentFault, AgentReopenOutcome, BootstrapRuntimeReceipt, BootstrapRuntimeRequest,
+    BootstrapRuntimeResponse, PublishedWorkspace, Reopened, RestoreAndReopenBatchReceipt,
+    RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse,
+};
 pub const RUNTIME_BOOTSTRAP_LABEL: &str = "dev.chrono.cma.runtime-bootstrap";
 pub const RUNTIME_HOME_LAYOUT_LABEL: &str = "dev.chrono.cma.home-layout";
 pub const NATIVE_ASSIGNMENT_DEADLINE: Duration = Duration::from_secs(30);
@@ -17,7 +23,107 @@ pub use staging_startup::StagingStartupFailure;
 pub const MAX_RUNTIME_BOOTSTRAP_BYTES: usize = 64 * 1024;
 pub const RUNTIME_BOOTSTRAP_SOCKET: &str = "/var/lib/cma-runtime/assignment.sock";
 
-/// Pool templates require explicit image support in addition to contract 3.
+/// Admit readiness for the exact lifecycle request, after reply authentication.
+/// Use this entry point for runtimes admitted with the default home directory.
+pub fn validate_bootstrap_receipt(
+    request: &BootstrapRuntimeRequest,
+    response: &BootstrapRuntimeResponse,
+) -> Result<()> {
+    validate_bootstrap_receipt_for_home(request, response, Path::new(crate::DEFAULT_HOME_DIRECTORY))
+}
+
+/// Admit readiness using the home directory from trusted runtime configuration.
+pub fn validate_bootstrap_receipt_for_home(
+    request: &BootstrapRuntimeRequest,
+    response: &BootstrapRuntimeResponse,
+    runtime_home: &Path,
+) -> Result<()> {
+    let plan = &request.request;
+    let receipt = &response.receipt;
+    let workspace = &receipt.default_workspace;
+    let name = &plan.default_workspace.name;
+    let source_commit = workspace.source_commit.as_deref();
+    let source_matches = match &plan.default_workspace.source {
+        WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
+            source_commit == Some(commit.as_str()) && commit_id(commit)
+        }
+        WorkspaceSource::RepositorySnapshot { .. } => source_commit.is_some_and(commit_id),
+        WorkspaceSource::Init | WorkspaceSource::Clone { .. } => source_commit.is_none(),
+    };
+    if response.authority_fence != request.authority_fence
+        || receipt.rt_op_id != plan.rt_op_id
+        || workspace.workspace_id != plan.default_workspace.workspace_id
+        || workspace.name != plan.default_workspace.name
+        || !runtime_home.is_absolute()
+        || name.is_empty()
+        || name.len() > 64
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        || Path::new(&workspace.path).as_os_str() != runtime_home.join(name).as_os_str()
+        || !commit_id(&workspace.resolved_commit)
+        || !source_matches
+        || receipt.install_commands.len() != plan.install.commands.len()
+        || receipt
+            .install_commands
+            .iter()
+            .enumerate()
+            .any(|(index, command)| {
+                usize::try_from(command.index) != Ok(index)
+                    || command.exit_code != 0
+                    || !crate::provider_finality::digest(&command.stdout_sha256)
+                    || !crate::provider_finality::digest(&command.stderr_sha256)
+            })
+    {
+        return Err(AdapterError::Rejected(
+            "runtime bootstrap receipt does not match the admitted operation".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Admit exactly one ordered receipt for each retained slot and conversation.
+pub fn validate_reopen_batch_receipt(
+    request: &RestoreAndReopenBatchRequest,
+    response: &RestoreAndReopenBatchResponse,
+) -> Result<()> {
+    let receipt = &response.receipt;
+    let mut slots = HashSet::new();
+    if response.authority_fence != request.authority_fence
+        || receipt.rt_op_id != request.request.rt_op_id
+        || receipt.agents.len() != request.request.agents.len()
+        || request
+            .request
+            .agents
+            .iter()
+            .zip(&receipt.agents)
+            .any(|(agent, outcome)| {
+                !slots.insert(&agent.agent_id)
+                    || match outcome {
+                        AgentReopenOutcome::Reopened(reopened) => {
+                            reopened.agent_id != agent.agent_id
+                                || reopened.conversation_id != agent.conversation_id
+                        }
+                        AgentReopenOutcome::AgentFault(fault) => fault.agent_id != agent.agent_id,
+                    }
+            })
+    {
+        return Err(AdapterError::Rejected(
+            "runtime reopen receipt does not match the admitted batch".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pool templates require explicit assignment support in addition to the runtime contract.
 pub fn admit_pool_image(image: &crate::RuntimeImage) -> Result<()> {
     crate::RuntimeContract::admit(&image.uri, &image.labels)?;
     if image

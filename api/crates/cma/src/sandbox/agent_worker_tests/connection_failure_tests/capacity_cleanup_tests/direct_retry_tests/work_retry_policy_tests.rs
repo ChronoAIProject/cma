@@ -1,12 +1,15 @@
 use super::*;
+use crate::sandbox::agent_worker::WorkerFailure;
+use crate::sandbox::agent_worker_tests::work_retry_policy_tests::worker;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn capacity_and_marked_retries_park_without_consuming_completion_reserve() {
     let f = Fixture::new().await;
-    let initial = f.pending(AgentWorkStep::CloseProcess).await;
-    f.client
-        .database(&f.name)
+    let initial = f.pending(MajorOpKind::StopAgent).await;
+    let original = f.scope.lease(&initial.id).await;
+    f.scope
+        .database
         .collection::<Document>("agents")
         .update_one(
             doc! { "_id": initial.id.as_str() },
@@ -14,47 +17,48 @@ async fn capacity_and_marked_retries_park_without_consuming_completion_reserve()
         )
         .await
         .unwrap();
-    let worker = crate::sandbox::agent_worker_tests::work_retry_policy_tests::worker(
-        &f.h,
-        "agent-worker",
-        true,
-    );
-    let mut now = SystemTime::now();
-    for attempt in 0..2 {
-        let current = f.claim(&initial.id, now).await;
-        let result = worker
-            .handle_failure(
-                current.clone(),
-                WorkerFailure::retryable("agent_cleanup_unavailable", "fixture operation failed"),
-                now,
+    let worker = worker(&f.scope.harness, "fixture-member", true);
+    let failure = WorkerFailure::retryable("agent_cleanup_unavailable", "synthetic refusal");
+    for attempt in 13..=14 {
+        let claimed = f.claim(&initial.id).await;
+        let decision = worker.retry_decision(&claimed.agent, &failure, Duration::from_secs(30));
+        assert!(decision.parked);
+        assert_eq!(decision.delay, Duration::from_secs(1_800));
+        assert_eq!(
+            f.retry_after(&f.scope.harness.store, &claimed, decision.delay)
+                .await
+                .unwrap(),
+            TransitionOutcome::Applied,
+        );
+        let saved = f.scope.harness.stored(&initial.id).await;
+        assert_retry(&claimed.agent, &saved, 1_800);
+        assert_eq!(saved.work.attempts, attempt);
+        assert_eq!(saved.conversation.last_seq, initial.conversation.last_seq);
+        let placement = DispatchRouting::fixture();
+        let snapshot = placement.snapshot(tokio::time::Instant::now()).unwrap();
+        let early = f
+            .scope
+            .harness
+            .store
+            .due_scoped_agent_controls(
+                &snapshot.work_scope().unwrap(),
+                SystemTime::now(),
+                8,
+                &Default::default(),
             )
-            .await;
-        worker
-            .finish_capacity_attempt(&current, result, now)
             .await
             .unwrap();
-        let saved = f.h.stored(&initial.id).await;
-        assert_eq!(saved.work.attempts, 13 + attempt);
-        assert_eq!(saved.work.step, initial.work.step);
-        assert_eq!(saved.status, initial.status);
-        assert_eq!(saved.work.receipts, current.work.receipts);
-        assert_eq!(saved.work.cleanup_debt, current.work.cleanup_debt);
-        assert_eq!(saved.conversation.last_seq, 10_001);
-        assert_eq!(
-            layer2_core::seconds_from_rfc3339(&saved.work.ready_at).unwrap()
-                - layer2_core::seconds_from_rfc3339(&saved.updated_at).unwrap(),
-            1800
-        );
-        assert!(!worker
-            .run_one(&initial.id, due(&saved) - Duration::from_secs(1))
-            .await
-            .unwrap());
-        now = due(&saved);
+        assert!(early.iter().all(|candidate| candidate.id != initial.id));
+        let lease = f.scope.lease(&initial.id).await;
+        assert_eq!(lease.op_id, original.op_id);
+        assert_eq!(lease.originating_fence(), original.originating_fence());
+        make_retry_due(&f.scope, &initial.id).await;
     }
-    assert!(worker.run_one(&initial.id, now).await.unwrap());
-    let completed = f.h.stored(&initial.id).await;
-    assert_eq!(completed.work.step, AgentWorkStep::PublishStopped);
-    assert_eq!(completed.work.attempts, 0);
-    assert_eq!(completed.conversation.last_seq, 10_002);
+    let candidate = f.scope.candidate(&initial.id).await;
+    assert_eq!(f.scope.run(&candidate).await, ScheduleOutcome::Completed);
+    let completed = f.scope.harness.stored(&initial.id).await;
+    assert_eq!(completed.status, AgentStatus::Stopped);
+    assert!(completed.work.is_settled());
+    assert!(completed.conversation.last_seq > initial.conversation.last_seq);
     f.cleanup().await;
 }

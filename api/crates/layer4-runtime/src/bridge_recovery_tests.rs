@@ -1,5 +1,223 @@
 use super::*;
 use serde_json::json;
+#[cfg(unix)]
+use sha2::{Digest, Sha256};
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bridge_retains_the_spawn_time_session_identity_after_reaping() {
+    use crate::writer_process::slot_process_group::capture_slot_leader;
+
+    let bridge = Bridge::start(&launch(), &BTreeMap::new()).unwrap();
+    let identity = bridge.writer_session_identity().unwrap();
+    assert_eq!(bridge.writer_session_root(), Some(identity.0));
+    assert_eq!(capture_slot_leader(identity.0), Some(identity));
+    finish_shell_fixture(&bridge).await;
+    assert_eq!(bridge.writer_session_identity(), Some(identity));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn v4_reattachment_keeps_stream_cursor_and_acknowledged_digest() {
+    use crate::manager_ownership::ManagerOwnership;
+    use layer3_adapter::owner_protocol::{
+        OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION,
+    };
+    use layer3_adapter::wire::v4::{OpenAgentCompleteReceipt, PreparedAgentResources};
+
+    let mut launch = launch();
+    launch.operation_id = "1".repeat(64);
+    launch.args[1] = r#"
+while IFS= read -r line; do
+    case "$line" in
+        *'"method":"initialize"'*)
+            printf '%s\n' '{"jsonrpc":"2.0","id":"cma-runtime-initialize","result":{"protocolVersion":1}}'
+            ;;
+        *'"method":"session/new"'*)
+            printf '%s\n' '{"jsonrpc":"2.0","id":"cma-runtime-session","result":{"sessionId":"conversation"}}'
+            ;;
+        *'"method":"session/prompt"'*)
+            printf '%s\n' "$PREFIX" "$TERMINAL"
+            ;;
+        *) exit 1 ;;
+    esac
+done
+"#
+    .into();
+    let conversation = ConversationId::new("conversation");
+    let prompt = layer3_adapter::PromptIdentity::new("conversation", 3, 7);
+    let prefix =
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"conversation"}}"#;
+    let terminal = json!({
+        "jsonrpc":"2.0", "id":prompt.as_str(), "result":{"stopReason":"end_turn"}
+    })
+    .to_string();
+    let environment = BTreeMap::from([
+        ("PREFIX".into(), prefix.into()),
+        ("TERMINAL".into(), terminal.clone()),
+    ]);
+    let bridge = Bridge::start_contained(&launch, &environment, true, None).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    assert_eq!(
+        bridge
+            .verify_startup(&launch.cwd, StartupConversation::New, deadline)
+            .await
+            .unwrap(),
+        conversation
+    );
+    let receipt = OpenAgentCompleteReceipt {
+        rt_op_id: launch.operation_id.clone(),
+        resources: PreparedAgentResources {
+            agent_id: launch.agent_id.clone(),
+            worktree_path: launch.cwd.clone(),
+            branch: "fixture".into(),
+            base_commit: "a".repeat(40),
+            home: launch.home.clone(),
+        },
+        conversation_id: conversation.clone(),
+    };
+    let directory = TestDirectory::new();
+    let owners = ManagerOwnership::new(directory.path().to_path_buf());
+    let attach = |epoch| {
+        let owners = &owners;
+        let slot = launch.agent_id.clone();
+        async move {
+            let owner = TransportOwner {
+                protocol: OWNER_PROTOCOL_VERSION,
+                agent_id: slot.as_str().into(),
+                instance_id: format!("fixture-{epoch}"),
+                epoch,
+            };
+            let challenge = owners.challenge(owner.clone()).await.unwrap();
+            owners
+                .confirm(OwnerConfirmation {
+                    owner: owner.clone(),
+                    nonce: challenge.nonce,
+                })
+                .await
+                .unwrap();
+            owners.session(slot.as_str(), Some(owner)).await.unwrap()
+        }
+    };
+    let first = attach(1).await;
+    let original = bridge
+        .reattach_output(
+            &receipt.rt_op_id,
+            &receipt.resources.agent_id,
+            &receipt.conversation_id,
+            None,
+            &first,
+        )
+        .await
+        .unwrap();
+    let pid = bridge.writer_session_root();
+    let stream = bridge.retained_output.stream_id();
+    assert_eq!(original.boundary.stream_id, stream.to_string());
+    let mut changes = bridge.retained_output.subscribe();
+    let frame = json!({
+        "jsonrpc":"2.0", "id":prompt.as_str(), "method":"session/prompt",
+        "params":{"sessionId":"conversation","prompt":[]}
+    });
+    assert!(
+        bridge
+            .send_owned(serde_json::to_vec(&frame).unwrap(), first.clone())
+            .await
+    );
+    let original_frames = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let frames = bridge.retained_output.snapshot(0).await.unwrap().frames;
+            if frames.len() == 2 {
+                break frames;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(original_frames[0].cursor, 1);
+    assert_eq!(original_frames[0].bytes.as_ref(), prefix.as_bytes());
+    assert_eq!(original_frames[1].cursor, 2);
+    assert_eq!(original_frames[1].bytes.as_ref(), terminal.as_bytes());
+    assert!(bridge.retained_output.acknowledge(stream, 1).await);
+
+    // Lose the terminal reply after the first owner streamed it, before ACK.
+    let successor = attach(2).await;
+    for (operation, conversation, expected_stream, owner) in [
+        (
+            "another operation",
+            conversation.clone(),
+            stream,
+            &successor,
+        ),
+        (
+            launch.operation_id.as_str(),
+            ConversationId::new("another conversation"),
+            stream,
+            &successor,
+        ),
+        (
+            launch.operation_id.as_str(),
+            conversation.clone(),
+            uuid::Uuid::nil(),
+            &successor,
+        ),
+        (
+            launch.operation_id.as_str(),
+            conversation.clone(),
+            stream,
+            &first,
+        ),
+    ] {
+        assert_eq!(
+            bridge
+                .reattach_output(
+                    operation,
+                    &launch.agent_id,
+                    &conversation,
+                    Some(expected_stream),
+                    owner
+                )
+                .await,
+            Err(CapacityRecoveryError::IdentityConflict)
+        );
+    }
+    let resumed = bridge
+        .reattach_output(
+            &receipt.rt_op_id,
+            &receipt.resources.agent_id,
+            &receipt.conversation_id,
+            Some(stream),
+            &successor,
+        )
+        .await
+        .unwrap();
+    assert_eq!(bridge.writer_session_root(), pid);
+    assert_eq!(resumed.boundary.stream_id, original.boundary.stream_id);
+    assert_eq!(resumed.boundary.acknowledged_through, 1);
+    assert_eq!(resumed.boundary.first_retained, 2);
+    assert_eq!(resumed.boundary.observed_through, 2);
+    assert_eq!(
+        resumed.acknowledged_payload_sha256,
+        Some(Sha256::digest(prefix).into())
+    );
+    assert_eq!(
+        bridge
+            .retained_output
+            .snapshot(resumed.boundary.acknowledged_through)
+            .await
+            .unwrap()
+            .frames,
+        &original_frames[1..]
+    );
+    assert!(bridge.retained_output.acknowledge(stream, 2).await);
+    let completed = bridge.retained_output.recovery_evidence().await.unwrap();
+    assert_eq!(completed.boundary.acknowledged_through, 2);
+    assert_eq!(
+        completed.acknowledged_payload_sha256,
+        Some(Sha256::digest(terminal).into())
+    );
+    finish_shell_fixture(&bridge).await;
+}
 
 async fn issued() -> (Bridge, CapacityRecoveryRequest) {
     let bridge = Bridge::start_with_recovery(&launch(), &BTreeMap::new(), true).unwrap();

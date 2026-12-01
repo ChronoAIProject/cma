@@ -1,151 +1,79 @@
 use super::*;
 use crate::agent_manager::relay::tests::{acquire, cluster, Instance};
 use crate::sandbox::worker_tests::owned_reopen_tests::workers_with_renewal;
-use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore, SandboxWorkerStore};
+use layer2_core::sandbox::store::SandboxStore;
 
 mod dispatch;
 
-#[tokio::test]
-async fn issue_1164_old_revive_admission_does_not_expire_a_fresh_reopen_phase() {
-    for with_conversation in [true, false] {
-        let (fixture, mut reopening, mut now) = if with_conversation {
-            let (fixture, reopening, _, now) = retained_reopen_tests::restored_reopen().await;
-            (fixture, reopening, now)
-        } else {
-            let fixture = Fixture::native().await;
-            let created = fixture.harness.create().await;
-            let mut now = start_time(&created);
-            let active = fixture
-                .drive(
-                    &created.id,
-                    &mut now,
-                    SandboxStatus::Active,
-                    &runtime_image(),
-                )
-                .await;
-            let paused = fixture.pause(&active, &mut now).await;
-            fixture
-                .harness
-                .store
-                .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-                    paused.id.clone(),
-                    paused.owner,
-                    rfc3339_at(now),
-                    SandboxReviveCause::ExplicitRequest,
-                ))
-                .await
-                .unwrap();
-            let mut reopening = fixture.harness.stored(&active.id).await;
-            for _ in 0..10 {
-                if matches!(
-                    reopening.lifecycle.operation,
-                    Some(SandboxLifecycleOperation::Revive {
-                        phase: SandboxRevivePhase::ConversationReopen,
-                        ..
-                    })
-                ) {
-                    break;
-                }
-                now += Duration::from_secs(6);
-                fixture.step(&active.id, now, &runtime_image()).await;
-                reopening = fixture.harness.stored(&active.id).await;
-            }
-            (fixture, reopening, now)
-        };
-        let Some(SandboxLifecycleOperation::Revive {
-            authority,
-            phase: SandboxRevivePhase::ConversationReopen,
-            ..
-        }) = reopening.lifecycle.operation.as_mut()
-        else {
-            panic!("fixture did not enter ConversationReopen")
-        };
-        authority.requested_at = rfc3339_at(SystemTime::now() - Duration::from_secs(1801));
-        let previous = reopening.revision;
-        reopening.revision += 1;
-        fixture
-            .harness
-            .store
-            .save_sandbox(previous, reopening.clone())
-            .await
-            .unwrap();
-        let active = fixture
-            .drive(
-                &reopening.id,
-                &mut now,
-                SandboxStatus::Active,
-                &runtime_image(),
-            )
-            .await;
-        assert_eq!(active.lifecycle.home, reopening.lifecycle.home);
-    }
-}
+#[test]
+fn issue_1164_revive_reopen_cannot_renew_the_original_deadline() {
+    let admitted = ActiveOpLease::successor(
+        None,
+        "fixture-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "first-member".into(),
+        1_000,
+    )
+    .unwrap();
+    let start = admitted.lease_until_ms - 1;
+    let renewed = admitted.renew(start).unwrap();
+    assert!(renewed.lease_until_ms > admitted.lease_until_ms);
+    assert_eq!(renewed.op_id, admitted.op_id);
+    assert_eq!(renewed.op_fence, admitted.op_fence);
+    assert_eq!(renewed.deadline_at_ms, admitted.deadline_at_ms);
 
-#[tokio::test]
-async fn issue_1164_reopen_retries_keep_the_first_attempts_deadline() {
-    let (fixture, mut reopening, _, mut now) = retained_reopen_tests::restored_reopen().await;
-    let wall = SystemTime::now();
-    let Some(SandboxLifecycleOperation::Revive { authority, .. }) =
-        reopening.lifecycle.operation.as_mut()
-    else {
-        panic!("fixture is missing its revive operation");
-    };
-    authority.requested_at = rfc3339_at(wall - Duration::from_secs(1900));
-    let previous = reopening.revision;
-    reopening.revision += 1;
-    reopening.work.attempts = 2;
-    let store = &fixture.harness.store;
-    store
-        .save_sandbox(previous, reopening.clone())
-        .await
+    let peer = renewed
+        .take_over("peer-member".into(), renewed.lease_until_ms)
         .unwrap();
-    let failed = || SandboxEventKind::WorkStepFailed {
-        step: SandboxWorkStep::RunLifecycleOperation,
-        failure: layer2_core::sandbox::TypedFailure {
-            class: "retryable_transient".into(),
-            detail: "synthetic reopen interruption".into(),
-        },
+    assert!(peer.op_fence > renewed.op_fence);
+    assert_eq!(peer.originating_fence(), admitted.op_fence);
+    assert_eq!(peer.deadline_at_ms, admitted.deadline_at_ms);
+    assert_eq!(
+        peer.effect_keys("fixture-sandbox"),
+        admitted.effect_keys("fixture-sandbox")
+    );
+
+    // The replacement member can acquire cleanup custody after expiry, but it
+    // cannot dispatch the original reopen batch past the immutable deadline.
+    let expired = peer
+        .take_over("rollback-member".into(), admitted.deadline_at_ms)
+        .unwrap();
+    assert_eq!(expired.op_id, admitted.op_id);
+    assert_eq!(expired.deadline_at_ms, admitted.deadline_at_ms);
+    assert_eq!(expired.originating_fence(), admitted.op_fence);
+    use crate::sandbox::worker::lifecycle::reopen_owned::{
+        ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
     };
-    for (seconds_ago, event) in [
-        (1850, failed()),
-        (
-            1820,
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
+    use layer3_adapter::wire::v4::{CredentialPlan, RuntimeIdentity};
+    let build = |lease: &ActiveOpLease, at| {
+        RetainedReopenBatch::new(
+            ReopenAuthority {
+                lease,
+                originating_fence: lease.originating_fence(),
+                owner_epoch: 1,
+                runtime: RuntimeIdentity {
+                    sandbox_id: "fixture-sandbox".into(),
+                    generation: 2,
+                    home_identity: "a".repeat(43),
+                    boot_id: "b".repeat(32),
+                },
+                attempt: ReopenAttempt::Revive,
+                now_ms: at,
             },
-        ),
-        (1801, failed()),
-        (1, failed()),
-    ] {
-        store
-            .append_sandbox_event(
-                &reopening.id,
-                rfc3339_at(wall - Duration::from_secs(seconds_ago)),
-                event,
-            )
-            .await
-            .unwrap();
-    }
-    assert_eq!(
-        store
-            .lifecycle_retry_started_at(
-                &reopening.id,
-                &rfc3339_at(wall - Duration::from_secs(1900)),
-            )
-            .await
-            .unwrap(),
-        Some(rfc3339_at(wall - Duration::from_secs(1801))),
-    );
-    fixture.backend.reject_reopen.store(true, Ordering::SeqCst);
-    now += Duration::from_secs(6);
-    fixture.step(&reopening.id, now, &runtime_image()).await;
-    let expired = fixture.harness.stored(&reopening.id).await;
-    assert_eq!(expired.status, SandboxStatus::Failed);
-    assert_eq!(expired.lifecycle.home, reopening.lifecycle.home);
-    assert_eq!(
-        expired.failure.unwrap().detail,
-        "retained conversation reopen deadline elapsed",
-    );
+            CredentialPlan {
+                value: layer3_adapter::RuntimeCredential::new(""),
+                custody_generation: None,
+                github_route: None,
+            },
+            Vec::new(),
+            Vec::new(),
+        )
+    };
+    assert!(build(&peer, renewed.lease_until_ms).is_ok());
+    assert!(build(&expired, admitted.deadline_at_ms).is_err());
+    let mut rollback = expired.clone();
+    rollback.phase = OpExecPhase::FencingRollback;
+    assert!(build(&rollback, admitted.deadline_at_ms).is_err());
 }
 
 async fn ready_on_wall_clock(fixture: &Fixture, mut reopening: Sandbox) -> (Sandbox, SystemTime) {
@@ -375,63 +303,123 @@ async fn issue_1164_owner_delete_fences_a_held_peer_reopen() {
     retire_and_prove(&fixture, &reopening, &agent, retirement_clock.max(now)).await;
 }
 
-#[tokio::test]
-async fn issue_1164_peer_reopen_stops_when_the_original_claim_expires() {
-    let (fixture, reopening, agent, _) = retained_reopen_tests::restored_reopen().await;
-    let (reopening, now) = ready_on_wall_clock(&fixture, reopening).await;
-    let (ownership, replicas) = cluster(2).await;
-    let (owner, _) = acquire(&ownership, &replicas, &agent.id).await;
-    let workers = workers_with_renewal(&fixture.harness, &replicas, true);
-    let claim = fixture
-        .harness
-        .store
-        .claim_sandbox_work(
-            &reopening.id,
-            "unrenewed",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(3)),
-        )
+mod b5_reopen_mongo {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn issue_1164_peer_reopen_stops_when_the_original_claim_expires() {
+        use crate::sandbox::worker::fenced_timeout::Confirmed;
+        use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+        use crate::store::MongoSandboxStore;
+        use layer2_core::sandbox::agent_io::AgentCommandStore;
+        use layer3_adapter::wire::v4::RuntimeIdentity;
+        use layer3_adapter::AdapterError;
+        use mongodb::bson::{doc, Document};
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let name = format!("b5_reopen_expiry_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+        let peer = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let readback = MongoSandboxStore::open(&peer, &name).await.unwrap();
+        let db = peer.database(&name);
+        let at = layer2_core::now_rfc3339();
+        let (reviving, _, agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
+        let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
+        let ctx = readback
+            .read_admitted_sandbox_operation(&reviving.id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        let retained = reviving.retained_runtime_binding().unwrap();
+        let home = reviving.retained_home_recovery().unwrap();
+        let handle = RuntimeHandle::new(retained.runtime_id.clone());
+        let runtime = RuntimeIdentity {
+            sandbox_id: reviving.id.to_string(),
+            generation: ctx.runtime_generation,
+            home_identity: home.home_identity.clone(),
+            boot_id: "b".repeat(32),
+        };
+        let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
+            runtime.clone(),
+            false,
+        ));
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let observed = adapter.status().unwrap();
+        let phases = store.sandbox_phases("reviving");
+        let now_ms = phases.server_time_ms().await.unwrap();
+        let batch = || {
+            SandboxWorker::retained_reopen_fixture_batch(
+                &ctx.lease,
+                runtime.clone(),
+                &agent,
+                tombstones.clone(),
+                now_ms,
+            )
+        };
+        let sandboxes = db.collection::<Document>("sandboxes");
+        let filter = doc! {"_id": reviving.id.as_str()};
+        let (dispatched, expired) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                worker.dispatch_retained_reopen(
+                    &store,
+                    &ctx,
+                    &reviving,
+                    &handle,
+                    &observed,
+                    batch()
+                ),
+                adapter.before_releasing_reply(async {
+                    // Expire only the stored lease while the original receiver reply is in flight.
+                    let expired = sandboxes
+                        .update_one(
+                            filter.clone(),
+                            doc! {"$set": {"op_lease.lease_until_ms": now_ms - 1}},
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(expired.modified_count, 1);
+                    sandboxes.find_one(filter.clone()).await.unwrap().unwrap()
+                })
+            )
+        })
         .await
-        .unwrap()
-        .unwrap();
-    fixture.backend.hold_reopen.store(true, Ordering::SeqCst);
-    let relay = replicas[(owner + 1) % replicas.len()].relay.clone();
-    let agent_id = agent.id.clone();
-    let attempted = claim.clone();
-    let caller = relay.clone();
-    let call = tokio::spawn(async move { caller.reopen_agent(&attempted, &agent_id, false).await });
-    tokio::time::timeout(
-        Duration::from_secs(2),
-        fixture.backend.reopen_entered.notified(),
-    )
-    .await
-    .unwrap();
-    assert!(tokio::time::timeout(Duration::from_secs(5), call)
-        .await
-        .unwrap()
-        .unwrap()
-        .is_err());
-    // A later invocation with that same expired claim must never open a new
-    // channel, even though the Agent's owner and the Sandbox revision match.
-    assert!(tokio::time::timeout(
-        Duration::from_secs(2),
-        relay.reopen_agent(&claim, &agent.id, false)
-    )
-    .await
-    .unwrap()
-    .is_err());
-    assert!(tokio::time::timeout(
-        Duration::from_millis(50),
-        fixture.backend.reopen_entered.notified(),
-    )
-    .await
-    .is_err());
-    fixture.backend.reopen_release.notify_one();
-    assert!(!workers[owner]
-        .1
-        .target_is_attached(&crate::sandbox::live_agents::LiveAgentTarget {
-            agent_id: agent.id,
-            conversation_id: agent.conversation.conversation_id.unwrap(),
-            runtime_generation: reopening.runtime.unwrap().provision_generation.unwrap(),
-        }));
+        .expect("the peer must expire the lease while the admitted batch reply is held");
+        assert_eq!(
+            dispatched
+                .unwrap()
+                .publish(&store, &ctx, now_ms, &at)
+                .await
+                .unwrap(),
+            Confirmed::Superseded
+        );
+
+        // The same operation, fence and batch payload must be refused before a second receiver call.
+        let retry = worker.dispatch_retained_reopen(
+            &readback,
+            &ctx,
+            &reviving,
+            &handle,
+            &observed,
+            batch(),
+        );
+        let retry = tokio::time::timeout(Duration::from_secs(2), retry)
+            .await
+            .expect("expired custody must be refused before contacting the held receiver");
+        assert!(
+            matches!(retry, Err(AdapterError::Rejected(message)) if message == "Op 7 batch lost its admitted authority")
+        );
+        assert_eq!(adapter.executions(), 1);
+        assert_eq!(sandboxes.find_one(filter).await.unwrap(), Some(expired));
+        let attachment = doc! {"_id": agent.id.as_str(), "runtime_attachment": {"$exists": true}};
+        let agents = db.collection::<Document>("agents");
+        assert!(agents.find_one(attachment).await.unwrap().is_none());
+        assert_eq!(readback.get_agent(&agent.id).await.unwrap(), Some(agent));
+        let command_id = &command.receipt.envelope.command_id;
+        let parked = readback.get_command(command_id).await.unwrap();
+        assert_eq!(parked, Some(command));
+        client.database(&name).drop().await.unwrap();
+    }
 }

@@ -90,14 +90,15 @@ fn census_summary_contains_only_counts_and_hashes() {
 #[test]
 fn census_summary_counts_joint_cohorts_without_losing_unknown_or_changed_members() {
     use layer2_core::sandbox::ledger_census::LedgerFailureCause;
-    use layer2_core::sandbox::{AgentStatus, AgentWorkStep, SandboxStatus};
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::{AgentStatus, SandboxStatus};
     let assessment = LedgerCensusAssessment {
         cause: LedgerFailureCause::JournalLifetimeBound,
         agent_state: AgentStatus::Failed,
         parent_state: SandboxStatus::Retiring,
         agent_revision: 11111,
         parent_revision: 22222,
-        scheduled_step: AgentWorkStep::RemoveWorktree,
+        scheduled_operation: Some(MajorOpKind::DeleteAgent),
         cleanup_scheduled: true,
         cleanup_debt: 1,
         lease_present: false,

@@ -56,19 +56,10 @@ pub(super) async fn claim(h: &Harness, id: &AgentId) -> Agent {
         .unwrap()
 }
 
-pub(super) async fn calls(h: &Harness, operation: WireOperation) -> usize {
-    h.backend
-        .requests()
-        .await
-        .iter()
-        .filter(|(_, request)| request.operation() == operation)
-        .count()
-}
-
 pub(super) async fn skill_fixture() -> (Harness, Arc<ScriptedSkills>, Agent) {
     let material = super::super::skill_material_tests::runtime_skill("7.0", 'a', "archive");
     let skills = ScriptedSkills::new([Ok(vec![]), Ok(vec![material])]);
-    let mut h = Harness::new(skills.clone()).await;
+    let mut h = Harness::with_upgrade_support(skills.clone()).await;
     h.now = SystemTime::now();
     let admitted = h.admit("publication-skill", vec![]).await;
     let ready = h.drive_ready(&admitted.id).await;

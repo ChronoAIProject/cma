@@ -18,6 +18,7 @@ pub(super) struct ProbeFixture {
     pub app: String,
     pub database: String,
     pub observation: Arc<Mutex<Observation>>,
+    pub faults: Arc<super::super::skill_material_tests::MutationFaults>,
 }
 
 pub(super) async fn clear(admin: &Client) {
@@ -106,7 +107,7 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
     let admitted = h.admit("lv2-publication-probe", vec![]).await;
     for _ in 0..250 {
         let current = h.stored(&admitted.id).await;
-        if current.status == AgentStatus::Ready && current.work.step == AgentWorkStep::None {
+        if current.status == AgentStatus::Ready && current.work.is_settled() {
             break;
         }
         h.worker
@@ -117,7 +118,7 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
     }
     let ready = h.stored(&admitted.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert!(ready.work.is_settled());
     if segmented {
         crate::store::skill_result_test_support::enable_segments(&h.store, &ready).await;
     }
@@ -138,12 +139,9 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
         .unwrap();
     crate::store::skill_result_test_support::assert_format(&h.store, &ready.id, segmented).await;
     h.backend.record_install_skill_requests();
+    let faults = super::super::skill_material_tests::attach_mutation_faults(&mut h, skills.clone());
     if matches!(case, Case::Refusal) {
-        h.backend.fail_next(
-            WireOperation::InstallAgentSkill,
-            "request_rejected",
-            "synthetic skill refusal",
-        );
+        faults.refuse_skill(AdapterError::Rejected("synthetic skill refusal".into()));
     }
     h.now = SystemTime::now();
     let claimed = h
@@ -165,5 +163,6 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
         app,
         database,
         observation,
+        faults,
     }
 }

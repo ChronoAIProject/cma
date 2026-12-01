@@ -18,6 +18,7 @@ pub(super) struct RuntimeEndpoint {
     secure: bool,
     control_token: Option<String>,
     accept: Option<&'static str>,
+    mutation_response: bool,
     native_identity: Option<NativeRuntimeIdentity>,
     native_binding: Option<(crate::RuntimeHandle, crate::agent_sandbox::PodBinding)>,
     direct_receiver: Option<(crate::RuntimeHandle, crate::RetirementPod)>,
@@ -88,6 +89,7 @@ impl RuntimeEndpoint {
             secure,
             control_token: None,
             accept: None,
+            mutation_response: false,
             native_binding: None,
             native_identity: None,
             direct_receiver: None,
@@ -110,6 +112,15 @@ impl RuntimeEndpoint {
 
     pub(super) fn accept(&self) -> Option<&'static str> {
         self.accept
+    }
+
+    pub(super) fn for_mutation(mut self) -> Self {
+        self.mutation_response = true;
+        self
+    }
+
+    pub(super) fn expects_mutation_response(&self) -> bool {
+        self.mutation_response
     }
 
     pub(super) fn with_native_binding(
@@ -164,6 +175,50 @@ impl RuntimeEndpoint {
         self.with_path(&["runtime", "control"], false)
     }
 
+    pub(super) fn v4_mutation(&self, mutation: &super::HostedMutation) -> crate::Result<Url> {
+        use super::HostedMutation::*;
+        use crate::wire::v4::{
+            BOOTSTRAP_PREPARED_RUNTIME_PATH, BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH,
+            OPEN_AGENT_COMPLETE_PATH, PURGE_AGENT_SLOT_PATH, REMOVE_WORKSPACE_PATH,
+            RESTORE_AND_REOPEN_BATCH_PATH,
+        };
+        let path = match mutation {
+            Bootstrap(_) => BOOTSTRAP_RUNTIME_PATH,
+            BootstrapPrepared(_) => BOOTSTRAP_PREPARED_RUNTIME_PATH,
+            InitializeWorkspace(_) => INITIALIZE_WORKSPACE_PATH,
+            RemoveWorkspace(_) => REMOVE_WORKSPACE_PATH,
+            OpenComplete(_) => OPEN_AGENT_COMPLETE_PATH,
+            PurgeSlot(_) => PURGE_AGENT_SLOT_PATH,
+            RestoreAndReopen(_) => RESTORE_AND_REOPEN_BATCH_PATH,
+            PrepareResources(_) | Restart(_) | Stop(_) | InstallSkill(_) | RotateCredential(_) => {
+                return self.control()
+            }
+        };
+        let slot = if let PurgeSlot(request) = mutation {
+            let slot = request.request.slot.as_str();
+            if slot.is_empty()
+                || slot.len() > 64
+                || slot.starts_with('.')
+                || !slot
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+            {
+                return Err(rejected("runtime purge slot is invalid"));
+            }
+            Some(slot)
+        } else {
+            None
+        };
+        let segments = path
+            .trim_start_matches('/')
+            .split('/')
+            .map(|segment| match slot {
+                Some(slot) if segment == "{slot}" => slot,
+                _ => segment,
+            });
+        self.with_path_segments(segments, false)
+    }
+
     pub(super) fn ownership(&self, agent: &str, action: &str) -> crate::Result<Url> {
         self.with_path(
             &["runtime", "agents", agent, "manager-ownership", action],
@@ -173,6 +228,23 @@ impl RuntimeEndpoint {
 
     pub(super) fn conversation(&self, agent_id: &str) -> crate::Result<Url> {
         self.with_path(&["runtime", "agents", agent_id, "conversation"], true)
+    }
+
+    pub(super) fn conversation_for_receipt(
+        &self,
+        identity: &super::HostedAttachmentIdentity,
+    ) -> crate::Result<Url> {
+        let mut url = self.conversation(identity.slot.as_str())?;
+        let mut query = url.query_pairs_mut();
+        query
+            .append_pair("bootId", &identity.boot_id)
+            .append_pair("rtOpId", &identity.rt_op_id)
+            .append_pair("conversationId", identity.conversation_id.0.as_ref());
+        if let Some(stream_id) = identity.stream_id {
+            query.append_pair("streamId", &stream_id.to_string());
+        }
+        drop(query);
+        Ok(url)
     }
 
     pub(super) fn conversation_for_capacity_recovery(
@@ -213,18 +285,22 @@ impl RuntimeEndpoint {
         self.with_path(&["runtime", "desktop", "ownership", action], false)
     }
 
-    pub(super) fn checkpoint(&self, reference: &str) -> crate::Result<Url> {
-        self.with_path(&["runtime", "checkpoints", reference], false)
+    fn with_path(&self, suffix: &[&str], websocket: bool) -> crate::Result<Url> {
+        self.with_path_segments(suffix.iter().copied(), websocket)
     }
 
-    fn with_path(&self, suffix: &[&str], websocket: bool) -> crate::Result<Url> {
+    fn with_path_segments<'a>(
+        &self,
+        suffix: impl IntoIterator<Item = &'a str>,
+        websocket: bool,
+    ) -> crate::Result<Url> {
         let mut url = self.base.clone();
         {
             let mut segments = url
                 .path_segments_mut()
                 .map_err(|_| rejected("the provider endpoint cannot carry runtime paths"))?;
             segments.pop_if_empty();
-            segments.extend(suffix.iter().copied());
+            segments.extend(suffix);
         }
         if websocket {
             let scheme = if self.secure { "wss" } else { "ws" };

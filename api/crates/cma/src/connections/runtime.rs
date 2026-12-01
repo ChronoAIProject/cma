@@ -117,7 +117,7 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
             || !matches!(
                 warm.state,
                 WarmSandboxState::Preparing
-                    | WarmSandboxState::Installing
+                    | WarmSandboxState::Bootstrapping
                     | WarmSandboxState::Ready
             )
             || warm

@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::sandbox::AgentWorkStep;
 
 impl AgentWorker {
     pub(in super::super) async fn reattach(
@@ -9,11 +8,9 @@ impl AgentWorker {
         target: &LiveAgentTarget,
     ) -> Result<LiveAgentAttachment, WorkerFailure> {
         let connection_fence = agent
-            .work
-            .lease
-            .as_ref()
-            .filter(|lease| lease.holder == self.config.holder)
-            .map(|lease| lease.fence)
+            .operation_lease()
+            .filter(|lease| lease.owner_member == self.config.holder)
+            .map(|lease| lease.op_fence)
             .ok_or_else(|| {
                 WorkerFailure::retryable(
                     "agent_lifecycle_fence_lost",
@@ -29,9 +26,8 @@ impl AgentWorker {
             )
         });
         let (updates, mut receiver) = mpsc::channel(UPDATE_BUFFER);
-        let quiet = recovered_prompt.is_none()
-            && agent.status == layer2_core::sandbox::AgentStatus::Ready
-            && agent.work.step == AgentWorkStep::PublishConnection;
+        let quiet =
+            recovered_prompt.is_none() && agent.status == layer2_core::sandbox::AgentStatus::Ready;
         let restoring = async {
             let channel = self
                 .reconnect(
@@ -259,11 +255,7 @@ impl AgentWorker {
         agent: &Agent,
         context: &AgentContext,
     ) -> Result<AgentOpenRequest, WorkerFailure> {
-        let open = agent
-            .work
-            .receipts
-            .iter()
-            .find(|receipt| receipt.step == AgentWorkStep::OpenConversation);
+        let open = agent.work.original_open.as_ref();
         let numbered = open
             .and_then(|receipt| {
                 layer3_adapter::AgentProcessAction::Open
@@ -293,11 +285,34 @@ impl AgentWorker {
             })
             || request.resume_conversation != agent.conversation.conversation_id
             || request.options != runtime_options(agent, &context.sandbox, &context.worktree)
-            || request.restart_runtime.as_ref().is_none_or(|pin| {
-                context.sandbox.runtime.as_ref().is_none_or(|binding| {
-                    binding.boot_id.as_ref() != Some(&pin.boot_id)
-                        || binding.provision_generation != Some(pin.runtime.generation)
-                })
+        {
+            return Err(invalid());
+        }
+        // Restart can publish a new conversation only on the bound receiver.
+        // The attach request carries conversation and slot, while status
+        // authenticates the current boot and home independently.
+        let receiver = self
+            .dependencies
+            .adapter
+            .runtime_status(&context.runtime)
+            .await
+            .and_then(|status| status.ready_process_identity())
+            .map_err(adapter_failure)?;
+        let home_identity = context
+            .sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or_else(invalid)?
+            .identity()
+            .map_err(|_| invalid())?;
+        if receiver.sandbox_id != agent.sandbox_id.as_str()
+            || receiver.home_identity != home_identity
+            || context.sandbox.runtime.as_ref().is_none_or(|binding| {
+                binding.runtime_id != context.runtime.as_str()
+                    || binding.provision_generation != Some(receiver.generation)
+                    || binding.boot_id.as_ref() != Some(&receiver.boot_id)
             })
         {
             return Err(invalid());
@@ -358,9 +373,8 @@ pub(in super::super) fn validated_open_request(
     let request = initial_open_request(agent, context);
     if agent
         .work
-        .receipts
-        .iter()
-        .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+        .original_open
+        .as_ref()
         .filter(|receipt| {
             receipt.operation_id == request.operation_id
                 && receipt.request_sha256 == request.request_sha256

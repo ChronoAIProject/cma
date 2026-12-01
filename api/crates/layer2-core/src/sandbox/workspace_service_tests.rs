@@ -9,7 +9,8 @@ use crate::profiles::{
     SandboxProfileContent, SandboxProfileSnapshot, WorkspaceLocation, WorkspaceProfile,
     WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileRevision,
 };
-use crate::sandbox::store::{SandboxStore, WorkspaceStore};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::store::{SandboxEventStore, SandboxStore, WorkspaceStore};
 use crate::{
     Authorization, Caller, Capability, SandboxId, SandboxProfileId, SubjectId, WorkspaceProfileId,
 };
@@ -266,7 +267,7 @@ fn sandbox(
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: Vec::new(),
+                service_scopes: Vec::new(),
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces,
@@ -291,7 +292,7 @@ fn sandbox(
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces,
             max_agents_per_workspace: 4,
@@ -435,8 +436,10 @@ async fn paused_manual_creation_checks_trust_before_durable_revival() {
     let expected_digest = digest(&profiles, &reference).await;
     let store = Arc::new(InMemorySandboxStore::default());
     let mut parent = sandbox("sbx_paused_create", SandboxStatus::Paused, Vec::new(), 4);
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
-    parent.lifecycle.checkpoints.latest = Some(super::lifecycle_test_support::checkpoint(1, NOW));
+    parent.lifecycle.home = Some(Box::new(
+        super::lifecycle_test_support::retained_launch_home(&parent.id),
+    ));
+    parent.lifecycle.runtime_generation_high_water = 1;
     store.create_sandbox(parent.clone()).await.unwrap();
     let service = WorkspaceService::new(store.clone(), profiles);
     assert!(matches!(
@@ -478,13 +481,27 @@ async fn paused_manual_creation_checks_trust_before_durable_revival() {
         .unwrap();
     assert_eq!(workspace.status, WorkspaceStatus::Preparing);
     let reviving = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    assert!(matches!(
-        reviving.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            cause: SandboxReviveCause::WorkspaceCreation,
-            ..
-        })
-    ));
+    assert_eq!(reviving.status, SandboxStatus::Reviving);
+    let lease = reviving.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(lease.op_fence, 1);
+    assert!(reviving.retained_home_recovery().is_some());
+    let events = store.sandbox_events(&parent.id, 0, 3).await.unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        events[0].kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Paused,
+            to: SandboxStatus::Reviving,
+        }
+    );
+    assert_eq!(
+        events[1].kind,
+        SandboxEventKind::WorkspaceCreated {
+            workspace_id: workspace.id,
+        }
+    );
 }
 
 #[tokio::test]
@@ -706,7 +723,7 @@ async fn automatic_admission_never_prompts_and_concurrent_replays_record_once() 
     let store = Arc::new(InMemorySandboxStore::default());
     let parent = sandbox(
         "sbx_automatic",
-        SandboxStatus::Installing,
+        SandboxStatus::Provisioning,
         vec![reference.clone()],
         4,
     );
@@ -948,7 +965,7 @@ async fn caller_snapshot_cannot_authorize_a_different_durable_parent_slot() {
     let store = Arc::new(InMemorySandboxStore::default());
     let durable_parent = sandbox(
         "sbx_stale_parent",
-        SandboxStatus::Installing,
+        SandboxStatus::Provisioning,
         vec![durable],
         4,
     );
@@ -1001,7 +1018,7 @@ async fn durable_slot_change_rejects_an_obsolete_existing_replay() {
     let store = Arc::new(InMemorySandboxStore::default());
     let stale_parent = sandbox(
         "sbx_changed_parent",
-        SandboxStatus::Installing,
+        SandboxStatus::Provisioning,
         vec![obsolete.clone()],
         4,
     );
@@ -1098,12 +1115,10 @@ async fn qualified_public_source_profile_is_bound_to_its_original_lifecycle() {
             .unwrap();
     }
     original.revision += 1;
-    original.status = SandboxStatus::Installing;
-    original.work.step = SandboxWorkStep::RunInstall;
+    original.status = SandboxStatus::Provisioning;
     store.save_sandbox(1, original.clone()).await.unwrap();
     other.revision += 1;
     other.status = SandboxStatus::Active;
-    other.work.step = SandboxWorkStep::None;
     store.save_sandbox(1, other.clone()).await.unwrap();
     let service = WorkspaceService::new(store.clone(), profiles);
     let accepted = service

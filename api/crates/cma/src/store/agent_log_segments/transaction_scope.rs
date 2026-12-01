@@ -36,6 +36,73 @@ impl<'session> TransactionScope<'session> {
         })
     }
 
+    pub(in crate::store) async fn check_lifecycle_fence(
+        &mut self,
+        collection: &Collection<Document>,
+        id: &str,
+        fence: u64,
+    ) -> Result<
+        cma_am_mongo_primitives::guarded::FenceCheck,
+        cma_am_mongo_primitives::guarded::GuardedWriteError,
+    > {
+        cma_am_mongo_primitives::guarded::check_fence(collection, self.session, id, fence).await
+    }
+
+    pub(in crate::store) async fn publish_sandbox_terminal(
+        &mut self,
+        phases: &crate::store::sandbox_transactions::MongoSandboxPhases<'_>,
+        write: &crate::store::sandbox_transactions::SandboxTerminalWrite,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Confirmed<()>,
+        crate::store::sandbox_transactions::ApplyError,
+    > {
+        phases
+            .publish_terminal_in_session(write, self.session)
+            .await
+    }
+
+    pub(in crate::store) async fn stage_active_image_update(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        expected: &layer2_core::sandbox::Sandbox,
+        request: crate::store::sandbox_transactions::atomic_update::ActiveImageUpdate<'_>,
+    ) -> Result<
+        (
+            layer2_core::sandbox::Sandbox,
+            layer2_core::sandbox::lifecycle::ActiveOpLease,
+            crate::store::sandbox_transactions::atomic_update::ImageUpdateTarget,
+        ),
+        crate::store::sandbox_transactions::ApplyError,
+    > {
+        store
+            .stage_active_image_update(self.session, expected, request)
+            .await
+    }
+
+    pub(in crate::store) async fn stage_retained_runtime_transition(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        current: &layer2_core::sandbox::Sandbox,
+        next: &layer2_core::sandbox::Sandbox,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        owner_epoch: u64,
+    ) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
+        store
+            .stage_retained_runtime_transition(self.session, current, next, lease, owner_epoch)
+            .await
+    }
+
+    pub(in crate::store) async fn prepare_sandbox_maintenance(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        input: crate::store::sandbox_maintenance::transaction::MaintenancePreparation<'_>,
+    ) -> Result<
+        crate::store::sandbox_maintenance::transaction::MaintenancePlan,
+        crate::store::sandbox_maintenance::transaction::ApplyError,
+    > {
+        input.prepare(store, self.session).await
+    }
+
     pub(in crate::store) async fn fence_ordinary_work(
         &mut self,
         store: &crate::store::MongoSandboxStore,
@@ -236,8 +303,8 @@ impl<'session> TransactionScope<'session> {
             .await
     }
 
-    // Restricted to the audited segment implementation. Those modules must
-    // never call transaction lifecycle APIs; caller code cannot borrow this.
+    // The segment implementation uses this only for operations in the
+    // current transaction. Release consumes the scope before commit or abort.
     pub(super) fn session(&mut self) -> &mut ClientSession {
         self.session
     }

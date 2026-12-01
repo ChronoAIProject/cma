@@ -11,8 +11,8 @@ use layer2_core::profiles::{
     AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
 };
 use layer2_core::sandbox::{
-    SandboxCredentialAuthority, SandboxCredentialState, SandboxLimits, SandboxOrigin,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxCredentialAuthority, SandboxCredentialState, SandboxHome, SandboxHomeRecovery,
+    SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
 };
 use layer2_core::{SandboxId, SandboxProfileId, ServiceId, SubjectId};
 
@@ -257,7 +257,45 @@ async fn provider() -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>)
     (base_url, state, server)
 }
 
-fn sandbox() -> layer2_core::sandbox::Sandbox {
+pub(in crate::sandbox) struct RoutedCredentialProvider {
+    pub(in crate::sandbox) controller: Arc<ManagedSandboxCredentials>,
+    effects: Arc<ProviderState>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl RoutedCredentialProvider {
+    pub(in crate::sandbox) async fn new(
+        custody: Arc<crate::store::MongoSandboxCredentialStore>,
+    ) -> Self {
+        let (base_url, effects, server) = provider().await;
+        let controller = ManagedSandboxCredentials::new(
+            Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
+            Arc::new(Tokens::default()),
+            custody,
+        );
+        Self {
+            controller,
+            effects,
+            server,
+        }
+    }
+
+    pub(in crate::sandbox) fn mint_requests(&self) -> Vec<serde_json::Value> {
+        self.effects.mint_requests.lock().unwrap().clone()
+    }
+
+    pub(in crate::sandbox) fn revoked(&self) -> Vec<String> {
+        self.effects.revoked.lock().unwrap().clone()
+    }
+}
+
+impl Drop for RoutedCredentialProvider {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
     let now = "2026-09-05T00:00:00Z".to_string();
     layer2_core::sandbox::Sandbox {
         id: SandboxId("sbx_credential_test".into()),
@@ -273,7 +311,7 @@ fn sandbox() -> layer2_core::sandbox::Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 1_024,
-                nyxid_services: vec![ServiceId::new("service-a")],
+                service_scopes: vec![ServiceId::new("service-a")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
@@ -283,7 +321,7 @@ fn sandbox() -> layer2_core::sandbox::Sandbox {
                 environment_variables: Vec::new(),
             },
         },
-        status: SandboxStatus::Installing,
+        status: SandboxStatus::Provisioning,
         failure: None,
         runtime: None,
         credential: SandboxCredentialState {
@@ -298,7 +336,7 @@ fn sandbox() -> layer2_core::sandbox::Sandbox {
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, now.clone()),
+        work: SandboxWorkState::settled(now.clone()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 1,
@@ -346,20 +384,32 @@ async fn service_access_never_reuses_pregrant_or_stale_worker_custody() {
     before.credential.current = Some(initial.authority.clone());
     before.credential.delivered = true;
     before.status = SandboxStatus::Paused;
-    before.work.step = SandboxWorkStep::None;
-    before.lifecycle.checkpoints.latest = Some(
-        layer2_core::sandbox::SandboxCheckpointRef::seal(
-            &layer3_adapter::CheckpointReceipt {
-                epoch: 1,
-                object_reference: "checkpoints/service-access".into(),
-                sha256: "a".repeat(64),
-                writers: layer3_adapter::WriterState::Resumed,
-            },
-            &[],
-            before.updated_at.clone(),
-        )
-        .unwrap(),
-    );
+    let mut home = SandboxHome::reserve(
+        &before.id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "empty".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    )
+    .unwrap();
+    home.bind(layer3_adapter::HomeVolumeReceipt {
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "service-access-home".into(),
+        storage_generation: "fixture-volume".into(),
+        native_authority: None,
+    })
+    .unwrap();
+    before.lifecycle.runtime_generation_high_water = 1;
+    before.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: home.attachment().unwrap().identity().unwrap(),
+        source_generation: 1,
+        resume_pause: None,
+    }));
+    before.lifecycle.home = Some(Box::new(home));
     let mut granted = before.clone();
     granted
         .grant_service_access(

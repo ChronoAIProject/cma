@@ -1,13 +1,19 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::projections::UnavailableSandboxResources;
 use crate::sandbox::agent_process_proof::RestartObservation;
 use crate::sandbox::agent_scheduler::AgentScheduler;
+use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::sdk_conformance_tests::cross_interface_tests::authenticated;
-use crate::store::adoption_probe::{self, Boundary};
+use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
 use crate::store::budget_test_fixture::OwnerStopBudgetFixture;
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
-use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
+use layer2_core::agent_ownership::{
+    ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
+    PROTOCOL_VERSION,
+};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{AgentReadService, AgentRestartService, AgentService};
 use layer2_core::Caller;
 use mongodb::bson::doc;
@@ -78,10 +84,9 @@ pub(super) async fn exercise(
             .unwrap(),
     );
     let restart = AgentRestartService::new(
-        peer,
+        peer.clone(),
         Arc::new(RestartObservation {
-            adapter: harness.adapter.clone(),
-            deployment_id: DEPLOYMENT_ID.into(),
+            store: peer.clone(),
         }),
     );
     let router = authenticated(
@@ -124,12 +129,14 @@ pub(super) async fn exercise(
         .expect("Stop must settle after the competing writer commits");
     assert_eq!(stop.status(), StatusCode::ACCEPTED);
     let pending = harness.stored(&working.id).await;
-    assert_eq!(pending.status, AgentStatus::Working);
-    assert_eq!(pending.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(pending.status, AgentStatus::Stopping);
+    let admitted = pending.operation_lease().expect("owner Stop lease");
+    assert_eq!(admitted.op_kind, MajorOpKind::StopAgent);
     assert_eq!(pending.requested_stop_reason, Some(AgentStopReason::Owner));
 
-    let first_fence = fail_first_publication(database, harness, &pending, fault).await;
     budget.assert_held(&harness.store).await;
+    let routing = fixture_routing(&coordinator.instance_id);
+    fail_first_publication(database, harness, &pending, admitted, fault, &routing).await;
 
     let maintenance_owner = coordinator.clone();
     let maintenance = tokio::spawn(async move {
@@ -140,24 +147,17 @@ pub(super) async fn exercise(
     });
 
     let (shutdown, signal) = watch::channel(false);
-    let scheduler = AgentScheduler::new(harness.worker.clone(), Arc::new(Notify::new()))
-        .with_event_driven_reconciliation(Arc::new(Notify::new()), true)
-        .spawn(signal);
+    let scheduler = AgentScheduler::new(
+        harness.worker.clone(),
+        harness.store.agent_admitted.clone(),
+        routing,
+    )
+    .with_event_driven_reconciliation(Arc::new(Notify::new()), true)
+    .spawn(signal);
     let stopped = wait_for(harness, &working.id, AgentStatus::Stopped).await;
-    assert_eq!(stopped.work.step, AgentWorkStep::None);
-    assert!(stopped.work.lease.is_none());
+    assert!(stopped.operation_lease().is_none());
     assert!(stopped.conversation.active_turn.is_none());
-    let minimum_fence = match fault {
-        Fault::OwnershipConflict => first_fence + 3,
-        Fault::LostCommitReply => first_fence + 2,
-    };
-    assert_eq!(stopped.work.next_fence, minimum_fence + 1);
     budget.assert_settled_once(&harness.store).await;
-    assert!(stopped
-        .work
-        .receipts
-        .iter()
-        .any(|receipt| receipt.step == AgentWorkStep::CloseProcess));
     let retained = harness
         .store
         .get_sandbox(&stopped.sandbox_id)
@@ -167,13 +167,22 @@ pub(super) async fn exercise(
     assert_eq!(retained.status, SandboxStatus::Active);
     assert_eq!(retained.runtime, sandbox.runtime);
     assert_eq!(retained.lifecycle.home, sandbox.lifecycle.home);
-    let requests = harness.backend.requests().await;
+    let evidence = peer
+        .read_owner_stop_acknowledgement(&stopped)
+        .await
+        .unwrap()
+        .expect("the peer sees the durable owner Stop acknowledgement");
+    assert_eq!(evidence.stop.agent_id, working.id);
+    assert_eq!(evidence.stop.workspace_id, working.workspace_id);
+    assert_eq!(evidence.stop.operation_id, admitted.op_id);
     assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::CloseAgent(_)))
-            .count(),
-        1
+        evidence.stop.originating_fence,
+        admitted.originating_fence()
+    );
+    assert_eq!(evidence.worktree_id, working.worktree_id);
+    assert_eq!(
+        Some(evidence.conversation_id.as_str()),
+        working.conversation.conversation_id.as_deref()
     );
 
     restart_supported.store(true, Ordering::SeqCst);
@@ -222,65 +231,120 @@ pub(super) async fn exercise(
     budget.assert_settled_once(&harness.store).await;
 }
 
+fn fixture_routing(member: &str) -> DispatchRouting {
+    let now = tokio::time::Instant::now();
+    let (router, routing) = DispatchRouting::standalone(member.to_owned());
+    router
+        .replace_membership(
+            &MembershipUpdate::Confirmed(ConfirmedMembership {
+                sequence: 1,
+                routing_generation: 1,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![Member {
+                        instance_id: member.to_owned(),
+                        protocol: PROTOCOL_VERSION,
+                        relay_address: "http://loopback.fixture".into(),
+                        expires_at_ms: 60_000,
+                        draining: false,
+                        owned_agents: 0,
+                        max_owned_agents: 8,
+                    }],
+                },
+                sample_started_at: now,
+                valid_until: now + Duration::from_secs(60),
+            }),
+            now,
+        )
+        .unwrap();
+    routing
+}
+
 async fn fail_first_publication(
     database: &mongodb::Database,
     harness: &Harness<MongoSandboxStore>,
     pending: &Agent,
+    admitted: &ActiveOpLease,
     fault: Fault,
-) -> u64 {
-    let probe = adoption_probe::arm(database.name(), Boundary::BeforeInteractionFenceAuthority);
-    let worker = harness.worker.clone();
-    let id = pending.id.clone();
-    let attempt =
-        tokio::spawn(async move { worker.run_one_diagnostic(&id, SystemTime::now()).await });
-    tokio::time::timeout(Duration::from_secs(10), probe.reached.notified())
+    routing: &DispatchRouting,
+) {
+    let now = SystemTime::now();
+    let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+    let scope = view.work_scope().unwrap();
+    let candidate = harness
+        .worker
+        .due_work_in(now, 8, &scope)
         .await
-        .unwrap();
-    let claimed = harness.stored(&pending.id).await;
-    let lease = claimed.work.lease.as_ref().unwrap();
-    assert_eq!(claimed.work.step, AgentWorkStep::FenceInteraction);
-    assert!(lease.expires_at <= rfc3339_at(SystemTime::now() + Duration::from_secs(30)));
-    let data = match fault {
-        Fault::OwnershipConflict => doc! {
-            "failCommands": ["update"], "namespace": format!("{}.cma_agent_manager_members", database.name()),
-            "errorCode": 112_i32, "errorLabels": Vec::<String>::new(),
-        },
-        Fault::LostCommitReply => doc! {
-            "failCommands": ["commitTransaction"],
-            "writeConcernError": {"code": 64_i32, "errmsg": "fixture lost commit acknowledgement"},
-            "errorLabels": ["UnknownTransactionCommitResult"],
-        },
+        .unwrap()
+        .into_iter()
+        .find(|candidate| candidate.id == pending.id)
+        .expect("the admitted owner Stop is discoverable");
+    let (mode, mut data) = match fault {
+        Fault::OwnershipConflict => (
+            mongodb::bson::Bson::from("alwaysOn"),
+            doc! {
+                "failCommands": ["update"], "namespace": format!("{}.cma_agent_manager_members", database.name()),
+                "errorCode": 112_i32, "errorLabels": Vec::<String>::new(),
+            },
+        ),
+        // Let the claim commit before losing the Stop settlement reply.
+        Fault::LostCommitReply => (
+            mongodb::bson::Bson::from(doc! {"skip": 1_i32}),
+            doc! {
+                "failCommands": ["commitTransaction"],
+                "writeConcernError": {"code": 64_i32, "errmsg": "fixture lost commit acknowledgement"},
+                "errorLabels": ["UnknownTransactionCommitResult"],
+            },
+        ),
     };
-    let mut data = data;
     data.insert("appName", database.name());
     let admin = database.client().database("admin");
-    admin
-        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "alwaysOn", "data": data})
+    let armed = admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": mode, "data": data})
         .await
         .unwrap();
-    probe.resume.notify_one();
-    let result = tokio::time::timeout(Duration::from_secs(15), attempt).await;
-    admin
+    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&pending.id));
+    let result = tokio::time::timeout(
+        Duration::from_secs(15),
+        harness
+            .worker
+            .run_scheduled_outcome_in(&candidate, now, &attempt, routing),
+    )
+    .await;
+    let disarmed = admin
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await
         .unwrap();
-    let result = result.unwrap().unwrap();
+    let count = |response: &mongodb::bson::Document| {
+        response
+            .get_i64("count")
+            .or_else(|_| response.get_i32("count").map(i64::from))
+            .unwrap()
+    };
+    assert!(
+        count(&disarmed) > count(&armed),
+        "the scoped Stop encountered the injected fault"
+    );
+    let result = result.expect("bounded scoped Stop attempt");
     let persisted = harness.stored(&pending.id).await;
     match fault {
         Fault::OwnershipConflict => {
-            let failure = serde_json::to_value(result.unwrap_err().observation).unwrap();
-            assert_eq!(failure["phase"], "execution");
-            assert_eq!(failure["origin"], "execute");
-            assert_eq!(failure["cause_class"], "store_unavailable");
-            assert_eq!(persisted, claimed);
+            assert!(!matches!(result, Ok(ScheduleOutcome::Completed)));
+            assert_eq!(persisted.status, AgentStatus::Stopping);
+            let incumbent = persisted.operation_lease().unwrap();
+            assert_eq!(incumbent.op_id, admitted.op_id);
+            assert_eq!(incumbent.originating_fence(), admitted.originating_fence());
+            assert_eq!(
+                persisted.conversation.active_turn,
+                pending.conversation.active_turn
+            );
         }
         Fault::LostCommitReply => {
-            assert!(result.unwrap());
-            assert_eq!(persisted.work.step, AgentWorkStep::CloseProcess);
-            assert!(persisted.work.lease.is_none());
+            assert!(matches!(result, Ok(ScheduleOutcome::Completed)));
+            assert_eq!(persisted.status, AgentStatus::Stopped);
+            assert!(persisted.operation_lease().is_none());
         }
     }
-    lease.fence
 }
 
 async fn request(router: &Router, id: &AgentId, action: &str, key: &str) -> Response {
@@ -314,11 +378,11 @@ async fn wait_for(
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "expected {expected:?}, got {:?} at {:?}, attempts={}, work_lease={}",
+            "expected {expected:?}, got {:?} at {:?}",
             agent.status,
-            agent.work.step,
-            agent.work.attempts,
-            agent.work.lease.is_some()
+            agent
+                .operation_lease()
+                .map(|lease| (lease.op_kind, lease.op_fence, lease.phase))
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }

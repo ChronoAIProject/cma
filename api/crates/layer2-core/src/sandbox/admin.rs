@@ -204,14 +204,22 @@ impl SandboxRetirement for StoredSandboxRetirement {
                 changed: false,
             });
         }
+        if !resume {
+            let sandbox = self
+                .store
+                .admit_operator_retirement(&sandbox, &requested_at)
+                .await
+                .map_err(OperatorError::from_sandbox_store)?;
+            return Ok(SandboxRetirementResult {
+                sandbox,
+                changed: true,
+            });
+        }
         let expected_revision = sandbox.revision;
         let previous = sandbox.status;
-        if resume {
-            sandbox.resume_retirement(requested_at.clone())
-        } else {
-            sandbox.begin_retirement(requested_at.clone())
-        }
-        .map_err(|error| OperatorError::InvalidState(error.to_string()))?;
+        sandbox
+            .resume_retirement(requested_at.clone())
+            .map_err(|error| OperatorError::InvalidState(error.to_string()))?;
         self.store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,

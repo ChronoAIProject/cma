@@ -9,6 +9,7 @@ use crate::sandbox::agent_worker::{AgentWorkerConfig, AgentWorkerDependencies};
 use crate::sandbox::live_agents::LiveAgentRegistry;
 use layer2_core::profiles::{PermissionLevel, ThinkingEffort};
 use layer2_core::rfc3339_at;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentLogStore, AgentMessageCheckpoint,
     AgentMessageSnapshot, AgentStore, Page, PageRequest, SandboxCheckpointMutation,
@@ -18,7 +19,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationIntent,
     AgentOperationRecord, AgentOperationService, AgentSettings, AgentStatus, AgentUpdateOutcome,
-    AgentWorkLease, AgentWorkReceipt, DurableAgentUpdateRecorder, InMemorySandboxStore, Sandbox,
+    DurableAgentUpdateRecorder, InMemorySandboxStore, Sandbox,
 };
 use layer2_core::{AgentId, SandboxId, SubjectId};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
@@ -268,19 +269,29 @@ async fn fixture(
         None,
     );
     agent.status = AgentStatus::Starting;
-    agent.work.step = AgentWorkStep::PublishReady;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: HOLDER.into(),
-        fence: 1,
-        expires_at: rfc3339_at(now + Duration::from_secs(60)),
-    });
-    agent.work.next_fence = 2;
-    agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: open.operation_id,
-        request_sha256: open.request_sha256,
-        completed_at: stamp.clone(),
-    });
+    let admitted_ms = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        None,
+        format!("start:{}", agent.id),
+        MajorOpKind::StartAgent,
+        HOLDER.into(),
+        admitted_ms,
+    )
+    .unwrap();
+    assert_eq!(lease.op_fence, 1);
+    agent.hydrate_operation_lease(Some(lease));
+    agent.work.original_open = Some(
+        layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt::new(
+            open.operation_id,
+            open.request_sha256,
+            stamp.clone(),
+        ),
+    );
     agent.conversation.conversation_id = Some(CONVERSATION_ID.into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.active_turn = None;
@@ -314,8 +325,9 @@ async fn fixture(
         .append_agent_log(
             &agent.id,
             stamp,
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::OpenConversation,
+            AgentLogKind::ConversationOpened {
+                conversation_id: CONVERSATION_ID.into(),
+                runtime_generation: 1,
             },
         )
         .await

@@ -1,8 +1,9 @@
 //! Keep the inactivity clock separate from the durable connection audit event.
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentSkillInstallStatus,
-    AgentStatus, AgentWorkStep, FirstMessageDelivery, SandboxAgentLogActivity,
+    AgentStatus, FirstMessageDelivery, SandboxAgentLogActivity,
 };
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::{doc, Document};
@@ -35,7 +36,7 @@ pub(super) fn record_schedule(
     next: &Agent,
     fields: &mut Document,
 ) -> Result<(), SandboxStoreError> {
-    if let Some(schedule) = schedule(next, next.work.next_fence) {
+    if let Some(schedule) = schedule(next) {
         fields.insert(
             SCHEDULED,
             record_bson(&schedule).map_err(SandboxStoreError::Corrupt)?,
@@ -44,22 +45,26 @@ pub(super) fn record_schedule(
     Ok(())
 }
 
-fn schedule(agent: &Agent, fence: u64) -> Option<Schedule> {
-    if agent.work.step != AgentWorkStep::PublishConnection || !quiet(agent) {
+fn schedule(agent: &Agent) -> Option<Schedule> {
+    let lease = agent.operation_lease()?;
+    if agent.status != AgentStatus::Restarting
+        || lease.op_kind != MajorOpKind::RestartAgent
+        || lease.phase != OpExecPhase::Executing
+        || !quiet(agent)
+    {
         return None;
     }
     Some(Schedule {
         conversation_id: agent.conversation.conversation_id.clone()?,
         generation: agent.conversation.runtime_generation?,
         previous_seq: agent.conversation.last_seq,
-        fence,
+        fence: lease.op_fence,
         due_at: agent.work.ready_at.clone(),
     })
 }
 
 fn quiet(agent: &Agent) -> bool {
-    agent.status == AgentStatus::Ready
-        && agent.requested_stop_reason.is_none()
+    agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()
         && agent.conversation.queued_messages.is_empty()
         && agent
@@ -93,10 +98,10 @@ fn quiet(agent: &Agent) -> bool {
 
 pub(super) fn is_connection_completion(entry: &AgentLogEntry) -> bool {
     matches!(
-        entry.kind,
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection
-        }
+        &entry.kind,
+        AgentLogKind::Historical { payload, .. }
+            if payload["type"].as_str() == Some("work_step_completed")
+                && payload["step"].as_str() == Some("publish_connection")
     )
 }
 
@@ -131,12 +136,7 @@ pub(super) fn completed_update(
     let (Some(previous), [entry]) = (previous, logs) else {
         return Ok(None);
     };
-    let Some(scheduled) = current
-        .work
-        .lease
-        .as_ref()
-        .and_then(|lease| schedule(current, lease.fence))
-    else {
+    let Some(scheduled) = schedule(current) else {
         return Ok(None);
     };
     let persisted = row
@@ -144,7 +144,8 @@ pub(super) fn completed_update(
         .cloned()
         .and_then(|value| mongodb::bson::deserialize_from_bson::<Schedule>(value).ok());
     if persisted.as_ref() != Some(&scheduled)
-        || next.work.step != AgentWorkStep::None
+        || next.status != AgentStatus::Ready
+        || next.operation_lease().is_some()
         || !quiet(next)
         || Some(&scheduled.conversation_id) != next.conversation.conversation_id.as_ref()
         || Some(scheduled.generation) != next.conversation.runtime_generation

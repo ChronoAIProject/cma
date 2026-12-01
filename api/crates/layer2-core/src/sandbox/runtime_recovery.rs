@@ -1,19 +1,33 @@
 //! Aggregate transitions after exact runtime absence has been established.
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
-    Agent, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxModelError,
-    SandboxPausePhase, SandboxReviveCause, SandboxReviveFailureClass, SandboxRotationIdentity,
-    SandboxStatus, SandboxWorkStep,
+    Agent, Sandbox, SandboxModelError, SandboxRecoveryPause, SandboxReviveFailureClass,
+    SandboxRotationIdentity, SandboxStatus, SandboxWorkState,
 };
 
 impl Sandbox {
+    pub(super) fn runtime_loss_retains_home(&self) -> bool {
+        self.credential.current.is_some()
+            && self
+                .lifecycle
+                .home
+                .as_ref()
+                .is_some_and(|home| home.attachment().is_some())
+    }
+
     /// Unbound provisioning/recovery steps are intentional and are not runtime loss.
     pub fn requires_runtime_loss_recovery(&self) -> bool {
         // A just-assigned warm runtime has not delivered user credentials or
         // started child creation. Its provisioning worker reserves a replacement
         // generation; checkpoint-based recovery would incorrectly fail it.
         if self.status == SandboxStatus::Provisioning
-            && self.work.step == super::SandboxWorkStep::ProvisionRuntime
+            && self.in_flight_operation().is_some_and(|lease| {
+                matches!(
+                    lease.op_kind,
+                    MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
+                )
+            })
             && self.credential.key_generation == 0
             && !self.credential.delivered
             && self.credential.current.is_none()
@@ -26,11 +40,9 @@ impl Sandbox {
                 && matches!(
                     self.status,
                     SandboxStatus::Provisioning
-                        | SandboxStatus::Installing
                         | SandboxStatus::Pausing
                         | SandboxStatus::Reviving
                         | SandboxStatus::Rotating
-                        | SandboxStatus::CredentialRotating
                         | SandboxStatus::Retiring
                 ))
     }
@@ -49,104 +61,42 @@ impl Sandbox {
         let mut next = self.clone();
         next.lifecycle.checkpoint_capture = None;
         next.runtime = None;
+        next.work = SandboxWorkState {
+            authority_protocol: self.work.authority_protocol,
+            execution: self.work.execution,
+            prepared_installation_digest: self.work.prepared_installation_digest.clone(),
+            retirement_credential_recovery: self.work.retirement_credential_recovery,
+            next_fence: self.work.next_fence,
+            ..SandboxWorkState::settled(at.clone())
+        };
         if self.status == SandboxStatus::Retiring {
             // Runtime absence settles process authority, but snapshot and home
             // deletion remain durable retirement work.
             next.lifecycle.cancel_operation();
-            next.work.schedule(SandboxWorkStep::StopAgents, at.clone());
             next.updated_at = at;
             next.revision = self.revision.checked_add(1).ok_or_else(invalid_recovery)?;
             next.validate()?;
             *self = next;
             return Ok(());
         }
-        next.work
-            .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
-        if self.lifecycle.home.is_some() && self.credential.current.is_some() {
+        if self.runtime_loss_retains_home() {
             if retain_runtime {
-                // Preserve storage-owning provider authority after process loss.
-                // Its worker must quiesce the old incarnation before replacement.
+                // Preserve storage-owning authority until the old incarnation is quiescent.
                 next.lifecycle.suspended_runtime =
                     Some(Box::new(self.runtime.clone().ok_or_else(invalid_recovery)?));
             }
             next.recover_retained_home(self, recovered_agents, &at)?;
-            next.updated_at = at;
-            next.revision = self.revision.checked_add(1).ok_or_else(invalid_recovery)?;
-            next.validate()?;
-            *self = next;
-            return Ok(());
-        }
-        match next.lifecycle.checkpoints.latest.as_ref() {
-            None => {
-                next.lifecycle.cancel_operation();
-                next.transition(
-                    SandboxStatus::Failed,
-                    at.clone(),
-                    Some(SandboxReviveFailureClass::RuntimeLost.typed_failure(
-                        "the sandbox runtime was lost before a complete checkpoint was saved",
-                    )),
-                )?;
-                next.work.schedule(SandboxWorkStep::None, at.clone());
-            }
-            Some(checkpoint) => {
-                let epoch = checkpoint.epoch;
-                let notice = format!(
-                    "Your sandbox runtime was lost. Your sandbox is being restored from the checkpoint saved at {}.",
-                    checkpoint.sealed_at
-                );
-                match &self.lifecycle.operation {
-                    Some(SandboxLifecycleOperation::Pause { .. }) => {
-                        next.lifecycle.start_pause(
-                            &next.id,
-                            at.clone(),
-                            self.lifecycle.paused_notice.clone(),
-                        )?;
-                        if let Some(SandboxLifecycleOperation::Pause {
-                            phase,
-                            checkpoint_epoch,
-                            ..
-                        }) = next.lifecycle.operation.as_mut()
-                        {
-                            *phase = SandboxPausePhase::PublishPaused;
-                            *checkpoint_epoch = Some(epoch);
-                        }
-                    }
-                    Some(SandboxLifecycleOperation::ImageRotation {
-                        target_runtime_version,
-                        ..
-                    }) => {
-                        let identity = SandboxRotationIdentity::capture(&next, recovered_agents)?;
-                        next.lifecycle.start_image_rotation(
-                            &next.id,
-                            at.clone(),
-                            target_runtime_version.clone(),
-                            identity,
-                        )?;
-                        if let Some(SandboxLifecycleOperation::ImageRotation {
-                            phase,
-                            checkpoint_epoch,
-                            ..
-                        }) = next.lifecycle.operation.as_mut()
-                        {
-                            *phase = SandboxImageRotationPhase::CheckpointVerification;
-                            *checkpoint_epoch = Some(epoch);
-                        }
-                        next.sync_rotation_request_start(&at, target_runtime_version);
-                        next.lifecycle.paused_notice = Some(notice);
-                    }
-                    _ => {
-                        next.lifecycle.start_revive(
-                            &next.id,
-                            at.clone(),
-                            SandboxReviveCause::RuntimeLost,
-                        )?;
-                        if next.status != SandboxStatus::Reviving {
-                            next.transition(SandboxStatus::Reviving, at.clone(), None)?;
-                        }
-                        next.lifecycle.paused_notice = Some(notice);
-                    }
-                }
-            }
+        } else {
+            // Keep archive metadata for historical reads. Only a verified retained
+            // home can provide authority for a new runtime.
+            next.lifecycle.cancel_operation();
+            next.transition(
+                SandboxStatus::Failed,
+                at.clone(),
+                Some(SandboxReviveFailureClass::RuntimeLost.typed_failure(
+                    "the sandbox runtime was lost without a recoverable retained home",
+                )),
+            )?;
         }
         next.updated_at = at;
         next.revision = self.revision.checked_add(1).ok_or_else(invalid_recovery)?;
@@ -163,70 +113,56 @@ impl Sandbox {
         agents: &[Agent],
         at: &str,
     ) -> Result<(), SandboxModelError> {
-        match &previous.lifecycle.operation {
-            Some(SandboxLifecycleOperation::ImageRotation {
-                target_runtime_version,
-                ..
-            }) => {
-                let identity = SandboxRotationIdentity::capture(self, agents)?;
-                let resume_pause = previous
+        let in_flight = previous.in_flight_operation();
+        let mut home = self
+            .lifecycle
+            .select_home_recovery()?
+            .ok_or_else(invalid_recovery)?;
+        home.resume_pause =
+            if in_flight.is_some_and(|lease| lease.op_kind == MajorOpKind::PauseSandbox) {
+                Some(SandboxRecoveryPause {
+                    notice: previous.lifecycle.paused_notice.clone(),
+                })
+            } else {
+                previous
                     .retained_home_recovery()
-                    .and_then(|source| source.resume_pause.clone());
-                self.lifecycle.start_image_rotation(
-                    &self.id,
-                    at.into(),
-                    target_runtime_version.clone(),
-                    identity,
-                )?;
-                if let Some(SandboxLifecycleOperation::ImageRotation {
-                    phase,
-                    checkpoint_epoch,
-                    ..
-                }) = self.lifecycle.operation.as_mut()
-                {
-                    *phase = SandboxImageRotationPhase::CheckpointVerification;
-                    *checkpoint_epoch = previous
-                        .lifecycle
-                        .checkpoints
-                        .latest
-                        .as_ref()
-                        .map(|checkpoint| checkpoint.epoch);
-                }
-                self.sync_rotation_request_start(at, target_runtime_version);
-                if let Some(source) = &mut self.lifecycle.home_recovery {
-                    source.resume_pause = resume_pause;
-                }
+                    .and_then(|source| source.resume_pause.clone())
+            };
+        let kind = if previous.status == SandboxStatus::Rotating {
+            let target = previous
+                .admitted_runtime_update_target()
+                .ok_or_else(invalid_recovery)?;
+            SandboxRotationIdentity::capture(previous, agents)?;
+            self.sync_rotation_request_start(at, target);
+            MajorOpKind::UpdateSandboxImage
+        } else {
+            if self.status != SandboxStatus::Reviving {
+                self.transition(SandboxStatus::Reviving, at.into(), None)?;
             }
-            _ => {
-                let resume_pause = match &previous.lifecycle.operation {
-                    Some(SandboxLifecycleOperation::Pause { phase, .. })
-                        if *phase != SandboxPausePhase::ResumeWriters =>
-                    {
-                        Some(super::SandboxRecoveryPause {
-                            notice: previous.lifecycle.paused_notice.clone(),
-                        })
-                    }
-                    _ => previous
-                        .lifecycle
-                        .home_recovery
-                        .as_ref()
-                        .and_then(|source| source.resume_pause.clone()),
-                };
-                self.lifecycle.start_revive(
-                    &self.id,
-                    at.into(),
-                    SandboxReviveCause::RuntimeLost,
-                )?;
-                self.lifecycle
-                    .home_recovery
-                    .as_mut()
-                    .ok_or_else(invalid_recovery)?
-                    .resume_pause = resume_pause;
-                if self.status != SandboxStatus::Reviving {
-                    self.transition(SandboxStatus::Reviving, at.into(), None)?;
-                }
-            }
+            MajorOpKind::ReviveSandbox
+        };
+        let admitted_at_ms = crate::seconds_from_rfc3339(at)
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| seconds.checked_mul(1000))
+            .ok_or_else(invalid_recovery)?;
+        let next_revision = previous
+            .revision
+            .checked_add(1)
+            .ok_or_else(invalid_recovery)?;
+        let mut lease = ActiveOpLease::successor(
+            previous.operation_lease(),
+            format!("runtime-loss:{}:{next_revision}", self.id),
+            kind,
+            "unclaimed".into(),
+            admitted_at_ms,
+        )
+        .ok_or_else(invalid_recovery)?;
+        if let Some(previous) = in_flight.filter(|previous| previous.op_kind == kind) {
+            lease.phase = previous.phase;
         }
+        self.lifecycle.cancel_operation();
+        self.lifecycle.home_recovery = Some(home);
+        self.hydrate_operation_lease(Some(lease));
         self.lifecycle.paused_notice = Some(
             "Your sandbox runtime was interrupted. Your saved environment and original conversations are being reconnected.".into(),
         );

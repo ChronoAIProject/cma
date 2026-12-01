@@ -1,49 +1,69 @@
 use super::*;
+use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::sandbox_mongo_integration_tests::ready_conversation_fixture;
-use layer2_core::sandbox::{
-    store::{AgentLogStore, AgentStore, AgentWorkMutation, AgentWorkerStore},
-    AgentLogKind, AgentWorkStep,
-};
+use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, AgentLogStore, AgentStore};
+use std::time::SystemTime;
 
 const NOW: &str = "2026-11-05T00:00:00Z";
-const LEASE_END: &str = "2026-11-05T00:18:00Z";
 
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch() {
     for pacing in [false, true] {
         let (client, name, off) = database().await;
-        let mut agent = ready_conversation_fixture(&off, "contained-durable-work").await;
+        let agent = ready_conversation_fixture(&off, "contained-durable-work").await;
         let original_conversation = agent.conversation.clone();
         let original_history = off.agent_log(&agent.id, 0, 10).await.unwrap();
         assert!(!original_history.is_empty());
-        let revision = agent.revision;
-        agent
-            .work
-            .schedule(AgentWorkStep::PublishConnection, NOW.into());
-        agent.revision += 1;
-        off.save_agent(revision, agent.clone()).await.unwrap();
+        assert!(agent.work.is_settled());
+        assert!(agent.operation_lease().is_none());
+        let candidate = AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap();
+        let now = SystemTime::UNIX_EPOCH
+            + Duration::from_secs(layer2_core::seconds_from_rfc3339(NOW).unwrap());
+        let delay = Duration::from_secs(5);
         let mut store = off.enable_agent_ownership("member-a".into()).await.unwrap();
         let ownership = store.agent_ownership.as_ref().unwrap().clone();
         let a = manager(ownership.clone(), "member-a", pacing, 2).await;
         let b = manager(ownership.clone(), "member-b", pacing, 2).await;
         let membership = ownership.membership().await.unwrap();
-        let preferred = layer2_core::agent_ownership::candidates(&agent.id, &membership, None)
-            .unwrap()[0]
-            .instance_id
-            .clone();
+        let preferred =
+            crate::agent_manager::shard_router::preferred_member(&agent.sandbox_id, &membership)
+                .unwrap()
+                .unwrap()
+                .instance_id
+                .clone();
         let coordinator = if a.instance_id == preferred { &a } else { &b };
         let peer = if a.instance_id == preferred { &b } else { &a };
         store.agent_manager_instance = Some(preferred);
         let old = coordinator.acquire(&agent.id).await.unwrap().unwrap();
-        let original = old
-            .run(store.claim_agent_work(&agent.id, "old-worker", NOW.into(), LEASE_END.into()))
+        let original = store
+            .read_runtime_attachment(&old.token, None)
             .await
             .unwrap()
-            .unwrap()
             .unwrap();
-        assert!(store.due_agent_work(NOW, 10).await.unwrap().is_empty());
+        assert_eq!(original.agent, agent);
+        assert!(original.attachment.authority_fence > 0);
+        assert_eq!(original.attachment.authority_fence, agent.operation_fence());
+        old.run(async {
+            let ConnectionRetryAdmission::Due(observed) =
+                store.admit_connection_retry(&candidate, now).await.unwrap()
+            else {
+                panic!("the retained attachment should be due");
+            };
+            assert!(observed.parents_ready);
+            assert!(store
+                .record_connection_retry(
+                    &observed,
+                    ConnectionRetryRefusal::RuntimeUnavailable,
+                    now,
+                    delay
+                )
+                .await
+                .unwrap());
+        })
+        .await
+        .unwrap();
         let receiver = Receiver::install(&old);
         assert_eq!(coordinator.retirement_background(&old).await.unwrap(), None);
         assert!(peer.acquire(&agent.id).await.unwrap().is_none());
@@ -69,65 +89,51 @@ async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch
         .unwrap();
         assert!(next.token.epoch > old.token.epoch);
         assert_eq!(receiver.calls.load(Ordering::Acquire), 1);
-        assert_eq!(
-            store.due_agent_work(NOW, 10).await.unwrap(),
-            vec![agent.id.clone()]
-        );
-        let claimed = next
-            .run(store.claim_agent_work(
-                &agent.id,
-                "recovered-worker",
-                NOW.into(),
-                LEASE_END.into(),
-            ))
+        assert!(store
+            .read_runtime_attachment(&old.token, None)
             .await
             .unwrap()
+            .is_none());
+        let retained = store
+            .read_runtime_attachment(&next.token, None)
+            .await
             .unwrap()
             .unwrap();
-        let fence = claimed.work.lease.as_ref().unwrap().fence;
-        assert_eq!(fence, original.work.lease.unwrap().fence + 1);
+        assert_eq!(retained.attachment, original.attachment);
+        assert_eq!(retained.agent, original.agent);
+        let ConnectionRetryAdmission::Due(expired) = store
+            .admit_connection_retry(&candidate, now + delay)
+            .await
+            .unwrap()
+        else {
+            panic!("the retry should remain available to the successor");
+        };
         assert!(old
-            .run(store.claim_agent_work(&agent.id, "old-worker", NOW.into(), LEASE_END.into()))
+            .run(store.clear_connection_retry(&expired))
             .await
             .is_err());
-        let mut completed = claimed.clone();
-        completed
-            .work
-            .advance("recovered-worker", fence, AgentWorkStep::None, NOW.into())
-            .unwrap();
-        completed.revision += 1;
-        completed.updated_at = NOW.into();
-        completed.conversation.last_seq += 1;
-        next.run(store.commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "recovered-worker".into(),
-            fence,
-            agent: completed.clone(),
-            worktree: None,
-            appended_at: NOW.into(),
-            sandbox_event: None,
-            agent_logs: vec![AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::PublishConnection,
-            }],
-        }))
+        next.run(async {
+            assert!(matches!(
+                store.admit_connection_retry(&candidate, now).await.unwrap(),
+                ConnectionRetryAdmission::Held
+            ));
+            assert!(store.clear_connection_retry(&expired).await.unwrap());
+            let ConnectionRetryAdmission::Due(cleared) =
+                store.admit_connection_retry(&candidate, now).await.unwrap()
+            else {
+                panic!("the recovered owner should clear the retained retry");
+            };
+            assert!(!store.clear_connection_retry(&cleared).await.unwrap());
+        })
         .await
-        .unwrap()
         .unwrap();
         let observed = store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(observed, completed);
-        let mut expected_conversation = original_conversation;
-        expected_conversation.last_seq += 1;
-        assert_eq!(observed.conversation, expected_conversation);
-        let history = store.agent_log(&agent.id, 0, 10).await.unwrap();
-        assert_eq!(&history[..original_history.len()], &original_history);
+        assert_eq!(observed, agent);
+        assert_eq!(observed.conversation, original_conversation);
         assert_eq!(
-            history.last().unwrap().kind,
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::PublishConnection,
-            }
+            store.agent_log(&agent.id, 0, 10).await.unwrap(),
+            original_history
         );
-        assert_eq!(observed.work.step, AgentWorkStep::None);
-        assert!(store.due_agent_work(NOW, 10).await.unwrap().is_empty());
         for manager in [a, b] {
             let until = Instant::now() + Duration::from_secs(3);
             manager.prepare_drain(until).await.unwrap();

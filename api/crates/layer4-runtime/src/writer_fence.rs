@@ -1,3 +1,4 @@
+#[cfg(any(test, target_os = "linux"))]
 use std::collections::BTreeSet;
 
 #[cfg(target_os = "linux")]
@@ -150,12 +151,14 @@ impl Drop for ManagedChild {
     }
 }
 
+#[cfg(test)]
 pub(crate) struct WriterFence {
     stopped: Vec<i32>,
     writer_count: u32,
     resumed: bool,
 }
 
+#[cfg(test)]
 impl WriterFence {
     pub(crate) fn quiesce(
         writer_roots: impl IntoIterator<Item = i32>,
@@ -179,10 +182,10 @@ impl WriterFence {
         }
         #[cfg(target_os = "linux")]
         {
-            let (stopped, writer_count) = crate::writer_process::quiesce(&roots, supervisor.root)?;
+            let quiesced = crate::writer_process::quiesce(&roots, supervisor.root)?;
             Ok(Self {
-                stopped,
-                writer_count,
+                stopped: quiesced.0,
+                writer_count: quiesced.1,
                 resumed: false,
             })
         }
@@ -201,6 +204,7 @@ impl WriterFence {
     }
 }
 
+#[cfg(test)]
 impl Drop for WriterFence {
     fn drop(&mut self) {
         if !self.resumed {

@@ -51,7 +51,7 @@ mod agent_restart;
 pub use agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
     AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
-    AgentRestartWork,
+    AgentRestartWork, AgentRuntimeLineage, AgentStopReceipt,
 };
 mod background_checkpoint;
 pub use agent_control::{
@@ -117,12 +117,11 @@ pub use agent_cleanup_capacity::{
 };
 mod agent_sign_in;
 pub use agent_lifecycle::{
-    apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest, AgentCreateAdmission, AgentRetryObservation, AgentStartupClaim,
-    AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery, AgentWorkMutation,
-    AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
-    AgentWorkerStore, PendingAgentWork, StartupWorkFilter, VersionedWorktree,
+    AgentConnectionRecoveryCandidate, AgentCreateAdmission, AgentRetryObservation,
+    AgentStartupClaim, AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery,
+    AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationLineage,
+    AgentWorkPublicationParents, AgentWorkerStore, PendingAgentWork, StartupWorkFilter,
+    VersionedWorktree,
 };
 pub use agent_sign_in::apply_agent_sign_in;
 mod agent_work_claim;
@@ -244,7 +243,7 @@ impl WorkspaceAdmissionKind {
     pub const fn allowed_status(self) -> SandboxStatus {
         match self {
             Self::Manual | Self::Trigger | Self::Lifecycle => SandboxStatus::Active,
-            Self::SandboxProfile => SandboxStatus::Installing,
+            Self::SandboxProfile => SandboxStatus::Provisioning,
         }
     }
 }
@@ -309,79 +308,11 @@ pub trait WorktreeStore: Send + Sync {
     ) -> Result<Page<Worktree>, SandboxStoreError>;
 }
 
-#[derive(Debug, Clone)]
-pub struct RepositoryPreparationRuntime {
-    pub binding: super::RuntimeBinding,
-    pub generation: u64,
-    pub key_generation: u64,
-}
-
-#[derive(Debug, Clone)]
-pub enum SandboxTransaction {
-    CreateWorktreeAndAgent {
-        worktree: Box<Worktree>,
-        agent: Box<Agent>,
-        event_at: String,
-        event: SandboxEventKind,
-    },
-    SaveSandboxAndAppend {
-        /// Internal authority for deferred command revival; absent on legacy
-        /// owner/system lifecycle transactions. Never serialized into aggregates.
-        command_revival: Option<Arc<super::agent_io::CommandRevivalAuthorization>>,
-        released_runtime: Option<layer3_adapter::ReleasedRuntime>,
-        expected_revision: u64,
-        sandbox: Box<Sandbox>,
-        event_at: String,
-        event: SandboxEventKind,
-    },
-    SaveWorkspaceAndAppend {
-        /// Runtime that returned a terminal initial repository preparation failure.
-        repository_runtime: Option<Box<RepositoryPreparationRuntime>>,
-        expected_revision: u64,
-        workspace: Box<Workspace>,
-        event_at: String,
-        event: SandboxEventKind,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SandboxTransactionOutcome {
-    Applied,
-    /// The last Agent stopped under this claim and the save made retirement due.
-    RetirementMadeDue,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum SandboxTransactionError {
-    #[error("sandbox transaction did not commit: {0}")]
-    Aborted(String),
-    #[error("sandbox transaction commit is unresolved: {0}")]
-    Unresolved(String),
-    #[error(transparent)]
-    Store(#[from] SandboxStoreError),
-}
-
-impl From<SandboxTransactionError> for SandboxStoreError {
-    fn from(error: SandboxTransactionError) -> Self {
-        match error {
-            SandboxTransactionError::Store(error) => error,
-            error => Self::Unavailable(error.to_string()),
-        }
-    }
-}
-
-#[async_trait]
-pub trait SandboxTransactionStore: Send + Sync {
-    async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
-
-    async fn commit_with_outcome(
-        &self,
-        transaction: SandboxTransaction,
-    ) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
-        self.commit(transaction).await?;
-        Ok(SandboxTransactionOutcome::Applied)
-    }
-}
+mod transactions;
+pub use transactions::{
+    operator_retirement_operation_id, RepositoryPreparationRuntime, SandboxTransaction,
+    SandboxTransactionError, SandboxTransactionOutcome, SandboxTransactionStore,
+};
 
 #[derive(Clone, Default)]
 pub struct InMemorySandboxStore {
@@ -470,6 +401,8 @@ struct State {
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
+    #[allow(dead_code, reason = "used by the in-memory Agent startup worker")]
+    agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
     agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,

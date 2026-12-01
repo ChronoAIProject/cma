@@ -1,0 +1,328 @@
+use super::*;
+
+pub(super) async fn assert_pause_fences_startup() {
+    use super::prepared_open_ready::{parent_fence, verify_startup_source, StartupSource};
+    use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
+    use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+    use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use crate::store::sandbox_transactions::ApplyError;
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::store::{
+        AgentStartupPublication, AgentWorkDiscovery, StartupWorkFilter, WorktreeStore,
+    };
+
+    let (client, name, store, admission, command_id) = c3b_startup_fixture("pause_startup").await;
+    let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let mut active = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let revision = active.revision;
+    active.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+    active.revision += 1;
+    store.save_sandbox(revision, active).await.unwrap();
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "fixture-manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let now = std::time::SystemTime::now();
+    let holds = Default::default();
+    let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+    let page = store.due_in(&scope, now, None, 1, filter).await.unwrap();
+    let claim = store
+        .claim_in(&scope, &page.candidates[0], now, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    let proof = startup_ready_proof(&store, &claim).await;
+    let at = layer2_core::rfc3339_at(now);
+
+    let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let verified = verify_startup_source(&store, &claim, &proof, &mut session)
+        .await
+        .unwrap();
+    assert!(matches!(verified, StartupSource::Fresh(_)));
+    session.abort_transaction().await.unwrap();
+
+    let transaction_scope = TransactionScope::start(&mut session).await.unwrap();
+    let (session, pausing, lease) = match store
+        .stage_retained_pause_with_agents(
+            transaction_scope,
+            &claim.sandbox,
+            RetainedPause {
+                operation_id: "fixture-pause-startup",
+                owner_member: scope.member_instance_id,
+                owner_epoch: 1,
+                at: &at,
+                cause: RetainedPauseCause::Manual,
+                notice: None,
+            },
+        )
+        .await
+    {
+        Ok(staged) => staged,
+        Err(ApplyError::Domain(error)) => panic!("owner pause admission: {error}"),
+        Err(ApplyError::Driver(error)) => panic!("owner pause admission: {error}"),
+    };
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(pausing.status, layer2_core::sandbox::SandboxStatus::Pausing);
+    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(pausing.in_flight_operation(), Some(&lease));
+    assert!(claim.sandbox.lifecycle.home.is_some());
+    assert_eq!(pausing.lifecycle.home, claim.sandbox.lifecycle.home);
+    let paused = store.get_sandbox(&claim.sandbox.id).await.unwrap().unwrap();
+    assert_eq!(paused, pausing);
+    let before = startup_pause_rows(&store, &claim).await;
+
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Superseded,
+    );
+    assert_eq!(startup_pause_rows(&store, &claim).await, before);
+    let mut refreshed = claim.clone();
+    refreshed.sandbox = paused.clone();
+    refreshed.sandbox_fence = parent_fence(before.0[0].as_ref().unwrap()).unwrap();
+    assert_eq!(
+        store
+            .publish_startup_ready(&refreshed, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Superseded,
+    );
+    assert_eq!(startup_pause_rows(&store, &claim).await, before);
+    assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(paused));
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(
+        store.get_worktree(&claim.worktree.id).await.unwrap(),
+        Some(claim.worktree)
+    );
+    let command = store
+        .agent_commands
+        .find_one(doc! {"_id": command_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(command.get_str("status").unwrap(), "pending_startup");
+    assert!(!command.contains_key("startup_release_fence"));
+    client.database(&name).drop().await.unwrap();
+}
+
+async fn startup_pause_rows(
+    store: &MongoSandboxStore,
+    claim: &layer2_core::sandbox::store::AgentStartupClaim,
+) -> (Vec<Option<Document>>, u64, u64) {
+    let mut rows = Vec::new();
+    for (collection, id) in [
+        (&store.sandboxes, claim.sandbox.id.as_str()),
+        (&store.workspaces, claim.workspace.id.as_str()),
+        (&store.worktrees, claim.worktree.id.as_str()),
+        (&store.native_prepared, claim.sandbox.id.as_str()),
+        (&store.agents, claim.agent.id.as_str()),
+    ] {
+        rows.push(collection.find_one(doc! {"_id": id}).await.unwrap());
+    }
+    let log = store
+        .agent_log
+        .count_documents(doc! {"agent_id": claim.agent.id.as_str()})
+        .await
+        .unwrap();
+    let events = store
+        .sandbox_events
+        .count_documents(doc! {"sandbox_id": claim.sandbox.id.as_str()})
+        .await
+        .unwrap();
+    (rows, log, events)
+}
+
+pub(super) async fn startup_ready_proof(
+    store: &MongoSandboxStore,
+    claim: &layer2_core::sandbox::store::AgentStartupClaim,
+) -> layer2_core::sandbox::store::AgentStartupReady {
+    let effect_key = claim
+        .lease
+        .effect_keys(claim.agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    use layer3_adapter::wire::v4::{
+        AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
+    };
+    assert_ne!(claim.workspace.name, claim.workspace.id.as_str());
+    let payload = OpenAgentCompletePayload {
+        rt_op_id: effect_key.to_string(),
+        resources: AgentResourcePlan {
+            agent_id: layer3_adapter::AgentSlot(claim.agent.id.to_string()),
+            worktree: WorktreeTarget {
+                workspace: claim.workspace.name.clone(),
+                name: claim.worktree.name.clone(),
+            },
+            base: claim.workspace.resolved_commit.clone().unwrap(),
+            files: vec![],
+            symlinks: vec![],
+            skills: vec![],
+        },
+        launch: AgentProcessPlan {
+            program: "fixture-agent".into(),
+            args: vec![],
+            env: Default::default(),
+        },
+    };
+    let provenance = super::super::startup_open::startup_open_provenance(claim).unwrap();
+    store
+        .agents
+        .update_one(
+            doc! {"_id": claim.agent.id.as_str()},
+            doc! {"$set": {
+                "startup_open_payload": record_bson(&payload).unwrap(),
+                "startup_open_provenance": record_bson(&provenance).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
+    layer2_core::sandbox::store::AgentStartupReady {
+        agent_id: claim.agent.id.clone(),
+        effect_key: effect_key.to_string(),
+        open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
+        authority_fence: claim.lease.op_fence,
+        runtime_generation: 1,
+        conversation_id: "fixture-conversation".into(),
+        worktree_path: claim.worktree.path.clone(),
+        worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
+        worktree_base_commit: claim.workspace.resolved_commit.clone().unwrap(),
+    }
+}
+
+pub(super) async fn assert_startup_ready_refusals(
+    store: &MongoSandboxStore,
+    claim: &layer2_core::sandbox::store::AgentStartupClaim,
+    proof: &layer2_core::sandbox::store::AgentStartupReady,
+    at: &str,
+) {
+    use layer2_core::sandbox::store::AgentStartupPublication::{Superseded, Unresolved};
+    let before = startup_pause_rows(store, claim).await;
+    let mut changed = proof.clone();
+    changed.open_request_sha256 = "c".repeat(64);
+    assert_eq!(
+        store
+            .publish_startup_ready(claim, &changed, at)
+            .await
+            .unwrap(),
+        Superseded
+    );
+    let mut wrong_sandbox = claim.clone();
+    wrong_sandbox.sandbox.id = layer2_core::SandboxId("sbx_wrong".into());
+    let mut wrong_workspace = claim.clone();
+    wrong_workspace.workspace.id = layer2_core::WorkspaceId("ws_wrong".into());
+    let mut stale_tree = claim.clone();
+    stale_tree.worktree.revision += 1;
+    for altered in [&wrong_sandbox, &wrong_workspace, &stale_tree] {
+        assert!(store
+            .startup_custody(altered, None)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            store
+                .publish_startup_ready(altered, proof, at)
+                .await
+                .unwrap(),
+            Superseded
+        );
+    }
+    let mut altered_origin = claim.clone();
+    let mut lease = mongodb::bson::serialize_to_document(&claim.lease).unwrap();
+    lease.insert("admitted_fence", 2_i64);
+    altered_origin.lease = mongodb::bson::deserialize_from_document(lease).unwrap();
+    assert!(store
+        .startup_custody(&altered_origin, None)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(startup_pause_rows(store, claim).await, before);
+
+    let key = claim
+        .first_command_hold
+        .as_ref()
+        .expect("budgeted startup fixture");
+    let filter = doc! {"_id": key};
+    let hold = store
+        .model_budget
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    for change in [
+        doc! {"record.reservation": {}},
+        doc! {"record.agent_id": "agent_wrong"},
+    ] {
+        store
+            .model_budget
+            .update_one(filter.clone(), doc! {"$set": change})
+            .await
+            .unwrap();
+        assert_eq!(
+            store.publish_startup_ready(claim, proof, at).await.unwrap(),
+            Unresolved
+        );
+        assert_eq!(startup_pause_rows(store, claim).await, before);
+        store
+            .model_budget
+            .replace_one(filter.clone(), &hold)
+            .await
+            .unwrap();
+    }
+    let renewed = store
+        .startup_custody(claim, Some(&claim.lease))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(renewed.lease_until_ms >= claim.lease.lease_until_ms);
+    assert_eq!(renewed.originating_fence(), claim.lease.originating_fence());
+}
+
+pub(super) async fn assert_malformed_startup_release(
+    store: &MongoSandboxStore,
+    claim: &layer2_core::sandbox::store::AgentStartupClaim,
+    proof: &layer2_core::sandbox::store::AgentStartupReady,
+    at: &str,
+) {
+    use layer2_core::sandbox::store::AgentStartupPublication::Unresolved;
+    let id = &claim.first_command.as_ref().unwrap().envelope.command_id;
+    let filter = doc! {"_id": id.as_str()};
+    let original = store
+        .agent_commands
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    for change in [
+        doc! {"startup_release_fence": 1_i32},
+        doc! {"startup_operation.extra": true},
+        doc! {"status": "pending_startup", "record.status": "pending_startup"},
+    ] {
+        let before = startup_pause_rows(store, claim).await;
+        store
+            .agent_commands
+            .update_one(filter.clone(), doc! {"$set": change})
+            .await
+            .unwrap();
+        assert_eq!(
+            store.publish_startup_ready(claim, proof, at).await.unwrap(),
+            Unresolved
+        );
+        assert_eq!(startup_pause_rows(store, claim).await, before);
+        store
+            .agent_commands
+            .replace_one(filter.clone(), &original)
+            .await
+            .unwrap();
+    }
+}

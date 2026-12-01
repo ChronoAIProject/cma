@@ -51,7 +51,7 @@ async fn workspace_admission_and_terminal_event_failures_roll_back_the_aggregate
         detail: "command failed".into(),
     };
     let mut failed = original.clone();
-    failed.work.schedule(WorkspaceWorkStep::None, NOW.into());
+    failed.work.reset_schedule(NOW.into());
     failed
         .transition(WorkspaceStatus::Failed, NOW.into(), Some(failure.clone()))
         .unwrap();
@@ -126,15 +126,9 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
         .unwrap();
     assert_eq!(takeover.work.lease.as_ref().unwrap().fence, 2);
     let expected = stale.revision;
-    stale
-        .work
-        .advance(
-            &stale_holder,
-            stale_fence,
-            WorkspaceWorkStep::Setup,
-            NOW.into(),
-        )
-        .unwrap();
+    assert!(stale.work.owns(&stale_holder, stale_fence));
+    stale.work.reset_schedule(NOW.into());
+    stale.record_resolved_commit("a".repeat(40)).unwrap();
     stale.revision += 1;
     assert_eq!(
         store.save_workspace(expected, stale).await,
@@ -173,7 +167,10 @@ async fn workspace_removal_locks_the_row_and_durably_admits_live_child_cleanup()
         .await
         .unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
-    assert_eq!(removing.work.step, WorkspaceWorkStep::Remove);
+    assert_eq!(
+        removing.operation_kind(),
+        Some(layer2_core::sandbox::lifecycle::MajorOpKind::RemoveWorkspace)
+    );
     assert_eq!(removing.revision, 2);
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
     let raw = store

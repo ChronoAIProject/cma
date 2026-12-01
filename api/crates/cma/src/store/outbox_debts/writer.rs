@@ -136,7 +136,7 @@ impl OutboxDebtStore {
         Ok(self.rows.find_one(doc! {"_id": key}).session(tx).await?)
     }
 
-    pub(super) async fn read_guard(
+    pub(in crate::store) async fn read_guard(
         &self,
         tx: &mut ClientSession,
         guard: &GuardRef,

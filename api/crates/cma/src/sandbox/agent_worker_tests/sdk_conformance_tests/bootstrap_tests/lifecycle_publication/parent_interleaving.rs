@@ -18,11 +18,13 @@ pub(super) fn advance(callback: &Trace, observer: &MongoSandboxStore) {
             tokio::runtime::Handle::current().block_on(async {
                 let mut sandbox = observer.get_sandbox(&id).await.unwrap().unwrap();
                 let revision = sandbox.revision;
-                assert_eq!(sandbox.work.step, SandboxWorkStep::DeliverInitialCredential);
+                assert_eq!(sandbox.status, SandboxStatus::Provisioning);
+                assert!(sandbox.runtime.is_some());
                 assert!(!sandbox.credential.delivered);
+                assert!(sandbox.credential.current.is_none());
+                assert!(sandbox.credential.pending.is_some());
                 sandbox.credential.current = sandbox.credential.pending.take();
                 sandbox.credential.delivered = true;
-                sandbox.work.step = SandboxWorkStep::CreateProfileWorkspace(0);
                 sandbox.revision += 1;
                 observer.save_sandbox(revision, sandbox).await.unwrap();
             });

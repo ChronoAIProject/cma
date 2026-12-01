@@ -1,6 +1,8 @@
 use super::binding::{BindingAdmissionFence, ProviderBinding};
 use super::service::{policy_error, store_error};
-use super::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult};
+use super::store::{
+    SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult, SandboxStoreError,
+};
 use super::*;
 use crate::profiles::{ModelAccess, SandboxProfileRevision, SandboxProfileSnapshot};
 
@@ -33,7 +35,7 @@ impl SandboxService {
                 source: binding.credential_source(),
                 service_grants: vec![],
                 service_scope: None,
-                reaches: content.nyxid_services.clone(),
+                reaches: content.service_scopes().to_vec(),
                 key_generation: 0,
                 delivered: false,
                 current: None,
@@ -44,7 +46,7 @@ impl SandboxService {
                     ModelAccess::OwnCredentials => SandboxSignInState::Required,
                 },
             },
-            work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, at.clone()),
+            work: SandboxWorkState::settled(at.clone()),
             limits: SandboxLimits {
                 max_workspaces: content.max_workspaces,
                 max_agents_per_workspace: content.max_agents_per_workspace,
@@ -61,21 +63,24 @@ impl SandboxService {
         fence
             .require_sandbox(binding, &candidate)
             .map_err(store_error)?;
+        let confirm_replay = |existing: Sandbox| {
+            fence
+                .require_sandbox(binding, &existing)
+                .map_err(store_error)?;
+            if existing.profile != SandboxProfileSnapshot::from(revision) {
+                return Err(SandboxServiceError::Corrupt(
+                    "binding profile identity changed".into(),
+                ));
+            }
+            Ok(existing)
+        };
         if let Some(existing) = self
             .store
             .get_sandbox(&candidate.id)
             .await
             .map_err(store_error)?
         {
-            fence
-                .require_sandbox(binding, &existing)
-                .map_err(store_error)?;
-            if existing.profile != candidate.profile {
-                return Err(SandboxServiceError::Corrupt(
-                    "binding profile identity changed".into(),
-                ));
-            }
-            return Ok(existing);
+            return confirm_replay(existing);
         }
         let policy = self
             .policy
@@ -86,16 +91,22 @@ impl SandboxService {
         let mut admission =
             SandboxAdmission::new(candidate, name, policy.max_sandboxes_per_owner, at)
                 .map_err(store_error)?;
-        admission.binding = Some(fence);
-        match self
-            .store
-            .admit_sandbox(admission)
-            .await
-            .map_err(store_error)?
-        {
-            SandboxAdmissionResult::Created(value) | SandboxAdmissionResult::Existing(value) => {
-                Ok(value)
+        admission.binding = Some(fence.clone());
+        match self.store.admit_sandbox(admission).await {
+            Ok(SandboxAdmissionResult::Created(value)) => Ok(value),
+            Ok(SandboxAdmissionResult::Existing(value)) => confirm_replay(value),
+            Err(SandboxStoreError::Duplicate) => {
+                let existing = self
+                    .store
+                    .get_sandbox(&binding.sandbox_id)
+                    .await
+                    .map_err(store_error)?
+                    .ok_or_else(|| store_error(SandboxStoreError::Duplicate))?;
+                let existing = confirm_replay(existing)?;
+                tracing::debug!(sandbox_id = %existing.id, "replayed concurrent binding sandbox admission");
+                Ok(existing)
             }
+            Err(error) => Err(store_error(error)),
         }
     }
 }
@@ -125,7 +136,7 @@ impl SandboxService {
         if !allowed {
             return Err(SandboxServiceError::InvalidState);
         }
-        let Some(mut sandbox) = self.store.get_sandbox(id).await.map_err(store_error)? else {
+        let Some(sandbox) = self.store.get_sandbox(id).await.map_err(store_error)? else {
             return Ok(true);
         };
         if sandbox.owner != binding.owner
@@ -139,26 +150,11 @@ impl SandboxService {
         if sandbox.status == SandboxStatus::Retiring {
             return Ok(false);
         }
-        let previous = sandbox.status;
-        let expected = sandbox.revision;
-        let at = crate::now_rfc3339();
-        sandbox
-            .begin_retirement(at.clone())
-            .map_err(|_| SandboxServiceError::InvalidState)?;
-        self.store
-            .commit(super::store::SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: expected,
-                sandbox: Box::new(sandbox),
-                event_at: at,
-                event: SandboxEventKind::StatusChanged {
-                    from: previous,
-                    to: SandboxStatus::Retiring,
-                },
-            })
+        let sealed = self
+            .store
+            .retire_owned_sandbox(&sandbox, &crate::now_rfc3339())
             .await
             .map_err(store_error)?;
-        Ok(false)
+        Ok(sealed.status == SandboxStatus::Retired)
     }
 }

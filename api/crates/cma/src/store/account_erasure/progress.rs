@@ -10,6 +10,8 @@ pub(super) fn operations() -> Vec<(&'static Entry, bool)> {
     entries.sort_by_key(|entry| rank(entry.collection));
     entries
         .into_iter()
+        // The migration ledger holds operational receipts and has no erasure operation.
+        .filter(|entry| entry.collection != cma_service_migrations::atomic_lifecycle::LEDGER)
         .flat_map(|entry| [true, false].map(move |indexed| (entry, indexed)))
         .filter(|(entry, indexed)| {
             entry
@@ -51,6 +53,9 @@ fn rank(name: &str) -> u8 {
         "sandboxes" => 14,
         // Keep the erasure fence until all source and its Agent are gone.
         "agent_log_active_proofs_v1" => 15,
+        // Keep the settlement evidence until its parent can no longer publish work.
+        cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS => 16,
+        "sandbox_admissions" => 17,
         _ => 1,
     }
 }

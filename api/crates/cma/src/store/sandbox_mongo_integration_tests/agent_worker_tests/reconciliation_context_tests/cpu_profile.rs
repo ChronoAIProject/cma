@@ -2,6 +2,8 @@
 use super::*;
 use layer2_core::resource_access::{ResourceAccessStore, ResourceTarget};
 use layer2_core::sandbox::store::SandboxReconciliationStore;
+use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+use layer3_adapter::hosted::InMemoryHostedBackend;
 use mongodb::event::cmap::CmapEvent;
 use std::time::{Duration, Instant};
 
@@ -89,10 +91,18 @@ async fn production_shaped_idle_profile() {
         },
         AgentWorkerConfig::new("cpu-profile", "cpu-profile").with_managed_documents(true),
     );
+    let connections = worker.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "cpu-profile",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     let mut senders = Vec::new();
     for agent in agents
         .iter()
-        .filter(|a| a.work.step == AgentWorkStep::None && a.status != AgentStatus::Paused)
+        .filter(|a| a.work.is_settled() && a.status != AgentStatus::Paused)
     {
         let (sender, receiver) = tokio::sync::mpsc::channel(1);
         senders.push(sender);
@@ -115,8 +125,8 @@ async fn production_shaped_idle_profile() {
     meter
         .phase("agent_reconciliation_50_candidates", 100, || async {
             assert_eq!(
-                worker
-                    .reconcile_connections(SystemTime::now())
+                connections
+                    .reconcile_in(&scope, SystemTime::now())
                     .await
                     .unwrap(),
                 0

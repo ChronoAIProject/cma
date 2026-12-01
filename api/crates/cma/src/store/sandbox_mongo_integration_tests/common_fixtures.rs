@@ -1,4 +1,21 @@
+pub(in crate::store) use super::conversation_fixtures::ready_conversation_fixture;
+pub(super) use super::conversation_fixtures::ready_publication_claim;
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+pub(super) fn operation_lease(id: &str, kind: MajorOpKind, at: &str) -> ActiveOpLease {
+    let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(at)
+        .unwrap()
+        .timestamp_millis();
+    ActiveOpLease::successor(
+        None,
+        format!("fixture-{id}"),
+        kind,
+        "worker".into(),
+        admitted_at,
+    )
+    .unwrap()
+}
 
 pub(super) async fn database(prefix: &str) -> (Client, String) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
@@ -34,7 +51,7 @@ pub(in crate::store) fn sandbox(id: &str) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -66,7 +83,7 @@ pub(in crate::store) fn sandbox(id: &str) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -87,7 +104,11 @@ pub(super) fn provisioning_sandbox(id: &str) -> Sandbox {
     sandbox.credential.key_generation = 0;
     sandbox.credential.delivered = false;
     sandbox.credential.current = None;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
+    sandbox.hydrate_operation_lease(Some(operation_lease(
+        id,
+        MajorOpKind::ProvisionSandbox,
+        NOW,
+    )));
     sandbox
 }
 
@@ -106,7 +127,7 @@ pub(super) fn retired_sandbox(id: &str) -> Sandbox {
     sandbox.status = SandboxStatus::Retired;
     sandbox.credential.delivered = false;
     sandbox.credential.current = None;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::Purge, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     sandbox.retired_at = Some(NOW.into());
     sandbox.purge_after = Some(NOW.into());
     sandbox
@@ -230,7 +251,7 @@ pub(super) fn worktree_and_agent(sandbox_id: &SandboxId) -> (Worktree, Agent) {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::AddWorktree, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
@@ -268,7 +289,7 @@ pub(super) fn workspace(sandbox: &Sandbox, id: &str, name: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
@@ -291,7 +312,7 @@ pub(in crate::store) fn ready_workspace(parent: &Sandbox, id: &str, name: &str) 
     let mut workspace = workspace(parent, id, name);
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.status = WorkspaceStatus::Ready;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     workspace.ready_at = Some(NOW.into());
     workspace
 }
@@ -343,62 +364,77 @@ pub(super) async fn claimed_agent_work_fixture(
     store: &MongoSandboxStore,
     suffix: &str,
 ) -> (Sandbox, Worktree, Agent) {
+    let claim = claim_startup_fixture(store, suffix).await;
+    (claim.sandbox, claim.worktree, claim.agent)
+}
+
+pub(super) async fn claim_startup_fixture(
+    store: &MongoSandboxStore,
+    suffix: &str,
+) -> layer2_core::sandbox::store::AgentStartupClaim {
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
+    use layer2_core::sandbox::RuntimeBinding;
+
     let mut parent = sandbox(&format!("sbx_agent_work_{suffix}"));
     parent.name = suffix.into();
+    parent.runtime = Some(RuntimeBinding {
+        boot_id: None,
+        runtime_id: format!("runtime-{suffix}"),
+        runtime_version: "fixture-image".into(),
+        provision_generation: Some(1),
+        bound_at: NOW.into(),
+    });
+    parent.lifecycle.runtime_generation_high_water = 1;
     store.create_sandbox(parent.clone()).await.unwrap();
     let workspace = ready_workspace(
         &parent,
         &format!("wks_agent_work_{suffix}"),
         &format!("agent-work-{suffix}"),
     );
-    store.create_workspace(workspace).await.unwrap();
+    store.create_workspace(workspace.clone()).await.unwrap();
     let (mut worktree, mut agent) = worktree_and_agent(&parent.id);
-    let agent_id = AgentId(format!("agt_agent_work_{suffix}"));
+    agent.id = AgentId(format!("agt_agent_work_{suffix}"));
     worktree.id = WorktreeId(format!("wkt_agent_work_{suffix}"));
-    worktree.workspace_id = WorkspaceId(format!("wks_agent_work_{suffix}"));
-    worktree.agent_id = Some(agent_id.clone());
+    worktree.workspace_id = workspace.id.clone();
+    worktree.agent_id = Some(agent.id.clone());
     worktree.status = WorktreeStatus::Creating;
-    agent.id = agent_id;
+    worktree.base_commit = workspace.resolved_commit.clone().unwrap();
     agent.worktree_id = worktree.id.clone();
-    agent.workspace_id = worktree.workspace_id.clone();
+    agent.workspace_id = workspace.id;
     agent.creation_key = format!("create-agent-work-{suffix}");
-    store.create_worktree(worktree.clone()).await.unwrap();
+    store.create_worktree(worktree).await.unwrap();
     store.create_agent(agent.clone()).await.unwrap();
-    let claimed = store
-        .claim_agent_work(&agent.id, "worker", NOW.into(), MINUTE.into())
+    let mut row = Document::new();
+    crate::store::agents::insert_startup_lease(&agent, &mut row).unwrap();
+    let stored = store
+        .agents
+        .update_one(doc! {"_id": agent.id.as_str()}, doc! {"$set": row})
         .await
-        .unwrap()
         .unwrap();
-    (parent, worktree, claimed)
-}
-
-pub(super) fn ready_publication_claim(mut agent: Agent, conversation_id: &str) -> Agent {
-    agent.work.step = AgentWorkStep::PublishReady;
-    agent.conversation.conversation_id = Some(conversation_id.into());
-    agent.conversation.runtime_generation = Some(1);
-    agent.work.receipts = [
-        (
-            AgentWorkStep::AddWorktree,
-            format!("worktree:{}:add:v1", agent.worktree_id),
-        ),
-        (
-            AgentWorkStep::MaterializeHome,
-            format!("agent:{}:home:create:v1", agent.id),
-        ),
-        (
-            AgentWorkStep::OpenConversation,
-            format!("agent:{}:open:v1", agent.id),
-        ),
-    ]
-    .into_iter()
-    .map(|(step, operation_id)| AgentWorkReceipt {
-        step,
-        operation_id,
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    })
-    .collect();
-    agent
+    assert_eq!(stored.matched_count, 1);
+    let buckets = [layer2_core::sandbox_shard_id(parent.id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let now = std::time::SystemTime::now();
+    let holds = Default::default();
+    let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+    let page = store.due_in(&scope, now, None, 100, filter).await.unwrap();
+    let candidate = page
+        .candidates
+        .iter()
+        .find(|candidate| candidate.id == agent.id)
+        .unwrap();
+    store
+        .claim_in(&scope, candidate, now, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap()
 }
 
 pub(super) async fn replace_agent_fixture(store: &MongoSandboxStore, agent: &Agent) {
@@ -425,70 +461,13 @@ pub(super) async fn replace_worktree_fixture(store: &MongoSandboxStore, worktree
     assert_eq!(result.matched_count, 1);
 }
 
-pub(in crate::store) async fn ready_conversation_fixture(
-    store: &MongoSandboxStore,
-    suffix: &str,
-) -> Agent {
-    let (_, mut worktree, claimed) = claimed_agent_work_fixture(store, suffix).await;
-    let conversation_id = format!("conversation-{suffix}");
-    let claimed = ready_publication_claim(claimed, &conversation_id);
-    replace_agent_fixture(store, &claimed).await;
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut ready = claimed.clone();
-    ready
-        .work
-        .advance(
-            "worker",
-            fence,
-            AgentWorkStep::PublishConnection,
-            NOW.into(),
-        )
-        .unwrap();
-    ready
-        .transition(AgentStatus::Ready, NOW.into(), None)
-        .unwrap();
-    let log_kinds = vec![
-        AgentLogKind::ConversationOpened {
-            conversation_id,
-            runtime_generation: 1,
-        },
-        AgentLogKind::StatusChanged {
-            from: AgentStatus::Starting,
-            to: AgentStatus::Ready,
-        },
-    ];
-    ready.conversation.last_seq = u64::try_from(log_kinds.len()).unwrap();
-    let expected_worktree_revision = worktree.revision;
-    worktree.transition(WorktreeStatus::Ready).unwrap();
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "worker".into(),
-            fence,
-            agent: ready.clone(),
-            worktree: Some(VersionedWorktree {
-                expected_revision: expected_worktree_revision,
-                worktree,
-            }),
-            appended_at: NOW.into(),
-            sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
-                agent_id: ready.id.clone(),
-                from: AgentStatus::Starting,
-                to: AgentStatus::Ready,
-            }),
-            agent_logs: log_kinds,
-        })
-        .await
-        .unwrap();
-    ready
-}
-
 pub(super) fn advance_claimed_agent(claimed: &Agent) -> Agent {
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
+    assert_eq!(
+        claimed.operation_lease().unwrap().op_kind,
+        MajorOpKind::StartAgent
+    );
     let mut next = claimed.clone();
-    next.work
-        .advance("worker", fence, AgentWorkStep::MaterializeHome, NOW.into())
-        .unwrap();
+    next.work.resolved_skills = Some(Vec::new());
     next.revision += 1;
     next
 }

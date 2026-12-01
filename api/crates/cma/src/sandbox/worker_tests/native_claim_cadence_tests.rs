@@ -59,7 +59,7 @@ fn assert_serial(trace: &ObservationTrace) {
 async fn claim_cadence_delayed_assignment_measurement() {
     let mut elapsed_ms = Vec::new();
     let mut counts = Vec::new();
-    // A complete 350 ms phase interval avoids selecting only favorable offsets.
+    // Sample before and after the second backoff interval.
     for ready_ms in (501..=841).step_by(10) {
         let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
         let created = h.create().await;
@@ -75,7 +75,14 @@ async fn claim_cadence_delayed_assignment_measurement() {
         let (result, ()) = tokio::join!(worker.run_one(&created.id, start_time(&created)), assign);
         assert!(result.unwrap());
         let stored = h.stored(&created.id).await;
-        assert_eq!(stored.work.step, SandboxWorkStep::RunInstall);
+        assert!(matches!(
+            stored.status,
+            SandboxStatus::Provisioning | SandboxStatus::Active
+        ));
+        assert!(
+            stored.runtime.is_some(),
+            "assignment binds the original runtime"
+        );
         assert_eq!(stored.work.attempts, 0);
         let home = stored.lifecycle.home.unwrap();
         let claim = home.native_pool.as_ref().unwrap().claim.as_ref().unwrap();
@@ -116,14 +123,14 @@ async fn claim_cadence_slow_reads_do_not_overlap_or_catch_up() {
     assert!(result.unwrap());
     assert!(h.stored(&created.id).await.runtime.is_some());
     assert_serial(&pools.observation);
-    assert_eq!(started.elapsed(), Duration::from_millis(1200));
+    assert_eq!(started.elapsed(), Duration::from_millis(1300));
     let starts = pools.observation.starts.lock().unwrap();
     assert_eq!(
         starts.iter().map(|at| *at - started).collect::<Vec<_>>(),
         [
             Duration::ZERO,
             Duration::from_millis(400),
-            Duration::from_millis(800)
+            Duration::from_millis(900)
         ]
     );
 }
@@ -197,7 +204,7 @@ async fn claim_cadence_counts_response_time_without_delaying_first_observation()
         assert!(h.stored(&created.id).await.runtime.is_some());
         assert_eq!(
             started.elapsed(),
-            Duration::from_millis(if pending { 600 } else { 100 })
+            Duration::from_millis(if pending { 850 } else { 100 })
         );
         assert_serial(&pools.observation);
         assert_eq!(

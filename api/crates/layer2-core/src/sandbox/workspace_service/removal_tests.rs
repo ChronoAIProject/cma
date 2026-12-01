@@ -5,15 +5,16 @@ use crate::profiles::{
     content_digest, AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
     WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
 };
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::store::{
     InMemorySandboxStore, SandboxStore, WorkspaceAdmission, WorkspaceAdmissionKind,
-    WorkspaceAdmissionStore, WorkspaceStore,
+    WorkspaceAdmissionStore, WorkspaceStore, WorkspaceWorkerStore,
 };
 use crate::sandbox::{
     RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxCredentialState, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceService, WorkspaceServiceError,
-    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace,
+    WorkspaceOrigin, WorkspaceService, WorkspaceServiceError, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState,
 };
 use crate::{
     Authorization, Caller, Capability, SandboxId, SandboxProfileId, SubjectId, WorkspaceId,
@@ -44,7 +45,7 @@ fn sandbox(id: &str, status: SandboxStatus) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -69,7 +70,7 @@ fn sandbox(id: &str, status: SandboxStatus) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -108,14 +109,7 @@ fn workspace(parent: &Sandbox, id: &str, name: &str, status: WorkspaceStatus) ->
         source: WorkspaceSource::Empty,
         resolved_commit: (status == WorkspaceStatus::Ready).then(|| "c".repeat(40)),
         status,
-        work: WorkspaceWorkState::new(
-            if status == WorkspaceStatus::Preparing {
-                WorkspaceWorkStep::Prepare
-            } else {
-                WorkspaceWorkStep::None
-            },
-            NOW.into(),
-        ),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: (status == WorkspaceStatus::Ready).then(|| NOW.into()),
@@ -145,9 +139,13 @@ async fn remove_refuses_paused_and_pausing_parent_without_mutating_sandbox_or_wo
             .remove(&owner_caller(), &target.id)
             .await
             .unwrap_err();
-        assert_eq!(error, WorkspaceServiceError::RemovalSandboxPaused);
+        if status == SandboxStatus::Pausing {
+            assert_eq!(error, WorkspaceServiceError::RemovalSandboxPaused);
+            assert_eq!(error.to_string(), Workspace::PAUSED_REMOVAL_RECOVERY);
+        } else {
+            assert_eq!(error, WorkspaceServiceError::SandboxNotReady);
+        }
         assert_eq!(error.code(), "sandbox_not_ready");
-        assert_eq!(error.to_string(), Workspace::PAUSED_REMOVAL_RECOVERY);
 
         assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
         assert_eq!(store.get_workspace(&target.id).await.unwrap(), Some(target));
@@ -156,6 +154,119 @@ async fn remove_refuses_paused_and_pausing_parent_without_mutating_sandbox_or_wo
             Some(sibling)
         );
     }
+}
+
+#[tokio::test]
+async fn workspace_work_cutover_preserves_removed_lineage_and_final_fence() {
+    use crate::sandbox::store::SandboxEventStore;
+    use crate::sandbox::{SandboxEventKind, SandboxHome};
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+
+    let store = Arc::new(InMemorySandboxStore::default());
+    let service = WorkspaceService::new(store.clone(), Arc::new(InMemoryProfileStore::default()));
+    let mut parent = sandbox("sbx_workspace_removal", SandboxStatus::Active);
+    let mut home = SandboxHome::reserve(
+        &parent.id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "fixture".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    )
+    .unwrap();
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-disk".into(),
+        storage_generation: "fixture-generation".into(),
+    })
+    .unwrap();
+    parent.lifecycle.home = Some(Box::new(home));
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent.runtime = Some(RuntimeBinding {
+        runtime_id: "fixture-runtime".into(),
+        runtime_version: "fixture-image".into(),
+        bound_at: NOW.into(),
+        provision_generation: Some(1),
+        boot_id: Some("b".repeat(32)),
+    });
+    let original = workspace(&parent, "wks_retained", "retained", WorkspaceStatus::Ready);
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store.create_workspace(original.clone()).await.unwrap();
+
+    let owner = owner_caller();
+    let removing = service.remove(&owner, &original.id).await.unwrap();
+    assert_eq!(removing.status, WorkspaceStatus::Removing);
+    assert!(!removing.work_is_settled());
+    let at = removing.work.ready_at.clone();
+    let claimed = store
+        .claim_workspace_work(
+            &original.id,
+            "worker",
+            at.clone(),
+            "9999-01-01T00:00:00Z".into(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let fence = claimed.work.last_fence().unwrap();
+    assert!(claimed.work.owns("worker", fence));
+    let (lease, origin) = store.workspace_operation(&claimed).await.unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RemoveWorkspace);
+    assert_eq!(
+        lease.op_id,
+        format!("workspace:{}:remove:{}", original.id, removing.revision)
+    );
+    assert!(origin > 0 && origin < lease.op_fence);
+    store
+        .pin_workspace_effect_target(&claimed, &lease, &parent, &[])
+        .await
+        .unwrap();
+    let mut stale = lease.clone();
+    stale.op_fence = origin;
+    assert!(store
+        .publish_workspace_removal(&claimed, &parent, &stale, &at)
+        .await
+        .is_err());
+    assert_eq!(
+        store.get_workspace(&original.id).await.unwrap(),
+        Some(claimed.clone())
+    );
+    let removed = store
+        .publish_workspace_removal(&claimed, &parent, &lease, &at)
+        .await
+        .unwrap();
+
+    let replayed = service.remove(&owner, &original.id).await.unwrap();
+    assert_eq!(replayed, removed);
+    assert_eq!(replayed.sandbox_id, parent.id);
+    assert_eq!(replayed.owner, original.owner);
+    assert_eq!(replayed.profile, original.profile);
+    assert_eq!(replayed.path, original.path);
+    assert_eq!(replayed.resolved_commit, original.resolved_commit);
+    assert_eq!(replayed.removed_at.as_deref(), Some(at.as_str()));
+    assert!(replayed.work_is_settled());
+    assert_eq!(replayed.work.last_fence(), Some(fence));
+    assert!(store.workspace_operation(&replayed).await.is_err());
+    assert!(store
+        .claim_workspace_work(&original.id, "successor", at, "9999-01-01T00:00:00Z".into())
+        .await
+        .unwrap()
+        .is_none());
+    let events = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind
+                == (SandboxEventKind::WorkspaceRemoved {
+                    workspace_id: original.id.clone(),
+                }))
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -217,10 +328,14 @@ async fn failed_removal_keeps_name_reserved_rejects_prepare_recovery_and_retries
     store.create_sandbox(parent.clone()).await.unwrap();
     store.create_workspace(failed.clone()).await.unwrap();
 
-    // Still paused: deletion retry is refused with the recovery guidance, and name stays reserved.
+    // Offline removal needs a retained Home receipt. Refusal leaves the removal failure intact.
     assert_eq!(
         service.remove(&owner_caller(), &failed.id).await,
-        Err(WorkspaceServiceError::RemovalSandboxPaused)
+        Err(WorkspaceServiceError::SandboxNotReady)
+    );
+    assert_eq!(
+        store.get_workspace(&failed.id).await.unwrap(),
+        Some(failed.clone())
     );
     let duplicate = workspace(&parent, "wks_dup", "reserved", WorkspaceStatus::Preparing);
     assert_eq!(
@@ -268,7 +383,22 @@ async fn failed_removal_keeps_name_reserved_rejects_prepare_recovery_and_retries
     // Retrying Delete workspace re-admits Removing cleanly.
     let removing = service.remove(&owner_caller(), &failed.id).await.unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
-    assert_eq!(removing.work.step, WorkspaceWorkStep::Remove);
     assert!(removing.failed.is_none());
     assert!(removing.removed_at.is_none());
+    let claimed = store
+        .claim_workspace_work(
+            &removing.id,
+            "worker",
+            removing.work.ready_at.clone(),
+            "9999-01-01T00:00:00Z".into(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (lease, _) = store.workspace_operation(&claimed).await.unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RemoveWorkspace);
+    assert_eq!(
+        lease.op_id,
+        format!("workspace:{}:remove:{}", removing.id, removing.revision)
+    );
 }

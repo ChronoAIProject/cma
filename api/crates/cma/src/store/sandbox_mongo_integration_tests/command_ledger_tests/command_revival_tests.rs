@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{CommandRevivalStore, SandboxLifecycleCommandResult};
 use layer2_core::sandbox::{
     SandboxCheckpointRef, SandboxLifecycleCommandDisposition, SandboxReviveCause,
@@ -34,7 +35,7 @@ impl Fixture {
         let revision = parent.revision;
         parent.status = SandboxStatus::Paused;
         parent.runtime = None;
-        parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+        parent.work = SandboxWorkState::settled(NOW.into());
         parent.lifecycle.checkpoints.latest = Some(
             SandboxCheckpointRef::seal(
                 &CheckpointReceipt {
@@ -71,7 +72,20 @@ impl Fixture {
     fn mutation(&self, proof: Arc<CommandRevivalAuthorization>) -> SandboxTransaction {
         let mut next = self.parent.clone();
         let event_at = layer2_core::now_rfc3339();
-        next.begin_revive(SandboxReviveCause::AgentMessage, event_at.clone())
+        let admitted_at_ms =
+            i64::try_from(layer2_core::seconds_from_rfc3339(&event_at).unwrap()).unwrap() * 1_000;
+        let lease = ActiveOpLease::successor(
+            self.parent.operation_lease(),
+            format!(
+                "{}:command-revival:{}",
+                self.parent.id, self.parent.revision
+            ),
+            MajorOpKind::ReviveSandbox,
+            "unclaimed".into(),
+            admitted_at_ms,
+        )
+        .unwrap();
+        next.begin_revive(SandboxReviveCause::AgentMessage, event_at.clone(), lease)
             .unwrap();
         SandboxTransaction::SaveSandboxAndAppend {
             command_revival: Some(proof),
@@ -340,30 +354,16 @@ mod commit_outcomes;
 pub(in crate::store::sandbox_mongo_integration_tests) async fn revive_managed_sandbox(
     source: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
 ) -> (Sandbox, Sandbox) {
-    use crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home;
+    use crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use mongodb::bson::doc;
 
     let (client, name) = database("command_revival_release").await;
     let fixture = Fixture::new(&client, &name).await;
     let mut original = fixture.parent.clone();
-    let home = home(&original.id);
-    let runtime_version = home
-        .native_pool
-        .as_ref()
-        .unwrap()
-        .request
-        .pool
-        .spec
-        .image
-        .uri
-        .clone();
-    original.lifecycle.home = Some(Box::new(home));
-    original.lifecycle.suspended_runtime = Some(Box::new(RuntimeBinding {
-        runtime_id: "agent-sandbox:member:sandbox-uid".into(),
-        runtime_version,
-        provision_generation: Some(1),
-        boot_id: Some("b".repeat(32)),
-        bound_at: NOW.into(),
-    }));
+    let retained = retained_sandbox(original.id.as_str());
+    original.lifecycle.home = retained.lifecycle.home;
+    original.lifecycle.suspended_runtime = retained.runtime.map(Box::new);
     original.revision += 1;
     original.validate().unwrap();
     assert!(original.supports_retained_runtime_update());
@@ -379,6 +379,26 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn revive_managed_sa
         .with_released_runtime(source);
     let result = store.schedule_command_revival(proof).await;
     let persisted = store.get_sandbox(&original.id).await.unwrap().unwrap();
+    let operation = store
+        .read_admitted_sandbox_operation(
+            &original.id,
+            layer2_core::sandbox_shard_id(original.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .expect("command wake must persist one numbered Revive operation");
+    assert_eq!(operation.lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(operation.lease.op_fence, 1);
+    let row = store
+        .sandboxes
+        .find_one(doc! {"_id": original.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_str("runtime_image").unwrap(),
+        original.retained_runtime_binding().unwrap().runtime_version
+    );
     client.database(&name).drop().await.unwrap();
     let SandboxLifecycleCommandResult::Accepted(outcome) = result.unwrap() else {
         panic!("managed command revival must be admitted");

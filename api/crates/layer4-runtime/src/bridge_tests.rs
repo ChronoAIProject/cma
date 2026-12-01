@@ -6,6 +6,45 @@ use layer3_adapter::RuntimeHandle;
 
 use super::*;
 
+#[cfg(unix)]
+pub(in crate::bridge) struct TestDirectory(std::path::PathBuf);
+
+#[cfg(unix)]
+impl TestDirectory {
+    pub(in crate::bridge) fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("cma-bridge-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    pub(in crate::bridge) fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    pub(in crate::bridge) fn retained_runtime_config(&self) -> crate::config::RuntimeConfig {
+        let root = self.0.canonicalize().unwrap();
+        let transfer = root.join("transfer");
+        let mut config = crate::config::RuntimeConfig::for_test(root.join("home"));
+        config.checkpoint_root = transfer.join("cma-checkpoints");
+        config
+            .process_env
+            .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
+        for directory in [&config.home, &config.state_root, &transfer] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        config
+    }
+}
+
+#[cfg(unix)]
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        if self.0.exists() {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+}
+
 fn launch() -> AgentLaunch {
     AgentLaunch {
         operation_id: "agent:test-agent:open:v1".into(),
@@ -59,8 +98,130 @@ async fn separate_bridges_have_independent_streams() {
         second_output.recv().await.unwrap(),
         Outbound::Frame(b"two".to_vec())
     );
-    first.terminate().await.unwrap();
-    second.terminate().await.unwrap();
+    finish_shell_fixture(&first).await;
+    finish_shell_fixture(&second).await;
+}
+
+pub(in crate::bridge) async fn finish_shell_fixture(bridge: &Bridge) {
+    bridge.seal_slot_ingress().await;
+    tokio::time::timeout(Duration::from_secs(2), bridge.wait_reaped())
+        .await
+        .expect("fixture shell must exit on EOF")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn sealing_slot_ingress_joins_the_writer_and_reaps_the_child() {
+    let bridge = Bridge::start(&launch(), &BTreeMap::new()).unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), bridge.wait_reaped())
+            .await
+            .is_err()
+    );
+    tokio::join!(bridge.seal_slot_ingress(), bridge.seal_slot_ingress());
+    assert!(!bridge.send(b"after seal".to_vec()).await);
+    tokio::time::timeout(Duration::from_secs(2), bridge.wait_reaped())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(bridge.wait_reaped().await, Ok(()));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn verified_startup_correlates_the_native_reply_without_recording_control_frames() {
+    let mut launch = launch();
+    launch.args[1] = r#"
+while IFS= read -r line; do
+    case "$line" in
+        *'"method":"initialize"'*)
+            printf '%s\n' '{"jsonrpc":"2.0","id":"cma-runtime-initialize","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+            ;;
+        *'"method":"session/new"'*)
+            test "$OPEN" = new || exit 10
+            printf '%s\n' '{"jsonrpc":"2.0","id":"cma-runtime-session","result":{"sessionId":"retained"}}'
+            ;;
+        *'"method":"session/load"'*'"sessionId":"retained"'*)
+            test "$OPEN" != new || exit 11
+            printf '%s\n' "$LOAD_REPLY"
+            ;;
+        *) exit 12 ;;
+    esac
+done
+"#
+    .into();
+    let retained = ConversationId::new("retained");
+    for (mode, result, succeeds) in [
+        ("new", "null", true),
+        ("load", "{}", true),
+        ("load", r#"{"sessionId":"different"}"#, false),
+    ] {
+        let reply = format!(r#"{{"jsonrpc":"2.0","id":"cma-runtime-session","result":{result}}}"#);
+        let env = BTreeMap::from([("OPEN".into(), mode.into()), ("LOAD_REPLY".into(), reply)]);
+        let bridge = Bridge::start_contained(&launch, &env, true, None).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let startup = if mode == "new" {
+            StartupConversation::New
+        } else {
+            StartupConversation::Load(&retained)
+        };
+        let verified = bridge.verify_startup(&launch.cwd, startup, deadline).await;
+        if succeeds {
+            assert_eq!(verified.unwrap(), retained);
+            let observed = bridge.observation.as_ref().unwrap().lock().await;
+            assert_eq!(observed.conversation_id.as_deref(), Some("retained"));
+        } else {
+            assert_eq!(
+                verified.unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+        }
+        assert!(bridge
+            .retained_output
+            .snapshot(0)
+            .await
+            .unwrap()
+            .frames
+            .is_empty());
+        assert_eq!(
+            bridge
+                .verify_startup(&launch.cwd, StartupConversation::New, deadline)
+                .await
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        bridge.terminate().await.unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bridge_places_the_child_before_exec_and_refuses_a_failed_placement() {
+    let directory = TestDirectory::new();
+    let placement = directory.path().join("placement");
+    let mut launch = launch();
+    launch.cwd = directory.path().to_str().unwrap().into();
+    launch.args[1] =
+        "IFS= read -r placed < placement && test \"$placed\" = 0 && : > started".into();
+    let readonly = File::open({
+        std::fs::write(&placement, b"").unwrap();
+        &placement
+    })
+    .unwrap();
+    assert!(Bridge::start_contained(&launch, &BTreeMap::new(), false, Some(&readonly)).is_err());
+    assert!(!directory.path().join("started").exists());
+
+    let writable = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&placement)
+        .unwrap();
+    let bridge =
+        Bridge::start_contained(&launch, &BTreeMap::new(), false, Some(&writable)).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), bridge.ended())
+        .await
+        .unwrap();
+    assert!(directory.path().join("started").exists());
 }
 
 #[tokio::test]

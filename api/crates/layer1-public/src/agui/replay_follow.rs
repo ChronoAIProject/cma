@@ -40,7 +40,7 @@ impl Following {
         }
     }
 
-    pub(super) async fn initialize(&mut self) -> Result<(), OpenError> {
+    pub(super) async fn initialize(&mut self, resume_turn: bool) -> Result<(), OpenError> {
         let header = self.observe(true).await?;
         if self.after > header.head {
             self.header = Some(header);
@@ -53,6 +53,7 @@ impl Following {
         self.header = Some(header);
         let prefix = self.after.max(self.run.unwrap_or(0).saturating_sub(1));
         let mut found = false;
+        let mut terminal = None;
         // Seek using bounded pages. A page that has not reached the requested
         // run coordinate says nothing about whether that run exists.
         while self.cursor.sequence() < prefix {
@@ -62,6 +63,20 @@ impl Following {
                     if let AgentLogKind::TurnStarted { turn_sequence, .. } = kind {
                         self.turn = turn_sequence;
                         found |= self.run == Some(entry.seq) && entry.seq == turn_sequence;
+                    }
+                    if found && terminal.is_none() && self.run == Some(self.turn) {
+                        let closes_turn = match &kind {
+                            AgentLogKind::TurnCompleted { turn_sequence }
+                            | AgentLogKind::TurnFailed { turn_sequence, .. }
+                            | AgentLogKind::TurnInterrupted { turn_sequence } => {
+                                *turn_sequence == self.turn
+                            }
+                            AgentLogKind::Stopped { .. } | AgentLogKind::Deleted => true,
+                            _ => false,
+                        };
+                        if closes_turn {
+                            terminal = Some(entry.seq);
+                        }
                     }
                     if matches!(kind, AgentLogKind::AgentMessage { .. }) {
                         self.committed_message_seq = entry.seq;
@@ -79,8 +94,29 @@ impl Following {
             if self.after >= turn && !found {
                 return Err(OpenError::UnknownRun);
             }
+            if resume_turn {
+                if terminal.is_some_and(|last| self.after > last) {
+                    return Err(AgentReadError::InvalidPage.into());
+                }
+                if terminal == Some(self.after) {
+                    self.queue_replay_boundary(turn, "terminal");
+                    return Ok(());
+                }
+                if self.header.as_ref().is_some_and(|header| {
+                    header.head == self.after && header.active_turn == Some(turn)
+                }) && self
+                    .approvals
+                    .clone()
+                    .into_entries()
+                    .iter()
+                    .any(|entry| matches!(entry.kind, AgentLogKind::ApprovalRequested { .. }))
+                {
+                    self.queue_replay_boundary(turn, "pending_approval");
+                    return Ok(());
+                }
+            }
             self.turn = turn;
-            if self.after >= turn {
+            if self.after >= turn && !resume_turn {
                 self.pending.push_back(AguiEvent {
                     kind: "RUN_STARTED",
                     thread_id: self.id.to_string(),
@@ -95,6 +131,19 @@ impl Following {
             }
         }
         self.fill().await
+    }
+
+    fn queue_replay_boundary(&mut self, turn: u64, reason: &'static str) {
+        self.pending.push_back(AguiEvent {
+            kind: "CMA_REPLAY_BOUNDARY",
+            thread_id: self.id.to_string(),
+            run_id: turn.to_string(),
+            body: serde_json::json!({"boundaryCursor": self.after, "reason": reason}),
+            timestamp: None,
+            seq: None,
+            live: false,
+        });
+        self.ended = true;
     }
 
     async fn fill(&mut self) -> Result<(), OpenError> {
@@ -293,6 +342,19 @@ pub(super) fn response(open: Following) -> Response {
                     }
                     if matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR") {
                         evidence.terminal_frame();
+                    }
+                    if let (Some(turn), Some(sequence)) = (open.run, event.seq) {
+                        tracing::debug!(
+                            turn_id = turn,
+                            sequence,
+                            seq_no = sequence.saturating_sub(turn - 1),
+                            head_lag = open
+                                .header
+                                .as_ref()
+                                .map(|header| header.head.saturating_sub(sequence)),
+                            terminal = matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR"),
+                            "Delivered durable turn replay event"
+                        );
                     }
                     return Some((Ok::<_, std::io::Error>(event.sse()), open));
                 }

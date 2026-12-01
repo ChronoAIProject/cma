@@ -1,4 +1,5 @@
 use super::*;
+use crate::hosted::{HostedControlTransport, HostedMutation};
 
 #[tokio::test]
 async fn native_api_stream_carries_authenticated_control_history_and_websocket() {
@@ -126,25 +127,44 @@ async fn native_api_stream_scrubs_refusals_channel_errors_and_runtime_error_bodi
 
 #[tokio::test]
 async fn native_api_stream_never_retries_a_control_request_after_lost_response() {
+    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture as memory_fixture};
+    use crate::wire::v4::{BootstrapRuntimeRequest, BOOTSTRAP_RUNTIME_PATH};
+
+    let (_, _, _, identity) = memory_fixture().await;
+    let request = bootstrap_request(&identity, "native-bootstrap-once");
     for transport_mode in [
         NativeRuntimeTransport::KubernetesPortforward,
         NativeRuntimeTransport::KubernetesExec,
     ] {
         let fixture = Fixture::start(Mode::LostResponse, transport_mode).await;
-        let endpoint = fixture.endpoint().await;
-        let mutation = RequestFrame::Install(crate::InstallRequest::new(
-            "install-once",
-            vec!["echo side-effect".into()],
-        ));
-        assert!(fixture
+        fixture
             .transport
-            .control(&endpoint, &mutation)
+            .bind_runtime(&handle(), &identity.sandbox_id)
             .await
-            .is_err());
+            .unwrap();
+        let mutation = HostedMutation::Bootstrap(request.clone());
+        assert!(matches!(
+            fixture
+                .transport
+                .exchange_mutation(&handle(), &mutation)
+                .await,
+            Err(AdapterError::Unavailable(_))
+        ));
         fixture.drained().await;
         assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
-        assert_eq!(fixture.state.requests.lock().unwrap().len(), 1);
-        assert!(fixture.state.requests.lock().unwrap()[0].contains("install-once"));
+        let requests = fixture.state.requests.lock().unwrap();
+        let [sent] = requests.as_slice() else {
+            panic!("sent {} requests after one mutation", requests.len());
+        };
+        let (headers, body) = sent.split_once("\r\n\r\n").unwrap();
+        assert_eq!(
+            headers.lines().next().unwrap(),
+            format!("POST {BOOTSTRAP_RUNTIME_PATH} HTTP/1.1")
+        );
+        assert_eq!(
+            serde_json::from_str::<BootstrapRuntimeRequest>(body).unwrap(),
+            request
+        );
     }
 }
 
@@ -357,4 +377,68 @@ async fn capacity_recovery_proof_uses_the_selected_authenticated_native_transpor
         fixture.transport.retire(&handle()).await.unwrap();
         fixture.drained().await;
     }
+}
+
+#[path = "provider_transport_checkpoint_tests.rs"]
+mod checkpoint;
+
+pub(super) async fn serve_open_replay(
+    listener: &tokio::net::TcpListener,
+    token: &str,
+    mut expected: crate::wire::v4::OpenAgentCompleteRequest,
+    receipt: crate::wire::v4::OpenAgentCompleteReceipt,
+) -> crate::wire::v4::OpenAgentCompleteReceipt {
+    use crate::wire::v4::{MutationRefusal, OpenAgentCompleteRequest, OPEN_AGENT_COMPLETE_PATH};
+    let mut recorded = BTreeMap::new();
+    for (attempt, fence) in [7, 7, 8, 8, 8].into_iter().enumerate() {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let request = runtime_fixture::read_request(&mut stream).await.unwrap();
+        let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+        assert_eq!(
+            headers.lines().next().unwrap(),
+            format!("POST {OPEN_AGENT_COMPLETE_PATH} HTTP/1.1")
+        );
+        assert!(headers
+            .lines()
+            .any(|line| line.split_once(": ").is_some_and(|(key, value)| {
+                key.eq_ignore_ascii_case("x-cma-runtime-token") && value == token
+            })));
+        let request: OpenAgentCompleteRequest = serde_json::from_str(body).unwrap();
+        expected.authority_fence = fence;
+        assert_eq!(request, expected);
+        let key = request.request.rt_op_id;
+        if attempt == 0 {
+            assert!(recorded.insert(key, receipt.clone()).is_none());
+            stream.shutdown().await.unwrap();
+            continue;
+        }
+        let mut replay = recorded.get(&key).unwrap().clone();
+        let (status, body) = match attempt {
+            1 => (
+                "409 Conflict",
+                serde_json::to_vec(&MutationRefusal::StaleFence { current_fence: 8 }).unwrap(),
+            ),
+            2 => ("200 OK", b"malformed".to_vec()),
+            3 => {
+                replay.resources.agent_id = AgentSlot::new("different-agent");
+                (
+                    "200 OK",
+                    serde_json::to_vec(&FencedReceipt::new(fence, replay)).unwrap(),
+                )
+            }
+            _ => (
+                "200 OK",
+                serde_json::to_vec(&FencedReceipt::new(fence, replay)).unwrap(),
+            ),
+        };
+        let headers = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(headers.as_bytes()).await.unwrap();
+        stream.write_all(&body).await.unwrap();
+        stream.shutdown().await.unwrap();
+    }
+    assert_eq!(recorded.len(), 1);
+    recorded.into_values().next().unwrap()
 }

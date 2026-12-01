@@ -243,13 +243,34 @@ async fn publish_startup_profiles(
     }
 }
 
-#[tokio::test]
-async fn startup_is_isolated_receipted_published_and_records_runtime_updates() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+pub(super) async fn startup_is_isolated_receipted_published_and_records_runtime_updates() {
+    use mongodb::bson::{doc, Document};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let fixture = super::first_message_contention_tests::scoped_startup::Fixture::new(
+        mongodb::Client::with_uri_str(&uri).await.unwrap(),
+    )
+    .await;
+    let harness = &fixture.harness;
     let first = harness.admit("first", Vec::new()).await;
     let second = harness.admit("second", Vec::new()).await;
-    let first = harness.drive_ready(&first.id).await;
-    let second = harness.drive_ready(&second.id).await;
+    let first_lease = fixture.admitted_lease(&first.id).await;
+    let second_lease = fixture.admitted_lease(&second.id).await;
+    let first_key = first_lease
+        .effect_keys(first.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let second_key = second_lease
+        .effect_keys(second.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    assert_ne!(first_key, second_key);
+    for agent in [&first, &second] {
+        assert!(matches!(
+            fixture.run_startup(&agent.id).await,
+            super::super::agent_worker::ScheduleOutcome::Completed
+        ));
+    }
+    let first = harness.stored(&first.id).await;
+    let second = harness.stored(&second.id).await;
     let first_worktree = harness
         .store
         .get_worktree(&first.worktree_id)
@@ -273,36 +294,36 @@ async fn startup_is_isolated_receipted_published_and_records_runtime_updates() {
     );
     assert_eq!(first_worktree.status, WorktreeStatus::Ready);
     assert_eq!(second_worktree.status, WorktreeStatus::Ready);
-    assert_eq!(
-        first
-            .work
-            .receipts
-            .iter()
-            .map(|receipt| receipt.step)
-            .collect::<Vec<_>>(),
-        [
-            AgentWorkStep::AddWorktree,
-            AgentWorkStep::MaterializeHome,
-            AgentWorkStep::OpenConversation,
-        ]
-    );
-    assert_eq!(
-        first.work.receipts[0].operation_id,
-        format!("worktree:project:{}:add:v1", first_worktree.name)
-    );
-    assert_eq!(
-        first.work.receipts[1].operation_id,
-        format!("agent:{}:home:create:v1", first.id)
-    );
-    assert_eq!(
-        first.work.receipts[2].operation_id,
-        format!("agent:{}:open:v1", first.id)
-    );
-    assert!(first
-        .work
-        .receipts
-        .iter()
-        .all(|receipt| receipt.request_sha256.len() == 64));
+    for (agent, worktree, key) in [
+        (&first, &first_worktree, &first_key),
+        (&second, &second_worktree, &second_key),
+    ] {
+        let row = fixture
+            .database
+            .collection::<Document>("agents")
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let ready = row.get_document("startup_ready_receipt").unwrap();
+        let proof = ready.get_document("proof").unwrap();
+        assert_eq!(proof.get_str("effect_key").unwrap(), key.as_str());
+        assert_eq!(proof.get_str("worktree_branch").unwrap(), worktree.branch);
+        assert_eq!(proof.get_str("worktree_path").unwrap(), worktree.path);
+        assert_eq!(
+            proof.get_str("worktree_base_commit").unwrap(),
+            worktree.base_commit
+        );
+        assert_eq!(
+            proof.get_str("conversation_id").unwrap(),
+            agent.conversation.conversation_id.as_deref().unwrap()
+        );
+        assert_eq!(proof.get_str("open_request_sha256").unwrap().len(), 64);
+    }
+    let opens = harness.backend.open_agent_complete_observations();
+    assert_eq!(opens.len(), 2);
+    assert_eq!(opens[0].request.request.rt_op_id, first_key.as_str());
+    assert_eq!(opens[1].request.request.rt_op_id, second_key.as_str());
 
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert_eq!(snapshot.worktrees.len(), 2);
@@ -316,32 +337,29 @@ async fn startup_is_isolated_receipted_published_and_records_runtime_updates() {
         .contains_key(&AgentSlot::new(second.id.to_string())));
 
     let logs = harness.store.agent_log(&first.id, 0, 20).await.unwrap();
-    assert!(matches!(
-        logs.as_slice(),
-        [
-            _,
-            _,
-            _,
-            _,
-            layer2_core::sandbox::AgentLogEntry {
-                kind: AgentLogKind::ConversationOpened { .. },
-                ..
-            },
-            layer2_core::sandbox::AgentLogEntry {
-                kind: AgentLogKind::StatusChanged {
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(
+                &entry.kind,
+                AgentLogKind::ConversationOpened { conversation_id, runtime_generation }
+                    if Some(conversation_id) == first.conversation.conversation_id.as_ref()
+                        && Some(*runtime_generation) == first.conversation.runtime_generation
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(
+                entry.kind,
+                AgentLogKind::StatusChanged {
                     from: AgentStatus::Starting,
-                    to: AgentStatus::Ready,
-                },
-                ..
-            },
-            layer2_core::sandbox::AgentLogEntry {
-                kind: AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::PublishConnection,
-                },
-                ..
-            }
-        ]
-    ));
+                    to: AgentStatus::Ready
+                }
+            ))
+            .count(),
+        1
+    );
     let events = harness
         .store
         .sandbox_events(&first.sandbox_id, 0, 40)
@@ -397,6 +415,7 @@ async fn startup_is_isolated_receipted_published_and_records_runtime_updates() {
     })
     .await
     .expect("runtime update persisted");
+    fixture.database.drop().await.unwrap();
 }
 
 // These first-message fixtures reuse one wall-clock instant for startup steps.

@@ -12,17 +12,12 @@ async fn ready_agent_file_reads_survive_owner_admission_closing() {
         Replica::bind(&uri, &db, &agent, 0, None).await,
         Replica::bind(&uri, &db, &agent, 1, None).await,
     ];
-    let membership = replicas[0]
-        .instance
-        .coordinator
-        .store
-        .membership()
-        .await
-        .unwrap();
-    let selected = &candidates(&agent.id, &membership, None).unwrap()[0].instance_id;
+    let selected =
+        super::super::preferred_member(replicas[0].instance.coordinator.store.as_ref(), &agent.id)
+            .await;
     let owner_index = replicas
         .iter()
-        .position(|replica| replica.instance.coordinator.instance_id == *selected)
+        .position(|replica| replica.instance.coordinator.instance_id == selected)
         .unwrap();
     let owner = &replicas[owner_index];
     let peer = &replicas[1 - owner_index];

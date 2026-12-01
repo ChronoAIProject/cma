@@ -136,11 +136,16 @@ fn apply_live_observation(row: &mut Row, observed: Option<&ObservedSandbox>) {
             row.lifecycle = Some(UsageMetricLifecycle {
                 availability: UsageLifecycleAvailability::Authoritative,
                 status: Some(status),
-                operation_purpose: sandbox
-                    .lifecycle
-                    .operation
-                    .as_ref()
-                    .map(|op| op.purpose_name().to_string()),
+                operation_purpose: sandbox.in_flight_operation().and_then(|op| {
+                    use layer2_core::sandbox::lifecycle::MajorOpKind;
+                    let purpose = match op.op_kind {
+                        MajorOpKind::PauseSandbox => "pause",
+                        MajorOpKind::ReviveSandbox => "revive",
+                        MajorOpKind::UpdateSandboxImage => "image_rotation",
+                        _ => return None,
+                    };
+                    Some(purpose.to_owned())
+                }),
                 parked_runtime_update: Some(runtime_update_parked(sandbox)),
             });
         }

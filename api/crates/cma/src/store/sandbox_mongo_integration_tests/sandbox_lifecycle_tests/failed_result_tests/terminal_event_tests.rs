@@ -1,4 +1,16 @@
 use super::*;
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+    QuiescenceTarget, RollbackCause, TimeoutPersistence,
+};
+use crate::store::sandbox_admission::atomic_create::{
+    create_admission_context, insert_create_with_guard,
+};
+use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::stage_pause;
+use crate::store::sandboxes::{sandbox_document, sandbox_replacement_fields};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::ProvisioningExecution;
 
 pub(super) async fn assert_public_terminal(app: &Router, failed: &Sandbox) {
     let detail = call(app, &failed.id, Method::GET, "owner", StatusCode::OK).await;
@@ -52,152 +64,289 @@ pub(super) async fn assert_public_terminal(app: &Router, failed: &Sandbox) {
     call_path(app, &path, Method::GET, "other", StatusCode::NOT_FOUND).await;
 }
 
-fn failed_successor(claimed: &Sandbox) -> Sandbox {
-    let mut failed = claimed.clone();
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    if claimed.lifecycle.operation.is_some() {
-        failed
-            .fail_lifecycle(
-                "fixture terminal failure".into(),
-                "worker",
-                fence,
-                TWO_MINUTES.into(),
-            )
-            .unwrap();
+async fn admit_terminal_fixture(
+    store: &MongoSandboxStore,
+    parent: &Sandbox,
+    operation: MajorOpKind,
+) -> OperationContext {
+    let mut session = store.client.start_session().await.unwrap();
+    let session = if operation == MajorOpKind::ProvisionSandbox {
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let admitted_at = mongodb::bson::DateTime::now();
+        let ctx = create_admission_context(store, parent, false, admitted_at).unwrap();
+        let document = sandbox_document(parent, 0).unwrap();
+        start_transaction(&mut session).await.unwrap();
+        insert_create_with_guard(
+            store,
+            &mut session,
+            parent,
+            &ctx,
+            document,
+            admitted_at.timestamp_millis(),
+        )
+        .await
+        .unwrap();
+        &mut session
     } else {
-        failed
-            .work
-            .advance("worker", fence, SandboxWorkStep::None, TWO_MINUTES.into())
-            .unwrap();
-        failed
-            .transition(
-                SandboxStatus::Failed,
-                TWO_MINUTES.into(),
-                Some(TypedFailure {
-                    class: "terminal_validation".into(),
-                    detail: "fixture terminal failure".into(),
-                }),
-            )
-            .unwrap();
-    }
-    failed
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let at = layer2_core::now_rfc3339();
+        let (session, _, _) =
+            stage_pause(store, &mut session, parent, "fixture-terminal-pause", &at)
+                .await
+                .unwrap();
+        session
+    };
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    let ctx = store
+        .read_admitted_sandbox_operation(
+            &parent.id,
+            layer2_core::sandbox_shard_id(parent.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .expect("the admitted Sandbox operation must be readable");
+    assert_eq!(ctx.lease.op_kind, operation);
+    ctx
 }
 
-async fn commit_failure(
+async fn expire_fixture_custody(store: &MongoSandboxStore, ctx: &OperationContext) {
+    let result = store
+        .sandboxes
+        .update_one(
+            doc! {
+                "_id": ctx.resource_id(),
+                "op_lease.op_id": &ctx.lease.op_id,
+                "op_lease.op_fence": i64::try_from(ctx.lease.op_fence).unwrap(),
+            },
+            vec![doc! { "$set": {"op_lease.lease_until_ms": {"$toLong": "$$NOW"}} }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.matched_count, 1);
+}
+
+pub(super) async fn commit_failure(
     store: &MongoSandboxStore,
-    claimed: &Sandbox,
+    in_flight: &'static str,
+    ctx: &OperationContext,
     failed: &Sandbox,
-) -> Result<(), SandboxStoreError> {
+    abort_before_commit: bool,
+) -> Confirmed<()> {
+    let authority = QuiescenceAuthority {
+        action_key: ctx.quiescence_key().to_string(),
+        runtime_generation: ctx.runtime_generation,
+        owner_member: ctx.lease.owner_member.clone(),
+        owner_epoch: ctx.owner_epoch,
+    };
+    let evidence = match &ctx.quiescence_target {
+        QuiescenceTarget::Allocation { .. } => QuiescenceEvidence::Allocation {
+            authority,
+            target: ctx.quiescence_target.clone(),
+            late_requests_fenced: true,
+            inventory_complete: true,
+            surviving_pods: 0,
+        },
+        QuiescenceTarget::RetainedRuntime {
+            runtime_id,
+            boot_id,
+            home_identity,
+        } => QuiescenceEvidence::RetainedRuntime {
+            authority,
+            runtime_id: runtime_id.clone(),
+            boot_id: boot_id.clone(),
+            home_identity: home_identity.clone(),
+            suspend_dispatch_closed: true,
+            original_runtime_ready: true,
+        },
+        QuiescenceTarget::AgentSlot { .. } => unreachable!("Sandbox failure has no Agent slot"),
+    };
+    let proof = QuiescenceProof::confirm(ctx, evidence).unwrap();
     let event = SandboxEventKind::Failed {
         failure: failed.failure.clone().unwrap(),
     };
-    if claimed.lifecycle.operation.is_some() {
-        store
-            .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-                guard: SandboxMutationGuard::capture(claimed),
-                sandbox: failed.clone(),
-                agents: vec![],
-                agent_scope: SandboxLifecycleAgentScope::Touched,
-                appended_at: TWO_MINUTES.into(),
-                events: vec![event],
-            })
+    let phases = store.sandbox_phases(in_flight);
+    let write = phases
+        .prepare_phase_r(
+            ctx,
+            proof,
+            RollbackCause::EffectRefused,
+            doc! {"$set": sandbox_replacement_fields(failed).unwrap()},
+            doc! {
+                "event": mongodb::bson::serialize_to_bson(&event).unwrap(),
+                "at": &failed.updated_at,
+            },
+        )
+        .unwrap();
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let result = phases
+        .publish_terminal_in_session(&write, &mut session)
+        .await
+        .unwrap();
+    if result != Confirmed::Applied(()) {
+        session.abort_transaction().await.unwrap();
+        return result;
+    }
+    let appended = crate::store::sandbox_events::append_in_transaction(
+        store,
+        &mut session,
+        &ctx.sandbox_id,
+        failed.updated_at.clone(),
+        event,
+    )
+    .await;
+    assert!(
+        appended.is_ok(),
+        "terminal publication must append its event"
+    );
+
+    if abort_before_commit {
+        session.abort_transaction().await.unwrap();
+        return result;
+    }
+    match commit_transaction(&mut session).await {
+        CommitOutcome::Committed => Confirmed::Applied(()),
+        CommitOutcome::Unknown(error) => phases
+            .confirm_terminal_commit(&session, &write, error)
             .await
-    } else {
-        store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: claimed.revision,
-                sandbox: Box::new(failed.clone()),
-                event_at: TWO_MINUTES.into(),
-                event,
-            })
-            .await
+            .unwrap(),
+        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+            panic!("terminal write failed: {error}")
+        }
     }
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguous_commit() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    for lifecycle in [false, true] {
+    for initial in [true, false] {
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let app_name = format!("cma-terminal-event-{suffix}");
-        let name = format!("cma_2536_terminal_{suffix}");
+        let name = format!("cma_terminal_{suffix}");
         let admin = Client::with_uri_str(&uri).await.unwrap();
         let mut options = ClientOptions::parse(&uri).await.unwrap();
         options.app_name = Some(app_name.clone());
         let client = Client::with_options(options).unwrap();
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-        let mut original = sandbox("sbx_terminal_event");
-        original.status = SandboxStatus::Installing;
-        original.work = SandboxWorkState::new(SandboxWorkStep::RunInstall, MINUTE.into());
-        if lifecycle {
-            original.status = SandboxStatus::Active;
-            original.work.step = SandboxWorkStep::None;
-        }
-        store.create_sandbox(original.clone()).await.unwrap();
-        if lifecycle {
-            store
-                .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-                    original.id.clone(),
-                    original.owner.clone(),
-                    MINUTE.into(),
-                    None,
-                ))
+        let (mut parent, status, operation) = if initial {
+            let mut parent = provisioning_sandbox("sbx_terminal_event");
+            parent.hydrate_operation_lease(None);
+            (parent, "provisioning", MajorOpKind::ProvisionSandbox)
+        } else {
+            (
+                MongoSandboxStore::retained_pause_fixture_sandbox(),
+                "pausing",
+                MajorOpKind::PauseSandbox,
+            )
+        };
+        let execution = ProvisioningExecution {
+            command_timeout_seconds: 20,
+            total_timeout_seconds: 30,
+            clone_depth: 2,
+        };
+        parent.work = SandboxWorkState::settled(parent.updated_at.clone());
+        parent.work.execution = Some(execution);
+        let mut stale = admit_terminal_fixture(&store, &parent, operation).await;
+        let phases = store.sandbox_phases(status);
+        assert_eq!(
+            phases
+                .mark_fencing_rollback(&stale, Some(RollbackCause::EffectRefused))
                 .await
-                .unwrap();
-        }
-        let claimed = store
-            .claim_sandbox_work(
-                &original.id,
-                "worker",
-                TWO_MINUTES.into(),
-                work_lease_deadline(),
+                .unwrap(),
+            Confirmed::Applied(RollbackCause::EffectRefused)
+        );
+        stale.lease.phase = OpExecPhase::FencingRollback;
+        expire_fixture_custody(&store, &stale).await;
+        let expired = store
+            .read_admitted_sandbox_operation(
+                &parent.id,
+                layer2_core::sandbox_shard_id(parent.id.as_str()),
             )
             .await
             .unwrap()
             .unwrap();
-        let failed = failed_successor(&claimed);
-        let before_events = store.sandbox_events(&original.id, 0, 200).await.unwrap();
-        let mut stale = claimed.clone();
-        stale.revision -= 1;
-        assert!(commit_failure(&store, &stale, &failed_successor(&stale))
+        let Confirmed::Applied(ctx) = phases
+            .claim_expired_operation(&expired, "fixture-successor", expired.owner_epoch + 1)
             .await
-            .is_err());
+            .unwrap()
+        else {
+            panic!("the successor must acquire the expired rollback lease");
+        };
+        let observed = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        assert_eq!(observed.operation_lease(), Some(&ctx.lease));
+        let events_before = store.sandbox_events(&parent.id, 0, 200).await.unwrap();
+        let timestamp = layer2_core::now_rfc3339();
+        let mut failed = observed.clone();
+        failed.lifecycle.home_recovery = None;
+        let failure = TypedFailure {
+            class: "terminal_validation".into(),
+            detail: "fixture terminal failure".into(),
+        };
+        failed
+            .transition(SandboxStatus::Failed, timestamp, Some(failure))
+            .unwrap();
         assert_eq!(
-            store.get_sandbox(&original.id).await.unwrap(),
-            Some(claimed.clone())
+            commit_failure(&store, status, &stale, &failed, false).await,
+            Confirmed::StaleFence
         );
         assert_eq!(
-            store.sandbox_events(&original.id, 0, 200).await.unwrap(),
-            before_events
+            commit_failure(&store, status, &ctx, &failed, true).await,
+            Confirmed::Applied(())
+        );
+        assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(observed));
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 200).await.unwrap(),
+            events_before
         );
 
-        admin.database("admin").run_command(doc! {
-            "configureFailPoint": "failCommand", "mode": { "times": 5_i32 },
-            "data": { "failCommands": ["commitTransaction"], "appName": &app_name,
-                "writeConcernError": { "code": 50_i32, "codeName": "MaxTimeMSExpired", "errmsg": "injected ambiguous terminal commit" } },
-        }).await.unwrap();
-        let result = commit_failure(&store, &claimed, &failed).await;
+        let admin = admin.database("admin");
         admin
-            .database("admin")
-            .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": {"times":5_i32},
+                "data": {"failCommands":["commitTransaction"], "appName":&app_name,
+                    "writeConcernError":{"code":50_i32,"codeName":"MaxTimeMSExpired",
+                    "errmsg":"injected ambiguous terminal commit"}},
+            })
             .await
             .unwrap();
-        result.unwrap();
-        let events = store.sandbox_events(&original.id, 0, 200).await.unwrap();
-        assert_eq!(events.len(), before_events.len() + 1);
-        let retry = commit_failure(&store, &claimed, &failed).await;
-        assert!(matches!(retry, Ok(()) | Err(SandboxStoreError::Conflict)));
-        assert_eq!(
-            store.sandbox_events(&original.id, 0, 200).await.unwrap(),
-            events
-        );
+        let uncertain = commit_failure(&store, status, &ctx, &failed, false).await;
+        admin
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+            .await
+            .unwrap();
+        assert_eq!(uncertain, Confirmed::Replayed(()));
+
         let fresh = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+        let persisted = fresh.get_sandbox(&parent.id).await.unwrap().unwrap();
+        let events = fresh.sandbox_events(&parent.id, 0, 200).await.unwrap();
+        assert_eq!(events.len(), events_before.len() + 1);
+        assert!(events.starts_with(&events_before));
+        assert_eq!(persisted, failed);
+        assert_eq!(persisted.runtime, parent.runtime);
+        assert_eq!(persisted.lifecycle.home, parent.lifecycle.home);
+        assert_eq!(persisted.work.execution, Some(execution));
+        assert_eq!(persisted.operation_lease(), Some(&ctx.lease));
         assert_eq!(
-            fresh.get_sandbox(&failed.id).await.unwrap(),
-            Some(failed.clone())
+            commit_failure(&fresh, status, &ctx, &failed, false).await,
+            Confirmed::Replayed(())
+        );
+        let mut altered = failed.clone();
+        altered.failure.as_mut().unwrap().detail = "different terminal result".into();
+        assert_eq!(
+            commit_failure(&fresh, status, &ctx, &altered, false).await,
+            Confirmed::Superseded
+        );
+        assert_eq!(
+            fresh.get_sandbox(&parent.id).await.unwrap(),
+            Some(persisted)
+        );
+        assert_eq!(
+            fresh.sandbox_events(&parent.id, 0, 200).await.unwrap(),
+            events
         );
         assert_public_terminal(&router(fresh), &failed).await;
         client.database(&name).drop().await.unwrap();

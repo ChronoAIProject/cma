@@ -1,6 +1,6 @@
 //! Process-local scheduling only. Holds add protection; they never grant authority.
 use layer2_core::{sandbox::Sandbox, SandboxId, SubjectId};
-use layer3_adapter::RuntimeObservation;
+use layer3_adapter::{agent_sandbox::NativePoolClaim, HomeVolumeAttachment, RuntimeObservation};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::{
@@ -22,9 +22,17 @@ struct Hold {
     attempts: u32,
     ready_at: Instant,
     reason: &'static str,
+    resources: BindingResources,
+    diagnostic: Option<Diagnostic>,
+}
+
+#[derive(Default)]
+pub(super) struct BindingResources {
     ids: BTreeSet<String>,
     handles: BTreeSet<String>,
-    diagnostic: Option<Diagnostic>,
+    volumes: BTreeSet<String>,
+    storage_generations: BTreeSet<String>,
+    claims: BTreeSet<String>,
 }
 
 struct Diagnostic {
@@ -35,10 +43,27 @@ struct Diagnostic {
 }
 
 #[path = "reconciliation_binding_observation.rs"]
-mod observation;
+pub(super) mod observation;
 
-impl Hold {
+impl BindingResources {
     fn protect(&mut self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
+        self.include_sandbox(sandbox);
+        self.include_runtime_aliases(inventory);
+    }
+
+    pub(super) fn from_global_authority<'a>(
+        sandboxes: impl IntoIterator<Item = &'a Sandbox>,
+        inventory: &[RuntimeObservation],
+    ) -> Self {
+        let mut resources = Self::default();
+        for sandbox in sandboxes {
+            resources.include_sandbox(sandbox);
+        }
+        resources.include_runtime_aliases(inventory);
+        resources
+    }
+
+    pub(super) fn include_sandbox(&mut self, sandbox: &Sandbox) {
         self.ids.insert(sandbox.id.to_string());
         for binding in sandbox
             .runtime
@@ -47,9 +72,48 @@ impl Hold {
         {
             self.handles.insert(binding.runtime_id.clone());
         }
-        if let Some(home) = &sandbox.lifecycle.home {
+        for home in sandbox.lifecycle.home.iter().chain(
+            sandbox
+                .lifecycle
+                .superseded_homes
+                .iter()
+                .map(|entry| &entry.home),
+        ) {
             self.ids.insert(home.request.sandbox_id.clone());
+            self.volumes.insert(home.request.volume_id.clone());
+            if let Some(receipt) = &home.receipt {
+                self.storage_generations
+                    .insert(receipt.storage_generation.clone());
+                if let Some(origin) = &receipt.native_authority {
+                    self.claims.insert(origin.claim.uid.clone());
+                }
+            }
+            if let Some(claim) = home
+                .native_pool
+                .as_ref()
+                .and_then(|pool| pool.claim.as_ref())
+            {
+                self.claims.insert(claim.uid.clone());
+            }
         }
+    }
+
+    pub(super) fn include_quarantined(
+        &mut self,
+        ids: BTreeSet<String>,
+        handles: BTreeSet<String>,
+        volumes: BTreeSet<String>,
+        storage_generations: BTreeSet<String>,
+        claims: BTreeSet<String>,
+    ) {
+        self.ids.extend(ids);
+        self.handles.extend(handles);
+        self.volumes.extend(volumes);
+        self.storage_generations.extend(storage_generations);
+        self.claims.extend(claims);
+    }
+
+    pub(super) fn include_runtime_aliases(&mut self, inventory: &[RuntimeObservation]) {
         // A conflicting handle can advertise a different logical owner. Protect
         // its claim/home too, rather than interpreting the mismatch as orphanhood.
         for runtime in inventory {
@@ -57,6 +121,94 @@ impl Hold {
                 self.ids.insert(runtime.sandbox_id.clone());
             }
         }
+    }
+
+    pub(super) fn protects_runtime(&self, runtime: &RuntimeObservation) -> bool {
+        self.ids.contains(&runtime.sandbox_id) || self.handles.contains(runtime.handle.as_str())
+    }
+
+    pub(super) fn protects_home(&self, home: &HomeVolumeAttachment) -> bool {
+        self.ids.contains(&home.request.sandbox_id)
+            || self.volumes.contains(&home.request.volume_id)
+            || self
+                .storage_generations
+                .contains(&home.receipt.storage_generation)
+            || home
+                .receipt
+                .native_authority
+                .as_ref()
+                .is_some_and(|origin| self.claims.contains(&origin.claim.uid))
+    }
+
+    pub(super) fn protects_claim(&self, claim: &NativePoolClaim) -> bool {
+        self.ids.contains(&claim.request.home.sandbox_id)
+            || self.volumes.contains(&claim.request.home.volume_id)
+            || self.claims.contains(&claim.uid)
+    }
+}
+
+pub(super) const RUNTIME_PROOF_AGE: Duration = Duration::from_secs(5);
+const RELEASES_PER_PROOF: usize = 32;
+
+pub(super) struct RuntimeProof {
+    live_sandboxes: HashSet<String>,
+    exact_sandbox: Option<String>,
+    valid_until: Instant,
+    remaining: usize,
+}
+
+impl RuntimeProof {
+    pub(super) fn new(runtimes: Vec<RuntimeObservation>, started_at: Instant) -> Self {
+        Self {
+            live_sandboxes: runtimes
+                .into_iter()
+                .map(|runtime| runtime.sandbox_id)
+                .collect(),
+            exact_sandbox: None,
+            valid_until: started_at + RUNTIME_PROOF_AGE,
+            remaining: RELEASES_PER_PROOF,
+        }
+    }
+
+    pub(super) fn for_candidate(sandbox_id: String, present: bool, started_at: Instant) -> Self {
+        let live_sandboxes = if present {
+            HashSet::from([sandbox_id.clone()])
+        } else {
+            HashSet::new()
+        };
+        Self {
+            live_sandboxes,
+            exact_sandbox: Some(sandbox_id),
+            valid_until: started_at + RUNTIME_PROOF_AGE,
+            remaining: 1,
+        }
+    }
+
+    pub(super) fn is_current_for(&self, sandbox_id: &str) -> bool {
+        self.remaining != 0
+            && Instant::now() < self.valid_until
+            && self
+                .exact_sandbox
+                .as_deref()
+                .is_none_or(|exact| exact == sandbox_id)
+    }
+
+    pub(super) fn fleet_expired(&self) -> bool {
+        self.exact_sandbox.is_none() && Instant::now() >= self.valid_until
+    }
+
+    pub(super) fn candidate_expired(&self, sandbox_id: &str) -> bool {
+        self.remaining != 0
+            && self.exact_sandbox.as_deref() == Some(sandbox_id)
+            && Instant::now() >= self.valid_until
+    }
+
+    pub(super) fn protects(&self, sandbox_id: &str) -> bool {
+        self.live_sandboxes.contains(sandbox_id)
+    }
+
+    pub(super) fn consume(&mut self) {
+        self.remaining -= 1;
     }
 }
 
@@ -89,8 +241,7 @@ impl BindingHolds {
             attempts: 0,
             ready_at: Instant::now(),
             reason: "cancelled",
-            ids: BTreeSet::new(),
-            handles: BTreeSet::new(),
+            resources: BindingResources::default(),
             diagnostic: self
                 .diagnostics_enabled
                 .load(Ordering::Relaxed)
@@ -104,7 +255,7 @@ impl BindingHolds {
                     adapter_unavailable: false,
                 }),
         });
-        hold.protect(sandbox, inventory);
+        hold.resources.protect(sandbox, inventory);
         if Instant::now() < hold.ready_at {
             return None;
         }
@@ -130,7 +281,7 @@ impl BindingHolds {
 
     pub(super) fn observe_inventory(&self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
         if let Some(hold) = self.holds.lock().unwrap().get_mut(&sandbox.id) {
-            hold.protect(sandbox, inventory);
+            hold.resources.protect(sandbox, inventory);
         }
     }
 
@@ -139,7 +290,7 @@ impl BindingHolds {
             .lock()
             .unwrap()
             .values()
-            .any(|hold| hold.ids.contains(id))
+            .any(|hold| hold.resources.ids.contains(id))
     }
 
     pub(super) fn held_sandbox_ids(&self) -> HashSet<String> {
@@ -147,15 +298,33 @@ impl BindingHolds {
         let mut ids = HashSet::with_capacity(holds.len());
         for (id, hold) in holds.iter() {
             ids.insert(id.to_string());
-            ids.extend(hold.ids.iter().cloned());
+            ids.extend(hold.resources.ids.iter().cloned());
         }
         ids
     }
 
     pub(super) fn protects_runtime(&self, runtime: &RuntimeObservation) -> bool {
-        self.holds.lock().unwrap().values().any(|hold| {
-            hold.ids.contains(&runtime.sandbox_id) || hold.handles.contains(runtime.handle.as_str())
-        })
+        self.holds
+            .lock()
+            .unwrap()
+            .values()
+            .any(|hold| hold.resources.protects_runtime(runtime))
+    }
+
+    pub(super) fn protects_home(&self, home: &HomeVolumeAttachment) -> bool {
+        self.holds
+            .lock()
+            .unwrap()
+            .values()
+            .any(|hold| hold.resources.protects_home(home))
+    }
+
+    pub(super) fn protects_claim(&self, claim: &NativePoolClaim) -> bool {
+        self.holds
+            .lock()
+            .unwrap()
+            .values()
+            .any(|hold| hold.resources.protects_claim(claim))
     }
 
     pub(super) fn failed(&self, id: &SandboxId, reason: &'static str) {
@@ -215,6 +384,7 @@ impl BindingAttempt<'_> {
             .unwrap()
             .get_mut(&self.id)
             .unwrap()
+            .resources
             .protect(sandbox, inventory);
     }
     pub(super) fn complete(mut self) {

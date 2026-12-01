@@ -34,6 +34,10 @@ impl RuntimeError {
         }
     }
 
+    pub(crate) fn diagnostic(&self) -> String {
+        format!("{}: {}", self.code, self.detail)
+    }
+
     pub(crate) fn response(self, operation: WireOperation) -> ResponseFrame {
         ResponseFrame::Failure(WireFailure {
             operation,

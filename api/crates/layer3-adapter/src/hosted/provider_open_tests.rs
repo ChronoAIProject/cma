@@ -1,6 +1,5 @@
 use super::*;
 use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
-use std::sync::atomic::Ordering;
 
 #[tokio::test]
 async fn open_pins_one_endpoint_and_retires_the_authenticated_link() {
@@ -15,7 +14,7 @@ async fn transport_overrides_renderer_shared_policy_in_both_directions() {
 }
 
 #[tokio::test]
-async fn owned_open_negotiates_once_and_keeps_lease_on_link() {
+async fn owned_open_and_attachment_each_negotiate_and_keep_a_lease_on_link() {
     open_with_output_policy(false, false, true, false).await;
 }
 
@@ -28,8 +27,8 @@ async fn open_with_output_policy(shared: bool, retained: bool, owned: bool, resu
     let (_, negotiations) = measure_open(shared, retained, owned, resume, Duration::ZERO).await;
     assert_eq!(
         negotiations,
-        usize::from(owned),
-        "one initial negotiation covers the runtime Open and ACP connection"
+        usize::from(owned) * if resume { 1 } else { 2 },
+        "the runtime confirms attachment custody"
     );
 }
 
@@ -71,62 +70,56 @@ async fn measure_open(
     let authority = TestAuthority::new(7);
     let expected_owner = authority.owner();
     let handle = RuntimeHandle::new("runtime-1");
-    let launch = AgentLaunch {
-        operation_id: "agent:agent-1:open:v1".into(),
-        request_sha256: "a".repeat(64),
-        agent_id: AgentSlot::new("agent-1"),
-        cwd: "/workspace".into(),
-        home: "/agent-home".into(),
-        program: "codex-acp".into(),
-        args: Vec::new(),
-        env: BTreeMap::new(),
-    };
-    let fenced = FencedRequest::new(9, launch.clone());
-    let control_response = ResponseFrame::OpenAgent(FencedReceipt::new(
-        9,
-        AgentOpenReceipt {
-            operation_id: launch.operation_id.clone(),
-            request_sha256: launch.request_sha256.clone(),
-            agent_id: launch.agent_id.clone(),
-            cwd: launch.cwd.clone(),
-            home: launch.home.clone(),
-            conversation_id: None,
-        },
-    ));
-
+    let (request, control_response) = super::super::open::open_fixture();
+    let expected_request = request.clone();
+    let expected = control_response.clone();
+    let first_cursor = if resume { 3 } else { 1 };
+    let stream = uuid::Uuid::from_u128(1);
     let runtime = listener().await;
     let runtime_address = runtime.local_addr().expect("runtime address");
     let websocket_request = Arc::new(StdMutex::new(None));
     let observed_websocket = Arc::clone(&websocket_request);
     let runtime_task = tokio::spawn(async move {
-        let (mut control, control_request) = loop {
+        let mut control_request = None;
+        let mut confirmations = 0;
+        let websocket = loop {
             let (mut stream, _) = runtime.accept().await.unwrap();
-            let request = read_request(&mut stream).await;
-            let text = String::from_utf8_lossy(&request);
-            if text.starts_with("POST /proxy/3001/runtime/control ") {
-                assert_eq!(text.contains(&expected_owner.header().unwrap()), owned);
-                break (stream, request);
+            let mut method = [0; 4];
+            assert_eq!(stream.peek(&mut method).await.unwrap(), 4);
+            if &method == b"GET " {
+                break stream;
             }
-            assert!(owned, "legacy Open must not negotiate ownership");
-            let response = if text.lines().next().unwrap().contains("/challenge ") {
-                serde_json::json!({
-                    "protocol": 1, "nonce": uuid::Uuid::new_v4(),
-                    "valid_for_ms": crate::owner_protocol::RECEIVER_LEASE_MS,
-                })
+            let request = request_text(read_request(&mut stream).await);
+            let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+            if headers.starts_with("POST /proxy/3001/runtime/agents/open-complete ") {
+                assert_eq!(headers.contains(&expected_owner.header().unwrap()), owned);
+                assert_eq!(
+                    serde_json::from_str::<crate::wire::v4::OpenAgentCompleteRequest>(body)
+                        .unwrap(),
+                    expected_request
+                );
+                assert!(control_request.replace(request).is_none());
+                stream
+                    .write_all(&json_response(&control_response))
+                    .await
+                    .unwrap();
             } else {
-                assert!(text.lines().next().unwrap().contains("/confirm "));
-                serde_json::json!({"protocol": 1, "owner": expected_owner})
-            };
-            tokio::time::sleep(receiver_delay).await;
-            stream.write_all(&json_response(&response)).await.unwrap();
+                assert!(owned);
+                let response = if headers.lines().next().unwrap().contains("/challenge ") {
+                    serde_json::json!({
+                        "protocol": 1, "nonce": uuid::Uuid::new_v4(),
+                        "valid_for_ms": crate::owner_protocol::RECEIVER_LEASE_MS,
+                    })
+                } else {
+                    assert!(headers.lines().next().unwrap().contains("/confirm "));
+                    confirmations += 1;
+                    serde_json::json!({"protocol": 1, "owner": expected_owner})
+                };
+                tokio::time::sleep(receiver_delay).await;
+                stream.write_all(&json_response(&response)).await.unwrap();
+            }
+            stream.shutdown().await.unwrap();
         };
-        control
-            .write_all(&json_response(&control_response))
-            .await
-            .expect("control response writes");
-        control.shutdown().await.expect("control response closes");
-
-        let (websocket, _) = runtime.accept().await.expect("WebSocket accepts");
         let mut websocket = tokio_tungstenite::accept_hdr_async(
             websocket,
             move |request: &Request, response: Response| {
@@ -148,11 +141,15 @@ async fn measure_open(
             "t": "ready", "wireVersion": 1,
             "lanes": ["ctl", "conv"], "agentId": "agent-1",
         });
-        if retained || owned {
-            ready["outputAcknowledgement"] = serde_json::json!({
-                "version": 1, "streamId": uuid::Uuid::from_u128(1),
-            });
+        ready["outputAcknowledgement"] = serde_json::json!({ "version": 1, "streamId": stream });
+        let mut boundary = super::super::open::fixture_ready_boundary(stream);
+        if resume {
+            boundary["boundary"]["acknowledged_through"] = (first_cursor - 1).into();
+            boundary["boundary"]["observed_through"] = (first_cursor - 1).into();
+            boundary["boundary"]["first_retained"] = first_cursor.into();
+            boundary["acknowledgedPayloadSha256"] = "b".repeat(64).into();
         }
+        ready["reattachedOutput"] = boundary;
         if owned {
             ready["managerOwnership"] = serde_json::json!({
                 "protocol": crate::owner_protocol::OWNER_PROTOCOL_VERSION,
@@ -165,36 +162,29 @@ async fn measure_open(
             .expect("Ready sends");
         let initialize = receive_websocket_json(&mut websocket).await;
         assert_eq!(initialize["method"], "initialize");
-        answer_policy(
+        reply_at(
             &mut websocket,
+            first_cursor,
             &initialize,
             serde_json::json!({}),
-            retained || owned,
-            1,
         )
         .await;
         let session = receive_websocket_json(&mut websocket).await;
+        assert_eq!(session["method"], "session/load");
+        assert_eq!(session["params"]["sessionId"], "conversation-1");
         assert_eq!(
-            session["method"],
-            if resume {
-                "session/load"
-            } else {
-                "session/new"
-            }
+            session["params"]["cwd"],
+            control_response.receipt.resources.worktree_path
         );
-        if resume {
-            assert_eq!(session["params"]["sessionId"], "conversation-1");
-        }
-        answer_policy(
+        reply_at(
             &mut websocket,
+            first_cursor + 1,
             &session,
             serde_json::json!({ "sessionId": "conversation-1" }),
-            retained || owned,
-            2,
         )
         .await;
         if retained {
-            retained_frame(&mut websocket, 3, serde_json::json!({
+            retained_frame(&mut websocket, first_cursor + 2, serde_json::json!({
                 "jsonrpc": "2.0", "method": "session/update", "params": {
                     "sessionId": "conversation-1", "update": {
                         "sessionUpdate": "agent_message_chunk", "content": {"type":"text", "text":"shared payload"},
@@ -208,7 +198,7 @@ async fn measure_open(
                 _ => {}
             }
         }
-        control_request
+        (control_request, confirmations)
     });
 
     let provider = listener().await;
@@ -216,69 +206,84 @@ async fn measure_open(
     let endpoint = serde_json::json!({
         "endpoint": format!("{runtime_address}/proxy/3001"),
     });
-    let provider_task = spawn_http(provider, json_response(&endpoint));
-    let factory: Arc<dyn CheckpointArchiveStoreFactory> = Arc::new(RecordingFactory::default());
-    let transport = ProviderHostedControlTransport::new(
-        SandboxClient::new(format!("http://{provider_address}"), "provider-secret"),
-        factory,
-    )
+    let provider_task = serve_endpoint(provider, endpoint, if resume { 1 } else { 2 });
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{provider_address}"),
+        "provider-secret",
+    ))
     .expect("transport builds")
     .with_shared_runtime_output(shared);
     let (updates, mut received) = tokio::sync::mpsc::channel(4);
 
-    let opening = transport.open_agent(
-        &handle,
-        fenced,
-        resume.then(|| "conversation-1".into()),
-        HostedAgentOpenSettings {
-            coordinated_ingress: false,
-            retained_json: false,
-            bounded_raw_output: false,
-            bounded_permission_state: false,
-            output_json_budget: true, // Disabled transport overrides renderer policy.
-            shared_runtime_output: !shared,
-            already_initialized_error: None,
-            open_completion: None,
-            context_refresh: None,
-            permission_mode: None,
-            own_credential: false,
-            channel_tool: None,
-            provider_tool: None,
-            access_tool: None,
-            recovered_prompt: None,
-            recovered_context_sequence: None,
-        },
-        updates,
-    );
+    transport
+        .bind_runtime(&handle, "logical-sandbox")
+        .await
+        .unwrap();
+    let opening = async {
+        let receipt = if resume {
+            expected.clone()
+        } else {
+            let mutation = crate::hosted::HostedMutation::OpenComplete(request.clone());
+            match transport.exchange_mutation(&handle, &mutation).await? {
+                crate::hosted::HostedMutationReceipt::OpenComplete(receipt) => receipt,
+                _ => panic!("expected OpenComplete receipt"),
+            }
+        };
+        assert_eq!(receipt, expected);
+        let mut settings = super::super::open::attachment_settings();
+        settings.output_json_budget = true;
+        settings.shared_runtime_output = !shared;
+        let attachment = transport.attach_agent(
+            &handle,
+            &receipt.receipt.resources.agent_id,
+            receipt.authority_fence,
+            receipt.receipt.conversation_id.0.as_ref(),
+            &receipt.receipt.resources.worktree_path,
+            settings,
+            updates,
+        );
+        if resume {
+            crate::hosted::with_hosted_attachment_identity(
+                crate::hosted::HostedAttachmentIdentity {
+                    runtime: handle.clone(),
+                    slot: receipt.receipt.resources.agent_id.clone(),
+                    authority_fence: receipt.authority_fence,
+                    boot_id: request.provenance.as_ref().unwrap().runtime.boot_id.clone(),
+                    rt_op_id: receipt.receipt.rt_op_id.clone(),
+                    conversation_id: receipt.receipt.conversation_id.clone(),
+                    stream_id: Some(stream),
+                },
+                attachment,
+            )
+            .await
+        } else {
+            attachment.await
+        }
+    };
     let started = std::time::Instant::now();
     let result = if owned {
         scope(authority.clone(), opening).await
     } else {
         opening.await
     };
-    let (channel, receipt) = result.expect("agent opens through concrete transport");
+    let channel = result.expect("agent attaches through concrete transport");
     let elapsed = started.elapsed();
     assert_eq!(channel.conversation_id.as_deref(), Some("conversation-1"));
+    let (bridge, has_ownership) = {
+        let state = transport.state.lock().await;
+        assert_eq!(state.links.len(), 1);
+        let link = state.links.values().next().unwrap();
+        (Arc::clone(&link.bridge), link._ownership.is_some())
+    };
     assert_eq!(
-        receipt.receipt.conversation_id, channel.conversation_id,
-        "control receipt is completed only after ACP handshake"
+        *bridge.output_progress().await.unwrap().borrow(),
+        first_cursor - 1,
+        "Ready initializes durable output progress before any local ACK"
     );
-    assert_eq!(transport.state.lock().await.links.len(), 1);
-    assert_eq!(
-        transport
-            .state
-            .lock()
-            .await
-            .links
-            .values()
-            .next()
-            .unwrap()
-            ._ownership
-            .is_some(),
-        owned,
-    );
-    if retained {
-        for cursor in 1..=3 {
+    assert_eq!(has_ownership, owned);
+    if retained || resume {
+        let last_cursor = first_cursor + 1 + u64::from(retained);
+        for cursor in first_cursor..=last_cursor {
             let update = tokio::time::timeout(Duration::from_secs(2), received.recv())
                 .await
                 .unwrap()
@@ -287,7 +292,7 @@ async fn measure_open(
                 panic!("retained receipt required")
             };
             assert_eq!(receipt.source.cursor, cursor);
-            if cursor == 3 {
+            if retained && cursor == last_cursor {
                 let effect = update.expect("domain effect required");
                 assert_eq!(effect.is_shared(), shared);
                 assert_eq!(std::ptr::eq(&*effect, &*effect.clone()), shared);
@@ -295,30 +300,73 @@ async fn measure_open(
         }
     }
 
-    let provider_request = request_text(provider_task.await.expect("provider fixture completes"));
-    assert!(provider_request
-        .starts_with("GET /v1/sandboxes/runtime-1/endpoints/9090?use_server_proxy=true HTTP/1.1"));
+    provider_task.await.expect("provider fixture completes");
     transport
         .retire(&handle)
         .await
         .expect("runtime links retire");
     assert!(transport.state.lock().await.links.is_empty());
-    let control_request = request_text(runtime_task.await.expect("runtime fixture completes"));
-    assert!(control_request.starts_with("POST /proxy/3001/runtime/control HTTP/1.1"));
-    assert!(control_request
-        .to_ascii_lowercase()
-        .contains("open-sandbox-api-key: provider-secret"));
+    let (control_request, confirmations) = runtime_task.await.expect("runtime fixture completes");
+    if let Some(request) = control_request {
+        assert!(!resume);
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("open-sandbox-api-key: provider-secret"));
+    } else {
+        assert!(resume);
+    }
     assert_eq!(
-        websocket_request
-            .lock()
-            .expect("WebSocket request record lock")
-            .as_ref(),
-        Some(&(
-            "/proxy/3001/runtime/agents/agent-1/conversation?outputAck=1".into(),
-            Some("provider-secret".into()),
-        ))
+        confirmations,
+        if owned {
+            if resume {
+                1
+            } else {
+                2
+            }
+        } else {
+            0
+        }
     );
-    (elapsed, authority.renewals.load(Ordering::SeqCst))
+    let (observed, auth) = websocket_request
+        .lock()
+        .expect("WebSocket request record lock")
+        .take()
+        .unwrap();
+    let (path, query) = observed.split_once('?').unwrap();
+    assert_eq!(path, "/proxy/3001/runtime/agents/agent-1/conversation");
+    assert_eq!(auth.as_deref(), Some("provider-secret"));
+    let query: std::collections::BTreeMap<_, _> =
+        url::form_urlencoded::parse(query.as_bytes()).collect();
+    assert_eq!(
+        query.get("outputAck").map(|value| value.as_ref()),
+        Some("1")
+    );
+    assert_eq!(query.get("bootId").unwrap(), &"c".repeat(32));
+    assert_eq!(query.get("rtOpId").unwrap(), &"a".repeat(64));
+    assert_eq!(query.get("conversationId").unwrap(), "conversation-1");
+    assert_eq!(
+        query.get("streamId").map(|value| value.as_ref()),
+        resume.then_some(stream.to_string()).as_deref()
+    );
+    (elapsed, confirmations)
+}
+
+async fn reply_at(
+    socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    cursor: u64,
+    request: &serde_json::Value,
+    result: serde_json::Value,
+) {
+    retained_frame(
+        socket,
+        cursor,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": request["id"],
+            "result": result,
+        }),
+    )
+    .await;
 }
 
 async fn retained_frame(
@@ -333,41 +381,27 @@ async fn retained_frame(
     socket.send(Message::Binary(frame)).await.unwrap();
 }
 
-async fn answer_policy(
-    socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    request: &serde_json::Value,
-    result: serde_json::Value,
-    retained: bool,
-    cursor: u64,
-) {
-    if retained {
-        retained_frame(
-            socket,
-            cursor,
-            serde_json::json!({"jsonrpc":"2.0", "id":request["id"], "result":result}),
-        )
-        .await;
-    } else {
-        answer_websocket(socket, request, result).await;
-    }
+pub(super) fn serve_endpoint_twice(
+    listener: tokio::net::TcpListener,
+    endpoint: serde_json::Value,
+) -> tokio::task::JoinHandle<()> {
+    serve_endpoint(listener, endpoint, 2)
 }
 
-async fn answer_websocket(
-    socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    request: &serde_json::Value,
-    result: serde_json::Value,
-) {
-    let mut frame = vec![crate::hosted::acp::LANE_CONVERSATION];
-    frame.extend(
-        serde_json::to_vec(&serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": request["id"].clone(),
-            "result": result,
-        }))
-        .expect("ACP response serializes"),
-    );
-    socket
-        .send(Message::Binary(frame))
-        .await
-        .expect("ACP response sends");
+fn serve_endpoint(
+    listener: tokio::net::TcpListener,
+    endpoint: serde_json::Value,
+    requests: usize,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        for _ in 0..requests {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = request_text(read_request(&mut stream).await);
+            assert!(request.starts_with(
+                "GET /v1/sandboxes/runtime-1/endpoints/9090?use_server_proxy=true HTTP/1.1"
+            ));
+            stream.write_all(&json_response(&endpoint)).await.unwrap();
+            stream.shutdown().await.unwrap();
+        }
+    })
 }

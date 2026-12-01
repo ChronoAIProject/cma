@@ -1,112 +1,66 @@
-#[cfg(test)]
 use std::future::Future;
-use std::sync::{Arc, Weak};
-#[cfg(test)]
-use std::time::Duration;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use layer2_core::agent_ownership::{execution_authority, WorkScope};
-#[cfg(test)]
+use layer2_core::profiles::ModelAccess;
 use layer2_core::sandbox::store::AgentWorkMutation;
-use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
-#[cfg(test)]
 use layer2_core::sandbox::{Agent, AgentLogKind, Sandbox};
-#[cfg(test)]
-use layer3_adapter::{ConversationChannel, ConversationUpdate};
-#[cfg(test)]
+use layer3_adapter::{AgentOpenRequest, ConversationChannel, ConversationUpdate};
 use tokio::sync::mpsc;
 
-#[cfg(test)]
-use super::startup_support::UPDATE_BUFFER;
-use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
-#[cfg(test)]
-use super::support::{adapter_failure, bump_log_sequence, claimed_fence, WorkerFailure};
-use super::{AgentWorker, ConnectionSweep};
-use crate::sandbox::live_agents::LiveAgentTarget;
-use crate::store::MongoSandboxStore;
+use super::support::{
+    adapter_failure, bump_log_sequence, claimed_fence, AgentContext, WorkerFailure,
+};
+use super::AgentWorker;
 
-struct ScopedConnections {
-    worker: Weak<AgentWorker>,
-    store: Arc<MongoSandboxStore>,
-}
+const UPDATE_BUFFER: usize = 256;
 
 impl AgentWorker {
-    pub(crate) fn scoped_connections(
-        self: &Arc<Self>,
-        store: Arc<MongoSandboxStore>,
-    ) -> Arc<dyn ScopedAgentConnections> {
-        Arc::new(ScopedConnections {
-            worker: Arc::downgrade(self),
-            store,
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl ScopedAgentConnections for ScopedConnections {
-    async fn reconcile_in(
+    pub(super) async fn attach_retained_startup(
         &self,
-        scope: &WorkScope<'_>,
+        agent: &mut Agent,
+        context: &AgentContext,
+        authority_fence: u64,
+        request: &AgentOpenRequest,
         now: SystemTime,
-    ) -> Result<usize, SandboxStoreError> {
-        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
-        worker
-            .reconcile_scoped_connections(self.store.as_ref(), scope, now)
-            .await
-    }
-
-    async fn reconcile_slice_in(
-        &self,
-        scope: &WorkScope<'_>,
-        now: SystemTime,
-        sweep: &mut ConnectionSweep,
-    ) -> Result<bool, SandboxStoreError> {
-        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
-        worker
-            .reconcile_scoped_connection_slice(self.store.as_ref(), scope, now, sweep)
-            .await
-    }
-
-    async fn attach_ready(
-        &self,
-        claim: &AgentOperationClaim,
-        receipt: &AgentStartupReady,
-    ) -> Result<(), SandboxStoreError> {
-        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
-        let startup = claim
-            .startup
-            .as_deref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let authority = execution_authority()
-            .filter(|authority| {
-                authority.token.agent_id == receipt.agent_id
-                    && Some(authority.token.epoch) == startup.receiver_epoch
-                    && authority.is_current()
-            })
-            .ok_or(SandboxStoreError::Conflict)?;
-        let target = LiveAgentTarget {
-            agent_id: receipt.agent_id.clone(),
-            conversation_id: receipt.conversation_id.clone(),
-            runtime_generation: receipt.runtime_generation,
+    ) -> Result<(ConversationChannel, mpsc::Receiver<ConversationUpdate>), WorkerFailure> {
+        let (updates, receiver) = mpsc::channel(UPDATE_BUFFER);
+        let budget = if context.sandbox.profile.content.model_access == ModelAccess::OwnCredentials
+        {
+            self.config.sign_in_timeout
+        } else {
+            self.config.open_timeout
         };
-        worker
-            .attach_runtime_witness(
-                self.store.as_ref(),
-                &authority,
-                &target,
-                &startup.sandbox.id,
-                Some((startup, receipt)),
+        let conversation_id = agent.work.warm_conversation_id.clone().ok_or_else(|| {
+            WorkerFailure::terminal(
+                "prepared_agent_conversation_missing",
+                "the completed Sandbox transfer must identify its retained conversation",
             )
-            .await?;
-        if startup.first_command.is_some() {
-            worker.wake_command_scheduler(&receipt.agent_id);
-        }
-        Ok(())
+        })?;
+        let attachment = async {
+            let channel = self
+                .dependencies
+                .adapter
+                .reconnect_agent(
+                    &context.runtime,
+                    authority_fence,
+                    request,
+                    &conversation_id,
+                    updates,
+                )
+                .await?;
+            if channel.conversation_id.as_deref() != Some(conversation_id.as_str()) {
+                return Err(layer3_adapter::AdapterError::Rejected(
+                    "retained startup attachment returned a different conversation".into(),
+                ));
+            }
+            Ok(channel)
+        };
+        let opening =
+            layer3_adapter::agent_sandbox::RuntimeWorkloadClass::Continuity.scope(attachment);
+        self.await_startup_open(agent, &context.sandbox, receiver, opening, budget, now)
+            .await
     }
-}
 
-#[cfg(test)]
-impl AgentWorker {
     pub(in crate::sandbox) async fn await_startup_open<F>(
         &self,
         agent: &mut Agent,
@@ -212,7 +166,6 @@ impl AgentWorker {
     }
 }
 
-#[cfg(test)]
 fn classify_startup_update(
     update: &ConversationUpdate,
     received: &mut usize,
@@ -242,7 +195,6 @@ fn classify_startup_update(
     })
 }
 
-#[cfg(test)]
 fn prepend_updates(
     buffered: Vec<ConversationUpdate>,
     mut receiver: mpsc::Receiver<ConversationUpdate>,
@@ -272,8 +224,7 @@ fn prepend_updates(
     output
 }
 
-#[cfg(test)]
-fn publication_failure(error: SandboxStoreError) -> WorkerFailure {
+fn publication_failure(error: layer2_core::sandbox::store::SandboxStoreError) -> WorkerFailure {
     WorkerFailure::retryable("agent_startup_notice_unavailable", error.to_string())
 }
 

@@ -4,10 +4,9 @@ use std::time::Duration;
 use crate::sandbox::agent_worker::{CapacityRecoveryReconnect, ReconnectAction};
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome, AgentConnectionRecoveryRequest,
-    AgentLifecycleStore, SandboxStoreError,
+    AgentConnectionRecoveryCandidate, AgentLifecycleStore, SandboxStoreError,
 };
-use layer2_core::{now_rfc3339, AgentId};
+use layer2_core::AgentId;
 
 use super::{LiveAgentRegistry, RegistryEntry};
 use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
@@ -104,8 +103,11 @@ impl DurableAgentConnectionLossHandler {
                     return;
                 }
             };
-            if current.conversation.conversation_id.as_deref() != Some(&attachment.conversation_id)
-                || current.conversation.runtime_generation != Some(attachment.runtime_generation)
+            let Some(candidate) = AgentConnectionRecoveryCandidate::from_agent(&current) else {
+                return;
+            };
+            if candidate.conversation_id != attachment.conversation_id
+                || candidate.runtime_generation != attachment.runtime_generation
                 || current.work.next_fence <= attachment.authority_fence
                 // A newer lifecycle claim owns recovery once the previously
                 // held work completes.
@@ -148,41 +150,9 @@ impl DurableAgentConnectionLossHandler {
                     }
                 }
             }
-            let request = AgentConnectionRecoveryRequest {
-                agent_id: attachment.agent_id.clone(),
-                conversation_id: attachment.conversation_id.clone(),
-                runtime_generation: attachment.runtime_generation,
-                expected_revision: current.revision,
-                expected_work_step: current.work.step,
-                expected_authority_fence: Some(attachment.authority_fence),
-                requested_at: now_rfc3339(),
-                cause: AgentConnectionRecoveryCause::UpdateStreamLost,
-            };
-            match self.store.schedule_agent_connection_recovery(request).await {
-                Ok(
-                    AgentConnectionRecoveryOutcome::Scheduled
-                    | AgentConnectionRecoveryOutcome::AlreadyScheduled
-                    | AgentConnectionRecoveryOutcome::NotEligible,
-                ) => return,
-                Ok(AgentConnectionRecoveryOutcome::Superseded)
-                | Err(SandboxStoreError::Conflict) => tokio::task::yield_now().await,
-                Err(SandboxStoreError::Unavailable(detail)) => {
-                    tracing::warn!(
-                        agent_id = %attachment.agent_id,
-                        %detail,
-                        "agent connection recovery scheduling is unavailable"
-                    );
-                    tokio::time::sleep(RECOVERY_RETRY_DELAY).await;
-                }
-                Err(error) => {
-                    tracing::error!(
-                        agent_id = %attachment.agent_id,
-                        %error,
-                        "agent connection recovery scheduling failed"
-                    );
-                    return;
-                }
-            }
+            // The scoped connection sweep rediscovers the retained attachment
+            // and takes fresh ownership before reconnecting it.
+            return;
         }
     }
 }

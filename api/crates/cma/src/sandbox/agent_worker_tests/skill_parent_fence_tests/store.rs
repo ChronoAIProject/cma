@@ -47,19 +47,20 @@ impl ProbeStore {
                     .await
                     .unwrap()
                     .unwrap();
-                let revision = parent.revision;
                 if matches!(self.case, Case::ParentPause) {
-                    parent
-                        .begin_pause(rfc3339_at(SystemTime::now()), None)
-                        .unwrap();
+                    parent = self
+                        .inner
+                        .admit_parent_pause_fixture(&parent, "skill-parent-pause", "fixture-member")
+                        .await;
                 } else {
+                    let revision = parent.revision;
                     parent.runtime.as_mut().unwrap().runtime_id = "replacement-runtime".into();
                     parent.revision += 1;
+                    self.inner
+                        .save_sandbox(revision, parent.clone())
+                        .await
+                        .unwrap();
                 }
-                self.inner
-                    .save_sandbox(revision, parent.clone())
-                    .await
-                    .unwrap();
                 assert_eq!(
                     self.inner.get_sandbox(&parent.id).await.unwrap(),
                     Some(parent)
@@ -178,6 +179,14 @@ impl ProbeStore {
                         AgentStatus::Stopped,
                         "actual cleanup must finish before Delete admission"
                     );
+                    assert!(
+                        self.inner
+                            .read_owner_stop_acknowledgement(&stopped)
+                            .await
+                            .unwrap()
+                            .is_some(),
+                        "Delete must follow the guarded Stop acknowledgement"
+                    );
                     self.inner
                         .schedule_agent_delete(AgentDeleteRequest {
                             target: AgentControlTarget::from(&stopped),
@@ -221,12 +230,6 @@ impl AgentWorkerStore for ProbeStore {
         page: &PageRequest,
     ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
         self.inner.live_agent_connections(page).await
-    }
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        self.inner.schedule_agent_connection_recovery(request).await
     }
     async fn due_agent_work(
         &self,

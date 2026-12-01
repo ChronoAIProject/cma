@@ -18,11 +18,11 @@ async fn bootstrap_only_confirmed_due_workspace_release_requests_rediscovery() {
     assert_eq!(outcome, ScheduleOutcome::RediscoverDueWait);
     assert_eq!(started.elapsed(), Duration::from_secs(1));
     let released = h.stored(&agent.id).await;
-    assert_eq!(released.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(released.status, AgentStatus::Starting);
+    assert!(released.has_no_runtime_effects());
     assert_eq!(released.work.next_fence, agent.work.next_fence + 1);
     assert!(released.work.lease.is_none());
-    assert!(released.work.is_due(&rfc3339_at(h.now + started.elapsed())));
-    assert!(released.has_no_runtime_effects());
+    assert!(released.work.ready_at <= rfc3339_at(h.now + started.elapsed()));
     assert_eq!(h.backend.requests().await.len(), before);
 
     fixture.ready().await;
@@ -83,6 +83,9 @@ async fn bootstrap_stopped_or_unclaimed_workspace_wait_does_not_request_rediscov
     );
     assert_eq!(result.unwrap(), ScheduleOutcome::Completed);
     let stopped = h.stored(&agent.id).await;
-    assert_ne!(stopped.work.step, AgentWorkStep::WaitForWorkspace);
+    assert!(matches!(
+        stopped.status,
+        AgentStatus::Stopping | AgentStatus::Stopped
+    ));
     assert_eq!(h.backend.requests().await.len(), before);
 }
