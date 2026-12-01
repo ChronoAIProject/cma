@@ -18,7 +18,9 @@ use layer2_core::binding_diagnostics::{
 };
 use layer2_core::{
     agent_ownership::WorkScope,
-    sandbox::{lifecycle::ActiveOpLease, RuntimeBinding, SandboxStatus, SandboxStoreError},
+    sandbox::{
+        lifecycle::ActiveOpLease, RuntimeBinding, SandboxHome, SandboxStatus, SandboxStoreError,
+    },
     sandbox_shard_id,
 };
 use layer3_adapter::RuntimeStatus;
@@ -29,6 +31,7 @@ use tokio::sync::{watch, Notify};
 
 /// Facts carried across the provider call. The caller fences current membership
 /// in the same transaction and dispatches recovery only after confirmed commit.
+#[derive(Clone, Copy)]
 pub(in crate::sandbox::reconciliation) struct BindingObservation<'a> {
     pub sandbox: &'a Sandbox,
     pub lease: Option<&'a ActiveOpLease>,
@@ -196,11 +199,11 @@ impl BindingObservation<'_> {
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let row = sandboxes
             .find_one(self.row_filter(&next)?)
-            .projection(doc! { "record.runtime": 1 })
+            .projection(binding_projection())
             .read_concern(ReadConcern::majority())
             .await
             .map_err(mongo_error)?;
-        matches_runtime(row, next.runtime.as_ref())
+        matches_binding(row, &next)
     }
 
     fn row_filter(&self, sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
@@ -220,7 +223,6 @@ impl BindingObservation<'_> {
                 doc! { "runtime_generation": signed(self.generation, "runtime generation")? },
                 lease,
                 doc! { "status": value(&sandbox.status)? },
-                doc! { "record.lifecycle.home": value(&sandbox.lifecycle.home)? },
                 doc! { "status": { "$nin": ["failed", "retiring", "retired"] } },
             ],
         })
@@ -252,11 +254,11 @@ impl BindingObservation<'_> {
         };
         let row = sandboxes
             .find_one(self.row_filter(sandbox)?)
-            .projection(doc! { "record.runtime": 1 })
+            .projection(binding_projection())
             .session(&mut *session)
             .await
             .map_err(|error| guard_error(error.into()))?;
-        if !matches_runtime(row, Some(runtime))? {
+        if !matches_binding(row, sandbox)? {
             return Ok(Publication::Superseded);
         }
 
@@ -309,22 +311,38 @@ impl BindingObservation<'_> {
     }
 }
 
-fn matches_runtime(
-    row: Option<Document>,
-    expected: Option<&RuntimeBinding>,
-) -> Result<bool, SandboxStoreError> {
+fn binding_projection() -> Document {
+    doc! { "record.runtime": 1, "record.lifecycle.home": 1 }
+}
+
+fn matches_binding(row: Option<Document>, expected: &Sandbox) -> Result<bool, SandboxStoreError> {
+    #[derive(serde::Deserialize)]
+    struct Binding {
+        runtime: Option<RuntimeBinding>,
+        lifecycle: Option<Lifecycle>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Lifecycle {
+        home: Option<SandboxHome>,
+    }
+
     let Some(row) = row else {
         return Ok(false);
     };
-    // Mongo appends a newly written boot_id. Compare the decoded binding
-    // because embedded-document equality also compares BSON key order.
-    let runtime = row
-        .get_document("record")
-        .and_then(|record| record.get_document("runtime"))
+    let Some(record) = row.get("record") else {
+        return Ok(false);
+    };
+    // Decode under the same revision and fence so BSON key order and omitted
+    // compatibility defaults do not affect the comparison.
+    let observed: Binding = bson::deserialize_from_bson(record.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let observed: RuntimeBinding = bson::deserialize_from_document(runtime.clone())
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    Ok(expected == Some(&observed))
+    Ok(observed.runtime == expected.runtime
+        && observed
+            .lifecycle
+            .as_ref()
+            .and_then(|lifecycle| lifecycle.home.as_ref())
+            == expected.lifecycle.home.as_deref())
 }
 
 fn value<T: serde::Serialize>(value: &T) -> Result<Bson, SandboxStoreError> {

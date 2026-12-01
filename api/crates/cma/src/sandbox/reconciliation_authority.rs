@@ -442,6 +442,9 @@ pub(super) mod binding_fixture {
         } else {
             None
         };
+        observation()
+            .exercise_fixture_bindings(&publisher, &scope, false)
+            .await;
         let publishing_at = Instant::now();
         let result = publisher.publish_binding(&scope, observation()).await;
         if let Some(initial_failures) = initial_failures {
@@ -451,6 +454,10 @@ pub(super) mod binding_fixture {
                 .await
                 .unwrap();
             assert!(failure_count(&reply) > initial_failures);
+            assert_eq!(timed_out_commit().await.unwrap(), Publication::Published);
+            observation()
+                .exercise_fixture_bindings(&publisher, &scope, true)
+                .await;
             assert_eq!(timed_out_commit().await.unwrap(), Publication::Published);
             assert!(futures_util::FutureExt::now_or_never(wake.notified()).is_none());
         }
