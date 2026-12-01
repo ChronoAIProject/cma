@@ -109,6 +109,14 @@ impl MetricsWorkers {
             enabled,
         })
     }
+
+    pub(crate) fn with_measured_member(mut self, member: Option<&str>) -> Self {
+        self.measured = self
+            .measured
+            .map(|capture| capture.with_measured_member(member));
+        self
+    }
+
     pub(crate) fn router(&self) -> axum::Router {
         layer1_public::rest::sandbox_metrics_router(MetricsService::new(self.store.clone()))
     }

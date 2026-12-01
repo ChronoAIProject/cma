@@ -40,6 +40,8 @@ pub(super) async fn background(
             stores.sandbox_model.clone(),
         ),
         usage: crate::usage_billing::UsageWorkers::new(stores, config)?,
-        usage_metrics: crate::sandbox_metrics::MetricsWorkers::new(config, capacity).await?,
+        usage_metrics: crate::sandbox_metrics::MetricsWorkers::new(config, capacity)
+            .await?
+            .with_measured_member(stores.sandbox_model.agent_manager_instance()),
     })
 }

@@ -177,6 +177,28 @@ pub(super) async fn record(
     expected_source: (u64, u64),
     mode: impl Into<UsageObservation>,
 ) -> Result<(), TransactionEventError> {
+    record_observation(
+        store,
+        session,
+        sandbox,
+        source_seq,
+        at,
+        expected_source,
+        mode,
+    )
+    .await
+    .map(|_| ())
+}
+
+async fn record_observation(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox: &Sandbox,
+    source_seq: u64,
+    at: &str,
+    expected_source: (u64, u64),
+    mode: impl Into<UsageObservation>,
+) -> Result<Option<UsageEvent>, TransactionEventError> {
     let recorded = record_collections(
         (&store.sandbox_usage, &store.sandbox_usage_events),
         session,
@@ -187,10 +209,13 @@ pub(super) async fn record(
         mode,
     )
     .await?;
-    if let (Some(capture), Some((state, event))) = (&store.usage_capture, recorded) {
+    let Some((state, event)) = recorded else {
+        return Ok(None);
+    };
+    if let Some(capture) = &store.usage_capture {
         capture.record(session, &state, &event, sandbox).await?;
     }
-    Ok(())
+    Ok(Some(event))
 }
 
 pub(super) async fn record_collections(
@@ -216,6 +241,15 @@ pub(super) async fn record_collections(
         .map(read_state)
         .transpose()
         .map_err(TransactionEventError::Domain)?;
+    if let Some(previous) = &previous {
+        let created_at =
+            layer2_core::sandbox_usage::timestamp(&sandbox.created_at).map_err(|error| {
+                TransactionEventError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+            })?;
+        if previous.owner != sandbox.owner || previous.created_at != created_at {
+            return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+        }
+    }
     // Compare the usage watermark with the aggregate BEFORE this write. Legacy
     // replicas can mutate it during the first rolling overlap; their missing
     // allocation edges must never be charged as one continuous known interval.
@@ -246,13 +280,18 @@ pub(super) async fn record_collections(
         return Ok(None);
     };
     let document = state_document(&state).map_err(TransactionEventError::Domain)?;
-    if previous.is_some() {
-        collections
+    if let Some(previous) = previous {
+        let revision = signed(previous.revision, "usage revision")
+            .map_err(|why| TransactionEventError::Domain(SandboxStoreError::Corrupt(why)))?;
+        let updated = collections
             .0
-            .replace_one(doc! { "_id": sandbox.id.as_str() }, document)
+            .replace_one(doc! { "_id": sandbox.id.as_str(), "owner": sandbox.owner.as_str(), "revision": revision }, document)
             .session(&mut *session)
             .await
             .map_err(TransactionEventError::Driver)?;
+        if updated.matched_count != 1 {
+            return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+        }
     } else {
         collections
             .0

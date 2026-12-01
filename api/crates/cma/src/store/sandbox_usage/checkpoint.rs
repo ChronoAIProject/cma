@@ -5,8 +5,78 @@ use crate::store::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{
+    side_write_with_generation, GuardedWriteError, TransitionOutcome,
+};
 use futures_util::TryStreamExt;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
+use mongodb::bson::Bson;
 use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UsageCheckpointAuthority {
+    sandbox_id: String,
+    owner: String,
+    created_at: String,
+    retired: bool,
+    generation: Option<u64>,
+    operation: Option<(String, u64)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum UsageCheckpointOutcome {
+    Recorded(Box<UsageEvent>),
+    Unchanged,
+    Superseded,
+}
+
+impl UsageCheckpointAuthority {
+    fn projection() -> Document {
+        doc! {
+            "_id": 1, "owner": 1, "record.created_at": 1,
+            "runtime_generation": 1, "op_lease": 1, "status": 1,
+        }
+    }
+
+    pub(in crate::store) fn read(row: &Document) -> Result<Self, SandboxStoreError> {
+        let generation = match row.get("runtime_generation") {
+            Some(Bson::Int32(value)) => Some(i64::from(*value)),
+            Some(Bson::Int64(value)) => Some(*value),
+            None | Some(Bson::Null) => None,
+            _ => {
+                return Err(SandboxStoreError::Corrupt(
+                    "invalid usage generation".into(),
+                ))
+            }
+        };
+        let generation = generation
+            .map(|generation| unsigned(generation, "usage runtime generation"))
+            .transpose()
+            .map_err(SandboxStoreError::Corrupt)?;
+        let operation = match row.get("op_lease") {
+            None | Some(Bson::Null) => None,
+            Some(value) => {
+                let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(value.clone())
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                Some((lease.op_id, lease.op_fence))
+            }
+        };
+        let invalid =
+            |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+        Ok(Self {
+            sandbox_id: row.get_str("_id").map_err(invalid)?.into(),
+            owner: row.get_str("owner").map_err(invalid)?.into(),
+            created_at: row
+                .get_document("record")
+                .and_then(|record| record.get_str("created_at"))
+                .map_err(invalid)?
+                .into(),
+            retired: row.get_str("status").map_err(invalid)? == SandboxStatus::Retired.as_str(),
+            generation,
+            operation,
+        })
+    }
+}
 
 impl MongoSandboxStore {
     pub(crate) fn spawn_usage_meter(
@@ -42,19 +112,18 @@ impl MongoSandboxStore {
             let mut cursor = self
                 .sandboxes
                 .find(doc! { "_id": { "$gt": &after } })
-                .projection(doc! { "_id": 1 })
+                .projection(UsageCheckpointAuthority::projection())
                 .sort(doc! { "_id": 1 })
                 .limit(100)
                 .await
                 .map_err(unavailable)?;
             let mut count = 0;
             while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
-                let id = document
-                    .get_str("_id")
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                self.checkpoint_usage_one(id, &layer2_core::now_rfc3339())
+                let at = layer2_core::now_rfc3339();
+                let authority = UsageCheckpointAuthority::read(&document)?;
+                self.checkpoint_usage_at(&authority.sandbox_id, &at, false, &authority)
                     .await?;
-                after = id.to_owned();
+                after = authority.sandbox_id;
                 count += 1;
             }
             if count < 100 {
@@ -64,6 +133,7 @@ impl MongoSandboxStore {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn checkpoint_usage_one(
         &self,
         id: &str,
@@ -78,21 +148,57 @@ impl MongoSandboxStore {
         at: &str,
         funded: bool,
     ) -> Result<(), SandboxStoreError> {
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! {"_id": id})
+            .projection(UsageCheckpointAuthority::projection())
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(());
+        };
+        let authority = UsageCheckpointAuthority::read(&row)?;
+        match self.checkpoint_usage_at(id, at, funded, &authority).await? {
+            UsageCheckpointOutcome::Recorded(_) | UsageCheckpointOutcome::Unchanged => Ok(()),
+            UsageCheckpointOutcome::Superseded => Err(SandboxStoreError::Conflict),
+        }
+    }
+
+    /// Publish usage under a captured source and report only committed accounting.
+    pub(crate) async fn checkpoint_usage_at(
+        &self,
+        id: &str,
+        at: &str,
+        funded: bool,
+        authority: &UsageCheckpointAuthority,
+    ) -> Result<UsageCheckpointOutcome, SandboxStoreError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
             start_transaction(&mut session).await.map_err(unavailable)?;
-            let result = checkpoint(self, &mut session, id, at, funded).await;
-            match result {
-                Ok(()) => {}
-                Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_guarded().await;
-                    continue;
-                }
-                Err(TransactionEventError::Driver(error)) => return Err(unavailable(error)),
-                Err(TransactionEventError::Domain(error)) => return Err(error),
-            }
+            let outcome =
+                match checkpoint_in(self, &mut session, id, at, funded, Some(authority)).await {
+                    Ok(
+                        outcome @ (UsageCheckpointOutcome::Unchanged
+                        | UsageCheckpointOutcome::Superseded),
+                    ) => {
+                        let _ = session.abort_guarded().await;
+                        return Ok(outcome);
+                    }
+                    Ok(outcome) => outcome,
+                    Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
+                        let _ = session.abort_guarded().await;
+                        continue;
+                    }
+                    Err(error) => {
+                        let _ = session.abort_guarded().await;
+                        return Err(match error {
+                            TransactionEventError::Driver(error) => unavailable(error),
+                            TransactionEventError::Domain(error) => error,
+                        });
+                    }
+                };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(()),
+                CommitOutcome::Committed => return Ok(outcome),
                 CommitOutcome::Retry(_) => continue,
                 // Retry on the next sweep with the same source records. A committed
                 // interval will already have advanced last_observed_at.
@@ -112,6 +218,22 @@ pub(in crate::store) async fn checkpoint(
     at: &str,
     funded: bool,
 ) -> Result<(), TransactionEventError> {
+    match checkpoint_in(store, session, id, at, funded, None).await? {
+        UsageCheckpointOutcome::Recorded(_) | UsageCheckpointOutcome::Unchanged => Ok(()),
+        UsageCheckpointOutcome::Superseded => {
+            Err(TransactionEventError::Domain(SandboxStoreError::Conflict))
+        }
+    }
+}
+
+async fn checkpoint_in(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    id: &str,
+    at: &str,
+    funded: bool,
+    captured: Option<&UsageCheckpointAuthority>,
+) -> Result<UsageCheckpointOutcome, TransactionEventError> {
     use TransactionEventError::{Domain, Driver};
     let Some(document) = store
         .sandboxes
@@ -120,15 +242,34 @@ pub(in crate::store) async fn checkpoint(
         .await
         .map_err(Driver)?
     else {
-        return Ok(());
+        return Ok(if captured.is_some() {
+            UsageCheckpointOutcome::Superseded
+        } else {
+            UsageCheckpointOutcome::Unchanged
+        });
     };
+    let current = UsageCheckpointAuthority::read(&document).map_err(Domain)?;
+    if captured.is_some_and(|captured| captured != &current) {
+        tracing::debug!(
+            sandbox_id = id,
+            "usage checkpoint superseded by runtime authority"
+        );
+        return Ok(UsageCheckpointOutcome::Superseded);
+    }
     let sandbox = crate::store::sandboxes::read_sandbox(&document).map_err(Domain)?;
+    // An observation made after retirement can still meter retained home
+    // storage. The captured retirement state rejects callbacks from before it.
+    if let Some(generation) = current.generation.filter(|_| !current.retired) {
+        if !fence_runtime_usage(&store.sandboxes, session, id, generation).await? {
+            return Ok(UsageCheckpointOutcome::Superseded);
+        }
+    }
     let seq = document
         .get_i64("last_seq")
         .map_err(|error| Domain(SandboxStoreError::Corrupt(error.to_string())))?;
     let seq = unsigned(seq, "sandbox sequence")
         .map_err(|error| Domain(SandboxStoreError::Corrupt(error)))?;
-    record(
+    let event = record_observation(
         store,
         session,
         &sandbox,
@@ -143,7 +284,32 @@ pub(in crate::store) async fn checkpoint(
             UsageObservation::Checkpoint
         },
     )
+    .await?;
+    Ok(event.map_or(UsageCheckpointOutcome::Unchanged, |event| {
+        UsageCheckpointOutcome::Recorded(Box::new(event))
+    }))
+}
+
+pub(in crate::store) async fn fence_runtime_usage(
+    collection: &mongodb::Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    generation: u64,
+) -> Result<bool, TransactionEventError> {
+    use TransactionEventError::{Domain, Driver};
+    let outcome = side_write_with_generation(
+        collection,
+        session,
+        id,
+        generation,
+        doc! {"$inc":{"runtime_usage_write_guard":1_i64}},
+    )
     .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => Driver(error),
+        GuardedWriteError::Invalid(error) => Domain(SandboxStoreError::Corrupt(error)),
+    })?;
+    Ok(outcome == TransitionOutcome::Applied)
 }
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())

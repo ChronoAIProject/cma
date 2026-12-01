@@ -232,15 +232,7 @@ impl ControlPlaneComposition {
             },
             runtime::lifecycle_config(config, worker_holder.clone(), ownership.clone(), &stores),
         )?;
-        if let (Some(manager), Some(capture)) =
-            (&agent_manager, sandbox_lifecycle.capture_drain.take())
-        {
-            manager.register_retirement_capture(capture)?;
-        }
         sandbox_lifecycle.register_inline_lifecycle(lifecycle_drain);
-        if auth.retirement_wake_enabled() {
-            sandbox_lifecycle.enable_retirement_wakes(stores.sandbox_model.clone());
-        }
         let (admin, binding_diagnostics) = binding_diagnostics::compose(
             config,
             &agent_manager,
@@ -324,7 +316,7 @@ impl ControlPlaneComposition {
             sandbox_policy,
             broker,
             resource_access.clone(),
-            worker_holder,
+            worker_holder.clone(),
             access::ToolServices {
                 ownership,
                 cancel_wake,
@@ -428,6 +420,7 @@ impl ControlPlaneComposition {
             usage,
             usage_metrics,
         } = usage::background(config, &stores, adapters.runtime_capacity).await?;
+        let usage_metrics = usage_metrics.with_measured_member(Some(&worker_holder));
         let resource_routes = resource_routes.merge(usage_metrics.router());
         let tool_routes = agent_access.tool_routes.merge(provider_tool_routes);
         let tool_routes = routes::tools(tool_routes, &auth, config)?;
