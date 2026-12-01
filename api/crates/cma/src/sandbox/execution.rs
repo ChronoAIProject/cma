@@ -38,6 +38,7 @@ pub(crate) enum CreatePath {
 #[async_trait::async_trait]
 pub(crate) trait SandboxOperationEffects: Send + Sync {
     type Receipt: Send;
+    type RollbackReceipt: Send;
 
     async fn create(
         &self,
@@ -58,7 +59,7 @@ pub(crate) trait SandboxOperationEffects: Send + Sync {
     async fn fence_and_confirm(
         &self,
         ctx: &OperationContext,
-    ) -> Result<Option<QuiescenceProof>, ExecError>;
+    ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError>;
 
     async fn commit_phase_c(
         &self,
@@ -70,6 +71,7 @@ pub(crate) trait SandboxOperationEffects: Send + Sync {
         &self,
         ctx: &OperationContext,
         proof: QuiescenceProof,
+        receipt: Self::RollbackReceipt,
         cause: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 }
@@ -126,10 +128,12 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                 },
                 async |rollback| self.effects.fence_and_confirm(rollback).await,
                 async |receipt| self.effects.commit_phase_c(ctx, receipt).await,
-                async |proof, cause| {
+                async |(proof, receipt), cause| {
                     let mut rollback = ctx.clone();
                     rollback.lease.phase = OpExecPhase::FencingRollback;
-                    self.effects.commit_phase_r(&rollback, proof, cause).await
+                    self.effects
+                        .commit_phase_r(&rollback, proof, receipt, cause)
+                        .await
                 },
             )
             .await
@@ -197,6 +201,7 @@ mod tests {
     #[async_trait::async_trait]
     impl SandboxOperationEffects for Execution {
         type Receipt = ();
+        type RollbackReceipt = u64;
 
         async fn create(
             &self,
@@ -232,7 +237,7 @@ mod tests {
         async fn fence_and_confirm(
             &self,
             ctx: &OperationContext,
-        ) -> Result<Option<QuiescenceProof>, ExecError> {
+        ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError> {
             self.record("r2");
             assert_eq!(ctx.lease.phase, OpExecPhase::FencingRollback);
             Ok(QuiescenceProof::confirm(
@@ -249,7 +254,8 @@ mod tests {
                     inventory_complete: true,
                     surviving_pods: usize::from(self.pending),
                 },
-            ))
+            )
+            .map(|proof| (proof, ctx.runtime_generation)))
         }
 
         async fn commit_phase_c(
@@ -266,9 +272,11 @@ mod tests {
             &self,
             ctx: &OperationContext,
             proof: QuiescenceProof,
+            generation: Self::RollbackReceipt,
             _: RollbackCause,
         ) -> Result<Confirmed<()>, SandboxStoreError> {
             assert!(proof.matches(ctx));
+            assert_eq!(generation, ctx.runtime_generation);
             self.record("r3");
             Ok(Confirmed::Applied(()))
         }

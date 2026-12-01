@@ -125,6 +125,7 @@ pub(super) mod fenced_rollback {
     #[async_trait::async_trait]
     impl SandboxOperationEffects for TimedOutRevive {
         type Receipt = ();
+        type RollbackReceipt = ();
 
         async fn create(&self, _: &OperationContext, _: CreatePath) -> Result<(), PhaseBError> {
             panic!("unexpected creation");
@@ -147,7 +148,7 @@ pub(super) mod fenced_rollback {
         async fn fence_and_confirm(
             &self,
             ctx: &OperationContext,
-        ) -> Result<Option<QuiescenceProof>, ExecError> {
+        ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError> {
             let observed = read_operation(&self.store, ctx).await;
             assert_eq!(observed.lease.phase, OpExecPhase::FencingRollback);
             assert_eq!(observed.lease.op_fence, ctx.lease.op_fence);
@@ -155,7 +156,8 @@ pub(super) mod fenced_rollback {
             Ok(allocation_proof(
                 ctx,
                 usize::from(matches!(self.provider, ProviderState::PodPresent)),
-            ))
+            )
+            .map(|proof| (proof, ())))
         }
         async fn commit_phase_c(
             &self,
@@ -168,6 +170,7 @@ pub(super) mod fenced_rollback {
             &self,
             ctx: &OperationContext,
             proof: QuiescenceProof,
+            _: Self::RollbackReceipt,
             cause: RollbackCause,
         ) -> Result<Confirmed<()>, SandboxStoreError> {
             assert!(proof.matches(ctx));
