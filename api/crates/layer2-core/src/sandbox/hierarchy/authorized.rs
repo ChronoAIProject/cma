@@ -1,7 +1,7 @@
 use super::*;
 use crate::resource_access::{
-    AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessStoreError,
-    ResourceCapability, ResourceLineage, ResourceOwner, ResourceTarget,
+    AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
+    ResourceAccessStoreError, ResourceCapability, ResourceLineage, ResourceOwner, ResourceTarget,
 };
 use futures_util::future::BoxFuture;
 
@@ -133,13 +133,7 @@ impl HierarchyReadService {
             }
             tokio::time::timeout(
                 std::time::Duration::from_secs(15),
-                self.access()?.authorize(
-                    context,
-                    credential,
-                    target,
-                    ResourceCapability::ViewDetails,
-                    AccessPurpose::Read,
-                ),
+                self.authorize_resource(context, credential, target)?,
             )
             .await
             .map_err(|_| {
@@ -147,6 +141,23 @@ impl HierarchyReadService {
             })?
             .map_err(access_error)
         })
+    }
+
+    // Construct the resource-access future outside the timeout's polling frame.
+    fn authorize_resource<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        target: &'a ResourceTarget,
+    ) -> Result<BoxFuture<'a, Result<AuthorizedResource, ResourceAccessError>>, HierarchyReadError>
+    {
+        Ok(Box::pin(self.access()?.authorize(
+            context,
+            credential,
+            target,
+            ResourceCapability::ViewDetails,
+            AccessPurpose::Read,
+        )))
     }
     async fn personal(
         &self,
@@ -167,15 +178,16 @@ impl HierarchyReadService {
         held: &'a AuthorizedResource,
         target: &'a ResourceTarget,
     ) -> BoxFuture<'a, Result<(), HierarchyReadError>> {
+        let validation = self.access().map(|access| {
+            Box::pin(access.validate_read_result(held, target, ResourceCapability::ViewDetails))
+        });
         Box::pin(async move {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(15),
-                self.access()?
-                    .validate_read_result(held, target, ResourceCapability::ViewDetails),
-            )
-            .await
-            .map_err(|_| HierarchyReadError::Unavailable("hierarchy validation timed out".into()))?
-            .map_err(access_error)
+            tokio::time::timeout(std::time::Duration::from_secs(15), validation?)
+                .await
+                .map_err(|_| {
+                    HierarchyReadError::Unavailable("hierarchy validation timed out".into())
+                })?
+                .map_err(access_error)
         })
     }
 
