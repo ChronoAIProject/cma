@@ -1,6 +1,8 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, type RefObject } from 'react';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
+
+export type FileCreationKind = 'file' | 'directory';
 
 export function fileNameIssue(name: string): string | undefined {
   if (
@@ -17,6 +19,7 @@ export function fileNameIssue(name: string): string | undefined {
 
 export function FileCreateForm({
   kind,
+  inputRef,
   renameFrom,
   name,
   busy,
@@ -24,7 +27,8 @@ export function FileCreateForm({
   onCancel,
   onCreate,
 }: {
-  readonly kind: 'file' | 'directory';
+  readonly kind: FileCreationKind;
+  readonly inputRef?: RefObject<HTMLInputElement | null>;
   readonly renameFrom?: string;
   readonly name: string;
   readonly busy: boolean;
@@ -35,7 +39,8 @@ export function FileCreateForm({
   const renaming = renameFrom !== undefined;
   const label = renaming ? 'New file name' : kind === 'directory' ? 'Folder name' : 'File name';
   const errorId = useId();
-  const input = useRef<HTMLInputElement>(null);
+  const localInput = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? localInput;
   const issue =
     fileNameIssue(name) ??
     (renaming && /[\u007f-\u009f]/u.test(name)
@@ -56,7 +61,7 @@ export function FileCreateForm({
         {label}
         <Input
           ref={input}
-          autoFocus={renaming}
+          autoFocus={renaming || inputRef !== undefined}
           aria-label={label}
           aria-invalid={issue ? true : undefined}
           aria-describedby={issue ? errorId : undefined}

@@ -26,6 +26,7 @@ import { canPreviewFile, FilePreview, imageType, textContent } from './FilePrevi
 import { ImagePreview } from './ImagePreview';
 import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
+import { useFileCreation } from './useFileCreation';
 import { FILE_RENAMED_NOTICE, useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
@@ -85,22 +86,21 @@ export function FileExplorer({
   const [busy, setBusy] = useState(false);
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
-  const [create, setCreate] = useState<'file' | 'directory'>();
-  const [name, setName] = useState('');
   const [confirm, setConfirm] = useState<{
     text: string;
     action: (currentFile?: AgentFileEntry) => void;
   }>();
   const toolbar = useRef<FileToolbarFocus>(null);
+  const { create, name, setName, inputRef, clearCreation, openCreation, cancelCreation } =
+    useFileCreation(toolbar);
   const lifetime = useRef<AbortController | undefined>(undefined);
   const listingRequest = useRef<AbortController | undefined>(undefined);
   const readRequest = useRef<AbortController | undefined>(undefined);
   const mutation = useRef(false);
   const dismissInteractive = useCallback(() => {
-    setCreate(undefined);
-    setName('');
+    clearCreation();
     setConfirm(undefined);
-  }, []);
+  }, [clearCreation]);
   const clearSelection = useCallback(() => {
     setSelected(undefined);
     setContent(undefined);
@@ -326,8 +326,7 @@ export function FileExplorer({
     void run(async (signal) => {
       await client.write(agentId, { path, content_base64: '', directory: folder }, { signal });
       if (signal.aborted) return;
-      setCreate(undefined);
-      setName('');
+      clearCreation();
       await load(directory, signal);
       if (signal.aborted) return;
       if (!folder)
@@ -402,12 +401,7 @@ export function FileExplorer({
           const path = renameRefreshPath ?? directory;
           if (signal) void load(path, signal, path === renameRefreshPath ? 'rename' : undefined);
         }}
-        onCreate={(kind) =>
-          guardDraft(() => {
-            setCreate(kind);
-            setName('');
-          })
-        }
+        onCreate={(kind) => openCreation(kind, guardDraft)}
         onUpload={uploadFiles}
       />
       <FileExplorerAlerts
@@ -436,11 +430,13 @@ export function FileExplorer({
       ) : null}
       {create && !blocked ? (
         <FileCreateForm
+          key={create}
           kind={create}
+          inputRef={inputRef}
           name={name}
           busy={busy}
           onName={setName}
-          onCancel={() => setCreate(undefined)}
+          onCancel={cancelCreation}
           onCreate={createFile}
         />
       ) : null}
