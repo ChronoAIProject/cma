@@ -11,12 +11,15 @@ impl TransportState {
         &mut self,
         key: &(RuntimeHandle, AgentSlot),
         order: (u64, u64),
+        fence: u64,
     ) -> bool {
         let entry = self.attachment_order.entry(key.clone()).or_default();
-        if entry.accepted.is_some_and(|accepted| accepted >= order) {
+        if entry.accepted.is_some_and(|accepted| accepted >= order) || fence < entry.accepted_fence
+        {
             return false;
         }
         entry.accepted = Some(order);
+        entry.accepted_fence = fence;
         entry.issued.retain(|(origin, _, _), _| *origin >= order.0);
         true
     }
@@ -215,7 +218,7 @@ impl ProviderHostedControlTransport {
             let slot = &reply.receipt.slot;
             let key = (handle.clone(), slot.clone());
             if let Some(order) = stamp.issued.get(slot).copied() {
-                if state.accept_attachment_order(&key, order) {
+                if state.accept_attachment_order(&key, order, reply.authority_fence) {
                     let link = close_target
                         .and_then(|(target, link_stamp)| state.take_link_at(&target, link_stamp));
                     state.attachment_receipts.remove(&key);
@@ -267,6 +270,11 @@ impl ProviderHostedControlTransport {
                     }
                 }
                 previous.identity.authority_fence = previous.identity.authority_fence.max(fence);
+                let accepted = state
+                    .attachment_order
+                    .get_mut(&key)
+                    .expect("receipt has an order");
+                accepted.accepted_fence = accepted.accepted_fence.max(fence);
                 return Ok(());
             }
             if current == Some(order) {
@@ -274,7 +282,9 @@ impl ProviderHostedControlTransport {
                     "mutation replay changed the attachment identity".into(),
                 ));
             }
-            state.accept_attachment_order(&key, order);
+            if !state.accept_attachment_order(&key, order, fence) {
+                return Ok(());
+            }
             state.advance_slot_epoch(&key);
             let stream = confirmed_stream.map_or_else(Default::default, |stream| {
                 Arc::new(std::sync::OnceLock::from(stream))

@@ -286,6 +286,7 @@ async fn v4_native_and_exec_routes_keep_identity_and_typed_conflict() {
 
 #[tokio::test]
 async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_output() {
+    use super::cases::{assert_acknowledged_cursor, serve_response};
     use crate::hosted::hosted_control_transport::with_mutation_home;
     use crate::hosted::provider_http::serve_retained_attachment;
     use crate::wire::v4::{
@@ -300,7 +301,14 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
         )
         .await;
         let token = fixture.endpoint().await.control_token().unwrap().to_owned();
-        let (open, opened) = super::super::super::open::open_fixture();
+        let (open, mut opened) = super::super::super::open::open_fixture();
+        let configured_home = "/configured-home";
+        for path in [
+            &mut opened.receipt.resources.worktree_path,
+            &mut opened.receipt.resources.home,
+        ] {
+            *path = path.replacen("/home/", &format!("{configured_home}/"), 1);
+        }
         let stream = uuid::Uuid::from_u128(1);
         let prepare = FencedRequest::new_v4(
             7,
@@ -355,6 +363,7 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
         ];
         let mut successor_open = opened.receipt.clone();
         successor_open.rt_op_id = successor.request.rt_op_id.clone();
+        let delayed_receipt = HostedMutationReceipt::PrepareResources(prepared.clone());
         let first = opened.receipt.clone();
         let server = tokio::spawn(async move {
             serve_response(&listener, &wrap(prepared)).await;
@@ -382,11 +391,15 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
         let exchange = |mutation| {
             with_mutation_home(
                 &handle,
-                "/home",
+                configured_home,
                 transport.exchange_mutation(&handle, mutation),
             )
         };
+        let provenance = prepare.provenance.clone().unwrap();
+        let operation = prepare.request.rt_op_id.clone();
         let prepared_mutation = HostedMutation::PrepareResources(prepare);
+        let invalid_home = HostedMutation::OpenComplete(open);
+        let successor = HostedMutation::PrepareResources(successor);
         exchange(&prepared_mutation).await.unwrap();
         let key = (handle.clone(), opened.receipt.resources.agent_id.clone());
         let conversation = opened.receipt.conversation_id.0.as_ref();
@@ -414,12 +427,13 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
         assert_eq!(identity.unwrap().stream_id, Some(stream));
         let original_pin = original_pin.unwrap();
         let bridge = transport.state.lock().await.links[&key].bridge.clone();
-        let progress = bridge.output_progress().await.unwrap();
+        let mut progress = bridge.output_progress().await.unwrap();
+        drop(progress.wait_for(|cursor| *cursor == 3).await.unwrap());
         for (mutation, succeeds) in [
             (&prepared_mutation, true),
             (&prepared_mutation, false),
             (&prepared_mutation, false),
-            (&HostedMutation::OpenComplete(open), false),
+            (&invalid_home, false),
         ] {
             assert_eq!(exchange(mutation).await.is_ok(), succeeds);
             let (identity, pin) = transport
@@ -434,7 +448,21 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
             ));
             assert_eq!(*progress.borrow(), 3);
         }
-        exchange(&HostedMutation::PrepareResources(successor))
+        let before_attach = transport
+            .attachment_mutation(&handle, &prepared_mutation, &provenance, &operation)
+            .await;
+        let after_attach = transport
+            .attachment_mutation(&handle, &prepared_mutation, &provenance, &operation)
+            .await;
+        exchange(&successor).await.unwrap();
+        transport
+            .remember_attachment_receipts(
+                &handle,
+                &provenance,
+                before_attach,
+                &delayed_receipt,
+                None,
+            )
             .await
             .unwrap();
         let (updates, mut received) = tokio::sync::mpsc::channel(8);
@@ -442,6 +470,21 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
         for cursor in 1..=3 {
             assert_acknowledged_cursor(&mut received, uuid::Uuid::from_u128(2), cursor).await;
         }
+        transport
+            .remember_attachment_receipts(
+                &handle,
+                &provenance,
+                after_attach,
+                &delayed_receipt,
+                None,
+            )
+            .await
+            .unwrap();
+        let (identity, _) = transport
+            .attachment_identity(&key, 7, conversation)
+            .await
+            .unwrap();
+        assert_eq!(identity.unwrap().stream_id, Some(uuid::Uuid::from_u128(2)));
         let sockets = server.await.unwrap();
         transport.retire(&handle).await.unwrap();
         drop((sockets, original, replacement));
@@ -449,31 +492,4 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
     })
     .await
     .unwrap();
-}
-
-async fn serve_response(listener: &tokio::net::TcpListener, reply: &serde_json::Value) {
-    let (mut stream, _) = listener.accept().await.unwrap();
-    runtime_fixture::read_request(&mut stream).await.unwrap();
-    let body = serde_json::to_vec(reply).unwrap();
-    let headers = format!(
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(headers.as_bytes()).await.unwrap();
-    stream.write_all(&body).await.unwrap();
-    stream.shutdown().await.unwrap();
-}
-
-async fn assert_acknowledged_cursor(
-    received: &mut tokio::sync::mpsc::Receiver<crate::ConversationUpdate>,
-    stream: uuid::Uuid,
-    cursor: u64,
-) {
-    let crate::ConversationUpdate::RuntimeOutput { receipt, .. } = received.recv().await.unwrap()
-    else {
-        panic!("expected retained output");
-    };
-    assert_eq!(receipt.source.stream_id, stream.to_string());
-    assert_eq!(receipt.source.cursor, cursor);
-    receipt.acknowledge().await.unwrap();
 }
