@@ -1,6 +1,7 @@
 //! Assert attribution at production caller boundaries, including rejected publications.
 use super::*;
 use crate::store::agent_log_telemetry::{isolated_test, snapshot, ScanCaller};
+use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry;
 
@@ -10,72 +11,41 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
     let (client, name) = database("scan_callers").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = ready_conversation_fixture(&store, "scan_callers").await;
+    retain_native_home(&store, &agent).await;
     let agent = fill_normal_capacity(&store, agent, false).await;
     let store = prepare_capacity_fixture(store, &agent).await;
     store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&agent),
             reason: AgentStopReason::Owner,
-            requested_at: MINUTE.into(),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
     isolated_test(async {
-        let fenced = claim_interaction_fence(&store, &agent.id).await;
-        let stop = fenced.operation_lease().unwrap();
-        assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
-        let caller = ScanCaller::WorkerPublication(stop.op_kind);
-        store
-            .commit_agent_work(advance(&fenced, AgentWorkStep::CloseProcess, MINUTE))
-            .await
-            .unwrap();
-        let after_fence = snapshot(caller, true);
-        assert_eq!(after_fence[0], 1);
-        assert_eq!(
-            snapshot(
-                ScanCaller::WorkerPublication(MajorOpKind::RestartAgent),
-                true
-            )[0],
-            0,
-        );
-        let current = claim(&store, &agent.id, MINUTE).await;
-        let current_stop = current.operation_lease().unwrap();
-        assert_eq!(current_stop.op_id, stop.op_id);
-        assert_eq!(current_stop.op_kind, stop.op_kind);
-        let tail = store
-            .agent_log_entry(&current.id, current.conversation.last_seq)
-            .await
-            .unwrap();
-        let retry = plan_agent_cleanup_capacity_retry(
-            &current,
-            tail.as_ref(),
-            "worker",
-            current.work.lease.as_ref().unwrap().fence,
-            MINUTE,
-            TWO_MINUTES,
-        )
-        .unwrap();
+        let control = ScopedControl::new(&agent);
+        let (current, _, _, _, lease) = control.claim(&store, SystemTime::now()).await;
+        let tail = store.agent_log_entry(&current.id, current.conversation.last_seq).await.unwrap();
+        let now = SystemTime::now();
+        let retry = plan_agent_cleanup_capacity_retry(&current, tail.as_ref(), &lease.owner_member, lease.op_fence,
+            &rfc3339_at(now), &rfc3339_at(now + Duration::from_secs(2))).unwrap();
         let mut ordinary = retry.clone();
         ordinary.agent_logs = vec![AgentLogKind::Historical {
-            payload: serde_json::json!({
-                "type": "work_step_failed",
-                "step": current.work.step.operation_name(),
-                "failure": {"class": "runtime_unavailable", "detail": "retry"},
-            }),
+            payload: serde_json::json!({"type":"work_step_failed", "step":"close_process", "failure":{"class":"runtime_unavailable", "detail":"retry"}}),
             preparation_failure: None,
         }];
-        assert_eq!(
-            store.commit_agent_work(ordinary).await,
-            Err(SandboxStoreError::AgentLogCapacityExceeded)
-        );
-        let after_close = snapshot(caller, true);
-        assert_eq!(after_close[0] - after_fence[0], 1);
-        assert_eq!(after_close[1] - after_fence[1], 10_001);
-        store.commit_agent_work(retry.clone()).await.unwrap();
-        assert_eq!(
-            &snapshot(ScanCaller::CapacitySettlement(current_stop.op_kind), true)[..2],
-            &[1, 10_001]
-        );
+        let caller = ScanCaller::WorkerPublication(MajorOpKind::StopAgent);
+        let before = snapshot(caller, true);
+        for calls in 1..=2 {
+            assert_eq!(control.authority.run(store.commit_agent_work(ordinary.clone())).await.unwrap(), Err(SandboxStoreError::AgentLogCapacityExceeded));
+            let scanned = snapshot(caller, true);
+            assert_eq!(scanned[0] - before[0], calls);
+            assert_eq!(scanned[1] - before[1], calls * current.conversation.last_seq);
+        }
+        assert_eq!(snapshot(ScanCaller::WorkerPublication(MajorOpKind::RestartAgent), true)[0], 0);
+        control.authority.run(store.commit_agent_work(retry.clone())).await.unwrap().unwrap();
+        assert_eq!(&snapshot(ScanCaller::CapacitySettlement(MajorOpKind::StopAgent), true)[..2], &[1, current.conversation.last_seq]);
+        assert_eq!(retry.agent.conversation.last_seq, current.conversation.last_seq);
         let receipt = crate::store::agent_worker_transaction::PublicationReceipt {
             segmented: None,
             retirement_woken: false,
@@ -92,7 +62,7 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
         );
         assert_eq!(
             &snapshot(ScanCaller::UnknownCommitProof, true)[..2],
-            &[1, 10_002]
+            &[1, current.conversation.last_seq]
         );
         assert_eq!(store.agent_log_prefix(&agent.id, 2).await.unwrap().len(), 2);
         assert_eq!(
@@ -106,7 +76,7 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
         assert_eq!(store.agent_log_prefix(&agent.id, 2).await.unwrap().len(), 2);
         assert_eq!(
             &snapshot(ScanCaller::PublicWindowPrefix, true)[..2],
-            &[1, 10_002]
+            &[1, current.conversation.last_seq]
         );
         store
             .agent_log
@@ -117,7 +87,7 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
             .await
             .unwrap();
         assert!(store
-            .agent_log_range(&agent.id, 10_002, 10_002, 10)
+            .agent_log_range(&agent.id, current.conversation.last_seq, current.conversation.last_seq, 10)
             .await
             .is_err());
         let failed = snapshot(ScanCaller::PublicWindowPrefix, false);
@@ -183,50 +153,54 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
     let (client, name) = database("prepared_capacity_gap").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = ready_conversation_fixture(&store, "prepared_capacity_gap").await;
+    retain_native_home(&store, &agent).await;
     let agent = fill_normal_capacity(&store, agent, false).await;
     let store = prepare_capacity_fixture(store, &agent).await;
     store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&agent),
             reason: AgentStopReason::Owner,
-            requested_at: MINUTE.into(),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
-    let fenced = claim_interaction_fence(&store, &agent.id).await;
-    store
-        .commit_agent_work(advance(&fenced, AgentWorkStep::CloseProcess, MINUTE))
-        .await
-        .unwrap();
-    let current = claim(&store, &agent.id, MINUTE).await;
+    let control = ScopedControl::new(&agent);
+    let (current, _, _, _, lease) = control.claim(&store, SystemTime::now()).await;
     let tail = store
         .agent_log_entry(&current.id, current.conversation.last_seq)
         .await
         .unwrap();
+    let now = SystemTime::now();
+    let due = now + Duration::from_secs(1);
     let first_retry = plan_agent_cleanup_capacity_retry(
         &current,
         tail.as_ref(),
-        "worker",
-        current.work.lease.as_ref().unwrap().fence,
-        MINUTE,
-        TWO_MINUTES,
+        &lease.owner_member,
+        lease.op_fence,
+        &rfc3339_at(now),
+        &rfc3339_at(due),
     )
     .unwrap();
-    store.commit_agent_work(first_retry).await.unwrap();
-    let current = claim(&store, &agent.id, TWO_MINUTES).await;
-    let operation = current.operation_lease().unwrap().op_kind;
-    assert_eq!(operation, MajorOpKind::StopAgent);
+    control
+        .authority
+        .run(store.commit_agent_work(first_retry))
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (current, _, _, _, lease) = control.claim(&store, SystemTime::now()).await;
     let tail = store
         .agent_log_entry(&current.id, current.conversation.last_seq)
         .await
         .unwrap();
+    let now = SystemTime::now();
     let retry = plan_agent_cleanup_capacity_retry(
         &current,
         tail.as_ref(),
-        "worker",
-        current.work.lease.as_ref().unwrap().fence,
-        TWO_MINUTES,
-        "2026-09-05T00:03:00Z",
+        &lease.owner_member,
+        lease.op_fence,
+        &rfc3339_at(now),
+        &rfc3339_at(now + Duration::from_secs(2)),
     )
     .unwrap();
     assert!(retry.agent_logs.is_empty());
@@ -249,9 +223,17 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
         .await
         .unwrap();
     isolated_test(async {
-        assert!(store.commit_agent_work(retry).await.is_err());
+        assert!(control
+            .authority
+            .run(store.commit_agent_work(retry))
+            .await
+            .unwrap()
+            .is_err());
         assert_eq!(
-            snapshot(ScanCaller::CapacitySettlement(operation), false)[0],
+            snapshot(
+                ScanCaller::CapacitySettlement(MajorOpKind::StopAgent),
+                false
+            )[0],
             1
         );
     })

@@ -6,6 +6,133 @@ use layer2_core::{sandbox_shard_id, OutboxStatus};
 use mongodb::bson::DateTime;
 use std::time::Duration;
 
+async fn seed(store: &MongoSandboxStore, segmented: bool) -> (Sandbox, [Agent; 2]) {
+    let member = store
+        .seed_native_retirement_fixture("sbx_retirement_custody")
+        .await;
+    let parent = store
+        .get_sandbox(&member.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut child = ready_agent(&parent, "agt_retirement_custody");
+    child.conversation.last_seq = 2;
+    store
+        .agents
+        .insert_one(crate::store::agents::agent_document(&child).unwrap())
+        .await
+        .unwrap();
+    for (index, kind) in [
+        AgentLogKind::Created {
+            workspace_id: child.workspace_id.clone(),
+            worktree_id: child.worktree_id.clone(),
+        },
+        AgentLogKind::ConversationOpened {
+            conversation_id: child.conversation.conversation_id.clone().unwrap(),
+            runtime_generation: 1,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let entry = AgentLogEntry {
+            agent_id: child.id.clone(),
+            seq: index as u64 + 1,
+            appended_at: BEFORE.into(),
+            kind,
+        };
+        store
+            .agent_log
+            .insert_one(crate::store::agent_log::log_document(&entry).unwrap())
+            .await
+            .unwrap();
+    }
+    if segmented {
+        let db = store.client.database(&store.agents.namespace().db);
+        crate::store::agent_log_segments::schema::migrate(&db)
+            .await
+            .unwrap();
+        crate::store::migrations::agent_log_source_keys::prepare_for_test(&db).await;
+        child = scoped::admit(store, &child, 0).await;
+    }
+    let sibling = ready_agent(&parent, "agt_retirement_sibling");
+    insert_agent(store, &sibling, BEFORE).await;
+    (parent, [child, sibling])
+}
+
+fn request(parent: &Sandbox) -> RetireRequest<'_> {
+    RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-retirement",
+        member: "fixture-manager",
+        now_ms: DateTime::now().timestamp_millis(),
+    }
+}
+
+fn target(receipt: &RetirementReceipt) -> RetireTarget<'_> {
+    RetireTarget {
+        sandbox_id: &receipt.sandbox_id,
+        owner: &receipt.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    }
+}
+
+async fn settle_original_home(store: &MongoSandboxStore, parent: &Sandbox, at: i64) {
+    let writer = store.outbox_debts();
+    let due = writer
+        .due_in(&[sandbox_shard_id(parent.id.as_str())], at, 10)
+        .await
+        .unwrap();
+    let [candidate] = due.as_slice() else {
+        panic!("one original home obligation")
+    };
+    let DebtPayload::Home(home) = &candidate.payload else {
+        panic!("original home debt")
+    };
+    let original = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert_eq!(home.home, original.request);
+    assert_eq!(home.receipt.as_ref(), Some(&original.receipt));
+    let ClaimOutcome::Claimed(claim) = writer
+        .claim_in(candidate, "fixture-worker", at, at + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("claim the original home debt")
+    };
+    assert_eq!(
+        writer
+            .finish_claim(
+                &claim,
+                AttemptResult::Settled {
+                    evidence_id: "fixture-home-absence".into(),
+                },
+                at
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
+}
+
+fn external_debt(child: &Agent) -> Agent {
+    let mut next = child.clone();
+    next.revision += 1;
+    next.work.cleanup_debt.push(AgentCleanupDebt {
+        effect: AgentEffect::CloseProcess,
+        operation_id: "fixture-concurrent-external-work".into(),
+        request_sha256: "c".repeat(64),
+    });
+    next
+}
+
 async fn fault_client(label: &str) -> (Client, Client, String, String) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();

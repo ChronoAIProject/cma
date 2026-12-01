@@ -98,6 +98,8 @@ fn original_image(sandbox: &Sandbox) -> Option<&str> {
     ) || sandbox.lifecycle.runtime_image_origin.is_some()
         || sandbox.lifecycle.custom_runtime.is_some()
         || sandbox.lifecycle.runtime_migration_admission.is_some()
+        || sandbox.lifecycle.operation.is_some()
+        || sandbox.work.lease.is_some()
         || sandbox.in_flight_operation().is_some()
         || sandbox.credential.pending.is_some()
     {

@@ -227,7 +227,7 @@ async fn predecessor_cannot_publish_successor_snapshot_under_original_scope() {
             let after = successor.get_workspace(&before.id).await.unwrap().unwrap();
             assert_eq!(
                 after.work.prepare_observations.unwrap().operation_id,
-                format!("workspace:{}:prepare:v1", before.id)
+                before.original_prepare_request().unwrap().operation_id
             );
         }
     }
@@ -331,71 +331,110 @@ async fn workspace_parent_runtime_is_captured_before_effect_and_fenced_at_public
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn protected_completion_clears_exact_claim_and_appends_one_event() {
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
     let (client, name) = database("work_protected_completion").await;
-    let store = MongoSandboxStore::open(&client, &name)
-        .await
-        .unwrap()
-        .with_renewable_work(true);
-    seed(&store).await;
-    let claimed = store
-        .claim_sandbox_work(
-            &SandboxId(Kind::Sandbox.id().into()),
-            "original",
-            at(0),
-            at(15),
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let claimed = provisioning_sandbox(Kind::Sandbox.id());
+    store.create_sandbox(claimed.clone()).await.unwrap();
+    let phases = store.sandbox_phases("provisioning");
+    let now = phases.server_time_ms().await.unwrap();
+    let ctx = OperationContext {
+        sandbox_id: claimed.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-activate".into(),
+            MajorOpKind::ProvisionSandbox,
+            "original".into(),
+            now,
+        )
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 0,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: claimed.id.to_string(),
+            claim: None,
+            controller: None,
+        },
+    };
+    Kind::Sandbox.set(&store, doc! {
+        "op_lease": mongodb::bson::serialize_to_document(&ctx.lease).unwrap(),
+        "owner_epoch": 1_i64,
+        "runtime_generation": 0_i64,
+        "op_attempt": 0_i64,
+        "op_quiescence_target": mongodb::bson::serialize_to_document(&ctx.quiescence_target).unwrap(),
+    }).await;
+    let mut active = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
+    let completed_at = at(0);
+    active
+        .transition(SandboxStatus::Active, completed_at.clone(), None)
+        .unwrap();
+    let event = SandboxEventKind::StatusChanged {
+        from: SandboxStatus::Provisioning,
+        to: SandboxStatus::Active,
+    };
+    let write = phases
+        .prepare_phase_c(
+            &ctx,
+            doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&active).unwrap()},
+            doc! {"event": mongodb::bson::serialize_to_bson(&event).unwrap(), "at": &completed_at},
+        )
+        .unwrap();
+    let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert_eq!(
+        phases
+            .publish_terminal_in_session(&write, &mut session)
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
+    );
+    let appended = crate::store::sandbox_events::append_in_transaction(
+        &store,
+        &mut session,
+        &claimed.id,
+        completed_at,
+        event.clone(),
+    )
+    .await;
+    assert!(appended.is_ok());
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    let independent = peer(&name).await;
+    assert_eq!(
+        independent.get_sandbox(&claimed.id).await.unwrap(),
+        Some(active)
+    );
+    assert!(independent
+        .read_admitted_sandbox_operation(
+            &claimed.id,
+            layer2_core::sandbox_shard_id(claimed.id.as_str()),
         )
         .await
         .unwrap()
-        .unwrap();
-    let authority = WorkAuthority::new(
-        ClaimedWork::Sandbox(Box::new(claimed.clone())),
-        tokio::time::Instant::now(),
+        .is_none());
+    start_transaction(&mut session).await.unwrap();
+    assert_eq!(
+        phases
+            .publish_terminal_in_session(&write, &mut session)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(())
     );
-    crate::store::work_publication::scope(
-        &store,
-        authority.run(
-            async {
-                let mut next = claimed.clone();
-                let token = next.work.lease.clone().unwrap();
-                next.work
-                    .advance(
-                        &token.holder,
-                        token.fence,
-                        SandboxWorkStep::WaitForCredentialRotation,
-                        at(60),
-                    )
-                    .unwrap();
-                next.revision += 1;
-                store
-                    .commit(SandboxTransaction::SaveSandboxAndAppend {
-                        command_revival: None,
-                        released_runtime: None,
-                        expected_revision: claimed.revision,
-                        sandbox: Box::new(next.clone()),
-                        event_at: at(0),
-                        event: SandboxEventKind::WorkStepCompleted {
-                            step: claimed.work.step,
-                        },
-                    })
-                    .await?;
-                assert_eq!(store.get_sandbox(&claimed.id).await?, Some(next));
-                assert_eq!(store.sandbox_events(&claimed.id, 0, 10).await?.len(), 1);
-                // The now completed claim cannot authorize another mutation, even in
-                // the same still locally live execution scope.
-                assert!(store
-                    .renew_sandbox_authority(&claimed, &at(0), &at(15))
-                    .await?
-                    .is_none());
-                Ok(())
-            },
-            || async {
-                store
-                    .renew_sandbox_authority(&claimed, &at(0), &at(15))
-                    .await
-            },
-        ),
-    )
-    .await
-    .unwrap();
+    session.abort_transaction().await.unwrap();
+    let events = independent
+        .sandbox_events(&claimed.id, 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, event);
     client.database(&name).drop().await.unwrap();
 }

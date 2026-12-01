@@ -172,7 +172,7 @@ async fn socket_restore_verification_retains_the_original_manifest_and_complete_
 #[tokio::test]
 async fn d5_retirement_archive_historical_readback_does_not_reactivate_debts() {
     let fixture = fixture().await;
-    let outbox = cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+    let outbox = cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
     let before = fixture.custody.inner.0.lock().unwrap().clone();
     let destination = fixture.temp.0.join("history");
     verify::restore(

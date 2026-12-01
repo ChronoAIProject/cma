@@ -235,7 +235,14 @@ async fn retirement_finality_child_write_invalidates_transaction_snapshot() {
 
         let mut child = children[1].clone();
         child.revision += 1;
-        child.updated_at = OBSERVED.into();
+        child
+            .work
+            .cleanup_debt
+            .push(layer2_core::sandbox::AgentCleanupDebt {
+                effect: AgentEffect::CloseProcess,
+                operation_id: "concurrent-external".into(),
+                request_sha256: "c".repeat(64),
+            });
         store
             .save_agent(children[1].revision, child.clone())
             .await

@@ -3,7 +3,7 @@ use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::{
     fill_normal_capacity, fingerprint,
 };
 use layer2_core::agent_ownership::{
-    Authority, OwnershipToken, PROTOCOL_VERSION, ScopedCandidate, WorkScope,
+    Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use std::time::{Duration, SystemTime};
@@ -143,7 +143,7 @@ async fn settle_stop(
     use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
-    use layer3_adapter::{AgentSlot, wire::FencedReceipt, wire::v4::StopAgentReceipt};
+    use layer3_adapter::{wire::v4::StopAgentReceipt, wire::FencedReceipt, AgentSlot};
 
     let (agent, parent, workspace, tree, lease) = claim;
     let parents = AgentWorkPublicationParents {
@@ -432,45 +432,11 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
             buckets: &buckets,
             placement_revision: control.candidate.placement_revision,
         };
-        assert!(
-            reopened
-                .due_scoped_agent_controls(&scope, SystemTime::now(), 10, &Default::default())
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(reopened
+            .due_scoped_agent_controls(&scope, SystemTime::now(), 10, &Default::default())
+            .await
+            .unwrap()
+            .is_empty());
     }
     client.database(&name).drop().await.unwrap();
-}
-
-async fn claim(store: &MongoSandboxStore, id: &AgentId, at: &str) -> Agent {
-    store
-        .claim_agent_work(id, "worker", at.into(), "2026-09-05T00:20:00Z".into())
-        .await
-        .unwrap()
-        .unwrap()
-}
-
-fn advance(current: &Agent, next: AgentWorkStep, at: &str) -> AgentWorkMutation {
-    let fence = current.work.lease.as_ref().unwrap().fence;
-    let mut agent = current.clone();
-    agent
-        .work
-        .advance("worker", fence, next, at.into())
-        .unwrap();
-    agent.revision += 1;
-    agent.updated_at = at.into();
-    agent.conversation.last_seq += 1;
-    AgentWorkMutation {
-        expected_agent_revision: current.revision,
-        holder: "worker".into(),
-        fence,
-        agent,
-        worktree: None,
-        appended_at: at.into(),
-        sandbox_event: None,
-        agent_logs: vec![retained_cleanup_completion(
-            current.work.step.operation_name(),
-        )],
-    }
 }

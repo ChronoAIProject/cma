@@ -104,7 +104,13 @@ fn cancelled_reservations_burn_generation_without_leaking_authority_to_new_opera
         .unwrap();
     assert!(failed.lifecycle.runtime_provision.is_none());
     assert_eq!(failed.lifecycle.runtime_generation_high_water, 101);
-    value.begin_retirement(LATER.into()).unwrap();
+    let retirement = super::lifecycle_tests::lease(
+        value.operation_lease(),
+        "retire-sandbox",
+        super::lifecycle::MajorOpKind::RetireSandbox,
+        LATER,
+    );
+    value.begin_retirement(LATER.into(), retirement).unwrap();
     assert!(value.lifecycle.runtime_provision.is_none());
     assert_eq!(value.lifecycle.runtime_generation_high_water, 101);
     let mut next_operation = provisioning();
@@ -210,14 +216,9 @@ async fn store_reservation_is_guarded_exact_and_atomic_with_its_event() {
         .await
         .unwrap();
     assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(next));
-    assert_eq!(
-        store
-            .sandbox_events(&current.id, 0, 10)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+    let events = store.sandbox_events(&current.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, mutation.events[0]);
     assert_eq!(
         store.commit_sandbox_lifecycle(mutation).await,
         Err(SandboxStoreError::Conflict)
@@ -290,8 +291,9 @@ async fn generic_store_writes_cannot_lower_high_water_or_forget_a_bound_generati
                     expected_revision: 1,
                     sandbox: Box::new(next),
                     event_at: LATER.into(),
-                    event: SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::ProvisionRuntime
+                    event: SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Provisioning,
+                        to: SandboxStatus::Active,
                     },
                 })
                 .await,
@@ -306,9 +308,7 @@ fn provisioning() -> Sandbox {
     value.status = SandboxStatus::Paused;
     value.runtime = None;
     value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
-    value
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
-        .unwrap();
+    super::lifecycle_execution_tests::seed_revive(&mut value, SandboxReviveCause::ExplicitRequest);
     claim(&mut value);
     let checkpoint = value.lifecycle.checkpoints.latest.clone().unwrap();
     value
@@ -356,8 +356,6 @@ fn reservation_mutation(current: &Sandbox, sandbox: Sandbox) -> SandboxLifecycle
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: LATER.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
     }
 }

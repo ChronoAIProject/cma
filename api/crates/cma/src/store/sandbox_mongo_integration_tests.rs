@@ -26,7 +26,7 @@ use layer2_core::sandbox::store::{
     WorkspaceAdmissionStore, WorkspaceStore, WorkspaceWorkerStore, WorktreeStore, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
+    Agent, AgentEffect, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
     AgentWorkReceipt, AgentWorkState, ConversationState, CreateWorkspace, Sandbox,
     SandboxCredentialAuthority, SandboxCredentialState, SandboxEvent, SandboxEventKind,
     SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,

@@ -49,12 +49,15 @@ async fn runtime_loss_rolls_back_failed_log_writes_and_reconciles_ambiguous_comm
                 checkpoint_fixture(&store, &format!("sbx_unknown_{mode}")).await
             };
             if mode == "revive" {
+                retain_home(&mut sandbox);
                 sandbox.status = SandboxStatus::Paused;
-                sandbox.runtime = None;
-                sandbox.work.ready_at = BEFORE.into();
+                sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+                sandbox.work.settle(BEFORE.into());
                 let revision = sandbox.revision;
+                let lease =
+                    sandbox_operation(&sandbox, MajorOpKind::ReviveSandbox, "retry-revive", BEFORE);
                 sandbox
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into())
+                    .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into(), lease)
                     .unwrap();
                 sandbox.runtime = Some(RuntimeBinding {
                     boot_id: None,

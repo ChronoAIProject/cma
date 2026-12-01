@@ -17,6 +17,7 @@ use super::sandbox_mongo::{
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
+mod operation;
 pub(super) mod save;
 
 pub(super) const LIVE_STATUSES: &[&str] =
@@ -248,6 +249,7 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     super::agent_log_segments::validate_identity(document, &agent)?;
     super::trigger_first_messages::hydrate(document, &mut agent)?;
+    operation::hydrate(document, &mut agent)?;
     if let Some(timeout) = &agent.conversation.turn_timeout {
         timeout
             .validate()

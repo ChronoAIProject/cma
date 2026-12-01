@@ -4,7 +4,7 @@ use layer1_public::rest::GitHubRepositoryNeed;
 use layer2_core::ids::ServiceId;
 use layer2_core::sandbox::{
     InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialSource,
-    ServiceConnectionSelection,
+    SandboxWorkState, ServiceConnectionSelection,
 };
 
 fn machine_image() -> String {

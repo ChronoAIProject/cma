@@ -91,23 +91,31 @@ fn census_summary_contains_only_counts_and_hashes() {
 fn census_summary_counts_joint_cohorts_without_losing_unknown_or_changed_members() {
     use crate::store::{agent_access_fixtures, sandbox_maintenance::mongo_integration_tests};
     use layer2_core::sandbox::ledger_census::LedgerFailureCause;
-    use layer2_core::sandbox::{AgentStatus, SandboxStatus, Worktree, WorktreeStatus};
-    let parent = agent_access_fixtures::sandbox("census");
-    let workspace = agent_access_fixtures::workspace(&parent, "census");
-    let mut agent = mongo_integration_tests::ready_agent(&parent, "agt_census");
-    agent.workspace_id = workspace.id.clone();
-    let tree = Worktree {
-        id: agent.worktree_id.clone(),
-        workspace_id: workspace.id.clone(),
-        sandbox_id: parent.id.clone(),
-        owner: parent.owner.clone(),
-        name: "wt-1".into(),
-        path: format!("{}/.worktrees/wt-1", workspace.path),
-        branch: "cma/wt-1".into(),
-        base_commit: "a".repeat(40),
-        status: WorktreeStatus::Ready,
-        agent_id: Some(agent.id.clone()),
-        revision: 1,
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::{AgentStatus, SandboxStatus};
+    let assessment = LedgerCensusAssessment {
+        cause: LedgerFailureCause::JournalLifetimeBound,
+        agent_state: AgentStatus::Failed,
+        parent_state: SandboxStatus::Retiring,
+        agent_revision: 11111,
+        parent_revision: 22222,
+        scheduled_operation: Some(MajorOpKind::DeleteAgent),
+        cleanup_scheduled: true,
+        cleanup_debt: 1,
+        lease_present: false,
+        conversation_present: false,
+        input_state_present: true,
+        attempted_or_recorded_work: true,
+        retained_home_present: true,
+        runtime_generation: Some(33333),
+        recovery_route: "owner_disposition_then_supported_workload_migration".into(),
+        preserve: vec![
+            "complete_home_backup".into(),
+            "agent_history_and_operation_keys".into(),
+        ],
+        filesystem_evidence: "not_observed".into(),
+        provider_effects: "absence_not_proven".into(),
+        recovery_authorized: false,
     };
     let mut assessment = agent.ledger_census(&parent, &workspace, &tree).unwrap();
     assessment.cause = LedgerFailureCause::JournalLifetimeBound;

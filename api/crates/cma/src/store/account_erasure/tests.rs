@@ -43,7 +43,7 @@ pub(super) async fn count(db: &Database, collection: &str) -> u64 {
 }
 
 pub(super) async fn migrate_outbox_fixture() -> Database {
-    use cma_service_migrations::{lifecycle_v2, Release, Runner};
+    use cma_service_migrations::{atomic_lifecycle, Release, Runner};
     use futures_util::TryStreamExt;
 
     let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
@@ -54,19 +54,24 @@ pub(super) async fn migrate_outbox_fixture() -> Database {
         &db,
         &uri,
         "d5-operator",
-        cma_service_migrations::operator_role(&name, lifecycle_v2::LEDGER),
+        cma_service_migrations::operator_role(&name, atomic_lifecycle::LEDGER),
     )
     .await;
-    lifecycle_v2::runner(&operator)
+    atomic_lifecycle::runner(&operator)
         .await
         .unwrap()
         .activate("Drained fixture writers")
         .await
         .unwrap();
-    let migrator =
-        migration_fixture_user(&db, &uri, "d5-migrator", lifecycle_v2::role(&name, true)).await;
-    let runner = lifecycle_v2::runner(&migrator).await.unwrap();
-    let manifest = runner.manifest(lifecycle_v2::MIGRATION_ID).unwrap();
+    let migrator = migration_fixture_user(
+        &db,
+        &uri,
+        "d5-migrator",
+        atomic_lifecycle::role(&name, true),
+    )
+    .await;
+    let runner = atomic_lifecycle::runner(&migrator).await.unwrap();
+    let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID).unwrap();
     let digest = "b".repeat(64);
     let image = format!("ghcr.io/fixture/cma-agent-manager@sha256:{digest}");
     let source = "a".repeat(40);
@@ -74,10 +79,10 @@ pub(super) async fn migrate_outbox_fixture() -> Database {
         source: &source,
         image: &image,
     };
-    lifecycle_v2::apply(&runner, &manifest.checksum(), release())
+    atomic_lifecycle::apply(&runner, &manifest.checksum(), release())
         .await
         .unwrap();
-    let ledger = db.collection::<Document>(lifecycle_v2::LEDGER);
+    let ledger = db.collection::<Document>(atomic_lifecycle::LEDGER);
     let convergence = doc! {"_id": format!("completed:{}", manifest.id)};
     let original_receipt = ledger.find_one(convergence.clone()).await.unwrap().unwrap();
     let plan = runner.plan_outbox_owner_index().await.unwrap();
@@ -100,7 +105,7 @@ pub(super) async fn migrate_outbox_fixture() -> Database {
         ledger.find_one(convergence).await.unwrap(),
         Some(original_receipt)
     );
-    let debts = db.collection::<Document>(lifecycle_v2::OUTBOX_DEBTS);
+    let debts = db.collection::<Document>(atomic_lifecycle::OUTBOX_DEBTS);
     let mut indexes = debts.list_indexes().await.unwrap();
     while let Some(index) = indexes.try_next().await.unwrap() {
         if index

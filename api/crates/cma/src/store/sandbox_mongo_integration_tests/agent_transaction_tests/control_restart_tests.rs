@@ -1,8 +1,9 @@
 use super::*;
 use layer2_core::sandbox::AgentEffect;
 use layer2_core::sandbox::{
+    lifecycle::MajorOpKind,
     store::{AgentRestartRequest, AgentRestartSource, AgentRuntimeLineage},
-    RuntimeBinding, SandboxHome,
+    AgentEffect, RuntimeBinding, SandboxHome,
 };
 use layer2_core::{Authorization, Caller, Capability, OperationClaim};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
@@ -54,8 +55,11 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
     assert_eq!(accepted.source.as_ref(), Some(&source));
     assert_eq!(accepted.next_incarnation, 2);
     let starting = store.get_agent(&stopped.id).await.unwrap().unwrap();
-    assert_eq!(starting.status, AgentStatus::Starting);
-    assert_eq!(starting.work.step, AgentWorkStep::RestartConversation);
+    assert_eq!(starting.status, AgentStatus::Restarting);
+    let lease = starting.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RestartAgent);
+    assert_eq!(lease.op_id, accepted.operation_id);
+    assert_eq!(lease.op_fence, starting.operation_fence());
     assert_eq!(starting.revision, stopped.revision + 1);
     assert_eq!(starting.conversation, stopped.conversation);
     assert_eq!(starting.worktree_id, stopped.worktree_id);
@@ -66,8 +70,14 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(row.get_str("status").unwrap(), "starting");
-    assert!(row.get_bool("work_pending").unwrap());
+    assert_eq!(row.get_str("status").unwrap(), "restarting");
+    assert_eq!(
+        mongodb::bson::deserialize_from_document::<layer2_core::sandbox::lifecycle::ActiveOpLease>(
+            row.get_document("op_lease").unwrap().clone()
+        )
+        .unwrap(),
+        *lease
+    );
     assert!(row.get(STOP_RECEIPT_FIELD).is_none());
     assert!(read_control_receipts(&row, &starting).is_ok());
 
@@ -318,7 +328,11 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
     let recorded = store.agent_restart_work(&armed).await.unwrap();
     assert_eq!(recorded.acceptance, accepted);
     assert_eq!(recorded.dispatched_open.as_ref(), Some(&dispatch.open));
-    assert_eq!(armed.work.step, AgentWorkStep::RestartConversation);
+    assert_eq!(armed.status, AgentStatus::Restarting);
+    let lease = armed.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RestartAgent);
+    assert_eq!(lease.op_id, accepted.operation_id);
+    assert_eq!(Some(lease), dispatch.claimed.operation_lease());
     let [pending] = armed.work.cleanup_debt.as_slice() else {
         panic!("exact successor Open must own cleanup coverage");
     };

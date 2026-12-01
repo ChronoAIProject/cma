@@ -12,7 +12,7 @@ pub(super) enum Policy {
     Empty,
 }
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
-use cma_service_migrations::lifecycle_v2 as migration;
+use cma_service_migrations::atomic_lifecycle as migration;
 use mongodb::bson::{doc, Document};
 use std::sync::LazyLock;
 use Policy::*;

@@ -1,6 +1,7 @@
 //! Exercise the real reconciler against Mongo and disposable home storage.
 use super::*;
 use crate::sandbox::SandboxReconciler;
+use layer2_core::sandbox::{SandboxHome, SandboxPolicy};
 use layer2_core::SandboxId;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{SandboxHome, SandboxPolicy, SandboxWorkState};
@@ -97,17 +98,14 @@ async fn root(
 ) -> SandboxHome {
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(id);
     sandbox.name = id.into();
-    sandbox.status = SandboxStatus::Retiring;
-    sandbox.work = SandboxWorkState::settled(sandbox.updated_at.clone());
-    let retirement = ActiveOpLease::successor(
-        None,
-        format!("retire:{id}"),
+    let at = sandbox.updated_at.clone();
+    let lease = sandbox_operation(
+        &sandbox,
         MajorOpKind::RetireSandbox,
-        "fixture-home-retention".into(),
-        mongodb::bson::DateTime::now().timestamp_millis(),
-    )
-    .unwrap();
-    sandbox.hydrate_operation_lease(Some(retirement.clone()));
+        &format!("retire:{id}"),
+        &at,
+    );
+    sandbox.begin_retirement(at, lease).unwrap();
     let retained = home(homes, &sandbox.id).await;
     let mut current = retained.clone();
     match canonical {
@@ -130,10 +128,8 @@ async fn root(
     sandbox.validate().unwrap();
     if canonical != "missing_root" {
         let mut row = sandbox_document(&sandbox, 0).unwrap();
-        row.insert(
-            "op_lease",
-            mongodb::bson::serialize_to_document(&retirement).unwrap(),
-        );
+        let lease = sandbox.operation_lease().unwrap();
+        row.insert("op_lease", mongodb::bson::serialize_to_bson(lease).unwrap());
         if let Some(marker) = marker {
             // Even a malformed/null marker must hold generic cleanup.
             row.insert(marker, Bson::Null);

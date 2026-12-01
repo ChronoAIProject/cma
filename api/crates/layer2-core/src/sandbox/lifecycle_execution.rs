@@ -5,7 +5,7 @@ use super::lifecycle_execution_support::{
 use super::{
     Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxImageRotationPhase,
     SandboxLifecycleOperation, SandboxModelError, SandboxPausePhase, SandboxRevivePhase,
-    SandboxStatus, SandboxWorkStep, TypedFailure,
+    SandboxStatus, TypedFailure,
 };
 
 const MAX_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
@@ -237,28 +237,21 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        self.apply_claimed_with_step(
-            holder,
-            fence,
-            SandboxWorkStep::None,
-            at.clone(),
-            at.clone(),
-            |next| {
-                if !matches!(
-                    next.lifecycle.operation,
-                    Some(SandboxLifecycleOperation::Pause {
-                        phase: SandboxPausePhase::PublishPaused,
-                        ..
-                    })
-                ) || next.runtime.is_some()
-                {
-                    return Err(invalid_execution());
-                }
-                next.lifecycle.operation = None;
-                next.transition(SandboxStatus::Paused, at, None)?;
-                Ok(())
-            },
-        )
+        self.apply_claimed(holder, fence, at.clone(), at.clone(), |next| {
+            if !matches!(
+                next.lifecycle.operation,
+                Some(SandboxLifecycleOperation::Pause {
+                    phase: SandboxPausePhase::PublishPaused,
+                    ..
+                })
+            ) || next.runtime.is_some()
+            {
+                return Err(invalid_execution());
+            }
+            next.lifecycle.operation = None;
+            next.transition(SandboxStatus::Paused, at, None)?;
+            Ok(())
+        })
     }
 
     /// Publish the unchanged live runtime only after exact-token writer resumption.
@@ -269,39 +262,27 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        let next_step = if self.credential.source.is_managed() {
-            SandboxWorkStep::WaitForCredentialRotation
-        } else {
-            SandboxWorkStep::None
-        };
-        self.apply_claimed_with_step(
-            holder,
-            fence,
-            next_step,
-            credential_rotation_at,
-            at.clone(),
-            |next| {
-                if next.runtime.is_none()
-                    || !matches!(
-                        next.lifecycle.operation,
-                        Some(SandboxLifecycleOperation::Pause {
-                            phase: SandboxPausePhase::ResumeWriters,
-                            ..
-                        })
-                    )
-                {
-                    return Err(invalid_execution());
-                }
-                next.lifecycle.cancel_operation();
-                next.lifecycle.paused_notice = None;
-                if crate::seconds_from_rfc3339(&at)
-                    > crate::seconds_from_rfc3339(&next.last_activity_at)
-                {
-                    next.last_activity_at = at.clone();
-                }
-                next.transition(SandboxStatus::Active, at, None)
-            },
-        )
+        self.apply_claimed(holder, fence, credential_rotation_at, at.clone(), |next| {
+            if next.runtime.is_none()
+                || !matches!(
+                    next.lifecycle.operation,
+                    Some(SandboxLifecycleOperation::Pause {
+                        phase: SandboxPausePhase::ResumeWriters,
+                        ..
+                    })
+                )
+            {
+                return Err(invalid_execution());
+            }
+            next.lifecycle.cancel_operation();
+            next.lifecycle.paused_notice = None;
+            if crate::seconds_from_rfc3339(&at)
+                > crate::seconds_from_rfc3339(&next.last_activity_at)
+            {
+                next.last_activity_at = at.clone();
+            }
+            next.transition(SandboxStatus::Active, at, None)
+        })
     }
 
     pub fn publish_lifecycle_active(
@@ -319,19 +300,12 @@ impl Sandbox {
             .home_recovery
             .as_ref()
             .and_then(|source| source.resume_pause.clone());
-        let next_step = if resume_pause.is_some() {
-            SandboxWorkStep::RunLifecycleOperation
-        } else if !self.credential.source.is_managed() {
-            SandboxWorkStep::None
-        } else {
-            SandboxWorkStep::WaitForCredentialRotation
-        };
         let ready_at = if resume_pause.is_some() {
             at.clone()
         } else {
             credential_rotation_at
         };
-        self.apply_claimed_with_step(holder, fence, next_step, ready_at, at.clone(), |next| {
+        self.apply_claimed(holder, fence, ready_at, at.clone(), |next| {
             let rotation = matches!(
                 next.lifecycle.operation,
                 Some(SandboxLifecycleOperation::ImageRotation {
@@ -415,19 +389,12 @@ impl Sandbox {
         );
         let failure = class.typed_failure(detail);
         let failed_provision = self.failed_provision_evidence();
-        self.apply_claimed_with_step(
-            holder,
-            fence,
-            SandboxWorkStep::None,
-            at.clone(),
-            at.clone(),
-            |next| {
-                next.lifecycle.cancel_operation();
-                next.lifecycle.failed_provision = failed_provision;
-                next.transition(SandboxStatus::Failed, at, Some(failure.clone()))?;
-                Ok(())
-            },
-        )?;
+        self.apply_claimed(holder, fence, at.clone(), at.clone(), |next| {
+            next.lifecycle.cancel_operation();
+            next.lifecycle.failed_provision = failed_provision;
+            next.transition(SandboxStatus::Failed, at, Some(failure.clone()))?;
+            Ok(())
+        })?;
         Ok(failure)
     }
 }

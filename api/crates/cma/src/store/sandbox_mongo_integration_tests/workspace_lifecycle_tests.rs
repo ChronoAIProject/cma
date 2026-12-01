@@ -128,7 +128,7 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
     let expected = stale.revision;
     assert!(stale.work.owns(&stale_holder, stale_fence));
     stale.work.reset_schedule(NOW.into());
-    stale.resolved_commit = Some("a".repeat(40));
+    stale.record_resolved_commit("a".repeat(40)).unwrap();
     stale.revision += 1;
     assert_eq!(
         store.save_workspace(expected, stale).await,

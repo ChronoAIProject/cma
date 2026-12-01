@@ -34,7 +34,7 @@ async fn admin_filter_change_and_cached_pages_survive_one_slow_successful_checko
                 sb.status = layer2_core::sandbox::SandboxStatus::Paused;
                 sb.credential.delivered = false;
                 sb.credential.current = None;
-                sb.work = layer2_core::sandbox::SandboxWorkState::settled(sb.updated_at.clone());
+                sb.work.settle(sb.updated_at.clone());
                 sb.lifecycle.checkpoints.latest = Some(
                     layer2_core::sandbox::SandboxCheckpointRef::seal(
                         &layer3_adapter::CheckpointReceipt {

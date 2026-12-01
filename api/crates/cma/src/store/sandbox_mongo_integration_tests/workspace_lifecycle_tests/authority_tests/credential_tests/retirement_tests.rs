@@ -1,8 +1,8 @@
 use super::*;
-use crate::sandbox::IssuanceIdentity;
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
+use crate::sandbox::IssuanceIdentity;
 use crate::store::outbox_debts::{CredentialTarget, DebtPayload};
 use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
 
@@ -422,13 +422,12 @@ async fn retirement_missing_intent_behind_issuance_marker_cannot_clear_obligatio
         events
     );
     let shard = layer2_core::sandbox_shard_id(f.claim.id.as_str());
-    assert!(
-        peer.outbox_debts()
-            .due_in(&[shard], now_ms, 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(peer
+        .outbox_debts()
+        .due_in(&[shard], now_ms, 10)
+        .await
+        .unwrap()
+        .is_empty());
     f.cleanup().await;
 }
 

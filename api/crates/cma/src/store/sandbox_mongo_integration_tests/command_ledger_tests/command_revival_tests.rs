@@ -34,7 +34,7 @@ impl Fixture {
         let revision = parent.revision;
         parent.status = SandboxStatus::Paused;
         parent.runtime = None;
-        parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+        parent.work = SandboxWorkState::settled(NOW.into());
         parent.lifecycle.checkpoints.latest = Some(
             SandboxCheckpointRef::seal(
                 &CheckpointReceipt {

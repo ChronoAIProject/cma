@@ -6,7 +6,7 @@ use crate::sandbox::{
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::binding::*;
 use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget, AgentStopRequest};
-use layer2_core::sandbox::{AgentStopReason, AgentWorkStep};
+use layer2_core::sandbox::AgentStopReason;
 use layer2_core::{Caller, Capability};
 use serde_json::json;
 
@@ -108,7 +108,7 @@ async fn paused_binding_delete_removes_retained_runtime_without_reopening_agent(
                 .await
                 .unwrap()
                 .unwrap();
-            if current.status == AgentStatus::Ready && current.work.step == AgentWorkStep::None {
+            if current.status == AgentStatus::Ready && current.work.is_settled() {
                 break;
             }
         }
@@ -185,9 +185,10 @@ async fn paused_binding_delete_removes_retained_runtime_without_reopening_agent(
                 .await
                 .unwrap()
                 .unwrap()
-                .work
-                .step,
-            AgentWorkStep::CloseProcess
+                .operation_lease()
+                .unwrap()
+                .op_kind,
+            MajorOpKind::StopAgent
         );
         if revive_first {
             f.harness

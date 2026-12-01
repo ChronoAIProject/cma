@@ -198,6 +198,7 @@ async fn suspended_reopen_closes_saved_turn_in_its_publication_transaction() {
             detail: "retained suspended runtime".into(),
         });
         parent.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
+        parent.hydrate_operation_lease(None);
         parent.revision += 1;
         store
             .save_sandbox(parent.revision - 1, parent.clone())

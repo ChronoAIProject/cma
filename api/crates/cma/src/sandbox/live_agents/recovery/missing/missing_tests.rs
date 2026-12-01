@@ -1,15 +1,17 @@
 use super::*;
+use crate::sandbox::live_agents::LiveAgentTarget;
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{AgentStore, InMemorySandboxStore};
-use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
-};
+use layer2_core::sandbox::DurableAgentUpdateRecorder;
+use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
 use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
+use layer3_adapter::ConversationInputSender;
+use tokio::sync::mpsc;
 
 struct FixedReconnect(Result<ReconnectAction, RecoveryError>);
 
@@ -99,7 +101,7 @@ fn handler(
 #[tokio::test]
 async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_errors() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let registry = LiveAgentRegistry::default();
+    let registry = Arc::new(LiveAgentRegistry::default());
     let (agent, target) = working_agent(&store).await;
 
     let current = handler(
@@ -136,8 +138,8 @@ async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_err
         MissingRecovery::Superseded
     );
     assert_eq!(
-        store.get_agent(&agent.id).await.unwrap().unwrap().work.step,
-        AgentWorkStep::None
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(agent.clone())
     );
 
     // InvalidEvidence, Unavailable, and Deferred stay fail-closed and distinct.
@@ -160,31 +162,41 @@ async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_err
         MissingRecovery::CapacityDeferred
     );
     assert_eq!(
-        store.get_agent(&agent.id).await.unwrap().unwrap().work.step,
-        AgentWorkStep::None
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(agent.clone())
     );
 
-    // Exact snapshot revision schedules PublishConnection once.
-    let exact = handler(
-        store.clone(),
-        Ok(ReconnectAction::Ordinary {
-            expected_revision: agent.revision,
-        }),
-    );
+    // A recovery which has already completed is observed exactly once. The
+    // live attachment keeps the original Agent, conversation and generation.
+    let recovered = handler(store.clone(), Ok(ReconnectAction::Recovered));
     assert_eq!(
-        exact.schedule_missing(&target, &registry).await,
-        MissingRecovery::Scheduled
+        recovered.schedule_missing(&target, &registry).await,
+        MissingRecovery::AlreadyScheduled
     );
-    let scheduled = store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(scheduled.revision, agent.revision + 1);
+    let live_target = LiveAgentTarget {
+        agent_id: target.agent_id.clone(),
+        conversation_id: target.conversation_id.clone(),
+        runtime_generation: target.runtime_generation,
+    };
+    let (_updates, receiver) = mpsc::channel(1);
+    let attachment = registry
+        .attach(
+            live_target.agent_id.clone(),
+            live_target.conversation_id.clone(),
+            live_target.runtime_generation,
+            1,
+            agent.capabilities.clone(),
+            ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+            receiver,
+            DurableAgentUpdateRecorder::new(store.clone()),
+        )
+        .unwrap();
+    registry.publish_and_activate(&attachment).unwrap();
     let replacement = handler(store.clone(), Err(RecoveryError::Unavailable));
     assert_eq!(
         replacement.schedule_missing(&target, &registry).await,
-        MissingRecovery::AlreadyScheduled
+        MissingRecovery::Attached
     );
-    assert_eq!(
-        store.get_agent(&agent.id).await.unwrap().unwrap(),
-        scheduled
-    );
+    assert!(registry.recovery_attachment_is_active(&live_target, 1));
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
 }

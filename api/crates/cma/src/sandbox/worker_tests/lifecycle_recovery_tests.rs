@@ -3,8 +3,8 @@ use layer2_core::sandbox::AgentEffect;
 
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, FirstMessageRecord,
-    Worktree, WorktreeStatus,
+    Agent, AgentEffect, AgentLogKind, AgentStatus, AgentWorkReceipt, FirstMessageRecord, Worktree,
+    WorktreeStatus,
 };
 use layer3_adapter::{
     codex::{render_open_agent_plan, CodexConfig},
@@ -194,7 +194,12 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
     }
     let reopened = harness.store.get_agent(&live.id).await.unwrap().unwrap();
     assert_eq!(reopened.status, AgentStatus::Ready);
-    assert_eq!(reopened.work.step, AgentWorkStep::DispatchFirstMessage);
+    assert!(
+        reopened.conversation.first_message.as_ref().is_some_and(
+            |message| message.state == layer2_core::sandbox::FirstMessageDelivery::Queued
+        )
+    );
+    assert!(reopened.conversation.active_turn.is_none());
     assert_eq!(
         reopened.conversation.first_message,
         live.conversation.first_message

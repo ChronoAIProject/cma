@@ -100,7 +100,7 @@ async fn admit_workspace(store: &MongoSandboxStore, candidate: Workspace) -> Wor
     let mut ready = workspace.clone();
     let commit = "a".repeat(40);
     ready.record_resolved_commit(commit.clone()).unwrap();
-    ready.work = WorkspaceWorkState::new(NOW.into());
+    ready.work.reset_schedule(NOW.into());
     ready
         .transition(WorkspaceStatus::Ready, NOW.into(), None)
         .unwrap();

@@ -1,43 +1,49 @@
 use super::*;
-use layer2_core::sandbox::store::AgentWorkMutation;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::AgentCleanupDebt;
 use layer3_adapter::ConversationChannel;
 
 pub(super) async fn opening_agent(harness: &Harness, name: &str) -> Agent {
     let admitted = harness.admit(name, vec![]).await;
-    harness.run(&admitted.id, harness.now).await;
-    harness.run(&admitted.id, harness.now).await;
-    let mut agent = harness
+    let shard = layer2_core::sandbox_shard_id(admitted.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "agent-worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[shard],
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: admitted.id.clone(),
+        sandbox_id: admitted.sandbox_id,
+        shard_id: shard,
+        placement_revision: scope.placement_revision,
+    };
+    let claim = harness
         .store
-        .claim_agent_work(
-            &admitted.id,
-            "agent-worker",
-            rfc3339_at(harness.now),
-            rfc3339_at(harness.now + Duration::from_secs(60)),
-        )
+        .claim_in(&scope, &candidate, harness.now, None)
         .await
+        .map_err(|err| err.store_error)
         .unwrap()
-        .unwrap();
-    assert_eq!(agent.work.step, AgentWorkStep::OpenConversation);
+        .expect("the admitted StartAgent is due");
+    assert_eq!(claim.agent.status, AgentStatus::Starting);
+    assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(claim.lease.phase, OpExecPhase::Executing);
+    let mut agent = claim.agent;
+    let key = claim
+        .lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    agent.hydrate_operation_lease(Some(claim.lease));
+    agent
+        .work
+        .cleanup_debt
+        .push(AgentCleanupDebt::open(key.to_string(), "a".repeat(64)));
     let expected = agent.revision;
-    agent.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: format!("agent:{}:open:v1", agent.id),
-        request_sha256: "a".repeat(64),
-    });
     agent.revision += 1;
     harness
         .store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: expected,
-            holder: "agent-worker".into(),
-            fence: agent.work.lease.as_ref().unwrap().fence,
-            agent: agent.clone(),
-            worktree: None,
-            appended_at: rfc3339_at(harness.now),
-            sandbox_event: None,
-            agent_logs: vec![],
-        })
+        .save_agent(expected, agent.clone())
         .await
         .unwrap();
     let mut sandbox = harness

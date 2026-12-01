@@ -10,7 +10,6 @@ use layer2_core::{
     SubjectId, WorkspaceId, WorkspaceProfileId, WorktreeId,
 };
 
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::*;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
@@ -189,15 +188,16 @@ pub fn agent(
         revision: 1,
     };
     if starting {
-        let admitted_at = i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap();
+        use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+        let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
         let lease = ActiveOpLease::successor(
             None,
-            format!("fixture-start:{id}"),
+            format!("start:{}", agent.id),
             MajorOpKind::StartAgent,
-            "fixture-member".into(),
-            admitted_at * 1000,
+            "fixture-worker".into(),
+            now_ms,
         )
-        .unwrap();
+        .expect("valid startup fixture custody");
         agent.hydrate_operation_lease(Some(lease));
     }
     agent

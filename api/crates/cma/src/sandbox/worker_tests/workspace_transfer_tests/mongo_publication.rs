@@ -400,3 +400,22 @@ async fn claim(store: &MongoSandboxStore, workspace: &Workspace, holder: &str) -
         .unwrap()
         .unwrap()
 }
+
+impl crate::sandbox::worker::native_create::ColdCreateReceipt {
+    pub(crate) fn launch_repair_fixture(
+        parent: Sandbox,
+        credential: layer2_core::sandbox::SandboxCredentialAuthority,
+        bootstrap: layer3_adapter::wire::v4::BootstrapRuntimeResponse,
+        (id, profile): (
+            layer2_core::WorkspaceId,
+            layer2_core::profiles::WorkspaceProfileSnapshot,
+        ),
+    ) -> Self {
+        Self {
+            parent,
+            credential,
+            bootstrap,
+            workspace: crate::sandbox::worker::native_create::ColdWorkspaceSeed { id, profile },
+        }
+    }
+}

@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::agent_ownership::{PROTOCOL_VERSION, WorkScope};
+use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::agent_live_skills::AgentSkillAdmissionOrigin;
 use layer2_core::sandbox::store::SandboxMutationGuard;
 use layer2_core::sandbox::{AgentSkillInstallStatus, AgentSkillInstallation};
@@ -170,13 +170,11 @@ async fn mongo_skill_upgrade_admission_and_material_are_cas_fenced() {
             .await
             .unwrap()
             .unwrap();
-        assert!(
-            store
-                .claim_skill_in(&second, &candidate, now, duration)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(store
+            .claim_skill_in(&second, &candidate, now, duration)
+            .await
+            .unwrap()
+            .is_none());
         let expired = store
             .agents
             .update_one(

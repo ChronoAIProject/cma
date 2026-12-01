@@ -35,13 +35,13 @@ pub(in crate::store) async fn fixture(
     runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     runtime.provision_generation = Some(2);
     runtime.boot_id = Some("b".repeat(32));
-    sandbox.work = layer2_core::sandbox::SandboxWorkState::settled(NOW.into());
+    sandbox.work.settle(NOW.into());
     sandbox.validate().unwrap();
     store.create_sandbox(sandbox.clone()).await.unwrap();
     let mut agent = ready_agent(&sandbox, &format!("agt_{id}"));
     agent.status = AgentStatus::Paused;
     agent.work.receipts.push(AgentWorkReceipt {
-        effect: AgentEffect::OpenConversation,
+        effect: layer2_core::sandbox::AgentEffect::OpenConversation,
         operation_id: format!("agent:{}:open:v1", agent.id),
         request_sha256: "a".repeat(64),
         completed_at: NOW.into(),

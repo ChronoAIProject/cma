@@ -83,7 +83,7 @@ async fn mongo_hot_scope_binds_connection_to_original_approval_and_generation() 
     let current = after.credential.current.as_mut().unwrap();
     current.generation = after.credential.key_generation;
     current.provider_key_id = "fixture-repository-key".into();
-    after.work = SandboxWorkState::new(SandboxWorkStep::None, after.updated_at.clone());
+    after.work = SandboxWorkState::settled(after.updated_at.clone());
     put(&reopened, &after).await;
 
     let mut proposal = record.proposal.clone();
@@ -345,5 +345,5 @@ fn model_delivered_credential(sandbox: &mut Sandbox) {
     current.provider_key_id = format!("fixture-generation-{generation}");
     sandbox.credential.key_generation = generation;
     sandbox.credential.delivered = true;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, sandbox.updated_at.clone());
+    sandbox.work = SandboxWorkState::settled(sandbox.updated_at.clone());
 }

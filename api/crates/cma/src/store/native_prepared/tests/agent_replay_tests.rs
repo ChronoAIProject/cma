@@ -1,7 +1,6 @@
-use layer2_core::sandbox::AgentEffect;
 use super::open_ready_fixture::{retained_step_completed, seed_retained_claim};
-use super::workspace_proof_tests::prepared_claim;
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 use layer3_adapter::{AgentHomeRequest, WorktreeRequest};
 
 pub(in crate::store) async fn hierarchy(
@@ -16,6 +15,7 @@ pub(super) async fn hierarchy_with_claims(
     workspace_claim: bool,
     installation_proof: bool,
 ) -> (Agent, Sandbox, Workspace, Worktree) {
+    open_ready_fixture::install_admission_routing(store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
@@ -32,12 +32,8 @@ pub(super) async fn hierarchy_with_claims(
     };
     if installation_proof {
         let revision = parent.revision;
-        let previous_lease = parent.operation_lease().cloned();
-        let claim = prepared_claim(&parent, "prepared-parent");
-        parent.hydrate_operation_lease(Some(claim));
         parent.work.prepared_installation_digest =
             store.completed_installation_digest(&parent).await.unwrap();
-        parent.hydrate_operation_lease(previous_lease);
         assert!(parent.work.prepared_installation_digest.is_some());
         parent.revision += 1;
         store.save_sandbox(revision, parent.clone()).await.unwrap();
@@ -56,7 +52,6 @@ pub(super) async fn hierarchy_with_claims(
         // and credential boundary, including when the runtime was prepared.
         let previous = parent.revision;
         parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
-        parent.work.step = SandboxWorkStep::CreateProfileWorkspace(0);
         parent.revision += 1;
         store.save_sandbox(previous, parent.clone()).await.unwrap();
     }
@@ -112,7 +107,7 @@ pub(super) async fn hierarchy_with_claims(
     parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
     parent.credential.reaches = record.payload.plan.reaches.clone();
     parent.work.execution = Some(record.payload.plan.execution);
-    parent.work.schedule(SandboxWorkStep::None, NOW.into());
+    parent.work.settle(NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
     let mut input = crate::store::agent_access_fixtures::admission(&workspace, "prepared");
@@ -150,6 +145,8 @@ pub(in crate::store) fn intent(
         agent.profile.content.system_prompt.clone(),
         vec![],
     );
+    let lease = agent.operation_lease().unwrap();
+    assert_eq!(lease.owner_member, "pair-worker");
     let mut next = agent.clone();
     next.work.cleanup_debt = vec![
         AgentCleanupDebt {
@@ -167,7 +164,7 @@ pub(in crate::store) fn intent(
     AgentWorkMutation {
         expected_agent_revision: agent.revision,
         holder: "pair-worker".into(),
-        fence: agent.work.lease.as_ref().unwrap().fence,
+        fence: lease.op_fence,
         agent: next,
         worktree: None,
         appended_at: NOW.into(),
@@ -177,8 +174,9 @@ pub(in crate::store) fn intent(
 }
 
 pub(in crate::store) fn completion(agent: &Agent) -> AgentWorkMutation {
+    let lease = agent.operation_lease().unwrap();
+    assert_eq!(lease.owner_member, "pair-worker");
     let mut next = agent.clone();
-    let fence = agent.work.lease.as_ref().unwrap().fence;
     next.work.receipts = next
         .work
         .cleanup_debt
@@ -190,20 +188,15 @@ pub(in crate::store) fn completion(agent: &Agent) -> AgentWorkMutation {
             completed_at: NOW.into(),
         })
         .collect();
-    next.work
-        .advance(
-            "pair-worker",
-            fence,
-            AgentWorkStep::OpenConversation,
-            NOW.into(),
-        )
-        .unwrap();
+    next.work.ready_at = NOW.into();
+    next.work.lease = None;
+    next.work.attempts = 0;
     next.revision += 1;
     next.conversation.last_seq += 2;
     AgentWorkMutation {
         expected_agent_revision: agent.revision,
         holder: "pair-worker".into(),
-        fence,
+        fence: lease.op_fence,
         agent: next,
         worktree: None,
         appended_at: NOW.into(),

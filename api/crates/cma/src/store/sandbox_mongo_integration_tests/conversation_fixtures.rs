@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 
 pub(super) fn conversation_agent_for_rules(id: &str) -> Agent {
     let mut agent = agent_for_worker(id, NOW);
@@ -58,28 +59,138 @@ pub(super) async fn begin_stored_conversation_turn(
 }
 
 pub(super) async fn claim_interaction_fence(store: &MongoSandboxStore, id: &AgentId) -> Agent {
-    use layer2_core::rfc3339_at;
-    use std::time::Duration;
+    use layer2_core::agent_ownership::{
+        Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+    };
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use std::time::{Duration, SystemTime};
 
-    // Only the lease needs database time. The cleanup fixtures use their fixed
-    // timeline to publish events and drive the subsequent steps.
-    let hello = store
-        .client
-        .database("admin")
-        .run_command(doc! { "hello": 1 })
-        .await
-        .unwrap();
-    let now = hello.get_datetime("localTime").unwrap().to_system_time();
-    let claimed = store
-        .claim_agent_work(
-            id,
-            "worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(60)),
-        )
+    let agent = store.get_agent(id).await.unwrap().unwrap();
+    let candidate = ScopedCandidate {
+        id: id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
+        sandbox_id: agent.sandbox_id,
+        placement_revision: 1,
+    };
+    let buckets = [candidate.shard_id];
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: candidate.placement_revision,
+    };
+    let mut authority = Authority::new(
+        OwnershipToken {
+            agent_id: id.clone(),
+            instance_id: scope.member_instance_id.into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        tokio::time::Instant::now() + Duration::from_secs(60),
+    );
+    let (claimed, _, _, _, lease, _, _) = authority
+        .run(store.claim_scoped_agent_control(&scope, &candidate, SystemTime::now()))
         .await
         .unwrap()
+        .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(claimed.status, AgentStatus::Stopping);
+    assert_eq!(claimed.operation_lease(), Some(&lease));
     claimed
+}
+
+pub(in crate::store) async fn ready_conversation_fixture(
+    store: &MongoSandboxStore,
+    suffix: &str,
+) -> Agent {
+    use layer2_core::sandbox::store::{AgentStartupPublication, AgentStartupReady};
+    use layer3_adapter::wire::v4::{
+        AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
+    };
+
+    let claimed = super::common_fixtures::claim_startup_fixture(store, suffix).await;
+    let effect_key = claimed
+        .lease
+        .effect_keys(claimed.agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete")
+        .to_string();
+    let base = claimed.workspace.resolved_commit.clone().unwrap();
+    let payload = OpenAgentCompletePayload {
+        rt_op_id: effect_key.clone(),
+        resources: AgentResourcePlan {
+            agent_id: layer3_adapter::AgentSlot(claimed.agent.id.to_string()),
+            worktree: WorktreeTarget {
+                workspace: claimed.workspace.id.to_string(),
+                name: claimed.worktree.name.clone(),
+            },
+            base: base.clone(),
+            files: vec![],
+            symlinks: vec![],
+            skills: vec![],
+        },
+        launch: AgentProcessPlan {
+            program: "fixture-agent".into(),
+            args: vec![],
+            env: Default::default(),
+        },
+    };
+    let recorded = store.agents.update_one(
+        doc! {"_id": claimed.agent.id.as_str()},
+        doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap()}},
+    ).await.unwrap();
+    assert_eq!(recorded.matched_count, 1);
+    let proof = AgentStartupReady {
+        agent_id: claimed.agent.id.clone(),
+        open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
+        authority_fence: claimed.lease.op_fence,
+        runtime_generation: 1,
+        conversation_id: format!("conversation-{suffix}"),
+        worktree_path: claimed.worktree.path.clone(),
+        worktree_branch: format!("cma/{}-{effect_key}", claimed.worktree.name),
+        worktree_base_commit: base,
+        effect_key,
+    };
+    assert_eq!(
+        store
+            .publish_startup_ready(&claimed, &proof, NOW)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed,
+    );
+    let ready = store.get_agent(&claimed.agent.id).await.unwrap().unwrap();
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(
+        ready.conversation.conversation_id.as_deref(),
+        Some(proof.conversation_id.as_str())
+    );
+    ready
+}
+
+pub(super) fn ready_publication_claim(mut agent: Agent, conversation_id: &str) -> Agent {
+    agent.conversation.conversation_id = Some(conversation_id.into());
+    agent.conversation.runtime_generation = Some(1);
+    agent.work.receipts = [
+        (
+            AgentEffect::AddWorktree,
+            format!("worktree:{}:add:v1", agent.worktree_id),
+        ),
+        (
+            AgentEffect::MaterializeHome,
+            format!("agent:{}:home:create:v1", agent.id),
+        ),
+        (
+            AgentEffect::OpenConversation,
+            format!("agent:{}:open:v1", agent.id),
+        ),
+    ]
+    .into_iter()
+    .map(|(effect, operation_id)| AgentWorkReceipt {
+        effect,
+        operation_id,
+        request_sha256: "a".repeat(64),
+        completed_at: NOW.into(),
+    })
+    .collect();
+    agent
 }

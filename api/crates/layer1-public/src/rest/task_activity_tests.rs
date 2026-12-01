@@ -11,7 +11,7 @@ async fn task_activity_separates_maintenance_and_later_owner_turns() {
     agent.status = AgentStatus::Ready;
     agent.conversation.conversation_id = Some("activity-conversation".into());
     agent.conversation.runtime_generation = Some(1);
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    agent.work = AgentWorkState::settled(NOW.into());
     insert_hierarchy(
         &fixture.store,
         &sandbox,

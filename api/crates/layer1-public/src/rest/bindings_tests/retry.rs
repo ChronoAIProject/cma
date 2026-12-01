@@ -38,7 +38,7 @@ async fn failed_binding_put_requires_recovered_original_hierarchy_then_replays_r
     let mut sandbox =
         super::super::agents_tests::sandbox(binding.sandbox_id.as_str(), binding.owner.as_str());
     sandbox.status = SandboxStatus::Active;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    sandbox.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     sandbox.credential.source = binding.credential_source();
     sandbox.credential.key_generation = 1;
     sandbox.credential.delivered = true;
@@ -58,6 +58,7 @@ async fn failed_binding_put_requires_recovered_original_hierarchy_then_replays_r
         binding.owner.as_str(),
     );
     workspace.status = WorkspaceStatus::Removing;
+    workspace.work.reset_schedule(layer2_core::now_rfc3339());
     store.create_workspace(workspace.clone()).await.unwrap();
     assert_eq!(
         app.clone()
@@ -69,6 +70,7 @@ async fn failed_binding_put_requires_recovered_original_hierarchy_then_replays_r
     );
     let revision = workspace.revision;
     workspace.status = WorkspaceStatus::Ready;
+    workspace.work.reset_schedule(layer2_core::now_rfc3339());
     workspace.revision += 1;
     store
         .save_workspace(revision, workspace.clone())

@@ -264,7 +264,7 @@ pub(super) async fn assert_retired_superseded_home_filter(
     sandbox.lifecycle.runtime_update = None;
     assert!(sandbox.in_flight_operation().is_none());
     sandbox.lifecycle.home_recovery = None;
-
+    sandbox.work.settle(sandbox.work.ready_at.clone());
     let cur = sandbox.lifecycle.home.as_mut().unwrap();
     cur.request.sandbox_id = sandbox.id.to_string();
     cur.request.volume_id = format!("home-{}", sandbox.id);

@@ -1,4 +1,5 @@
 //! Bounded indexed pre-probes that narrow Agent work discovery to active arms and filters.
+use super::discovery::{acquisition_cooldown, startup_candidate};
 use super::*;
 use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
@@ -176,7 +177,6 @@ pub(super) fn startup_pipeline(
     limit: u16,
     filter: AgentWorkDiscovery<'_>,
 ) -> Vec<Document> {
-    use crate::store::agents::STARTUP_UNCLAIMED;
     let mut first = doc! {
         "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
         "status": "starting",
@@ -201,20 +201,26 @@ pub(super) fn startup_pipeline(
     let mut excluded = Vec::new();
     match filter.startup {
         StartupWorkFilter::All => (),
-        StartupWorkFilter::Exclude(ids) => excluded.push(doc! {
-            "sandbox_id": {"$in": ids.iter().map(SandboxId::as_str).collect::<Vec<_>>()},
-            "op_lease.owner_member": STARTUP_UNCLAIMED,
-        }),
+        StartupWorkFilter::Exclude(ids) => {
+            let mut held = startup_candidate();
+            held.insert(
+                "sandbox_id",
+                doc! {"$in": ids.iter().map(SandboxId::as_str).collect::<Vec<_>>()},
+            );
+            excluded.push(held);
+        }
         StartupWorkFilter::Probe(id) => {
+            first.extend(startup_candidate());
             first.insert("sandbox_id", id.as_str());
-            first.insert("op_lease.owner_member", STARTUP_UNCLAIMED);
         }
     }
     if !filter.receiver_holds.is_empty() {
-        excluded.push(doc! {
-            "_id": {"$in": filter.receiver_holds.iter().map(AgentId::as_str).collect::<Vec<_>>()},
-            "op_lease.owner_member": STARTUP_UNCLAIMED,
-        });
+        let mut held = startup_candidate();
+        held.insert(
+            "_id",
+            doc! {"$in": filter.receiver_holds.iter().map(AgentId::as_str).collect::<Vec<_>>()},
+        );
+        excluded.push(held);
     }
     if let Some(cooldowns) = filter.acquisition_cooldowns {
         excluded.extend(cooldowns.iter().filter_map(startup_acquisition_cooldown));
@@ -275,10 +281,8 @@ pub(super) fn startup_pipeline(
 fn startup_acquisition_cooldown(
     (id, work): (&AgentId, &layer2_core::sandbox::store::PendingAgentWork),
 ) -> Option<Document> {
-    let revision = i64::try_from(work.control_revision?).ok()?;
-    Some(doc! {"_id": id.as_str(), "revision": revision,
-    "op_lease.owner_member": crate::store::agents::STARTUP_UNCLAIMED,
-    "work_ready_at": &work.ready_at})
+    let exact = acquisition_cooldown((id, work))?;
+    Some(doc! {"$and": [startup_candidate(), exact]})
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Exact consumed preparation eligibility; effects still replay their own fences.
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    Agent, AgentEffect, AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxStoreError,
+    Agent, AgentEffect, AgentOrigin, AgentStatus, Sandbox, SandboxStatus, SandboxStoreError,
     Workspace, WorkspaceOrigin, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use layer3_adapter::{AgentHomeRequest, WorktreeRequest};
@@ -17,7 +18,13 @@ pub(in crate::store) async fn replay_proof_revision(
     session: &mut ClientSession,
 ) -> Result<Option<u64>, SandboxStoreError> {
     if agent.status != AgentStatus::Starting
-        || agent.work.step != AgentWorkStep::AddWorktree
+        || agent.operation_lease().is_none_or(|lease| {
+            lease.op_kind != MajorOpKind::StartAgent
+                || lease.phase != OpExecPhase::Executing
+                || lease.op_fence != agent.operation_fence()
+                || !matches!(&agent.origin, AgentOrigin::Lifecycle { operation_id }
+                    if operation_id == &lease.op_id)
+        })
         || agent.ready_at.is_some()
         || agent.deleted_at.is_some()
         || agent.requested_stop_reason.is_some()
@@ -25,6 +32,7 @@ pub(in crate::store) async fn replay_proof_revision(
         || agent.conversation.runtime_generation.is_some()
         || agent.conversation.active_turn.is_some()
         || agent.conversation.operation.is_some()
+        || agent.work.original_open.is_some()
         || !agent.work.receipts.is_empty()
         || agent.work.resolved_skills.as_deref() != Some(&[])
         || !agent.profile.content.skills.is_empty()

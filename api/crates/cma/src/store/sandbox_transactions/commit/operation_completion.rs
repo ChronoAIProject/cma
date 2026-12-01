@@ -44,7 +44,7 @@ pub(in crate::store) async fn settled_revive_mint(
     let sandbox = intent.sandbox_id.as_str();
     let fence = i64::try_from(intent.original_fence).map_err(|error| invalid(&error))?;
     let kind = CompensationDebtKind::CredentialRevoke;
-    let key = cma_service_migrations::lifecycle_v2::debt_key(
+    let key = cma_service_migrations::atomic_lifecycle::debt_key(
         sandbox,
         kind.as_str(),
         intent.original_fence,
@@ -56,7 +56,7 @@ pub(in crate::store) async fn settled_revive_mint(
     })
     .map_err(|error| invalid(&error))?;
     let Some(row) = database
-        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS)
+        .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS)
         .find_one(doc! { "_id": &key })
         .session(session)
         .await

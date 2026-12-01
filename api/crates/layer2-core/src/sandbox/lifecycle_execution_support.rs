@@ -2,7 +2,7 @@ use crate::seconds_from_rfc3339;
 
 use super::{
     RuntimeBinding, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation,
-    SandboxModelError, SandboxReviveFailureClass, SandboxRevivePhase, SandboxWorkStep,
+    SandboxModelError, SandboxReviveFailureClass, SandboxRevivePhase,
 };
 
 const MAX_RUNTIME_ID_BYTES: usize = 512;
@@ -46,25 +46,6 @@ impl Sandbox {
         at: String,
         mutate: impl FnOnce(&mut Sandbox) -> Result<T, SandboxModelError>,
     ) -> Result<T, SandboxModelError> {
-        self.apply_claimed_with_step(
-            holder,
-            fence,
-            SandboxWorkStep::RunLifecycleOperation,
-            ready_at,
-            at,
-            mutate,
-        )
-    }
-
-    pub(super) fn apply_claimed_with_step<T>(
-        &mut self,
-        holder: &str,
-        fence: u64,
-        next_step: SandboxWorkStep,
-        ready_at: String,
-        at: String,
-        mutate: impl FnOnce(&mut Sandbox) -> Result<T, SandboxModelError>,
-    ) -> Result<T, SandboxModelError> {
         self.require_lifecycle_authority(holder, fence)?;
         if seconds_from_rfc3339(&ready_at).is_none() || seconds_from_rfc3339(&at).is_none() {
             return Err(invalid_execution());
@@ -72,7 +53,14 @@ impl Sandbox {
         let expected_revision = self.revision.checked_add(1).ok_or_else(invalid_execution)?;
         let mut next = self.clone();
         let result = mutate(&mut next)?;
-        next.work.advance(holder, fence, next_step, ready_at)?;
+        if !next.work.owns(holder, fence) {
+            return Err(invalid_execution());
+        }
+        if next.lifecycle.operation.is_some() {
+            next.work.reset_schedule(ready_at);
+        } else {
+            next.work.settle(ready_at);
+        }
         if next.revision == self.revision {
             next.revision = expected_revision;
         } else if next.revision != expected_revision {
@@ -86,7 +74,7 @@ impl Sandbox {
 
     pub(super) fn require_lifecycle_claim(&self) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if self.work.step != SandboxWorkStep::RunLifecycleOperation || self.work.lease.is_none() {
+        if self.lifecycle.operation.is_none() || self.work.lease.is_none() {
             return Err(invalid_execution());
         }
         Ok(())

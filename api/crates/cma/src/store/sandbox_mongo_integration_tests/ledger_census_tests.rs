@@ -7,23 +7,18 @@ fn fixture() -> (Sandbox, Workspace, Worktree, Agent) {
     let parent = sandbox("sbx_census");
     let mut workspace = workspace(&parent, "wks_atomic", "project");
     workspace.status = WorkspaceStatus::Ready;
-    workspace.work = WorkspaceWorkState::new(NOW.into());
+    workspace.work.reset_schedule(NOW.into());
     let (worktree, mut agent) = worktree_and_agent(&parent.id);
     agent.status = AgentStatus::Failed;
     agent.failure = Some(TypedFailure {
         class: "adapter".into(),
         detail: "runtime mutation journal contains too many entries".into(),
     });
-    agent.work = AgentWorkState::settled(NOW.into());
-    let lease = ActiveOpLease::successor(
-        None,
-        format!("delete:{}", agent.id),
-        MajorOpKind::DeleteAgent,
-        "fixture-census".into(),
-        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
-    )
-    .unwrap();
-    agent.hydrate_operation_lease(Some(lease));
+    agent.hydrate_operation_lease(Some(super::common_fixtures::operation_lease(
+        agent.id.as_str(),
+        layer2_core::sandbox::lifecycle::MajorOpKind::DeleteAgent,
+        NOW,
+    )));
     (parent, workspace, worktree, agent)
 }
 

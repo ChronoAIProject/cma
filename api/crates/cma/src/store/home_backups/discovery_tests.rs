@@ -97,7 +97,9 @@ async fn keyset_backfill_keeps_legacy_in_denominator_and_never_mutates_sandbox()
     let original = insert(&fixture, &native).await;
     insert(&fixture, &retained("b-legacy", false)).await;
     let mut released = retained("c-released", false);
-    released.status = layer2_core::sandbox::SandboxStatus::Retiring;
+    released
+        .begin_retirement(layer2_core::now_rfc3339())
+        .unwrap();
     released.lifecycle.home.as_mut().unwrap().released = true;
     insert(&fixture, &released).await;
     let mut unbound = retained("d-unbound", false);

@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn committed_content_reconciliation_accepts_only_original_monotonic_renewal() {
     use crate::store::work_lease_update::{sandbox_matches, workspace_matches};
+    use layer2_core::sandbox::WorkspaceWorkLease;
     let mut sandbox = sandbox("sbx_committed_renewal");
     sandbox
         .work
@@ -13,14 +14,13 @@ fn committed_content_reconciliation_accepts_only_original_monotonic_renewal() {
         )
         .unwrap();
     let mut workspace = workspace(&sandbox, "wks_committed_renewal", "committed");
-    workspace
-        .work
-        .claim(
-            "original".into(),
-            "2026-09-05T00:00:00Z",
-            "2026-09-05T00:00:05Z".into(),
-        )
-        .unwrap();
+    let fence = workspace.work.next_fence;
+    workspace.work.lease = Some(WorkspaceWorkLease {
+        holder: "original".into(),
+        fence,
+        expires_at: "2026-09-05T00:00:05Z".into(),
+    });
+    workspace.work.next_fence = fence.checked_add(1).unwrap();
     let mut renewed_sandbox = sandbox.clone();
     let mut renewed_workspace = workspace.clone();
     // Both dates are expired: this checks committed identity, not write authority.

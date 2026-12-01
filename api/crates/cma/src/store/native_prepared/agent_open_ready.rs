@@ -1,6 +1,7 @@
 //! Exact consumed preparation authority for one completed Open and Ready publication.
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    Agent, AgentEffect, AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxStoreError,
+    Agent, AgentEffect, AgentOrigin, AgentStatus, Sandbox, SandboxStatus, SandboxStoreError,
     Workspace, WorkspaceOrigin, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, WorktreeRequest};
@@ -17,7 +18,12 @@ pub(in crate::store) async fn open_ready_proof_revision(
     session: &mut ClientSession,
 ) -> Result<Option<u64>, SandboxStoreError> {
     if agent.status != AgentStatus::Starting
-        || agent.work.step != AgentWorkStep::OpenConversation
+        || agent.operation_lease().is_none_or(|lease| {
+            lease.op_kind != MajorOpKind::StartAgent
+                || lease.phase != OpExecPhase::Executing
+                || lease.op_fence != agent.operation_fence()
+        })
+        || agent.work.original_open.is_some()
         || agent.ready_at.is_some()
         || agent.deleted_at.is_some()
         || agent.requested_stop_reason.is_some()
@@ -126,10 +132,12 @@ pub(in crate::store) async fn open_ready_proof_revision(
         .iter()
         .zip(expected)
         .any(|(receipt, (effect, id, digest))| {
-            receipt.effect != effect || receipt.operation_id != id || receipt.request_sha256 != digest
+            receipt.effect != effect
+                || receipt.operation_id != id
+                || receipt.request_sha256 != digest
         })
         || agent.work.cleanup_debt.len() != 1
-        || !agent.work.cleanup_debt[0].is_open()
+        || agent.work.cleanup_debt[0].effect != AgentEffect::OpenConversation
         || agent.work.cleanup_debt[0].operation_id != open.operation_id
         || agent.work.cleanup_debt[0].request_sha256 != open.request_sha256
     {

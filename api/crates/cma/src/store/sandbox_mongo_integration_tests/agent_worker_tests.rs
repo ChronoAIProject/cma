@@ -1,4 +1,9 @@
 use super::*;
+use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
+use layer2_core::sandbox::{
+    lifecycle::ActiveOpLease, store::AgentConnectionRecoveryCandidate, AgentEffect,
+};
+use std::time::{Duration, UNIX_EPOCH};
 
 mod empty_discovery_tests;
 mod reconciliation_context_tests;
@@ -23,17 +28,8 @@ async fn idle_connection_fixture(
     agent
 }
 
-fn connection_recovery_request(agent: &Agent) -> AgentConnectionRecoveryRequest {
-    AgentConnectionRecoveryRequest {
-        agent_id: agent.id.clone(),
-        conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-        runtime_generation: agent.conversation.runtime_generation.unwrap(),
-        expected_revision: agent.revision,
-        expected_work_step: agent.work.step,
-        expected_authority_fence: Some(agent.work.next_fence - 1),
-        requested_at: MINUTE.into(),
-        cause: AgentConnectionRecoveryCause::UpdateStreamLost,
-    }
+fn recovery_time() -> std::time::SystemTime {
+    UNIX_EPOCH + Duration::from_secs(layer2_core::seconds_from_rfc3339(MINUTE).unwrap())
 }
 
 #[tokio::test]
@@ -65,30 +61,33 @@ async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
     expected.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     assert_eq!(scanned, expected);
 
-    let request = connection_recovery_request(&working);
-    let left = store.schedule_agent_connection_recovery(request.clone());
-    let right = store.schedule_agent_connection_recovery(request);
-    let (left, right) = tokio::join!(left, right);
-    let outcomes = [left.unwrap(), right.unwrap()];
-    assert_eq!(
-        outcomes
-            .iter()
-            .filter(|outcome| **outcome == AgentConnectionRecoveryOutcome::Scheduled)
-            .count(),
-        1
+    let candidate = AgentConnectionRecoveryCandidate::from_agent(&working).unwrap();
+    let now = recovery_time();
+    let (left, right) = tokio::join!(
+        store.admit_connection_retry(&candidate, now),
+        store.admit_connection_retry(&candidate, now),
     );
-    assert_eq!(
-        outcomes
-            .iter()
-            .filter(|outcome| **outcome == AgentConnectionRecoveryOutcome::AlreadyScheduled)
-            .count(),
-        1
+    let (ConnectionRetryAdmission::Due(left), ConnectionRetryAdmission::Due(right)) =
+        (left.unwrap(), right.unwrap())
+    else {
+        panic!("both readers must capture the same eligible connection");
+    };
+    let base = Duration::from_secs(30);
+    let refusal = ConnectionRetryRefusal::RuntimeUnavailable;
+    let (left, right) = tokio::join!(
+        store.record_connection_retry(&left, refusal, now, base),
+        store.record_connection_retry(&right, refusal, now, base),
     );
-    let scheduled = store.get_agent(&working.id).await.unwrap().unwrap();
-    assert_eq!(scheduled.status, AgentStatus::Working);
-    assert_eq!(scheduled.conversation, working.conversation);
-    assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(scheduled.revision, working.revision + 1);
+    assert_ne!(
+        left.unwrap(),
+        right.unwrap(),
+        "exactly one marker write wins"
+    );
+    assert!(matches!(
+        store.admit_connection_retry(&candidate, now).await.unwrap(),
+        ConnectionRetryAdmission::Held
+    ));
+    assert_eq!(store.get_agent(&working.id).await.unwrap(), Some(working));
 
     client.database(&name).drop().await.unwrap();
 }
@@ -112,6 +111,13 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = idle_connection_fixture(&store, "retryable_update", AgentStatus::Ready).await;
 
+    let candidate = AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap();
+    let now = recovery_time();
+    let ConnectionRetryAdmission::Due(observed) =
+        store.admit_connection_retry(&candidate, now).await.unwrap()
+    else {
+        panic!("connection must be eligible before the failpoint");
+    };
     admin
         .database("admin")
         .run_command(doc! {
@@ -127,7 +133,12 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
         .await
         .unwrap();
     let result = store
-        .schedule_agent_connection_recovery(connection_recovery_request(&agent))
+        .record_connection_retry(
+            &observed,
+            ConnectionRetryRefusal::RuntimeUnavailable,
+            now,
+            Duration::from_secs(30),
+        )
         .await;
     admin
         .database("admin")
@@ -135,10 +146,23 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
         .await
         .expect("update failpoint must be disabled before assertions");
 
-    assert_eq!(result.unwrap(), AgentConnectionRecoveryOutcome::Scheduled);
-    let scheduled = store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(scheduled.revision, agent.revision + 1);
-    assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
+    assert!(result.unwrap());
+    let stored = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let marker = stored.get_document("retained_connection_retry_v1").unwrap();
+    assert_eq!(
+        marker.get("attempts"),
+        Some(&mongodb::bson::serialize_to_bson(&1_u32).unwrap())
+    );
+    assert!(matches!(
+        store.admit_connection_retry(&candidate, now).await.unwrap(),
+        ConnectionRetryAdmission::Held
+    ));
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
 
     client.database(&name).drop().await.unwrap();
 }
@@ -253,14 +277,15 @@ async fn agent_work_stale_holder_is_rejected_after_lease_takeover() {
         .unwrap();
     let stale_fence = stale.work.lease.as_ref().unwrap().fence;
     let mut next = stale.clone();
-    next.work
-        .advance(
-            "worker-a",
-            stale_fence,
-            AgentWorkStep::MaterializeHome,
-            MINUTE.into(),
-        )
-        .unwrap();
+    next.work.receipts.push(AgentWorkReceipt {
+        effect: AgentEffect::AddWorktree,
+        operation_id: format!("agent:{}:worktree:v1", stale.id),
+        request_sha256: "a".repeat(64),
+        completed_at: MINUTE.into(),
+    });
+    next.work.lease = None;
+    next.work.ready_at = MINUTE.into();
+    next.updated_at = MINUTE.into();
     next.revision += 1;
 
     assert_eq!(
@@ -293,3 +318,52 @@ mod sign_in_tests;
 mod bounded_close_retries;
 
 mod typed_fence;
+
+async fn stored_operation(store: &MongoSandboxStore, id: &AgentId) -> Option<ActiveOpLease> {
+    let row = store
+        .agents
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    row.get_document("op_lease")
+        .ok()
+        .map(|lease| mongodb::bson::deserialize_from_document(lease.clone()).unwrap())
+}
+
+async fn assert_stop_finality(store: &MongoSandboxStore, id: &AgentId, admitted: &ActiveOpLease) {
+    let agent = store.get_agent(id).await.unwrap().unwrap();
+    assert_eq!(agent.status, AgentStatus::Stopped);
+    assert_eq!(agent.stop_reason, Some(AgentStopReason::Owner));
+    let row = store
+        .agents
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let settlement = row.get_document("agent_settled_operation").unwrap();
+    assert_eq!(settlement.get_str("operation_id").unwrap(), admitted.op_id);
+    let finality: crate::sandbox::agent_process_proof::DurableAgentControlReceipt =
+        mongodb::bson::deserialize_from_document(
+            row.get_document("agent_stop_finality").unwrap().clone(),
+        )
+        .unwrap();
+    let crate::sandbox::agent_process_proof::DurableAgentControlReceipt::Stop { response, .. } =
+        finality
+    else {
+        panic!("Stop must persist exactly one receiver acknowledgement")
+    };
+    assert_eq!(response.receipt.live_processes, 0);
+    assert_eq!(response.receipt.slot.as_str(), id.as_str());
+    assert_eq!(
+        response.authority_fence,
+        u64::try_from(settlement.get_i64("op_fence").unwrap()).unwrap()
+    );
+    assert_eq!(
+        response.receipt.rt_op_id,
+        admitted
+            .effect_keys(id.as_str())
+            .supervisor_operation_key("stop_agent")
+            .as_str()
+    );
+}

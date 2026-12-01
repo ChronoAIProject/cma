@@ -5,7 +5,7 @@ use layer2_core::sandbox::work_retry::WORK_RETRY_EXTERNAL_BUDGET;
 use layer2_core::sandbox::{
     SandboxLifecycleResult, SandboxRuntimeUpdateService, SandboxUnpublishedRecoveryRequest,
     SandboxUnpublishedRecoveryVerifier, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::{Authorization, Caller, Capability};
 
@@ -81,12 +81,16 @@ async fn refused_quiescence_parks_same_runtime_update_and_owner_retry_reuses_its
         assert!(current.runtime.is_none());
         assert!(current.work.lease.is_none());
         if attempt < WORK_RETRY_EXTERNAL_BUDGET {
-            assert_eq!(current.work.step, SandboxWorkStep::RunLifecycleOperation);
+            assert_eq!(
+                current.in_flight_operation().unwrap().op_kind,
+                MajorOpKind::UpdateSandboxImage
+            );
+            assert!(current.runtime_update_request().unwrap().failure.is_none());
             assert_eq!(current.work.attempts, attempt + 1);
         }
     }
     let parked = fixture.harness.stored(&admitted.id).await;
-    assert_eq!(parked.work.step, SandboxWorkStep::None);
+    assert!(parked.runtime_update_request().unwrap().failure.is_some());
     assert_eq!(
         parked
             .runtime_update_request()
@@ -108,7 +112,10 @@ async fn refused_quiescence_parks_same_runtime_update_and_owner_retry_reuses_its
     );
 
     let retried = retry_parked_update(&fixture, &parked).await;
-    assert_eq!(retried.work.step, SandboxWorkStep::RunLifecycleOperation);
+    assert_eq!(
+        retried.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::UpdateSandboxImage
+    );
     assert_eq!(retried.work.attempts, 0);
     assert!(retried.runtime_update_request().unwrap().failure.is_none());
     assert_eq!(retried.lifecycle.operation, parked.lifecycle.operation);
@@ -173,7 +180,7 @@ pub(super) async fn stalled(
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, stamp.clone()),
+        work: WorkspaceWorkState::new(stamp.clone()),
         next_worktree_number: 1,
         created_at: stamp.clone(),
         ready_at: None,
@@ -381,7 +388,7 @@ async fn recovered_sandbox_serves_while_interrupted_workspace_parks_terminally()
         .unwrap()
         .unwrap();
     assert_eq!(failed.status, WorkspaceStatus::Failed);
-    assert_eq!(failed.work.step, WorkspaceWorkStep::None);
+    assert!(failed.work_is_settled());
     assert!(failed.work.lease.is_none());
     assert_eq!(
         failed.failed.as_ref().unwrap().class,

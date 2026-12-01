@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -17,8 +18,13 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
         .plan(claimed.clone())
         .unwrap()
         .into_agent();
+    let stop_lease = control_lease(None, &operation, MajorOpKind::StopAgent, NOW);
     let mut fields = agent_replacement_fields(&scheduled).unwrap();
     fields.extend(operation.receipt_update(&scheduled).unwrap());
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&stop_lease).unwrap(),
+    );
     store
         .agents
         .update_one(
@@ -47,6 +53,16 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
         .save_agent(scheduled.revision, stopped.clone())
         .await
         .unwrap();
+    let mut session = client.start_session().snapshot(true).await.unwrap();
+    let stopped_snapshot =
+        load_control_snapshot(&store, operation.request.target(), &mut session, true)
+            .await
+            .unwrap();
+    assert!(control_snapshot_matches(
+        &operation,
+        &scheduled,
+        &stopped_snapshot
+    ));
     let delete_operation = ControlOperation::new(ControlRequest::Delete(AgentDeleteRequest {
         target: AgentControlTarget::from(&stopped),
         requested_at: TWO_MINUTES.into(),
@@ -54,6 +70,16 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
     let deleting = delete_operation.request.plan(stopped).unwrap().into_agent();
     let mut fields = agent_replacement_fields(&deleting).unwrap();
     fields.extend(delete_operation.receipt_update(&deleting).unwrap());
+    let delete_lease = control_lease(
+        Some(&stop_lease),
+        &delete_operation,
+        MajorOpKind::DeleteAgent,
+        TWO_MINUTES,
+    );
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&delete_lease).unwrap(),
+    );
     store
         .agents
         .update_one(
@@ -70,7 +96,8 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
         load_control_snapshot(&store, operation.request.target(), &mut session, true)
             .await
             .unwrap();
-    assert!(control_snapshot_matches(
+    assert!(operation.was_recorded(&deleting_snapshot.receipts, &scheduled));
+    assert!(!control_snapshot_matches(
         &operation,
         &scheduled,
         &deleting_snapshot
@@ -85,13 +112,32 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
     deleted
         .transition(AgentStatus::Deleted, TWO_MINUTES.into(), None)
         .unwrap();
-    store.save_agent(deleting.revision, deleted).await.unwrap();
+    deleted.work.settle(TWO_MINUTES.into());
+    let mut fields = agent_replacement_fields(&deleted).unwrap();
+    fields.insert(
+        "agent_settled_operation",
+        doc! {
+            "operation_id": &delete_lease.op_id,
+            "op_fence": i64::try_from(delete_lease.op_fence).unwrap(),
+            "observation_generation": i64::try_from(deleted.revision).unwrap(),
+        },
+    );
+    fields.insert(
+        "agent_delete_finality",
+        doc! {"kind": "offline", "sandbox_fence": 1_i64},
+    );
+    let changed = store.agents.update_one(
+        doc! {"_id": deleted.id.as_str(), "revision": i64::try_from(deleting.revision).unwrap()},
+        doc! {"$set": fields},
+    ).await.unwrap();
+    assert_eq!(changed.modified_count, 1);
     let mut session = client.start_session().snapshot(true).await.unwrap();
     let deleted_snapshot =
         load_control_snapshot(&store, operation.request.target(), &mut session, true)
             .await
             .unwrap();
-    assert!(control_snapshot_matches(
+    assert!(operation.was_recorded(&deleted_snapshot.receipts, &scheduled));
+    assert!(!control_snapshot_matches(
         &operation,
         &scheduled,
         &deleted_snapshot
@@ -114,6 +160,7 @@ async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
     let no_receipt = load_control_snapshot(&store, operation.request.target(), &mut session, true)
         .await
         .unwrap();
+    assert!(!operation.was_recorded(&no_receipt.receipts, &scheduled));
     assert!(!control_snapshot_matches(
         &operation,
         &scheduled,
@@ -217,4 +264,21 @@ async fn agent_control_parent_fence_conflicts_with_a_concurrent_replacement() {
     assert!(worktree.get("last_agent_control_operation").is_none());
 
     client.database(&name).drop().await.unwrap();
+}
+
+fn control_lease(
+    previous: Option<&ActiveOpLease>,
+    operation: &ControlOperation,
+    kind: MajorOpKind,
+    at: &str,
+) -> ActiveOpLease {
+    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000;
+    ActiveOpLease::successor(
+        previous,
+        operation.id().into(),
+        kind,
+        "worker".into(),
+        now_ms,
+    )
+    .unwrap()
 }
