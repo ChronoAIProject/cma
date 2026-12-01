@@ -48,7 +48,7 @@
                             "image": {
                               "uri": "registry.example/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                               "labels": {
-                                "dev.chrono.cma.runtime-contract": "3",
+                                "dev.chrono.cma.runtime-contract": "4",
                                 "dev.chrono.cma.runtime-bootstrap": "1",
                                 "dev.chrono.cma.home-layout": "2"
                               }
