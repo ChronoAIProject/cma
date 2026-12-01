@@ -8,7 +8,6 @@ use tokio::sync::{Mutex, RwLock};
 use crate::bridge::Bridge;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::install_state::RecoveryState;
 use crate::paths::path_is_directory;
 use crate::upstream::{CredentialHolder, PreparedProxies};
 use crate::writer_fence::SupervisorBoundary;
