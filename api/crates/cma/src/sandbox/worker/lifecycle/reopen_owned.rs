@@ -345,9 +345,9 @@ mod tests {
         })];
         let verified = admitted
             .dispatched_fixture(runtime.clone(), receipt.clone())
-            .verify_publication(&current, std::slice::from_ref(&agent))
+            .verify_publication(&current, &runtime, std::slice::from_ref(&agent))
             .unwrap();
-        let (position, outcome) = &verified.outcomes[0];
+        let (position, outcome) = &verified.outcomes()[0];
         assert_eq!(position.conversation_id, original);
         assert_eq!(position.last_seq, 33);
         assert_eq!(
@@ -355,7 +355,7 @@ mod tests {
             agent.conversation.runtime_generation
         );
         assert_eq!(outcome, &receipt.receipt.agents[0]);
-        assert!(verified.acknowledged_tombstones.is_empty());
+        assert!(verified.acknowledged_tombstones().is_empty());
         let stream = uuid::Uuid::from_u128(1);
         let attachment = verified
             .attachment_identity(&agent.id, Some(stream))
@@ -368,15 +368,23 @@ mod tests {
         assert_eq!(attachment.conversation_id.0.as_ref(), original);
         assert_eq!(attachment.stream_id, Some(stream));
 
+        assert!(admit()
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(
+                &current,
+                &RuntimeHandle::new("different-persisted-handle"),
+                std::slice::from_ref(&agent),
+            )
+            .is_err());
         let mut advanced = agent.clone();
         advanced.conversation.last_seq += 1;
         assert!(admit()
             .dispatched_fixture(runtime.clone(), receipt.clone())
-            .verify_publication(&current, &[advanced])
+            .verify_publication(&current, &runtime, &[advanced])
             .is_err());
         assert!(admit()
             .dispatched_fixture(runtime.clone(), receipt.clone())
-            .verify_publication(&current, &[])
+            .verify_publication(&current, &runtime, &[])
             .is_err());
 
         receipt.receipt.agents[0] = AgentReopenOutcome::Reopened(Reopened {
@@ -385,7 +393,7 @@ mod tests {
         });
         assert!(admit()
             .dispatched_fixture(runtime.clone(), receipt.clone())
-            .verify_publication(&current, std::slice::from_ref(&agent))
+            .verify_publication(&current, &runtime, std::slice::from_ref(&agent))
             .is_err());
     }
 

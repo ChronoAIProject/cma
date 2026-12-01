@@ -12,8 +12,8 @@ use super::conversations::DispatchedRetainedReopen;
 use super::reopen_owned::{ReopenAuthority, RetainedAgentPosition};
 
 pub(crate) struct VerifiedRetainedReopen {
-    pub(crate) outcomes: Vec<(RetainedAgentPosition, AgentReopenOutcome)>,
-    pub(crate) acknowledged_tombstones: Vec<RetainedDirectoryTombstone>,
+    outcomes: Vec<(RetainedAgentPosition, AgentReopenOutcome)>,
+    acknowledged_tombstones: Vec<RetainedDirectoryTombstone>,
     runtime: RuntimeHandle,
     boot_id: String,
     authority_fence: u64,
@@ -21,6 +21,14 @@ pub(crate) struct VerifiedRetainedReopen {
 }
 
 impl VerifiedRetainedReopen {
+    pub(crate) fn outcomes(&self) -> &[(RetainedAgentPosition, AgentReopenOutcome)] {
+        &self.outcomes
+    }
+
+    pub(crate) fn acknowledged_tombstones(&self) -> &[RetainedDirectoryTombstone] {
+        &self.acknowledged_tombstones
+    }
+
     /// Reconnect a healthy slot using the durable operation and the slot's
     /// verified receipt. A failed slot has no attachment authority.
     pub(crate) fn attachment_identity(
@@ -54,9 +62,15 @@ impl DispatchedRetainedReopen {
     pub(crate) fn verify_publication(
         self,
         authority: &ReopenAuthority<'_>,
+        current_runtime: &RuntimeHandle,
         current_agents: &[Agent],
     ) -> Result<VerifiedRetainedReopen> {
         let (batch, runtime, response) = self.into_parts();
+        if runtime != *current_runtime {
+            return Err(AdapterError::Rejected(
+                "retained reopen receiver handle changed before publication".into(),
+            ));
+        }
         let acknowledged_tombstones = batch.request().request.pending_dir_tombstones.clone();
         let outcomes = batch.verify(authority, &response)?;
         let paused = current_agents

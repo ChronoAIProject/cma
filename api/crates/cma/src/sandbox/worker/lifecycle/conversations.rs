@@ -359,10 +359,17 @@ mod tests {
 
             let accepted = observed
                 .unwrap()
-                .verify_publication(&authority(&lease, &runtime), std::slice::from_ref(agent))
+                .verify_publication(
+                    &authority(&lease, &runtime),
+                    &handle,
+                    std::slice::from_ref(agent),
+                )
                 .unwrap();
-            assert_eq!(accepted.acknowledged_tombstones, [old]);
-            assert_eq!(accepted.outcomes[0].0.last_seq, agent.conversation.last_seq);
+            assert_eq!(accepted.acknowledged_tombstones(), [old]);
+            assert_eq!(
+                accepted.outcomes()[0].0.last_seq,
+                agent.conversation.last_seq
+            );
             let identity = accepted
                 .attachment_identity(&agent.id, Some(uuid::Uuid::from_u128(1)))
                 .unwrap();
