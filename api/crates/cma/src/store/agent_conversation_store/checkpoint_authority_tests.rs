@@ -108,10 +108,6 @@ pub(super) async fn capacity_and_owner(
     require_current_replay(&store, &terminal.id, Some(authority), None, &checkpoint)
         .await
         .unwrap();
-    assert!(matches!(
-        fence_capacity_replay(&store, authority, &checkpoint).await,
-        Err(ApplyError::Domain(SandboxStoreError::Conflict))
-    ));
     store
         .agents
         .update_one(
@@ -120,6 +116,10 @@ pub(super) async fn capacity_and_owner(
         )
         .await
         .unwrap();
+    assert!(matches!(
+        fence_capacity_replay(&store, authority, &checkpoint).await,
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    ));
     assert_eq!(
         require_current_replay(&store, &terminal.id, Some(authority), None, &checkpoint).await,
         Err(SandboxStoreError::Conflict),
