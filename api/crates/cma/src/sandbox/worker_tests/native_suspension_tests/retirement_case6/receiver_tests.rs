@@ -8,7 +8,8 @@ async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
     for (recover_after_admission, provider_preflight_failure) in
         [(false, false), (true, false), (false, true)]
     {
-        let (f, active, children, mut now) = active_siblings().await;
+        let (f, active, mut children, mut now) = active_siblings().await;
+        children.sort_by(|left, right| left.id.cmp(&right.id));
         let receiver = Receiver::new(&f, &active).await;
         receiver
             .recover_after

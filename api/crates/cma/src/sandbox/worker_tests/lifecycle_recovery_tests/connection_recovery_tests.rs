@@ -87,11 +87,17 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     let mut harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let now = start_time(&created);
+    let retained_image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
     let (worker, adapter) = if retained {
         let homes = home_tests::Homes::new(&harness);
         (
-            home_tests::worker(&harness, homes.clone(), "recovery-worker"),
-            home_tests::adapter(&harness, homes),
+            home_tests::worker_with_image(
+                &harness,
+                homes.clone(),
+                "recovery-worker",
+                &retained_image,
+            ),
+            home_tests::adapter_with_image(&harness, homes, Some(&retained_image)),
         )
     } else {
         (harness.worker.clone(), harness.adapter.clone())
@@ -284,6 +290,12 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     }
     let restored = harness.stored(&active.id).await;
     assert_eq!(restored.status, SandboxStatus::Active);
+    if retained {
+        assert_eq!(
+            restored.runtime.as_ref().unwrap().runtime_version,
+            retained_image
+        );
+    }
     assert_eq!(restored.lifecycle.home, active.lifecycle.home);
     assert_eq!(reconnected.worktree_id, agent.worktree_id);
 }

@@ -164,20 +164,52 @@ impl HomeVolumeStore for Homes {
 }
 
 pub(super) fn adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAdapter> {
-    Arc::new(
-        CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
-            .with_home_volumes(homes),
-    )
+    adapter_with_image(harness, homes, None)
+}
+
+pub(super) fn adapter_with_image(
+    harness: &Harness,
+    homes: Arc<Homes>,
+    image: Option<&str>,
+) -> Arc<dyn SandboxAdapter> {
+    let mut spec = CodexSandboxSpec::default();
+    if let Some(image) = image {
+        spec.deployment.image.uri = image.into();
+    }
+    Arc::new(CodexAdapter::with_backend(harness.backend.clone(), spec).with_home_volumes(homes))
 }
 
 pub(super) fn worker(harness: &Harness, homes: Arc<Homes>, holder: &str) -> Arc<SandboxWorker> {
     worker_with_adapter(harness, adapter(harness, homes), holder)
 }
 
+pub(super) fn worker_with_image(
+    harness: &Harness,
+    homes: Arc<Homes>,
+    holder: &str,
+    image: &str,
+) -> Arc<SandboxWorker> {
+    worker_with_adapter_and_image(
+        harness,
+        adapter_with_image(harness, homes, Some(image)),
+        holder,
+        image.to_owned(),
+    )
+}
+
 fn worker_with_adapter(
     harness: &Harness,
     adapter: Arc<dyn SandboxAdapter>,
     holder: &str,
+) -> Arc<SandboxWorker> {
+    worker_with_adapter_and_image(harness, adapter, holder, runtime_image())
+}
+
+fn worker_with_adapter_and_image(
+    harness: &Harness,
+    adapter: Arc<dyn SandboxAdapter>,
+    holder: &str,
+    image: String,
 ) -> Arc<SandboxWorker> {
     SandboxWorker::new(
         SandboxWorkerDependencies {
@@ -194,7 +226,7 @@ fn worker_with_adapter(
             updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
             operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
         },
-        SandboxWorkerConfig::new(holder, "test", runtime_image(), harness.policy.clone())
+        SandboxWorkerConfig::new(holder, "test", image, harness.policy.clone())
             .with_home_policy(Some(home_policy())),
     )
 }
