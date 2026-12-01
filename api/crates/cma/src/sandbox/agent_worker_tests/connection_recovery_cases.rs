@@ -213,3 +213,101 @@ async fn restart_reconciles_ready_working_and_waiting_approval_agents() {
         assert!(harness.registry.resolve(&target).is_some());
     }
 }
+
+pub(super) async fn c3e_recovery_reuses_admitted_key_after_lost_commit() {
+    super::first_message_publication_tests::ready_commit_reply_loss(true).await;
+}
+
+pub(super) async fn c3e_parked_observation_cannot_publish_over_successor() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use layer2_core::sandbox::store::{
+        AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome, AgentControlStore,
+        AgentControlTarget, AgentStopRequest, AgentWorkerStore,
+    };
+    use layer3_adapter::owner_protocol::{OwnershipFailure, OwnershipPhase};
+    use mongodb::bson::{doc, Document};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let fixture = Fixture::new(client.clone()).await;
+    let agent = fixture
+        .harness
+        .admit_with_first_message("park-preempted", Vec::new(), Some("Run only if current"))
+        .await;
+    fixture.run_startup(&agent.id).await;
+    let ready = fixture.harness.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let original_command = fixture.command(&agent).await.unwrap();
+    let authority = fixture
+        .coordinator
+        .acquire(&agent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let store = crate::store::MongoSandboxStore::open(&client, fixture.database.name())
+        .await
+        .unwrap()
+        .enable_agent_ownership(authority.token.instance_id.clone())
+        .await
+        .unwrap()
+        .with_agent_inspection_parking(true);
+    let now = SystemTime::now();
+    let recovery = AgentConnectionRecoveryCandidate::from_agent(&ready)
+        .unwrap()
+        .restart_request(rfc3339_at(now));
+    assert_eq!(
+        store
+            .schedule_agent_connection_recovery(recovery)
+            .await
+            .unwrap(),
+        AgentConnectionRecoveryOutcome::Scheduled
+    );
+    let claimed = authority
+        .run(store.claim_agent_work(
+            &agent.id,
+            &authority.token.instance_id,
+            rfc3339_at(now + Duration::from_secs(1)),
+            rfc3339_at(now + Duration::from_secs(30)),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let refusal = OwnershipFailure::http(OwnershipPhase::Challenge, 403);
+    assert!(store
+        .park_agent_inspection(&authority.token, &claimed, binding, refusal)
+        .await
+        .unwrap());
+    assert!(store.agent_inspection_parked(&agent.id).await.unwrap());
+
+    let parked = store.get_agent(&agent.id).await.unwrap().unwrap();
+    store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&parked),
+            reason: AgentStopReason::Owner,
+            requested_at: rfc3339_at(SystemTime::now()),
+        })
+        .await
+        .unwrap();
+    let agents = fixture.database.collection::<Document>("agents");
+    let row = doc! {"_id": agent.id.as_str()};
+    let successor = agents.find_one(row.clone()).await.unwrap().unwrap();
+
+    assert!(authority
+        .run(store.confirm_agent_inspection(&claimed, binding))
+        .await
+        .map_or(true, |result| result.is_err()));
+    assert!(!store
+        .park_agent_inspection(&authority.token, &claimed, binding, refusal)
+        .await
+        .unwrap());
+    assert_eq!(agents.find_one(row).await.unwrap().unwrap(), successor);
+    assert_eq!(
+        fixture.command(&agent).await.unwrap().get("_id"),
+        original_command.get("_id")
+    );
+    assert!(fixture.receiver.prompts().is_empty());
+    fixture.database.drop().await.unwrap();
+}
