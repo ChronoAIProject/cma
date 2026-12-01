@@ -1,5 +1,6 @@
 use super::*;
 use futures_util::TryStreamExt;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::agent_capacity_recovery::ports::ClaimOutcome;
 
 pub(super) fn after(at: &str, seconds: u64) -> String {
@@ -52,17 +53,27 @@ pub(super) async fn second_recovery(
     request: &RecoveryRequest,
 ) -> (Caller, RecoveryRequest, RecoveryWork) {
     let agent = ordinary(store, request, "second-recovery").await;
-    let worktree = store
-        .get_worktree(&agent.worktree_id)
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
+        sandbox_id: agent.sandbox_id.clone(),
+        placement_revision: 1,
+    };
+    let buckets = [candidate.shard_id];
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: candidate.placement_revision,
+    };
+    let claim = store
+        .claim_in(&scope, &candidate, std::time::SystemTime::now(), None)
         .await
         .unwrap()
         .unwrap();
-    let claimed = store
-        .claim_agent_work(&agent.id, "worker", NOW.into(), MINUTE.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let ready = fixture::ready_claimed(store, worktree, claimed, "second-recovery").await;
+    assert_eq!(claim.agent.id, agent.id);
+    assert_eq!(claim.worktree.id, agent.worktree_id);
+    let ready = fixture::ready_claimed(store, claim, "second-recovery").await;
     let failed = fixture::prepare_capacity(store, ready).await;
     admit_fixture(store, failed).await
 }
