@@ -18,12 +18,14 @@ async fn superseded_title_and_suggestion_callbacks_publish_no_companion_event() 
         AgentTitle, AgentTitleClaimRequest, AgentTitleSource, AgentTitleStore,
     };
 
-    for change_parent in [false, true] {
-        let (client, name, store) = database().await;
+    for change in ["none", "agent", "parent"] {
+        let (client, name, mut store) = database().await;
         let parent = active_sandbox("sbx_callback_fence");
         store.create_sandbox(parent.clone()).await.unwrap();
         let mut agent = ready_agent(&parent, "agt_callback_fence");
         agent.conversation.last_seq = 0;
+        // An Agent restart can advance the conversation on the same Sandbox boot.
+        agent.conversation.runtime_generation = Some(2);
         store.create_agent(agent.clone()).await.unwrap();
         let mut source = Vec::new();
         for kind in [
@@ -33,7 +35,7 @@ async fn superseded_title_and_suggestion_callbacks_publish_no_companion_event() 
             },
             AgentLogKind::ConversationOpened {
                 conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-                runtime_generation: 1,
+                runtime_generation: 2,
             },
             AgentLogKind::TurnStarted {
                 turn_sequence: 3,
@@ -62,16 +64,28 @@ async fn superseded_title_and_suggestion_callbacks_publish_no_companion_event() 
             .await
             .unwrap()
             .expect("initial title claim");
-        let mut suggestion =
+        let suggestion =
             work_from_turn(&agent, &parent, &source[2..]).expect("initial suggestion work");
-        assert!(suggestion.claim(true, suggestion.created_at_ms));
         store
             .suggestions
             .insert_one(crate::store::suggestions::document(&suggestion).unwrap())
             .await
             .unwrap();
+        store.writer_policy = std::sync::Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "mode": "accounts",
+                "accounts": [parent.owner.as_str()],
+                "capabilities": ["suggested_followup_admission"],
+            }))
+            .unwrap(),
+        );
+        let suggestion = store
+            .claim_suggestions(suggestion.created_at_ms)
+            .await
+            .unwrap()
+            .expect("the original turn can claim work with independent generations");
 
-        if change_parent {
+        if change == "parent" {
             store
                 .sandboxes
                 .update_one(
@@ -83,18 +97,18 @@ async fn superseded_title_and_suggestion_callbacks_publish_no_companion_event() 
                 )
                 .await
                 .unwrap();
-        } else {
+        } else if change == "agent" {
             store
                 .agents
                 .update_one(
                     doc! { "_id": agent.id.as_str() },
-                    doc! { "$set": { "record.conversation.runtime_generation": 2_i64 }},
+                    doc! { "$set": { "record.conversation.runtime_generation": 3_i64 }},
                 )
                 .await
                 .unwrap();
         }
 
-        assert!(!store
+        let title_published = store
             .complete_agent_title(
                 &claim,
                 &AgentTitle::new("Design notes").unwrap(),
@@ -102,7 +116,8 @@ async fn superseded_title_and_suggestion_callbacks_publish_no_companion_event() 
                 AT.into(),
             )
             .await
-            .unwrap());
+            .unwrap();
+        assert_eq!(title_published, change == "none");
         store
             .complete_suggestions(
                 &suggestion,
@@ -118,15 +133,27 @@ async fn superseded_title_and_suggestion_callbacks_publish_no_companion_event() 
             )
             .await
             .unwrap();
-        assert!(store.agent_title(&agent.id).await.unwrap().is_none());
-        assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap(), source);
+        let title = store.agent_title(&agent.id).await.unwrap();
+        let logs = store.agent_log(&agent.id, 0, 100).await.unwrap();
+        assert_eq!(title.is_some(), change == "none");
+        assert_eq!(&logs[..source.len()], source);
+        if change == "none" {
+            assert!(
+                matches!(&logs[source.len()..], [entry] if matches!(entry.kind, AgentLogKind::TitleSet { .. }))
+            );
+        } else {
+            assert_eq!(logs.len(), source.len());
+        }
         let row = store
             .suggestions
             .find_one(doc! { "_id": &suggestion.id })
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(row.get_str("status").unwrap(), "expired");
+        assert_eq!(
+            row.get_str("status").unwrap(),
+            if change == "none" { "empty" } else { "expired" }
+        );
         client.database(&name).drop().await.unwrap();
     }
 }

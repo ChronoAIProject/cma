@@ -127,13 +127,15 @@ pub(super) async fn current_lineage(
     };
     let sandbox: Sandbox = crate::store::work_schema::read(&row)
         .map_err(|error| ContextError::Domain(unavailable(error)))?;
-    let generation = agent.conversation.runtime_generation;
-    if generation.is_none_or(|value| value == 0)
+    if agent
+        .conversation
+        .runtime_generation
+        .is_none_or(|generation| generation == 0)
         || sandbox
             .runtime
             .as_ref()
             .and_then(|runtime| runtime.provision_generation)
-            != generation
+            .is_none_or(|generation| generation == 0)
     {
         return Ok(None);
     }
