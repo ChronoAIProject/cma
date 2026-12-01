@@ -245,7 +245,6 @@ impl StaleTurnStore {
         let parent = read_sandbox(&budget.take_row(parent)?)?;
         if parent.owner != agent.owner
             || parent.status != SandboxStatus::Active
-            || parent.lifecycle.operation.is_some()
             || parent.credential.pending.is_some()
             || parent.in_flight_operation().is_some()
         {
