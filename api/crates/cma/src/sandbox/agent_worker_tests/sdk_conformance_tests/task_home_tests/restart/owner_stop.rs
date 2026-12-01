@@ -290,7 +290,6 @@ async fn exercise_owner_stop_restart(
     );
     assert_eq!(stopped.worktree_id, ready.worktree_id);
     runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
-    // See the Wave 2 close checklist entry for the C5 durable Stop acknowledgement.
     // Inject refusals during admission until the persisted acknowledgement is available.
     let observation = Arc::new(OwnerStopRestartObservation {
         observation: RestartObservation {
