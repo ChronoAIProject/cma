@@ -12,7 +12,7 @@ use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::binding_lifecycle_test_support::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
-use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_wake_tests::seal_retiring_fixture;
+use crate::store::sandbox_mongo_integration_tests::live_sandbox_pages::seal_retiring_fixture;
 use crate::store::workspace_worker_store::orphan::OrphanDeferral;
 use crate::store::workspaces::workspace_document;
 

@@ -112,7 +112,7 @@ async fn visible_inventory_filters_retired_records_before_counts_and_lookahead()
     let mut last = sandbox("sbx_03");
     last.name = "last".into();
     store.create_sandbox(first.clone()).await.unwrap();
-    let last = super::sandbox_lifecycle_wake_tests::seal_retiring_fixture(&store, last).await;
+    let last = super::live_sandbox_pages::seal_retiring_fixture(&store, last).await;
     let page = store
         .list_owner_sandbox_inventory(
             &first.owner,
