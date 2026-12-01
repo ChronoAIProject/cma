@@ -24,7 +24,7 @@ fn stopped_agent(sandbox: &Sandbox, workspace: &Workspace, suffix: &str) -> (Wor
     ag.ready_at = Some(NOW.into());
     ag.stopped_at = Some(NOW.into());
     ag.stop_reason = Some(AgentStopReason::SandboxRetired);
-    ag.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    ag.work = AgentWorkState::settled(NOW.into());
     ag.conversation.conversation_id = Some(format!("conv-{suffix}"));
     ag.conversation.runtime_generation = Some(2);
     wt.agent_id = Some(ag.id.clone());
