@@ -43,6 +43,14 @@ fn scoped() -> Sandbox {
             expected_runtime_version: image('b'),
         },
         &basis,
+        |kind| {
+            Ok(crate::sandbox::lifecycle_tests::lease(
+                value.operation_lease(),
+                "scoped-rotation-fixture",
+                kind,
+                NOW,
+            ))
+        },
     )
     .unwrap() else {
         panic!("fixture must enter through scoped admission");
