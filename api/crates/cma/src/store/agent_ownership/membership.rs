@@ -7,6 +7,7 @@ use crate::store::transaction_terminal::{
     with_member_permit, with_member_permit_until_settled, AdmittedTransaction,
 };
 use layer2_core::agent_ownership::STORE_DEADLINE_MS;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
 use mongodb::options::{ReadConcern, ReadPreference};
@@ -440,19 +441,24 @@ pub(super) fn lifecycle_renewal_sets<'a>(
                 "expected one exact lifecycle claim per resource of the serving member",
             ));
         }
-        if now_ms >= claim.lease.lease_until_ms || now_ms >= claim.lease.deadline_at_ms {
+        let executing = claim.lease.phase == OpExecPhase::Executing;
+        if now_ms >= claim.lease.lease_until_ms
+            || (executing && now_ms >= claim.lease.deadline_at_ms)
+        {
             continue;
         }
         let mut renewed = claim
             .lease
             .renew(now_ms)
             .unwrap_or_else(|| claim.lease.clone());
-        // A takeover can legitimately hold custody past the operation deadline.
-        // Keep that existing expiry and cap any extension at the deadline.
-        renewed.lease_until_ms = renewed
-            .lease_until_ms
-            .min(renewed.deadline_at_ms)
-            .max(claim.lease.lease_until_ms);
+        if executing {
+            // A takeover can already hold custody past the execution deadline.
+            // Preserve that expiry and cap any Executing extension at the deadline.
+            renewed.lease_until_ms = renewed
+                .lease_until_ms
+                .min(renewed.deadline_at_ms)
+                .max(claim.lease.lease_until_ms);
+        }
         grouped
             .entry(claim.resource)
             .or_insert_with(Vec::new)
