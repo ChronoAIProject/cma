@@ -140,7 +140,7 @@ impl Workspace {
             (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
                 parent.accepts_lifecycle_bootstrap(operation_id)
             }
-            (SandboxStatus::Installing, _) => true,
+            (SandboxStatus::Provisioning, _) => true,
             _ => false,
         };
         bootstrapping
