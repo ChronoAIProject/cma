@@ -19,6 +19,7 @@ struct Review {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(test, derive(serde::Serialize))]
 pub(super) enum Role {
     #[serde(rename = "CMA Local K8s Manager")]
     LocalOperator,
@@ -29,6 +30,7 @@ pub(super) enum Role {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[cfg_attr(test, derive(serde::Serialize))]
 enum Choice {
     #[serde(rename = "APPROVE")]
     Approve,
@@ -47,6 +49,20 @@ pub(super) struct Decision {
     pub signed_utc: Utc,
     approval_ref: Artifact,
     pub review_payload_sha256: Sha,
+}
+
+#[cfg(test)]
+impl Decision {
+    pub(super) fn fixture_signature_payload(&self) -> Vec<u8> {
+        serde_json::to_vec(&(
+            self.role,
+            &self.identity_ref,
+            self.decision,
+            &self.signed_utc,
+            &self.review_payload_sha256,
+        ))
+        .unwrap()
+    }
 }
 
 pub(super) fn verify(

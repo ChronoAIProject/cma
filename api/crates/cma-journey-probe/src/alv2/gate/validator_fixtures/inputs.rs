@@ -4,6 +4,7 @@ use crate::alv2::{
     gate::{execute, report, review},
     types::{Execution, OperationResult, PreflightStatus, Report, Sample, Verdict},
 };
+use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -219,22 +220,39 @@ fn a_changed_input_cannot_be_reindexed_as_verified() {
     assert_eq!(fs::read(index).unwrap(), original_index);
 }
 
-fn review_packet(directory: &Path, report: &Report) -> Value {
-    let decision = |role, name: &str| {
-        let bytes = name.as_bytes();
-        fs::write(directory.join(name), bytes).unwrap();
-        json!({
+fn fixture_signer(role: review::Role) -> (Ed25519KeyPair, &'static str) {
+    let (seed, identity) = match role {
+        review::Role::LocalOperator => (1, "fixture-operator"),
+        review::Role::StagingOperator => (2, "fixture-staging"),
+        review::Role::PrincipalEngineer => (3, "fixture-pe"),
+    };
+    (
+        Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap(),
+        identity,
+    )
+}
+
+fn review_packet(directory: &Path, report: &Report, engineer_decision: &str) -> Value {
+    let decision = |role: review::Role, choice: &str| {
+        let (signer, identity) = fixture_signer(role);
+        let path = format!("{identity}-{choice}");
+        let mut entry = json!({
             "role": role,
-            "identity_ref": name,
-            "decision": "APPROVE",
+            "identity_ref": identity,
+            "decision": choice,
             "signed_utc": "2026-01-01T00:00:00Z",
             "approval_ref": {
-                "path": name,
-                "sha256": evidence::digest(bytes),
+                "path": path,
+                "sha256": evidence::digest(b""),
                 "locator": null
             },
             "review_payload_sha256": &report.review_payload_sha256
-        })
+        });
+        let unsigned: review::Decision = serde_json::from_value(entry.clone()).unwrap();
+        let signature = signer.sign(&unsigned.fixture_signature_payload());
+        fs::write(directory.join(path), signature.as_ref()).unwrap();
+        entry["approval_ref"]["sha256"] = json!(evidence::digest(signature.as_ref()));
+        entry
     };
     json!({
         "schema_version": report.schema_version,
@@ -245,8 +263,8 @@ fn review_packet(directory: &Path, report: &Report) -> Value {
         "review_payload_sha256": &report.review_payload_sha256,
         "input_digests": &report.input_digests,
         "approvals": [
-            decision("CMA Local K8s Manager", "fixture-operator"),
-            decision("CMA Principal Engineer", "fixture-pe")
+            decision(review::Role::LocalOperator, "APPROVE"),
+            decision(review::Role::PrincipalEngineer, engineer_decision)
         ]
     })
 }
@@ -258,7 +276,12 @@ fn check_review(directory: &Path, report: &Report, approvals: &Value) -> Verdict
     )
     .unwrap();
     review::verify(directory, report, |decision, bytes| {
-        if decision.identity_ref.as_str().as_bytes() == bytes {
+        let (trusted, identity) = fixture_signer(decision.role);
+        if decision.identity_ref.as_str() == identity
+            && UnparsedPublicKey::new(&ED25519, trusted.public_key())
+                .verify(&decision.fixture_signature_payload(), bytes)
+                .is_ok()
+        {
             Verdict::Pass
         } else {
             Verdict::Fail
@@ -327,7 +350,7 @@ fn f59_approval_rejects_changed_input_payload_digest_and_run() {
     let directory = &frozen.directory;
     let bundle = EvidenceBundle::read(frozen.refresh_checksums()).unwrap();
     let report = report::compute(directory, &bundle).unwrap();
-    let packet = review_packet(directory, &report);
+    let packet = review_packet(directory, &report, "APPROVE");
     assert_eq!(check_review(directory, &report, &packet), Verdict::Pass);
 
     let mut sample = frozen.sample.clone();
@@ -354,6 +377,12 @@ fn f59_approval_rejects_changed_input_payload_digest_and_run() {
         wrong[field] = value;
         assert_eq!(check_review(directory, &report, &wrong), Verdict::Fail);
     }
+    let mut rewritten = packet.clone();
+    rewritten["approvals"][1]["decision"] = json!("PENDING");
+    assert_eq!(check_review(directory, &report, &rewritten), Verdict::Fail);
+    let mut swapped = packet;
+    swapped["approvals"][1]["approval_ref"] = swapped["approvals"][0]["approval_ref"].clone();
+    assert_eq!(check_review(directory, &report, &swapped), Verdict::Fail);
 }
 
 #[test]
@@ -362,14 +391,13 @@ fn f60_one_role_or_a_pending_decision_cannot_finalize_review() {
     let directory = &frozen.directory;
     let bundle = EvidenceBundle::read(frozen.refresh_checksums()).unwrap();
     let report = report::compute(directory, &bundle).unwrap();
-    let packet = review_packet(directory, &report);
+    let packet = review_packet(directory, &report, "APPROVE");
     assert_eq!(check_review(directory, &report, &packet), Verdict::Pass);
 
     let mut missing = packet.clone();
     missing["approvals"].as_array_mut().unwrap().pop();
     assert_eq!(check_review(directory, &report, &missing), Verdict::Blocked);
 
-    let mut pending = packet;
-    pending["approvals"][1]["decision"] = json!("PENDING");
+    let pending = review_packet(directory, &report, "PENDING");
     assert_eq!(check_review(directory, &report, &pending), Verdict::Blocked);
 }
