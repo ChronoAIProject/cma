@@ -188,7 +188,16 @@ async fn replace(
         let (published, pending_exchange) =
             Stage::verify_publication(&reservation_path, &skills, &installed)
                 .map_err(|_| recovery_conflict())?;
-        let proof = load_proof(&evidence, request).map_err(|_| recovery_conflict())?;
+        let proof = match load_proof(&evidence, request) {
+            Ok(proof) => proof,
+            Err(error) if published && pending_exchange.is_none() => {
+                // A confirmed exchange authorizes the receipt. Damaged cleanup
+                // evidence leaves the displaced and comparison trees retained.
+                tracing::warn!(code = %error.code, "published skill cleanup proof unreadable");
+                None
+            }
+            Err(_) => return Err(recovery_conflict()),
+        };
         if !published && Stage::has_preparation(&reservation_path)? {
             return Err(recovery_conflict());
         }

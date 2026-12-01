@@ -48,20 +48,22 @@ async fn published_upgrade_preserves_cleanup_evidence_until_trash_transfer() {
     let proof = proof_path(&config, &request).unwrap();
     let original_proof = std::fs::read(&proof).unwrap();
     let original_reservation = std::fs::read(&evidence).unwrap();
-    for (path, original) in [
-        (&proof, &original_proof),
-        (&evidence, &original_reservation),
-    ] {
-        std::fs::write(path, b"invalid").unwrap();
-        assert!(install(&config, &client, &request).await.is_err());
-        assert_eq!(std::fs::read(path).unwrap(), b"invalid");
-        std::fs::write(path, original).unwrap();
-    }
+    std::fs::write(&proof, b"invalid").unwrap();
+    let recovered = install(&config, &client, &request).await.unwrap();
+    assert!(recovered.matches(&request));
+    assert_eq!(std::fs::read(&proof).unwrap(), b"invalid");
+    assert_eq!(std::fs::read(&evidence).unwrap(), original_reservation);
+    std::fs::write(&proof, &original_proof).unwrap();
+
+    std::fs::write(&evidence, b"invalid").unwrap();
+    assert!(install(&config, &client, &request).await.is_err());
+    assert_eq!(std::fs::read(&evidence).unwrap(), b"invalid");
+    std::fs::write(&evidence, &original_reservation).unwrap();
 
     let trash = config.home.join(".trash");
     std::fs::write(&trash, b"foreign").unwrap();
     let receipt = install(&config, &client, &request).await.unwrap();
-    assert!(receipt.matches(&request));
+    assert_eq!(receipt, recovered);
     assert_eq!(std::fs::read(&trash).unwrap(), b"foreign");
     assert_eq!(std::fs::read(&evidence).unwrap(), original_reservation);
     std::fs::remove_file(&trash).unwrap();
