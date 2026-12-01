@@ -179,25 +179,131 @@ mod tests {
     }
 }
 
-/// Seal the current bindings belonging to a Sandbox. Work on older or newer
-/// binding generations belongs to the operations that changed their custody.
 impl MongoSandboxStore {
+    #[cfg(test)]
+    pub(crate) async fn seed_agent_delete_binding(
+        &self,
+        binding: &ProviderBinding,
+        conversation: &BindingConversation,
+    ) -> Result<(), SandboxStoreError> {
+        self.bindings
+            .records
+            .insert_one(binding_document(binding)?)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        self.bindings
+            .conversations
+            .insert_one(conversation_document(conversation)?)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Seal the current bindings owned by the Sandbox.
     pub(in crate::store) async fn retire_sandbox_route_bindings(
         &self,
         tx: &mut ClientSession,
         sandbox_id: &layer2_core::SandboxId,
         owner: &SubjectId,
     ) -> Result<Vec<String>, mongodb::error::Error> {
+        self.retire_route_bindings(tx, sandbox_id, owner, None)
+            .await
+    }
+
+    pub(in crate::store) async fn retire_agent_route_bindings(
+        &self,
+        tx: &mut ClientSession,
+        agent: &layer2_core::sandbox::Agent,
+    ) -> Result<Vec<String>, mongodb::error::Error> {
+        use layer2_core::sandbox::binding::BindingConversationState;
+
+        let mut rows = self
+            .bindings
+            .conversations
+            .find(doc! {
+                "record.owner": agent.owner.as_str(),
+                "record.agent_id": agent.id.as_str(),
+                "record.sandbox_id": agent.sandbox_id.as_str(),
+                "record.workspace_id": agent.workspace_id.as_str(),
+                "record.worktree_id": agent.worktree_id.as_str(),
+                "record.state": {"$nin": ["retiring", "retired"]},
+            })
+            .session(&mut *tx)
+            .await?;
+        let mut conversations = Vec::new();
+        while rows.advance(&mut *tx).await? {
+            conversations.push(
+                read_conversation(rows.deserialize_current()?)
+                    .map_err(mongodb::error::Error::custom)?,
+            );
+        }
+        let now = layer2_core::now_rfc3339();
+        for mut conversation in conversations {
+            let previous_revision =
+                integer(conversation.revision).map_err(mongodb::error::Error::custom)?;
+            conversation.revision = conversation.revision.checked_add(1).ok_or_else(|| {
+                mongodb::error::Error::custom("binding conversation revision exhausted")
+            })?;
+            conversation.state = BindingConversationState::Retiring;
+            conversation.updated_at = now
+                .as_str()
+                .max(conversation.updated_at.as_str())
+                .to_owned();
+            let mut fields =
+                conversation_document(&conversation).map_err(mongodb::error::Error::custom)?;
+            let id = fields
+                .remove("_id")
+                .expect("conversation document carries its identity");
+            fields.remove("document_schema_version");
+            let result = self
+                .bindings
+                .conversations
+                .update_one(
+                    doc! {
+                        "_id": id,
+                        "revision": previous_revision,
+                        "record.agent_id": agent.id.as_str(),
+                        "record.owner": agent.owner.as_str(),
+                    },
+                    doc! {"$set": fields},
+                )
+                .session(&mut *tx)
+                .await?;
+            if result.matched_count != 1 {
+                return Err(mongodb::error::Error::custom(SandboxStoreError::Conflict));
+            }
+        }
+        // Shared bindings keep their other conversations and gateway connection.
+        self.retire_route_bindings(tx, &agent.sandbox_id, &agent.owner, Some(agent))
+            .await
+    }
+
+    async fn retire_route_bindings(
+        &self,
+        tx: &mut ClientSession,
+        sandbox_id: &layer2_core::SandboxId,
+        owner: &SubjectId,
+        agent: Option<&layer2_core::sandbox::Agent>,
+    ) -> Result<Vec<String>, mongodb::error::Error> {
         use layer2_core::sandbox::binding::{BindingState, BindingWork};
 
+        let mut filter = doc! {
+            "record.sandbox_id": sandbox_id.as_str(),
+            "record.owner": owner.as_str(),
+            "record.state.status": {"$ne": "retired"},
+        };
+        if let Some(agent) = agent {
+            filter.insert("record.workspace_id", agent.workspace_id.as_str());
+            filter.insert("record.existing_agent.agent_id", agent.id.as_str());
+            filter.insert(
+                "record.existing_agent.worktree_id",
+                agent.worktree_id.as_str(),
+            );
+        }
         let mut cursor = self
             .bindings
             .records
-            .find(doc! {
-                "record.sandbox_id": sandbox_id.as_str(),
-                "record.owner": owner.as_str(),
-                "record.state.status": {"$ne": "retired"},
-            })
+            .find(filter)
             .sort(doc! {"_id": 1})
             .session(&mut *tx)
             .await?;
@@ -214,6 +320,12 @@ impl MongoSandboxStore {
             if &current.owner != owner
                 || &current.sandbox_id != sandbox_id
                 || current.state == BindingState::Retired
+                || agent.is_some_and(|agent| {
+                    current.workspace_id != agent.workspace_id
+                        || current.existing_agent.as_ref().is_none_or(|target| {
+                            target.agent_id != agent.id || target.worktree_id != agent.worktree_id
+                        })
+                })
             {
                 return Err(mongodb::error::Error::custom(SandboxStoreError::Conflict));
             }

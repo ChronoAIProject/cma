@@ -171,7 +171,10 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     assert_eq!(pending.op_id, lease.op_id);
     assert_eq!(pending.op_kind, MajorOpKind::RestartAgent);
     assert_eq!(pending.phase, OpExecPhase::Executing);
-    assert_ne!(harness.stored(&agent.id).await.status, AgentStatus::Ready);
+    assert_eq!(
+        harness.stored(&agent.id).await.status,
+        AgentStatus::Restarting
+    );
     tokio::time::timeout(Duration::from_secs(12), first)
         .await
         .expect("the attempt must release its expired worker lease");
