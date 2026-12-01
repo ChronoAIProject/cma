@@ -20,6 +20,7 @@ mod bot_setups;
 mod bots;
 pub mod legal_consent;
 pub mod privacy_export;
+pub mod repository_connection_facts;
 pub use bot_setups::bot_setup_router;
 pub use bots::bot_router;
 mod agent_access_requests;
