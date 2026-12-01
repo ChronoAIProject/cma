@@ -1,6 +1,6 @@
 use super::checkpoint_maintenance_tests::UnusedArchiveFactory;
 use super::*;
-use crate::sandbox::checkpoint_maintenance::{ExportDependencies, OfflineSnapshotExport};
+use crate::sandbox::{ExportDependencies, OfflineSnapshotExport, SnapshotExportStore};
 use layer2_core::sandbox::store::AgentStore;
 use layer2_core::sandbox::SandboxHome;
 use layer3_adapter::hosted::CheckpointArchiveStore;
@@ -264,8 +264,9 @@ fn worker(harness: &Harness, homes: &Arc<SnapshotProvider>) -> Arc<OfflineSnapsh
 }
 
 pub(super) fn export_dependencies(homes: &Arc<SnapshotProvider>) -> ExportDependencies {
+    let homes: Arc<dyn SnapshotExportStore> = homes.clone();
     ExportDependencies {
-        homes: homes.clone(),
+        homes,
         objects: Arc::new(UnusedArchiveFactory),
         image: format!("registry/runtime@sha256:{}", "a".repeat(64)),
     }

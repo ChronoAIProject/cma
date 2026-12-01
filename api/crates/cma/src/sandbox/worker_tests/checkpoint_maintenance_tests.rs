@@ -1,6 +1,7 @@
 use super::background_checkpoint_tests::{export_dependencies, fixture};
 use super::*;
-use crate::sandbox::checkpoint_maintenance::{OfflineSnapshotExport, SnapshotExportArchiveFactory};
+use crate::sandbox::checkpoint_maintenance::SnapshotExportArchiveFactory;
+use crate::sandbox::{ExportDependencies, OfflineSnapshotExport};
 use crate::store::{MongoCheckpointObjectStore, MongoSandboxStore};
 use layer2_core::sandbox::{store::AgentStore, HierarchyReadStore, SandboxCheckpointRef};
 use layer3_adapter::{hosted::CheckpointArchiveStore, HomeSnapshotStore as _};
@@ -167,7 +168,7 @@ pub(super) async fn verify_offline_export_in_mongo(client: &Client, database: &s
             store,
             "export-worker".into(),
             Arc::new(harness.policy.clone()),
-            crate::sandbox::checkpoint_maintenance::ExportDependencies {
+            ExportDependencies {
                 objects: objects.clone(),
                 ..export_dependencies(&homes)
             },
