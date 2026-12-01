@@ -17,7 +17,7 @@ export const routeDefinitions = {
     search: { id: 'event-gateway', label: 'Event Gateway' },
   },
   docs: { search: { id: 'docs', label: 'Docs' } },
-  sandbox: {},
+  sandbox: { title: 'inherit' },
   workspace: {},
   agent: {},
   agent_share: {},

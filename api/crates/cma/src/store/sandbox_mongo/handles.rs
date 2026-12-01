@@ -57,6 +57,7 @@ impl MongoSandboxStore {
             sandbox_batched_reads: false,
             bounded_response_reads: false,
             active_log_proofs: false,
+            legacy_answer_proofs: false,
             writer_policy: Default::default(),
             bindings,
             client: client.clone(),

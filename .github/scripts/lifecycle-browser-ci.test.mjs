@@ -235,17 +235,23 @@ test("shell keyboard regressions cannot be omitted or filtered", () => {
   );
 });
 
-function verifyDocuments(workflow, config) {
-  const job = jobRunning(workflow, "Document navigation and creation recovery");
+function verifyDocuments(
+  workflow,
+  config,
+  name = "Document navigation and creation recovery",
+  files = documentFiles,
+) {
+  const command = `npx playwright test --config e2e/documents.config.ts ${files.join(" ")}`;
+  const job = jobRunning(workflow, name);
   const step = job
-    .split('name: "Document navigation and creation recovery"')[1]
+    .split(`name: "${name}"`)[1]
     ?.split("\n      -")[0];
-  assert.ok(step, "Web must execute the document recovery browser contracts");
-  assert.equal(step.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], documentCommand);
+  assert.ok(step, `Web must execute ${name}`);
+  assert.equal(step.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], command);
   assert.doesNotMatch(step, /continue-on-error|\bif:/);
   assert.match(step, /^\s*timeout-minutes:\s*5\s*$/m);
   const build = job.indexOf('name: "Production build"');
-  assert.ok(build >= 0 && build < job.indexOf(documentCommand));
+  assert.ok(build >= 0 && build < job.indexOf(command));
   assert.doesNotMatch(
     config,
     /\b(?:testIgnore|grep|grepInvert|projects|shard|testList|testListInvert|repeatEach)\b|\.\.\./,
@@ -256,7 +262,7 @@ function verifyDocuments(workflow, config) {
   const selected = [...selection.matchAll(/'([^']+)'/g)].map(
     (match) => match[1],
   );
-  for (const file of documentFiles)
+  for (const file of files)
     assert.ok(selected.includes(file), `Document config must discover ${file}`);
   for (const [property, value] of [
     ["testDir", "'.'"],
@@ -271,6 +277,16 @@ function verifyDocuments(workflow, config) {
 
 test("Web executes every selected document recovery file after the production build", () =>
   verifyDocuments(workflow, documentConfig));
+test("Web runs the document clipboard round-trip after the production build", () => {
+  const name = "Document clipboard round-trip checks";
+  const file = "documents-paste.check.ts";
+  const verifyPaste = (workflow, config) => verifyDocuments(workflow, config, name, [file]);
+  verifyPaste(workflow, documentConfig);
+  assert.throws(() => verifyPaste(workflow.replace(` ${file}`, ""), documentConfig));
+  assert.throws(() =>
+    verifyPaste(workflow, documentConfig.replace(`'${file}'`, "'omitted.check.ts'")),
+  );
+});
 test("document recovery cannot be omitted, filtered, masked or retried", () => {
   for (const file of documentFiles) {
     assert.throws(() =>

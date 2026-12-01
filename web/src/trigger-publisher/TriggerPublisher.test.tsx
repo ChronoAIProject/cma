@@ -60,7 +60,7 @@ describe('Trigger publisher flow', () => {
     expect(title).toHaveFocus();
     await user.keyboard('Project notes');
     expect(title).toHaveValue('Project notes');
-    expect(title).toHaveAttribute('aria-invalid', 'false');
+    expect(title).not.toHaveAttribute('aria-invalid');
     expect(title).not.toHaveAccessibleDescription();
   });
 
@@ -242,6 +242,32 @@ describe('Trigger publisher flow', () => {
     expect(calls[0]?.[1]).toEqual({ draft_version: 2 });
     expect(calls[1]?.[1]).toEqual(calls[0]?.[1]);
     expect(calls[1]?.[2].idempotencyKey).toBe(calls[0]?.[2].idempotencyKey);
+  });
+
+  it('drops a server field refusal when the rejected draft is edited', async () => {
+    const user = userEvent.setup();
+    const test = publisherFixture(draft);
+    render(<RoutedPublisher client={test.client} initial={draft} />);
+    await screen.findByRole('heading', { name: 'What it opens' });
+    await toPresentation(user);
+    const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'title' });
+    await user.type(title, ' updated');
+    const message = 'Choose a different title.';
+    test.triggers.save.mockRejectedValueOnce(
+      new ApiError(422, message, 'validation_error', undefined, undefined, {
+        field: 'presentation.title',
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(title).toHaveFocus());
+    expect(title).toHaveAccessibleDescription(message);
+    expect(title.validationMessage).toBe(message);
+
+    await user.type(title, ' again');
+    expect(title).not.toHaveAttribute('aria-invalid');
+    expect(title).not.toHaveAttribute('aria-describedby');
+    expect(title.validity.valid).toBe(true);
+    expect(test.triggers.save).toHaveBeenCalledOnce();
   });
 
   it('shows server private-profile refusals beside the exact target picker', async () => {

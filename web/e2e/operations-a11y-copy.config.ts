@@ -26,6 +26,7 @@ export default defineConfig({
     'operations-a11y-copy.check.ts',
     'operations-refresh-a11y-copy.check.ts',
     'operations-settings-recovery.check.ts',
+    'operations-effective-config.check.ts',
   ],
   workers: 1,
   retries: 0,

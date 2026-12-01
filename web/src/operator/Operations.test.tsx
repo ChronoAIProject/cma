@@ -368,6 +368,7 @@ describe('operator record tables', () => {
         'Warm pools': 118,
         Activity: 88,
         'Platform settings': 152,
+        'Effective configuration': 190,
       },
     });
     const allCapabilities = [
