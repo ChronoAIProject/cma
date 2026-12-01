@@ -1,152 +1,134 @@
-use super::ledger_hold_tests::{observe_receiver, ReceiverEffect};
+use super::cleanup_scheduling_tests::ScopedDeleteFixture;
+use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
 use super::*;
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
+use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use mongodb::bson::{doc, Document};
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary() {
-    for (read_ms, retry_ms) in [
-        (0, 1_000),
-        (200, 1_000),
-        (2_100, 1_000),
-        (30_000, 1_000),
-        (200, 0),
-    ] {
-        let read_delay = Duration::from_millis(read_ms);
-        let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        let seconds = harness
-            .now
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        harness.now =
-            SystemTime::UNIX_EPOCH + Duration::from_secs(seconds + 1) + Duration::from_millis(900);
-        let admitted = harness
-            .admit_with_first_message(
-                "desktop-retry-boundary",
-                vec![],
-                Some("Keep the original task"),
-            )
-            .await;
-        for _ in 0..3 {
-            harness.run(&admitted.id, harness.now).await;
-        }
-        let claimed = harness
+    for read_ms in [0, 200, 2_100, 30_000] {
+        let (fixture, receiver) = scoped_receiver().await;
+        let harness = &fixture.harness;
+        let (admitted, command_id) =
+            pending_startup_command(&fixture, "desktop-retry-boundary").await;
+        let original_command = harness
             .store
-            .claim_agent_work(
-                &admitted.id,
-                "agent-worker",
-                rfc3339_at(harness.now),
-                rfc3339_at(harness.now + Duration::from_secs(30)),
-            )
+            .get_command(&command_id)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(claimed.work.step, AgentWorkStep::PublishReady);
-        let store = lifecycle_failure_tests::fixture::Store::new(harness.store.clone());
-        store.delay_read("get_sandbox", 1, read_delay);
-        let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
-        config.retry_delay = Duration::from_millis(retry_ms);
-        let worker = AgentWorker::new(
-            AgentWorkerDependencies {
-                store: store.clone(),
-                adapter: harness.adapter.clone(),
-                skills: Arc::new(EmptyAgentSkillResolver),
-                registry: harness.registry.clone(),
-                updates: harness.updates.clone(),
-                operations: AgentOperationService::new(
-                    harness.store.clone(),
-                    harness.registry.clone(),
-                ),
-            },
-            config,
+        let candidate = fixture.candidate(&admitted.id).await;
+        let claimed = fixture.lease(&admitted.id).await;
+        assert_eq!(claimed.op_kind, MajorOpKind::StartAgent);
+        assert_eq!(claimed.phase, OpExecPhase::Executing);
+
+        receiver.refuse_after(
+            ReceiverEffect::Open,
+            AdapterError::Unavailable("synthetic unavailable desktop preparation".into()),
+            Duration::from_millis(read_ms),
         );
-        let requests = harness.backend.requests().await;
-        let result = worker
-            .handle_failure(
-                claimed.clone(),
-                super::super::agent_worker::WorkerFailure::retryable(
-                    "desktop_preparation_unavailable",
-                    "synthetic lost browser receipt",
-                ),
-                harness.now,
-            )
-            .await;
-        assert_eq!(harness.backend.requests().await, requests);
-        if read_delay >= Duration::from_secs(30) {
-            assert_eq!(
-                result,
-                Err(layer2_core::sandbox::store::SandboxStoreError::Conflict)
-            );
-            assert_eq!(harness.stored(&claimed.id).await, claimed);
-            assert!(!store
-                .calls
-                .lock()
-                .unwrap()
-                .contains_key("commit_agent_work"));
-            continue;
-        }
-        result.unwrap();
-        let retry = harness.stored(&claimed.id).await;
-        assert_eq!(retry.updated_at, rfc3339_at(harness.now + read_delay));
-        assert_eq!(
-            retry.work.ready_at,
-            rfc3339_at(harness.now + read_delay + Duration::from_secs(1))
-        );
+        let before = mongodb::bson::DateTime::now().timestamp_millis();
+        fixture.run(&candidate).await;
+        let after = mongodb::bson::DateTime::now().timestamp_millis();
+        let retry = harness.stored(&admitted.id).await;
+        let pending = fixture.lease(&admitted.id).await;
+        let due = mongodb::bson::DateTime::parse_rfc3339_str(&retry.work.ready_at)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(retry.status, AgentStatus::Starting);
         assert_eq!(retry.work.attempts, 1);
-        assert!(retry.work.lease.is_none());
-        assert_eq!(retry.work.step, claimed.work.step);
-        assert_eq!(retry.work.receipts, claimed.work.receipts);
-        assert_eq!(retry.work.cleanup_debt, claimed.work.cleanup_debt);
+        assert_eq!(pending.op_id, claimed.op_id);
+        assert_eq!(pending.originating_fence(), claimed.originating_fence());
+        assert_eq!(pending.deadline_at_ms, claimed.deadline_at_ms);
+        assert_eq!(pending.phase, OpExecPhase::Executing);
+        assert!(due >= before + i64::try_from(read_ms).unwrap());
+        assert!(due <= after + 1_000);
+        assert!(pending.lease_until_ms <= due);
+        assert!(due <= pending.deadline_at_ms);
         assert_eq!(
             retry.conversation.first_message,
-            claimed.conversation.first_message
+            admitted.conversation.first_message
         );
         assert_eq!(
             retry.conversation.conversation_id,
-            claimed.conversation.conversation_id
+            admitted.conversation.conversation_id
         );
         assert_eq!(
-            store.calls.lock().unwrap().get("commit_agent_work"),
-            Some(&1)
+            harness
+                .store
+                .get_command(&command_id)
+                .await
+                .unwrap()
+                .unwrap(),
+            original_command
         );
+        assert!(harness.backend.prompt_acceptances().is_empty());
+        assert_eq!(receiver.count(ReceiverEffect::Open), 1);
+        fixture.database.drop().await.unwrap();
     }
 }
 
-#[tokio::test]
-async fn failed_open_settles_the_undispatched_first_message_and_retains_creation_replay() {
-    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness).await;
+pub(super) async fn pending_startup_command(
+    fixture: &ScopedDeleteFixture,
+    key: &str,
+) -> (Agent, layer2_core::ids::AgentCommandId) {
+    let harness = &fixture.harness;
+    configure_funding(&fixture.database, &harness.workspace.owner).await;
     let agent = harness
-        .admit_with_first_message("failed-open", vec![], Some("Wait for input"))
+        .admit_with_first_message(key, vec![], Some("Wait for input"))
         .await;
-    harness.run(&agent.id, harness.now).await;
-    harness.run(&agent.id, harness.now).await;
-    assert_eq!(
-        harness.stored(&agent.id).await.work.step,
-        AgentWorkStep::OpenConversation
-    );
+    let command = fixture
+        .database
+        .collection::<Document>("agent_commands")
+        .find_one(doc! {"agent_id": agent.id.as_str(), "status": "pending_startup"})
+        .await
+        .unwrap()
+        .expect("admission persists the original first command");
+    let id = layer2_core::ids::AgentCommandId(command.get_str("_id").unwrap().to_owned());
+    (agent, id)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn failed_open_settles_the_undispatched_first_message_and_retains_creation_replay() {
+    let (fixture, receiver) = scoped_receiver().await;
+    let harness = &fixture.harness;
+    let (agent, command_id) = pending_startup_command(&fixture, "failed-open").await;
+    let candidate = fixture.candidate(&agent.id).await;
+    let operation = fixture.lease(&agent.id).await;
+    assert_eq!(operation.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(operation.phase, OpExecPhase::Executing);
+    let original = harness
+        .store
+        .get_command(&command_id)
+        .await
+        .unwrap()
+        .unwrap();
     receiver.refuse(
         ReceiverEffect::Open,
         AdapterError::Rejected("open refused".into()),
     );
-    harness.run(&agent.id, harness.now).await;
+    fixture.run(&candidate).await;
     let failed = harness.stored(&agent.id).await;
     assert_eq!(failed.status, AgentStatus::Failed);
-    assert_eq!(failed.work.step, AgentWorkStep::None);
-    let first = failed.conversation.first_message.as_ref().unwrap();
-    assert_eq!(first.state, FirstMessageDelivery::Failed);
-    assert_eq!(first.failure.as_ref().unwrap().code, "agent_startup_failed");
-    assert!(!first.failure.as_ref().unwrap().retryable);
-    assert_eq!(first.attempt, 0);
-    assert_eq!(first.turn_sequence, None);
-    assert_eq!(
-        first.payload_sha256,
-        agent
-            .conversation
-            .first_message
-            .as_ref()
-            .unwrap()
-            .payload_sha256
-    );
+    assert!(failed.failure.is_some());
+    let settled = harness
+        .store
+        .get_command(&command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(settled.status, AgentResponseStatus::Failed);
+    assert_eq!(settled.receipt, original.receipt);
+    assert!(settled.work.failure.is_some());
+    assert!(settled.work.dispatch.is_none());
+    assert!(settled.work.lease.is_none());
+    assert!(settled.work.deferred_attempts.is_empty());
+    assert!(harness.backend.prompt_acceptances().is_empty());
     let replay = harness
         .store
         .admit_agent_reusing_profile(AgentAdmission {
@@ -170,59 +152,142 @@ async fn failed_open_settles_the_undispatched_first_message_and_retains_creation
         panic!("must replay creation")
     };
     assert_eq!(replay.agent, failed);
-    assert!(!harness
-        .worker
-        .run_one(&agent.id, harness.now + Duration::from_secs(10))
-        .await
-        .unwrap());
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
     assert_eq!(harness.stored(&agent.id).await, failed);
+    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     let logs = harness.store.agent_log(&agent.id, 0, 20).await.unwrap();
-    assert_eq!(logs.len(), 4);
     assert!(matches!(
-        logs.last().unwrap().kind,
-        AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::OpenConversation,
-            ..
-        }
+        logs.first().unwrap().kind,
+        AgentLogKind::Created { .. }
     ));
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(
+                entry.kind,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Starting,
+                    to: AgentStatus::Failed
+                }
+            ))
+            .count(),
+        1
+    );
+    assert!(!logs
+        .iter()
+        .any(|entry| matches!(entry.kind, AgentLogKind::ConversationOpened { .. })));
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn unavailable_open_keeps_the_first_message_queued_until_successful_retry() {
-    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness).await;
-    let agent = harness
-        .admit_with_first_message("retry-open", vec![], Some("Wait for input"))
-        .await;
-    harness.run(&agent.id, harness.now).await;
-    harness.run(&agent.id, harness.now).await;
+    use super::connection_recovery_cases::RetainedConnectionFixture;
+    use super::sdk_conformance_tests::command_worker_for_startup;
+    use layer2_core::agent_ownership::AgentPlacementTarget;
+
+    let (scope, receiver) = scoped_receiver().await;
+    let connection = RetainedConnectionFixture::from_scope(scope);
+    let fixture = &connection.scope;
+    let harness = &fixture.harness;
+    let (agent, command_id) = pending_startup_command(fixture, "retry-open").await;
+    let candidate = fixture.candidate(&agent.id).await;
+    let original = fixture.lease(&agent.id).await;
+    let command = harness
+        .store
+        .get_command(&command_id)
+        .await
+        .unwrap()
+        .unwrap();
     receiver.lose_reply(ReceiverEffect::Open);
-    harness.run(&agent.id, harness.now).await;
+    fixture.run(&candidate).await;
     let retrying = harness.stored(&agent.id).await;
     assert_eq!(retrying.status, AgentStatus::Starting);
     assert_eq!(
-        retrying.conversation.first_message.as_ref().unwrap().state,
-        FirstMessageDelivery::Queued
+        harness
+            .store
+            .get_command(&command_id)
+            .await
+            .unwrap()
+            .unwrap(),
+        command
     );
-    let retry_at = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&retrying.work.ready_at).unwrap());
+    assert!(harness.backend.prompt_acceptances().is_empty());
+    let pending = fixture.lease(&agent.id).await;
+    assert_eq!(pending.op_id, original.op_id);
+    assert_eq!(pending.originating_fence(), original.originating_fence());
+    assert_eq!(pending.deadline_at_ms, original.deadline_at_ms);
+    let until = u64::try_from(pending.lease_until_ms).unwrap();
+    let retry_at = (SystemTime::UNIX_EPOCH + Duration::from_millis(until + 20))
+        .max(super::ledger_hold_tests::due(&retrying));
     tokio::time::sleep(
         retry_at
             .duration_since(SystemTime::now())
             .unwrap_or_default(),
     )
     .await;
-    for attempt in 0..4 {
-        let result = harness.worker.run_one(&agent.id, SystemTime::now()).await;
-        assert!(result.is_ok(), "retry {attempt}: {result:?}");
-    }
+    fixture.run(&candidate).await;
     let ready = harness.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let released = harness
+        .store
+        .get_command(&command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(released.receipt, command.receipt);
+    assert_eq!(released.status, AgentResponseStatus::Queued);
+    assert!(released.work.dispatch.is_none());
+    let requests: Vec<_> = receiver
+        .mutations()
+        .iter()
+        .filter_map(|request| match request {
+            layer3_adapter::hosted::HostedMutation::OpenComplete(_) => {
+                Some(super::ledger_hold_tests::request_identity(request))
+            }
+            _ => None,
+        })
+        .collect();
+    let [first, second] = requests.as_slice() else {
+        panic!("expected Open and its replay")
+    };
+    assert!(second.0 > first.0);
+    assert_eq!((&second.1, &second.2), (&first.1, &first.2));
+    let slot = AgentSlot::new(agent.id.as_str());
+    let runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert_eq!(
-        ready.conversation.first_message.as_ref().unwrap().state,
-        FirstMessageDelivery::WriteConfirmed
+        runtime.agents.get(&slot).map(|session| session.to_string()),
+        ready.conversation.conversation_id
     );
+    assert_eq!(connection.reconcile().await.unwrap(), 1);
+    let owner = fixture
+        .coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    for holder in ["first-command", "first-command-restart"] {
+        let worker = command_worker_for_startup(harness, holder).await;
+        owner
+            .run(worker.run_scheduled(&command_id))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let dispatched = harness
+        .store
+        .get_command(&command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(dispatched.receipt, command.receipt);
+    let dispatch = dispatched.work.dispatch.unwrap();
     assert_eq!(
-        ready.conversation.first_message.as_ref().unwrap().attempt,
-        1
+        dispatch.runtime_generation,
+        ready.conversation.runtime_generation.unwrap()
     );
+    assert_eq!(harness.backend.prompt_acceptances().len(), 1);
+    fixture.database.drop().await.unwrap();
 }
