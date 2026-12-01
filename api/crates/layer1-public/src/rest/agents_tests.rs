@@ -737,6 +737,10 @@ async fn create_replays_exactly_and_exposes_only_public_state() {
 
 #[tokio::test]
 async fn paused_parent_creation_returns_201_and_replays_without_a_second_revival() {
+    use super::instances_tests::runtime_update_tests::retained::reopen::paused_with_retained_home;
+    use layer2_core::sandbox::store::SandboxEventStore;
+    use layer2_core::sandbox::SandboxEventKind;
+
     let fixture = fixture().await;
     let current = fixture
         .store
@@ -744,13 +748,9 @@ async fn paused_parent_creation_returns_201_and_replays_without_a_second_revival
         .await
         .unwrap()
         .unwrap();
-    let mut paused = current.clone();
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.lifecycle.checkpoints =
-        super::instances_tests::paused_sandbox(fixture.sandbox_id.as_str(), OWNER)
-            .lifecycle
-            .checkpoints;
+    let mut paused = paused_with_retained_home(current.clone());
+    let recovery = paused.retained_home_recovery().unwrap().clone();
+    let original_runtime = paused.retained_runtime_binding().unwrap().clone();
     paused.revision = current.revision + 1;
     fixture
         .store
@@ -777,12 +777,27 @@ async fn paused_parent_creation_returns_201_and_replays_without_a_second_revival
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(parent.status, SandboxStatus::Reviving);
+    assert_eq!(parent.retained_home_recovery(), Some(&recovery));
+    assert_eq!(parent.retained_runtime_binding(), Some(&original_runtime));
+    let value: Value = serde_json::from_slice(&admitted.1).unwrap();
+    let events = fixture
+        .store
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 3);
+    assert_eq!(
+        events[0].kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Paused,
+            to: SandboxStatus::Reviving,
+        }
+    );
     assert!(matches!(
-        parent.lifecycle.operation,
-        Some(layer2_core::sandbox::SandboxLifecycleOperation::Revive {
-            cause: layer2_core::sandbox::SandboxReviveCause::AgentCreation,
-            ..
-        })
+        &events[2].kind,
+        SandboxEventKind::AgentCreated { agent_id, .. }
+            if agent_id.as_str() == value["id"].as_str().unwrap()
     ));
     let replay = response(
         &fixture.router,
@@ -799,12 +814,19 @@ async fn paused_parent_creation_returns_201_and_replays_without_a_second_revival
     assert_eq!(
         fixture
             .store
+            .sandbox_events(&parent.id, 0, 10)
+            .await
+            .unwrap(),
+        events
+    );
+    assert_eq!(
+        fixture
+            .store
             .get_sandbox(&fixture.sandbox_id)
             .await
             .unwrap(),
         Some(parent)
     );
-    let value: Value = serde_json::from_slice(&admitted.1).unwrap();
     assert_eq!(value["status"], "starting");
     assert_eq!(value["first_message"]["state"], "queued");
 }

@@ -87,6 +87,31 @@ pub(crate) async fn reopen_fixture(mode: &str) -> Fixture {
     f
 }
 
+pub(in crate::rest) fn paused_with_retained_home(mut sandbox: Sandbox) -> Sandbox {
+    let home = home(&sandbox.id);
+    let native = home.native_pool.as_ref().unwrap();
+    let runtime_version = native.request.pool.spec.image.uri.clone();
+    let source_generation = sandbox.lifecycle.runtime_generation_high_water.max(1);
+    sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: home.attachment().unwrap().identity().unwrap(),
+        source_generation,
+        resume_pause: None,
+    }));
+    sandbox.lifecycle.home = Some(Box::new(home));
+    sandbox.lifecycle.runtime_generation_high_water = source_generation;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(RuntimeBinding {
+        runtime_id: "agent-sandbox:member:sandbox-uid".into(),
+        runtime_version,
+        provision_generation: Some(source_generation),
+        boot_id: Some("b".repeat(32)),
+        bound_at: NOW.into(),
+    }));
+    sandbox.runtime = None;
+    sandbox.status = SandboxStatus::Paused;
+    sandbox.validate().unwrap();
+    sandbox
+}
+
 struct Verifier(String);
 #[async_trait]
 impl RetainedReopenVerifier for Verifier {
