@@ -332,63 +332,111 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_finality_refuses_new_child_stale_parent_and_external_debt() {
+    use super::retirement_commit::settle_original_home;
+    use crate::sandbox::native_retire::{RetireRequest, RetireTarget, RetirementPublication};
+    use mongodb::bson::DateTime;
+    use std::time::Duration;
+
     for segmented in [false, true] {
-        for change in ["new_child", "newer_child", "parent", "external_debt"] {
-            let (client, name, store) = database().await;
-            let (sandbox, children) = retiring(&store, segmented).await;
-            let request = finality_loss(&sandbox);
-            let mut expected_parent = sandbox.clone();
-            match change {
-                "new_child" => {
-                    let mut new_child = ready_agent(&sandbox, "agt_new_child");
-                    new_child.updated_at = "2026-09-05T00:30:01Z".into();
-                    insert_agent(&store, &new_child, &new_child.updated_at).await;
-                }
-                "parent" => {
-                    expected_parent.revision += 1;
-                    expected_parent.name.push_str("-new");
-                    store
-                        .save_sandbox(sandbox.revision, expected_parent.clone())
-                        .await
-                        .unwrap();
-                }
-                "newer_child" | "external_debt" => {
-                    let mut child = children[1].clone();
-                    child.revision += 1;
-                    if change == "newer_child" {
-                        child.updated_at = "2026-09-05T00:30:01Z".into();
-                    } else {
-                        child.work.cleanup_debt.push(AgentCleanupDebt {
-                            step: AgentWorkStep::DispatchFirstMessage,
-                            operation_id: "external-effect".into(),
-                            request_sha256: "b".repeat(64),
-                        });
-                    }
-                    store.save_agent(children[1].revision, child).await.unwrap();
-                }
-                _ => unreachable!(),
-            }
-            let before: Vec<_> =
-                futures_util::future::join_all(children.iter().map(|c| store.get_agent(&c.id)))
-                    .await;
-            let outcome = store.recover_runtime_loss(request).await.unwrap();
-            assert_eq!(
-                outcome,
-                if change == "parent" {
-                    SandboxRuntimeLossOutcome::Superseded
-                } else {
-                    SandboxRuntimeLossOutcome::NotEligible
-                },
-                "{change}"
-            );
-            assert_eq!(
-                store.get_sandbox(&sandbox.id).await.unwrap(),
-                Some(expected_parent)
-            );
-            for (child, before) in children.iter().zip(before) {
-                assert_eq!(store.get_agent(&child.id).await.unwrap(), before.unwrap());
-            }
-            client.database(&name).drop().await.unwrap();
-        }
+        let (client, name, store) = database().await;
+        let member = store.seed_native_retirement_fixture("sbx_retirement").await;
+        let parent = store
+            .get_sandbox(&member.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let children = retirement_children(&store, &parent, segmented).await;
+        let now = DateTime::now().timestamp_millis();
+        let request = RetireRequest {
+            sandbox_id: &parent.id,
+            owner: &parent.owner,
+            op_id: "fixture-fenced-retirement",
+            member: "fixture-manager",
+            now_ms: now,
+        };
+        let outcome = store
+            .seal_retirement_with_wake(&request, |_, _| {})
+            .await
+            .unwrap();
+        let receipt = outcome.receipt();
+        let target = RetireTarget {
+            sandbox_id: &parent.id,
+            owner: &parent.owner,
+            op_id: &receipt.op_id,
+            write_fence: receipt.op_fence,
+        };
+        let sealed = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        assert_eq!(sealed.status, SandboxStatus::Retiring);
+        let sealed_events = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
+
+        let mut new_child = ready_agent(&parent, "agt_after_retirement_seal");
+        new_child.conversation.last_seq = 0;
+        assert_eq!(
+            store.create_agent(new_child.clone()).await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(store.get_agent(&new_child.id).await.unwrap(), None);
+        let mut stale_child = children[1].clone();
+        stale_child.revision += 1;
+        stale_child.updated_at = OBSERVED.into();
+        assert_eq!(
+            store.save_agent(children[1].revision, stale_child).await,
+            Err(SandboxStoreError::Conflict)
+        );
+
+        let stale = RetireTarget {
+            write_fence: target.write_fence + 1,
+            ..target
+        };
+        let retention = Duration::from_secs(60);
+        assert_eq!(
+            store
+                .publish_retirement(&stale, now, retention)
+                .await
+                .unwrap(),
+            RetirementPublication::StaleFence
+        );
+        let other_operation = RetireTarget {
+            op_id: "unrelated-retirement",
+            ..target
+        };
+        assert_eq!(
+            store
+                .publish_retirement(&other_operation, now, retention)
+                .await
+                .unwrap(),
+            RetirementPublication::Superseded
+        );
+        assert_eq!(
+            store
+                .publish_retirement(&target, now, retention)
+                .await
+                .unwrap(),
+            RetirementPublication::Pending
+        );
+        assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(sealed));
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
+            sealed_events
+        );
+
+        settle_original_home(&store, &parent, now).await;
+        assert!(matches!(
+            store
+                .publish_retirement(&target, now, retention)
+                .await
+                .unwrap(),
+            RetirementPublication::Retired { .. }
+        ));
+        assert_eq!(
+            store
+                .get_agent(&children[1].id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            AgentStatus::Deleted
+        );
+        client.database(&name).drop().await.unwrap();
     }
 }

@@ -74,7 +74,10 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
                 .await;
             disable_failpoint(&admin).await;
             let outcome = if matches!(mode, "uncommitted" | "abort") {
-                assert!(outcome.is_err(), "{mode}: {outcome:?}");
+                assert!(
+                    matches!(outcome, Err(SandboxStoreError::Unavailable(_))),
+                    "{mode}: {outcome:?}"
+                );
                 assert_eq!(wakes, 0);
                 assert_eq!(
                     store.get_sandbox(&sandbox.id).await.unwrap(),
@@ -146,7 +149,10 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
                 .await;
             disable_failpoint(&admin).await;
             let terminal = if mode == "uncommitted" {
-                assert!(terminal.is_err(), "{terminal:?}");
+                assert!(
+                    matches!(terminal, Err(SandboxStoreError::Unavailable(_))),
+                    "{terminal:?}"
+                );
                 let current = restarted.get_sandbox(&sandbox.id).await.unwrap().unwrap();
                 assert_eq!(current.status, SandboxStatus::Retiring);
                 restarted
@@ -185,7 +191,7 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
     }
 }
 
-async fn settle_original_home(store: &MongoSandboxStore, parent: &Sandbox, at: i64) {
+pub(super) async fn settle_original_home(store: &MongoSandboxStore, parent: &Sandbox, at: i64) {
     let writer = store.outbox_debts();
     let candidates = writer
         .due_in(&[sandbox_shard_id(parent.id.as_str())], at, 10)
