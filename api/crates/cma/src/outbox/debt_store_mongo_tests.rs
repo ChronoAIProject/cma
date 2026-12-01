@@ -107,6 +107,18 @@ impl Fixture {
         }).await.unwrap();
     }
 
+    async fn put_retirement_groups(&self, origin: &Origin, groups: &ExpectedDebtGroups) {
+        self.sandboxes()
+            .update_one(
+                doc! {"_id": origin.sandbox_id.as_str()},
+                doc! {"$set": {
+                    "retirement_expected_debt_groups": mongodb::bson::serialize_to_document(groups).unwrap(),
+                }},
+            )
+            .await
+            .unwrap();
+    }
+
     async fn transition(
         &self,
         session: &mut ClientSession,
@@ -771,6 +783,7 @@ async fn d1_outbox_never_reserved_requires_native_mint_guard() {
         },
         home: no_effect(),
     };
+    fixture.put_retirement_groups(&retire, &expected).await;
     let mut session = fixture.tx().await;
     let retirement = fixture
         .store
@@ -1287,6 +1300,7 @@ async fn d1_outbox_malformed_native_targets_cannot_dispatch_or_close_gates() {
         channel: group(CHANNEL),
         home: group(HOME),
     };
+    fixture.put_retirement_groups(&origin, &expected).await;
     let mut session = fixture.tx().await;
     let retirement = fixture
         .store
@@ -1487,6 +1501,7 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
         home: no_effect(),
     };
     payable(&fixture, &origin, channel).await;
+    fixture.put_retirement_groups(&origin, &expected).await;
     let mut session = fixture.tx().await;
     let open = fixture
         .store
@@ -1517,16 +1532,21 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
         else {
             panic!("expected claim")
         };
+        let outcome = AttemptResult::Settled {
+            evidence_id: "fixture-receipt".into(),
+        };
+        review::assert_intervening_settlement_preserved(
+            &fixture,
+            &claim,
+            &candidate.debt_key,
+            now,
+            outcome.clone(),
+        )
+        .await;
         assert_eq!(
             fixture
                 .store
-                .finish_claim(
-                    &claim,
-                    AttemptResult::Settled {
-                        evidence_id: "fixture-receipt".into()
-                    },
-                    now
-                )
+                .finish_claim(&claim, outcome, now)
                 .await
                 .unwrap(),
             WriteDisposition::Applied(OutboxStatus::Settled)
@@ -1561,6 +1581,7 @@ async fn d1_outbox_no_effect_requires_every_scoped_retirement_proof() {
         channel: group(1),
         home: group(2),
     };
+    fixture.put_retirement_groups(&origin, &expected).await;
     let proofs = kinds
         .into_iter()
         .zip(&ids)

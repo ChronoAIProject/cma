@@ -129,6 +129,16 @@ pub(super) async fn assert_migrated_home_requires_original_allocation_evidence()
         replace(&mut payload, field, contradictory_value);
         cases.push((field, payload, false));
     }
+    for field in ["volume_id", "storage_generation"] {
+        let mut payload = complete.clone();
+        payload
+            .get_document_mut("legacy_home")
+            .unwrap()
+            .get_document_mut("receipt")
+            .unwrap()
+            .remove(field);
+        cases.push((field, payload, false));
+    }
     let mut false_digest = complete;
     let invalid_digest = "b".repeat(64);
     replace(
@@ -190,6 +200,14 @@ pub(super) async fn assert_migrated_home_requires_original_allocation_evidence()
         native.clone(),
         true,
     ));
+    let mut invalid_native = native.clone();
+    invalid_native.get_document_mut("legacy_home").unwrap().remove("native_pool");
+    replace(
+        &mut invalid_native,
+        "legacy_home.receipt.native_authority.claim.request.runtime_generation",
+        0_i64,
+    );
+    cases.push(("invalid embedded native generation", invalid_native, false));
     for (field, contradictory_value) in [
         (
             "legacy_home.native_pool.request.home.volume_id",
@@ -259,26 +277,33 @@ pub(super) async fn assert_migrated_home_requires_original_allocation_evidence()
         vec![Bson::Document(member.clone()), Bson::Document(member)],
     );
     cases.push(("duplicate cleanup members", duplicate_members, false));
-    let mut wrong_generation = native.clone();
-    wrong_generation.insert(
-        "legacy_runtime",
-        doc! {"runtime_id": "fixture-member", "provision_generation": 8_i64},
-    );
-    cases.push((
-        "same member with contradictory generation",
-        wrong_generation,
-        false,
-    ));
-    let mut distinct_generation = native;
-    distinct_generation.insert(
-        "legacy_runtime",
-        doc! {"runtime_id": "other-member", "provision_generation": 8_i64},
-    );
-    cases.push((
-        "distinct member with independent generation",
-        distinct_generation,
-        true,
-    ));
+    for claim_path in [
+        "legacy_home.native_pool.claim",
+        "legacy_home.native_pool.cleanup.claim",
+        "legacy_home.receipt.native_authority.claim",
+    ] {
+        for field in ["name", "uid", "resource_version"] {
+            let path = format!("{claim_path}.{field}");
+            let mut payload = native.clone();
+            replace(&mut payload, &path, "");
+            cases.push((field, payload, false));
+        }
+    }
+    for (runtime_id, generation, valid) in [
+        ("agent-sandbox:fixture-member:member-uid", 7_i64, true),
+        ("agent-sandbox:fixture-member:member-uid", 8_i64, false),
+        ("agent-sandbox:fixture-member:replacement-uid", 8_i64, true),
+        ("agent-sandbox:other-member:other-uid", 8_i64, true),
+        ("agent-sandbox:fixture-member:", 8_i64, false),
+        ("fixture-member", 8_i64, false),
+    ] {
+        let mut payload = native.clone();
+        payload.insert(
+            "legacy_runtime",
+            doc! {"runtime_id": runtime_id, "provision_generation": generation},
+        );
+        cases.push((runtime_id, payload, valid));
+    }
 
     for (case, payload, valid) in cases {
         fixture.rows().update_one(doc! {"_id": &key}, doc! {
@@ -364,6 +389,53 @@ async fn seal_groups(
     }}).await.unwrap();
 }
 
+pub(super) async fn assert_intervening_settlement_preserved(
+    fixture: &Fixture,
+    claim: &ClaimToken,
+    key: &str,
+    now: i64,
+    outcome: AttemptResult,
+) {
+    let acquired = fixture.row(key).await;
+    for changed in [
+        doc! {"claim.invalid_metadata": true},
+        doc! {"claim.member": [claim.member.as_str()]},
+        doc! {"claim_revision": [claim.revision as i64]},
+        doc! {"claim.expires_at_ms": [claim.expires_at_ms]},
+    ] {
+        fixture.rows().update_one(doc! {"_id": key}, doc! {"$set": changed}).await.unwrap();
+        let contradictory = fixture.row(key).await;
+        assert_eq!(
+            fixture.store.finish_claim(claim, outcome.clone(), now).await.unwrap(),
+            WriteDisposition::Superseded
+        );
+        assert_eq!(fixture.row(key).await, contradictory);
+        fixture.rows().replace_one(doc! {"_id": key}, acquired.clone()).await.unwrap();
+    }
+    let marker = doc! {"at_ms": now, "evidence_id": "intervening-receipt"};
+    fixture
+        .rows()
+        .update_one(doc! {"_id": key}, doc! {"$set": {"settlement": &marker}})
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .finish_claim(claim, outcome, now)
+            .await
+            .unwrap(),
+        WriteDisposition::Superseded
+    );
+    let row = fixture.row(key).await;
+    assert_eq!(row.get_document("settlement").unwrap(), &marker);
+    assert_eq!(row.get_str("status").unwrap(), "pending");
+    fixture
+        .rows()
+        .update_one(doc! {"_id": key}, doc! {"$unset": {"settlement": ""}})
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn d1_outbox_retirement_only_orders_comparable_fences() {
@@ -435,6 +507,41 @@ async fn d1_outbox_retirement_only_orders_comparable_fences() {
             },
         };
         seal_groups(&fixture, &retire, &expected, &[CREDENTIAL]).await;
+        if fence < retire.op_fence {
+            let mut substituted = expected.clone();
+            substituted.channel = ExpectedDebtGroup::Debts {
+                debts: vec![debt(&native, CHANNEL)],
+            };
+            let mut session = fixture.tx().await;
+            assert!(matches!(
+                fixture
+                    .store
+                    .settled_for_fence(&mut session, &retire, &substituted)
+                    .await,
+                Err(WriterError::DuplicateConflict)
+            ));
+            session.abort_transaction().await.unwrap();
+            fixture
+                .sandboxes()
+                .update_one(
+                    doc! {"_id": retire.sandbox_id.as_str()},
+                    doc! {"$unset": {"retirement_expected_debt_groups": ""}},
+                )
+                .await
+                .unwrap();
+            let mut session = fixture.tx().await;
+            assert!(matches!(
+                fixture
+                    .store
+                    .settled_for_fence(&mut session, &retire, &substituted)
+                    .await,
+                Err(WriterError::Invalid(
+                    "missing sealed retirement debt groups"
+                ))
+            ));
+            session.abort_transaction().await.unwrap();
+            fixture.put_retirement_groups(&retire, &expected).await;
+        }
         let mut session = fixture.tx().await;
         let gate = fixture
             .store
@@ -457,6 +564,152 @@ async fn d1_outbox_retirement_only_orders_comparable_fences() {
             Err(WriterError::DuplicateConflict)
         ));
         session.abort_transaction().await.unwrap();
+    }
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_preemption_requires_proof_of_every_skipped_fence() {
+    let fixture = Fixture::open().await;
+    for (reserved, final_fence) in [(false, 9), (true, 10)] {
+        let id = if reserved {
+            "reserved-gap"
+        } else {
+            "unreserved-gap"
+        };
+        let previous = origin(id, 7);
+        let guard = fixture.guard(&previous, reserved).await;
+        let retire = origin(id, final_fence);
+        let mut references = Vec::new();
+        for fence in 8..final_fence {
+            let key = historical_row(
+                &fixture,
+                &retire,
+                HOME,
+                fence,
+                doc! {"legacy_runtime": {"runtime_id": "fixture-runtime"}},
+            )
+            .await;
+            references.push(DebtRef {
+                key,
+                kind: HOME,
+                origin_fence: fence,
+            });
+        }
+        let mut session = fixture.tx().await;
+        for fence in 8..=final_fence {
+            let advancing = Origin {
+                op_fence: fence,
+                write_fence: fence,
+                ..retire.clone()
+            };
+            assert_eq!(
+                preempt_with_fence(
+                    &fixture.sandboxes(),
+                    &mut session,
+                    id,
+                    lease(&advancing, "retire_sandbox"),
+                    doc! {"$set": {"status": "retiring", "owner_slot_released": true}},
+                )
+                .await
+                .unwrap(),
+                PreemptionOutcome::Applied { fence }
+            );
+        }
+        assert!(matches!(
+            fixture
+                .store
+                .transfer_mint_guard(&mut session, &guard, &retire, &[], 4)
+                .await,
+            Err(WriterError::Superseded)
+        ));
+        let proof = doc! {
+            "predecessor_op_id": &previous.op_id, "predecessor_write_fence": 7_i64,
+            "retire_op_id": &retire.op_id, "retire_fence": final_fence as i64,
+            "reserved_debts": mongodb::bson::serialize_to_bson(&references).unwrap(),
+        };
+        let mut wrong_predecessor = proof.clone();
+        wrong_predecessor.insert("predecessor_op_id", "stale-operation");
+        let mut incomplete = proof.clone();
+        incomplete.insert(
+            "reserved_debts",
+            mongodb::bson::serialize_to_bson(&references[..references.len() - 1]).unwrap(),
+        );
+        let mut wrong_kind = references;
+        wrong_kind.last_mut().unwrap().kind = CHANNEL;
+        let mut foreign = proof.clone();
+        foreign.insert(
+            "reserved_debts",
+            mongodb::bson::serialize_to_bson(&wrong_kind).unwrap(),
+        );
+        for (evidence, stale) in [
+            (wrong_predecessor, true),
+            (incomplete, false),
+            (foreign, false),
+        ] {
+            fixture
+                .transition(
+                    &mut session,
+                    &retire,
+                    "retiring",
+                    doc! {
+                        "retirement_preemption": evidence,
+                    },
+                )
+                .await;
+            let result = fixture
+                .store
+                .transfer_mint_guard(&mut session, &guard, &retire, &[], 4)
+                .await;
+            assert!(if stale {
+                matches!(result, Err(WriterError::Superseded))
+            } else {
+                matches!(result, Err(WriterError::Invalid(_)))
+            });
+        }
+        fixture
+            .transition(
+                &mut session,
+                &retire,
+                "retiring",
+                doc! {"retirement_preemption": proof},
+            )
+            .await;
+        let mut stale_guard = guard.clone();
+        stale_guard.origin.write_fence = final_fence - 1;
+        assert!(matches!(
+            fixture
+                .store
+                .transfer_mint_guard(&mut session, &stale_guard, &retire, &[], 4)
+                .await,
+            Err(WriterError::Superseded)
+        ));
+        let group = fixture
+            .store
+            .transfer_mint_guard(&mut session, &guard, &retire, &[], 4)
+            .await
+            .unwrap();
+        assert_eq!(group.debts.len(), 1 + usize::from(reserved));
+        let row = fixture
+            .rows()
+            .find_one(doc! {"_id": &guard.debt_key})
+            .session(&mut session)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_str("status").unwrap(), "settled");
+        session.commit_transaction().await.unwrap();
+        let mut replay = fixture.tx().await;
+        assert_eq!(
+            fixture
+                .store
+                .transfer_mint_guard(&mut replay, &guard, &retire, &[], 5)
+                .await
+                .unwrap(),
+            group
+        );
+        replay.commit_transaction().await.unwrap();
     }
     fixture.cleanup().await;
 }
@@ -690,6 +943,7 @@ async fn d1_outbox_guard_resolution_requires_linked_native_authority() {
     let evidence = AttemptResult::Settled {
         evidence_id: "fixture-mint-closure".into(),
     };
+    assert_intervening_settlement_preserved(&fixture, &token, &key, now, evidence.clone()).await;
     fixture
         .rows()
         .update_one(
@@ -813,6 +1067,24 @@ async fn d1_outbox_guard_resolution_requires_linked_native_authority() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn d1_outbox_quota_keeps_the_first_release_across_takeover_and_retire() {
     let fixture = Fixture::open().await;
+    let malformed = [
+        ("sandbox-array-owner", doc! {"owner": [FIXTURE_OWNER]}),
+        (
+            "sandbox-array-release",
+            doc! {"owner_slot_released": [true]},
+        ),
+        ("sandbox-numeric-release", doc! {"owner_slot_released": 1}),
+    ];
+    for (id, fields) in &malformed {
+        fixture
+            .put_parent(&origin(id, 2), "retiring", "retire_sandbox")
+            .await;
+        fixture
+            .sandboxes()
+            .update_one(doc! {"_id": id}, doc! {"$set": fields})
+            .await
+            .unwrap();
+    }
     for (id, changed_operation, historical) in [
         ("sandbox-taken-over", false, false),
         ("sandbox-later-retire", true, false),
@@ -882,6 +1154,15 @@ async fn d1_outbox_quota_keeps_the_first_release_across_takeover_and_retire() {
         }
         assert_eq!(receipt.get_i64("origin_fence").unwrap(), 7);
     }
+    for (id, _) in malformed {
+        let row = fixture
+            .sandboxes()
+            .find_one(doc! {"_id": id})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!row.contains_key("quota_release_acknowledgement"));
+    }
     fixture.cleanup().await;
 }
 
@@ -901,6 +1182,126 @@ fn home_reservation(origin: &Origin) -> layer3_adapter::agent_sandbox::NativePoo
             "pod_policy": {"service_account": "fixture-runtime", "image_pull_secrets": []},
         }}, "claim": null, "members": [],
     }).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_home_group_preserves_each_original_allocation() {
+    let fixture = Fixture::open().await;
+    fixture.migrate().await;
+    let retire = origin("sandbox-home-group", 8);
+    fixture.put_parent(&retire, "retiring", "retire_sandbox").await;
+    let request = layer3_adapter::HomeVolumeRequest {
+        volume_id: "confirmed-volume".into(),
+        sandbox_id: retire.sandbox_id.to_string(),
+        policy: layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 1,
+            template_name: "fixture-template".into(),
+            template_generation: "fixture-generation".into(),
+        },
+        scope: None,
+    };
+    let receipt = layer3_adapter::HomeVolumeReceipt {
+        volume_id: request.volume_id.clone(),
+        request_sha256: request.computed_sha256(),
+        storage_reference: "original-storage".into(),
+        storage_generation: "storage-generation".into(),
+        native_authority: None,
+    };
+    let confirmed = HomeTarget {
+        allocation_id: receipt.storage_reference.clone(),
+        allocation_uid: receipt.storage_generation.clone(),
+        home: request,
+        receipt: Some(receipt),
+    };
+    let reservation = home_reservation(&retire);
+    let mut targets = vec![
+        HomeReleaseTarget::Reservation(Box::new(reservation.clone())),
+        HomeReleaseTarget::Confirmed(Box::new(confirmed.clone())),
+    ];
+    let key = retire.debt_key(HOME);
+    for (id, uid) in [
+        ("wrong-storage", confirmed.allocation_uid.as_str()),
+        (confirmed.allocation_id.as_str(), "wrong-generation"),
+    ] {
+        let mut malformed = confirmed.clone();
+        malformed.allocation_id = id.to_owned();
+        malformed.allocation_uid = uid.to_owned();
+        let mut tx = fixture.tx().await;
+        assert!(matches!(
+            fixture.store.upsert_pending(&mut tx, &retire, &[PendingIntent::HomeStorageRelease(Box::new(malformed))], 3).await,
+            Err(WriterError::Invalid(_))
+        ));
+        tx.abort_transaction().await.unwrap();
+    }
+    let mut tx = fixture.tx().await;
+    assert_eq!(
+        fixture.store.upsert_pending(&mut tx, &retire, &[PendingIntent::HomeReleaseGroup(targets.clone())], 3).await.unwrap(),
+        [InsertOutcome::Inserted]
+    );
+    targets.reverse();
+    assert_eq!(
+        fixture.store.upsert_pending(&mut tx, &retire, &[PendingIntent::HomeReleaseGroup(targets.clone())], 4).await.unwrap(),
+        [InsertOutcome::Existing(OutboxStatus::Pending)]
+    );
+    assert!(matches!(
+        fixture.store.upsert_pending(&mut tx, &retire, &[PendingIntent::HomeReleaseGroup(targets[..1].to_vec())], 5).await,
+        Err(WriterError::DuplicateConflict)
+    ));
+    tx.commit_transaction().await.unwrap();
+    assert_eq!(fixture.rows().count_documents(doc! {}).await.unwrap(), 1);
+    let groups = ExpectedDebtGroups {
+        credential: no_effect(), channel: no_effect(),
+        home: ExpectedDebtGroup::Debts { debts: vec![debt(&retire, HOME)] },
+    };
+    seal_groups(&fixture, &retire, &groups, &[CREDENTIAL, CHANNEL]).await;
+    let now = fixture.server_ms().await;
+    let stored = fixture.row(&key).await;
+    fixture.rows().update_one(doc! {"_id": &key}, doc! {"$set": {
+        "payload.targets.0.target.allocation_uid": "unrelated-storage-generation",
+    }}).await.unwrap();
+    assert_eq!(
+        fixture.store.due_in(&[retire.shard_id()], now, 1).await.unwrap()[0].payload,
+        DebtPayload::Invalid(AttemptError::InvalidPayload)
+    );
+    fixture.rows().replace_one(doc! {"_id": &key}, stored).await.unwrap();
+    let candidate = fixture.store.due_in(&[retire.shard_id()], now, 1).await.unwrap().pop().unwrap();
+    assert_eq!(candidate.payload, DebtPayload::HomeGroup(targets.clone()));
+    let ClaimOutcome::Claimed(claim) = fixture.store.claim_in(&candidate, "fixture-claim", now, now + 60_000).await.unwrap() else {
+        panic!("expected group claim");
+    };
+    let finality = targets.into_iter().map(|target| HomeReleaseFinality {
+        observed: matches!(target, HomeReleaseTarget::Reservation(_)).then(|| reservation.clone()),
+        evidence_id: match &target {
+            HomeReleaseTarget::Confirmed(_) => "confirmed-absence",
+            HomeReleaseTarget::Reservation(_) => "unclaimed-reservation",
+        }.into(),
+        target,
+    }).collect::<Vec<_>>();
+    for invalid in [
+        AttemptResult::Settled { evidence_id: "generic".into() },
+        AttemptResult::HomeGroupSettled { finality: finality[..1].to_vec() },
+    ] {
+        assert!(matches!(fixture.store.finish_claim(&claim, invalid, now).await, Err(WriterError::Invalid(_))));
+    }
+    assert_eq!(
+        fixture.store.finish_claim(&claim, AttemptResult::HomeGroupSettled { finality: finality.clone() }, now).await.unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
+    for (evidence, closed) in [(finality[..1].to_vec(), false), (finality, true)] {
+        fixture.rows().update_one(doc! {"_id": &key}, doc! {"$set": {
+            "settlement.home_group_finality": mongodb::bson::serialize_to_bson(&evidence).unwrap(),
+        }}).await.unwrap();
+        let mut tx = fixture.tx().await;
+        let gate = fixture.store.settled_for_fence(&mut tx, &retire, &groups).await.unwrap();
+        let owner = fixture.store.settled_for_owner(&mut tx, &retire.owner_id).await.unwrap();
+        assert_eq!(gate.is_closed(), closed);
+        assert_eq!(owner.is_closed(), closed);
+        tx.abort_transaction().await.unwrap();
+    }
+    fixture.cleanup().await;
 }
 
 #[tokio::test]
@@ -943,6 +1344,57 @@ async fn d1_outbox_home_reservation_replays_through_original_allocation_observat
         });
         let intent = PendingIntent::HomeReservationRelease(Box::new(initial.clone()));
         payable(&fixture, &origin, intent.clone()).await;
+        let key = origin.debt_key(HOME);
+        let initial_row = fixture.row(&key).await;
+        let malformed: Vec<_> = ["name", "uid", "resource_version"]
+            .into_iter()
+            .map(|field| {
+                let mut invalid = observed.clone();
+                let claim = invalid.claim.as_mut().unwrap();
+                match field {
+                    "name" => claim.name.clear(),
+                    "uid" => claim.uid.clear(),
+                    _ => claim.resource_version.clear(),
+                }
+                (field, invalid)
+            })
+            .collect();
+        for (_, invalid) in &malformed {
+            let mut session = fixture.tx().await;
+            assert!(matches!(
+                fixture
+                    .store
+                    .upsert_pending(
+                        &mut session,
+                        &origin,
+                        &[PendingIntent::HomeReservationRelease(Box::new(
+                            invalid.clone()
+                        ))],
+                        4,
+                    )
+                    .await,
+                Err(WriterError::Invalid(_))
+            ));
+            session.abort_transaction().await.unwrap();
+            fixture.rows().update_one(
+                doc! {"_id": &key},
+                doc! {"$set": {"payload.reservation": mongodb::bson::serialize_to_document(invalid).unwrap()}},
+            ).await.unwrap();
+            let due = fixture
+                .store
+                .due_in(&[origin.shard_id()], 4, 32)
+                .await
+                .unwrap();
+            assert_eq!(
+                due.iter().find(|row| row.debt_key == key).unwrap().payload,
+                DebtPayload::Invalid(AttemptError::InvalidPayload)
+            );
+        }
+        fixture
+            .rows()
+            .replace_one(doc! {"_id": &key}, initial_row)
+            .await
+            .unwrap();
         let mut session = fixture.tx().await;
         assert_eq!(
             fixture
@@ -990,7 +1442,6 @@ async fn d1_outbox_home_reservation_replays_through_original_allocation_observat
             Err(WriterError::Invalid(_))
         ));
         session.abort_transaction().await.unwrap();
-        let key = origin.debt_key(HOME);
         home_keys.push(key.clone());
         let now = fixture.server_ms().await;
         let candidates = fixture
@@ -1004,7 +1455,7 @@ async fn d1_outbox_home_reservation_replays_through_original_allocation_observat
             .unwrap();
         assert_eq!(
             candidate.payload,
-            DebtPayload::HomeReservation(Box::new(initial))
+            DebtPayload::HomeReservation(Box::new(initial.clone()))
         );
         let effect = candidate
             .effect_key("home-release", "fixture-volume")
@@ -1045,14 +1496,78 @@ async fn d1_outbox_home_reservation_replays_through_original_allocation_observat
                 .await,
             Err(WriterError::Invalid(_))
         ));
+        for (_, invalid) in &malformed {
+            assert!(matches!(
+                fixture
+                    .store
+                    .finish_claim(&token, attempted(invalid.clone()), now)
+                    .await,
+                Err(WriterError::Invalid(_))
+            ));
+        }
+        let settled_observation = if status == "failed" {
+            initial
+        } else {
+            observed
+        };
         assert_eq!(
             fixture
                 .store
-                .finish_claim(&token, attempted(observed), now)
+                .finish_claim(&token, attempted(settled_observation), now)
                 .await
                 .unwrap(),
             WriteDisposition::Applied(OutboxStatus::Settled)
         );
+        if status == "retiring" {
+            let groups = ExpectedDebtGroups {
+                credential: no_effect(),
+                channel: no_effect(),
+                home: ExpectedDebtGroup::Debts {
+                    debts: vec![debt(&origin, HOME)],
+                },
+            };
+            seal_groups(&fixture, &origin, &groups, &[CREDENTIAL, CHANNEL]).await;
+            let settled = fixture.row(&key).await;
+            for (_, invalid) in malformed {
+                fixture.rows().update_one(
+                    doc! {"_id": &key},
+                    doc! {"$set": {"settlement.reservation_finality.observed": mongodb::bson::serialize_to_document(&invalid).unwrap()}},
+                ).await.unwrap();
+                let mut session = fixture.tx().await;
+                assert_eq!(
+                    fixture
+                        .store
+                        .settled_for_fence(&mut session, &origin, &groups)
+                        .await
+                        .unwrap()
+                        .unresolved,
+                    [key.as_str()]
+                );
+                assert_eq!(
+                    fixture
+                        .store
+                        .settled_for_owner(&mut session, &origin.owner_id)
+                        .await
+                        .unwrap()
+                        .unresolved,
+                    [key.as_str()]
+                );
+                session.abort_transaction().await.unwrap();
+            }
+            fixture
+                .rows()
+                .replace_one(doc! {"_id": &key}, settled)
+                .await
+                .unwrap();
+            let mut session = fixture.tx().await;
+            assert!(fixture
+                .store
+                .settled_for_fence(&mut session, &origin, &groups)
+                .await
+                .unwrap()
+                .is_closed());
+            session.abort_transaction().await.unwrap();
+        }
     }
     let mut session = fixture.tx().await;
     assert!(fixture

@@ -1,5 +1,6 @@
 use super::row_state::{guard_resolution, linked_guard_matches, source_guard, validate_state};
 use super::worker::kind;
+use super::writer::reference_matches_retirement;
 use super::*;
 
 fn read_payload(row: &Document) -> Result<&Document, WriterError> {
@@ -32,7 +33,23 @@ fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
             unobserved: true, ..
         })
         | Err(_) => false,
-        Ok(_) => !settlement.contains_key("reservation_finality"),
+        Ok(DebtPayload::HomeGroup(targets)) => settlement
+            .get_array("home_group_finality")
+            .ok()
+            .and_then(|proof| {
+                mongodb::bson::deserialize_from_bson::<Vec<HomeReleaseFinality>>(Bson::Array(
+                    proof.clone(),
+                ))
+                .ok()
+            })
+            .is_some_and(|proof| {
+                super::worker::valid_home_group_finality(&targets, &proof)
+                    && settlement.get_str("evidence_id").ok() == Some(proof[0].evidence_id.as_str())
+            }),
+        Ok(_) => {
+            !settlement.contains_key("reservation_finality")
+                && !settlement.contains_key("home_group_finality")
+        }
     })
 }
 
@@ -46,12 +63,74 @@ pub(super) fn prepared(row: &Document) -> Result<Option<PreparedMintIdentity>, W
     Ok(prepared)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetirementPreemption {
+    predecessor_op_id: String,
+    predecessor_write_fence: u64,
+    retire_op_id: String,
+    retire_fence: u64,
+    reserved_debts: Vec<DebtRef>,
+}
+
 impl OutboxDebtStore {
+    async fn verify_guard_preemption(
+        &self,
+        tx: &mut ClientSession,
+        guard: &GuardRef,
+        retire: &Origin,
+        parent: &Document,
+    ) -> Result<(), WriterError> {
+        let first = guard.origin.write_fence + 1;
+        let Some(evidence) = optional_document(parent, "retirement_preemption")? else {
+            return if first == retire.op_fence {
+                Ok(())
+            } else {
+                Err(WriterError::Superseded)
+            };
+        };
+        let proof: RetirementPreemption = decode(evidence)?;
+        if proof.predecessor_op_id != guard.origin.op_id
+            || proof.predecessor_write_fence != guard.origin.write_fence
+            || proof.retire_op_id != retire.op_id
+            || proof.retire_fence != retire.op_fence
+        {
+            return Err(WriterError::Superseded);
+        }
+        let mut reserved = std::collections::BTreeSet::new();
+        for reference in proof.reserved_debts {
+            if !(first..retire.op_fence).contains(&reference.origin_fence) {
+                return Err(WriterError::Invalid("retirement reservation fence"));
+            }
+            let row = self
+                .read(tx, &reference.key)
+                .await?
+                .ok_or(WriterError::Missing)?;
+            verify_stored_identity(&row)?;
+            if native_origin(&row)?.is_some()
+                || kind(&row)? != reference.kind
+                || fence(&row)? != reference.origin_fence
+                || string(&row, "sandbox_id")? != retire.sandbox_id.as_str()
+                || string(&row, "owner_id")? != retire.owner_id.as_str()
+            {
+                return Err(WriterError::Invalid("retirement reservation identity"));
+            }
+            reserved.insert(reference.origin_fence);
+        }
+        if reserved.len() as u64 != retire.op_fence - first {
+            return Err(WriterError::Invalid(
+                "incomplete retirement reservation proof",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) async fn transfer(
         &self,
         tx: &mut ClientSession,
         guard: &GuardRef,
         retire: &Origin,
+        parent: &Document,
         targets: &[CredentialTarget],
         now_ms: i64,
     ) -> Result<RetireCredentialGroup, WriterError> {
@@ -77,7 +156,9 @@ impl OutboxDebtStore {
         let mut source_guard = None;
         let mut resolve = None;
         match (stat, resolution) {
-            (GUARD, None) if guard.origin.write_fence.checked_add(1) == Some(retire.op_fence) => {
+            (GUARD, None) => {
+                self.verify_guard_preemption(tx, guard, retire, parent)
+                    .await?;
                 if let Some(mint) = mint {
                     extra.push(mint);
                     source_guard = Some(guard.debt_key.as_str());
@@ -325,9 +406,11 @@ impl OutboxDebtStore {
         expected: &ExpectedDebtGroups,
     ) -> Result<SettlementGate, WriterError> {
         let sealed = optional_document(parent, "retirement_expected_debt_groups")?
-            .map(decode::<ExpectedDebtGroups>)
-            .transpose()?;
-        if sealed.as_ref().is_some_and(|stored| stored != expected) {
+            .ok_or(WriterError::Invalid(
+                "missing sealed retirement debt groups",
+            ))
+            .and_then(decode::<ExpectedDebtGroups>)?;
+        if &sealed != expected {
             return Err(WriterError::DuplicateConflict);
         }
         let mut result = SettlementGate {
@@ -380,7 +463,7 @@ impl OutboxDebtStore {
                     || string(&row, "sandbox_id")? != retire.sandbox_id.as_str()
                     || fence(&row)? != reference.origin_fence
                     || kind(&row)? != reference.kind
-                    || !reference_matches_retirement(&row, retire, sealed.is_some())?
+                    || !reference_matches_retirement(&row, retire)?
                     || !self.reference_settled(tx, &row, Some(retire)).await?
                 {
                     result.unresolved.push(reference.key.clone());
@@ -412,20 +495,4 @@ impl OutboxDebtStore {
         }
         Ok(result)
     }
-}
-
-fn reference_matches_retirement(
-    row: &Document,
-    retire: &Origin,
-    sealed: bool,
-) -> Result<bool, WriterError> {
-    let origin = native_origin(row)?;
-    Ok(match origin {
-        Some(origin) if origin.resource == retire.resource => {
-            origin.op_fence < retire.op_fence
-                || (origin.op_fence == retire.op_fence && origin.op_id == retire.op_id)
-        }
-        // A child or migrated work fence belongs to a different counter.
-        _ => sealed,
-    })
 }

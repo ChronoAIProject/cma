@@ -4,6 +4,7 @@ use layer2_core::{
     sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, DeterministicKeyTree, SandboxId,
     SubjectId, WorkspaceId,
 };
+use layer3_adapter::agent_sandbox::NativePoolClaim;
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
@@ -266,11 +267,17 @@ fn migrated_home_reference<'a>(
         .map(|receipt| historical_optional_document(receipt, "native_authority"))
         .transpose()?
         .flatten();
+    let full_receipt = receipt.is_some_and(|receipt| {
+        ["volume_id", "storage_generation", "request_sha256"]
+            .iter()
+            .any(|field| receipt.contains_key(field))
+    });
     // Reference-only receipts predate the full request digest and native custody.
     if records
         .into_iter()
         .flatten()
         .any(|record| record.contains_key("request_sha256"))
+        || full_receipt
         || native_pool.is_some()
         || native_authority.is_some()
     {
@@ -343,9 +350,7 @@ fn validate_native_home_identity(
             || [pool.claim.as_ref(), cleanup_claim]
                 .into_iter()
                 .flatten()
-                .any(|claim| {
-                    claim.request != pool.request || claim.name.is_empty() || claim.uid.is_empty()
-                })
+                .any(|claim| claim.request != pool.request || !valid_native_claim_identity(claim))
             || pool
                 .claim
                 .as_ref()
@@ -368,10 +373,12 @@ fn validate_native_home_identity(
     let Some(receipt) = receipt else {
         return Ok(());
     };
-    if historical_optional_document(receipt, "native_authority")?.is_none() {
-        if request.policy.is_native_vct() {
-            return Err(invalid());
-        }
+    if !request.policy.is_native_vct()
+        && !["volume_id", "storage_generation", "request_sha256"]
+            .iter()
+            .any(|field| receipt.contains_key(field))
+        && historical_optional_document(receipt, "native_authority")?.is_none()
+    {
         return Ok(());
     }
     let mut receipt = receipt.clone();
@@ -380,6 +387,13 @@ fn validate_native_home_identity(
     }
     let receipt: layer3_adapter::HomeVolumeReceipt = super::decode(&receipt)?;
     receipt.validate_for(request).map_err(|_| invalid())?;
+    if receipt
+        .native_authority
+        .as_ref()
+        .is_some_and(|origin| !valid_native_home_origin(origin))
+    {
+        return Err(invalid());
+    }
     if let (Some(pool), Some(origin)) = (&pool, &receipt.native_authority) {
         let cleanup = pool.cleanup.as_ref();
         let claims = [
@@ -408,7 +422,18 @@ fn validate_native_home_identity(
         }
     }
     if let Some((native, runtime)) = receipt.native_authority.as_ref().zip(runtime) {
-        if native.claim.sandbox_name.as_deref() == runtime.get_str("runtime_id").ok()
+        let runtime_id = string(runtime, "runtime_id")?;
+        let same_member = if let Some(identity) = runtime_id.strip_prefix("agent-sandbox:") {
+            let (name, uid) = identity
+                .split_once(':')
+                .filter(|(name, uid)| valid_native_label(name) && valid_native_label(uid))
+                .ok_or_else(invalid)?;
+            native.claim.sandbox_name.as_deref() == Some(name) && uid == native.sandbox_uid
+        } else {
+            // Historical name-only bindings cannot distinguish a reused name.
+            native.claim.sandbox_name.as_deref() == Some(runtime_id)
+        };
+        if same_member
             && runtime.contains_key("provision_generation")
             && integer(runtime, "provision_generation")?
                 != signed(native.claim.request.runtime_generation)?
@@ -419,10 +444,33 @@ fn validate_native_home_identity(
     Ok(())
 }
 
-fn same_recorded_claim(
-    left: &layer3_adapter::agent_sandbox::NativePoolClaim,
-    right: &layer3_adapter::agent_sandbox::NativePoolClaim,
+pub(super) fn valid_native_claim_identity(claim: &NativePoolClaim) -> bool {
+    valid_native_label(&claim.name)
+        && valid_native_label(&claim.uid)
+        && nonempty(&claim.resource_version).is_ok()
+        && claim.sandbox_name.as_deref().is_none_or(valid_native_label)
+}
+
+pub(super) fn valid_native_home_origin(
+    origin: &layer3_adapter::agent_sandbox::NativePoolHomeOrigin,
 ) -> bool {
+    valid_native_claim_identity(&origin.claim)
+        && origin.claim.request.validate().is_ok()
+        && valid_native_label(&origin.sandbox_uid)
+        && valid_native_label(&origin.pvc_uid)
+}
+
+fn valid_native_label(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() <= 63
+        && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+fn same_recorded_claim(left: &NativePoolClaim, right: &NativePoolClaim) -> bool {
     left.name == right.name
         && left.uid == right.uid
         && left

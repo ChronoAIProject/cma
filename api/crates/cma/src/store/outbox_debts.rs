@@ -77,6 +77,7 @@ pub(crate) enum PendingIntent {
     ChannelUnbind(Vec<UnbindTarget>),
     HomeStorageRelease(Box<HomeTarget>),
     HomeReservationRelease(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
+    HomeReleaseGroup(Vec<HomeReleaseTarget>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,6 +191,7 @@ pub(crate) enum DebtPayload {
     Channels(Vec<UnbindTarget>),
     Home(Box<HomeTarget>),
     HomeReservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
+    HomeGroup(Vec<HomeReleaseTarget>),
     MigratedCredential {
         mint: Option<CredentialTarget>,
         key_ids: Vec<String>,
@@ -207,7 +209,7 @@ pub(crate) struct ClaimToken {
     pub expires_at_ms: i64,
     invalid: Option<AttemptError>,
     settlement_blocked: bool,
-    reservation: Option<Box<layer3_adapter::agent_sandbox::NativePoolCleanup>>,
+    home: Option<Box<worker::ClaimedHome>>,
     stored_effect: Document,
 }
 
@@ -226,6 +228,9 @@ pub(crate) enum AttemptResult {
     ReservationSettled {
         finality: Box<HomeReservationFinality>,
     },
+    HomeGroupSettled {
+        finality: Vec<HomeReleaseFinality>,
+    },
     Retry {
         next_attempt_at_ms: i64,
         error: AttemptError,
@@ -233,13 +238,6 @@ pub(crate) enum AttemptResult {
     DeadLetter {
         error: AttemptError,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct HomeReservationFinality {
-    pub evidence_id: String,
-    pub observed: layer3_adapter::agent_sandbox::NativePoolCleanup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -433,6 +431,7 @@ mod writer;
 
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
+pub(crate) use row_state::{HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality};
 
 fn signed(value: u64) -> Result<i64, WriterError> {
     i64::try_from(value).map_err(|_| WriterError::Invalid("BSON integer range"))
