@@ -153,9 +153,18 @@ async fn terminal_failure_stops_compute_retains_disk_and_does_not_release_quota(
         1
     );
 
-    let expected = parent.revision;
-    parent.begin_retirement(TWO_MINUTES.into()).unwrap();
-    store.save_sandbox(expected, parent.clone()).await.unwrap();
+    let store = store
+        .enable_agent_ownership("fixture-retirement".into())
+        .await
+        .unwrap();
+    parent = store
+        .admit_operator_retirement(&parent, TWO_MINUTES)
+        .await
+        .unwrap();
+    assert_eq!(
+        parent.in_flight_operation().unwrap().op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox
+    );
     store
         .checkpoint_usage_one(parent.id.as_str(), THREE_MINUTES)
         .await

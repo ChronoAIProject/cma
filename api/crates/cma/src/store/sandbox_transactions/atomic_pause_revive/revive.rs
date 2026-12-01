@@ -2,13 +2,17 @@ use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use cma_am_mongo_primitives::guarded::FenceCheck;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
+use layer2_core::sandbox::lifecycle::{
+    ActiveOpLease, AdmissionRequest, MajorOpKind, OpExecPhase, SandboxStatus,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::Sandbox;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 use std::collections::BTreeMap;
 
+use super::super::transaction::retained_operation_fields;
 use super::readback::read_revive_authority;
 use super::{
     conflict, corrupt, db_unavailable, domain_error, guarded_error, retained_publication_filter,
@@ -16,6 +20,84 @@ use super::{
 };
 
 impl MongoSandboxStore {
+    /// Stage the same-image first leg of a scoped retained runtime grant.
+    /// The caller fences the grant and idle cohort and commits the transaction.
+    pub(in crate::store) async fn stage_retained_runtime_transition(
+        &self,
+        session: &mut ClientSession,
+        current: &Sandbox,
+        next: &Sandbox,
+        lease: &ActiveOpLease,
+        owner_epoch: u64,
+    ) -> Result<(), ApplyError> {
+        use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
+
+        let row = self
+            .read_retained_admission(session, current, AdmissionRequest::Revive)
+            .await?;
+        let transition = next
+            .admitted_retained_runtime_transition()
+            .ok_or_else(conflict)?;
+        let agents = load_sandbox_agents(self, &current.id, session)
+            .await
+            .map_err(|error| match error {
+                LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
+                LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
+            })?;
+        let mut planned = current.clone();
+        planned
+            .begin_retained_runtime_transition(
+                transition.request.clone(),
+                &agents,
+                next.updated_at.clone(),
+                lease.clone(),
+            )
+            .map_err(|_| conflict())?;
+        if planned != *next {
+            return Err(conflict());
+        }
+        self.stage_revive_candidate(session, current, &row, next, lease, owner_epoch)
+            .await
+    }
+
+    pub(super) async fn stage_revive_candidate(
+        &self,
+        session: &mut ClientSession,
+        current: &Sandbox,
+        row: &Document,
+        next: &Sandbox,
+        lease: &ActiveOpLease,
+        owner_epoch: u64,
+    ) -> Result<(), ApplyError> {
+        let image = current
+            .retained_runtime_binding()
+            .map(|binding| binding.runtime_version.as_str())
+            .filter(|image| crate::agent_lifecycle::valid_immutable_image(image))
+            .ok_or_else(conflict)?;
+        let mut fields = retained_operation_fields(row, next, owner_epoch)?;
+        fields.insert(
+            "runtime_generation",
+            signed(
+                next.lifecycle.runtime_generation_high_water,
+                "runtime generation",
+            )
+            .map_err(corrupt)?,
+        );
+        fields.insert("runtime_image", image);
+        if let Some(target) = next.pending_followup_update() {
+            fields.insert("pending_followup_update", target);
+        }
+        let renewal = ReviveCredentialRenewal::capture(next, lease.deadline_at_ms)?;
+        fields.insert(
+            "op_revive_credential_renewal",
+            bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))?,
+        );
+        self.stage_retained_operation(session, current, row, next, lease, fields)
+            .await?;
+        self.fence_retained_agents_without_a_lease(session, next, lease)
+            .await
+    }
+
     pub(crate) async fn publish_retained_revive(
         &self,
         ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,

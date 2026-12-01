@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxWorkState};
+use layer2_core::sandbox::Sandbox;
 use std::sync::Arc;
 
 #[test]
@@ -33,6 +33,44 @@ fn sandbox_fence_observation_matches_command_reservation_bson() {
     }
 }
 
+pub(in crate::store) fn pause_access_fixture(sandbox: &mut Sandbox) {
+    let at = layer2_core::now_rfc3339();
+    let pause = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        "access-fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "pause-member".into(),
+        now_millis(),
+    )
+    .unwrap();
+    sandbox.begin_pause(at.clone(), None, pause).unwrap();
+    complete_fixture_pause(sandbox, at);
+}
+
+fn complete_fixture_pause(sandbox: &mut Sandbox, at: String) {
+    let pause = sandbox.in_flight_operation().unwrap().clone();
+    assert_eq!(pause.op_kind, MajorOpKind::PauseSandbox);
+    sandbox
+        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, at)
+        .unwrap();
+    assert_eq!(sandbox.operation_lease(), Some(&pause));
+    assert!(sandbox.in_flight_operation().is_none());
+}
+
+pub(in crate::store) async fn put_access_fixture_sandbox(
+    store: &MongoSandboxStore,
+    sandbox: &Sandbox,
+) {
+    let mut fields = sandbox_replacement_fields(sandbox).unwrap();
+    fields.insert("op_lease", record_bson(&sandbox.operation_lease()).unwrap());
+    let updated = store
+        .sandboxes
+        .update_one(doc! {"_id": sandbox.id.as_str()}, doc! {"$set": fields})
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+}
+
 pub(in crate::store) async fn paused_fixture() -> (
     mongodb::Client,
     String,
@@ -40,6 +78,7 @@ pub(in crate::store) async fn paused_fixture() -> (
     AgentAccessRecord,
 ) {
     let (client, name, store, record) = super::super::tests::approved_fixture().await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let lease = record.lease.as_ref().unwrap();
     store.schedule_access_request_pause(lease).await.unwrap();
     let mut sandbox = store
@@ -47,32 +86,21 @@ pub(in crate::store) async fn paused_fixture() -> (
         .await
         .unwrap()
         .unwrap();
-    sandbox.status = SandboxStatus::Paused;
-    sandbox.runtime = None;
-    sandbox.lifecycle.operation = None;
-    sandbox.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
-    sandbox.revision += 1;
-    sandbox.validate().unwrap();
     let current = store
         .read_access_request(&record.id)
         .await
         .unwrap()
         .unwrap();
-    let pause = ActiveOpLease::successor(
-        None,
-        current.progress.pause_operation_id.clone().unwrap(),
-        MajorOpKind::PauseSandbox,
-        "pause-member".into(),
-        now_millis(),
-    )
-    .unwrap();
-    let mut fields = sandbox_replacement_fields(&sandbox).unwrap();
-    fields.insert("op_lease", record_bson(&pause).unwrap());
-    store
-        .sandboxes
-        .update_one(doc! {"_id":sandbox.id.as_str()}, doc! {"$set":fields})
-        .await
-        .unwrap();
+    assert_eq!(
+        sandbox
+            .in_flight_operation()
+            .map(|pause| pause.op_id.as_str()),
+        current.progress.pause_operation_id.as_deref(),
+    );
+    let at = sandbox.updated_at.clone();
+    complete_fixture_pause(&mut sandbox, at);
+    put_access_fixture_sandbox(&store, &sandbox).await;
+    assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
     let record = store
         .advance_access_request(
             lease,
@@ -369,7 +397,9 @@ async fn mongo_access_grant_refuses_stale_lease_changed_pause_and_incomplete_eve
         store.grant_access_request_services(lease).await,
         Err(AgentAccessError::Conflict)
     );
-    assert_eq!(sandbox(&store, &record).await, before);
+    let mut expected = before.clone();
+    expected.hydrate_operation_lease(Some(changed));
+    assert_eq!(sandbox(&store, &record).await, expected);
     assert_eq!(
         store.read_access_request(&record.id).await.unwrap(),
         Some(record.clone())
@@ -388,7 +418,8 @@ async fn mongo_access_grant_refuses_stale_lease_changed_pause_and_incomplete_eve
         store.grant_access_request_services(lease).await,
         Err(AgentAccessError::Conflict)
     );
-    assert_eq!(sandbox(&store, &record).await, before);
+    expected.hydrate_operation_lease(Some(rolling_back));
+    assert_eq!(sandbox(&store, &record).await, expected);
     store
         .sandboxes
         .update_one(

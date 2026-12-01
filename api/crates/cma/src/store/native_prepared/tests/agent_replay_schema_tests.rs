@@ -1,6 +1,10 @@
 //! Prepared admission must publish under the supported ordinary-work envelopes.
 use super::*;
 use futures_util::FutureExt;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::store::{
+    SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxLifecycleCommandStore,
+};
 use std::{future::IntoFuture, panic::AssertUnwindSafe, time::Duration};
 
 #[tokio::test]
@@ -139,9 +143,25 @@ async fn exercise(client: &mongodb::Client, name: &str) {
         store.commit_agent_work(pending.clone()).await.unwrap();
         match barrier {
             "pause" => {
-                let mut paused = parent.clone();
-                paused.begin_pause(LATER.into(), None).unwrap();
-                store.save_sandbox(parent.revision, paused).await.unwrap();
+                let result = store
+                    .schedule_sandbox_lifecycle(
+                        SandboxLifecycleCommand::pause(
+                            parent.id.clone(),
+                            parent.owner.clone(),
+                            layer2_core::now_rfc3339(),
+                            None,
+                        )
+                        .at_revision(parent.revision),
+                    )
+                    .await
+                    .unwrap();
+                let SandboxLifecycleCommandResult::Accepted(outcome) = result else {
+                    panic!("the parent Pause must commit before publication");
+                };
+                assert_eq!(
+                    outcome.sandbox.in_flight_operation().unwrap().op_kind,
+                    MajorOpKind::PauseSandbox
+                );
             }
             "cleanup" => {
                 store

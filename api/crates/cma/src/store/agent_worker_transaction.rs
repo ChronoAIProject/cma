@@ -40,7 +40,7 @@ mod publication_log;
 mod publication_transaction;
 pub(in crate::store) mod retry_audit;
 pub(super) use publication_transaction::commit_connection as commit_agent_connection_work;
-use publication_transaction::PublicationGuards;
+use publication_transaction::{PreparedPublication, PublicationGuards};
 pub(super) mod prepared_open_ready;
 pub(super) use prepared_open_ready::{pin_startup_hierarchy, startup_hierarchy};
 pub(super) use publication_transaction::publish_startup_ready;
@@ -53,6 +53,8 @@ pub(crate) mod skill_result_test_support;
 mod startup_open;
 use super::agent_log_segments::transaction_scope::TransactionScope;
 use publication_log::{final_agent_and_logs, insert_logs};
+#[cfg(test)]
+pub(crate) mod prepared_open_fixture;
 #[cfg(test)]
 mod prepared_open_ready_tests;
 
@@ -125,8 +127,9 @@ pub(super) async fn commit_prepared_agent_open_ready(
     store: &MongoSandboxStore,
     mutation: AgentWorkMutation,
     observed: layer2_core::sandbox::store::PreparedAgentOpenContext,
+    proof: &layer2_core::sandbox::store::AgentStartupReady,
 ) -> Result<bool, SandboxStoreError> {
-    publication_transaction::commit(store, mutation, Some(&observed), None, None).await
+    publication_transaction::commit(store, mutation, Some((&observed, proof)), None, None).await
 }
 
 #[cfg(test)]
@@ -152,7 +155,7 @@ pub(super) use publication_transaction::commit_repeated_failure;
 async fn apply_publication_observed(
     store: &MongoSandboxStore,
     mutation: &AgentWorkMutation,
-    observed: Option<&layer2_core::sandbox::store::PreparedAgentOpenContext>,
+    observed: Option<PreparedPublication<'_>>,
     repeated_marker: Option<&AgentLogEntry>,
     history_cache: &mut publication_history::AttemptHistory,
     guards: PublicationGuards<'_>,
@@ -261,7 +264,7 @@ async fn apply_publication_observed(
     // preparation revision is fenced below; no independent preflight can turn
     // a different snapshot into an unnecessary ordinary startup fallback.
     let prepared_revision = match observed {
-        Some(observed) => {
+        Some((observed, _)) => {
             Some(prepared_open_ready::proof_revision(store, &current, observed, session).await?)
         }
         None => None,
@@ -298,12 +301,13 @@ async fn apply_publication_observed(
     if binds_workspace(&current, &current_worktree, mutation) {
         rebuild_parents::fence_workspace_binding(store, &current, mutation, session).await?;
     }
-    if let Some(observed) = observed {
+    if let Some((observed, proof)) = observed {
         layer2_core::sandbox::store::validate_prepared_agent_open_ready(
             &current,
             &current_worktree,
             entry_count,
             mutation,
+            proof,
         )
         .map_err(|error| contention::validation_error(&current, mutation, error))?;
         prepared_open_ready::fence(

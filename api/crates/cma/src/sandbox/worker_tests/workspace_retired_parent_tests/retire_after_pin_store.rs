@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentDeleteRequest,
-    AgentStopRequest, AgentStore, Page, PageRequest, SandboxStore, SandboxStoreError,
-    SandboxTransaction, SandboxTransactionStore, WorkLeaseGrant, WorkspaceStore,
-    WorkspaceWorkerStore,
+    AgentStopRequest, AgentStore, Page, PageRequest, SandboxLifecycleCommand,
+    SandboxLifecycleCommandResult, SandboxStore, SandboxStoreError, SandboxTransaction,
+    SandboxTransactionStore, WorkLeaseGrant, WorkspaceStore, WorkspaceWorkerStore,
 };
 use layer2_core::sandbox::{Agent, InMemorySandboxStore, Sandbox, SandboxStatus, Workspace};
 use layer2_core::{AgentId, SandboxId, SubjectId, WorkspaceId};
@@ -179,5 +179,15 @@ impl AgentControlStore for RetireAfterPinStore {
 impl SandboxTransactionStore for RetireAfterPinStore {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
         self.inner.commit(transaction).await
+    }
+
+    async fn commit_sandbox_lifecycle_command(
+        &self,
+        current: &Sandbox,
+        command: &SandboxLifecycleCommand,
+    ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError> {
+        self.inner
+            .commit_sandbox_lifecycle_command(current, command)
+            .await
     }
 }
