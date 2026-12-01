@@ -4,14 +4,21 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     SandboxEventStore, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
 };
-use layer2_core::sandbox::SandboxEventKind;
+use layer2_core::sandbox::{SandboxEventKind, SandboxHomeRecovery};
 
 async fn pause(store: &MongoSandboxStore, mut sandbox: Sandbox) -> Sandbox {
     let revision = sandbox.revision;
     sandbox.status = SandboxStatus::Paused;
     sandbox.work = SandboxWorkState::settled(NOW.into());
-    sandbox.lifecycle.home = Some(Box::new(native_home(&sandbox.id)));
+    let home = native_home(&sandbox.id);
+    let home_identity = home.attachment().unwrap().identity().unwrap();
+    sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity,
+        source_generation: 1,
+        resume_pause: None,
+    }));
     sandbox.revision += 1;
     store.save_sandbox(revision, sandbox.clone()).await.unwrap();
     sandbox
