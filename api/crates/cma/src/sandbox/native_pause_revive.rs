@@ -65,6 +65,40 @@ pub(in crate::sandbox) struct RetainedReviveRollback {
 }
 
 impl RetainedReviveRollback {
+    pub(in crate::sandbox) fn quiescence_proof(
+        &self,
+        ctx: &OperationContext,
+    ) -> Option<crate::sandbox::worker::fenced_timeout::QuiescenceProof> {
+        use crate::sandbox::worker::fenced_timeout::{
+            QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget,
+        };
+
+        let observed = &self.operation;
+        if observed.sandbox_id != ctx.sandbox_id
+            || observed.lease.op_id != ctx.lease.op_id
+            || observed.lease.op_fence != ctx.lease.op_fence
+            || observed.quiescence_target != ctx.quiescence_target
+            || !matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. })
+        {
+            return None;
+        }
+        QuiescenceProof::confirm(
+            ctx,
+            QuiescenceEvidence::Allocation {
+                authority: QuiescenceAuthority {
+                    action_key: observed.quiescence_key().to_string(),
+                    runtime_generation: observed.runtime_generation,
+                    owner_member: observed.lease.owner_member.clone(),
+                    owner_epoch: observed.owner_epoch,
+                },
+                target: observed.quiescence_target.clone(),
+                late_requests_fenced: true,
+                inventory_complete: true,
+                surviving_pods: 0,
+            },
+        )
+    }
+
     pub(in crate::sandbox) async fn publish(
         self,
         store: &MongoSandboxStore,
@@ -75,15 +109,9 @@ impl RetainedReviveRollback {
         use layer2_core::sandbox::store::SandboxStoreError;
         use sha2::{Digest, Sha256};
 
-        if self.operation.sandbox_id != ctx.sandbox_id
-            || self.operation.lease.phase != ctx.lease.phase
-            || self.operation.lease.op_id != ctx.lease.op_id
-            || self.operation.lease.op_fence != ctx.lease.op_fence
-            || self.operation.owner_epoch != ctx.owner_epoch
-            || self.operation.runtime_generation != ctx.runtime_generation
-        {
+        let Some(proof) = self.quiescence_proof(ctx) else {
             return Ok(Confirmed::StaleFence);
-        }
+        };
         let evidence = serde_json::to_vec(&(
             &self.source,
             &self.home_identity,
@@ -94,7 +122,7 @@ impl RetainedReviveRollback {
         let fingerprint = format!("{:x}", Sha256::digest(evidence));
         let at = failure.at.clone();
         store
-            .publish_rolled_back_revive(ctx, cause, failure, &fingerprint, |current| {
+            .publish_rolled_back_revive(ctx, proof, cause, failure, &fingerprint, |current| {
                 self.prepare_publication(current, &at)
             })
             .await

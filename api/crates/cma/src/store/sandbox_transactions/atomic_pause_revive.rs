@@ -85,6 +85,7 @@ impl MongoSandboxStore {
     pub(crate) async fn publish_rolled_back_revive(
         &self,
         ctx: &OperationContext,
+        proof: crate::sandbox::worker::fenced_timeout::QuiescenceProof,
         cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
         failure: layer2_core::sandbox::agent_io::CommandFailure,
         proof_sha256: &str,
@@ -113,10 +114,12 @@ impl MongoSandboxStore {
         replay.insert("op_rollback_cause", encoded_cause);
         replay.insert("op_revive_rollback_sha256", proof_sha256);
 
+        let phases = self.sandbox_phases(SandboxStatus::Reviving.as_str());
         let mut session = self.client.start_session().await.map_err(db_unavailable)?;
         start_transaction(&mut session)
             .await
             .map_err(db_unavailable)?;
+        let mut terminal = None;
         let staged = async {
             let id = ctx.resource_id();
             match check_fence(&self.sandboxes, &mut session, id, ctx.lease.op_fence)
@@ -166,22 +169,34 @@ impl MongoSandboxStore {
             let mut fields = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
             fields.insert("op_revive_rollback_sha256", proof_sha256);
             fields.remove("pending_followup_update");
-            let outcome = transition_with_fence_where(
-                &self.sandboxes,
-                &mut session,
-                id,
-                ctx.lease.op_fence,
-                SandboxStatus::Reviving.as_str(),
-                current,
+            let paused_agents = agents
+                .iter()
+                .filter(|agent| agent.status == AgentStatus::Paused)
+                .map(|agent| agent.id.as_str())
+                .collect::<Vec<_>>();
+            let event = SandboxEventKind::StatusChanged {
+                from: previous.status,
+                to: next.status,
+            };
+            let encode = |error: bson::error::Error| corrupt(error.to_string());
+            let write = phases.prepare_phase_r(
+                ctx,
+                proof,
+                cause,
                 doc! {"$set": fields, "$unset": {
                     "pending_followup_update": "",
                     "op_retry_at_ms": "",
                 }},
-            )
-            .await
-            .map_err(guarded_error)?;
-            if outcome != TransitionOutcome::Applied {
-                return Ok(outcome.into());
+                doc! {
+                    "wake_failure": bson::serialize_to_bson(&failure).map_err(encode)?,
+                    "paused_agents": paused_agents,
+                    "event": bson::serialize_to_bson(&event).map_err(encode)?,
+                    "previous_revision": signed(previous.revision, "Sandbox revision").map_err(corrupt)?,
+                },
+            ).map_err(ApplyError::Domain)?;
+            let outcome = phases.publish_terminal_in_session(&write, &mut session).await?;
+            if outcome != Confirmed::Applied(()) {
+                return Ok(outcome);
             }
             for agent in agents
                 .iter()
@@ -213,28 +228,28 @@ impl MongoSandboxStore {
                 &mut session,
                 &next.id,
                 failure.at,
-                SandboxEventKind::StatusChanged {
-                    from: previous.status,
-                    to: next.status,
-                },
+                event,
             )
             .await?;
+            terminal = Some(write);
             Ok(Confirmed::Applied(()))
         }
         .await;
-        let result = match staged {
-            Ok(Confirmed::Applied(())) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Confirmed::Applied(()),
-                CommitOutcome::Unknown(error) => {
-                    self.read_sandbox_operation_commit(&session, replay, error)
-                        .await?;
-                    Confirmed::Replayed(())
+        let result = match (staged, terminal) {
+            (Ok(Confirmed::Applied(())), Some(write)) => {
+                match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => Confirmed::Applied(()),
+                    CommitOutcome::Unknown(error) => {
+                        phases
+                            .confirm_terminal_commit(&session, &write, error)
+                            .await?
+                    }
+                    CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                        return Err(db_unavailable(error));
+                    }
                 }
-                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    return Err(db_unavailable(error));
-                }
-            },
-            outcome => {
+            }
+            (outcome, _) => {
                 session.abort_guarded().await.map_err(db_unavailable)?;
                 return outcome.map_err(domain_error);
             }
