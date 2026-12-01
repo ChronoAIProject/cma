@@ -1,6 +1,6 @@
 use super::*;
 
-mod faults;
+pub(crate) mod faults;
 mod negatives;
 mod preclose;
 mod receiver_tests;

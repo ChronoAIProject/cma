@@ -1,7 +1,9 @@
 use super::preclose::mongo::SealedFixture;
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::outbox::home::{HomeRelease, HomeReleaseFailure, HomeRetirementAuthority};
+use crate::outbox::home::{
+    HomeRelease, HomeReleaseFailure, HomeRetirementAuthority, RecoveredHome,
+};
 use crate::outbox::worker::{OutboxDependencies, OutboxWorker};
 use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
 use crate::store::outbox_debts::{AttemptError, ClaimToken, DebtCandidate, HomeReleaseTarget};
@@ -9,7 +11,7 @@ use layer2_core::sandbox::store::SandboxStore;
 use layer2_core::{sandbox_shard_id, CompensationDebtKind};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson::{DateTime, Document};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::{watch, Notify};
 use tokio::time::timeout;
@@ -18,27 +20,99 @@ use tokio::time::timeout;
 mod api;
 mod credential_hold;
 #[path = "../binding_authority_fixture.rs"]
+#[allow(dead_code)] // The binding tests also use in-flight mutation helpers.
 mod fixture;
 #[path = "../binding_authority_transport.rs"]
+#[allow(dead_code)] // The binding tests also drive a synthetic replacement boot.
 mod transport;
 
+pub(crate) enum NativeRetirementObservation {
+    OriginalPresent,
+    OriginalTerminating,
+    OriginalAbsent,
+    Replacement,
+}
+
+pub(crate) struct RecordingRetirementProvider {
+    native: fixture::NativeFixture,
+    original: [(String, Value); 4],
+}
+
+impl RecordingRetirementProvider {
+    pub(crate) async fn new(parent: &mut Sandbox) -> Self {
+        let native = fixture::NativeFixture::new(parent).await;
+        let original = {
+            let mut state = native.api.state.lock().unwrap();
+            state.before_delete = Some(Box::new(|| Box::pin(std::future::ready(()))));
+            [
+                native.claim_path.as_str(),
+                api::MEMBER,
+                api::POD,
+                api::VOLUME,
+            ]
+            .map(|path| (path.to_owned(), state.rows[path].clone()))
+        };
+        Self { native, original }
+    }
+
+    pub(crate) fn adapter(&self) -> Arc<dyn SandboxAdapter> {
+        self.native.adapter.clone()
+    }
+
+    pub(crate) fn set_observation(&self, observation: NativeRetirementObservation) {
+        use NativeRetirementObservation::*;
+
+        let mut state = self.native.api.state.lock().unwrap();
+        for (path, original) in &self.original {
+            let mut row = original.clone();
+            match observation {
+                OriginalAbsent => {
+                    state.rows.remove(path);
+                    continue;
+                }
+                OriginalTerminating if path == &self.native.claim_path => {
+                    // Claim removal can precede controller collection of its member and Pod.
+                    state.rows.remove(path);
+                    continue;
+                }
+                OriginalTerminating if matches!(path.as_str(), api::MEMBER | api::POD) => {
+                    row["metadata"]["deletionTimestamp"] = json!("2026-10-14T00:00:00Z");
+                }
+                Replacement if path == api::MEMBER => {
+                    row["metadata"]["uid"] = json!("fixture-replacement");
+                }
+                _ => {}
+            }
+            state.rows.insert(path.clone(), row);
+        }
+    }
+}
+
 pub(super) async fn exercise_refused_finality() {
-    for refusal in [Refusal::ReplacedMember, Refusal::LostDeleteReply] {
-        Box::pin(exercise_provider(refusal)).await;
+    for case in [
+        ProviderCase::ReplacedMember,
+        ProviderCase::TerminatingMember,
+        ProviderCase::ObservedAbsence,
+        ProviderCase::LostDeleteReply,
+    ] {
+        Box::pin(exercise_provider(case)).await;
     }
     Box::pin(credential_hold::exercise_credential_hold()).await;
 }
 
 #[derive(Clone, Copy)]
-enum Refusal {
+enum ProviderCase {
     ReplacedMember,
+    TerminatingMember,
+    ObservedAbsence,
     LostDeleteReply,
 }
 
-async fn exercise_provider(refusal: Refusal) {
+async fn exercise_provider(case: ProviderCase) {
     let fixture = SealedFixture::open("provider_finality").await;
     let mut parent = fixture.parent.clone();
-    let native = fixture::NativeFixture::new(&mut parent).await;
+    let provider = RecordingRetirementProvider::new(&mut parent).await;
+    let native = &provider.native;
     let attachment = parent
         .lifecycle
         .home
@@ -96,16 +170,13 @@ async fn exercise_provider(refusal: Refusal) {
             .map(|(_, path)| path.clone())
             .collect::<Vec<_>>()
     };
-    match refusal {
-        Refusal::ReplacedMember => {
-            native
-                .api
-                .state
-                .lock()
-                .unwrap()
-                .rows
-                .get_mut(api::MEMBER)
-                .unwrap()["metadata"]["uid"] = json!("fixture-replacement");
+    match case {
+        ProviderCase::ReplacedMember | ProviderCase::TerminatingMember => {
+            let observation = match case {
+                ProviderCase::ReplacedMember => NativeRetirementObservation::Replacement,
+                _ => NativeRetirementObservation::OriginalTerminating,
+            };
+            provider.set_observation(observation);
             assert!(crate::sandbox::home::settle_retiring_native_home(
                 native.adapter.as_ref(),
                 &parent.id,
@@ -114,19 +185,17 @@ async fn exercise_provider(refusal: Refusal) {
             )
             .await
             .is_err());
-            let mut state = native.api.state.lock().unwrap();
+            let state = native.api.state.lock().unwrap();
             assert!(before_delete(&state).is_empty());
             assert!(state.rows.contains_key(api::POD));
             assert!(state.rows.contains_key(api::VOLUME));
-            let original = &attachment
-                .receipt
-                .native_authority
-                .as_ref()
-                .unwrap()
-                .sandbox_uid;
-            state.rows.get_mut(api::MEMBER).unwrap()["metadata"]["uid"] = json!(original);
+            drop(state);
+            provider.set_observation(NativeRetirementObservation::OriginalPresent);
         }
-        Refusal::LostDeleteReply => native.api.state.lock().unwrap().lose_member_delete = true,
+        ProviderCase::ObservedAbsence => {
+            provider.set_observation(NativeRetirementObservation::OriginalAbsent);
+        }
+        ProviderCase::LostDeleteReply => native.api.state.lock().unwrap().lose_member_delete = true,
     }
     assert_eq!(
         fixture
@@ -160,7 +229,7 @@ async fn exercise_provider(refusal: Refusal) {
             activity: crate::worker_supervision::Workers::new().get("sandboxes"),
             credentials: None,
             channels: None,
-            home_release: HomeRelease::new(native.adapter.clone(), authority.clone()),
+            home_release: HomeRelease::new(provider.adapter(), authority.clone()),
         },
         shutdown_rx,
     );
@@ -183,16 +252,18 @@ async fn exercise_provider(refusal: Refusal) {
         .get_str("evidence_id")
         .unwrap()
         .is_empty());
-    if matches!(refusal, Refusal::LostDeleteReply) {
+    if matches!(case, ProviderCase::LostDeleteReply) {
         assert!(paid.get_i64("attempts").unwrap() > 1);
     }
     assert!(authority.retained.lock().unwrap().is_some());
     {
         let state = native.api.state.lock().unwrap();
-        assert_eq!(
-            before_delete(&state),
-            [native.claim_path.clone(), api::MEMBER.into()]
-        );
+        let expected_deletes = if matches!(case, ProviderCase::ObservedAbsence) {
+            Vec::new()
+        } else {
+            vec![native.claim_path.clone(), api::MEMBER.into()]
+        };
+        assert_eq!(before_delete(&state), expected_deletes);
         for path in [
             native.claim_path.as_str(),
             api::MEMBER,
@@ -271,7 +342,7 @@ impl HomeRetirementAuthority for FixtureHomeAuthority {
         &self,
         _: &DebtCandidate,
         _: &Document,
-    ) -> Result<HomeReleaseTarget, HomeReleaseFailure> {
+    ) -> Result<RecoveredHome, HomeReleaseFailure> {
         Err(HomeReleaseFailure::Permanent(
             AttemptError::AuthorityMismatch,
         ))
