@@ -2732,13 +2732,13 @@ Native Telegram, interactive/edit and legacy relay chunking preserves UTF-16
 boundaries and complete escape atoms. Complete ordinary relay rendering applies
 the same escaping and block degradation without chunking.
 
-Lark, Feishu and Discord text, native or through `nyxid_relay`, keeps Markdown
-punctuation and backslashes literal instead of escaping them: Lark and Feishu
-show plain text, and Discord parses its own Markdown, so link labels and URL
-destinations arrive intact. Mention neutralization (`@` followed by a zero-width
-space, `<` and `>` replaced by `‹` and `›`) and control/bidi filtering still
-apply; inside an `http(s)://` destination an `@` stays literal unless it starts
-`@everyone` or `@here`. Chunking and block degradation are unchanged.
+Native Lark and Feishu replies use rich text for HTTP(S) links, with the label
+and destination in separate fields. An existing native text or rich-text
+message keeps its type when edited. Discord and the opt-in CommonMark relay
+explicitly delimit bare URLs next to punctuation. A link that fits within a
+Gateway text part stays together when the Gateway splits that message.
+Mention neutralization and control/bidi filtering still apply. Legacy Lark and
+Feishu relay replies carry literal Markdown punctuation in plain text.
 
 A reply/update receipt is `{message_ref?,rendering,delivery}`. Rendering is
 `{outcome:"rendered|degraded|unsupported",blocks:[{index,outcome}]}`, where each

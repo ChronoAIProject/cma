@@ -10,6 +10,8 @@ import { SkeletonRows } from '../ui/Skeleton';
 import { usePresence } from '../ui/Presence';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { DocumentComments } from './DocumentComments';
+import { DocumentDeletion } from './DocumentDeletion';
+import { downloadDocumentDraft } from './downloadDocumentDraft';
 import { DocumentSharing } from './DocumentSharing';
 import { DocumentSaveNotice } from './DocumentSaveNotice';
 import { documentDraft, retainDocumentDraft, type DocumentSaveIntent } from './drafts';
@@ -203,20 +205,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setError(undefined);
     setRevision((value) => value + 1);
   };
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${
-      Array.from(title, (character) =>
-        character.charCodeAt(0) < 32 || '/\\'.includes(character) ? '-' : character,
-      )
-        .join('')
-        .slice(0, 100) || 'document'
-    }.md`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
+  const download = () => downloadDocumentDraft(title, markdown);
   const exportSaved = async () => {
     if (
       (exportRequest.current && !exportRequest.current.signal.aborted) ||
@@ -359,6 +348,15 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                     ? 'Exporting saved JSON…'
                     : 'Export saved JSON'}
                 </Button>
+              ) : null}
+              {owner ? (
+                <DocumentDeletion
+                  client={client}
+                  document={loaded.document}
+                  disabled={Boolean(dirty || busy || intent || conflict || exporting)}
+                  onDeleted={() => onNavigate({ kind: 'artifacts' })}
+                  onReload={reloadLatest}
+                />
               ) : null}
               {owner && !intent ? (
                 <Button size="sm" variant="primary" disabled={!canSave} onClick={() => void save()}>
