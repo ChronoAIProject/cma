@@ -1,6 +1,6 @@
 use super::{
-    Agent, AgentLogKind, AgentOperationFailure, AgentStatus, AgentStopReason, AgentWorkStep,
-    FirstMessageDelivery, QueuedMessageState, Sandbox, SandboxModelError, SandboxStatus,
+    Agent, AgentLogKind, AgentOperationFailure, AgentStatus, AgentStopReason, FirstMessageDelivery,
+    QueuedMessageState, Sandbox, SandboxModelError, SandboxStatus,
 };
 
 /// Derive one recovery mutation without replacing any durable conversation log.
@@ -27,6 +27,11 @@ pub(super) fn recover_agent(
         let mut next = current.clone();
         next.work.lease = None;
         next.work.ready_at = at.into();
+        if let Some(mut lease) = next.operation_lease().cloned() {
+            // The next claim must advance the fence before using a new binding.
+            lease.lease_until_ms = 0;
+            next.hydrate_operation_lease(Some(lease));
+        }
         let mut logs = Vec::new();
         if let Some(previous_generation) = current.conversation.runtime_generation {
             let runtime_generation = previous_generation
@@ -38,8 +43,8 @@ pub(super) fn recover_agent(
                 runtime_generation,
             });
         }
-        // PublishReady retains its exact open receipt and conversation ID. Its
-        // normal reconnect path loads that conversation before publishing Ready.
+        // Retain the admitted startup identity and conversation across runtime loss.
+        // The next owner must prove its attachment before publishing Ready.
         next.conversation.last_seq = current
             .conversation
             .last_seq
@@ -158,23 +163,8 @@ pub(super) fn recover_agent(
             skill.error = Some("runtime_lost_before_skill_confirmation".into());
         }
     }
-    next.work.schedule(AgentWorkStep::None, at.into());
-    if retained_home {
-        next.work.receipts.retain(|receipt| {
-            !matches!(
-                receipt.step,
-                AgentWorkStep::OpenConversation
-                    | AgentWorkStep::PublishReady
-                    | AgentWorkStep::PublishConnection
-            )
-        });
-        next.work
-            .cleanup_debt
-            .retain(|debt| debt.step != AgentWorkStep::OpenConversation);
-    } else {
-        next.work.receipts.clear();
-        next.work.cleanup_debt.clear();
-    }
+    next.work.settle(at.into());
+    next.work.retire_runtime_effects(retained_home);
     next.updated_at = at.into();
     next.revision = current
         .revision
