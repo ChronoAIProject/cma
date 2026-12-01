@@ -231,12 +231,8 @@ impl Fixture {
             .unwrap();
         assert!(response.status().is_success());
         let receipt = response.json().await.unwrap();
-        validate_bootstrap_receipt_for_home(
-            &request,
-            &receipt,
-            env["CHRONO_RUNTIME_HOME"].as_ref(),
-        )
-        .unwrap();
+        let runtime_home = env["CHRONO_RUNTIME_HOME"].as_ref();
+        validate_bootstrap_receipt_for_home(&request, &receipt, runtime_home).unwrap();
         receipt
     }
 }
