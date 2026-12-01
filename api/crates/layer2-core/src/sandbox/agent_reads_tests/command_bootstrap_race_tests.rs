@@ -30,6 +30,7 @@ enum Progress {
     SlowRefresh,
     SlowFirstPreparation,
     ChangedScope,
+    ChangedCreation,
 }
 
 struct ProgressingAuthority {
@@ -71,6 +72,7 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                 | Progress::ConversationOutput
                 | Progress::TwoAgentRevisions
                 | Progress::PreparedReady
+                | Progress::ChangedCreation
                 | Progress::Stop => {
                     let mut agent = self
                         .store
@@ -96,6 +98,9 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                     }
                     if matches!(self.progress, Progress::Stop) {
                         agent.requested_stop_reason = Some(AgentStopReason::Owner);
+                    }
+                    if matches!(self.progress, Progress::ChangedCreation) {
+                        agent.creation_fingerprint = "9".repeat(64);
                     }
                     if matches!(self.progress, Progress::PreparedReady) {
                         agent.status = AgentStatus::Ready;
@@ -445,6 +450,35 @@ async fn bootstrap_refresh_preserves_explicit_revision_and_refuses_stop_or_polic
             .items
             .is_empty());
     }
+}
+
+#[tokio::test]
+async fn bootstrap_refresh_cannot_bind_input_to_a_different_creation() {
+    let (store, authority, agent) = bootstrap_fixture().await;
+    let original_log = store.agent_log(&agent.id, 0, 20).await.unwrap();
+    let (service, authority) = service(&store, authority, Progress::ChangedCreation);
+
+    let result = service
+        .admit(
+            &context("owner"),
+            "selected-credential",
+            CommandSubmissionSource::UserInterface,
+            submission("original-creation"),
+        )
+        .await;
+
+    assert!(result.is_err());
+    assert_eq!(authority.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        store.agent_log(&agent.id, 0, 20).await.unwrap(),
+        original_log
+    );
+    assert!(store
+        .command_work_page(&PageRequest::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
 }
 
 #[tokio::test]

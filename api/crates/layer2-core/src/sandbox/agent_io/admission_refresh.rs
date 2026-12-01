@@ -85,11 +85,35 @@ impl RevisionRefresh {
     ) -> Vec<&'static str> {
         match self {
             Self::Disabled => vec!["refresh_disabled"],
-            Self::Creation => Vec::new(),
+            Self::Creation => creation_target_mismatches(previous, next),
             Self::Retained if fresh.binding.is_some() => vec!["binding"],
             Self::Retained => retained_target_mismatches(previous, next),
         }
     }
+}
+
+fn creation_target_mismatches(
+    previous: &AuthorizedResource,
+    next: &AuthorizedResource,
+) -> Vec<&'static str> {
+    let previous = &previous.snapshot.lineage;
+    let next = &next.snapshot.lineage;
+    let (Some(agent), Some(updated)) = (&previous.agent, &next.agent) else {
+        return vec!["agent_missing"];
+    };
+    let mut fields = Vec::new();
+    changed_fields!(fields, agent, updated, "agent.";
+        id, owner, sandbox_id, workspace_id, worktree_id, creation_key,
+        creation_fingerprint, created_at, origin);
+    changed_fields!(fields, previous.sandbox, next.sandbox, "sandbox.";
+        id, owner, created_at, origin);
+    if updated.revision < agent.revision {
+        fields.push("agent.revision_regressed");
+    }
+    if next.sandbox.revision < previous.sandbox.revision {
+        fields.push("sandbox.revision_regressed");
+    }
+    fields
 }
 
 /// Only the exact first, bound setup dispatch can move an idle append target
