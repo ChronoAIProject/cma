@@ -212,20 +212,12 @@ pub(super) async fn prepare_startup_ready(
         effect_key: effect_key.to_string(),
         open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
         authority_fence: claim.lease.op_fence,
-        runtime_generation: 1,
+        runtime_generation: provenance.runtime.generation,
         conversation_id: conversation.into(),
         worktree_path: claim.worktree.path.clone(),
         worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
         worktree_base_commit: base,
-    };
-    (
-        client,
-        name,
-        store,
-        claim,
-        proof,
-        layer2_core::rfc3339_at(now),
-    )
+    }
 }
 
 #[tokio::test]
