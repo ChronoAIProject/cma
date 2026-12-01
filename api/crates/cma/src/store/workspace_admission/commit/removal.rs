@@ -1,6 +1,7 @@
 //! Removal admission after the Workspace and parent locks have been acquired.
 
 use super::*;
+use mongodb::bson::Document;
 
 /// Install the removal operation while the caller holds the Workspace and parent locks.
 pub(in crate::store) async fn stage_workspace_removal(
