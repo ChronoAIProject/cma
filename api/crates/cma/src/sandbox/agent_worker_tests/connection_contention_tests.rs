@@ -263,7 +263,7 @@ async fn connection_contention_recovers_through_normal_worker_and_sends_input_on
     assert_eq!(accepted.slot, slot);
     assert_eq!(
         accepted.conversation_id,
-        layer3_adapter::ConversationId::new(&conversation)
+        layer3_adapter::ConversationId::new(conversation.as_str())
     );
     assert!(matches!(accepted.content.as_slice(),
         [layer3_adapter::ContentBlock::Text(text)] if text.text == "Run exactly once"));
