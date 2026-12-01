@@ -1,6 +1,87 @@
+use std::sync::Mutex;
+
 use super::*;
 use crate::sandbox::warmup::prepare_environment;
 use layer2_core::sandbox::{ProvisioningExecution, WarmSandbox, WarmSandboxPlan, WarmSandboxState};
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
+use layer3_adapter::wire::ResponseFrame;
+use layer3_adapter::{AgentSlot, ConversationChannel, ConversationUpdate, RuntimeObservation};
+
+struct WarmWorkspaceProbe {
+    backend: InMemoryHostedBackend,
+    initializations: Mutex<Vec<(RuntimeHandle, InitializeWorkspaceRequest)>>,
+}
+
+#[async_trait::async_trait]
+impl HostedBackend for WarmWorkspaceProbe {
+    async fn provision(
+        &self,
+        request: ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        self.backend.provision(request).await
+    }
+
+    async fn adopt(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+        self.backend.adopt(handle, request).await
+    }
+
+    async fn exchange(
+        &self,
+        handle: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> layer3_adapter::Result<ResponseFrame> {
+        self.backend.exchange(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        if let HostedMutation::InitializeWorkspace(initialize) = request {
+            self.initializations
+                .lock()
+                .unwrap()
+                .push((handle.clone(), initialize.clone()));
+        }
+        self.backend.exchange_mutation(handle, request).await
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation: &str,
+        worktree: &str,
+        settings: HostedAgentOpenSettings,
+        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        self.backend
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation,
+                worktree,
+                settings,
+                updates,
+            )
+            .await
+    }
+
+    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        self.backend.teardown(handle).await
+    }
+}
 
 #[tokio::test]
 async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_before_credentials() {
@@ -12,6 +93,11 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
     };
     use layer2_core::sandbox::WarmWorkspacePlan;
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let probe = Arc::new(WarmWorkspaceProbe {
+        backend: harness.backend.clone(),
+        initializations: Mutex::default(),
+    });
+    let adapter = CodexAdapter::new(probe.clone(), CodexSandboxSpec::default());
     let mut candidate = harness.create().await;
     let mut agent = lifecycle_queue_tests::ready_agent(&candidate, SystemTime::now()).profile;
     agent.digest = content_digest(&agent.content).unwrap();
@@ -61,13 +147,13 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
         record.workspaces[0].agents[0].id.clone(),
     );
     for _ in 0..10 {
-        record = prepare_environment(harness.adapter.as_ref(), "test", &record, None)
+        record = prepare_environment(&adapter, "test", &record, None)
             .await
             .unwrap();
         if record.state == WarmSandboxState::Installing && record.installed_request_sha256.is_some()
         {
             prepare_hierarchy_step(
-                harness.adapter.as_ref(),
+                &adapter,
                 &EmptyAgentSkillResolver,
                 &candidate.owner,
                 &mut record,
@@ -96,15 +182,21 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
     assert_eq!(prepared.agents.len(), 1);
     assert!(record.workspaces[0].agents[0].conversation_id.is_some());
     assert!(harness.actions.snapshot().is_empty());
-    let requests = harness.backend.requests().await;
-    let setup = requests
-        .iter()
-        .find_map(|(_, request)| match request {
-            RequestFrame::WorkspaceSetup(request) => Some(request),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(setup.commands, ["prepare public dependencies"]);
+    {
+        let requests = probe.initializations.lock().unwrap();
+        let [(target, initialize)] = requests.as_slice() else {
+            panic!("the warm workspace must be initialized exactly once");
+        };
+        assert_eq!(target, &handle);
+        assert_eq!(
+            initialize.request.workspace.workspace_id,
+            identities.0.as_str()
+        );
+        assert_eq!(
+            initialize.request.setup.commands,
+            ["prepare public dependencies"]
+        );
+    }
     let mut incomplete = record.clone();
     incomplete.workspaces[0].agents[0].conversation_id = None;
     assert!(incomplete
