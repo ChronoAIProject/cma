@@ -26,7 +26,7 @@ use layer2_core::sandbox::{
     SandboxLifecycleCommandError, SandboxLimits, SandboxOrigin, SandboxPolicy, SandboxService,
     SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep, Workspace,
     WorkspaceOrigin, WorkspaceService, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep, Worktree, WorktreeStatus,
+    Worktree, WorktreeStatus,
 };
 use layer2_core::{
     AgentId, AgentProfileId, Authorization, Capability, OperationClaim, OperationReservation,
@@ -381,7 +381,7 @@ fn stored_workspace(parent: &Sandbox, id: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 2,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
