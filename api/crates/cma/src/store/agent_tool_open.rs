@@ -221,6 +221,10 @@ fn pending(
                 && tree.status == WorktreeStatus::Creating
                 && pinned.as_ref() == Some(expected.provenance)
                 && payload.resources.agent_id.as_str() == agent.id.as_str()
+                && lineage.workspace.as_ref().is_some_and(|workspace| {
+                    payload.resources.worktree.workspace == workspace.name
+                        && workspace.resolved_commit.as_ref() == Some(&payload.resources.base)
+                })
                 && payload.resources.worktree.name == tree.name
                 && payload.rt_op_id == expected.effect_id
                 && lease
