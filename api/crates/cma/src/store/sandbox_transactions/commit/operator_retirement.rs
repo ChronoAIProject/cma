@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::native_retire::RetireRequest;
+use crate::store::native_retirement_action::advance_past_migrated_debt;
 use crate::store::outbox_debts::{DebtResource, GuardRef, Origin, WriterError};
 use crate::store::sandbox_transactions::sandbox_save::operation_phase::{
     guarded_error, unavailable, value,
@@ -112,6 +114,91 @@ struct Admission {
     event: SandboxEvent,
     marker: Document,
     release: Option<Document>,
+    preemption: Option<Document>,
+}
+
+struct Reservation {
+    lease: ActiveOpLease,
+    previous_fence: Option<u64>,
+    previous_lease: Bson,
+    preemption: Option<Document>,
+}
+
+async fn reserve_retirement(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    row: &Document,
+    current: &Sandbox,
+    initial: ActiveOpLease,
+    now_ms: i64,
+) -> Result<Reservation, ApplyError> {
+    let predecessor = current.operation_lease();
+    if row.contains_key("retirement_preemption") {
+        return Err(conflict());
+    }
+    let request = RetireRequest {
+        sandbox_id: &current.id,
+        owner: &current.owner,
+        op_id: &initial.op_id,
+        member: &initial.owner_member,
+        now_ms,
+    };
+    let lease = advance_past_migrated_debt(
+        store,
+        session,
+        &request,
+        initial.clone(),
+        predecessor.is_some(),
+    )
+    .await?;
+    if lease.op_fence == initial.op_fence {
+        return Ok(Reservation {
+            lease,
+            previous_fence: predecessor.map(|lease| lease.op_fence),
+            previous_lease: row.get("op_lease").cloned().unwrap_or(Bson::Null),
+            preemption: None,
+        });
+    }
+
+    // The reservation writer already advanced the parent inside this transaction.
+    // Match that exact lease when publishing the final, unoccupied fence.
+    let mut last_reserved = initial;
+    last_reserved.op_fence = lease.op_fence - 1;
+    let previous_lease = value(&last_reserved).map_err(ApplyError::Domain)?;
+    let preemption = if let Some(predecessor) = predecessor {
+        let reserved = store
+            .sandboxes
+            .find_one(doc! { "_id": current.id.as_str(), "op_lease": &previous_lease })
+            .projection(doc! { "retirement_preemption.reserved_debts": 1 })
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or_else(conflict)?;
+        let debts = reserved
+            .get_document("retirement_preemption")
+            .and_then(|proof| proof.get_array("reserved_debts"))
+            .map_err(|_| conflict())?;
+        Some(doc! {
+            "predecessor_op_id": &predecessor.op_id,
+            "predecessor_write_fence": predicate_fence(predecessor)?,
+            "retire_op_id": &lease.op_id,
+            "retire_fence": predicate_fence(&lease)?,
+            "reserved_debts": debts.clone(),
+        })
+    } else {
+        None
+    };
+    Ok(Reservation {
+        lease,
+        previous_fence: Some(last_reserved.op_fence),
+        previous_lease,
+        preemption,
+    })
+}
+
+fn predicate_fence(lease: &ActiveOpLease) -> Result<i64, ApplyError> {
+    signed(lease.op_fence, "retirement fence")
+        .map_err(|message| ApplyError::Domain(SandboxStoreError::Corrupt(message)))
 }
 
 async fn stage(
@@ -158,13 +245,18 @@ async fn stage(
         .map_err(|_| conflict())?;
     crate::store::native_retirement_action::preserve_custody(&row, &current, &next)
         .map_err(ApplyError::Domain)?;
+    let Reservation {
+        lease,
+        previous_fence,
+        previous_lease,
+        preemption,
+    } = reserve_retirement(store, session, &row, &current, lease, now_ms).await?;
+    next.hydrate_operation_lease(Some(lease.clone()));
+    next.validate().map_err(|_| conflict())?;
 
     let mut predicate = identity;
     predicate.insert("revision", predicate_revision(&current)?);
-    predicate.insert(
-        "op_lease",
-        row.get("op_lease").cloned().unwrap_or(Bson::Null),
-    );
+    predicate.insert("op_lease", previous_lease);
     predicate.insert("channel_reuse_cleanup_execution", doc! { "$exists": false });
     predicate.insert(
         "$expr",
@@ -174,7 +266,7 @@ async fn stage(
         .map_err(ApplyError::Domain)?;
     let filter = lifecycle_admission_filter(
         current.id.as_str(),
-        current.operation_lease().map(|previous| previous.op_fence),
+        previous_fence,
         current.status.as_str(),
         predicate,
     )
@@ -190,11 +282,9 @@ async fn stage(
         i32::from(layer2_core::sandbox_shard_id(next.id.as_str())),
     );
     fields.insert("op_attempt", 0_i64);
-    let fence = signed(lease.op_fence, "retirement fence")
-        .map_err(|message| ApplyError::Domain(SandboxStoreError::Corrupt(message)))?;
     let marker = doc! {
         "op_id": &lease.op_id,
-        "op_fence": fence,
+        "op_fence": predicate_fence(&lease)?,
         "predecessor": {
             "status": current.status.as_str(),
             "revision": predicate_revision(&current)?,
@@ -202,6 +292,9 @@ async fn stage(
         },
     };
     fields.insert("operator_retirement_admission", marker.clone());
+    if let Some(preemption) = &preemption {
+        fields.insert("retirement_preemption", preemption.clone());
+    }
     let mut update = crate::store::work_lease_update::replacement(fields);
     update.push(doc! { "$unset": [
         "pending_followup_update", "op_retry_at_ms", "op_rollback_cause",
@@ -232,6 +325,7 @@ async fn stage(
         event,
         marker,
         release,
+        preemption,
     })
 }
 
@@ -280,6 +374,8 @@ pub(super) async fn admit(
                         != Some(&admission.marker)
                     || row.get_document("owner_slot_release_origin").ok()
                         != admission.release.as_ref()
+                    || row.get("retirement_preemption").map(Bson::as_document)
+                        != admission.preemption.as_ref().map(Some)
                     || reconcile_event_with_snapshot_session(
                         &verify_store,
                         &admission.event,

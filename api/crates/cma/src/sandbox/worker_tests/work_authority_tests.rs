@@ -1124,6 +1124,7 @@ mod b1_mongo_contracts {
             SandboxEventStore, SandboxStore, SandboxTransactionStore,
         };
         use layer2_core::sandbox::{SandboxEventKind, SandboxStatus, TypedFailure};
+        use layer2_core::CompensationDebtKind::CredentialRevoke;
 
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
         let store = fixture
@@ -1136,10 +1137,20 @@ mod b1_mongo_contracts {
             .await
             .unwrap();
         let requested_at = "2026-09-05T00:01:00Z";
-        for (numbered, taken_over) in [(true, false), (false, false), (true, true)] {
+        let debts = fixture
+            .client
+            .database(&fixture.rows.namespace().db)
+            .collection::<bson::Document>("outbox_debts");
+        for (numbered, taken_over, skipped) in [
+            (true, false, 0),
+            (false, false, 0),
+            (true, true, 0),
+            (false, false, 1),
+            (true, true, 2),
+        ] {
             let mut parent = sandbox();
-            parent.id.0 = format!("sbx_operator_retire_{numbered}_{taken_over}");
-            parent.name = format!("operator-retire-{numbered}-{taken_over}");
+            parent.id.0 = format!("sbx_operator_retire_{numbered}_{taken_over}_{skipped}");
+            parent.name = format!("operator-retire-{numbered}-{taken_over}-{skipped}");
             store.create_sandbox(parent.clone()).await.unwrap();
             let previous_revision = parent.revision;
             parent
@@ -1184,15 +1195,51 @@ mod b1_mongo_contracts {
                 .await
                 .unwrap();
 
+            let predecessor_fence = if numbered { predecessor.op_fence } else { 0 };
+            let mut original_debts = Vec::new();
+            let mut reservations = Vec::new();
+            for fence in predecessor_fence + 1..=predecessor_fence + skipped {
+                let key = cma_service_migrations::atomic_lifecycle::debt_key(
+                    parent.id.as_str(),
+                    CredentialRevoke.as_str(),
+                    fence,
+                );
+                let fence = i64::try_from(fence).unwrap();
+                let debt = doc! {
+                    "_id": &key, "debt_key": &key, "sandbox_id": parent.id.as_str(),
+                    "owner_id": parent.owner.as_str(), "kind": CredentialRevoke.as_str(),
+                    "op_fence": fence, "status": "pending",
+                    "payload": { "legacy_provider_key_ids": [format!("migrated-key-{fence}")] },
+                    "attempts": 0_i32, "next_attempt_at_ms": fixture.now_ms,
+                    "created_at_ms": fixture.now_ms,
+                    "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+                };
+                debts.insert_one(debt.clone()).await.unwrap();
+                original_debts.push(debt);
+                reservations.push(bson::Bson::Document(doc! {
+                    "key": key, "kind": CredentialRevoke.as_str(), "origin_fence": fence,
+                }));
+            }
             let expected = fresh.get_sandbox(&parent.id).await.unwrap().unwrap();
+            let prior_events = fresh.sandbox_events(&parent.id, 0, 10).await.unwrap();
             let admitted = store
                 .admit_operator_retirement(&expected, requested_at)
                 .await
                 .unwrap();
             let row = fixture.rows.find_one(key).await.unwrap().unwrap();
             let marker = row.get_document("operator_retirement_admission").unwrap();
+            let retirement = admitted.in_flight_operation().unwrap();
+            let retirement_fence = predecessor_fence + skipped + 1;
+            assert_eq!(retirement.op_fence, retirement_fence);
+            assert_eq!(retirement.originating_fence(), retirement_fence);
+            assert_eq!(marker.get_str("op_id").unwrap(), retirement.op_id);
+            assert_eq!(marker.get_i64("op_fence").unwrap(), retirement_fence as i64);
             let observed = marker.get_document("predecessor").unwrap();
             assert_eq!(observed.get_str("status").unwrap(), "failed");
+            assert_eq!(
+                observed.get_i64("revision").unwrap(),
+                expected.revision as i64
+            );
             assert_eq!(
                 observed.get("op_lease"),
                 Some(&if numbered {
@@ -1201,6 +1248,29 @@ mod b1_mongo_contracts {
                     bson::Bson::Null
                 })
             );
+            if numbered && skipped > 0 {
+                let proof = row.get_document("retirement_preemption").unwrap();
+                assert_eq!(
+                    proof.get_str("predecessor_op_id").unwrap(),
+                    predecessor.op_id
+                );
+                assert_eq!(
+                    proof.get_i64("predecessor_write_fence").unwrap(),
+                    predecessor_fence as i64
+                );
+                assert_eq!(proof.get_str("retire_op_id").unwrap(), retirement.op_id);
+                assert_eq!(
+                    proof.get_i64("retire_fence").unwrap(),
+                    retirement_fence as i64
+                );
+                assert_eq!(proof.get_array("reserved_debts").unwrap(), &reservations);
+            } else {
+                assert!(!row.contains_key("retirement_preemption"));
+            }
+            for debt in original_debts {
+                let stored = debts.find_one(doc! { "_id": &debt["_id"] }).await.unwrap();
+                assert_eq!(stored, Some(debt));
+            }
             let origin = if numbered {
                 doc! { "op_id": "failed-create", "op_fence": 1_i64 }
             } else {
@@ -1215,6 +1285,8 @@ mod b1_mongo_contracts {
                 Some(&admitted)
             );
             let events = fresh.sandbox_events(&parent.id, 0, 10).await.unwrap();
+            assert_eq!(events.len(), prior_events.len() + 1);
+            assert_eq!(&events[..prior_events.len()], &prior_events);
             let event = events.last().unwrap();
             assert_eq!(event.appended_at, requested_at);
             assert_eq!(
