@@ -18,11 +18,10 @@ use layer2_core::{
 };
 use layer3_adapter::{
     codex::{CodexAdapter, CodexSandboxSpec},
-    hosted::{HostedAgentOpenSettings, HostedBackend},
+    hosted::{HostedBackend, HostedMutation, HostedMutationReceipt},
     provider::ProviderSandboxRequest,
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
-    AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle,
-    RuntimeLifecycle, RuntimeObservation,
+    wire::{RequestFrame, ResponseFrame},
+    AdapterError, RuntimeHandle, RuntimeLifecycle, RuntimeObservation,
 };
 use serde_json::Value;
 use tower::ServiceExt;
@@ -91,15 +90,12 @@ impl HostedBackend for Provider {
     ) -> layer3_adapter::Result<ResponseFrame> {
         panic!("inventory cannot contact a runtime")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("inventory cannot open an Agent")
+        _: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        panic!("inventory cannot mutate a runtime")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         panic!("inventory cannot delete a runtime")
