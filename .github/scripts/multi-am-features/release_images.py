@@ -70,7 +70,7 @@ def check_archive(path, row, component):
                 and labels.get('org.opencontainers.image.revision') == row['sourceRevision'],
                 'release_image_source_labels')
         if component.startswith('runtime'):
-            require(labels.get('dev.chrono.cma.runtime-contract') == '3', 'release_runtime_contract')
+            require(labels.get('dev.chrono.cma.runtime-contract') == '4', 'release_runtime_contract')
         for layer in manifest.get('layers', []):
             digest = layer.get('digest', '')
             require(re.fullmatch(r'sha256:[0-9a-f]{64}', digest), 'release_layer_digest')
