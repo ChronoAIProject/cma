@@ -1,9 +1,10 @@
 //! Retire only the original allocation of a never-started repository task.
 
 use layer2_core::sandbox::{
-    store::RepositoryPreparationRuntime, Agent, AgentOrigin, AgentStatus, AgentWorkStep,
-    FirstMessageDelivery, FirstMessagePurpose, Sandbox, SandboxOrigin, SandboxStatus, Workspace,
-    WorkspaceOrigin, WorkspaceSource, WorkspaceWorkStep, WorktreeStatus,
+    lifecycle::{MajorOpKind, OpExecPhase},
+    store::RepositoryPreparationRuntime,
+    Agent, AgentOrigin, AgentStatus, FirstMessageDelivery, FirstMessagePurpose, Sandbox,
+    SandboxOrigin, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorktreeStatus,
 };
 use mongodb::{
     bson::{Bson, DateTime, Document},
@@ -33,7 +34,7 @@ pub(super) async fn settle(
         return Ok(None);
     };
     if before.status != WorkspaceStatus::Preparing
-        || before.work.step != WorkspaceWorkStep::Prepare
+        || !before.is_initial_preparation()
         || before.ready_at.is_some()
         || before.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
         || !matches!(
@@ -371,7 +372,9 @@ fn never_dispatched(agent: &Agent, workspace: &Workspace, operation: &LifecycleR
             .as_deref()
             .is_none_or(|id| id == agent.id.as_str())
         && agent.status == AgentStatus::Starting
-        && agent.work.step == AgentWorkStep::WaitForWorkspace
+        && agent.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::StartAgent && lease.phase == OpExecPhase::Executing
+        })
         && agent.requested_stop_reason.is_none()
         && agent.has_no_runtime_effects()
         && agent

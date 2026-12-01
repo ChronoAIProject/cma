@@ -1,7 +1,7 @@
 use super::{allocated::request, *};
 use layer2_core::sandbox::{
     runtime_update_parked, RuntimeBinding, Sandbox, SandboxHome, SandboxNativePool,
-    SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, SandboxWorkStep, TypedFailure,
+    SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, TypedFailure,
 };
 use layer3_adapter::{
     agent_sandbox::*, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
@@ -195,7 +195,7 @@ fn failed_sandbox(id: &str, owner: &str, name: &str, at: u64) -> Sandbox {
         class: "runtime_error".into(),
         detail: "synthetic failure".into(),
     });
-    sb.work.schedule(SandboxWorkStep::None, ts(at));
+    sb.work.settle(ts(at));
     sb.validate().unwrap();
     sb
 }

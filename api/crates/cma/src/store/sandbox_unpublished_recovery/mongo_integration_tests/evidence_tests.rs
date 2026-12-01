@@ -28,8 +28,18 @@ async fn fresh_admission_refuses_new_child_message_and_stop_after_native_proof()
                         QueuedAgentMessage::new(3, "new owner input".into(), NOW.into()).unwrap(),
                     );
                 } else {
-                    agent.requested_stop_reason = Some(AgentStopReason::Owner);
-                    agent.work.schedule(AgentWorkStep::CloseProcess, NOW.into());
+                    agent
+                        .request_stop(AgentStopReason::Owner, NOW.into())
+                        .unwrap();
+                    agent.hydrate_operation_lease(
+                        layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+                            None,
+                            "stop-before-recovery".into(),
+                            layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent,
+                            "fixture".into(),
+                            (layer2_core::seconds_from_rfc3339(NOW).unwrap() * 1_000) as i64,
+                        ),
+                    );
                 }
                 store
                     .agents

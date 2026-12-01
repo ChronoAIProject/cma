@@ -402,9 +402,9 @@ async fn two_clients_enforce_three_sandboxes_per_owner_without_splitting_capacit
     );
     // A new manager sees retained admission receipts even at full capacity.
     let restarted = routed_store(&peer, &name).await;
-    let debts = peer
-        .database(&name)
-        .collection::<mongodb::bson::Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+    let debts = peer.database(&name).collection::<mongodb::bson::Document>(
+        cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS,
+    );
     for (request, value) in accepted {
         let lease = value.operation_lease().expect("confirmed create lease");
         assert_eq!(

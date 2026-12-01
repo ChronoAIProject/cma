@@ -2,9 +2,7 @@ use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
-use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxReviveCause, SandboxWorkStep,
-};
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
 
@@ -78,7 +76,7 @@ impl MongoSandboxStore {
         let mut next = expected.clone();
         next.begin_pause(request.at.into(), request.notice)
             .map_err(|_| conflict())?;
-        next.work.step = SandboxWorkStep::None;
+        next.work.settle(request.at.into());
         if self
             .legacy_reuse_blocks_quiescence(expected, &next, session)
             .await
@@ -157,7 +155,7 @@ impl MongoSandboxStore {
             && agent_sequence.iter().any(|agent| {
                 !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
                     || agent.conversation.active_turn.is_some()
-                    || agent.work.step.is_pending()
+                    || !agent.work.is_settled()
                     || agent.requested_stop_reason.is_some()
                     || !agent.conversation.queued_messages.is_empty()
             })
@@ -284,7 +282,7 @@ impl MongoSandboxStore {
                 || agent.status != AgentStatus::Ready
                 || agent.conversation.active_turn.is_some()
                 || agent.conversation.turn_timeout.is_some()
-                || agent.work.step.is_pending()
+                || !agent.work.is_settled()
                 || agent.requested_stop_reason.is_some()
                 || !agent.conversation.queued_messages.is_empty()
             {
@@ -352,7 +350,7 @@ impl MongoSandboxStore {
             .map_err(|_| conflict())?;
         // The embedded aggregate still validates against the historical shape.
         // The Op 7 lease is the sole dispatcher authority for this admission.
-        next.work.step = SandboxWorkStep::None;
+        next.work.settle(request.at.into());
         next.lifecycle.runtime_generation_high_water = generation;
         next.hydrate_pending_followup_update(request.pending_followup_update.map(str::to_owned))
             .map_err(|_| conflict())?;
@@ -407,8 +405,7 @@ fn prepare_parked_agent(
         .last_seq
         .checked_add(logs.len() as u64)
         .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-    agent.work.lease = None;
-    agent.work.step = AgentWorkStep::None;
+    agent.work.settle(at.to_owned());
     agent.work.next_fence = agent.work.next_fence.checked_add(1).ok_or_else(conflict)?;
     agent
         .validate_conversation()

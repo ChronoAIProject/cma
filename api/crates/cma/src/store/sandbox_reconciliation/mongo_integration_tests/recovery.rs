@@ -43,17 +43,22 @@ async fn runtime_loss_recovers_checkpoint_agents_preserves_history_and_stops_new
         )
         .unwrap(),
     );
-    live.work
-        .schedule(AgentWorkStep::PublishConnection, BEFORE.into());
-    live.work
-        .claim("old-worker".into(), BEFORE, OBSERVED.into())
-        .unwrap();
+    let mut turn = ActiveOpLease::successor(
+        None,
+        "interrupted-turn".into(),
+        MajorOpKind::Turn,
+        "old-worker".into(),
+        (layer2_core::seconds_from_rfc3339(BEFORE).unwrap() * 1_000) as i64,
+    )
+    .unwrap();
+    turn.lease_until_ms = (layer2_core::seconds_from_rfc3339(OBSERVED).unwrap() * 1_000) as i64;
+    live.hydrate_operation_lease(Some(turn.clone()));
+    let mut fields = agent_replacement_fields(&live).unwrap();
+    fields.insert("op_lease", mongodb::bson::serialize_to_bson(&turn).unwrap());
+    fields.insert("op_fence", i64::try_from(turn.op_fence).unwrap());
     store
         .agents
-        .update_one(
-            doc! { "_id": live.id.as_str() },
-            doc! { "$set": agent_replacement_fields(&live).unwrap() },
-        )
+        .update_one(doc! { "_id": live.id.as_str() }, doc! { "$set": fields })
         .await
         .unwrap();
     let newer = ready_agent(&sandbox, "agt_newer_checkpoint");
@@ -100,7 +105,7 @@ async fn runtime_loss_recovers_checkpoint_agents_preserves_history_and_stops_new
     assert_eq!(parked.conversation.runtime_generation, Some(2));
     assert_eq!(parked.conversation.active_turn, None);
     assert_eq!(parked.work.lease, None);
-    assert_eq!(parked.work.step, AgentWorkStep::None);
+    assert!(parked.work.is_settled());
     let operation = parked.conversation.operation.unwrap();
     assert_eq!(operation.state, AgentOperationDelivery::RuntimeLost);
     assert_eq!(operation.write_confirmed_at, None);
@@ -164,7 +169,8 @@ async fn runtime_loss_without_checkpoint_fails_bound_and_unbound_active_sandboxe
         assert_eq!(failed.status, SandboxStatus::Failed);
         assert_eq!(failed.failure.unwrap().class, "runtime_lost");
         assert_eq!(failed.runtime, None);
-        assert_eq!(failed.work.step, SandboxWorkStep::None);
+        assert!(failed.in_flight_operation().is_none());
+        assert!(failed.work.lease.is_none());
         assert_eq!(
             store.get_agent(&agent.id).await.unwrap().unwrap().status,
             AgentStatus::Stopped
@@ -198,7 +204,7 @@ async fn runtime_loss_resumes_mid_pause_revive_and_rotation_without_replaying_ol
             "revive" => {
                 sandbox.status = SandboxStatus::Paused;
                 sandbox.runtime = None;
-                sandbox.work.schedule(SandboxWorkStep::None, BEFORE.into());
+                sandbox.work.settle(BEFORE.into());
                 sandbox
                     .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into())
                     .unwrap();
