@@ -133,9 +133,18 @@ impl MongoRuntimeRouting {
             .await;
         if let Err(error) = write {
             let ambiguous = Dependency::observe_bounded_startup_io(&error, true);
-            if (!ambiguous && !is_duplicate_key(&error)) || !self.initialized().await? {
+            if !ambiguous && !is_duplicate_key(&error) {
                 return Err("cannot record provider routing migration".into());
             }
+            Dependency::record_startup_io(true);
+            tokio::time::timeout(Duration::from_millis(500), async {
+                while !self.initialized().await? {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Ok::<(), String>(())
+            })
+            .await
+            .map_err(|_| "cannot record provider routing migration")??;
             Dependency::record_startup_io(false);
         }
         Ok(())
