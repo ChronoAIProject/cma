@@ -1,8 +1,11 @@
 //! The production outer adapter must preserve optional provider diagnostics.
 use super::{CodexAdapter, CodexSandboxSpec};
-use crate::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
+use crate::hosted::HostedBackend;
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{RequestFrame, ResponseFrame};
+use crate::wire::{
+    v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse},
+    RequestFrame, ResponseFrame,
+};
 use crate::{AdapterError, RuntimeHandle, RuntimeTermination, SandboxAdapter};
 use std::sync::{Arc, Mutex};
 
@@ -32,12 +35,12 @@ impl HostedBackend for Diagnostics {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> crate::Result<ResponseFrame> {
         panic!("diagnostics must not issue runtime commands")
     }
-    async fn exchange_mutation(
+    async fn open_agent_complete(
         &self,
         _: &RuntimeHandle,
-        _: &HostedMutation,
-    ) -> crate::Result<HostedMutationReceipt> {
-        panic!("diagnostics must not issue a runtime mutation")
+        _: &OpenAgentCompleteRequest,
+    ) -> crate::Result<OpenAgentCompleteResponse> {
+        panic!("diagnostics must not open an agent")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {
         panic!("diagnostics must not delete a runtime")
