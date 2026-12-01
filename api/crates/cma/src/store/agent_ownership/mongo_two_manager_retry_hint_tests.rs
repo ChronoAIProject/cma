@@ -78,6 +78,8 @@ async fn claimed() -> (
         .await
         .unwrap();
     assert_eq!(written.matched_count, 1);
+    let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(agent.work.lease.as_ref().unwrap().fence, operation.op_fence);
     let captured = TestObservation::capture(&store, &agent, &authority.token).await;
     (client, name, store, agent, authority, captured)
 }

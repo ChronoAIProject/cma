@@ -76,7 +76,8 @@ pub(super) fn live_start_fence(agent: &Agent) -> Option<u64> {
 
 pub(super) fn settled_initial_fence(agent: &Agent, fence: u64) -> bool {
     fence > 0
-        && agent.status == AgentStatus::Ready
+        && agent.status.is_live()
+        && agent.status != AgentStatus::Starting
         && agent.operation_lease().is_none()
         && agent.operation_fence() == fence
 }

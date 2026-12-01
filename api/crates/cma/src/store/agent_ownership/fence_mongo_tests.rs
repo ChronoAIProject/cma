@@ -265,8 +265,7 @@ async fn connection_recovery_survives_same_member_renewal_contention() {
         f.authority.token
     );
     let after = f.snapshot().await;
-    assert_eq!(after.0, before.0);
-    assert_eq!(after.1, before.1);
+    assert_eq!(after, before);
     let commands = f.clear().await;
     assert_fresh(&commands, 0);
     assert_eq!(f.member_write_conflicts(), 0);
