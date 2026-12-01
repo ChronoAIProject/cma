@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::store::{
     AGENT_RUNTIME_LEDGER_HOLD, AGENT_RUNTIME_LEDGER_HOLD_DETAIL, AGENT_RUNTIME_STARTUP_HOLD,
     AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
@@ -170,18 +170,4 @@ fn marker(agent: &Agent, stage: AgentPreparationStage, class: &str) -> AgentLogE
             failure: typed(class),
         },
     }
-}
-
-fn claimed_operation(
-    kind: MajorOpKind,
-    status: AgentStatus,
-    worktree_status: WorktreeStatus,
-) -> (Agent, Worktree) {
-    let (mut current, worktree) = claimed(AgentWorkStep::OpenConversation, status, worktree_status);
-    let at_ms = i64::try_from(crate::seconds_from_rfc3339(AT).unwrap()).unwrap() * 1_000;
-    let lease =
-        ActiveOpLease::successor(None, "retry-operation".into(), kind, "worker".into(), at_ms)
-            .unwrap();
-    current.hydrate_operation_lease(Some(lease));
-    (current, worktree)
 }
