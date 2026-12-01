@@ -49,7 +49,8 @@ impl HostedBackend for BatchBackend {
             6 => reply.receipt.resources.agent_id = AgentSlot::new("other"),
             7 => reply.receipt.resources.home.push('x'),
             8 => reply.receipt.conversation_id = "unexpected-conversation".into(),
-            9 => return Err(AdapterError::StaleFence { current_fence: 8 }),
+            9 => reply.receipt.output_stream_id = uuid::Uuid::nil(),
+            10 => return Err(AdapterError::StaleFence { current_fence: 8 }),
             _ => unreachable!(),
         }
         Ok(HostedMutationReceipt::PrepareResources(reply))
@@ -120,6 +121,7 @@ fn received(request: &v4::PrepareAgentResourcesRequest) -> v4::PrepareAgentResou
         v4::PrepareAgentResourcesReceipt {
             rt_op_id: request.request.rt_op_id.clone(),
             conversation_id: request.request.conversation_id.clone(),
+            output_stream_id: uuid::Uuid::from_u128(0x12345678_1234_4234_8234_123456789abc),
             resources: v4::PreparedAgentResources {
                 worktree_path: "/home/cma/repo/.worktrees/wt-7".into(),
                 branch: "cma/wt-7".into(),
@@ -144,7 +146,7 @@ async fn resource_batch_outer_adapter_validates_each_receipt_without_resending()
         expected
     );
     assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
-    for corrupt in 1..=8 {
+    for corrupt in 1..=9 {
         backend.corrupt.store(corrupt, Ordering::SeqCst);
         let result = adapter.prepare_agent_resources(&handle, &request).await;
         assert!(
@@ -154,12 +156,12 @@ async fn resource_batch_outer_adapter_validates_each_receipt_without_resending()
         assert_eq!(backend.calls.load(Ordering::SeqCst), corrupt + 1);
     }
 
-    backend.corrupt.store(9, Ordering::SeqCst);
+    backend.corrupt.store(10, Ordering::SeqCst);
     assert_eq!(
         adapter.prepare_agent_resources(&handle, &request).await,
         Err(AdapterError::StaleFence { current_fence: 8 })
     );
-    assert_eq!(backend.calls.load(Ordering::SeqCst), 10);
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 11);
 }
 
 #[tokio::test]
