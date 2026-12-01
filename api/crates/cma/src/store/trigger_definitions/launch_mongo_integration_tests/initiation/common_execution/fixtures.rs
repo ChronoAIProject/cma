@@ -96,6 +96,10 @@ impl Fixture {
             AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery, AgentWorkerStore,
             SandboxStore, StartupWorkFilter,
         };
+        use layer3_adapter::wire::v4::{
+            AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
+            RuntimeIdentity, WorktreeTarget,
+        };
         let mut sandbox = self
             .resources
             .get_sandbox(&agent.sandbox_id)
@@ -104,15 +108,28 @@ impl Fixture {
             .unwrap();
         let now = std::time::SystemTime::now();
         let at = layer2_core::rfc3339_at(now);
-        if sandbox.runtime.is_none() {
+        let original_runtime = sandbox.runtime.clone();
+        let runtime = sandbox.runtime.get_or_insert_with(|| RuntimeBinding {
+            boot_id: None,
+            runtime_id: "trigger-fixture-runtime".into(),
+            runtime_version: "fixture".into(),
+            provision_generation: None,
+            bound_at: at.clone(),
+        });
+        runtime.boot_id.get_or_insert_with(|| "c".repeat(32));
+        runtime.provision_generation.get_or_insert(1);
+        let needs_home = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .is_none();
+        if needs_home {
+            use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
+            sandbox.lifecycle.home = Some(Box::new(native_home(&sandbox.id)));
+        }
+        if needs_home || sandbox.runtime != original_runtime {
             let revision = sandbox.revision;
-            sandbox.runtime = Some(RuntimeBinding {
-                boot_id: None,
-                runtime_id: "trigger-fixture-runtime".into(),
-                runtime_version: "fixture".into(),
-                provision_generation: None,
-                bound_at: at.clone(),
-            });
             sandbox.revision += 1;
             self.resources
                 .save_sandbox(revision, sandbox)
@@ -176,15 +193,69 @@ impl Fixture {
             .lease
             .effect_keys(claim.agent.id.as_str())
             .supervisor_operation_key("open_agent_complete");
+        let base_commit = claim.workspace.resolved_commit.clone().unwrap();
+        let payload = OpenAgentCompletePayload {
+            rt_op_id: effect_key.to_string(),
+            resources: AgentResourcePlan {
+                agent_id: layer3_adapter::AgentSlot(claim.agent.id.to_string()),
+                worktree: WorktreeTarget {
+                    workspace: claim.workspace.name.clone(),
+                    name: claim.worktree.name.clone(),
+                },
+                base: base_commit.clone(),
+                files: vec![],
+                symlinks: vec![],
+                skills: vec![],
+            },
+            launch: AgentProcessPlan {
+                program: "fixture-agent".into(),
+                args: vec![],
+                env: Default::default(),
+            },
+        };
+        let runtime = claim.sandbox.runtime.as_ref().unwrap();
+        let provenance = MutationProvenance {
+            originating_fence: claim.lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: claim.sandbox.id.to_string(),
+                generation: runtime.provision_generation.unwrap(),
+                home_identity: claim
+                    .sandbox
+                    .lifecycle
+                    .home
+                    .as_ref()
+                    .unwrap()
+                    .attachment()
+                    .unwrap()
+                    .identity()
+                    .unwrap(),
+                boot_id: runtime.boot_id.clone().unwrap(),
+            },
+            workspace_id: Some(claim.workspace.id.to_string()),
+        };
+        let pinned = self
+            .resources
+            .agents
+            .update_one(
+                doc! {"_id": claim.agent.id.as_str(), "op_lease.op_id": &claim.lease.op_id},
+                doc! {"$set": {
+                    "startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap(),
+                    "startup_open_provenance": mongodb::bson::serialize_to_document(&provenance).unwrap(),
+                }},
+            )
+            .await
+            .unwrap();
+        assert_eq!(pinned.matched_count, 1);
         let proof = AgentStartupReady {
             agent_id: claim.agent.id.clone(),
             effect_key: effect_key.to_string(),
+            open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
             authority_fence: claim.lease.op_fence,
             runtime_generation: 1,
             conversation_id: conversation_id.into(),
             worktree_path: claim.worktree.path.clone(),
             worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
-            worktree_base_commit: claim.workspace.resolved_commit.clone().unwrap(),
+            worktree_base_commit: base_commit,
         };
         assert_eq!(
             self.resources

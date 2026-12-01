@@ -48,7 +48,7 @@ async fn mongo_provider_relay_predecessor_matches_opaque_open_identity() {
         Ok(false)
     ));
     let foreign = AgentOpenRequest::new(
-        "unrelated-open-operation".into(),
+        "unrelated-open-operation",
         record.request.options.clone(),
         Some(NATIVE.into()),
     );
