@@ -69,6 +69,21 @@ impl ControlPlaneComposition {
         let ownership = agent_manager
             .as_ref()
             .map(|manager| manager.coordinator.clone());
+        let worker_holder = stores
+            .sandbox_model
+            .agent_manager_instance()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{}:{}", config.deployment_id, uuid::Uuid::new_v4()));
+        let agent_manager::ShardRouting {
+            dispatch: routing,
+            membership: shard_membership,
+            workspace_admitted,
+        } = agent_manager::shard_routing(
+            &worker_holder,
+            &config.public_url,
+            ownership.as_ref(),
+            &stores.sandbox_model,
+        )?;
         let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
         let agent_page_origin = layer1_public::agent_page::AgentPageOrigin::new(&config.public_url)
             .map_err(|error| error.to_string())?;
@@ -192,10 +207,11 @@ impl ControlPlaneComposition {
         )?;
         let agent_skills = credentials::agent_skills(config, sandbox_credentials.clone())?;
         let limits = crate::control_admission::limiters(config, stores.request_limits.clone());
-        let worker_holder = format!("{}:{}", config.deployment_id, uuid::Uuid::new_v4());
         let mut sandbox_lifecycle = SandboxLifecycleComposition::new(
             SandboxLifecycleDependencies {
                 store: stores.sandbox_model.clone(),
+                routing,
+                workspace_admitted,
                 pending_homes: Arc::new(stores.admission_ceilings.pending_homes.clone()),
                 title_budget: stores.request_limits.clone(),
                 title_runtime: Arc::new(PlatformTitleEndpoint {
@@ -213,15 +229,7 @@ impl ControlPlaneComposition {
             },
             runtime::lifecycle_config(config, worker_holder.clone(), ownership.clone(), &stores),
         )?;
-        if let (Some(manager), Some(capture)) =
-            (&agent_manager, sandbox_lifecycle.capture_drain.take())
-        {
-            manager.register_retirement_capture(capture)?;
-        }
         sandbox_lifecycle.register_inline_lifecycle(lifecycle_drain);
-        if auth.retirement_wake_enabled() {
-            sandbox_lifecycle.enable_retirement_wakes(stores.sandbox_model.clone());
-        }
         let (admin, binding_diagnostics) = binding_diagnostics::compose(
             config,
             &agent_manager,
@@ -451,6 +459,8 @@ impl ControlPlaneComposition {
             router: agent_manager::internal_router(&relay, &agent_manager, router),
             agent_manager,
             agent_relay: relay,
+            shard_router: shard_membership.router(),
+            shard_membership: Some(shard_membership),
             auth,
             bindings,
             bots,
