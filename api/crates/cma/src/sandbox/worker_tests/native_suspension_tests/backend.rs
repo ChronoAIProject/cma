@@ -8,11 +8,12 @@ use layer3_adapter::hosted::{
     HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
 };
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
-use layer3_adapter::{
-    AgentLaunch, AgentSlot, ConversationChannel, ConversationUpdate, RuntimeObservation,
-};
+use layer3_adapter::wire::{v4::AgentReopenOutcome, ResponseFrame};
+use layer3_adapter::{AgentSlot, ConversationChannel, ConversationUpdate, RuntimeObservation};
 pub(super) use retirement::RetirementProbePause;
+use std::collections::BTreeSet;
+
+type ReopenedConversation = (RuntimeHandle, AgentSlot, String);
 
 #[derive(Clone)]
 struct Row {
@@ -38,6 +39,7 @@ pub(super) struct NativeBackend {
     pub reject_reopen: Arc<AtomicBool>,
     pub fail_reopen_transiently: Arc<AtomicBool>,
     pub reopen_output: Arc<reopen_fixture::StartupOutput>,
+    reopened_conversations: Arc<Mutex<BTreeSet<ReopenedConversation>>>,
     pub adoption_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
     pub hold_reopen: Arc<AtomicBool>,
     pub reopen_entered: Arc<Notify>,
@@ -367,27 +369,6 @@ impl HostedBackend for NativeBackend {
             use layer3_adapter::hosted::HostedControlTransport;
             return transport.exchange(&target, request).await;
         }
-        if matches!(request, RequestFrame::CloseAgent(_))
-            && self.fail_close_transiently.load(Ordering::SeqCst)
-        {
-            return Err(layer3_adapter::AdapterError::Unavailable(
-                "fixture close was interrupted".into(),
-            ));
-        }
-        if matches!(request, RequestFrame::PrepareWorkspace(_))
-            && self.interrupted_workspace.load(Ordering::SeqCst)
-        {
-            self.calls.push("workspace-indeterminate");
-            return Ok(ResponseFrame::Failure(layer3_adapter::wire::WireFailure {
-                operation: WireOperation::PrepareWorkspace,
-                code: "workspace_prepare_outcome_unknown".into(),
-                detail: "staged preparation has no completed identity metadata".into(),
-                retryable: false,
-            }));
-        }
-        if matches!(request, RequestFrame::Credential(_)) {
-            self.credential_delivery_fault()?;
-        }
         let mut response = self
             .inner
             .exchange(&self.pod(handle).await?, request)
@@ -410,9 +391,48 @@ impl HostedBackend for NativeBackend {
             use layer3_adapter::hosted::HostedControlTransport;
             return transport.exchange_mutation(&target, request).await;
         }
-        self.inner
-            .exchange_mutation(&self.pod(handle).await?, request)
-            .await
+        if matches!(request, HostedMutation::Stop(_))
+            && self.fail_close_transiently.load(Ordering::SeqCst)
+        {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "fixture stop was interrupted".into(),
+            ));
+        }
+        if matches!(request, HostedMutation::InitializeWorkspace(_))
+            && self.interrupted_workspace.load(Ordering::SeqCst)
+        {
+            self.calls.push("workspace-indeterminate");
+            return Err(layer3_adapter::AdapterError::Rejected(
+                "staged preparation has no completed identity metadata".into(),
+            ));
+        }
+        if matches!(
+            request,
+            HostedMutation::Bootstrap(_)
+                | HostedMutation::RestoreAndReopen(_)
+                | HostedMutation::RotateCredential(_)
+        ) {
+            self.credential_delivery_fault()?;
+        }
+        let pod = self.pod(handle).await?;
+        let response = self.inner.exchange_mutation(&pod, request).await?;
+        if let HostedMutationReceipt::RestoreAndReopen(batch) = &response {
+            self.reopened_conversations.lock().unwrap().extend(
+                batch
+                    .receipt
+                    .agents
+                    .iter()
+                    .filter_map(|outcome| match outcome {
+                        AgentReopenOutcome::Reopened(reopened) => Some((
+                            pod.clone(),
+                            reopened.agent_id.clone(),
+                            reopened.conversation_id.0.to_string(),
+                        )),
+                        AgentReopenOutcome::AgentFault(_) => None,
+                    }),
+            );
+        }
+        Ok(response)
     }
 
     async fn attach_agent(
@@ -426,9 +446,20 @@ impl HostedBackend for NativeBackend {
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
         self.record_agent_receiver_attachment();
-        self.inner
+        let pod = self.pod(handle).await?;
+        let conversation = (pod.clone(), slot.clone(), conversation_id.to_owned());
+        let reopened = self
+            .reopened_conversations
+            .lock()
+            .unwrap()
+            .contains(&conversation);
+        if reopened {
+            self.before_reopen(conversation_id, &updates).await?;
+        }
+        let mut channel = self
+            .inner
             .attach_agent(
-                &self.pod(handle).await?,
+                &pod,
                 slot,
                 authority_fence,
                 conversation_id,
@@ -436,24 +467,13 @@ impl HostedBackend for NativeBackend {
                 settings,
                 updates,
             )
-            .await
-    }
-
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        if let Some(native) = &resume {
-            self.before_reopen(native, &updates).await?;
-        }
-        let (mut channel, receipt) = self
-            .inner
-            .open_agent(&self.pod(handle).await?, launch, resume, settings, updates)
             .await?;
+        if reopened {
+            self.reopened_conversations
+                .lock()
+                .unwrap()
+                .remove(&conversation);
+        }
         let original = channel.input;
         let inputs = self.inputs.clone();
         channel.input = layer3_adapter::ConversationInputSender::spawn(8, move |input| {
@@ -461,7 +481,7 @@ impl HostedBackend for NativeBackend {
             let original = original.clone();
             async move { original.send(input).await }
         });
-        Ok((channel, receipt))
+        Ok(channel)
     }
     async fn probe_retirement_receiver(
         &self,

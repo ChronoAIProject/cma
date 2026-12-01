@@ -14,6 +14,179 @@ mod b1_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn active_credential_publication_preserves_runtime_and_retires_old_custody() {
+        use crate::sandbox::worker::credential_rotation::CredentialMaintenanceGrant;
+        use layer2_core::sandbox::store::SandboxStore as _;
+        use layer2_core::sandbox::{
+            RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource, SandboxStatus,
+            SandboxWorkStep,
+        };
+        use std::time::{Duration, SystemTime};
+
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        let harness = super::Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let at = layer2_core::rfc3339_at(SystemTime::now());
+        let boot_id = "b".repeat(32);
+        let database = fixture.client.database(&fixture.rows.namespace().db);
+        let custody = database.collection::<bson::Document>("sandbox_credentials");
+        for managed in [false, true] {
+            let mut sandbox = harness.create().await;
+            sandbox.status = SandboxStatus::Active;
+            sandbox.work.schedule(SandboxWorkStep::None, at.clone());
+            sandbox.runtime = Some(RuntimeBinding {
+                boot_id: Some(boot_id.clone()),
+                runtime_id: "credential-test-runtime".into(),
+                runtime_version: super::runtime_image(),
+                provision_generation: Some(3),
+                bound_at: at.clone(),
+            });
+            sandbox.lifecycle.runtime_generation_high_water = 3;
+            if !managed {
+                sandbox.credential.source = SandboxCredentialSource::Binding {
+                    binding_id: "credential-test-binding".into(),
+                    tool_endpoint: None,
+                };
+            }
+            let scope =
+                layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
+                    .unwrap();
+            let authority = |generation, provider_key_id| SandboxCredentialAuthority {
+                generation,
+                provider_key_id,
+                provider_state_version: 1,
+                issued_at: at.clone(),
+                expires_at: if managed {
+                    "2031-01-01T00:00:00Z".into()
+                } else {
+                    String::new()
+                },
+                grant_fingerprint: scope.clone(),
+            };
+            let previous = authority(1, format!("provided-{}", "a".repeat(64)));
+            let pending = authority(2, format!("provided-{}", "b".repeat(64)));
+            sandbox.credential.current = Some(previous.clone());
+            sandbox.credential.pending = Some(pending.clone());
+            sandbox.credential.key_generation = 2;
+            sandbox.credential.delivered = true;
+            fixture.store.create_sandbox(sandbox.clone()).await.unwrap();
+            let lease = ActiveOpLease::successor(
+                None,
+                "credential-test-revive".into(),
+                MajorOpKind::ReviveSandbox,
+                "fixture-owner-a".into(),
+                fixture.now_ms,
+            )
+            .unwrap();
+            let id = doc! { "_id": sandbox.id.as_str() };
+            fixture
+                .rows
+                .update_one(
+                    id,
+                    doc! { "$set": {
+                        "op_lease": bson::serialize_to_document(&lease).unwrap(),
+                        "owner_epoch": 2_i64,
+                    }},
+                )
+                .await
+                .unwrap();
+            sandbox.hydrate_operation_lease(Some(lease.clone()));
+            let previous_filter = doc! {
+                "sandbox_id": sandbox.id.as_str(),
+                "owner": sandbox.owner.as_str(),
+                "provider_key_id": &previous.provider_key_id,
+            };
+            custody.insert_one(previous_filter.clone()).await.unwrap();
+
+            let phases = fixture.store.sandbox_phases("active");
+            let grant = CredentialMaintenanceGrant {
+                member: "fixture-owner-a".into(),
+                owner_epoch: 2,
+                generation: 3,
+                boot_id: boot_id.clone(),
+                write_fence: i64::try_from(lease.op_fence).unwrap(),
+                lease_until_ms: phases.server_time_ms().await.unwrap() + 15_000,
+            };
+            let mut stale = grant.clone();
+            stale.owner_epoch = 1;
+            assert!(!fixture
+                .store
+                .claim_credential_maintenance(&sandbox, &stale)
+                .await
+                .unwrap());
+            assert!(fixture
+                .store
+                .claim_credential_maintenance(&sandbox, &grant)
+                .await
+                .unwrap());
+            assert!(!fixture
+                .store
+                .claim_credential_maintenance(&sandbox, &grant)
+                .await
+                .unwrap());
+            assert!(fixture
+                .store
+                .commit_credential_maintenance(&sandbox, &grant, &pending, at.clone())
+                .await
+                .unwrap());
+            let delivered = fixture
+                .store
+                .get_sandbox(&sandbox.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(delivered.status, SandboxStatus::Active);
+            assert_eq!(delivered.runtime, sandbox.runtime);
+            assert_eq!(delivered.work, sandbox.work);
+            assert_eq!(delivered.credential.current.as_ref(), Some(&pending));
+            assert!(delivered.credential.pending.is_none());
+
+            if managed {
+                assert_eq!(delivered.credential.revoke_debt.len(), 1);
+                assert_eq!(
+                    custody
+                        .count_documents(previous_filter.clone())
+                        .await
+                        .unwrap(),
+                    1
+                );
+                assert!(fixture
+                    .store
+                    .claim_credential_maintenance(&delivered, &grant)
+                    .await
+                    .unwrap());
+                assert!(fixture
+                    .store
+                    .complete_managed_credential_cleanup(
+                        &delivered,
+                        &grant,
+                        &previous.provider_key_id,
+                        at.clone(),
+                    )
+                    .await
+                    .unwrap());
+            } else {
+                assert!(delivered.credential.revoke_debt.is_empty());
+            }
+            assert_eq!(custody.count_documents(previous_filter).await.unwrap(), 0);
+            assert!(!fixture
+                .store
+                .commit_credential_maintenance(&sandbox, &grant, &pending, at.clone())
+                .await
+                .unwrap());
+            let settled = fixture
+                .store
+                .get_sandbox(&sandbox.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(settled.credential.revoke_debt.is_empty());
+            assert_eq!(settled.runtime, sandbox.runtime);
+        }
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn create_mint_reservation_keeps_one_identity_after_takeover() {
         use crate::store::outbox_debts::{
             DebtResource, DebtWriter, DispatchReservation, Origin, PreparedMintIdentity,

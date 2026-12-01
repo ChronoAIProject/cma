@@ -1,4 +1,5 @@
 //! Validated persistence representation for credential issuance obligations.
+use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::{CredentialCustodyError, CredentialIssuance, IssuanceIdentity, IssuanceState};
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
@@ -168,15 +169,15 @@ impl MongoSandboxCredentialStore {
         }
     }
 
-    pub(crate) async fn reserve_revive_issuance(
+    pub(crate) async fn reserve_issued_credential(
         &self,
         sandbox: &Sandbox,
-        ctx: &OperationContext,
+        authority: CredentialIssuanceFence<'_>,
         intent: &CredentialIssuance,
     ) -> Result<bool, CredentialCustodyError> {
-        validate_revive_issuance(sandbox, ctx, intent)?;
+        validate_admitted_issuance(sandbox, authority, intent)?;
         let mut session = self
-            .begin_revive_issuance(sandbox, ctx, intent.generation)
+            .begin_admitted_issuance(sandbox, authority, intent.generation)
             .await?;
         let result = async {
             let existing = self
@@ -227,14 +228,14 @@ impl MongoSandboxCredentialStore {
         finish_issuance(&mut session, result).await
     }
 
-    pub(crate) async fn accept_revive_issuance(
+    pub(crate) async fn accept_issued_credential(
         &self,
         sandbox: &Sandbox,
-        ctx: &OperationContext,
+        authority: CredentialIssuanceFence<'_>,
         intent: &CredentialIssuance,
         material: &CredentialMaterial,
     ) -> Result<(), CredentialCustodyError> {
-        validate_revive_issuance(sandbox, ctx, intent)?;
+        validate_admitted_issuance(sandbox, authority, intent)?;
         if material.sandbox_id != intent.sandbox_id
             || material.owner != intent.owner
             || material.authority.generation != intent.generation
@@ -247,7 +248,7 @@ impl MongoSandboxCredentialStore {
         accepted.state = IssuanceState::Accepted;
         let material = self.document(material).map_err(custody_store_error)?;
         let mut session = self
-            .begin_revive_issuance(sandbox, ctx, intent.generation)
+            .begin_admitted_issuance(sandbox, authority, intent.generation)
             .await?;
         let result = async {
             let matched = self
@@ -276,32 +277,48 @@ impl MongoSandboxCredentialStore {
         finish_issuance(&mut session, result).await
     }
 
-    async fn begin_revive_issuance(
+    async fn begin_admitted_issuance(
         &self,
         sandbox: &Sandbox,
-        ctx: &OperationContext,
+        authority: CredentialIssuanceFence<'_>,
         generation: u64,
     ) -> Result<ClientSession, CredentialCustodyError> {
-        let phase = crate::store::work_schema::sandbox_phase_filter(
-            "reviving",
-            ctx,
-            OpExecPhase::Executing,
-            true,
-        )
-        .map_err(unavailable)?;
-        let predicate = doc! { "$and": [
-            phase,
-            revive_credential_condition(sandbox, generation)?,
-            doc! { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } },
-        ] };
+        let (status, write_fence, predicate) = match authority {
+            CredentialIssuanceFence::Revive(ctx) => {
+                let phase = crate::store::work_schema::sandbox_phase_filter(
+                    "reviving",
+                    ctx,
+                    OpExecPhase::Executing,
+                    true,
+                )
+                .map_err(unavailable)?;
+                (
+                    "reviving",
+                    ctx.lease.op_fence,
+                    doc! { "$and": [
+                        phase,
+                        revive_credential_condition(sandbox, generation)?,
+                        doc! { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } },
+                    ] },
+                )
+            }
+            CredentialIssuanceFence::Active(grant) => {
+                let (fence, predicate) =
+                    crate::store::work_schema::credential_maintenance::active_grant_filter(
+                        sandbox, grant,
+                    )
+                    .map_err(unavailable)?;
+                ("active", fence, predicate)
+            }
+        };
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
         match transition_with_fence_where(
             &self.sandboxes,
             &mut session,
-            ctx.resource_id(),
-            ctx.lease.op_fence,
-            "reviving",
+            sandbox.id.as_str(),
+            write_fence,
+            status,
             predicate,
             doc! { "$inc": { "credential_issuance_fence": 1_i64 } },
         )
@@ -343,20 +360,40 @@ fn revive_credential_condition(
     })
 }
 
-fn validate_revive_issuance(
+fn validate_admitted_issuance(
     sandbox: &Sandbox,
-    ctx: &OperationContext,
+    authority: CredentialIssuanceFence<'_>,
     intent: &CredentialIssuance,
 ) -> Result<(), CredentialCustodyError> {
     validate(intent)?;
-    if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-        || ctx.lease.phase != OpExecPhase::Executing
-        || ctx.sandbox_id != sandbox.id
-        || intent.sandbox_id != sandbox.id
+    let (key, fence, member) = match authority {
+        CredentialIssuanceFence::Revive(ctx)
+            if ctx.lease.op_kind == MajorOpKind::ReviveSandbox
+                && ctx.lease.phase == OpExecPhase::Executing
+                && ctx.sandbox_id == sandbox.id =>
+        {
+            (
+                ctx.keys().credential_issuance_key(),
+                ctx.lease.originating_fence(),
+                ctx.lease.owner_member.as_str(),
+            )
+        }
+        CredentialIssuanceFence::Active(grant) => (
+            grant
+                .effect_keys(sandbox, intent.generation)
+                .map_err(unavailable)?
+                .credential_issuance_key(),
+            u64::try_from(grant.write_fence).map_err(unavailable)?,
+            grant.member.as_str(),
+        ),
+        _ => return Err(corrupt()),
+    };
+    if intent.sandbox_id != sandbox.id
         || intent.owner != sandbox.owner
-        || intent.operation_id != ctx.keys().credential_issuance_key().as_str()
-        || intent.original_fence != ctx.lease.originating_fence()
-        || intent.original_holder != ctx.lease.owner_member
+        || !sandbox.credential.source.is_managed()
+        || intent.operation_id != key.as_str()
+        || intent.original_fence != fence
+        || intent.original_holder != member
         || intent.state != IssuanceState::Unknown
         || !matches!(intent.identity, IssuanceIdentity::Prepared { .. })
         || sandbox.credential.next_generation() != Some(intent.generation)

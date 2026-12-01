@@ -48,7 +48,7 @@ impl SandboxWorker {
         );
         let dispatcher = SandboxOperationDispatcher::new(&phases, &clock, effects);
         let result = if let Some(ownership) = self.lifecycle_renewal.get() {
-            dispatcher.with_renewal(ownership).run(claimed).await
+            dispatcher.with_renewal(ownership, store).run(claimed).await
         } else {
             if self.config.renewable_work && !cfg!(test) {
                 return Err(SandboxStoreError::InvalidTransaction(

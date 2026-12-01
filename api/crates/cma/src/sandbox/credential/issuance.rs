@@ -1,5 +1,8 @@
 //! Durable no-resend custody for a managed credential obligation.
 use super::*;
+use crate::sandbox::worker::credential_rotation::{
+    CredentialIssuanceFence, CredentialMaintenanceGrant,
+};
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
@@ -55,9 +58,9 @@ enum IssuanceGrant<'a> {
         holder: &'a str,
         fence: u64,
     },
-    Revive {
+    Admitted {
         custody: &'a MongoSandboxCredentialStore,
-        operation: &'a OperationContext,
+        fence: CredentialIssuanceFence<'a>,
     },
 }
 
@@ -128,7 +131,40 @@ impl ManagedSandboxCredentials {
             sandbox,
             generation,
             now,
-            IssuanceGrant::Revive { custody, operation },
+            IssuanceGrant::Admitted {
+                custody,
+                fence: CredentialIssuanceFence::Revive(operation),
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn issue_for_maintenance(
+        &self,
+        custody: &MongoSandboxCredentialStore,
+        sandbox: &Sandbox,
+        authority: &CredentialMaintenanceGrant,
+        now: SystemTime,
+    ) -> Result<CredentialMaterial, CredentialError> {
+        let generation = sandbox
+            .credential
+            .next_generation()
+            .ok_or(CredentialError::Uncertain)?;
+        if sandbox.validate().is_err()
+            || sandbox.status != layer2_core::sandbox::SandboxStatus::Active
+            || !sandbox.credential.source.is_managed()
+            || sandbox.credential.pending.is_some()
+        {
+            return Err(CredentialError::Uncertain);
+        }
+        self.issue_with_grant(
+            sandbox,
+            generation,
+            now,
+            IssuanceGrant::Admitted {
+                custody,
+                fence: CredentialIssuanceFence::Active(authority),
+            },
         )
         .await
     }
@@ -159,12 +195,28 @@ impl ManagedSandboxCredentials {
                 *fence,
                 self.custody.as_ref(),
             ),
-            IssuanceGrant::Revive { custody, operation } => (
-                operation.keys(),
-                operation.lease.owner_member.as_str(),
-                operation.lease.originating_fence(),
-                *custody as &dyn SandboxCredentialCustody,
-            ),
+            IssuanceGrant::Admitted { custody, fence } => {
+                let (keys, member, origin) = match fence {
+                    CredentialIssuanceFence::Revive(operation) => (
+                        operation.keys(),
+                        operation.lease.owner_member.as_str(),
+                        operation.lease.originating_fence(),
+                    ),
+                    CredentialIssuanceFence::Active(grant) => (
+                        grant
+                            .effect_keys(sandbox, generation)
+                            .map_err(|_| CredentialError::Uncertain)?,
+                        grant.member.as_str(),
+                        u64::try_from(grant.write_fence).map_err(|_| CredentialError::Uncertain)?,
+                    ),
+                };
+                (
+                    keys,
+                    member,
+                    origin,
+                    *custody as &dyn SandboxCredentialCustody,
+                )
+            }
         };
         let operation_id = keys.credential_issuance_key().to_string();
         let previous = custody.issuance(sandbox).await.map_err(custody_error)?;
@@ -179,11 +231,11 @@ impl ManagedSandboxCredentials {
                     IssuanceGrant::Legacy { .. } => {
                         self.observe_unknown(sandbox, intent, now).await
                     }
-                    IssuanceGrant::Revive { .. } => Err(CredentialError::Uncertain),
+                    IssuanceGrant::Admitted { .. } => Err(CredentialError::Uncertain),
                 };
             }
             if intent.generation == generation {
-                if matches!(grant, IssuanceGrant::Revive { .. })
+                if matches!(grant, IssuanceGrant::Admitted { .. })
                     && intent.operation_id != operation_id
                 {
                     return Err(CredentialError::Uncertain);
@@ -211,7 +263,7 @@ impl ManagedSandboxCredentials {
             .await
             .map_err(custody_error)?
         {
-            if matches!(grant, IssuanceGrant::Revive { .. }) {
+            if matches!(grant, IssuanceGrant::Admitted { .. }) {
                 return Err(CredentialError::Uncertain);
             }
             return owned_material(existing, sandbox);
@@ -347,9 +399,9 @@ impl ManagedSandboxCredentials {
         };
         let reserved = match &grant {
             IssuanceGrant::Legacy { .. } => self.custody.begin_issuance(sandbox, &intent).await,
-            IssuanceGrant::Revive { custody, operation } => {
+            IssuanceGrant::Admitted { custody, fence } => {
                 custody
-                    .reserve_revive_issuance(sandbox, operation, &intent)
+                    .reserve_issued_credential(sandbox, *fence, &intent)
                     .await
             }
         };
@@ -385,9 +437,9 @@ impl ManagedSandboxCredentials {
                     .accept_issuance(sandbox, &intent, &material)
                     .await
             }
-            IssuanceGrant::Revive { custody, operation } => {
+            IssuanceGrant::Admitted { custody, fence } => {
                 custody
-                    .accept_revive_issuance(sandbox, operation, &intent, &material)
+                    .accept_issued_credential(sandbox, *fence, &intent, &material)
                     .await
             }
         };

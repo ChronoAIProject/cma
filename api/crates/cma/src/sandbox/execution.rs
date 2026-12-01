@@ -1,5 +1,6 @@
 //! Dispatch admitted Sandbox operations from their persisted kind and phase.
 
+use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{
     LifecycleLeaseClaim, LifecycleResource, OwnershipCoordinator, TrackedLifecycleLease,
 };
@@ -84,7 +85,7 @@ pub(crate) trait SandboxOperationEffects: Send + Sync {
 pub(crate) struct SandboxOperationDispatcher<'a, E> {
     timeout: FencedTimeoutGuard<'a>,
     now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
-    renewal: Option<&'a OwnershipCoordinator>,
+    renewal: Option<(&'a OwnershipCoordinator, &'a MongoSandboxStore)>,
     effects: &'a E,
 }
 
@@ -102,8 +103,12 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
         }
     }
 
-    pub(crate) fn with_renewal(mut self, renewal: &'a OwnershipCoordinator) -> Self {
-        self.renewal = Some(renewal);
+    pub(crate) fn with_renewal(
+        mut self,
+        ownership: &'a OwnershipCoordinator,
+        store: &'a MongoSandboxStore,
+    ) -> Self {
+        self.renewal = Some((ownership, store));
         self
     }
 
@@ -167,17 +172,22 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                     }
                 },
                 async |rollback| {
-                    // R1 changed the persisted phase. Release Executing
-                    // registration before acquiring rollback registration.
-                    let previous = tracking.lock().unwrap().take();
                     let mut rollback = rollback.clone();
-                    if previous.is_some() {
-                        let Some(current) = self.current(ctx, &previous) else {
+                    if let Some((_, store)) = self.renewal {
+                        let id = &rollback.sandbox_id;
+                        let shard = layer2_core::sandbox_shard_id(id.as_str());
+                        let Some(persisted) =
+                            store.read_admitted_sandbox_operation(id, shard).await?
+                        else {
                             return Ok(None);
                         };
-                        rollback.lease.lease_until_ms = current.lease.lease_until_ms;
+                        rollback.lease.lease_until_ms = persisted.lease.lease_until_ms;
+                        if persisted != rollback
+                            || persisted.lease.lease_until_ms <= (self.now_ms)()
+                        {
+                            return Ok(None);
+                        }
                     }
-                    drop(previous);
                     let lease = self.track(&rollback, status);
                     if self.renewal.is_some() && lease.is_none() {
                         return Ok(None);
@@ -215,6 +225,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
         status: OperationStatus,
     ) -> Option<Arc<TrackedLifecycleLease>> {
         self.renewal?
+            .0
             .track_lifecycle_lease(LifecycleLeaseClaim {
                 resource: LifecycleResource::Sandbox,
                 resource_id: ctx.resource_id().to_owned(),
@@ -229,7 +240,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
         original: &OperationContext,
         tracked: &Option<Arc<TrackedLifecycleLease>>,
     ) -> Option<OperationContext> {
-        let Some(renewal) = self.renewal else {
+        let Some((renewal, _)) = self.renewal else {
             return Some(original.clone());
         };
         if !renewal.is_ready() {
