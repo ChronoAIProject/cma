@@ -212,6 +212,12 @@ pub struct SandboxLifecycleState {
     /// Hydrated from the store's retained operation lease on reads.
     #[serde(skip)]
     pub op_lease: Option<super::lifecycle::ActiveOpLease>,
+    /// Hydrated from the store's retirement settlement marker.
+    #[serde(skip)]
+    pub owner_slot_released: bool,
+    /// Hydrated from the store's original image pin for an admitted update.
+    #[serde(skip)]
+    pub rollback_image: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_image_origin: Option<super::SandboxRuntimeImageOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -260,6 +266,8 @@ impl Default for SandboxLifecycleState {
             runtime_update: None,
             pending_followup_update: None,
             op_lease: None,
+            owner_slot_released: false,
+            rollback_image: None,
             runtime_image_origin: None,
             retained_startup_policy: None,
             custom_runtime: None,
@@ -272,7 +280,7 @@ impl Default for SandboxLifecycleState {
 
 impl SandboxLifecycleState {
     pub fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
-        self.validate_home_restore(sandbox)?;
+        sandbox.validate_home_restore()?;
         sandbox.validate_retirement_archive()?;
         sandbox.validate_runtime_image_origin()?;
         sandbox.validate_custom_runtime()?;
