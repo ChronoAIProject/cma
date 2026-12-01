@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use async_trait::async_trait;
 
 use crate::agent_ownership::{ScopedCursor, WorkScope};
-use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::runtime_recovery_agents::recover_agent;
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
@@ -299,11 +298,13 @@ pub fn apply_sandbox_runtime_loss(
         SandboxRuntimeLossOutcome::RecoveryScheduled
     };
     let recovery_image = if sandbox.lifecycle.suspended_runtime.is_none()
-        && sandbox
-            .in_flight_operation()
-            .is_some_and(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
-        && current.runtime.is_some()
-    {
+        && matches!(
+            sandbox.lifecycle.operation,
+            Some(crate::sandbox::SandboxLifecycleOperation::Revive {
+                cause: crate::sandbox::SandboxReviveCause::RuntimeLost,
+                ..
+            })
+        ) {
         current
             .runtime
             .as_ref()
@@ -345,7 +346,8 @@ pub fn precheck_sandbox_runtime_loss(
         return Ok(Some(SandboxRuntimeLossOutcome::Superseded));
     }
     if request.native_retirement_finality
-        && (!has_retirement_custody(current)
+        && (current.status != SandboxStatus::Retiring
+            || current.work.step != super::super::SandboxWorkStep::StopAgents
             || request.retain_runtime
             || current
                 .runtime
@@ -418,7 +420,8 @@ fn non_native_retirement_restart_eligible(
     sandbox: &Sandbox,
     request: &SandboxRuntimeLossRequest,
 ) -> bool {
-    has_retirement_custody(sandbox)
+    sandbox.status == SandboxStatus::Retiring
+        && sandbox.work.step == super::super::SandboxWorkStep::StopAgents
         && !request.native_retirement_finality
         && !request.retain_runtime
         && !is_native_retirement_sandbox(sandbox)
@@ -431,20 +434,17 @@ fn non_native_retirement_restart_eligible(
         })
 }
 
-fn has_retirement_custody(sandbox: &Sandbox) -> bool {
-    sandbox
-        .in_flight_operation()
-        .is_some_and(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
-}
-
 fn precheck_agent_recovery(
     sandbox: &Sandbox,
     agent: &Agent,
     request: &SandboxRuntimeLossRequest,
 ) -> Result<Option<SandboxRuntimeLossOutcome>, SandboxStoreError> {
     if sandbox.status == SandboxStatus::Retiring {
-        if agent.status == crate::sandbox::AgentStatus::Restarting
-            && !request.native_retirement_finality
+        if matches!(
+            agent.work.step,
+            crate::sandbox::AgentWorkStep::RestartConversation
+                | crate::sandbox::AgentWorkStep::RestartTeardown
+        ) && !request.native_retirement_finality
             && !non_native_retirement_restart_eligible(sandbox, request)
         {
             return Ok(Some(SandboxRuntimeLossOutcome::NotEligible));
@@ -469,9 +469,12 @@ mod tests;
 /// Keep this check in the aggregate transaction as well as before provider I/O.
 #[doc(hidden)]
 pub fn retirement_debt_is_local(agent: &Agent) -> bool {
-    agent
-        .work
-        .cleanup_debt
-        .iter()
-        .all(crate::sandbox::AgentCleanupDebt::is_retirement_local)
+    agent.work.cleanup_debt.iter().all(|debt| {
+        matches!(
+            debt.step,
+            crate::sandbox::AgentWorkStep::AddWorktree
+                | crate::sandbox::AgentWorkStep::MaterializeHome
+                | crate::sandbox::AgentWorkStep::OpenConversation
+        )
+    })
 }
