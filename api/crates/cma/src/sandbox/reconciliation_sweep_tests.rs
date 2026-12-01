@@ -378,7 +378,7 @@ mod binding_tests;
 mod binding_observation;
 
 #[path = "reconciliation_schedule_tests.rs"]
-mod schedule_tests;
+pub(super) mod schedule_tests;
 
 #[path = "reconciliation_opportunity_tests.rs"]
 mod opportunity_tests;

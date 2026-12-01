@@ -211,3 +211,176 @@ async fn reach_tail_failure(reconciler: &SandboxReconciler) {
     }
     panic!("reserved binding starved retained cleanup");
 }
+
+mod slow_inventory {
+    use layer3_adapter::{
+        hosted::{HostedAgentOpenSettings, HostedBackend},
+        provider::ProviderSandboxRequest,
+        wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
+        AgentLaunch, ConversationChannel, ConversationUpdate, Result, RuntimeHandle,
+        RuntimeObservation,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use tokio::sync::{mpsc, Mutex, Notify};
+
+    pub(super) struct SlowInventory {
+        pub(super) runtimes: Mutex<Vec<RuntimeObservation>>,
+        pub(super) reads: AtomicUsize,
+        pub(super) ended: AtomicUsize,
+        pub(super) finish: Notify,
+    }
+
+    struct Read<'a>(&'a AtomicUsize);
+
+    impl Drop for Read<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HostedBackend for SlowInventory {
+        async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            let _read = Read(&self.ended);
+            self.finish.notified().await;
+            Ok(self.runtimes.lock().await.clone())
+        }
+
+        async fn reclaim(&self, observed: &RuntimeObservation) -> Result<()> {
+            self.runtimes.lock().await.retain(|entry| entry != observed);
+            Ok(())
+        }
+
+        async fn provision(&self, _: ProviderSandboxRequest) -> Result<RuntimeHandle> {
+            unreachable!("inventory fixture")
+        }
+
+        async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
+            unreachable!("inventory fixture")
+        }
+
+        async fn open_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: FencedRequest<AgentLaunch>,
+            _: Option<String>,
+            _: HostedAgentOpenSettings,
+            _: mpsc::Sender<ConversationUpdate>,
+        ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+            unreachable!("inventory fixture")
+        }
+
+        async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
+            unreachable!("inventory fixture")
+        }
+    }
+
+    pub(super) fn provider() -> Arc<SlowInventory> {
+        Arc::new(SlowInventory {
+            runtimes: Mutex::new(vec![RuntimeObservation {
+                sandbox_id: "sbx_slow_orphan".into(),
+                generation: 1,
+                handle: RuntimeHandle("agent-sandbox:slow-orphan:slow-uid".into()),
+                image_sha256: "a".repeat(43),
+                spec_fingerprint: "b".repeat(43),
+                runtime_contract: "4".into(),
+                lifecycle: layer3_adapter::RuntimeLifecycle {
+                    state: "stopped".into(),
+                    reason: None,
+                },
+            }]),
+            reads: AtomicUsize::new(0),
+            ended: AtomicUsize::new(0),
+            finish: Notify::new(),
+        })
+    }
+}
+
+pub(in crate::sandbox::reconciliation::sweep) async fn resumes_slow_fleet_inventory() {
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use layer2_core::agent_ownership::{
+        ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
+    };
+    use layer2_core::sandbox::SandboxPolicy;
+    use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+    use mongodb::bson::{doc, DateTime, Document};
+    use std::sync::atomic::Ordering;
+
+    let (db, store, _) = super::fixtures::mongo::traced_mongo().await;
+    let store = Arc::new(store);
+    let backend = slow_inventory::provider();
+    let adapter = Arc::new(CodexAdapter::new(
+        backend.clone(),
+        CodexSandboxSpec::default(),
+    ));
+    let make_replica = |member: &str| {
+        let (router, routing) = DispatchRouting::standalone(member.into());
+        let now = Instant::now();
+        router
+            .replace_membership(
+                &MembershipUpdate::Confirmed(ConfirmedMembership {
+                    sequence: 1,
+                    routing_generation: 1,
+                    membership: Membership {
+                        now_ms: 0,
+                        members: vec![Member {
+                            instance_id: member.into(),
+                            protocol: PROTOCOL_VERSION,
+                            relay_address: "https://example.invalid".into(),
+                            expires_at_ms: 120_000,
+                            draining: false,
+                            owned_agents: 0,
+                            max_owned_agents: 8,
+                        }],
+                    },
+                    sample_started_at: now,
+                    valid_until: now + Duration::from_secs(120),
+                }),
+                now,
+            )
+            .unwrap();
+        let reconciler = SandboxReconciler::new(
+            store.clone(),
+            adapter.clone(),
+            Arc::new(SandboxPolicy::default()),
+            "fixture-slow-sweep".into(),
+        )
+        .with_dispatch_routing(routing, store.clone(), false);
+        (router, reconciler)
+    };
+    let (router, leader) = make_replica("fixture-a");
+    for _ in 0..2 {
+        assert!(matches!(leader.run_due(SystemTime::now()).await,
+            Err(SandboxStoreError::Unavailable(reason)) if reason.contains("maintenance operation deadline")));
+        assert_eq!(backend.reads.load(Ordering::Relaxed), 1);
+        assert_eq!(backend.ended.load(Ordering::Relaxed), 0);
+        assert_eq!(backend.runtimes.lock().await.len(), 1);
+    }
+    router.drain();
+    assert!(!leader.run_due(SystemTime::now()).await.unwrap());
+    assert_eq!(backend.ended.load(Ordering::Relaxed), 1);
+
+    let result = db
+        .collection::<Document>("native_cold_pool_retirements")
+        .update_one(
+            doc! {"_id": {"deployment": "fixture-slow-sweep", "orphan_reconciliation": true}},
+            doc! {"$set": {"lease_until": DateTime::from_millis(0)}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.matched_count, 1);
+    let (_, successor) = make_replica("fixture-b");
+    assert!(matches!(successor.run_due(SystemTime::now()).await,
+        Err(SandboxStoreError::Unavailable(reason)) if reason.contains("maintenance operation deadline")));
+    assert_eq!(backend.reads.load(Ordering::Relaxed), 2);
+    backend.finish.notify_one();
+    super::fixtures::mongo::finish(&successor).await;
+    assert_eq!(backend.reads.load(Ordering::Relaxed), 2);
+    assert_eq!(backend.ended.load(Ordering::Relaxed), 2);
+    assert!(backend.runtimes.lock().await.is_empty());
+    db.drop().await.unwrap();
+}

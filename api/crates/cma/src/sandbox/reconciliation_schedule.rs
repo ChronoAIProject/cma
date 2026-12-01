@@ -2,6 +2,58 @@
 use super::*;
 use std::sync::Arc;
 
+impl Sweep {
+    pub(super) async fn read_orphan_custody(
+        &mut self,
+        reconciler: &SandboxReconciler,
+    ) -> Result<u64, SandboxStoreError> {
+        let source = reconciler
+            .binding_publisher
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let page = match source.store.orphan_custody_page(&self.custody_page).await {
+            Ok(page) => page,
+            Err(SandboxStoreError::Corrupt(_)) => {
+                tracing::warn!(parent: None, "global orphan cleanup withheld because durable custody is unreadable");
+                self.reset_orphan_inventory(false);
+                return Ok(0);
+            }
+            Err(error) => return Err(error),
+        };
+        // Keep the last validated page on timeout. The scheduler discards
+        // provider and record evidence together when authority changes.
+        reconciler.check_orphan_claim().await?;
+        let custody = self
+            .orphan_custody
+            .get_or_insert_with(OrphanCustody::default);
+        for sandbox in &page.sandboxes {
+            custody.storage.include_sandbox(sandbox);
+            custody.bound_handles.extend(
+                sandbox
+                    .runtime
+                    .iter()
+                    .chain(sandbox.lifecycle.suspended_runtime.as_deref())
+                    .map(|binding| binding.runtime_id.clone()),
+            );
+        }
+        let held = page.quarantined;
+        custody.bound_handles.extend(held.handles.iter().cloned());
+        custody.storage.include_quarantined(
+            held.ids,
+            held.handles,
+            held.volumes,
+            held.storage_generations,
+            held.claims,
+        );
+        self.custody_page.cursor = page.next;
+        if self.custody_page.cursor.is_none() {
+            custody.storage.include_runtime_aliases(&self.inventory);
+            self.phase = Phase::Runtimes;
+        }
+        Ok(page.visited)
+    }
+}
+
 tokio::task_local! {
     static PLACEMENT: Arc<ShardView>;
     static ORPHAN_FENCE: u64;
@@ -268,6 +320,9 @@ impl SandboxReconciler {
                     attempt.record(0);
                 }
                 Ok(Err(error)) => {
+                    if error == SandboxStoreError::Conflict && current.phase.is_orphan_scan() {
+                        current.reset_orphan_inventory(true);
+                    }
                     attempt.finish("unavailable");
                     return Err(error);
                 }

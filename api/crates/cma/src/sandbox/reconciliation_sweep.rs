@@ -9,6 +9,7 @@ use super::{
     telemetry::{Phase, Telemetry},
     SandboxReconciler, ShardView,
 };
+use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::ScopedCursor;
 #[cfg(test)]
 use layer2_core::rfc3339_at;
@@ -24,10 +25,11 @@ use std::{
     collections::{HashSet, VecDeque},
     time::{Duration, SystemTime},
 };
+use tokio::time::Instant;
 
 // Leave five seconds of margin under BackgroundWork's 30-second hard bound.
 // Every external call is inside one of these bounded steps, including grouped
-// fresh ownership checks + cleanup. No pending I/O survives a yielded attempt.
+// fresh ownership checks + cleanup. Only the read-only fleet listing is retained.
 const SLICE: Duration = Duration::from_secs(20);
 const OPERATION: Duration = Duration::from_secs(5);
 const BINDING_OPPORTUNITY: Duration = Duration::from_secs(20);
@@ -45,12 +47,14 @@ pub(super) struct Progress {
 struct Sweep {
     phase: Phase,
     inventory: Vec<RuntimeObservation>,
+    inventory_read: Option<RuntimeInventoryRead>,
     authority: Authority,
     binding_cursor: Option<SandboxId>,
     pending_binding: Option<SandboxId>,
     runtime_index: usize,
     home_inventory: Option<HomeInventory>,
     orphan_custody: Option<OrphanCustody>,
+    custody_page: PageRequest,
     scoped_binding_cursor: Option<ScopedCursor<String>>,
     candidates: VecDeque<SandboxId>,
     candidate_page: PageRequest,
@@ -59,6 +63,12 @@ struct Sweep {
     explicit_updates_only: bool,
 }
 
+struct RuntimeInventoryRead {
+    started_at: Instant,
+    read: BoxFuture<'static, layer3_adapter::Result<Vec<RuntimeObservation>>>,
+}
+
+#[derive(Default)]
 struct OrphanCustody {
     storage: BindingResources,
     bound_handles: HashSet<String>,
@@ -88,12 +98,14 @@ impl Default for Sweep {
         Self {
             phase: Phase::Inventory,
             inventory: Vec::new(),
+            inventory_read: None,
             authority: Authority::default(),
             binding_cursor: None,
             pending_binding: None,
             runtime_index: 0,
             home_inventory: None,
             orphan_custody: None,
+            custody_page: PageRequest::default(),
             scoped_binding_cursor: None,
             candidates: VecDeque::new(),
             candidate_page: PageRequest::default(),
@@ -118,9 +130,11 @@ impl Sweep {
                 Phase::PlatformSpend
             };
             self.inventory.clear();
+            self.inventory_read = None;
             self.runtime_index = 0;
             self.home_inventory = None;
             self.orphan_custody = None;
+            self.custody_page = PageRequest::default();
             self.authority = Authority::default();
         }
     }
@@ -163,7 +177,7 @@ impl Sweep {
     ) -> Result<u64, SandboxStoreError> {
         if view.is_some() && self.phase.is_orphan_scan() {
             if orphan_fence.is_none() {
-                self.phase = Phase::PlatformSpend;
+                self.reset_orphan_inventory(false);
                 return Ok(0);
             }
             reconciler.check_orphan_claim().await?;
@@ -282,32 +296,24 @@ impl Sweep {
                 self.phase = Phase::Runtimes;
             }
             Phase::OrphanInventory => {
-                self.inventory = reconciler
-                    .adapter
-                    .runtime_inventory()
-                    .await
-                    .map_err(provider_error)?;
+                let pending = self.inventory_read.get_or_insert_with(|| {
+                    let adapter = reconciler.adapter.clone();
+                    RuntimeInventoryRead {
+                        started_at: Instant::now(),
+                        read: Box::pin(async move { adapter.runtime_inventory().await }),
+                    }
+                });
+                // The timed turn borrows the read. Cancelling that borrow
+                // keeps the provider's in-flight pagination state for retry.
+                let result = pending.read.as_mut().await;
+                tracing::trace!(parent: None, elapsed = ?pending.started_at.elapsed(), "completed fleet inventory read");
+                self.inventory_read = None;
+                self.inventory = result.map_err(provider_error)?;
                 self.phase = Phase::OrphanAuthority;
                 return Ok(self.inventory.len() as u64);
             }
             Phase::OrphanAuthority => {
-                let page = reconciler
-                    .store
-                    .sandbox_runtime_authority(&self.authority.request)
-                    .await?;
-                // Keep the last validated cursor on timeout. A lost claim
-                // invalidates the complete record and provider evidence.
-                reconciler.check_orphan_claim().await?;
-                let visited = page.items.len() as u64;
-                if self.authority.accept(page)? {
-                    self.orphan_custody = Some(OrphanCustody::from_authority(
-                        &self.authority,
-                        &self.inventory,
-                    ));
-                    self.authority = Authority::default();
-                    self.phase = Phase::Runtimes;
-                }
-                return Ok(visited);
+                return self.read_orphan_custody(reconciler).await;
             }
             Phase::Runtimes => {
                 if let Some(observed) = self.inventory.get(self.runtime_index) {
@@ -426,6 +432,20 @@ mod b6_mongo_contracts {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn rank_zero_preserves_runtime_alias_custodied_by_another_replica() {
         super::tests::cadence_tests::mongo_foreign_runtime_alias().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn rank_zero_preserves_quarantined_provider_aliases() {
+        let (db, store, _) = super::tests::fixtures::mongo::traced_mongo().await;
+        let (leader, _) = super::tests::cadence_tests::two_replicas(&db).await;
+        store.exercise_quarantined_custody(&db, Some(leader)).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn fleet_inventory_resumes_until_rank_zero_changes() {
+        super::tests::schedule_tests::resumes_slow_fleet_inventory().await;
     }
 
     #[tokio::test]

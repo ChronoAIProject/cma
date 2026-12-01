@@ -217,7 +217,7 @@ impl SandboxReconciler {
 }
 
 pub(super) struct BindingPublisher {
-    store: Arc<crate::store::MongoSandboxStore>,
+    pub(super) store: Arc<crate::store::MongoSandboxStore>,
     registered_membership: bool,
 }
 
