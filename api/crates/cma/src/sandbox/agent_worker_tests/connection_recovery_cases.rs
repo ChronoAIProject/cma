@@ -308,6 +308,6 @@ pub(super) async fn c3e_parked_observation_cannot_publish_over_successor() {
         fixture.command(&agent).await.unwrap().get("_id"),
         original_command.get("_id")
     );
-    assert!(fixture.receiver.prompts().is_empty());
+    assert!(fixture.harness.backend.prompt_acceptances().is_empty());
     fixture.database.drop().await.unwrap();
 }
