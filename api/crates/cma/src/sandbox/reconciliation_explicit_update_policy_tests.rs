@@ -1,12 +1,7 @@
+use super::super::recovery_tests::home;
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{
-    Sandbox, SandboxHome, SandboxHomeRecovery, SandboxNativePool, SandboxStatus,
-};
-use layer3_adapter::{
-    HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
-    RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
-};
+use layer2_core::sandbox::{Sandbox, SandboxHomeRecovery, SandboxStatus};
 
 fn retained(index: usize, paused: bool) -> Sandbox {
     let mut row = active(index, false);
@@ -115,20 +110,18 @@ async fn explicit_updates_do_not_override_platform_spend_stop() {
 async fn explicit_updates_defer_to_existing_worker_ownership() {
     let (store, reconciler) = update_sweep(false).await;
     let queued = queue(store.as_ref(), retained(0, false), false).await;
-    let revision = queued.revision;
-    let admitted = already_admitted_update(queued);
-    store
-        .save_sandbox(revision, admitted.clone())
-        .await
-        .unwrap();
+    let incumbent = competing_pause(queued);
+    *store.rotation_race.lock().unwrap() = Some(incumbent.clone());
     assert!(reconciler.run_due(now()).await.unwrap());
+    assert!(store.rotation_race.lock().unwrap().is_none());
+    assert!(store.keys("rotation_scheduled").is_empty());
     assert_eq!(
-        store.get_sandbox(&admitted.id).await.unwrap(),
-        Some(admitted)
+        store.get_sandbox(&incumbent.id).await.unwrap(),
+        Some(incumbent)
     );
 }
 
-fn already_admitted_update(mut row: Sandbox) -> Sandbox {
+fn competing_pause(mut row: Sandbox) -> Sandbox {
     let at = now();
     let stamp = rfc3339_at(at);
     let now_ms = i64::try_from(
@@ -139,131 +132,92 @@ fn already_admitted_update(mut row: Sandbox) -> Sandbox {
     .unwrap();
     let lease = ActiveOpLease::successor(
         row.operation_lease(),
-        format!("image-update:{}", row.id),
-        MajorOpKind::UpdateSandboxImage,
+        format!("owner-pause:{}", row.id),
+        MajorOpKind::PauseSandbox,
         "existing-worker".into(),
         now_ms,
     )
-    .expect("valid in-flight update custody");
-    row.begin_image_rotation("image-v2".into(), stamp, lease.clone())
-        .unwrap();
+    .expect("valid competing custody");
+    row.begin_pause(stamp, None, lease.clone()).unwrap();
     assert_eq!(row.in_flight_operation(), Some(&lease));
     row
-}
-
-fn home(id: &layer2_core::SandboxId) -> SandboxHome {
-    use layer3_adapter::agent_sandbox::*;
-    let policy = HomeVolumePolicy {
-        mode: HomeVolumeMode::NativeVctFullHomeV2,
-        storage_class: "standard-rwo".into(),
-        capacity_gib: 8,
-        template_name: String::new(),
-        template_generation: String::new(),
-    };
-    let mut home = SandboxHome::reserve(id, policy.clone()).unwrap();
-    home.request.scope = Some(
-        HomeVolumeScope::from_authority(
-            "native-vct-empty-v1",
-            &["attachment-test", "default", "runtime"],
-        )
-        .unwrap(),
-    );
-    let request = NativePoolClaimRequest {
-        pool: NativePoolBinding {
-            spec: NativePoolSpec {
-                cold_canary: false,
-                image: RuntimeImage {
-                    uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
-                    labels: std::collections::BTreeMap::from([
-                        (
-                            RUNTIME_CONTRACT_LABEL.into(),
-                            RUNTIME_CONTRACT_VERSION.into(),
-                        ),
-                        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
-                        ("dev.chrono.cma.home-layout".into(), "2".into()),
-                    ]),
-                },
-                cpu_millis: 1000,
-                memory_mib: 2048,
-                home: policy,
-            },
-            pod_policy: NativePoolPodPolicy {
-                runtime_class: None,
-                service_account: "runtime".into(),
-                image_pull_secrets: vec![],
-                template_network_policy: None,
-                fs_group_change_policy: None,
-            },
-            name: "pool".into(),
-            uid: "pool-uid".into(),
-            template_name: "template".into(),
-            template_uid: "template-uid".into(),
-            config_sha256: "a".repeat(64),
-        },
-        home: home.request.clone(),
-        runtime_generation: 1,
-    };
-    let claim = NativePoolClaim {
-        request: request.clone(),
-        name: "claim".into(),
-        uid: "claim-uid".into(),
-        resource_version: "1".into(),
-        sandbox_name: Some("member".into()),
-    };
-    home.native_pool = Some(Box::new(SandboxNativePool {
-        request,
-        claim: Some(claim.clone()),
-        cleanup: None,
-        cleaned: false,
-    }));
-    home.bind(HomeVolumeReceipt {
-        native_authority: Some(Box::new(NativePoolHomeOrigin {
-            claim,
-            sandbox_uid: "sandbox-uid".into(),
-            pvc_uid: "pvc-uid".into(),
-        })),
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "home-member".into(),
-        storage_generation: "pvc-uid".into(),
-    })
-    .unwrap();
-    home
 }
 
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_owner() {
     use super::fixtures::mongo::{reconciler, traced_mongo};
     use crate::agent_manager::shard_router::DispatchRouting;
+    use cma_am_mongo_primitives::guarded::FenceCheck;
+    use layer2_core::sandbox::store::{
+        SandboxEventStore, SandboxImageRotationRequest, SandboxLifecycleCommand,
+        SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
+        SandboxLifecycleCommandStore, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
+    };
+    use mongodb::bson::doc;
 
     let (db, store, _) = traced_mongo().await;
     let store = Arc::new(store.with_managed_runtime_version("image-v2".into()));
-    use mongodb::bson::{doc, serialize_to_document, Document};
-
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let queued = queue(store.as_ref(), retained(0, false), false).await;
-    let revision = queued.revision;
-    let row = already_admitted_update(queued);
-    store.save_sandbox(revision, row.clone()).await.unwrap();
-    let seeded = db
-        .collection::<Document>("sandboxes")
-        .update_one(
-            doc! {"_id": row.id.as_str(), "revision": i64::try_from(row.revision).unwrap()},
-            doc! {"$set": {
-                "op_lease": serialize_to_document(row.in_flight_operation().unwrap()).unwrap(),
-                "rollback_image": row.lifecycle.rollback_image.as_deref().unwrap(),
-            }},
-        )
+    let requested_at = rfc3339_at(now());
+    let request = SandboxImageRotationRequest {
+        sandbox_id: queued.id.clone(),
+        requested_at: requested_at.clone(),
+        expected_runtime_version: queued
+            .runtime_update_request()
+            .unwrap()
+            .target_version
+            .clone(),
+    };
+    let SandboxLifecycleCommandResult::Accepted(pause) = store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            queued.id.clone(),
+            queued.owner.clone(),
+            requested_at,
+            None,
+        ))
         .await
-        .unwrap();
-    assert_eq!(seeded.matched_count, 1);
+        .unwrap()
+    else {
+        panic!("the competing Pause must acquire custody");
+    };
     assert_eq!(
-        store.get_sandbox(&row.id).await.unwrap().as_ref(),
-        Some(&row)
+        pause.disposition,
+        SandboxLifecycleCommandDisposition::Scheduled
     );
+    let row = pause.sandbox;
+    let lease = row.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+    let before = store.sandbox_events(&row.id, 0, 100).await.unwrap();
+    assert_eq!(
+        store.schedule_image_rotation(request).await.unwrap(),
+        SandboxMaintenanceOutcome::NotEligible
+    );
+    let mut session = db.client().start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    for (observed, expected) in [
+        (&queued, FenceCheck::StaleFence),
+        (&row, FenceCheck::Superseded),
+    ] {
+        assert_eq!(
+            store
+                .guarded_recovery_replacement(
+                    &mut session,
+                    observed,
+                    doc! {"revision": i64::try_from(queued.revision).unwrap()},
+                    vec![doc! {"$set": {"revision": 0_i64}}],
+                )
+                .await
+                .unwrap(),
+            expected,
+        );
+    }
+    session.abort_transaction().await.unwrap();
     let (candidate, orphan) = reconciler(store.clone(), DispatchRouting::fixture(), false).await;
     candidate
         .reconcile_runtime_update(&row.id, now())
         .await
         .unwrap();
+    assert_eq!(store.sandbox_events(&row.id, 0, 100).await.unwrap(), before);
     assert_eq!(store.get_sandbox(&row.id).await.unwrap(), Some(row));
     assert!(super::fixtures::mongo::contains_runtime(&candidate, &orphan).await);
     db.drop().await.unwrap();
