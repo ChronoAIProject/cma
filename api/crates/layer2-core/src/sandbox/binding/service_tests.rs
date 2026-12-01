@@ -291,8 +291,9 @@ impl Fixture {
         let revision = workspace.revision;
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
-        workspace.ready_at = Some(crate::now_rfc3339());
-        workspace.work = WorkspaceWorkState::settled(crate::now_rfc3339());
+        let ready_at = crate::now_rfc3339();
+        workspace.ready_at = Some(ready_at.clone());
+        workspace.work = WorkspaceWorkState::new(ready_at);
         workspace.revision += 1;
         self.store
             .save_workspace(revision, workspace)
