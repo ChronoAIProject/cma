@@ -77,8 +77,7 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
         .append_agent_log(
             &agent.id,
             NOW.into(),
-            AgentLogKind::WorkStepFailed {
-                step: AgentWorkStep::PublishConnection,
+            AgentLogKind::LifecycleCapacityExhausted {
                 failure: agent.failure.clone().unwrap(),
             },
         )

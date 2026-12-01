@@ -51,12 +51,16 @@ pub(super) async fn measure(store: &Arc<MongoSandboxStore>, original: &Agent, me
                     conversation_id: agent.conversation.conversation_id.clone().unwrap(),
                     runtime_generation: 1,
                 },
-                _ => AgentLogKind::WorkStepFailed {
-                    step: AgentWorkStep::RemoveWorktree,
-                    failure: TypedFailure {
-                        class: "fixture_failure".into(),
-                        detail: "synthetic retained history ".repeat(20),
-                    },
+                _ => AgentLogKind::Historical {
+                    payload: serde_json::json!({
+                        "type": "work_step_failed",
+                        "step": "remove_worktree",
+                        "failure": {
+                            "class": "fixture_failure",
+                            "detail": "synthetic retained history ".repeat(20),
+                        },
+                    }),
+                    preparation_failure: None,
                 },
             };
             crate::store::agent_log::log_document(&AgentLogEntry {
