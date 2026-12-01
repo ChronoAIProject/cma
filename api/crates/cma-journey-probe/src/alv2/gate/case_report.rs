@@ -3,7 +3,9 @@ use crate::alv2::{
     create, idempotency, multireplica,
     reconcile::{combine, scope_complete},
     sandbox,
-    types::{CaseClass, Check, Manifest, OperationResult, PlanCase, Row, Verdict},
+    types::{
+        CaseClass, Check, FactValue, Manifest, OperationResult, PlanCase, Row, Stage, Verdict,
+    },
     workspace_agent,
 };
 use std::path::Path;
@@ -16,10 +18,13 @@ pub(super) fn assess(
     checks: &mut Vec<Check>,
 ) -> Verdict {
     let execution = timing::execution_verdict(&result.sample);
-    if execution != Verdict::Pass || case.class == CaseClass::Warmup {
+    if case.class == CaseClass::Warmup {
         return execution;
     }
-    let scope = scope_complete(&result.sample, &result.reconciliation, &[]).verdict;
+    let scope = reconciliation_checks(case, result, checks);
+    if execution != Verdict::Pass {
+        return combine([execution, scope]);
+    }
     if matches!(case.row_id, Row::Row811A | Row::Row811B) {
         let row_checks = create::validate_creation(result, &manifest.clocks);
         let verdict =
@@ -77,6 +82,65 @@ pub(super) fn assess(
         checks.push(check);
     }
     verdict
+}
+
+pub(super) fn reconciliation_checks(
+    case: &PlanCase,
+    result: &OperationResult,
+    checks: &mut Vec<Check>,
+) -> Verdict {
+    let scope = scope_complete(&result.sample, &result.reconciliation, &[]);
+    let case_id = case.case_id.as_str();
+    if scope.checks.is_empty() || scope.verdict != combine(scope.checks.values().copied()) {
+        let reason = if scope.checks.is_empty() {
+            "missing_reconciliation_subjects"
+        } else {
+            "conflicting_reconciliation_scope"
+        };
+        let mut check = missing(&format!("reconcile.{case_id}"));
+        check.rule_ref = timing::id("reconciliation_scope");
+        check.verdict = scope.verdict;
+        check.observed = (scope.verdict != Verdict::Blocked).then_some(FactValue::Bool(false));
+        check.reason_code = timing::id(reason);
+        check.sample_ids = vec![result.sample.sample_id.clone()];
+        check.evidence_refs = result
+            .reconciliation
+            .iter()
+            .map(|record| record.witness.artifact.clone())
+            .collect();
+        checks.push(check);
+    }
+    for ((subject, authority, stage), verdict) in scope.checks {
+        let records = result.reconciliation.iter().filter(|record| {
+            record.subject_ref == subject && record.authority == authority && record.stage == stage
+        });
+        let stage = match stage {
+            Stage::Before => "before",
+            Stage::Terminal => "terminal",
+            Stage::Settled => "settled",
+            Stage::Followup => "followup",
+        };
+        let mut check = missing(&format!(
+            "reconcile.{}.{case_id}.{}.{authority:?}.{stage}",
+            case_id.len(),
+            subject.as_str(),
+        ));
+        check.rule_ref = timing::id(format!("reconciliation.{authority:?}.{stage}"));
+        check.verdict = verdict;
+        check.observed =
+            (verdict != Verdict::Blocked).then_some(FactValue::Bool(verdict == Verdict::Pass));
+        check.reason_code = timing::id(match verdict {
+            Verdict::Pass => "verified_reconciliation",
+            Verdict::Blocked => "missing_reconciliation_observation",
+            Verdict::Fail => "contradictory_reconciliation_observation",
+        });
+        check.sample_ids = vec![result.sample.sample_id.clone()];
+        check.evidence_refs = records
+            .map(|record| record.witness.artifact.clone())
+            .collect();
+        checks.push(check);
+    }
+    scope.verdict
 }
 
 fn sandbox_findings(
