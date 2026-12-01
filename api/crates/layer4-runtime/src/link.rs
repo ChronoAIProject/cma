@@ -101,8 +101,6 @@ async fn readiness_response(supervisor: &Supervisor, boot_id: Option<String>) ->
     let phase = match supervisor.phase().await {
         Phase::Provisioned => "provisioned",
         Phase::Installed => "installed",
-        Phase::RestorePending => "restore_pending",
-        Phase::RestoreCredentialed => "restore_credentialed",
         Phase::Credentialed => "credentialed",
     };
     Json(Readiness {
