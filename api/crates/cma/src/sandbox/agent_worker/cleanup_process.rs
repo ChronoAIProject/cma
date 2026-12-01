@@ -286,6 +286,14 @@ impl AgentWorker {
         } else {
             self.config.retry_delay
         };
+        let decision = self.retry_decision(agent, &failure, base_delay);
+        // The guarded writer preserves configured delays above its normal cap.
+        // Use the parked interval as that floor once maintenance exhausts its budget.
+        let base_delay = if decision.parked {
+            decision.delay
+        } else {
+            base_delay
+        };
         let tail = store
             .agent_log_entry(&agent.id, agent.conversation.last_seq)
             .await?;

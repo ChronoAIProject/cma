@@ -314,6 +314,8 @@ mod retry {
         assert_eq!(delay(30, 4), 300);
         assert_eq!(delay(30, u32::MAX), 300);
         assert_eq!(delay(600, u32::MAX), 600);
+        let parked = layer2_core::sandbox::work_retry::WORK_RETRY_PROBE_INTERVAL;
+        assert_eq!(retry_delay(parked, 12), parked);
     }
 }
 
