@@ -160,8 +160,10 @@ mod tests {
     use base64::Engine;
     use layer2_core::sandbox::binding::{BindingCredentialCustody, BindingState, BindingWork};
     use layer2_core::sandbox::store::SandboxStore;
-    use layer2_core::sandbox::{RuntimeBinding, SandboxCheckpointRef, SandboxWorkStep};
-    use layer3_adapter::{CheckpointReceipt, WriterState};
+    use layer2_core::sandbox::{
+        RuntimeBinding, SandboxHome, SandboxHomeRecovery, SandboxWorkState,
+    };
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
     use std::sync::Arc;
 
     #[test]
@@ -236,22 +238,35 @@ mod tests {
             });
             (1_i64, 2_i64)
         } else {
-            sandbox.lifecycle.checkpoints.latest = Some(
-                SandboxCheckpointRef::seal(
-                    &CheckpointReceipt {
-                        epoch: 1,
-                        object_reference: "checkpoints/binding-fixture".into(),
-                        sha256: "c".repeat(64),
-                        writers: WriterState::Resumed,
-                    },
-                    &[],
-                    NOW,
-                )
-                .unwrap(),
-            );
+            let mut home = SandboxHome::reserve(
+                &sandbox.id,
+                HomeVolumePolicy {
+                    mode: Default::default(),
+                    storage_class: "fixture-storage".into(),
+                    capacity_gib: 8,
+                    template_name: "fixture-home".into(),
+                    template_generation: "fixture-generation".into(),
+                },
+            )
+            .unwrap();
+            home.bind(HomeVolumeReceipt {
+                volume_id: home.request.volume_id.clone(),
+                request_sha256: home.request.computed_sha256(),
+                storage_reference: "fixture-home".into(),
+                storage_generation: "fixture-storage-generation".into(),
+                native_authority: None,
+            })
+            .unwrap();
+            let home_identity = home.attachment().unwrap().identity().unwrap();
+            sandbox.lifecycle.home = Some(Box::new(home));
+            sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+                home_identity,
+                source_generation: 2,
+                resume_pause: None,
+            }));
             (2_i64, 1_i64)
         };
-        sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+        sandbox.work = SandboxWorkState::settled(NOW.into());
         sandbox.credential.current = Some(
             ManagedSandboxCredentials::binding_material(&binding, &original)
                 .unwrap()
