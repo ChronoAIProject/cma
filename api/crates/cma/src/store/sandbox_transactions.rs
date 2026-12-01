@@ -20,7 +20,6 @@ use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
 use mongodb::options::ReadConcern;
 
-pub(in crate::store) mod atomic_create;
 pub(in crate::store) mod atomic_retire;
 mod channel_reuse;
 mod command_revival;
@@ -38,21 +37,66 @@ impl MongoSandboxStore {
         &self,
         operation: &crate::sandbox::worker::fenced_timeout::OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        let mut session = self
-            .client
-            .start_session()
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        match atomic_create::create_allocation_dispatch_recorded(self, &mut session, operation)
-            .await
+        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+
+        let QuiescenceTarget::Allocation {
+            allocation_id,
+            claim: None,
+            controller: None,
+        } = &operation.quiescence_target
+        else {
+            return Ok(false);
+        };
+        if operation.lease.op_kind != MajorOpKind::ProvisionSandbox
+            || operation.lease.phase != OpExecPhase::Executing
+            || operation.lease.op_id.is_empty()
+            || operation.lease.originating_fence() == 0
+            || operation.lease.originating_fence() > operation.lease.op_fence
+            || operation.runtime_generation == 0
+            || *allocation_id
+                != layer2_core::DeterministicKeyTree::runtime_allocation_name(
+                    operation.sandbox_id.as_str(),
+                )
         {
-            Ok(recorded) => Ok(!recorded),
-            Err(ApplyError::Domain(SandboxStoreError::Conflict)) => Ok(false),
-            Err(ApplyError::Domain(error)) => Err(error),
-            Err(ApplyError::Driver(error)) => {
-                Err(SandboxStoreError::Unavailable(error.to_string()))
-            }
+            return Ok(false);
         }
+        let authority = crate::store::work_schema::sandbox_phase_filter(
+            "provisioning",
+            operation,
+            OpExecPhase::Executing,
+            true,
+        )?;
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! { "$and": [
+                authority,
+                { "$expr": { "$in": [{ "$type": "$record.runtime" }, ["missing", "null"]] } },
+            ] })
+            .projection(doc! { "op_create_allocation_dispatch": 1 })
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
+            return Ok(false);
+        };
+        let Some(marker) = row.get("op_create_allocation_dispatch") else {
+            return Ok(true);
+        };
+        let expected = doc! {
+            "op_id": &operation.lease.op_id,
+            "origin_fence": signed(operation.lease.originating_fence(), "origin_fence")
+                .map_err(SandboxStoreError::Corrupt)?,
+            "allocation_id": allocation_id,
+            "runtime_generation": signed(operation.runtime_generation, "runtime_generation")
+                .map_err(SandboxStoreError::Corrupt)?,
+        };
+        if marker.as_document() != Some(&expected) {
+            return Err(SandboxStoreError::Corrupt(
+                "create allocation dispatch identity changed".into(),
+            ));
+        }
+        Ok(false)
     }
 }
 
