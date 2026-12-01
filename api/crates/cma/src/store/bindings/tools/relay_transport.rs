@@ -1,8 +1,9 @@
 //! Preserve the runtime and issuer authority while admitting one idle reload.
 use super::*;
+use crate::store::agent_tool_open::{self, OpenPublication};
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 use layer2_core::sandbox::{
-    AgentOperationDelivery, AgentOperationIntent, AgentStatus, AgentWorkStep, SandboxStatus,
+    AgentOperationDelivery, AgentOperationIntent, AgentStatus, SandboxStatus,
 };
 
 pub(super) struct RelayLineage {
@@ -153,15 +154,14 @@ impl MongoProviderToolSource {
         // Credential rotation invalidates stale proxy observations. Reobserve
         // the original runtime before admitting its descriptor reload.
         observed.validate_for(&current_proxy)?;
-        let completed = agent.work.lease.is_none() && agent.work.step == AgentWorkStep::None;
-        let recovering = agent.work.step == AgentWorkStep::PublishConnection
-            && agent.work.lease.as_ref().is_some_and(|lease| {
-                lease.fence == fence
-                    && layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some_and(|expiry| {
-                        std::time::UNIX_EPOCH + std::time::Duration::from_secs(expiry)
-                            > std::time::SystemTime::now()
-                    })
-            });
+        let settled = if scope.numbered_open.is_some() {
+            let (_, publication) = self
+                .read_numbered_open(scope, request, fence, session)
+                .await?;
+            publication == OpenPublication::Published
+        } else {
+            agent_tool_open::settled_initial_fence(agent, fence)
+        };
         if original.conversation != conversation
             || original.boot_id != observed.boot_id
             || scope.runtime.runtime_id != runtime.0
@@ -171,8 +171,7 @@ impl MongoProviderToolSource {
                 .boot_id
                 .as_ref()
                 .is_some_and(|boot| boot != &observed.boot_id)
-            || !(completed || recovering)
-            || fence.checked_add(1) != Some(agent.work.next_fence)
+            || !settled
             || requested_origin.is_some_and(|origin| {
                 url::Url::parse(origin).ok().as_ref().map(url::Url::as_str)
                     != Some(authority.origin.as_str())

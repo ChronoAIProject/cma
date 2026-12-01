@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxWorkState};
 use std::sync::Arc;
 
 #[test]
@@ -50,7 +50,7 @@ pub(in crate::store) async fn paused_fixture() -> (
     sandbox.status = SandboxStatus::Paused;
     sandbox.runtime = None;
     sandbox.lifecycle.operation = None;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    sandbox.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     sandbox.revision += 1;
     sandbox.validate().unwrap();
     let current = store

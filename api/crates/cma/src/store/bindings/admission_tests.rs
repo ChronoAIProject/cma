@@ -13,8 +13,10 @@ use layer2_core::{
 };
 
 pub(super) fn sandbox(value: &ProviderBinding) -> Sandbox {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
     let content = value.profile.environment.as_ref().unwrap().sandbox.clone();
-    Sandbox {
+    let mut sandbox = Sandbox {
         id: value.sandbox_id.clone(),
         owner: value.owner.clone(),
         name: "binding-admission".into(),
@@ -33,7 +35,7 @@ pub(super) fn sandbox(value: &ProviderBinding) -> Sandbox {
             source: value.credential_source(),
             service_grants: vec![],
             service_scope: None,
-            reaches: content.service_scopes().to_vec(),
+            reaches: content.service_scopes,
             key_generation: 0,
             delivered: false,
             current: None,
@@ -41,7 +43,7 @@ pub(super) fn sandbox(value: &ProviderBinding) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 16,
@@ -53,7 +55,15 @@ pub(super) fn sandbox(value: &ProviderBinding) -> Sandbox {
         retired_at: None,
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        format!("binding-provision:{}", value.binding_id),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-worker".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    ));
+    sandbox
 }
 
 pub(super) fn workspace(value: &ProviderBinding) -> Workspace {
@@ -80,7 +90,7 @@ pub(super) fn workspace(value: &ProviderBinding) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+        work: WorkspaceWorkState::pending(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
@@ -152,7 +162,7 @@ where
     store.admit_sandbox(input).await.unwrap();
     let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     parent.status = SandboxStatus::Active;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     parent.revision += 1;
     store.save_sandbox(1, parent.clone()).await.unwrap();
 
@@ -189,7 +199,7 @@ where
     child.status = WorkspaceStatus::Ready;
     child.resolved_commit = Some("a".repeat(40));
     child.ready_at = Some(NOW.into());
-    child.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
+    child.work = WorkspaceWorkState::settled(NOW.into());
     child.revision += 1;
     store.save_workspace(1, child.clone()).await.unwrap();
     advance(store, &mut value, BindingState::Ready, BindingWork::Idle).await;

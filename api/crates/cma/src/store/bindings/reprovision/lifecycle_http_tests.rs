@@ -567,7 +567,7 @@ async fn reject_unsettled_children(
             "live_agent" => changed_agent.status = AgentStatus::Ready,
             "active_turn" => changed_agent.conversation.active_turn = Some(9),
             "stop_pending" => changed_agent.requested_stop_reason = Some(AgentStopReason::Owner),
-            "work_pending" => changed_agent.work.step = AgentWorkStep::CloseProcess,
+            "work_pending" => changed_agent.status = AgentStatus::Stopping,
             "workspace" => changed_agent.workspace_id = layer2_core::WorkspaceId::generate(),
             "removing_worktree" => changed_worktree.status = WorktreeStatus::Removing,
             "foreign_worktree_agent" => {

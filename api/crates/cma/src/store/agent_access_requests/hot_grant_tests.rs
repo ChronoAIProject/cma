@@ -3,7 +3,7 @@ mod exact_connection;
 
 use super::*;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{SandboxStatus, SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::{SandboxStatus, SandboxWorkState};
 use std::sync::Arc;
 
 async fn sandbox(store: &MongoSandboxStore, record: &AgentAccessRecord) -> Sandbox {
@@ -129,7 +129,7 @@ async fn mongo_hot_scope_refuses_expired_claim_paused_runtime_and_missing_event_
     paused.lifecycle.operation = None;
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    paused.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     put(&store, &paused).await;
     assert_eq!(
         store.grant_live_access_request_services(lease).await,

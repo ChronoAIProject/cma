@@ -10,7 +10,7 @@ use layer2_core::sandbox::agent_io::{
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxMutationGuard, SandboxStore};
-use layer2_core::sandbox::{SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::SandboxWorkState;
 
 impl MongoSandboxStore {
     pub(in crate::store) async fn notification_reservation_for_test(
@@ -241,7 +241,7 @@ async fn mongo_notification_pause_before_intent_releases_scope_lock_for_later_re
     paused.lifecycle.operation = None;
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    paused.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     put_sandbox(&store, &paused).await;
 
     let failed = store.prepare_access_notification(lease).await.unwrap();

@@ -2,6 +2,7 @@ use super::*;
 use crate::auth::persistence::SecretValue;
 use crate::config::ProviderToolRelay;
 use crate::sandbox::{CredentialMaterial, SandboxCredentialCustody};
+use crate::store::agent_access_tools::tests::write_open_fence;
 use crate::store::bindings::mongo_tests;
 use crate::store::{AuthEncryptionKey, MongoSandboxCredentialStore};
 use base64::Engine as _;
@@ -118,9 +119,8 @@ impl Fixture {
             .unwrap();
         let revision = agent.revision;
         agent.status = AgentStatus::Ready;
-        agent.work.step = AgentWorkStep::None;
-        agent.work.lease = None;
-        agent.work.next_fence = 2;
+        agent.hydrate_operation_lease(None);
+        agent.hydrate_operation_fence(1);
         agent.conversation.conversation_id = Some(NATIVE.into());
         agent.conversation.runtime_generation = Some(1);
         agent.revision += 1;
@@ -128,6 +128,7 @@ impl Fixture {
             .save_agent(revision, agent.clone())
             .await
             .unwrap();
+        write_open_fence(&self.store, &agent).await;
         agent
     }
 
