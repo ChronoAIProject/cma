@@ -7,6 +7,7 @@ import {
   recoveryEvidence,
 } from './build/recovery';
 import { systemText } from './build/systemText';
+import { webSwitchManifestPlugin } from './build/switchManifest';
 import { devFixtures } from './build/devFixtures';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +21,7 @@ export default defineConfig(({ command, mode }) => {
       react(),
       buildIdentityEvidence(identity),
       recoveryEvidence(identity, recovery, inputRefusal),
+      webSwitchManifestPlugin(identity),
       ...(command === 'serve' && mode === 'fixtures' ? [devFixtures()] : []),
     ],
     css: { postcss: { plugins: [systemText()] } },

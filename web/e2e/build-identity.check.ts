@@ -68,6 +68,11 @@ for (const clipboard of ['available', 'denied', 'absent'] as const) {
       const draft = page.getByRole('textbox', { name: 'Message', exact: true });
       await draft.fill('Unsent local fixture draft');
       await page.getByRole('button', { name: /Account menu for/ }).click();
+      if (!process.env.CMA_WEB_IMAGE_URL) {
+        await expect(
+          page.getByRole('menuitem', { name: 'Web build switches', exact: true }),
+        ).toHaveCount(0);
+      }
       const copy = page.getByRole('menuitem', { name: /Copy build version/ });
       const webLabel = identity.version + (identity.local ? ' (local)' : '');
       await expect(copy).toHaveAccessibleName(

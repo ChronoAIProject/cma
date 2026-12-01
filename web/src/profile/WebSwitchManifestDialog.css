@@ -1,0 +1,19 @@
+.web-switch-build {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+}
+
+.web-switch-build dd {
+  margin: 0;
+}
+
+.web-switch-list {
+  padding: 0;
+  list-style: none;
+}
+
+.web-switch-list code,
+.web-switch-build code {
+  overflow-wrap: anywhere;
+}

@@ -185,6 +185,12 @@ function verifyAuthoring(workflow, shared, hmacSuite, authoringSuite) {
       "npx playwright test --config e2e/build-identity.config.ts",
     ),
   );
+  const switches = step(job, "Compiled Web switch manifest");
+  assert.match(
+    switches,
+    /run: "node node_modules\/playwright\/cli\.js test --config e2e\/web-switch-manifest\.config\.ts"/,
+  );
+  assert.doesNotMatch(switches, /continue-on-error|\bif:/);
   const upload = step(job, "Channel authoring failure evidence");
   assert.match(
     upload,

@@ -5,6 +5,7 @@ COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,id=cma-web-npm,target=/root/.npm,sharing=locked \
     npm ci --prefer-offline --no-fund
 COPY web/ ./
+COPY config/switch-registry/ /build/config/switch-registry/
 # Public Event Gateway documentation shares the backend's canonical sources.
 COPY api/crates/cmaeg/assets/docs/ /build/api/crates/cmaeg/assets/docs/
 # Every image is a promotable artifact; local Vite builds remain explicitly local.
@@ -15,15 +16,26 @@ ARG CHRONO_WEB_REPLICA_RECOVERY_ENABLED=false
 ARG CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED=false
 ARG VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED=false
 ARG VITE_DENIED_AGENT_HOME_ENABLED=false
+ARG VITE_CONNECTION_INTENT_RECOVERY_ENABLED=false
+ARG VITE_FIRST_TEXT_SEND_INTENT_ENABLED=false
+ARG VITE_SAVED_DOCUMENT_EXPORT_ENABLED=false
+ARG VITE_VISITOR_ALLOWANCE_GUIDANCE_ENABLED=false
+ARG VITE_WEB_SWITCH_MANIFEST_ENABLED=false
 ENV CHRONO_BUILD=$CHRONO_BUILD \
     CHRONO_BUILD_SHA=$CHRONO_BUILD_SHA \
     CHRONO_BUILD_ARTIFACT=promotable \
     CHRONO_WEB_REPLICA_RECOVERY_ENABLED=$CHRONO_WEB_REPLICA_RECOVERY_ENABLED \
     CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED=$CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED \
     VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED=$VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED \
-    VITE_DENIED_AGENT_HOME_ENABLED=$VITE_DENIED_AGENT_HOME_ENABLED
+    VITE_DENIED_AGENT_HOME_ENABLED=$VITE_DENIED_AGENT_HOME_ENABLED \
+    VITE_CONNECTION_INTENT_RECOVERY_ENABLED=$VITE_CONNECTION_INTENT_RECOVERY_ENABLED \
+    VITE_FIRST_TEXT_SEND_INTENT_ENABLED=$VITE_FIRST_TEXT_SEND_INTENT_ENABLED \
+    VITE_SAVED_DOCUMENT_EXPORT_ENABLED=$VITE_SAVED_DOCUMENT_EXPORT_ENABLED \
+    VITE_VISITOR_ALLOWANCE_GUIDANCE_ENABLED=$VITE_VISITOR_ALLOWANCE_GUIDANCE_ENABLED \
+    VITE_WEB_SWITCH_MANIFEST_ENABLED=$VITE_WEB_SWITCH_MANIFEST_ENABLED
 RUN npm run build \
     && mkdir -p /build/image/current \
+    && mv dist/switch-manifest.json /build/image/switch-manifest.json \
     && mv dist /build/image/html \
     && cp -al /build/image/html/assets /build/image/current/assets
 
