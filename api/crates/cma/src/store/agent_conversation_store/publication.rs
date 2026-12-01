@@ -1,6 +1,7 @@
 //! Conversation publication and capacity settlement share one atomic writer.
 use super::*;
 use crate::store::agent_log_integrity::trusted_summary_at_head;
+use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentUpdateOutcome};
 
 #[cfg(test)]
 pub(super) async fn apply_mutation(
@@ -254,4 +255,56 @@ pub(in crate::store) async fn bind_domain(
                 }
             })?;
     Ok(command_dispatch)
+}
+
+pub(super) async fn require_current_replay(
+    store: &MongoSandboxStore,
+    expected: &Agent,
+    next: &AgentMessageCheckpoint,
+) -> Result<(), SandboxStoreError> {
+    let mut session = snapshot_session(store, None).await?;
+    let row = store
+        .agents
+        .find_one(doc! {"_id": expected.id.as_str()})
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut session)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .ok_or(SandboxStoreError::NotFound)?;
+    let actual = read_agent(&row)?;
+    let saved = checkpoint::read(&row)?.ok_or(SandboxStoreError::Conflict)?;
+    scoped::require_checkpoint_replay_agent(expected, &actual, &saved, next)?;
+    replay(Some(&saved), next)?.ok_or(SandboxStoreError::Conflict)?;
+    Ok(())
+}
+
+pub(in crate::store) fn replay(
+    actual: Option<&AgentMessageCheckpoint>,
+    next: &AgentMessageCheckpoint,
+) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
+    match actual.filter(|value| value.update_id == next.update_id) {
+        Some(recorded)
+            if recorded.update_fingerprint == next.update_fingerprint
+                && recorded.native_conversation_id == next.native_conversation_id
+                && recorded.runtime_generation == next.runtime_generation
+                && recorded.active_turn == next.active_turn
+                && recorded.output == next.output
+                && recorded.outcome == next.outcome =>
+        {
+            Ok(Some(recorded.outcome.clone()))
+        }
+        Some(_) => Err(SandboxStoreError::Conflict),
+        None => Ok(None),
+    }
+}
+
+pub(in crate::store) fn replay_at_anchor(
+    actual: Option<&AgentMessageCheckpoint>,
+    next: &AgentMessageCheckpoint,
+    require_anchor: bool,
+) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
+    if require_anchor && actual.is_none_or(|value| value.after_seq < next.after_seq) {
+        return Ok(None);
+    }
+    replay(actual, next)
 }

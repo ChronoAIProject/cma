@@ -94,6 +94,19 @@ pub(super) fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxSt
         {
             return Err(SandboxStoreError::SequenceConflict);
         }
+        match entry.kind {
+            AgentLogKind::TurnCompleted { turn_sequence }
+            | AgentLogKind::TurnFailed { turn_sequence, .. }
+            | AgentLogKind::TurnInterrupted { turn_sequence }
+                if Some(turn_sequence) != turn || ordinal == 1 =>
+            {
+                return Err(SandboxStoreError::SequenceConflict);
+            }
+            AgentLogKind::Stopped { .. } | AgentLogKind::Deleted if ordinal == 1 => {
+                return Err(SandboxStoreError::SequenceConflict);
+            }
+            _ => {}
+        }
     }
     Ok(entry)
 }
@@ -288,5 +301,17 @@ mod tests {
             read_entry(&conflicting),
             Err(SandboxStoreError::Corrupt(_)),
         ));
+    }
+
+    #[test]
+    fn indexed_terminal_must_name_its_turn_and_legacy_rows_stay_readable() {
+        let mut row = historical_row(doc! {"type":"turn_completed", "turn_sequence":4_i64});
+        assert_eq!(read_entry(&row).unwrap().seq, 7);
+        row.insert("turn_id", "5");
+        row.insert("seq_no", 3_i64);
+        assert_eq!(read_entry(&row), Err(SandboxStoreError::SequenceConflict));
+        row.insert("turn_id", "4");
+        row.insert("seq_no", 4_i64);
+        assert_eq!(read_entry(&row).unwrap().seq, 7);
     }
 }

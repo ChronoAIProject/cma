@@ -170,6 +170,18 @@ export class AgentConversations {
           { ...options, requestId },
         );
         for await (const events of completeProjections(stream, false)) {
+          const first = events[0];
+          if (first?.type === 'CMA_REPLAY_BOUNDARY') {
+            if (
+              turn === undefined ||
+              first.runId !== String(turn) ||
+              first.boundaryCursor !== cursor ||
+              (first.reason !== 'terminal' && first.reason !== 'pending_approval')
+            ) {
+              throw new ProtocolError('AG-UI replay returned an invalid acknowledged boundary');
+            }
+            return;
+          }
           const nextCursor = events.at(-1)?.cursor;
           if (nextCursor !== undefined && nextCursor <= cursor) {
             throw new ProtocolError('AG-UI replay did not advance its durable cursor');
@@ -229,6 +241,13 @@ async function* completeProjections(
   let bytes = 0;
   let units = 0;
   for await (const event of stream) {
+    if (event.type === 'CMA_REPLAY_BOUNDARY') {
+      if (allowBoundary || pending.length > 0 || event.cursor !== undefined || event['cma:live']) {
+        throw new ProtocolError('AG-UI replay returned a boundary within a durable projection');
+      }
+      yield [event];
+      continue;
+    }
     if (
       event['cma:live'] === true ||
       (allowBoundary && event.type === 'RUN_STARTED' && event.cursor === undefined)

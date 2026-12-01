@@ -319,7 +319,46 @@ pub(super) mod mongo_cases {
         );
         assert_eq!(
             replica.agent_message_checkpoint(&current.id).await.unwrap(),
-            Some(next)
+            Some(next.clone())
+        );
+        let running = replica.get_agent(&current.id).await.unwrap().unwrap();
+        let mut only = next.clone();
+        only.update_id = "00000000-0000-4000-8000-000000000063".into();
+        only.outcome.appended.clear();
+        for _ in 0..2 {
+            assert_eq!(
+                replica
+                    .commit_agent_message_update(
+                        running.clone(),
+                        Some(next.clone()),
+                        only.clone(),
+                        None
+                    )
+                    .await
+                    .unwrap(),
+                only.outcome
+            );
+        }
+        let at = layer2_core::now_rfc3339();
+        let mut ready = running.clone();
+        ready
+            .transition(AgentStatus::Ready, at.clone(), None)
+            .unwrap();
+        ready.conversation.active_turn = None;
+        let turn_sequence = running.conversation.active_turn.unwrap();
+        let close = self::mutation(
+            &running,
+            ready,
+            &at,
+            None,
+            vec![AgentLogKind::TurnCompleted { turn_sequence }],
+        );
+        replica.commit_agent_conversation(close).await.unwrap();
+        assert_eq!(
+            replica
+                .commit_agent_message_update(running, Some(next), only, None)
+                .await,
+            Err(SandboxStoreError::Conflict)
         );
         client.database(&name).drop().await.unwrap();
     }
@@ -408,6 +447,20 @@ pub(super) mod mongo_cases {
                 .unwrap()
                 .unwrap();
             assert_eq!(row.seq, seq);
+        }
+        if segmented {
+            writer
+                .agent_log
+                .update_one(
+                    doc! {"agent_id":next.id.as_str(), "seq":turn_sequence as i64},
+                    doc! {"$set":{"record.kind.model":"altered-start"}},
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                seek_turn(&writer, &next, turn_sequence, after - turn_sequence + 1).await,
+                Err(SandboxStoreError::SequenceConflict | SandboxStoreError::Corrupt(_))
+            ));
         }
         client.database(&name).drop().await.unwrap();
     }

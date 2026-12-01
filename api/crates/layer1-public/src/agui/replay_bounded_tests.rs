@@ -50,6 +50,103 @@ fn ids(wire: &str) -> Vec<u64> {
 }
 
 #[tokio::test]
+async fn turn_replay_keeps_its_first_terminal_across_pages() {
+    let (state, store) = conversation_fixture().await;
+    let state = state.with_bounded_replay(true);
+    let cases = [
+        (
+            AgentLogKind::TurnCompleted { turn_sequence: 3 },
+            AgentLogKind::Deleted,
+        ),
+        (
+            AgentLogKind::TurnInterrupted { turn_sequence: 3 },
+            AgentLogKind::Stopped {
+                reason: "owner".into(),
+            },
+        ),
+        (
+            AgentLogKind::TurnFailed {
+                turn_sequence: 3,
+                failure: layer2_core::sandbox::TypedFailure {
+                    class: "fixture".into(),
+                    detail: "turn failed".into(),
+                },
+            },
+            AgentLogKind::Deleted,
+        ),
+    ];
+    for (index, (terminal, later)) in cases.into_iter().enumerate() {
+        let agent = seeded_agent(
+            &format!("agt_closed_{index}"),
+            AgentStatus::Ready,
+            202,
+            None,
+        );
+        let mut kinds = history(201);
+        *kinds.last_mut().unwrap() = terminal;
+        kinds.push(later);
+        insert_agent(&store, agent.clone(), kinds).await;
+        let replay = |after| {
+            begin(
+                state.clone(),
+                (caller(), None),
+                agent.id.clone(),
+                after,
+                true,
+                Some(ReplayRun {
+                    sequence: 3,
+                    resume: true,
+                }),
+                None,
+            )
+        };
+        let terminal = wire(replay(201).await).await;
+        assert!(
+            terminal.contains("CMA_REPLAY_BOUNDARY") && terminal.contains("\"boundaryCursor\":201")
+        );
+        assert!(ids(&terminal).is_empty());
+        assert_eq!(replay(202).await.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn turn_replay_closes_at_an_acknowledged_pending_approval() {
+    let (state, store) = conversation_fixture().await;
+    let agent = seeded_agent(
+        "agt_approval_boundary",
+        AgentStatus::WaitingApproval,
+        5,
+        Some(3),
+    );
+    let mut kinds = history(5);
+    *kinds.last_mut().unwrap() = AgentLogKind::ApprovalRequested {
+        approval_id: "approval".into(),
+        action: None,
+        detail: None,
+        runtime_locator: None,
+    };
+    insert_agent(&store, agent.clone(), kinds).await;
+    let resumed = wire(
+        begin(
+            state.with_bounded_replay(true),
+            (caller(), None),
+            agent.id,
+            5,
+            true,
+            Some(ReplayRun {
+                sequence: 3,
+                resume: true,
+            }),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert!(resumed.contains("CMA_REPLAY_BOUNDARY") && resumed.contains("pending_approval"));
+    assert!(ids(&resumed).is_empty());
+}
+
+#[tokio::test]
 async fn replay_crosses_pages_and_every_retained_cursor_keeps_exact_numbering() {
     use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
     let (state, store) = conversation_fixture().await;

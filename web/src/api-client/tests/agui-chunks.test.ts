@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentConversations, type AgentConversationEvent } from '../agui/index.js';
 import { resolveConfig } from '../config.js';
-import { ApiError, ProtocolError } from '../errors.js';
+import { ApiError, ProtocolError, TransportError } from '../errors.js';
 
 const agent = 'agt_stream';
 function frame(type: string, cursor?: number, fields: Record<string, unknown> = {}): string {
@@ -25,6 +25,42 @@ function harness() {
   };
 }
 afterEach(() => vi.useRealTimers());
+
+it.each(['terminal', 'pending_approval'])('accepts an acknowledged %s boundary', async (reason) => {
+  const h = harness();
+  h.fetch.mockResolvedValueOnce(
+    sse(
+      frame('CMA_REPLAY_BOUNDARY', undefined, {
+        runId: '7',
+        boundaryCursor: 9,
+        reason,
+      }),
+    ),
+  );
+  await h.client.replay(agent, { turnId: 7, lastSeqNo: 3, maxReconnects: 0, onEvent: h.onEvent });
+  expect(h.fetch).toHaveBeenCalledTimes(1);
+  expect(h.events).toEqual([]);
+});
+
+it.each([false, true])(
+  'rejects a finite SSE snapshot truncated after a prior frame: %s',
+  async (prior) => {
+    const h = harness();
+    const partial = 'data: {"type":"TEXT_MESSAGE_CONTENT"';
+    h.fetch.mockResolvedValueOnce(sse((prior ? frame('RUN_STARTED', 1) : '') + partial));
+    await expect(
+      h.client.replay(agent, { follow: false, onEvent: h.onEvent }),
+    ).rejects.toBeInstanceOf(TransportError);
+    expect(h.events.map(({ cursor }) => cursor)).toEqual(prior ? [1] : []);
+  },
+);
+
+it('accepts an empty finite SSE snapshot', async () => {
+  const h = harness();
+  h.fetch.mockResolvedValueOnce(sse(''));
+  await h.client.replay(agent, { follow: false, onEvent: h.onEvent });
+  expect(h.events).toEqual([]);
+});
 
 it.each([false, true])(
   'reassembles chunks without a run failure after interruption (read error: %s)',

@@ -43,6 +43,61 @@ pub(in crate::store) async fn fence_checkpoint_writer(
         .await
 }
 
+pub(in crate::store) fn require_checkpoint_replay_agent(
+    expected: &Agent,
+    actual: &Agent,
+    saved: &AgentMessageCheckpoint,
+    request: &AgentMessageCheckpoint,
+) -> Result<(), SandboxStoreError> {
+    if expected.id != actual.id
+        || expected.created_at != actual.created_at
+        || expected.creation_key != actual.creation_key
+        || expected.creation_fingerprint != actual.creation_fingerprint
+        || expected.operation_fence() != actual.operation_fence()
+        || expected.operation_lease() != actual.operation_lease()
+        || expected.status != actual.status
+        || !actual.status.is_live()
+        || expected.requested_stop_reason != actual.requested_stop_reason
+        || expected.conversation.turn_timeout != actual.conversation.turn_timeout
+        || expected.conversation.active_turn != actual.conversation.active_turn
+        || !saved.matches(actual)
+        || (request.outcome.turn_closed && request.after_seq != actual.conversation.last_seq)
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+pub(in crate::store) async fn fence_checkpoint_replay(
+    store: &MongoSandboxStore,
+    expected: &Agent,
+    next: &AgentMessageCheckpoint,
+    reanchor: bool,
+    scope: &mut TransactionScope<'_>,
+) -> Result<(), ApplyError> {
+    let row = scope
+        .find_one(&store.agents, doc! {"_id": expected.id.as_str()})
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    let saved = domain::checkpoint::read(&row).map_err(ApplyError::Domain)?;
+    let Some(saved) = saved.filter(|receipt| {
+        receipt.update_id == next.update_id && (!reanchor || receipt.after_seq >= next.after_seq)
+    }) else {
+        return Ok(());
+    };
+    let actual = read_agent(&row).map_err(ApplyError::Domain)?;
+    require_checkpoint_replay_agent(expected, &actual, &saved, next).map_err(ApplyError::Domain)?;
+    super::super::agent_capacity_recovery::source::fence_agent(
+        store,
+        &actual,
+        "agent_message_replay_fence",
+        scope.session(),
+    )
+    .await
+    .map_err(ApplyError::from)
+}
+
 pub(in crate::store) struct RetirementPublication<'a> {
     pub current: &'a Agent,
     pub next: &'a Agent,

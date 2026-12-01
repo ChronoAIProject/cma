@@ -200,15 +200,27 @@ async fn commit_inner(
                 }
             }
         }
-        let applied = Box::pin(scoped::checkpoint::apply(
-            store,
-            (&current, adoption.as_ref()),
-            previous.as_ref(),
-            &next,
-            mutation.as_ref(),
-            &authority,
-            &mut scope,
-        ))
+        let expected = matches!(authority, Authority::Live).then(|| {
+            mutation
+                .as_ref()
+                .map_or(&current, |mutation| &mutation.agent)
+        });
+        let applied = Box::pin(async {
+            if let Some(expected) = expected {
+                scoped::fence_checkpoint_replay(store, expected, &next, reanchor, &mut scope)
+                    .await?;
+            }
+            scoped::checkpoint::apply(
+                store,
+                (&current, adoption.as_ref()),
+                previous.as_ref(),
+                &next,
+                mutation.as_ref(),
+                &authority,
+                &mut scope,
+            )
+            .await
+        })
         .await;
         scope.release();
         let (outcome, publication) = match applied {
@@ -272,11 +284,12 @@ async fn commit_inner(
                     _ => None,
                 };
                 let observed = commit_is_observed();
+                let expected = expected.cloned();
                 let (confirmed, confirmed_at) =
                     wait_for_reconciliation("agent message commit", async move {
                         let confirmed = Box::pin(reconcile(
                             &store,
-                            &current.id,
+                            (&current.id, expected.as_ref()),
                             &next,
                             snapshot_time,
                             reanchor,
@@ -325,36 +338,7 @@ async fn commit_inner(
     Err(contention::exhausted(last_transient))
 }
 
-pub(in crate::store) fn replay(
-    actual: Option<&AgentMessageCheckpoint>,
-    next: &AgentMessageCheckpoint,
-) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
-    match actual.filter(|value| value.update_id == next.update_id) {
-        Some(recorded)
-            if recorded.update_fingerprint == next.update_fingerprint
-                && recorded.native_conversation_id == next.native_conversation_id
-                && recorded.runtime_generation == next.runtime_generation
-                && recorded.active_turn == next.active_turn
-                && recorded.output == next.output
-                && recorded.outcome == next.outcome =>
-        {
-            Ok(Some(recorded.outcome.clone()))
-        }
-        Some(_) => Err(SandboxStoreError::Conflict),
-        None => Ok(None),
-    }
-}
-
-pub(in crate::store) fn replay_at_anchor(
-    actual: Option<&AgentMessageCheckpoint>,
-    next: &AgentMessageCheckpoint,
-    require_anchor: bool,
-) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
-    if require_anchor && actual.is_none_or(|value| value.after_seq < next.after_seq) {
-        return Ok(None);
-    }
-    replay(actual, next)
-}
+pub(in crate::store) use super::publication::{replay, replay_at_anchor};
 
 pub(in crate::store) async fn write(
     store: &MongoSandboxStore,
@@ -440,13 +424,14 @@ pub(in crate::store) async fn write_from_row(
 
 async fn reconcile(
     store: &MongoSandboxStore,
-    id: &AgentId,
+    identity: (&AgentId, Option<&Agent>),
     next: &AgentMessageCheckpoint,
     snapshot_time: Timestamp,
     require_anchor: bool,
     capacity: Option<&layer2_core::sandbox::store::AgentConversationCapacitySettlement>,
     publication: Option<&ConversationReceipt>,
 ) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
+    let (id, expected) = identity;
     let mut session = snapshot_session(store, Some(snapshot_time)).await?;
     let row = store
         .agents
@@ -458,8 +443,16 @@ async fn reconcile(
     let Some(row) = row else {
         return Ok(None);
     };
-    read_agent(&row)?;
+    let agent = read_agent(&row)?;
     let actual = read(&row)?;
+    if let (Some(expected), Some(saved)) = (
+        expected,
+        actual
+            .as_ref()
+            .filter(|saved| saved.update_id == next.update_id),
+    ) {
+        scoped::require_checkpoint_replay_agent(expected, &agent, saved, next)?;
+    }
     if super::super::agent_log_segments::read_format(&row)?.is_some()
         && actual.as_ref() != Some(next)
     {
@@ -487,5 +480,9 @@ async fn reconcile(
             return Ok(None);
         }
     }
-    replay_at_anchor(actual.as_ref(), next, require_anchor)
+    let outcome = replay_at_anchor(actual.as_ref(), next, require_anchor)?;
+    if let Some(expected) = expected.filter(|_| outcome.is_some()) {
+        publication::require_current_replay(store, expected, next).await?;
+    }
+    Ok(outcome)
 }

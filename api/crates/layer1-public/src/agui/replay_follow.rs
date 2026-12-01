@@ -64,17 +64,19 @@ impl Following {
                         self.turn = turn_sequence;
                         found |= self.run == Some(entry.seq) && entry.seq == turn_sequence;
                     }
-                    if self.run == Some(self.turn)
-                        && matches!(
-                            kind,
-                            AgentLogKind::TurnCompleted { .. }
-                                | AgentLogKind::TurnFailed { .. }
-                                | AgentLogKind::TurnInterrupted { .. }
-                                | AgentLogKind::Stopped { .. }
-                                | AgentLogKind::Deleted
-                        )
-                    {
-                        terminal = Some(entry.seq);
+                    if found && terminal.is_none() && self.run == Some(self.turn) {
+                        let closes_turn = match &kind {
+                            AgentLogKind::TurnCompleted { turn_sequence }
+                            | AgentLogKind::TurnFailed { turn_sequence, .. }
+                            | AgentLogKind::TurnInterrupted { turn_sequence } => {
+                                *turn_sequence == self.turn
+                            }
+                            AgentLogKind::Stopped { .. } | AgentLogKind::Deleted => true,
+                            _ => false,
+                        };
+                        if closes_turn {
+                            terminal = Some(entry.seq);
+                        }
                     }
                     if matches!(kind, AgentLogKind::AgentMessage { .. }) {
                         self.committed_message_seq = entry.seq;
@@ -97,7 +99,19 @@ impl Following {
                     return Err(AgentReadError::InvalidPage.into());
                 }
                 if terminal == Some(self.after) {
-                    self.ended = true;
+                    self.queue_replay_boundary(turn, "terminal");
+                    return Ok(());
+                }
+                if self.header.as_ref().is_some_and(|header| {
+                    header.head == self.after && header.active_turn == Some(turn)
+                }) && self
+                    .approvals
+                    .clone()
+                    .into_entries()
+                    .iter()
+                    .any(|entry| matches!(entry.kind, AgentLogKind::ApprovalRequested { .. }))
+                {
+                    self.queue_replay_boundary(turn, "pending_approval");
                     return Ok(());
                 }
             }
@@ -117,6 +131,19 @@ impl Following {
             }
         }
         self.fill().await
+    }
+
+    fn queue_replay_boundary(&mut self, turn: u64, reason: &'static str) {
+        self.pending.push_back(AguiEvent {
+            kind: "CMA_REPLAY_BOUNDARY",
+            thread_id: self.id.to_string(),
+            run_id: turn.to_string(),
+            body: serde_json::json!({"boundaryCursor": self.after, "reason": reason}),
+            timestamp: None,
+            seq: None,
+            live: false,
+        });
+        self.ended = true;
     }
 
     async fn fill(&mut self) -> Result<(), OpenError> {

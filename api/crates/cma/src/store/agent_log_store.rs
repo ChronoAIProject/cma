@@ -170,13 +170,8 @@ pub(in crate::store) async fn point(
     point_at(store, id, seq, &head, &mut session).await
 }
 
-/// Resolve a per-turn position against the same Agent incarnation and durable
-/// head as the certified global point. A missing start index identifies older
-/// history, whose caller can continue through its existing ordered reader.
-#[allow(
-    dead_code,
-    reason = "Published before the authorized Layer 2 cursor port"
-)]
+/// Certify indexed turn coordinates in one snapshot. Old history can lack the index fields.
+#[allow(dead_code, reason = "Awaiting the authorized Layer 2 cursor port")]
 pub(in crate::store) async fn seek_turn(
     store: &MongoSandboxStore,
     agent: &layer2_core::sandbox::Agent,
@@ -225,7 +220,7 @@ pub(in crate::store) async fn seek_turn(
         return Err(SandboxStoreError::SequenceConflict);
     }
     let selected = if ordinal == 1 {
-        start
+        start.clone()
     } else {
         store
             .agent_log
@@ -246,6 +241,11 @@ pub(in crate::store) async fn seek_turn(
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     if selected.seq != sequence
+        || (sequence != turn
+            && point_at(store, &agent.id, turn, &head, &mut session)
+                .await?
+                .as_ref()
+                != Some(&start))
         || point_at(store, &agent.id, sequence, &head, &mut session)
             .await?
             .as_ref()

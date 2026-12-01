@@ -35,6 +35,9 @@ export async function* frames(
   });
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const reader = response.body.getReader();
+  let unfinished = false;
+  let nonemptyLine = false;
+  let previousCarriageReturn = false;
   try {
     while (true) {
       const { done, value } = await raceWithAbortSignal(signal, () => reader.read());
@@ -47,10 +50,27 @@ export async function* frames(
         } catch (cause) {
           throw new TransportError('AG-UI stream ended during a UTF-8 character', { cause });
         }
+        if (unfinished || nonemptyLine)
+          throw new TransportError('AG-UI stream ended before the SSE frame was complete');
         return;
       }
       try {
-        parser.feed(decoder.decode(value, { stream: true }));
+        const chunk = decoder.decode(value, { stream: true });
+        let start = 0;
+        for (const lineBreak of chunk.matchAll(/[\r\n]/g)) {
+          const end = lineBreak.index;
+          if (end > start || lineBreak[0] !== '\n' || !previousCarriageReturn) {
+            unfinished = nonemptyLine || end > start;
+            nonemptyLine = false;
+          }
+          previousCarriageReturn = lineBreak[0] === '\r';
+          start = end + 1;
+        }
+        if (start < chunk.length) {
+          nonemptyLine = true;
+          previousCarriageReturn = false;
+        }
+        parser.feed(chunk);
       } catch (cause) {
         throw new ProtocolError('AG-UI stream is not valid UTF-8 or SSE', { cause });
       }
