@@ -41,6 +41,7 @@ const taskActions = {
   working: 'working',
   waiting_approval: 'question',
   starting: 'preparing',
+  pausing: 'rest',
   paused: 'rest',
   interrupted: 'rest',
   stopped: 'rest',
