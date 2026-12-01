@@ -340,6 +340,14 @@ fn rendered_runtime_identity_covers_nonzero_generation_image_and_contract() {
     let first = deployment.render_runtime(&spec, 1).unwrap();
     let replacement = deployment.render_runtime(&spec, 2).unwrap();
 
+    assert_eq!(
+        SERVICE_CREDENTIAL_ENVIRONMENT_NAMES,
+        &["NYXID_URL", "NYXID_ACCESS_TOKEN"]
+    );
+    for rendered in [&first, &replacement] {
+        assert_eq!(rendered.env["NYXID_URL"], NYXID_PROXY_BASE_URL);
+        assert_eq!(rendered.env["NYXID_ACCESS_TOKEN"], PLACEHOLDER_CREDENTIAL);
+    }
     assert_eq!(first.metadata[RUNTIME_GENERATION_METADATA], "1");
     assert_eq!(replacement.metadata[RUNTIME_GENERATION_METADATA], "2");
     assert_eq!(replacement.env["CHRONO_RUNTIME_GENERATION"], "2");
