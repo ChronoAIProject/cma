@@ -2,59 +2,22 @@ use super::*;
 use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::sandbox_mongo_integration_tests::ready_conversation_fixture;
-use crate::store::MongoSandboxStore;
-use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, AgentLogStore, AgentStore, SandboxStore,
-};
-use layer2_core::sandbox::Agent;
-use mongodb::bson::Bson;
+use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, AgentLogStore, AgentStore};
 use std::time::SystemTime;
 
 const NOW: &str = "2026-11-05T00:00:00Z";
-
-async fn seed_retained_attachment(store: &MongoSandboxStore, agent: &Agent) {
-    let mut sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
-    let runtime = sandbox.runtime.as_mut().unwrap();
-    let boot_id = runtime
-        .boot_id
-        .get_or_insert_with(|| "a".repeat(32))
-        .clone();
-    let runtime_id = runtime.runtime_id.clone();
-    let provision_generation = i64::try_from(runtime.provision_generation.unwrap()).unwrap();
-    let prior_revision = sandbox.revision;
-    sandbox.revision += 1;
-    store.save_sandbox(prior_revision, sandbox).await.unwrap();
-    let written = store.agents.update_one(
-        doc! {"_id": agent.id.as_str(), "revision": i64::try_from(agent.revision).unwrap()},
-        doc! {"$set": {"runtime_attachment": {
-            "version": 1_i64,
-            "runtime_id": runtime_id,
-            "provision_generation": provision_generation,
-            "boot_id": boot_id,
-            "rt_op_id": "b".repeat(64),
-            "authority_fence": 7_i64,
-            "conversation_id": agent.conversation.conversation_id.as_deref().unwrap(),
-            "conversation_generation": i64::try_from(agent.conversation.runtime_generation.unwrap()).unwrap(),
-            "stream_id": Bson::Null,
-        }}},
-    ).await.unwrap();
-    assert_eq!(written.modified_count, 1);
-}
 
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch() {
     for pacing in [false, true] {
         let (client, name, off) = database().await;
-        let mut agent = ready_conversation_fixture(&off, "contained-durable-work").await;
+        let agent = ready_conversation_fixture(&off, "contained-durable-work").await;
         let original_conversation = agent.conversation.clone();
         let original_history = off.agent_log(&agent.id, 0, 10).await.unwrap();
         assert!(!original_history.is_empty());
-        let revision = agent.revision;
-        agent.work.settle(agent.updated_at.clone());
-        agent.revision += 1;
-        off.save_agent(revision, agent.clone()).await.unwrap();
-        seed_retained_attachment(&off, &agent).await;
+        assert!(agent.work.is_settled());
+        assert!(agent.operation_lease().is_none());
         let candidate = AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap();
         let now = SystemTime::UNIX_EPOCH
             + Duration::from_secs(layer2_core::seconds_from_rfc3339(NOW).unwrap());
@@ -80,6 +43,8 @@ async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch
             .unwrap()
             .unwrap();
         assert_eq!(original.agent, agent);
+        assert!(original.attachment.authority_fence > 0);
+        assert_eq!(original.attachment.authority_fence, agent.operation_fence());
         old.run(async {
             let ConnectionRetryAdmission::Due(observed) =
                 store.admit_connection_retry(&candidate, now).await.unwrap()
@@ -135,11 +100,7 @@ async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch
             .unwrap()
             .unwrap();
         assert_eq!(retained.attachment, original.attachment);
-        assert_eq!(retained.attachment.authority_fence, 7);
-        assert_eq!(
-            retained.agent.operation_lease(),
-            original.agent.operation_lease()
-        );
+        assert_eq!(retained.agent, original.agent);
         let ConnectionRetryAdmission::Due(expired) = store
             .admit_connection_retry(&candidate, now + delay)
             .await
