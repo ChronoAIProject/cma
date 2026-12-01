@@ -356,6 +356,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn two_replicas(
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_foreign_runtime_alias() {
     use super::fixtures::mongo::{contains_runtime, finish, reconciler, traced_mongo};
     use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::{SandboxStatus, SandboxWorkStep};
     use layer2_core::sandbox_shard_id;
     use mongodb::bson::{doc, Document};
 
@@ -426,9 +427,47 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_foreign_runtime_ali
     assert!(follower.binding_holds.protects_runtime(&advertised));
     assert!(!leader.binding_holds.protects_runtime(&advertised));
 
+    let mut settled = super::policy_tests::active(index + 128, false);
+    settled.status = SandboxStatus::Paused;
+    settled.runtime = None;
+    settled
+        .work
+        .schedule(SandboxWorkStep::None, settled.updated_at.clone());
+    let stale = leader
+        .adapter
+        .provision(&SandboxSpec {
+            sandbox_id: settled.id.to_string(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let stale_observation = leader
+        .adapter
+        .runtime_inventory()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.handle == stale)
+        .unwrap();
+    assert_eq!(stale_observation.sandbox_id, settled.id.as_str());
+    assert_eq!(
+        stale_observation.generation,
+        settled.lifecycle.runtime_generation_high_water
+    );
+    store.create_sandbox(settled.clone()).await.unwrap();
+    db.collection::<Document>("sandboxes")
+        .update_one(
+            doc! {"_id": settled.id.as_str()},
+            doc! {"$set": {"shard_id": i32::from(sandbox_shard_id(settled.id.as_str()))}},
+        )
+        .await
+        .unwrap();
+
     finish(&leader).await;
     assert!(contains_runtime(&leader, &alias).await);
     assert!(!contains_runtime(&leader, &control).await);
+    assert!(!contains_runtime(&leader, &stale).await);
     assert_eq!(store.get_sandbox(&owner.id).await.unwrap(), Some(owner));
+    assert_eq!(store.get_sandbox(&settled.id).await.unwrap(), Some(settled));
     db.drop().await.unwrap();
 }

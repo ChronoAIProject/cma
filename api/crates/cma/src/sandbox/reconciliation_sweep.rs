@@ -50,13 +50,37 @@ struct Sweep {
     pending_binding: Option<SandboxId>,
     runtime_index: usize,
     home_inventory: Option<HomeInventory>,
-    orphan_custody: Option<BindingResources>,
+    orphan_custody: Option<OrphanCustody>,
     scoped_binding_cursor: Option<ScopedCursor<String>>,
     candidates: VecDeque<SandboxId>,
     candidate_page: PageRequest,
     candidates_finished: bool,
     platform_stop: bool,
     explicit_updates_only: bool,
+}
+
+struct OrphanCustody {
+    storage: BindingResources,
+    bound_handles: HashSet<String>,
+}
+
+impl OrphanCustody {
+    fn from_authority(authority: &Authority, inventory: &[RuntimeObservation]) -> Self {
+        Self {
+            storage: BindingResources::from_global_authority(authority.items.values(), inventory),
+            bound_handles: authority
+                .items
+                .values()
+                .flat_map(|sandbox| {
+                    sandbox
+                        .runtime
+                        .iter()
+                        .chain(sandbox.lifecycle.suspended_runtime.as_deref())
+                })
+                .map(|binding| binding.runtime_id.clone())
+                .collect(),
+        }
+    }
 }
 
 impl Default for Sweep {
@@ -191,8 +215,8 @@ impl Sweep {
                     .await?;
                 let items = page.items.len() as u64;
                 if self.authority.accept(page)? {
-                    self.orphan_custody = Some(BindingResources::from_global_authority(
-                        self.authority.items.values(),
+                    self.orphan_custody = Some(OrphanCustody::from_authority(
+                        &self.authority,
                         &self.inventory,
                     ));
                     reconciler
@@ -276,8 +300,8 @@ impl Sweep {
                 reconciler.check_orphan_claim().await?;
                 let visited = page.items.len() as u64;
                 if self.authority.accept(page)? {
-                    self.orphan_custody = Some(BindingResources::from_global_authority(
-                        self.authority.items.values(),
+                    self.orphan_custody = Some(OrphanCustody::from_authority(
+                        &self.authority,
                         &self.inventory,
                     ));
                     self.authority = Authority::default();
@@ -293,7 +317,8 @@ impl Sweep {
                             .ok_or_else(|| {
                                 corrupt("orphan runtime scan requires complete durable custody")
                             })?
-                            .protects_runtime(observed)
+                            .bound_handles
+                            .contains(observed.handle.as_str())
                     } else {
                         false
                     };
@@ -324,7 +349,7 @@ impl Sweep {
                     let custody = self.orphan_custody.take().ok_or_else(|| {
                         corrupt("orphan home scan requires complete durable custody")
                     })?;
-                    self.home_inventory = Some(HomeInventory::new(lease, custody));
+                    self.home_inventory = Some(HomeInventory::new(lease, custody.storage));
                 }
                 let inventory = self.home_inventory.as_mut().expect("inventory initialized");
                 match inventory.advance(reconciler, reconciler).await? {
