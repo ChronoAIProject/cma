@@ -331,7 +331,6 @@ mod tests {
 #[cfg(test)]
 mod outbox_mongo_tests {
     use super::*;
-    use crate::agent_manager::relay::WorkKind;
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -342,11 +341,12 @@ mod outbox_mongo_tests {
                 home::HomeRelease,
                 worker::{OutboxDependencies, OutboxWorker},
             },
+            sandbox::native_retire::{RetirementOutcome, RetirementReceipt},
             store::outbox_debts::OutboxDebtStore,
             worker_supervision::Workers,
         };
         use layer2_core::{
-            sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree, SandboxId,
+            sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree, SandboxId, SubjectId,
         };
         use mongodb::{
             bson::{doc, Document},
@@ -357,16 +357,25 @@ mod outbox_mongo_tests {
         let uri =
             std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
         let client = Client::with_uri_str(uri).await.unwrap();
-        let db = client.database(&format!("s1_outbox_wake_{}", uuid::Uuid::new_v4().simple()));
+        let name = format!("s1_outbox_wake_{}", uuid::Uuid::new_v4().simple());
+        let db = client.database(&name);
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let writer = store.clone();
         let collection = cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
         db.create_collection(collection).await.unwrap();
         let rows = db.collection::<Document>(collection);
-        let sandbox = SandboxId("fixture-sandbox".into());
-        let operation = "fixture-retirement";
+        let receipt = RetirementReceipt {
+            sandbox_id: SandboxId("fixture-sandbox".into()),
+            owner: SubjectId("fixture-owner".into()),
+            op_id: "fixture-retirement".into(),
+            op_fence: 1,
+            accepted_at_ms: mongodb::bson::DateTime::now().timestamp_millis(),
+        };
+        let sandbox = receipt.sandbox_id.as_str();
+        let now = receipt.accepted_at_ms;
         let kind = CompensationDebtKind::ChannelUnbind;
-        let debt =
-            DeterministicKeyTree::new(sandbox.as_str(), operation, 1).compensation_debt_key(kind);
-        let now = mongodb::bson::DateTime::now().timestamp_millis();
+        let debt = DeterministicKeyTree::new(sandbox, &receipt.op_id, receipt.op_fence)
+            .compensation_debt_key(kind);
         let mut session = client.start_session().await.unwrap();
         session
             .start_transaction()
@@ -375,10 +384,11 @@ mod outbox_mongo_tests {
             .unwrap();
         rows.insert_one(doc! {
             "_id": &debt, "debt_key": &debt, "kind": kind.as_str(), "status": "pending",
-            "resource_kind": "sandbox", "resource_id": sandbox.as_str(),
-            "sandbox_id": sandbox.as_str(), "owner_id": "fixture-owner",
-            "shard_id": i32::from(sandbox_shard_id(sandbox.as_str())),
-            "op_id": operation, "op_fence": 1_i64, "attempts": 0_i64,
+            "resource_kind": "sandbox", "resource_id": sandbox,
+            "sandbox_id": sandbox, "owner_id": receipt.owner.as_str(),
+            "shard_id": i32::from(sandbox_shard_id(sandbox)),
+            "op_id": &receipt.op_id, "op_fence": i64::try_from(receipt.op_fence).unwrap(),
+            "attempts": 0_i64,
             "created_at_ms": now, "next_attempt_at_ms": now, "payload": {"targets": "malformed"},
         })
         .session(&mut session)
@@ -386,16 +396,15 @@ mod outbox_mongo_tests {
         .unwrap();
 
         let local = "fixture-member";
-        let (router, routing, member) =
-            standalone_routing(local, "https://example.invalid").unwrap();
-        let membership = ShardMembership {
-            source: ShardSource::Standalone(member),
-            router,
-            wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
-        };
+        let ShardRouting {
+            dispatch: routing,
+            membership,
+            ..
+        } = shard_routing(local, "https://example.invalid", None, &store).unwrap();
         let wake = membership
             .post_commit_wake(None, routing.clone(), local.into())
             .unwrap();
+        store.install_retirement_outbox_wake(wake).unwrap();
         let [_, _, _, outbox_wake] = membership.wakes.clone();
         let workers = Workers::new();
         let activity = workers.get("outbox");
@@ -404,7 +413,7 @@ mod outbox_mongo_tests {
             store: OutboxDebtStore::new(&db),
             routing,
             wake: outbox_wake,
-            retirement_wake: Arc::new(Notify::new()),
+            retirement_wake: store.sandbox_admitted.clone(),
             activity: activity.clone(),
             credentials: None,
             channels: None,
@@ -432,7 +441,7 @@ mod outbox_mongo_tests {
             .await
             .unwrap()
             .is_some());
-        wake.committed(&sandbox, WorkKind::Outbox);
+        writer.wake_outbox_after_retirement(&RetirementOutcome::Sealed(receipt));
         let observed = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Some(row) = rows
