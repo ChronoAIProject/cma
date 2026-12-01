@@ -1,10 +1,10 @@
 //! Operation execution after the supervisor's authorization and mutation gates.
-use layer3_adapter::wire::v4::RuntimeIdentity;
+use layer3_adapter::wire::v4::{MutationProvenance, MutationRefusal};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::mutation_ledger::{Fenced, Mutation};
+use crate::mutation_ledger::Fenced;
 
 impl Supervisor {
     pub(super) async fn execute(&self, request: RequestFrame) -> Result<ResponseFrame> {
@@ -104,140 +104,127 @@ impl Supervisor {
 pub(crate) struct MutationObservation {
     action: &'static str,
     operation_digest: String,
-    payload_digest: String,
+    payload_digest: Option<String>,
     boot: String,
-    home: String,
+    home: Option<String>,
+    runtime_generation: u64,
     slot_digest: Option<String>,
+    parent_scope_digest: Option<String>,
     fence: u64,
+    originating_fence: Option<u64>,
+    pub(crate) presented_owner_epoch: Option<u64>,
+    pub(crate) confirmed_owner_epoch: Option<u64>,
     started_at: std::time::Instant,
+    dispatcher: tracing::Dispatch,
+    recorded: bool,
 }
 
 impl MutationObservation {
     pub(crate) fn new(
-        mutation: &Mutation,
-        runtime: &RuntimeIdentity,
-        slot: Option<&str>,
+        supervisor: &Supervisor,
+        action: &'static str,
+        operation: &str,
         fence: u64,
+        provenance: Option<&MutationProvenance>,
+        fingerprint: Option<&[u8; 32]>,
+        slot: Option<&str>,
     ) -> Self {
+        fn digest(value: &str) -> String {
+            format!("{:x}", Sha256::digest(value.as_bytes()))
+        }
+
+        let parent = match slot {
+            Some(_) => provenance.and_then(|value| value.workspace_id.as_deref()),
+            None => Some(supervisor.config.sandbox_id.as_str()),
+        };
         Self {
-            action: mutation.action,
-            operation_digest: format!("{:x}", Sha256::digest(mutation.rt_op_id.as_bytes())),
-            payload_digest: crate::command::hex(&mutation.fingerprint),
-            boot: runtime.boot_id.clone(),
-            home: format!("{:x}", Sha256::digest(runtime.home_identity.as_bytes())),
-            slot_digest: slot.map(|slot| format!("{:x}", Sha256::digest(slot.as_bytes()))),
+            action,
+            operation_digest: digest(operation),
+            payload_digest: fingerprint.map(|value| crate::command::hex(value)),
+            boot: supervisor.boot_id().into(),
+            home: supervisor.config.home_identity.as_deref().map(digest),
+            runtime_generation: supervisor.config.generation,
+            slot_digest: slot.map(digest),
+            parent_scope_digest: parent.map(digest),
             fence,
+            originating_fence: provenance.map(|value| value.originating_fence),
+            presented_owner_epoch: None,
+            confirmed_owner_epoch: None,
             started_at: std::time::Instant::now(),
+            dispatcher: tracing::dispatcher::get_default(Clone::clone),
+            recorded: false,
         }
     }
 
-    pub(crate) fn record<R: Serialize>(&self, result: &Fenced<R>) {
-        if !tracing::enabled!(tracing::Level::INFO) {
-            return;
-        }
-        let duration_ms = self.started_at.elapsed().as_millis() as u64;
-        let (outcome_kind, outcome, digest) = match result {
-            Ok(Ok(receipt)) => ("receipt", "accepted", mutation_fingerprint(receipt)),
-            Ok(Err(refusal)) => ("refusal", "stale_fence", mutation_fingerprint(refusal)),
-            Err(error) => (
-                "runtime_failure",
-                error.code.as_str(),
-                mutation_fingerprint(&(&error.code, error.retryable)),
-            ),
-        };
-        let outcome_digest = digest.ok().map(|digest| crate::command::hex(&digest));
-        tracing::info!(
-            action = self.action,
-            operation_digest = self.operation_digest.as_str(),
-            payload_digest = self.payload_digest.as_str(),
-            boot = self.boot.as_str(),
-            home = self.home.as_str(),
-            slot_digest = self.slot_digest.as_deref(),
-            fence = self.fence,
-            outcome_kind,
-            outcome,
-            outcome_digest = outcome_digest.as_deref(),
-            duration_ms,
-            "runtime fenced mutation"
-        );
+    pub(crate) fn record<R: Serialize>(mut self, result: &Fenced<R>) {
+        self.recorded = true;
+        self.emit(result);
+    }
+
+    pub(crate) fn interrupted() -> RuntimeError {
+        RuntimeError::unavailable(
+            "runtime_mutation_interrupted",
+            "runtime mutation task ended unexpectedly",
+        )
+    }
+
+    fn emit<R: Serialize>(&self, result: &Fenced<R>) {
+        tracing::dispatcher::with_default(&self.dispatcher, || {
+            if !tracing::enabled!(tracing::Level::INFO) {
+                return;
+            }
+            let elapsed = self.started_at.elapsed();
+            let (outcome_kind, outcome, current_fence, digest) = match result {
+                Ok(Ok(receipt)) => (
+                    "receipt",
+                    "accepted",
+                    Some(self.fence),
+                    mutation_fingerprint(receipt),
+                ),
+                Ok(Err(refusal @ MutationRefusal::StaleFence { current_fence })) => (
+                    "refusal",
+                    "stale_fence",
+                    Some(*current_fence),
+                    mutation_fingerprint(refusal),
+                ),
+                Err(error) => (
+                    "runtime_failure",
+                    error.code.as_str(),
+                    None,
+                    mutation_fingerprint(&(&error.code, error.retryable)),
+                ),
+            };
+            let outcome_digest = digest.ok().map(|digest| crate::command::hex(&digest));
+            tracing::info!(
+                action = self.action,
+                operation_digest = self.operation_digest.as_str(),
+                payload_digest = self.payload_digest.as_deref(),
+                protocol_version = layer3_adapter::RUNTIME_CONTRACT_VERSION,
+                boot = self.boot.as_str(),
+                home = self.home.as_deref(),
+                runtime_generation = self.runtime_generation,
+                slot_digest = self.slot_digest.as_deref(),
+                parent_scope_digest = self.parent_scope_digest.as_deref(),
+                fence = self.fence,
+                originating_fence = self.originating_fence,
+                current_fence,
+                presented_owner_epoch = self.presented_owner_epoch,
+                confirmed_owner_epoch = self.confirmed_owner_epoch,
+                outcome_kind,
+                outcome,
+                outcome_digest = outcome_digest.as_deref(),
+                duration_ms = elapsed.as_millis() as u64,
+                duration_us = elapsed.as_micros() as u64,
+                "runtime fenced mutation"
+            );
+        });
     }
 }
 
-#[cfg(test)]
-mod mutation_observation_tests {
-    use super::*;
-    use crate::mutation_ledger::{Descendants, MutationLifetime, MutationScope};
-    use layer3_adapter::wire::v4::MutationRefusal;
-
-    #[derive(Clone, Default)]
-    struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Log {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
+impl Drop for MutationObservation {
+    fn drop(&mut self) {
+        if !self.recorded {
+            self.emit::<()>(&Err(Self::interrupted()));
         }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn runtime_mutation_observation_correlates_a_redacted_receipt_and_refusal() {
-        let slot = AgentSlot::new("fixture-private-slot");
-        let mutation = Mutation {
-            scope: MutationScope::AgentSlot {
-                workspace: "workspace".into(),
-                slot: slot.as_str().into(),
-            },
-            action: "open_agent",
-            rt_op_id: "a".repeat(64),
-            originating_fence: 1,
-            fingerprint: [2; 32],
-            descendants: Descendants::Preserve,
-            lifetime: MutationLifetime::Home,
-            historical_workspace: None,
-            historical_worktree: None,
-        };
-        let runtime = RuntimeIdentity {
-            sandbox_id: "fixture".into(),
-            generation: 1,
-            home_identity: "fixture-private-home".into(),
-            boot_id: "fixture-boot".into(),
-        };
-        let observation = MutationObservation::new(&mutation, &runtime, Some(slot.as_str()), 3);
-        let log = Log::default();
-        let writer = log.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .without_time()
-            .with_ansi(false)
-            .with_max_level(tracing::Level::INFO)
-            .with_writer(move || writer.clone())
-            .finish();
-        let receipt = "fixture-private-receipt";
-        let refusal = MutationRefusal::StaleFence { current_fence: 4 };
-        tracing::subscriber::with_default(subscriber, || {
-            observation.record(&Ok(Ok(receipt)));
-            let rejected: Fenced<&str> = Ok(Err(refusal.clone()));
-            observation.record(&rejected);
-        });
-        let output = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-        let lines: Vec<_> = output.lines().collect();
-        assert_eq!(lines.len(), 2);
-        for (line, kind, digest) in [
-            (lines[0], "receipt", mutation_fingerprint(&receipt).unwrap()),
-            (lines[1], "refusal", mutation_fingerprint(&refusal).unwrap()),
-        ] {
-            assert!(line.contains(&format!("outcome_kind=\"{kind}\"")), "{line}");
-            assert!(line.contains(&crate::command::hex(&digest)), "{line}");
-            assert!(
-                line.contains(observation.slot_digest.as_ref().unwrap()),
-                "{line}"
-            );
-            assert!(line.contains("fence=3"), "{line}");
-            assert!(!line.contains("fixture-private"), "{line}");
-        }
-        assert!(lines[1].contains("outcome=\"stale_fence\""));
     }
 }

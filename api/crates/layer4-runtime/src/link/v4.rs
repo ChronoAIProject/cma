@@ -7,23 +7,21 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use layer3_adapter::wire::{v4::*, FencedReceipt, FencedRequest};
+use layer3_adapter::wire::{v4::*, FencedRequest};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     failure::{Result, RuntimeError},
-    mutation_ledger::{Descendants, Fenced, Mutation, MutationLifetime},
+    mutation_ledger::Descendants,
     supervisor::{
-        mutation_fingerprint as fingerprint, MutationChecks, MutationExecutor, MutationObservation,
-        Supervisor,
+        mutation_fingerprint as fingerprint, MutationChecks, MutationExecutor, Supervisor,
     },
 };
 
-use super::{
-    credential_identity,
-    ownership::{invalid_target, MutationOwner, MutationTarget as Target},
-    respond, runtime_failure, IdentifiedPayload,
-};
+use super::{credential_identity, ownership::MutationTarget as Target, respond, IdentifiedPayload};
+
+mod dispatch;
+use dispatch::{dispatch, observe};
 
 pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>> {
     router
@@ -203,23 +201,21 @@ async fn purge(
     headers: HeaderMap,
     Json(request): Json<PurgeAgentSlotRequest>,
 ) -> Response {
+    let action = action!("purge_agent_slot", Preserve, true, purge_agent_slot_effect);
+    let target = Target::Slot(
+        request.request.slot.0.clone(),
+        request.request.worktree.clone(),
+    );
+    let fingerprint = fingerprint(&request.request);
     if slot != request.request.slot.as_str() {
-        return runtime_failure(RuntimeError::rejected(
+        let result = Err(RuntimeError::rejected(
             "runtime_slot_mismatch",
             "purge path and payload must identify the same slot",
         ));
+        observe(&supervisor, &request, &target, &fingerprint, action.name).record::<()>(&result);
+        return respond(result, std::convert::identity);
     }
-    let target = Target::Slot(slot, request.request.worktree.clone());
-    let fingerprint = fingerprint(&request.request);
-    direct(
-        supervisor,
-        headers,
-        request,
-        target,
-        fingerprint,
-        action!("purge_agent_slot", Preserve, true, purge_agent_slot_effect),
-    )
-    .await
+    direct(supervisor, headers, request, target, fingerprint, action).await
 }
 
 async fn reopen_batch(
@@ -383,89 +379,4 @@ where
         dispatch(supervisor, headers, request, target, fingerprint, action).await,
         std::convert::identity,
     )
-}
-
-async fn dispatch<P, R>(
-    supervisor: Arc<Supervisor>,
-    headers: HeaderMap,
-    request: FencedRequest<P>,
-    target: Target,
-    fingerprint: Result<[u8; 32]>,
-    Action {
-        name: action,
-        descendants,
-        home_bound,
-        effect,
-        checks,
-    }: Action<P, R>,
-) -> Fenced<FencedReceipt<R>>
-where
-    P: IdentifiedPayload + Send + 'static,
-    R: DeserializeOwned + Serialize + Send + 'static,
-{
-    let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
-    supervisor.verify_mutation_runtime(&provenance.runtime)?;
-    let target = target.resolve(&supervisor, provenance)?;
-    let slot = target.slot;
-    let owner = MutationOwner::from_headers(&headers, provenance, slot.clone())?;
-    let mutation = Mutation {
-        scope: target.scope,
-        action,
-        rt_op_id: request.request.rt_op_id().to_owned(),
-        originating_fence: provenance.originating_fence,
-        fingerprint: fingerprint?,
-        descendants,
-        lifetime: if home_bound {
-            MutationLifetime::Home
-        } else {
-            MutationLifetime::Runtime {
-                boot_id: provenance.runtime.boot_id.clone(),
-            }
-        },
-        historical_workspace: target.workspace,
-        historical_worktree: target.worktree,
-    };
-    let fence = request.authority_fence;
-    let observation =
-        MutationObservation::new(&mutation, &provenance.runtime, slot.as_deref(), fence);
-    // Accepted work retains its permit on HTTP cancellation. The next attempt
-    // must revalidate the receiver and current fence before reading its result.
-    let result = tokio::spawn(async move {
-        let result = async {
-            let session = owner.session(&supervisor).await?;
-            let payload = request.request;
-            let session = Some(&session);
-            match checks {
-                Some(checks) => {
-                    supervisor
-                        .dispatch_mutation_checked(
-                            fence,
-                            mutation,
-                            payload,
-                            session,
-                            effect,
-                            Some(checks),
-                        )
-                        .await
-                }
-                None => {
-                    supervisor
-                        .dispatch_mutation(fence, mutation, payload, session, effect)
-                        .await
-                }
-            }
-        }
-        .await;
-        observation.record(&result);
-        result
-    })
-    .await
-    .unwrap_or_else(|error| {
-        tracing::error!(%error, action, "runtime mutation task ended unexpectedly");
-        Err(RuntimeError::unavailable(
-            "runtime_mutation_interrupted",
-            "runtime mutation task ended unexpectedly",
-        ))
-    });
-    result.map(|result| result.map(|receipt| FencedReceipt::new(fence, receipt)))
 }

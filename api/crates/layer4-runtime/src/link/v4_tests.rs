@@ -34,7 +34,7 @@ impl Fixture {
         Self::new_with_supervisor().await.0
     }
 
-    async fn new_with_supervisor() -> (Self, Arc<Supervisor>) {
+    pub(super) async fn new_with_supervisor() -> (Self, Arc<Supervisor>) {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
