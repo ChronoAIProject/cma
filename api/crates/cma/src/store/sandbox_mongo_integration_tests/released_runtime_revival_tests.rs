@@ -1,7 +1,7 @@
 use super::command_ledger_tests::execution_tests::resource_execution::revival::revive_managed_sandbox;
 use crate::store::MongoSandboxStore;
-use crate::warm_pools::tests::runtime_pointer::released_source::{Call, ControlledSource};
-use layer3_adapter::ReleasedRuntime;
+use crate::warm_pools::tests::runtime_pointer::released_source::ControlledSource;
+use layer3_adapter::{ReleasedRuntime, ReleasedRuntimeSource};
 use std::sync::Arc;
 
 #[tokio::test]
@@ -11,20 +11,19 @@ async fn command_revival_recheck_uses_the_captured_runtime() {
     let current = release(2, 'c');
     let source = Arc::new(ControlledSource::new(first.clone()));
     source.advance_after_snapshot(current.clone());
+    assert_eq!(source.snapshot(), first);
+    assert_eq!(source.snapshot(), current);
+    source.take_calls();
+
     let (revived, original) = revive_managed_sandbox(source.clone()).await;
     assert_eq!(revived.lifecycle.home, original.lifecycle.home);
     assert_eq!(
-        revived.runtime_update_request().unwrap().target_version,
-        first.agent
+        revived.retained_runtime_binding(),
+        original.retained_runtime_binding()
     );
-    assert_eq!(snapshot_reads(&source), [Call::Snapshot(first.revision)]);
-
-    let (revived, _) = revive_managed_sandbox(source.clone()).await;
-    assert_eq!(
-        revived.runtime_update_request().unwrap().target_version,
-        current.agent
-    );
-    assert_eq!(snapshot_reads(&source), [Call::Snapshot(current.revision)]);
+    assert!(revived.runtime_update_request().is_none());
+    assert!(revived.pending_followup_update().is_none());
+    assert!(source.take_calls().is_empty());
 }
 
 impl MongoSandboxStore {
@@ -407,15 +406,7 @@ fn release(revision: u64, digest: char) -> ReleasedRuntime {
     }
 }
 
-fn snapshot_reads(source: &ControlledSource) -> Vec<Call> {
-    source
-        .take_calls()
-        .into_iter()
-        .filter(|call| matches!(call, Call::Snapshot(_)))
-        .collect()
-}
-
-fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
+pub(super) fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
     use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
     use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxWorkState, SandboxWorkStep};
     use layer3_adapter::agent_sandbox::{
