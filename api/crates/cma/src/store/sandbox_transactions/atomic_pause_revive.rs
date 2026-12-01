@@ -82,6 +82,178 @@ enum RetainedPermit {
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn publish_retained_pause_cancellation(
+        &self,
+        ctx: &OperationContext,
+        proof: crate::sandbox::worker::fenced_timeout::QuiescenceProof,
+        cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
+        at: &str,
+        prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::OperationResource;
+        use crate::store::agent_log_segments::{read_format, transaction_scope::TransactionScope};
+        use crate::store::agents::read_agent;
+        use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+        use crate::store::work_schema::sandbox_phase_filter;
+        use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
+        use layer2_core::sandbox::AgentStatus;
+
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
+            || !proof.matches(ctx)
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let id = ctx.resource_id();
+        let encode = |err: bson::error::Error| SandboxStoreError::Corrupt(err.to_string());
+        let encoded_proof = bson::serialize_to_bson(proof.observation()).map_err(encode)?;
+        let encoded_cause = bson::serialize_to_bson(&cause).map_err(encode)?;
+        let phase = OpExecPhase::FencingRollback;
+        let mut in_flight =
+            sandbox_phase_filter(SandboxStatus::Pausing.as_str(), ctx, phase, true)?;
+        in_flight.insert("op_rollback_cause", encoded_cause.clone());
+        let mut replay = sandbox_phase_filter(SandboxStatus::Active.as_str(), ctx, phase, false)?;
+        replay.insert("op_rollback_cause", encoded_cause);
+        replay.insert("op_rollback_proof", encoded_proof);
+
+        let phases = self.sandbox_phases(SandboxStatus::Pausing.as_str());
+        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
+        let mut scope = TransactionScope::start(&mut session)
+            .await
+            .map_err(db_unavailable)?;
+        let mut terminal = None;
+        let staged = async {
+            match self.retained_publication_fence(&mut scope, ctx).await? {
+                FenceCheck::Current => {}
+                FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+                FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+            }
+            let Some(row) = scope.find_one(&self.sandboxes, in_flight)
+                .await.map_err(ApplyError::Driver)? else {
+                let recorded = scope.find_projected(&self.sandboxes, replay, doc! {"_id": 1})
+                    .await.map_err(ApplyError::Driver)?.is_some();
+                return Ok(if recorded { Confirmed::Replayed(()) } else { Confirmed::Superseded });
+            };
+            let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+            let next = prepare(&current).map_err(ApplyError::Domain)?;
+            let children = scope.find_page(
+                &self.agents,
+                doc! {
+                    "sandbox_id": id,
+                    "status": "paused",
+                    "op_lease.op_kind": "pause_sandbox",
+                    "op_lease.op_id": &ctx.lease.op_id,
+                },
+                doc! {"_id": 1},
+                MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
+            ).await.map_err(ApplyError::Driver)?;
+            let mut legacy = Vec::new();
+            let mut parked = Vec::new();
+            let mut events = vec![SandboxEventKind::StatusChanged {
+                from: current.status,
+                to: next.status,
+            }];
+            for row in &children {
+                let agent = read_agent(row).map_err(ApplyError::Domain)?;
+                if agent.sandbox_id != current.id || agent.owner != current.owner {
+                    return Err(conflict());
+                }
+                let change = cancel_paused_agent(&agent, ctx.runtime_generation, at)?;
+                events.push(SandboxEventKind::AgentStatusChanged {
+                    agent_id: agent.id.clone(),
+                    from: AgentStatus::Paused,
+                    to: AgentStatus::Ready,
+                });
+                parked.push(agent.id.to_string());
+                if read_format(row).map_err(ApplyError::Domain)?.is_some() {
+                    self.publish_retained_agent_in_scope(
+                        &mut scope, &ctx.lease, &agent, &change, at, true,
+                    ).await?;
+                } else {
+                    legacy.push((row, agent, change));
+                }
+            }
+            let mutation = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
+            let write = phases.prepare_phase_r(
+                ctx,
+                proof,
+                cause,
+                doc! {"$set": mutation, "$unset": {"op_retry_at_ms": ""}},
+                doc! {
+                    "parked_agents": parked,
+                    "events": bson::serialize_to_bson(&events).map_err(encode)
+                        .map_err(ApplyError::Domain)?,
+                    "previous_revision": signed(current.revision, "Sandbox revision").map_err(corrupt)?,
+                },
+            ).map_err(ApplyError::Domain)?;
+            let session = scope.release();
+            let applied = phases.publish_terminal_in_session(&write, session).await?;
+            if applied != Confirmed::Applied(()) {
+                return Ok(applied);
+            }
+            for (row, agent, change) in legacy {
+                self.publish_legacy_retained_agent(session, row, &agent, &change, at).await?;
+            }
+            crate::store::sandbox_usage::save::record_saved(
+                self, session, &next, current.revision,
+            ).await?;
+            for event in events {
+                crate::store::sandbox_events::append_in_transaction(
+                    self, session, &next.id, at.to_owned(), event,
+                ).await?;
+            }
+            terminal = Some(write);
+            Ok(Confirmed::Applied(()))
+        }.await;
+        let result = match (staged, terminal) {
+            (Ok(Confirmed::Applied(())), Some(write)) => {
+                match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => Confirmed::Applied(()),
+                    CommitOutcome::Unknown(error) => {
+                        phases
+                            .confirm_terminal_commit(&session, &write, error)
+                            .await?
+                    }
+                    CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                        return Err(db_unavailable(error));
+                    }
+                }
+            }
+            (outcome, _) => {
+                session.abort_guarded().await.map_err(db_unavailable)?;
+                return outcome.map_err(domain_error);
+            }
+        };
+        self.agent_parent_ready.notify_waiters();
+        Ok(result)
+    }
+
+    async fn retained_publication_fence(
+        &self,
+        scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
+        ctx: &OperationContext,
+    ) -> Result<FenceCheck, ApplyError> {
+        let expected = signed(ctx.lease.op_fence, "operation fence").map_err(corrupt)?;
+        let row = scope
+            .find_projected(
+                &self.sandboxes,
+                doc! {"_id": ctx.resource_id()},
+                doc! {"op_lease.op_fence": 1},
+            )
+            .await
+            .map_err(ApplyError::Driver)?;
+        match row.as_ref().and_then(|row| row.get("op_lease")) {
+            None | Some(Bson::Null) => Ok(FenceCheck::Superseded),
+            Some(Bson::Document(lease)) => match lease.get("op_fence") {
+                Some(current) if numeric_matches(current, expected) => Ok(FenceCheck::Current),
+                Some(Bson::Int32(_) | Bson::Int64(_)) => Ok(FenceCheck::StaleFence),
+                _ => Err(corrupt("Sandbox operation fence is not an integer".into())),
+            },
+            Some(_) => Err(corrupt("Sandbox operation lease is not a document".into())),
+        }
+    }
+
     pub(crate) async fn publish_rolled_back_revive(
         &self,
         ctx: &OperationContext,
@@ -448,6 +620,19 @@ impl MongoSandboxStore {
         fields.insert("runtime_image", &runtime.runtime_version);
         fields.insert("op_pause_cause", cause);
         fields.insert("op_pause_eligible_at", eligible_at);
+        let original = crate::sandbox::worker::fenced_timeout::QuiescenceTarget::RetainedRuntime {
+            runtime_id: runtime.runtime_id.clone(),
+            boot_id: runtime.boot_id.clone().ok_or_else(conflict)?,
+            home_identity: next
+                .retained_home_recovery()
+                .ok_or_else(conflict)?
+                .home_identity
+                .clone(),
+        };
+        fields.insert(
+            "op_quiescence_target",
+            bson::serialize_to_bson(&original).map_err(|error| corrupt(error.to_string()))?,
+        );
         let lease = self
             .retained_successor(
                 &row,
@@ -878,25 +1063,10 @@ impl MongoSandboxStore {
             return Ok(Confirmed::Superseded);
         }
         let id = ctx.resource_id();
-        let fence = signed(ctx.lease.op_fence, "operation fence").map_err(corrupt)?;
-        // Only the fence projection is read before an operation receipt.
-        let fence_row = scope
-            .find_projected(
-                &self.sandboxes,
-                doc! {"_id": id},
-                doc! {"op_lease.op_fence": 1},
-            )
-            .await
-            .map_err(ApplyError::Driver)?;
-        let current_fence = fence_row
-            .as_ref()
-            .and_then(|row| row.get_document("op_lease").ok())
-            .and_then(|lease| lease.get("op_fence"));
-        match current_fence {
-            Some(value) if numeric_matches(value, fence) => {}
-            Some(Bson::Int32(_) | Bson::Int64(_)) => return Ok(Confirmed::StaleFence),
-            None | Some(Bson::Null) => return Ok(Confirmed::Superseded),
-            Some(_) => return Err(corrupt("Sandbox operation fence is not an integer".into())),
+        match self.retained_publication_fence(&mut scope, ctx).await? {
+            FenceCheck::Current => {}
+            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
         }
 
         let mut predicate = sandbox_phase_filter(
@@ -1975,6 +2145,43 @@ fn prepare_pause_agent(
         expected_revision: current.revision,
         agent,
         logs,
+    })
+}
+
+fn cancel_paused_agent(
+    current: &Agent,
+    generation: u64,
+    at: &str,
+) -> Result<layer2_core::sandbox::store::SandboxLifecycleAgentMutation, ApplyError> {
+    use layer2_core::sandbox::store::SandboxLifecycleAgentMutation;
+    use layer2_core::sandbox::{AgentLogKind, AgentStatus};
+
+    if current.status != AgentStatus::Paused
+        || current.conversation.runtime_generation != Some(generation)
+        || current.conversation.active_turn.is_some()
+        || current.conversation.turn_timeout.is_some()
+    {
+        return Err(conflict());
+    }
+    let mut agent = current.clone();
+    agent
+        .transition(AgentStatus::Ready, at.to_owned(), None)
+        .map_err(|error| corrupt(error.to_string()))?;
+    agent.conversation.last_seq = agent
+        .conversation
+        .last_seq
+        .checked_add(1)
+        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+    agent
+        .validate_conversation()
+        .map_err(|error| corrupt(error.to_string()))?;
+    Ok(SandboxLifecycleAgentMutation {
+        expected_revision: current.revision,
+        agent,
+        logs: vec![AgentLogKind::StatusChanged {
+            from: AgentStatus::Paused,
+            to: AgentStatus::Ready,
+        }],
     })
 }
 

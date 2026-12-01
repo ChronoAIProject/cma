@@ -501,7 +501,11 @@ impl SandboxWorker {
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         sandbox: &Sandbox,
-    ) -> Result<Option<RuntimeStatus>> {
+    ) -> Result<Option<crate::sandbox::worker::fenced_timeout::QuiescenceProof>> {
+        use crate::sandbox::worker::fenced_timeout::{
+            QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+        };
+
         if ctx.resource != OperationResource::Sandbox
             || ctx.sandbox_id != sandbox.id
             || ctx.lease.op_kind != MajorOpKind::PauseSandbox
@@ -528,13 +532,86 @@ impl SandboxWorker {
             Confirmed::Applied(None) | Confirmed::Replayed(None) => {}
             Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
         }
-        let (_, status) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
+        let (handle, status) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
             adapter,
             sandbox,
             &self.config.deployment_id,
         )
         .await?;
-        Ok(status.filter(|status| status.installation_ready && !status.restore_pending))
+        let Some(status) = status.filter(|status| {
+            status.installation_ready && status.credential_ready && !status.restore_pending
+        }) else {
+            return Ok(None);
+        };
+        Ok(QuiescenceProof::confirm(
+            ctx,
+            QuiescenceEvidence::RetainedRuntime {
+                authority: QuiescenceAuthority {
+                    action_key: ctx.quiescence_key().to_string(),
+                    runtime_generation: status.generation,
+                    owner_member: ctx.lease.owner_member.clone(),
+                    owner_epoch: ctx.owner_epoch,
+                },
+                runtime_id: handle.0,
+                boot_id: status.boot_id,
+                home_identity: status.home_identity,
+                suspend_dispatch_closed: true,
+                original_runtime_ready: true,
+            },
+        ))
+    }
+
+    pub(in crate::sandbox) async fn publish_cancelled_retained_pause(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        proof: crate::sandbox::worker::fenced_timeout::QuiescenceProof,
+        cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
+        at: &str,
+    ) -> std::result::Result<Confirmed<()>, layer2_core::sandbox::store::SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::QuiescenceEvidence;
+        use layer2_core::sandbox::store::SandboxStoreError;
+
+        let QuiescenceEvidence::RetainedRuntime {
+            runtime_id,
+            boot_id,
+            home_identity,
+            ..
+        } = proof.observation()
+        else {
+            return Err(SandboxStoreError::Conflict);
+        };
+        let runtime_id = runtime_id.clone();
+        let boot_id = boot_id.clone();
+        let home_identity = home_identity.clone();
+        store
+            .publish_retained_pause_cancellation(ctx, proof, cause, at, |current| {
+                let original = current
+                    .runtime
+                    .as_ref()
+                    .ok_or(SandboxStoreError::Conflict)?;
+                if current.status != SandboxStatus::Pausing
+                    || original.runtime_id != runtime_id
+                    || original.boot_id.as_deref() != Some(boot_id.as_str())
+                    || original.provision_generation != Some(ctx.runtime_generation)
+                    || current
+                        .retained_home_recovery()
+                        .is_none_or(|home| home.home_identity != home_identity)
+                    || layer2_core::seconds_from_rfc3339(at).is_none()
+                {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                let mut next = current.clone();
+                next.lifecycle.operation = None;
+                next.lifecycle.home_recovery = None;
+                next.lifecycle.paused_notice = None;
+                next.transition(SandboxStatus::Active, at.to_owned(), None)
+                    .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?;
+                next.validate()
+                    .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?;
+                Ok(next)
+            })
+            .await
     }
 
     /// The dispatcher supplies the image and generation from the fenced
