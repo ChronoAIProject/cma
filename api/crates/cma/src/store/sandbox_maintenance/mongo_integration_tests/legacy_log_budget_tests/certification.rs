@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::{AgentWorkStep, InactivityPauseRefusal};
+use layer2_core::sandbox::InactivityPauseRefusal;
 
 const PROOF: &str = "inactivity_log_proof_v1";
 
@@ -55,8 +55,8 @@ async fn dormant_legacy_log_certifies_across_sweeps_and_preview_is_read_only() {
     let f = TestStore::open().await;
     let (sandbox, agent) = seed(&f, "sbx_dormant_legacy", 257, |_| {}).await;
     let (recent, _) = seed(&f, "sbx_recent_publication", 3, |entries| {
-        entries[2].kind = AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection,
+        entries[2].kind = AgentLogKind::ModeChanged {
+            mode: "code".into(),
         };
         entries[2].appended_at = LATER.into();
     })
@@ -116,8 +116,8 @@ async fn dormant_legacy_certification_restarts_after_an_append_and_honours_sessi
     let mut entry = log(
         &agent,
         next.conversation.last_seq,
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection,
+        AgentLogKind::ModeChanged {
+            mode: "code".into(),
         },
     );
     entry.appended_at = LATER.into();

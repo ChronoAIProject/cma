@@ -222,7 +222,7 @@ fn preparing_workspace(harness: &Harness, name: &str, at: &str) -> Workspace {
     workspace.status = WorkspaceStatus::Preparing;
     workspace.ready_at = None;
     workspace.resolved_commit = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, at.into());
+    workspace.work = WorkspaceWorkState::pending(at.into());
     workspace
 }
 
@@ -308,7 +308,7 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop()
         agent
             .transition(AgentStatus::Stopped, at.clone(), Some(reason))
             .unwrap();
-        agent.work.schedule(AgentWorkStep::None, at.clone());
+        agent.work.settle(at.clone());
         store.save_agent(revision, agent.clone()).await.unwrap();
         agent
             .transition(AgentStatus::Deleted, at.clone(), None)

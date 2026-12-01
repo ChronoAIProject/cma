@@ -9,6 +9,13 @@ use layer2_core::sandbox::{InactivityPauseRefusal, Worktree, WorktreeStatus};
 const RECOVERY_AT: &str = "2026-09-05T00:27:00Z";
 const REPEATED_AT: &str = "2026-09-05T00:28:00Z";
 
+fn retained_connection_publication() -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({"type": "work_step_completed", "step": "publish_connection"}),
+        preparation_failure: None,
+    }
+}
+
 async fn recover(store: &MongoSandboxStore, agent: &Agent, at: &str) -> Agent {
     let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
     assert_eq!(
@@ -25,9 +32,7 @@ async fn recover(store: &MongoSandboxStore, agent: &Agent, at: &str) -> Agent {
         .unwrap();
     let fence = claimed.work.lease.as_ref().unwrap().fence;
     let mut next = claimed.clone();
-    next.work
-        .advance("reconnect", fence, AgentWorkStep::None, at.into())
-        .unwrap();
+    next.work.settle(at.into());
     next.updated_at = at.into();
     next.revision += 1;
     next.conversation.last_seq += 1;
@@ -41,9 +46,7 @@ async fn recover(store: &MongoSandboxStore, agent: &Agent, at: &str) -> Agent {
                 worktree: None,
                 appended_at: at.into(),
                 sandbox_event: None,
-                agent_logs: vec![AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::PublishConnection,
-                }],
+                agent_logs: vec![retained_connection_publication()],
             },
             AgentWorkPublicationParents {
                 sandbox_revision: 1,
@@ -61,12 +64,7 @@ async fn recover(store: &MongoSandboxStore, agent: &Agent, at: &str) -> Agent {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].seq, next.conversation.last_seq);
     assert_eq!(entries[0].appended_at, at);
-    assert_eq!(
-        entries[0].kind,
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection
-        }
-    );
+    assert_eq!(entries[0].kind, retained_connection_publication());
     next
 }
 
