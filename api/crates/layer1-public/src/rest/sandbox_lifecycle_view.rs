@@ -179,7 +179,7 @@ impl From<&Sandbox> for SandboxLifecycleView {
             pause: value.pause_eligibility().into(),
             revive: value.revive_eligibility().into(),
             operation: value
-                .current_operation_lease()
+                .in_flight_operation()
                 .and_then(SandboxLifecycleOperationView::from_lease),
         }
     }
@@ -279,6 +279,16 @@ mod tests {
                     result.result_due_at.as_deref(),
                     Some("1970-01-01T00:01:30Z")
                 );
+                if status == SandboxStatus::Retiring {
+                    let observed = layer2_core::sandbox::SandboxLifecycleResult::observe(
+                        &sandbox,
+                        Some("1970-01-01T00:00:10Z"),
+                        std::time::SystemTime::now(),
+                        false,
+                    )
+                    .unwrap();
+                    assert_eq!(SandboxLifecycleResultView::from(observed), result);
+                }
                 sandbox.hydrate_operation_lease(Some(successor));
                 let after = SandboxLifecycleView::from(&sandbox);
                 assert_eq!(after.operation, Some(operation));

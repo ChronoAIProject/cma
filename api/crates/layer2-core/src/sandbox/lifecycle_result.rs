@@ -10,24 +10,6 @@ pub use admission::SandboxLifecycleAdmission;
 
 pub const LIFECYCLE_RESULT_SECONDS: u64 = 90;
 
-impl Sandbox {
-    /// A settled resource retains its last lease as the write fence high-water.
-    pub fn current_operation_lease(&self) -> Option<&ActiveOpLease> {
-        self.operation_lease().filter(|lease| {
-            matches!(
-                (self.status, lease.op_kind),
-                (
-                    SandboxStatus::Provisioning,
-                    MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
-                ) | (SandboxStatus::Pausing, MajorOpKind::PauseSandbox)
-                    | (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox)
-                    | (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage)
-                    | (SandboxStatus::Retiring, MajorOpKind::RetireSandbox)
-            )
-        })
-    }
-}
-
 impl super::SandboxService {
     /// Rotations need no additional admission reads for the owner's inventory.
     pub fn rotation_lifecycle_result(
@@ -147,7 +129,7 @@ impl SandboxLifecycleResult {
     ) -> Option<Self> {
         if sandbox.status == SandboxStatus::Retiring {
             let exhausted = sandbox.retirement_retry_exhausted();
-            let lease = sandbox.current_operation_lease();
+            let lease = sandbox.in_flight_operation();
             let observation = if let Some(lease) = lease {
                 Self::from_lease(lease, now, exhausted)
             } else {
@@ -180,7 +162,7 @@ impl SandboxLifecycleResult {
                 .unwrap_or_else(Self::unknown_failure)
         } else {
             let parked = runtime_update_parked(sandbox);
-            let mut result = if let Some(lease) = sandbox.current_operation_lease() {
+            let mut result = if let Some(lease) = sandbox.in_flight_operation() {
                 Self::from_lease(lease, now, false)
             } else if parked {
                 Self::from_lease(sandbox.operation_lease()?, now, true)
@@ -301,7 +283,7 @@ fn retirement_admissible(sandbox: &Sandbox) -> bool {
 fn stalled_runtime_rotation(sandbox: &Sandbox) -> bool {
     sandbox.status == SandboxStatus::Rotating
         && sandbox
-            .current_operation_lease()
+            .in_flight_operation()
             .is_some_and(|lease| lease.phase == OpExecPhase::FencingRollback)
 }
 
