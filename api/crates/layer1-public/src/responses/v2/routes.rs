@@ -12,13 +12,12 @@ use axum::{
 };
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
-    sandbox::agent_io::CommandSubmissionSource,
+    sandbox::agent_io::{CommandAdmissionError, CommandLedgerError, CommandSubmissionSource},
     AgentId,
 };
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-
 type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
 
 #[path = "routes_authority.rs"]
@@ -53,8 +52,8 @@ pub(super) struct CreateV2ResponseRequest {
     responses(
         (status = 200, body = String, content_type = "text/event-stream"),
         (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
-        (status = 409, description = "Command conflict, including reuse of an idempotency key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope),
-        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope)
+        (status = 409, description = "Command admission conflict", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid request fields or reuse of a message key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope)
     )
 )]
 pub(super) async fn create(
@@ -72,8 +71,8 @@ pub(super) async fn create(
     responses(
         (status = 200, body = String, content_type = "text/event-stream"),
         (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
-        (status = 409, description = "Command conflict, including reuse of an idempotency key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope),
-        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope)
+        (status = 409, description = "Command admission conflict", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid request fields or reuse of a message key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope)
     )
 )]
 pub(super) async fn create_alias(
@@ -234,7 +233,7 @@ async fn submit(
         .as_ref()
         .filter(|_| submission.command.external_event().is_some())
         .and_then(|policy| policy.sender_context_revision);
-    if policy_revision.is_some() && submission.command.external_event().is_some() {
+    if policy_revision.is_some() {
         match tokio::time::timeout(
             std::time::Duration::from_secs(5),
             state.apply_sender_context(
@@ -272,13 +271,20 @@ async fn submit(
             )
             .await
     };
+    let retained_message = || {
+        state.commands.retained_binding_message(
+            &auth.context,
+            credential.value(),
+            &submission.agent_id,
+            &submission.idempotency_key,
+        )
+    };
     let admitted = match admission {
         Ok(value) => value,
-        Err(layer2_core::sandbox::agent_io::CommandAdmissionError::Ledger(
-            layer2_core::sandbox::agent_io::CommandLedgerError::IdempotencyConflict,
-        )) if binding
-            && policy_revision.is_none()
-            && submission.command.external_event().is_some() =>
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict))
+            if binding
+                && policy_revision.is_none()
+                && submission.command.external_event().is_some() =>
         {
             match state.replay_sender_context(&auth, &submission).await {
                 Ok(Some(replay)) => match state
@@ -295,18 +301,23 @@ async fn submit(
                     Ok(value) => value,
                     Err(value) => return error::binding_admission(value),
                 },
-                _ => {
-                    return error::binding_admission(
-                        layer2_core::sandbox::agent_io::CommandLedgerError::IdempotencyConflict
-                            .into(),
-                    )
-                }
+                Ok(None) => return error::retained_message_conflict(retained_message().await),
+                Err(response) => return *response,
             }
         }
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)) => {
+            return if binding {
+                error::admission(CommandLedgerError::IdempotencyConflict.into())
+            } else {
+                error::message_key_reused()
+            };
+        }
         Err(value) if binding => return error::binding_admission(value),
-        Err(layer2_core::sandbox::agent_io::CommandAdmissionError::Ledger(
-            layer2_core::sandbox::agent_io::CommandLedgerError::KnownAborted,
-        )) if headers.contains_key("idempotency-key") => return error::admission_aborted(),
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::KnownAborted))
+            if headers.contains_key("idempotency-key") =>
+        {
+            return error::admission_aborted()
+        }
         Err(value) => return error::admission(value),
     };
     let mut failures =
@@ -454,9 +465,6 @@ pub(super) async fn replay(
         authorization,
         status.receipt,
         after,
-        // Replay is already an established read path. Preserve its legacy
-        // cursor error contract while allowing submit to use the unbound
-        // header fast path; a bound replay still carries the known hint.
         status.turn_sequence.map(|_| true),
         failures,
     )

@@ -189,6 +189,13 @@ impl AgentCommandExecution for ResourceCommandExecution {
         {
             return CommandAttempt::Retry;
         }
+        // Authorization and lease readback can consume the remaining cancel
+        // window. A late attempt must leave the selected turn undisturbed.
+        if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
+            && current.queue_expired(&layer2_core::now_rfc3339())
+        {
+            return CommandAttempt::Reject(CommandFailureCode::QueueTimeout);
+        }
         match observe_command_preparation(
             &current,
             "command_execution",

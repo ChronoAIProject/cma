@@ -102,7 +102,7 @@ async fn dropped_stream_recovers_the_original_terminal_authority_failure() {
         Some(json!({"stream":true,"input":"Changed input"})),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["error"]["code"], "agent_command_key_conflict");
     let (status, _) = read_json(
         &f.router,

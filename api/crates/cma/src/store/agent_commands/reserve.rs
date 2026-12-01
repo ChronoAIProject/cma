@@ -1,7 +1,11 @@
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::work_claim_authority::without_ledger_maintenance;
 use layer2_core::sandbox::agent_io::{
-    validate_command_reservation, CommandLedgerError, CommandReservation, CommandReservationResult,
+    validate_command_reservation, AgentCommand, CommandLedgerError, CommandReservation,
+    CommandReservationResult,
+};
+use layer2_core::sandbox::lifecycle::{
+    admit, AdmissionDecision, AdmissionRequest, AdmissionState, AgentStatus, SandboxStatus,
 };
 use mongodb::bson::doc;
 use mongodb::ClientSession;
@@ -36,6 +40,33 @@ pub(in crate::store) async fn apply_with_cause(
     cause: layer2_core::admission::AdmissionCause,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
+    apply_reservation(store, request, cause, false, session).await
+}
+
+impl MongoSandboxStore {
+    /// Stage the first prompt in the session that creates the Starting Agent.
+    #[allow(dead_code, reason = "Published before the C3b startup transaction")]
+    pub async fn reserve_startup(
+        &self,
+        tx: &mut ClientSession,
+        request: &CommandReservation,
+        cause: layer2_core::admission::AdmissionCause,
+    ) -> Result<CommandReservationResult, ApplyError> {
+        request.validate()?;
+        if !matches!(request.envelope.command, AgentCommand::Message { .. }) {
+            return Err(CommandLedgerError::Invalid.into());
+        }
+        apply_reservation(self, request, cause, true, tx).await
+    }
+}
+
+async fn apply_reservation(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    cause: layer2_core::admission::AdmissionCause,
+    pending_startup: bool,
+    session: &mut ClientSession,
+) -> Result<CommandReservationResult, ApplyError> {
     store
         .bindings
         .conversation_authority(request.binding.as_ref(), session)
@@ -47,12 +78,16 @@ pub(in crate::store) async fn apply_with_cause(
     } else {
         cause
     };
+    let agent_id = &request.envelope.agent_id;
     if let Some(existing) = store
         .agent_commands
         .find_one(doc! { "scope": request.scope(), "key_sha256": &request.key_sha256 })
         .session(&mut *session)
         .await?
     {
+        if pending_startup {
+            super::binding::verify_startup_replay(store, agent_id, &existing, session).await?;
+        }
         return Ok(request.replay(records::read(&existing)?)?);
     }
     if let Some(key) = request.envelope.external_event_key() {
@@ -69,31 +104,62 @@ pub(in crate::store) async fn apply_with_cause(
     store.bindings.current_input(request, session).await?;
     let agent_row = store
         .agents
-        .find_one(doc! { "_id": request.envelope.agent_id.as_str() })
+        .find_one(doc! { "_id": agent_id.as_str() })
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
     // Already accepted scope/key replay returned above. Controls for accepted
     // turns keep their existing validation; only new messages are closed.
-    if matches!(
-        request.envelope.command,
-        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-    ) && agent_row.contains_key("channel_reuse_cleanup_admission")
+    if matches!(request.envelope.command, AgentCommand::Message { .. })
+        && agent_row.contains_key("channel_reuse_cleanup_admission")
     {
         return Err(CommandLedgerError::NotAdmissible.into());
     }
     let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
-    let parent = store
+    if pending_startup {
+        if agent_row.get_str("status").ok() != Some(AgentStatus::Starting.as_str()) {
+            return Err(CommandLedgerError::NotAdmissible.into());
+        }
+        if store
+            .agent_commands
+            .find_one(doc! {
+                "agent_id": agent.id.as_str(), "status": records::PENDING_STARTUP,
+            })
+            .projection(doc! {"_id": 1})
+            .session(&mut *session)
+            .await?
+            .is_some()
+        {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+    }
+    let parent_row = store
         .sandboxes
         .find_one(doc! { "_id": agent.sandbox_id.as_str() })
         .session(&mut *session)
         .await?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?
         .ok_or(CommandLedgerError::NotFound)?;
+    let parent = read_sandbox(&parent_row).map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation(request, &agent, &parent)?;
+    if matches!(request.envelope.command, AgentCommand::Message { .. }) {
+        let status = |row: &mongodb::bson::Document| {
+            row.get("status")
+                .cloned()
+                .ok_or(CommandLedgerError::Corrupt)
+        };
+        let parent_status: SandboxStatus =
+            mongodb::bson::deserialize_from_bson(status(&parent_row)?)
+                .map_err(|_| CommandLedgerError::NotAdmissible)?;
+        let agent_status: AgentStatus = mongodb::bson::deserialize_from_bson(status(&agent_row)?)
+            .map_err(|_| CommandLedgerError::Corrupt)?;
+        if admit(
+            AdmissionState::new(parent_status),
+            AdmissionRequest::Turn(agent_status),
+        ) != AdmissionDecision::Admit
+        {
+            return Err(CommandLedgerError::NotAdmissible.into());
+        }
+    }
     if agent.bootstrap_operation(&parent).is_some() {
         let workspace = store
             .workspaces
@@ -143,24 +209,6 @@ pub(in crate::store) async fn apply_with_cause(
         policy.as_ref(),
     )?;
 
-    if matches!(
-        request.envelope.command,
-        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-    ) {
-        let now = layer2_core::seconds_from_rfc3339(&request.admitted_at)
-            .ok_or(CommandLedgerError::Invalid)?;
-        super::super::budget::reserve_command(
-            store,
-            &agent,
-            request.envelope.command_id.as_str(),
-            now,
-            cause,
-            request.binding.is_some(),
-            session,
-        )
-        .await?;
-    }
-
     // Real writes serialize resource retirement and policy changes against the observation. These
     // additive top-level fences do not change the old aggregate wire records.
     super::super::agent_log_segments::ordinary::source(store, &agent, &agent_row, session)
@@ -209,7 +257,7 @@ pub(in crate::store) async fn apply_with_cause(
     let waiting = store
         .agent_commands
         .count_documents(doc! { "agent_id": agent.id.as_str(), "$or": [
-            {"status": "queued"},
+            {"status": {"$in": ["queued", records::ADMITTED, records::PENDING_STARTUP]}},
             {"status": "waiting_action", "channel_admission.execution_hold": "worker_unavailable"},
             {"status": "waiting_action", "channel_control_admission.execution_hold": "worker_unavailable"}
         ] })
@@ -217,6 +265,20 @@ pub(in crate::store) async fn apply_with_cause(
         .await?;
     if waiting >= u64::from(request.queue_capacity) {
         return Err(CommandLedgerError::QueueFull.into());
+    }
+    if matches!(request.envelope.command, AgentCommand::Message { .. }) {
+        let now = layer2_core::seconds_from_rfc3339(&request.admitted_at)
+            .ok_or(CommandLedgerError::Invalid)?;
+        super::super::budget::reserve_command(
+            store,
+            &agent,
+            request.envelope.command_id.as_str(),
+            now,
+            cause,
+            request.binding.is_some(),
+            session,
+        )
+        .await?;
     }
     if let Some(expected) =
         layer2_core::sandbox::agent_io::AnswerContext::from_command(&request.envelope.command)?
@@ -381,9 +443,18 @@ pub(in crate::store) async fn apply_with_cause(
         )?;
         super::audit::append(store, &audit, session).await?;
     }
+    let document = super::binding::admission_document(
+        store,
+        &agent_row,
+        &parent_row,
+        &record,
+        pending_startup,
+        session,
+    )
+    .await?;
     store
         .agent_commands
-        .insert_one(records::document(&record)?)
+        .insert_one(document)
         .session(session)
         .await?;
     Ok(CommandReservationResult::Created(Box::new(record)))
