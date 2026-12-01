@@ -22,8 +22,8 @@ use crate::sandbox::native_retire::{
 };
 
 use crate::store::native_retirement_action::{
-    advance_past_migrated_debt, debt_writer_error, retirement_origin_fence, settled_home_fields,
-    slot_release_origin, validate_expected_debts,
+    advance_past_migrated_debt, debt_writer_error, settled_home_fields, slot_release_origin,
+    validate_expected_debts,
 };
 use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
 pub(in crate::store) use crate::store::retirement_archive::retirement_allows_removal;
@@ -79,6 +79,22 @@ impl Parent {
 
     pub(in crate::store) fn archive_pending(&self) -> Result<bool, ApplyError> {
         crate::store::retirement_archive::archive_pending(&self.row).map_err(corrupt)
+    }
+}
+
+pub(in crate::store) fn retirement_origin_fence(
+    row: &Document,
+    lease: &ActiveOpLease,
+) -> Result<u64, ApplyError> {
+    match row
+        .get_document("op_lease")
+        .map_err(corrupt)?
+        .get("admitted_fence")
+    {
+        None => Ok(lease.op_fence),
+        Some(Bson::Int64(fence)) => u64::try_from(*fence).map_err(corrupt),
+        Some(Bson::Int32(fence)) => u64::try_from(*fence).map_err(corrupt),
+        Some(_) => Err(corrupt("retirement admission fence is invalid")),
     }
 }
 
