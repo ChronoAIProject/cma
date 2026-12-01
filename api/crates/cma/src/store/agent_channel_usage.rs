@@ -337,7 +337,9 @@ pub(super) async fn exercise_observed_use(
         .update_one(
             agent_filter.clone(),
             doc! {"$set":{
-                "runtime_generation":1_i64,"record.conversation.runtime_generation":1_i64,
+                "runtime_generation":1_i64,
+                "record.conversation.runtime_generation":1_i64,
+                "record.conversation.conversation_id":"fixture-conversation",
             }},
         )
         .await
@@ -352,11 +354,13 @@ pub(super) async fn exercise_observed_use(
     // attached to generation 2 yet.
     for stale_generation in [1, 2] {
         start_transaction(&mut session).await.unwrap();
-        assert!(matches!(
+        let result =
             apply_with_runtime_generation(store, request, Some(stale_generation), &mut session)
-                .await,
-            Err(UsageError::Domain(SandboxStoreError::Conflict))
-        ));
+                .await;
+        assert!(
+            matches!(result, Err(UsageError::Domain(SandboxStoreError::Conflict))),
+            "{result:?}"
+        );
         session.abort_transaction().await.unwrap();
     }
     store
