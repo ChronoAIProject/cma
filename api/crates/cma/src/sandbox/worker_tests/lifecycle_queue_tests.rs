@@ -413,7 +413,10 @@ pub(super) mod b3_mongo_contracts {
             Confirmed::Applied(cause)
         );
         let peer = mongodb::Client::with_uri_str(&uri).await.unwrap();
-        let readback = Arc::new(MongoSandboxStore::open(&peer, &database).await.unwrap());
+        let command_wake = Arc::new(tokio::sync::Notify::new());
+        let mut restarted_store = MongoSandboxStore::open(&peer, &database).await.unwrap();
+        restarted_store.agent_command_admitted = Some(command_wake.clone());
+        let readback = Arc::new(restarted_store);
         let current = readback.get_sandbox(&active.id).await.unwrap().unwrap();
         let parked = readback.get_agent(&live.id).await.unwrap().unwrap();
         assert_eq!(parked.status, AgentStatus::Paused);
@@ -480,9 +483,13 @@ pub(super) mod b3_mongo_contracts {
         assert_eq!(released.receipt, command.receipt);
         assert_eq!(released.queue_deadline, command.queue_deadline);
         assert_eq!(released.work, command.work);
+        assert_eq!(released.revision, command.revision + 1);
         let row = commands.find_one(command_filter).await.unwrap().unwrap();
         assert_eq!(row.get_str("status").unwrap(), "queued");
         assert!(row.get("wake_after_pause").is_none());
+        tokio::time::timeout(Duration::from_secs(1), command_wake.notified())
+            .await
+            .expect("confirmed Pause cancellation wakes the command scheduler");
         for agent in terminal_agents {
             assert_eq!(readback.get_agent(&agent.id).await.unwrap(), Some(agent));
         }

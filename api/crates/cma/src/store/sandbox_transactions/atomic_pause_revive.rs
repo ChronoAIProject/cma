@@ -252,7 +252,7 @@ impl MongoSandboxStore {
             for (row, agent, change) in legacy {
                 self.publish_legacy_retained_agent(session, row, &agent, &change, at).await?;
             }
-            self.release_cancelled_pause(
+            let released_commands = self.release_cancelled_pause(
                 session,
                 PauseAdmission { sandbox_id: &next.id, lease: &ctx.lease },
             ).await.map_err(command_apply_error)?;
@@ -264,28 +264,34 @@ impl MongoSandboxStore {
                     self, session, &next.id, at.to_owned(), event,
                 ).await?;
             }
-            terminal = Some(write);
+            terminal = Some((write, released_commands));
             Ok(Confirmed::Applied(()))
         }.await;
-        let result = match (staged, terminal) {
-            (Ok(Confirmed::Applied(())), Some(write)) => {
-                match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => Confirmed::Applied(()),
-                    CommitOutcome::Unknown(error) => {
-                        phases
-                            .confirm_terminal_commit(&session, &write, error)
-                            .await?
-                    }
-                    CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                        return Err(db_unavailable(error));
-                    }
-                }
-            }
+        let (write, released_commands) = match (staged, terminal) {
+            (Ok(Confirmed::Applied(())), Some(result)) => result,
             (outcome, _) => {
                 session.abort_guarded().await.map_err(db_unavailable)?;
                 return outcome.map_err(domain_error);
             }
         };
+        let result = match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => Confirmed::Applied(()),
+            CommitOutcome::Unknown(error) => {
+                phases
+                    .confirm_terminal_commit(&session, &write, error)
+                    .await?
+            }
+            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                return Err(db_unavailable(error));
+            }
+        };
+        if let Some(wake) = self
+            .agent_command_admitted
+            .as_ref()
+            .filter(|_| released_commands > 0)
+        {
+            wake.notify_one();
+        }
         self.agent_parent_ready.notify_waiters();
         Ok(result)
     }
