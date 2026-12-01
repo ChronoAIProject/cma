@@ -257,5 +257,5 @@ async fn uncommitted_write_never_wakes() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_poke_is_recovered_within_three_seconds() {
-    crate::sandbox::exercise_scoped_sandbox_discovery_after_lost_wake().await;
+    crate::sandbox::worker::exercise_scoped_sandbox_discovery_after_lost_wake().await;
 }
