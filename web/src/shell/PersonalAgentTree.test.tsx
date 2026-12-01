@@ -47,6 +47,14 @@ function tree(
   );
 }
 
+it('exposes task group names without standalone headings inside the tree', () => {
+  render(tree(vi.fn()));
+  const navigation = within(screen.getByRole('tree', { name: 'Personal Agents' }));
+  expect(navigation.getAllByRole('group')[0]).toHaveAccessibleName();
+  expect(navigation.getAllByRole('treeitem')).toHaveLength(2);
+  expect(navigation.queryByRole('heading')).not.toBeInTheDocument();
+});
+
 describe('PersonalAgentTree list preparation', () => {
   it('prepares only the Agent with the most recent task activity and releases on unmount', () => {
     const onAgentIntent = vi.fn();
