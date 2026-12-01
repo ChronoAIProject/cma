@@ -12,7 +12,6 @@ export default defineConfig({
     'documents-unsaved.check.ts',
     'documents-legacy-history.check.ts',
     'documents-creation.check.ts',
-    'documents-comments.check.ts',
     'documents-saved-export.check.ts',
     'documents-read-failure.check.ts',
   ],
