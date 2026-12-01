@@ -4,6 +4,7 @@ use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentStore, InMemorySandboxStore,
     SandboxLifecycleCommand, SandboxLifecycleCommandStore, SandboxMutationGuard, SandboxStore,
+    SandboxWorkerStore,
 };
 use crate::sandbox::*;
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
@@ -79,8 +80,8 @@ fn loss_before_first_snapshot_pins_original_disk_without_inventing_an_archive() 
     assert_eq!(restored, value);
 }
 
-#[test]
-fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
+#[tokio::test]
+async fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
     let mut value = sandbox();
     let historical = checkpoint(1, IDLE_AT);
     value.lifecycle.checkpoints.latest = Some(historical.clone());
@@ -125,7 +126,22 @@ fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
     assert!(value.runtime.is_none());
     assert!(value.in_flight_operation().is_none());
     assert!(value.retained_home_recovery().is_none());
-    assert!(!value.work.is_due(NOW));
+    value.revision = 1;
+    value.validate().unwrap();
+    let store = InMemorySandboxStore::default();
+    store.create_sandbox(value.clone()).await.unwrap();
+    assert!(store.due_sandbox_work(NOW, 10).await.unwrap().is_empty());
+    assert!(store
+        .claim_sandbox_work(
+            &value.id,
+            "recovery-worker",
+            NOW.into(),
+            "2026-09-05T00:31:01Z".into(),
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.get_sandbox(&value.id).await.unwrap(), Some(value));
 }
 
 #[test]
