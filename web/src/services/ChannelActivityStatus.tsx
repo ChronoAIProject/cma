@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
 import type { ActivityConsumer, ChannelActivityFeed } from './useChannelActivity';
@@ -52,9 +53,11 @@ export function ActivityConnection({
   retry,
   refresh = false,
 }: Pick<ChannelActivityFeed, 'connection' | 'retry'> & { readonly refresh?: boolean }) {
+  const status = useRef<HTMLSpanElement>(null);
+  const busy = connection === 'connecting' || connection === 'reconnecting';
   return (
     <div className="channel-activity__connection">
-      <span role="status">
+      <span role="status" ref={status} tabIndex={refresh ? undefined : -1}>
         {connection === 'live'
           ? 'Live activity'
           : connection === 'connecting'
@@ -69,8 +72,12 @@ export function ActivityConnection({
           size="sm"
           variant={refresh ? 'primary' : 'ghost'}
           icon={<IconRefreshOutline16 />}
-          disabled={connection === 'connecting' || connection === 'reconnecting'}
-          onClick={retry}
+          aria-disabled={busy || undefined}
+          onClick={() => {
+            if (busy) return;
+            if (!refresh) status.current?.focus();
+            retry();
+          }}
         >
           {refresh ? 'Refresh activity' : 'Reconnect activity'}
         </Button>

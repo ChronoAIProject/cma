@@ -1,4 +1,4 @@
-use super::{ExecutionError, Journal, Lease};
+use super::{ExecutionError, FrozenTurn, Journal, Lease};
 use crate::{
     ingress::routing_store::{AdmittedPlan, EventIdentity, StoredTarget},
     providers::{RecoveryEvent, ResponsesEvent},
@@ -20,8 +20,10 @@ impl Journal {
         target: &StoredTarget,
         lease: &mut Lease,
         frame: &RecoveryEvent,
+        body: &FrozenTurn,
     ) -> Result<(), ExecutionError> {
-        self.retain_execution(plan, target, lease, frame).await?;
+        self.retain_execution(plan, target, lease, frame, body)
+            .await?;
         self.acknowledge_delivery(lease, &frame.response_id, frame.sequence_number)
             .await?;
         let _ = self
@@ -36,6 +38,7 @@ impl Journal {
         target: &StoredTarget,
         lease: &mut Lease,
         frame: &RecoveryEvent,
+        body: &FrozenTurn,
     ) -> Result<(), ExecutionError> {
         if self.activity.is_none() || !matches!(frame.event, ResponsesEvent::Completed { .. }) {
             return Ok(());
@@ -65,6 +68,10 @@ impl Journal {
             event_id: plan.identity.event_id.to_string(),
             consumer_id: target.launch.consumer.to_string(),
             response_id: frame.response_id.clone(),
+            command_id: body
+                .execution_binding
+                .as_ref()
+                .map(|binding| binding.command_id.clone()),
         };
         let Some(attribution) = verified_change(verifier, &scope, &frame.event)
             .and_then(|change| change.execution_attribution)

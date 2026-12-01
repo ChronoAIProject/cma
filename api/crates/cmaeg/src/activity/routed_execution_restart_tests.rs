@@ -72,6 +72,7 @@ async fn routed_execution_receipt_recovers_from_activity_outage_without_replayin
             event_id: identity.event_id.to_string(),
             consumer_id: consumer,
             response_id: "resp_accepted".into(),
+            command_id: None,
         }),
         activity: records.memory.clone(),
         calls: AtomicUsize::new(0),

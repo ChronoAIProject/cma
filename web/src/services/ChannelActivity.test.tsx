@@ -368,7 +368,10 @@ it('keeps native recoverable reconnects alive beyond five errors and accepts the
     expect(screen.getByText('Reconnecting live activity…')).toBeVisible();
   }
   expect(screen.getByText('Queued')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh activity' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   act(() => feed.snapshot(snapshot('produced')));
   expect(screen.getByText('Live activity')).toBeVisible();
   expect(screen.getByText('Response produced', { selector: 'span' })).toBeVisible();
@@ -447,12 +450,19 @@ it('refreshes the same read-only stream once and disables refresh until a snapsh
   await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
   expect(Feed.instances[0]!.closed).toBe(true);
   expect(Feed.instances[1]!.url).toBe(Feed.instances[0]!.url);
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh activity' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   expect(screen.getByText('event-one')).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(screen.getByRole('button', { name: 'Refresh activity' })).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
   expect(Feed.instances).toHaveLength(2);
   act(() => Feed.instances[1]!.snapshot(snapshot('produced')));
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Refresh activity' })).not.toHaveAttribute(
+    'aria-disabled',
+  );
+  expect(screen.getByRole('button', { name: 'Refresh activity' })).toHaveFocus();
   rerender(<ChannelActivity owner="owner" channelId="second" active />);
   expect(Feed.instances[1]!.closed).toBe(true);
   expect(screen.queryByText('event-one')).not.toBeInTheDocument();

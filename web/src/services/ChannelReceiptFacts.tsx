@@ -180,7 +180,11 @@ export function ChannelReceiptFacts({
           </div>
           {consumer.execution_reference ? (
             <div>
-              <dt>Provider execution reference</dt>
+              <dt>
+                {consumer.provider === 'nyxbot'
+                  ? 'Verified NyxBot executor'
+                  : 'Provider execution reference'}
+              </dt>
               <dd>{consumer.execution_reference}</dd>
             </div>
           ) : null}

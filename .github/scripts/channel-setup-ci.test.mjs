@@ -77,6 +77,27 @@ test("omitted execution, filtered tests, retries and reused previews fail the co
 });
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+function verifyExecutorReceiptRegistration(validation, cases) {
+  assert.match(validation, /^registerChannelExecutorReceiptCases\(\);$/m);
+  assert.match(validation, /from ['"]\.\/channel-executor-receipt\.cases['"]/);
+  assert.match(cases, /for \(const width of \[390, 1600\]\)/);
+  assert.match(cases, /for \(const theme of \['light', 'dark'\] as const\)/);
+  assert.doesNotMatch(cases, /test\.(?:skip|fixme|only)\b/);
+}
+
+test("channel setup registers the full NyxBot executor receipt matrix", () => {
+  verify(workflow, config);
+  const validation = read("../../web/e2e/channel-setup-validation.check.ts");
+  const cases = read("../../web/e2e/channel-executor-receipt.cases.ts");
+  verifyExecutorReceiptRegistration(validation, cases);
+  assert.throws(() =>
+    verifyExecutorReceiptRegistration(
+      validation.replace("registerChannelExecutorReceiptCases();", ""),
+      cases,
+    ),
+  );
+});
+
 const hmac = read("../../web/e2e/hmac-channel.config.ts");
 const authoring = read("../../web/e2e/wh-eg-authoring.config.ts");
 const guard = "../.github/scripts/channel-setup-ci.test.mjs";

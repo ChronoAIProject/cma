@@ -39,6 +39,8 @@ pub struct FrozenTurn {
     pub metadata: BTreeMap<String, String>,
     pub event_context: EventContextSnapshot,
     pub delivery: FrozenDelivery,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_binding: Option<crate::turns::execution_receipt::ExecutionCommandBinding>,
 }
 
 /// Reply presentation and policy are frozen with the provider request. The
@@ -66,6 +68,9 @@ impl FrozenTurn {
         });
         if let Some(generation) = self.binding_generation {
             body["binding_generation"] = generation.into();
+        }
+        if let Some(binding) = &self.execution_binding {
+            body["execution_binding"] = serde_json::json!(binding);
         }
         cmaeg_core::profile::canonical_json(body).into_bytes()
     }
@@ -138,6 +143,12 @@ impl FrozenTurn {
         opened: &cmaeg_core::seal::EventRefPayload,
     ) -> Result<(), ExecutionError> {
         if self.conversation_id != target.launch.event.conversation_id
+            || self.execution_binding.as_ref().is_some_and(|binding| {
+                binding
+                    != &crate::turns::execution_receipt::ExecutionCommandBinding::for_target(
+                        plan, target,
+                    )
+            })
             || self.binding_generation == Some(0)
             || (self.binding_generation.is_some() && !plan.prepares_binding(target))
             || self.idempotency_key != target.launch.idempotency_key

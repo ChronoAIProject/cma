@@ -205,7 +205,10 @@ it('distinguishes absent snapshots, confirmed empty history and limited retained
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
   expect(retry).toHaveBeenCalledTimes(1);
   rerender(<ChannelActivityView feed={{ page, connection: 'connecting', retry }} />);
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh activity' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   expect(screen.getByText('sample-event')).toBeVisible();
 });
 
