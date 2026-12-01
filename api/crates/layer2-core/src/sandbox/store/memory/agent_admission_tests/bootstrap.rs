@@ -15,7 +15,7 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::pending(NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     let reference = crate::profiles::WorkspaceProfileRef::new(
         workspace.profile.id.clone(),
         workspace.profile.revision,
