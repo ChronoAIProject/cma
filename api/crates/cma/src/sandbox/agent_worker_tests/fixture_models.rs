@@ -49,7 +49,7 @@ pub(super) fn sandbox(id: &SandboxId, owner: SubjectId, stamp: &str) -> Sandbox 
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, stamp.into()),
+        work: SandboxWorkState::settled(stamp.into()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 8,
@@ -95,7 +95,7 @@ pub(super) fn workspace(
         source: WorkspaceSource::Empty,
         resolved_commit: Some(resolved_commit),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, stamp.into()),
+        work: WorkspaceWorkState::settled(stamp.into()),
         next_worktree_number: 1,
         created_at: stamp.into(),
         ready_at: Some(stamp.into()),

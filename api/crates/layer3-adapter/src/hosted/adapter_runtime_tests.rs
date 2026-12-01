@@ -9,7 +9,7 @@ fn state(generation: u64) -> RuntimeState {
             generation,
             image_sha256: "a".repeat(43),
             spec_fingerprint: "b".repeat(43),
-            runtime_contract: "contract-3".into(),
+            runtime_contract: crate::RUNTIME_CONTRACT_VERSION.into(),
         },
         home_volume: None,
     }
