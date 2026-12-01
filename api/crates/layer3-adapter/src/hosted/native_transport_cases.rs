@@ -1,4 +1,5 @@
 use super::*;
+use crate::hosted::{HostedControlTransport, HostedMutation};
 
 #[tokio::test]
 async fn native_api_stream_carries_authenticated_control_history_and_websocket() {
@@ -127,7 +128,6 @@ async fn native_api_stream_scrubs_refusals_channel_errors_and_runtime_error_bodi
 #[tokio::test]
 async fn native_api_stream_never_retries_a_control_request_after_lost_response() {
     use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture as memory_fixture};
-    use crate::hosted::{HostedControlTransport, HostedMutation};
     use crate::wire::v4::{BootstrapRuntimeRequest, BOOTSTRAP_RUNTIME_PATH};
 
     let (_, _, _, identity) = memory_fixture().await;
