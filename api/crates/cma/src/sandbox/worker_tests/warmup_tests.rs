@@ -9,7 +9,9 @@ use layer3_adapter::hosted::{
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
 use layer3_adapter::wire::ResponseFrame;
-use layer3_adapter::{AgentSlot, ConversationChannel, ConversationUpdate, RuntimeObservation};
+use layer3_adapter::{
+    AdapterError, AgentSlot, ConversationChannel, ConversationUpdate, RuntimeObservation,
+};
 
 struct WarmWorkspaceProbe {
     backend: InMemoryHostedBackend,
@@ -97,11 +99,10 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
         backend: harness.backend.clone(),
         initializations: Mutex::default(),
     });
-    let adapter = CodexAdapter::new(probe.clone(), CodexSandboxSpec::default());
     let mut candidate = harness.create().await;
     let mut agent = lifecycle_queue_tests::ready_agent(&candidate, SystemTime::now()).profile;
     agent.digest = content_digest(&agent.content).unwrap();
-    let content = WorkspaceProfileContent {
+    let requested = WorkspaceProfileContent {
         name: "warm-research".into(),
         location: WorkspaceLocation::Directory {
             name: "warm-research".into(),
@@ -114,6 +115,14 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
             id: agent.id.clone(),
             revision: agent.revision,
         }],
+    };
+    let content = WorkspaceProfileContent {
+        name: "workspace".into(),
+        location: WorkspaceLocation::Directory {
+            name: "workspace".into(),
+        },
+        setup_commands: Vec::new(),
+        agent_profiles: requested.agent_profiles.clone(),
     };
     let workspace = WorkspaceProfileSnapshot {
         id: layer2_core::WorkspaceProfileId::generate(),
@@ -142,10 +151,13 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
         layer2_core::now_rfc3339(),
     )
     .unwrap();
+    let adapter = CodexAdapter::new(probe.clone(), CodexSandboxSpec::default())
+        .with_home_volumes(bind_warm_home(&mut record));
     let identities = (
         record.workspaces[0].id.clone(),
         record.workspaces[0].agents[0].id.clone(),
     );
+    let custom_workspace = layer2_core::WorkspaceId::generate();
     for _ in 0..10 {
         record = prepare_environment(&adapter, "test", &record, None)
             .await
@@ -153,6 +165,24 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
         if record.state == WarmSandboxState::Bootstrapping
             && record.installed_request_sha256.is_some()
         {
+            let first_initialization = probe.initializations.lock().unwrap().is_empty();
+            if first_initialization {
+                let mut custom = record.clone();
+                custom.workspaces[0].id = custom_workspace.clone();
+                custom.plan.workspaces[0].profile.content = requested.clone();
+                custom.plan.workspaces[0].profile.digest = content_digest(&requested).unwrap();
+                assert!(matches!(
+                    prepare_hierarchy_step(
+                        &adapter,
+                        &EmptyAgentSkillResolver,
+                        &candidate.owner,
+                        &mut custom,
+                    )
+                    .await,
+                    Err(AdapterError::Rejected(reason)) if reason == "runtime credential is not ready"
+                ));
+                assert!(!custom.workspaces[0].setup_ready);
+            }
             prepare_hierarchy_step(
                 &adapter,
                 &EmptyAgentSkillResolver,
@@ -185,18 +215,26 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
     assert!(harness.actions.snapshot().is_empty());
     {
         let requests = probe.initializations.lock().unwrap();
-        let [(target, initialize)] = requests.as_slice() else {
-            panic!("the warm workspace must be initialized exactly once");
+        let [(custom_target, custom), (target, initialize)] = requests.as_slice() else {
+            panic!("expected one custom attempt and one prepared Workspace initialization");
         };
+        assert_eq!(custom_target, &handle);
+        assert_eq!(
+            custom.request.workspace.workspace_id,
+            custom_workspace.as_str()
+        );
+        assert_eq!(custom.request.workspace.name, "warm-research");
+        assert_eq!(
+            custom.request.setup.commands,
+            ["prepare public dependencies"]
+        );
         assert_eq!(target, &handle);
         assert_eq!(
             initialize.request.workspace.workspace_id,
             identities.0.as_str()
         );
-        assert_eq!(
-            initialize.request.setup.commands,
-            ["prepare public dependencies"]
-        );
+        assert_eq!(initialize.request.workspace.name, "workspace");
+        assert!(initialize.request.setup.commands.is_empty());
     }
     let mut incomplete = record.clone();
     incomplete.workspaces[0].agents[0].conversation_id = None;
