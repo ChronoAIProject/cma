@@ -17,14 +17,14 @@ struct WireHeaders(HeaderMap);
 pub(super) struct RefusedBody(pub(super) bool);
 
 #[derive(Clone)]
-struct VerifiedBodyBudget(Arc<OwnedSemaphorePermit>);
+struct BufferedBodyBudget(Arc<OwnedSemaphorePermit>);
 
 pub(super) fn take_body_budget(
     relay: &super::Relay,
     request: &mut Request,
     limit: usize,
 ) -> Result<Arc<OwnedSemaphorePermit>, TryAcquireError> {
-    if let Some(VerifiedBodyBudget(permit)) = request.extensions_mut().remove() {
+    if let Some(BufferedBodyBudget(permit)) = request.extensions_mut().remove() {
         return Ok(permit);
     }
     relay
@@ -80,18 +80,15 @@ impl super::Relay {
         };
         let path = request.uri().path();
         let method = request.method();
-        let mixed = capacity::mixed_run(path, method);
-        let control = capacity::class(path, method) == capacity::Class::Control;
         let body_limit = super::http::body_limit(path);
         let intake = self.body_intake(path, method);
         let Ok(mut budget) = intake.clone().try_acquire_many_owned(body_limit as u32) else {
-            let observation = self.observation.get().is_some() && observation::eligible(&request);
-            if !mixed && !observation && !control {
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
-            }
+            let observer = capacity::class(path, method) == capacity::Class::Observer
+                || (!capacity::mixed_run(path, method)
+                    && self.observation.get().is_some()
+                    && observation::eligible(&request));
             // No signature has been verified. Keep auditing this as a public
             // arrival and have relay routing return the typed capacity response.
-            let observer = observation && !mixed;
             request.extensions_mut().insert(RefusedBody(observer));
             return Ok((request, false));
         };
@@ -108,14 +105,14 @@ impl super::Relay {
                 .verify_signature(proof, &parts.method, &parts.uri, &parts.headers, &bytes)
                 .is_ok()
         });
-        if signed && (mixed || control) {
-            let buffered = budget
-                .split(bytes.len())
-                .expect("body is bounded by the permit");
-            parts
-                .extensions
-                .insert(VerifiedBodyBudget(Arc::new(buffered)));
-        }
+        // Audit and authentication can suspend before routing takes custody.
+        // The bytes stay charged during that wait, regardless of signature validity.
+        let buffered = budget
+            .split(bytes.len())
+            .expect("body is bounded by the permit");
+        parts
+            .extensions
+            .insert(BufferedBodyBudget(Arc::new(buffered)));
         Ok((Request::from_parts(parts, Body::from(bytes)), signed))
     }
 }

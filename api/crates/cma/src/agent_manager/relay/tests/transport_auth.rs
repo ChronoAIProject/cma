@@ -101,6 +101,103 @@ pub(crate) fn with_fixture_ingress_audit(router: Router, relay: &Arc<Relay>) -> 
     ))
 }
 
+#[tokio::test]
+async fn audited_settings_keep_typed_overload_on_either_hop_and_recover() {
+    let (store, replicas) = cluster_fixture::audited_cluster(2, Default::default()).await;
+    let id = AgentId("agt-audited-settings".into());
+    let (owner, _authority) = acquire(&store, &replicas, &id).await;
+    let peer = (owner + 1) % replicas.len();
+    for replica in &replicas {
+        replica.relay.enable_settings_owner_routing();
+    }
+    let client = client();
+    let patch = |replica: usize| {
+        client
+            .patch(format!(
+                "{}/api/v1/agents/{id}/settings",
+                replicas[replica].address
+            ))
+            .bearer_auth("synthetic-authorized")
+            .header("content-type", "application/json")
+            .body("{}")
+    };
+    let budget = replicas[owner].relay.hold_fixture_ordinary_body_budget();
+    for ingress in [owner, peer] {
+        let refusal = patch(ingress).send().await.unwrap();
+        assert_eq!(refusal.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(refusal.headers()["retry-after"], "1");
+        assert_eq!(
+            refusal.headers()["content-type"],
+            "application/problem+json"
+        );
+        assert_eq!(
+            refusal.json::<serde_json::Value>().await.unwrap()["code"],
+            "relay_capacity_exhausted"
+        );
+    }
+    drop(budget);
+    let response = patch(peer).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(body["instance"], replicas[owner].coordinator.instance_id);
+    assert_eq!(body["bytes"], 2);
+}
+
+#[tokio::test]
+async fn audited_ordinary_bytes_stay_charged_until_drop_or_relay_admission() {
+    let (_, replicas) = cluster(2).await;
+    let owner = &replicas[0];
+    let sender = &replicas[1];
+    let relay = &owner.relay;
+    let id = AgentId("agt-audit-buffer".into());
+    let uri: Uri = format!("/api/v1/agents/{id}/settings").parse().unwrap();
+    let token = OwnershipToken {
+        agent_id: id,
+        instance_id: owner.coordinator.instance_id.clone(),
+        epoch: 1,
+        protocol: PROTOCOL_VERSION,
+    };
+    let bytes = b"{\"fixture\":true}";
+    let baseline = relay.fixture_body_capacity();
+    let charged = [baseline[0] - bytes.len(), baseline[1], baseline[2]];
+    for admit in [false, true] {
+        let headers = sender
+            .relay
+            .authentication
+            .signed_headers(
+                &sender.coordinator.instance_id,
+                &token,
+                &Method::PATCH,
+                &uri,
+                HeaderMap::new(),
+                bytes,
+            )
+            .unwrap();
+        let mut request = axum::http::Request::builder()
+            .method(Method::PATCH)
+            .uri(&uri)
+            .body(axum::body::Body::from(bytes.as_slice()))
+            .unwrap();
+        *request.headers_mut() = headers;
+        let (mut buffered, signed) = relay.classify_audit_hop(request).await.unwrap();
+        assert!(signed);
+        assert_eq!(relay.fixture_body_capacity(), charged);
+        if admit {
+            let permit =
+                ingress::take_body_budget(relay, &mut buffered, http::body_limit(uri.path()))
+                    .unwrap();
+            assert_eq!(permit.num_permits(), bytes.len());
+            assert_eq!(relay.fixture_body_capacity(), charged);
+            drop(buffered);
+            assert_eq!(relay.fixture_body_capacity(), charged);
+            drop(permit);
+        } else {
+            drop(buffered);
+        }
+        assert_eq!(relay.fixture_body_capacity(), baseline);
+    }
+}
+
 pub(in crate::agent_manager::relay) mod poke_contracts {
     use super::*;
     use crate::agent_manager::relay::poke::{recipient, Hint, PATH};
@@ -233,9 +330,12 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
             request.send().await.unwrap().status(),
             StatusCode::NO_CONTENT
         );
+        for lane in receiver_lanes.clone() {
+            assert!(lane.notified().now_or_never().is_some());
+            assert!(lane.notified().now_or_never().is_none());
+        }
         assert_eq!(replay.send().await.unwrap().status(), StatusCode::FORBIDDEN);
         for lane in receiver_lanes {
-            assert!(lane.notified().now_or_never().is_some());
             assert!(lane.notified().now_or_never().is_none());
         }
     }
