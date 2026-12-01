@@ -194,7 +194,7 @@ async fn setup(
         bound_at: NOW.into(),
     });
     current.lifecycle.runtime_generation_high_water = 1;
-    current.work = SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into());
+    current.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     current.revision += 1;
     store.save_sandbox(1, current.clone()).await.unwrap();
     let agent = insert_hierarchy(&store, &current).await;

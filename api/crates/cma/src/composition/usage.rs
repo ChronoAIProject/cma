@@ -35,11 +35,27 @@ pub(super) async fn background(
     stores: &crate::store::MongoStores,
     capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
 ) -> Result<Background, String> {
+    background_with_member(
+        config,
+        stores,
+        capacity,
+        stores.sandbox_model.agent_manager_instance(),
+    )
+    .await
+}
+
+pub(super) async fn background_with_member(
+    config: &Config,
+    stores: &crate::store::MongoStores,
+    capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
+    member: Option<&str>,
+) -> Result<Background, String> {
     Ok(Background {
         provenance_backfill: crate::sandbox::AgentProvenanceBackfill::new(
             stores.sandbox_model.clone(),
         ),
         usage: crate::usage_billing::UsageWorkers::new(stores, config)?,
-        usage_metrics: crate::sandbox_metrics::MetricsWorkers::new(config, capacity).await?,
+        usage_metrics: crate::sandbox_metrics::MetricsWorkers::new(config, capacity, member)
+            .await?,
     })
 }

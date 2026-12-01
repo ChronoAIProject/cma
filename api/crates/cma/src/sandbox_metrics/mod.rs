@@ -30,6 +30,7 @@ impl MetricsWorkers {
     pub(crate) async fn new(
         config: &Config,
         capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
+        member: Option<&str>,
     ) -> Result<Self, String> {
         let key = config
             .auth_encryption_key
@@ -95,7 +96,8 @@ impl MetricsWorkers {
                         .ok_or("measured usage capture identity missing")?,
                 )
                 .await
-                .map_err(|e| e.to_string())?,
+                .map_err(|e| e.to_string())?
+                .with_measured_member(member),
             )
         } else {
             None
