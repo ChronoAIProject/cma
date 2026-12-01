@@ -323,9 +323,7 @@ impl LogReadIntegrity for AppendAfterProof {
             .append_agent_log(
                 id,
                 NOW.into(),
-                AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::None,
-                },
+                AgentLogKind::AvailableCommandsSet { commands: vec![] },
             )
             .await?;
         Ok(head)

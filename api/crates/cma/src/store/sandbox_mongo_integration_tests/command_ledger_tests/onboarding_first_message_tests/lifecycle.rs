@@ -186,8 +186,8 @@ impl LifecycleHarness {
             .unwrap();
         let now = layer2_core::now_rfc3339();
         let previous = sandbox.revision;
-        // Publish the runtime boundary after the worker reserves the exact
-        // profile Workspace and attaches the first message to its new Agent.
+        assert_eq!(sandbox.status, SandboxStatus::Provisioning);
+        // Feed the already reserved first turn the durable activation outcome.
         sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
             boot_id: None,
             runtime_id: "fixture-runtime".into(),
@@ -201,13 +201,10 @@ impl LifecycleHarness {
             bound_at: now.clone(),
         });
         sandbox.lifecycle.runtime_generation_high_water = 1;
-        sandbox
-            .transition(SandboxStatus::Installing, now.clone(), None)
-            .unwrap();
-        self.store
-            .save_sandbox(previous, sandbox.clone())
-            .await
-            .unwrap();
+        sandbox.status = SandboxStatus::Active;
+        sandbox.updated_at.clone_from(&now);
+        sandbox.revision += 1;
+        self.store.save_sandbox(previous, sandbox).await.unwrap();
         let mut workspace = self
             .store
             .get_workspace(&agent.workspace_id)
@@ -217,17 +214,12 @@ impl LifecycleHarness {
         let previous = workspace.revision;
         workspace.record_resolved_commit("a".repeat(40)).unwrap();
         workspace
-            .transition(WorkspaceStatus::Ready, now.clone(), None)
+            .transition(WorkspaceStatus::Ready, now, None)
             .unwrap();
         self.store
             .save_workspace(previous, workspace)
             .await
             .unwrap();
-        let previous = sandbox.revision;
-        sandbox
-            .transition(SandboxStatus::Active, now, None)
-            .unwrap();
-        self.store.save_sandbox(previous, sandbox).await.unwrap();
     }
 
     async fn await_field(&self, id: &str, field: &str) -> String {

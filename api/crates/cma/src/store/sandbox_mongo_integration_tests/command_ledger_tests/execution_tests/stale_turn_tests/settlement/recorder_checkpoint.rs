@@ -1,16 +1,23 @@
 use super::*;
 use axum::{
-    extract::ws::{Message, WebSocket, WebSocketUpgrade},
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path, Query,
+    },
     routing::{get, post},
     Json, Router,
 };
 use layer3_adapter::{
-    hosted::{HostedAgentOpenSettings, HostedControlTransport, ProviderHostedControlTransport},
+    agent_capacity_recovery::{
+        CapacityRecoveryConfirmation, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
+        ConfirmedAgentState, RetainedAgentTarget, RetainedOutputBoundary,
+    },
+    hosted::{HostedControlTransport, ProviderHostedControlTransport},
     provider::SandboxClient,
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
-    AgentLaunch, AgentSlot, RuntimeHandle,
+    RuntimeHandle,
 };
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use tokio::{
     net::TcpListener,
     sync::{mpsc, oneshot},
@@ -19,7 +26,8 @@ use tokio::{
 
 const SLOT: &str = "agt_commands";
 const CONVERSATION: &str = "fixture-recorder-conversation";
-const CURSOR: u64 = 3;
+const CURSOR: u64 = 2;
+const ATTACH_CHALLENGE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const CONVERSATION_LANE: u8 = 0x02;
 const RETAINED_OUTPUT_LANE: u8 = 0x04;
 const OUTPUT_ACK_LANE: u8 = 0x05;
@@ -38,7 +46,25 @@ async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
     runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     runtime.boot_id = Some("b".repeat(32));
     let handle = RuntimeHandle::new(runtime.runtime_id.clone());
-    let stream = uuid::Uuid::new_v4();
+    let request = CapacityRecoveryRequest {
+        operation_key: "fixture-recorder-attach".into(),
+        target: RetainedAgentTarget {
+            sandbox_id: parent.id.to_string(),
+            agent_id: SLOT.into(),
+            runtime: handle.clone(),
+            boot_id: runtime.boot_id.clone().unwrap(),
+            provision_generation: runtime.provision_generation.unwrap(),
+            home_identity: "h".repeat(43),
+            conversation_id: CONVERSATION.into(),
+            conversation_generation: 1,
+            original_open_operation: format!("agent:{SLOT}:open:v1"),
+            original_open_sha256: "a".repeat(64),
+            active_turn: None,
+        },
+        writer_fence: 1,
+        challenge: ATTACH_CHALLENGE.into(),
+    };
+    let stream = uuid::Uuid::from_u128(1);
     let (observed_tx, observed_rx) = oneshot::channel();
     let (dispatch_tx, dispatch_rx) = oneshot::channel();
     let attachment = Arc::new(tokio::sync::Mutex::new(Some((dispatch_rx, observed_tx))));
@@ -49,17 +75,48 @@ async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
             "/v1/sandboxes/{runtime}/endpoints/9090",
             get(move || async move { Json(serde_json::json!({"endpoint": address.to_string()})) }),
         )
-        .route("/runtime/control", post(open_receipt))
+        .route(
+            "/runtime/agents/{agent}/capacity-recovery",
+            post({
+                let expected = request.clone();
+                move |Path(agent): Path<String>, Json(request): Json<CapacityRecoveryRequest>| async move {
+                    assert_eq!(agent, SLOT);
+                    assert_eq!(request, expected);
+                    Json(CapacityRecoveryNativeProof {
+                        confirmation: CapacityRecoveryConfirmation {
+                            request,
+                            native_state: ConfirmedAgentState::Idle,
+                            output: RetainedOutputBoundary {
+                                stream_id: stream.to_string(),
+                                acknowledged_through: 0,
+                                first_retained: 1,
+                                observed_through: 0,
+                            },
+                        },
+                        cwd: "/workspace".into(),
+                    })
+                }
+            }),
+        )
         .route(
             "/runtime/agents/{agent}/conversation",
-            get(move |upgrade: WebSocketUpgrade| {
-                let attachment = attachment.clone();
-                async move {
+            get(
+                move |Path(agent): Path<String>,
+                      Query(query): Query<BTreeMap<String, String>>,
+                      upgrade: WebSocketUpgrade| {
+                    assert_eq!(agent, SLOT);
+                    assert_eq!(
+                        query.get("capacityRecoveryChallenge").map(String::as_str),
+                        Some(ATTACH_CHALLENGE)
+                    );
+                    let attachment = attachment.clone();
+                    async move {
                     let (dispatch, observed) =
                         attachment.lock().await.take().expect("one ACP attachment");
                     upgrade.on_upgrade(move |socket| serve_acp(socket, stream, dispatch, observed))
-                }
-            }),
+                    }
+                },
+            ),
         );
     let server = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
     let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
@@ -68,19 +125,14 @@ async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
     ))
     .unwrap();
     let (updates, received) = mpsc::channel(8);
-    let (channel, _) = timeout(
+    let (channel, confirmation) = timeout(
         DEADLINE,
-        transport.open_agent(
-            &handle,
-            FencedRequest::new(1, launch()),
-            None,
-            settings(),
-            updates,
-        ),
+        transport.reattach_existing_capacity_recovery(&request, updates),
     )
     .await
     .unwrap()
     .unwrap();
+    confirmation.validate_for(&request).unwrap();
     assert_eq!(channel.conversation_id.as_deref(), Some(CONVERSATION));
 
     let (original, agent, parent, execution, _, sends) = composed_with_input_history(
@@ -292,63 +344,6 @@ async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
     client.database(&name).drop().await.unwrap();
 }
 
-fn launch() -> AgentLaunch {
-    AgentLaunch {
-        operation_id: "fixture-acp-open".into(),
-        request_sha256: "a".repeat(64),
-        agent_id: AgentSlot::new(SLOT),
-        cwd: "/workspace".into(),
-        home: "/agent-home".into(),
-        program: "synthetic-acp".into(),
-        args: Vec::new(),
-        env: Default::default(),
-    }
-}
-
-fn settings() -> HostedAgentOpenSettings {
-    HostedAgentOpenSettings {
-        coordinated_ingress: false,
-        retained_json: false,
-        bounded_raw_output: false,
-        bounded_permission_state: false,
-        output_json_budget: false,
-        shared_runtime_output: false,
-        already_initialized_error: None,
-        open_completion: None,
-        context_refresh: None,
-        permission_mode: None,
-        own_credential: false,
-        channel_tool: None,
-        provider_tool: None,
-        access_tool: None,
-        recovered_prompt: None,
-        recovered_context_sequence: None,
-    }
-}
-
-async fn open_receipt(Json(request): Json<RequestFrame>) -> Json<ResponseFrame> {
-    let RequestFrame::OpenAgent(FencedRequest {
-        authority_fence,
-        request,
-        provenance: None,
-        restart_runtime: None,
-    }) = request
-    else {
-        panic!("expected an open request");
-    };
-    Json(ResponseFrame::OpenAgent(FencedReceipt::new(
-        authority_fence,
-        AgentOpenReceipt {
-            operation_id: request.operation_id,
-            request_sha256: request.request_sha256,
-            agent_id: request.agent_id,
-            cwd: request.cwd,
-            home: request.home,
-            conversation_id: None,
-        },
-    )))
-}
-
 fn retained_frame(lane: u8, stream: uuid::Uuid, cursor: u64, payload: &[u8]) -> Vec<u8> {
     let mut frame = vec![lane];
     frame.extend_from_slice(stream.as_bytes());
@@ -383,29 +378,24 @@ async fn serve_acp(
         .send(Message::Text(ready.to_string().into()))
         .await
         .unwrap();
-    for (cursor, method, result) in [
-        (1, "initialize", serde_json::json!({})),
-        (
-            2,
-            "session/new",
-            serde_json::json!({"sessionId": CONVERSATION}),
-        ),
-    ] {
-        let frame = binary(&mut socket, method).await;
-        assert_eq!(frame[0], CONVERSATION_LANE);
-        let rpc: serde_json::Value = serde_json::from_slice(&frame[1..]).unwrap();
-        assert_eq!(rpc["method"], method);
-        let reply = serde_json::to_vec(&serde_json::json!({
-            "jsonrpc": "2.0", "id": rpc["id"], "result": result,
-        }))
+    let frame = binary(&mut socket, "initialize").await;
+    assert_eq!(frame[0], CONVERSATION_LANE);
+    let rpc: serde_json::Value = serde_json::from_slice(&frame[1..]).unwrap();
+    assert_eq!(rpc["method"], "initialize");
+    let reply = serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0", "id": rpc["id"],
+        "error": {
+            "code": -32603, "message": "Internal error",
+            "data": {"details": "Already initialized"}
+        },
+    }))
+    .unwrap();
+    socket
+        .send(Message::Binary(
+            retained_frame(RETAINED_OUTPUT_LANE, stream, 1, &reply).into(),
+        ))
+        .await
         .unwrap();
-        socket
-            .send(Message::Binary(
-                retained_frame(RETAINED_OUTPUT_LANE, stream, cursor, &reply).into(),
-            ))
-            .await
-            .unwrap();
-    }
     // Replica setup may outlast an individual ACP exchange.
     if dispatch.await.is_err() {
         return;
