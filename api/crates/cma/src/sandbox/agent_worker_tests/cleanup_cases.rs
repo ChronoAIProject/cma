@@ -246,7 +246,7 @@ pub(super) async fn exercise_terminal_runtime_rejection_fails_agent_and_worktree
         .unwrap()
         .unwrap();
     assert_eq!(failed.status, AgentStatus::Failed);
-    assert_eq!(failed.work.step, AgentWorkStep::None);
+    assert!(failed.work.is_settled());
     assert_eq!(worktree.status, WorktreeStatus::Removed);
     assert!(fixture
         .row(&agent.id)
@@ -341,7 +341,7 @@ async fn stop_retains_resources_then_delete_removes_them_in_runtime_order() {
     );
     let deleted = harness.stored(&agent.id).await;
     assert_eq!(deleted.status, AgentStatus::Deleted);
-    assert_eq!(deleted.work.step, AgentWorkStep::None);
+    assert!(deleted.work.is_settled());
     let delete = fixture.lease(&agent.id).await;
     assert!(delete.op_fence > stop.op_fence);
     let worktree = harness

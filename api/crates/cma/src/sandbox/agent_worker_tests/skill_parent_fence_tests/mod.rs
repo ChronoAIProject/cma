@@ -22,6 +22,13 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
     super::exercise_live_skill_install_replays_pinned_material_after_lost_response().await;
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_native_session_reaches_ready_through_owned_home_intent() {
+    super::super::warm_handoff_tests::prepared_native_session_reaches_ready_through_owned_home_intent()
+        .await;
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Case {
     KnownAbort,

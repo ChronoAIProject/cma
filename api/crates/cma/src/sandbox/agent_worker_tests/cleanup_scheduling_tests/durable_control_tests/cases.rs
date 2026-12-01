@@ -372,7 +372,11 @@ async fn durable_stop_survives_post_commit_cancellation() {
         )
         .await;
         let after = f.h.stored(&f.agent.id).await;
-        assert_ne!(after.work.step, AgentWorkStep::None);
+        assert_eq!(after.status, AgentStatus::Stopping);
+        assert_eq!(
+            after.operation_lease().map(|lease| lease.op_kind),
+            Some(MajorOpKind::StopAgent),
+        );
         assert_eq!(after.requested_stop_reason, Some(AgentStopReason::Owner));
         assert!(after.revision > f.agent.revision);
         assert!(f.authority.receiver_cancelled());

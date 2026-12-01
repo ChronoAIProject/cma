@@ -7,24 +7,21 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use layer3_adapter::wire::{v4::*, FencedReceipt, FencedRequest};
+use layer3_adapter::wire::{v4::*, FencedRequest};
 use serde::{de::DeserializeOwned, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::{
     failure::{Result, RuntimeError},
-    mutation_ledger::{Descendants, Fenced, Mutation, MutationLifetime},
+    mutation_ledger::Descendants,
     supervisor::{
         mutation_fingerprint as fingerprint, MutationChecks, MutationExecutor, Supervisor,
     },
 };
 
-use super::{
-    conversation::ownership_header,
-    credential_identity,
-    ownership::{invalid_target, MutationTarget as Target},
-    respond, runtime_failure, IdentifiedPayload,
-};
+use super::{credential_identity, ownership::MutationTarget as Target, respond, IdentifiedPayload};
+
+mod dispatch;
+use dispatch::{dispatch, observe};
 
 pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>> {
     router
@@ -204,23 +201,21 @@ async fn purge(
     headers: HeaderMap,
     Json(request): Json<PurgeAgentSlotRequest>,
 ) -> Response {
+    let action = action!("purge_agent_slot", Preserve, true, purge_agent_slot_effect);
+    let target = Target::Slot(
+        request.request.slot.0.clone(),
+        request.request.worktree.clone(),
+    );
+    let fingerprint = fingerprint(&request.request);
     if slot != request.request.slot.as_str() {
-        return runtime_failure(RuntimeError::rejected(
+        let result = Err(RuntimeError::rejected(
             "runtime_slot_mismatch",
             "purge path and payload must identify the same slot",
         ));
+        observe(&supervisor, &request, &target, &fingerprint, action.name).record::<()>(&result);
+        return respond(result, std::convert::identity);
     }
-    let target = Target::Slot(slot, request.request.worktree.clone());
-    let fingerprint = fingerprint(&request.request);
-    direct(
-        supervisor,
-        headers,
-        request,
-        target,
-        fingerprint,
-        action!("purge_agent_slot", Preserve, true, purge_agent_slot_effect),
-    )
-    .await
+    direct(supervisor, headers, request, target, fingerprint, action).await
 }
 
 async fn reopen_batch(
@@ -384,112 +379,4 @@ where
         dispatch(supervisor, headers, request, target, fingerprint, action).await,
         std::convert::identity,
     )
-}
-
-async fn dispatch<P, R>(
-    supervisor: Arc<Supervisor>,
-    headers: HeaderMap,
-    request: FencedRequest<P>,
-    target: Target,
-    fingerprint: Result<[u8; 32]>,
-    Action {
-        name: action,
-        descendants,
-        home_bound,
-        effect,
-        checks,
-    }: Action<P, R>,
-) -> Fenced<FencedReceipt<R>>
-where
-    P: IdentifiedPayload + Send + 'static,
-    R: DeserializeOwned + Serialize + Send + 'static,
-{
-    let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
-    supervisor.verify_mutation_runtime(&provenance.runtime)?;
-    let owner = ownership_header(&headers)?;
-    let target = target.resolve(&supervisor, provenance)?;
-    if target.slot.is_none() && (owner.is_some() || provenance.workspace_id.is_some()) {
-        return Err(invalid_target());
-    }
-    let slot = target.slot;
-    let mutation = Mutation {
-        scope: target.scope,
-        action,
-        rt_op_id: request.request.rt_op_id().to_owned(),
-        originating_fence: provenance.originating_fence,
-        fingerprint: fingerprint?,
-        descendants,
-        lifetime: if home_bound {
-            MutationLifetime::Home
-        } else {
-            MutationLifetime::Runtime {
-                boot_id: provenance.runtime.boot_id.clone(),
-            }
-        },
-        historical_workspace: target.workspace,
-        historical_worktree: target.worktree,
-    };
-    let fence = request.authority_fence;
-    let started_at = std::time::Instant::now();
-    let operation_digest = format!("{:x}", Sha256::digest(mutation.rt_op_id.as_bytes()));
-    let payload_digest = crate::command::hex(&mutation.fingerprint);
-    let boot = provenance.runtime.boot_id.clone();
-    let home = format!(
-        "{:x}",
-        Sha256::digest(provenance.runtime.home_identity.as_bytes())
-    );
-    // Accepted work retains its permit on HTTP cancellation. The next attempt
-    // must revalidate the receiver and current fence before reading its result.
-    let result = tokio::spawn(async move {
-        let session = match slot {
-            Some(slot) => Some(supervisor.manager_ownership.session(&slot, owner).await?),
-            None => None,
-        };
-        let payload = request.request;
-        let session = session.as_ref();
-        match checks {
-            Some(checks) => {
-                supervisor
-                    .dispatch_mutation_checked(
-                        fence,
-                        mutation,
-                        payload,
-                        session,
-                        effect,
-                        Some(checks),
-                    )
-                    .await
-            }
-            None => {
-                supervisor
-                    .dispatch_mutation(fence, mutation, payload, session, effect)
-                    .await
-            }
-        }
-    })
-    .await
-    .unwrap_or_else(|error| {
-        tracing::error!(%error, action, "runtime mutation task ended unexpectedly");
-        Err(RuntimeError::unavailable(
-            "runtime_mutation_interrupted",
-            "runtime mutation task ended unexpectedly",
-        ))
-    });
-    let outcome = match &result {
-        Ok(Ok(_)) => "accepted",
-        Ok(Err(MutationRefusal::StaleFence { .. })) => "stale_fence",
-        Err(error) => error.code.as_str(),
-    };
-    tracing::info!(
-        action,
-        operation_digest,
-        payload_digest,
-        boot,
-        home,
-        fence,
-        outcome,
-        duration_ms = started_at.elapsed().as_millis() as u64,
-        "runtime fenced mutation"
-    );
-    result.map(|result| result.map(|receipt| FencedReceipt::new(fence, receipt)))
 }
