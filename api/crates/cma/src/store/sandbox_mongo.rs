@@ -346,11 +346,6 @@ impl MongoSandboxStore {
         store.startup_document_containment = startup_document_containment;
         super::budget::initialize_settings(&store, initial_settings).await?;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
-        store
-            .sandbox_admissions
-            .create_index(super::retirement_wake::due_index())
-            .await
-            .map_err(|error| unavailable("retirement wake index", error))?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;
         super::sandbox_usage::ensure_indexes(&store).await?;
         super::sandbox_billing::ensure_indexes(&store.sandbox_billing).await?;
