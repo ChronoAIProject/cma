@@ -4,7 +4,6 @@ use crate::sandbox::agent_process_proof::{parents_permit_close_proof, CloseProof
 use layer2_core::sandbox::store::AgentWorkPublication;
 use layer2_core::sandbox::AgentLogProjectionState;
 use layer2_core::{Authorization, Caller, Capability};
-use layer3_adapter::wire::WireFailure;
 
 struct SettlementFixture {
     harness: Harness,
@@ -200,16 +199,10 @@ async fn publish_stopped_retries_transient_receipt_parent_and_provider_errors_be
         .drive_to_publish_stopped_in_removing_workspace()
         .await;
 
-    // 1. Transient receipt-read error retries without falling through to unsettled Stopped.
-    fixture
-        .store
-        .receipt_failures
-        .lock()
-        .unwrap()
-        .push_back(SandboxStoreError::Unavailable(
-            "receipt lookup timed out".into(),
-        ));
-    // 2. Transient parent-read error retries without falling through to unsettled Stopped.
+    fixture.store.receipt_failures.lock().unwrap().extend([
+        SandboxStoreError::Unavailable("receipt lookup timed out".into()),
+        SandboxStoreError::Conflict,
+    ]);
     fixture
         .store
         .workspace_read_failures
@@ -218,28 +211,12 @@ async fn publish_stopped_retries_transient_receipt_parent_and_provider_errors_be
         .push_back(SandboxStoreError::Unavailable(
             "workspace read timed out".into(),
         ));
-    // 3. Transient provider runtime_status error during close proof retries.
-    //    (First runtime_status is consumed by inspect_bound_runtime; fail both
-    //     inspect and prove_closed paths sequentially across attempts.)
     fixture
         .proof_backend
         .status_failures
         .lock()
         .unwrap()
         .push_back(AdapterError::Unavailable("runtime status timeout".into()));
-    // 4. Transient retryable wire failure from prove_agent_process_closed retries.
-    fixture
-        .proof_backend
-        .close_proof_failures
-        .lock()
-        .unwrap()
-        .push_back(Ok(WireFailure {
-            operation: WireOperation::ProveAgentProcessClosed,
-            code: "temporarily_unavailable".into(),
-            detail: "supervisor busy".into(),
-            retryable: true,
-        }));
-    // 5. KnownAborted publication conflicts and requeues without falling through.
     fixture
         .store
         .publish_outcomes
@@ -278,22 +255,12 @@ async fn publish_stopped_retries_transient_receipt_parent_and_provider_errors_be
 }
 
 #[tokio::test]
-async fn publish_stopped_does_not_deadlock_on_unproved_close_or_retiring_sandbox() {
+async fn publish_stopped_keeps_unsettled_turn_without_stop_receipt_or_active_parent() {
     let fixture = SettlementFixture::working_agent().await;
     fixture
         .drive_to_publish_stopped_in_removing_workspace()
         .await;
-    fixture
-        .proof_backend
-        .close_proof_failures
-        .lock()
-        .unwrap()
-        .push_back(Ok(WireFailure {
-            operation: WireOperation::ProveAgentProcessClosed,
-            code: "agent_process_close_unproved".into(),
-            detail: "no matching native close record".into(),
-            retryable: false,
-        }));
+    fixture.store.has_receipt.store(false, Ordering::SeqCst);
     assert!(fixture
         .harness
         .worker
@@ -303,6 +270,7 @@ async fn publish_stopped_does_not_deadlock_on_unproved_close_or_retiring_sandbox
     let stopped = fixture.harness.stored(&fixture.agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.conversation.active_turn, Some(fixture.turn));
+    assert_eq!(fixture.store.try_publish_calls.load(Ordering::SeqCst), 0);
 
     let retiring_fixture = SettlementFixture::working_agent().await;
     retiring_fixture
@@ -337,9 +305,13 @@ async fn publish_stopped_does_not_deadlock_on_unproved_close_or_retiring_sandbox
         .await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(
+        stopped.conversation.active_turn,
+        Some(retiring_fixture.turn)
+    );
+    assert_eq!(
         retiring_fixture
-            .proof_backend
-            .close_proofs
+            .store
+            .try_publish_calls
             .load(Ordering::SeqCst),
         0
     );

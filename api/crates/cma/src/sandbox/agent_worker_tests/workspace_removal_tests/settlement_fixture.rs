@@ -8,7 +8,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{AgentLogEntry, Worktree};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireFailure};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::RuntimeObservation;
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
@@ -405,8 +405,6 @@ impl AgentWorkerStore for OwnerStopTestStore {
 pub(super) struct ProofTestBackend {
     pub(super) backend: InMemoryHostedBackend,
     pub(super) status_failures: Mutex<VecDeque<AdapterError>>,
-    pub(super) close_proof_failures: Mutex<VecDeque<Result<WireFailure, AdapterError>>>,
-    pub(super) close_proofs: AtomicUsize,
 }
 
 impl ProofTestBackend {
@@ -414,8 +412,6 @@ impl ProofTestBackend {
         Arc::new(Self {
             backend,
             status_failures: Mutex::default(),
-            close_proof_failures: Mutex::default(),
-            close_proofs: AtomicUsize::new(0),
         })
     }
 }
@@ -442,16 +438,6 @@ impl HostedBackend for ProofTestBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
-        if let RequestFrame::ProveAgentProcessClosed(proof) = &request {
-            self.close_proofs.fetch_add(1, Ordering::SeqCst);
-            if let Some(injected) = self.close_proof_failures.lock().unwrap().pop_front() {
-                return match injected {
-                    Ok(failure) => Ok(ResponseFrame::Failure(failure)),
-                    Err(error) => Err(error),
-                };
-            }
-            return Ok(ResponseFrame::ProveAgentProcessClosed(proof.clone()));
-        }
         if matches!(request, RequestFrame::RuntimeStatus(_)) {
             if let Some(error) = self.status_failures.lock().unwrap().pop_front() {
                 return Err(error);
