@@ -192,12 +192,12 @@ async fn request_timeout_keeps_original_installation_and_retries_the_same_intent
 #[tokio::test]
 async fn partial_initial_resolution_creates_no_home_and_keeps_existing_agent_untouched() {
     let mut peer = Peer::start().await;
-    let (harness, original, _) = ready(&mut peer).await;
+    let (harness, original, _, placement) = ready_with_ownership(&mut peer).await;
     let references = (0..4)
         .map(|index| reference(&format!("skill_{index}"), "2.0"))
         .collect();
     let admitted = harness.admit("partial", references).await;
-    harness.run(&admitted.id, harness.now).await;
+    placement.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
     let requests = harness.backend.requests().await.len();
     let ((), ()) = tokio::join!(harness.run(&admitted.id, harness.now), async {
         let mut exchanges = Vec::new();
