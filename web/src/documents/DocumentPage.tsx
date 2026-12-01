@@ -10,6 +10,7 @@ import { SkeletonRows } from '../ui/Skeleton';
 import { usePresence } from '../ui/Presence';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { DocumentComments } from './DocumentComments';
+import { DocumentTitle, documentTitleError } from './DocumentTitle';
 import { DocumentDeletion } from './DocumentDeletion';
 import { DocumentSharing } from './DocumentSharing';
 import { DocumentSaveButton, DocumentSaveNotice } from './DocumentSaveNotice';
@@ -72,11 +73,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const canSave =
     canChange &&
     (intent !== undefined ||
-      (dirty &&
-        title.trim().length > 0 &&
-        new TextEncoder().encode(title.trim()).length <= 240 &&
-        markdown.trim().length > 0 &&
-        !oversized));
+      (dirty && !documentTitleError(title) && markdown.trim().length > 0 && !oversized));
   const revoke = () => {
     loadRequest.current?.abort();
     mutation.current?.abort();
@@ -252,13 +249,13 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             onClick={() => onNavigate({ kind: 'artifacts' })}
           />
           {loaded ? (
-            <input
-              className="document-title document-page__title"
-              aria-label="Document title"
-              value={title}
-              maxLength={240}
-              disabled={!canChange}
-              onChange={(event) => setTitle(event.target.value)}
+            <DocumentTitle
+              title={title}
+              owner={owner}
+              editable={owner && !preview && !conflict}
+              saving={busy}
+              onChange={setTitle}
+              onSave={save}
             />
           ) : (
             <h1>{error ? 'Document unavailable' : 'Opening document'}</h1>
@@ -365,9 +362,6 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         >
           {announcement}
         </p>
-      ) : null}
-      {owner && new TextEncoder().encode(title.trim()).length > 240 ? (
-        <Alert tone="warning">Keep the document title within 240 bytes.</Alert>
       ) : null}
       {dirty && !intent && !conflict && visibleLimit ? (
         <DocumentLimitNotice {...visibleLimit} onDownload={download} />

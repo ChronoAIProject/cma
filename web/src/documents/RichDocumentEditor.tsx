@@ -10,6 +10,7 @@ import { Input } from '../ui/Input';
 import { Alert } from '../ui/Alert';
 import { IconPlusOutline16 } from '../ui/icons';
 import { DocumentOutline } from './DocumentOutline';
+import { handleDocumentSaveShortcut } from './documentSaveShortcut';
 
 function preventEditableLinkNavigation(view: EditorView, event: MouseEvent) {
   if (!view.editable || event.button > 1) return false;
@@ -91,14 +92,7 @@ export default function RichDocumentEditor({
         files.forEach((file) => uploadImage(file, editorRef.current!, setError));
         return true;
       },
-      handleKeyDown: (_view, event) => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-          event.preventDefault();
-          onSave();
-          return true;
-        }
-        return false;
-      },
+      handleKeyDown: (_view, event) => handleDocumentSaveShortcut(event, onSave),
     },
     onUpdate: ({ editor: current }) => {
       const value = current.getMarkdown();
