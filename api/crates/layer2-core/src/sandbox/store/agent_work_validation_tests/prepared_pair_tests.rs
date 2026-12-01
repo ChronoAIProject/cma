@@ -204,7 +204,7 @@ fn paired_publications_do_not_bypass_stop_delete_revision_or_worker_fences() {
 fn paired_debt_survives_retry_restart_and_normal_single_step_recovery() {
     let (initial, worktree) = prepared();
     let current = pair_intent(&initial).agent;
-    let retry = retry_publication(&current, Some(AgentPreparationStage::AddWorktree));
+    let retry = retry_publication(&current);
     assert_valid(&current, &worktree, &retry);
     assert!(!is_prepared_agent_replay_pair(&current, &retry));
     assert_eq!(retry.agent.work.cleanup_debt, current.work.cleanup_debt);
