@@ -131,8 +131,26 @@ impl MongoSandboxStore {
         after: Option<&ScopedCursor<SandboxId>>,
         limit: u16,
     ) -> Result<Vec<SealedRetirement>, SandboxStoreError> {
-        self.scoped_retirements(scope, after, limit, doc! { "status": "retiring" })
-            .await
+        self.scoped_retirements(
+            scope,
+            after,
+            limit,
+            doc! {
+                "status": "retiring",
+                "$or": [
+                    {"retirement_seal.receipt": {"$type": "object"}},
+                    {"$expr": {"$and": [
+                        {"$eq": [{"$type": "$operator_retirement_admission"}, "object"]},
+                        {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
+                        {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
+                        {"$in": [{"$type": "$operator_retirement_admission.op_fence"}, ["int", "long"]]},
+                        {"$eq": ["$operator_retirement_admission.op_id", "$op_lease.op_id"]},
+                        {"$eq": ["$operator_retirement_admission.op_fence", "$op_lease.op_fence"]},
+                    ]}},
+                ],
+            },
+        )
+        .await
     }
 
     pub(crate) async fn due_retired_purges(
@@ -148,6 +166,7 @@ impl MongoSandboxStore {
             limit,
             doc! {
                 "status": "retired",
+                "retirement_seal.receipt": {"$type": "object"},
                 "purge_after": {"$type": "string", "$lte": now},
                 "work_ready_at": {"$lte": now},
                 "$or": [
@@ -179,7 +198,6 @@ impl MongoSandboxStore {
         filter.extend(doc! {
             "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() },
             "op_lease.op_kind": "retire_sandbox",
-            "retirement_seal.receipt": { "$type": "object" },
         });
         if let Some(cursor) = after {
             filter.insert("_id", doc! { "$gt": cursor.after.as_str() });

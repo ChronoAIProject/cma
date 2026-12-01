@@ -453,8 +453,8 @@ impl SandboxWorker {
             let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
                 continue;
             };
-            // The seal already fenced receiver effects and released the owner
-            // slot. Only the exact current seal and settled debt can publish.
+            // The retirement store validates this exact operation before
+            // sealing an operator admission or publishing a settled seal.
             let target = RetireTarget {
                 sandbox_id: &candidate.sandbox_id,
                 owner: &row.owner,
