@@ -18,13 +18,12 @@ mod late_target_tests;
 #[cfg(test)]
 mod mongo_fixture;
 mod permits;
-pub(crate) use permits::{ImageUpdateEffect, ImageUpdatePermit};
 mod publication;
-pub(crate) use publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
+#[cfg(test)]
+use publication::ImageUpdatePublication;
 mod recovery;
 pub(in crate::store) use recovery::recovery_quiescence_filter;
 mod terminal;
-pub(crate) use terminal::SettledImageUpdate;
 
 pub(in crate::store) struct PausedImageUpdate<'a> {
     pub(in crate::store) request_id: &'a str,

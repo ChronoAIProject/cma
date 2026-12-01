@@ -10,7 +10,7 @@ use crate::store::sandbox_mongo_integration_tests::{
     work_lease_deadline,
 };
 use crate::store::sandbox_transactions::ApplyError;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, ClaimedWork, SandboxEventStore, SandboxLifecycleExecutionStore,
     SandboxLifecycleMutation, SandboxStore, SandboxStoreError, SandboxWorkerStore, WorkAuthority,

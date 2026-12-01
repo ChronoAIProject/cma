@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::TypedFailure;
+use layer2_core::sandbox::{AgentPreparationStage, TypedFailure};
 
 const FAILED_AT: &str = "2026-11-04T00:00:00Z";
 
@@ -51,33 +51,86 @@ fn preparation_diagnostic_uses_the_proven_startup_outcome_and_public_failure_tex
 }
 
 #[test]
+fn preparation_diagnostic_names_the_recorded_stage_and_sanitizes_failure_text() {
+    let (mut agent, mut entry, operation_ms) = failure_fixture();
+    let failure = agent.failure.as_mut().unwrap();
+    failure.class = "agent_runtime_rejected".into();
+    entry.kind = AgentLogKind::InitialPreparationFailed {
+        stage: AgentPreparationStage::OpenConversation,
+        failure: failure.clone(),
+    };
+    assert_eq!(
+        preparation_diagnostic(&agent, &entry, operation_ms).as_deref(),
+        Some("agent_runtime_rejected: Agent preparation failed while opening the Agent conversation.")
+    );
+
+    let failure = agent.failure.as_mut().unwrap();
+    failure.class = "private category fixture".into();
+    entry.kind = AgentLogKind::InitialPreparationFailed {
+        stage: AgentPreparationStage::MaterializeHome,
+        failure: failure.clone(),
+    };
+    assert_eq!(
+        preparation_diagnostic(&agent, &entry, operation_ms).as_deref(),
+        Some("agent_preparation_failed: Agent preparation failed while preparing the Agent home.")
+    );
+
+    agent.failure.as_mut().unwrap().detail = "different diagnostic fixture".into();
+    assert_eq!(preparation_diagnostic(&agent, &entry, operation_ms), None);
+}
+
+#[test]
 fn preparation_diagnostic_requires_matching_prepublication_failure_evidence() {
     let (agent, mut entry, operation_ms) = failure_fixture();
-    assert_eq!(
-        preparation_diagnostic(&agent, &entry, operation_ms - 1000),
-        None
-    );
+    let mut typed_entry = entry.clone();
+    typed_entry.kind = AgentLogKind::InitialPreparationFailed {
+        stage: AgentPreparationStage::OpenConversation,
+        failure: agent.failure.clone().unwrap(),
+    };
+    for entry in [entry.clone(), typed_entry] {
+        assert_eq!(
+            preparation_diagnostic(&agent, &entry, operation_ms - 1000),
+            None
+        );
 
-    let mut published = agent.clone();
-    published.ready_at = Some(FAILED_AT.into());
-    assert_eq!(
-        preparation_diagnostic(&published, &entry, operation_ms),
-        None
-    );
+        let mut published = agent.clone();
+        published.ready_at = Some(FAILED_AT.into());
+        assert_eq!(
+            preparation_diagnostic(&published, &entry, operation_ms),
+            None
+        );
 
-    let mut newer = agent.clone();
-    newer.conversation.last_seq += 1;
-    assert_eq!(preparation_diagnostic(&newer, &entry, operation_ms), None);
+        let mut newer = agent.clone();
+        newer.conversation.last_seq += 1;
+        assert_eq!(preparation_diagnostic(&newer, &entry, operation_ms), None);
 
-    entry.agent_id = AgentId("agt_other".into());
-    assert_eq!(preparation_diagnostic(&agent, &entry, operation_ms), None);
-    entry.agent_id = agent.id.clone();
-    let mut missing_failure = agent.clone();
-    missing_failure.failure = None;
-    assert_eq!(
-        preparation_diagnostic(&missing_failure, &entry, operation_ms),
-        None
-    );
+        let mut other = entry.clone();
+        other.agent_id = AgentId("agt_other".into());
+        assert_eq!(preparation_diagnostic(&agent, &other, operation_ms), None);
+
+        let mut unstored = entry.clone();
+        unstored.appended_at = "2026-11-03T23:59:59Z".into();
+        assert_eq!(
+            preparation_diagnostic(&agent, &unstored, operation_ms),
+            None
+        );
+
+        let mut zero_sequence = agent.clone();
+        zero_sequence.conversation.last_seq = 0;
+        let mut first = entry.clone();
+        first.seq = 0;
+        assert_eq!(
+            preparation_diagnostic(&zero_sequence, &first, operation_ms),
+            None
+        );
+
+        let mut missing_failure = agent.clone();
+        missing_failure.failure = None;
+        assert_eq!(
+            preparation_diagnostic(&missing_failure, &entry, operation_ms),
+            None
+        );
+    }
 
     entry.kind = AgentLogKind::StatusChanged {
         from: AgentStatus::Stopping,
