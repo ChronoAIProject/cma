@@ -9,6 +9,7 @@ use layer2_core::sandbox::lifecycle::{
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, FirstMessageDelivery,
+    FirstMessageFailure,
 };
 use layer2_core::{SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
@@ -140,14 +141,26 @@ pub(crate) fn terminal_agent(
         .conversation
         .first_message
         .as_mut()
-        .filter(|first| first.state == FirstMessageDelivery::Queued)
+        .filter(|first| !first.is_terminal())
     {
-        let result = if first.common_binding.is_some() {
-            first.fail_common_before_dispatch(at.into())
-        } else {
-            first.fail_startup(at.into())
+        let corrupt = |error: layer2_core::sandbox::SandboxModelError| {
+            SandboxStoreError::Corrupt(error.to_string())
         };
-        result.map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        first.validate().map_err(corrupt)?;
+        // The existing runtime_lost disposition also covers a queued retry
+        // whose prior attempt is recorded and whose dispatch fence was cleared.
+        first.failure = Some(
+            FirstMessageFailure::new(
+                "runtime_lost",
+                "The Sandbox was retired before the first message completed.",
+                false,
+                at,
+            )
+            .map_err(corrupt)?,
+        );
+        first.state = FirstMessageDelivery::Failed;
+        first.failed_at = Some(at.into());
+        first.validate().map_err(corrupt)?;
         events.push(AgentLogKind::FirstMessageChanged {
             state: first.state,
             recovery_generation: first.recovery_generation,
@@ -196,6 +209,46 @@ pub(crate) fn terminal_agent(
         .checked_add(1)
         .ok_or(SandboxStoreError::Conflict)?;
     Ok((next, logs))
+}
+
+#[cfg(test)]
+pub(crate) fn first_message_retirement_cases(
+    first: layer2_core::sandbox::FirstMessageRecord,
+    dispatch_at: &str,
+) -> [layer2_core::sandbox::FirstMessageRecord; 6] {
+    let mut dispatched = first;
+    dispatched
+        .fence_dispatch_for(10, 3, 5, dispatch_at.into())
+        .unwrap();
+    let mut written = dispatched.clone();
+    written.mark_write_confirmed(dispatch_at.into()).unwrap();
+    let mut executing = written.clone();
+    executing
+        .mark_execution_observed(dispatch_at.into())
+        .unwrap();
+    let mut recovery = written.clone();
+    recovery
+        .require_recovery(
+            FirstMessageFailure::new("test_write", "Write outcome unknown", false, dispatch_at)
+                .unwrap(),
+        )
+        .unwrap();
+    let mut pre_write_retry = dispatched.clone();
+    pre_write_retry.retry_after_pre_write_failure().unwrap();
+    let mut recovered_retry = recovery.clone();
+    let digest = recovered_retry.payload_sha256.clone();
+    recovered_retry
+        .authorize_recovery(&digest, true, dispatch_at.into())
+        .unwrap();
+
+    [
+        dispatched,
+        written,
+        executing,
+        recovery,
+        pre_write_retry,
+        recovered_retry,
+    ]
 }
 
 #[cfg(test)]
@@ -255,8 +308,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn retiring_a_starting_agent_clears_claimed_work_and_advances_its_fence() {
+    fn starting_agent(at: &str) -> Agent {
         use layer2_core::profiles::{
             AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
         };
@@ -264,12 +316,7 @@ mod tests {
             AgentOrigin, AgentWorkState, ConversationState, FirstMessageRecord,
         };
         use layer2_core::{AgentId, AgentProfileId, WorkspaceId, WorktreeId};
-        let at = "2026-11-01T00:00:00Z";
-        let mut work = AgentWorkState::new(AgentWorkStep::OpenConversation, at.into());
-        let fence = work
-            .claim("test-worker".into(), at, "2026-11-01T00:00:01Z".into())
-            .unwrap();
-        let agent = Agent {
+        Agent {
             id: AgentId("test-agent".into()),
             workspace_id: WorkspaceId("test-workspace".into()),
             worktree_id: WorktreeId("test-worktree".into()),
@@ -308,7 +355,7 @@ mod tests {
                 operation: None,
                 queued_messages: Vec::new(),
             },
-            work,
+            work: AgentWorkState::new(AgentWorkStep::OpenConversation, at.into()),
             failure: None,
             title: None,
             created_at: at.into(),
@@ -320,7 +367,17 @@ mod tests {
             deleted_at: None,
             origin: AgentOrigin::Manual,
             revision: 1,
-        };
+        }
+    }
+
+    #[test]
+    fn retiring_a_starting_agent_clears_claimed_work_and_advances_its_fence() {
+        let at = "2026-11-01T00:00:00Z";
+        let mut agent = starting_agent(at);
+        let fence = agent
+            .work
+            .claim("test-worker".into(), at, "2026-11-01T00:00:01Z".into())
+            .unwrap();
         let (terminal, events) = terminal_agent(&agent, at).unwrap();
         assert_eq!(terminal.status, AgentStatus::Deleted);
         assert_eq!(terminal.work.step, AgentWorkStep::None);
@@ -339,5 +396,42 @@ mod tests {
         )));
         assert_eq!(terminal.conversation.last_seq, events.last().unwrap().seq);
         assert!(matches!(events.last().unwrap().kind, AgentLogKind::Deleted));
+    }
+
+    #[test]
+    fn retirement_settles_retried_and_in_flight_first_messages_without_losing_dispatch_evidence() {
+        let dispatch_at = "2026-11-01T00:00:01Z";
+        let retire_at = "2026-11-01T00:00:03Z";
+        let agent = starting_agent("2026-11-01T00:00:00Z");
+        let initial = agent.conversation.first_message.clone().unwrap();
+        for first in first_message_retirement_cases(initial, dispatch_at) {
+            let mut current = agent.clone();
+            current.conversation.last_seq = 12;
+            if first.state == FirstMessageDelivery::ExecutionObserved {
+                current.conversation.active_turn = first.turn_sequence;
+            }
+            current.conversation.first_message = Some(first.clone());
+            let (retired, logs) = terminal_agent(&current, retire_at).unwrap();
+            let result = retired.conversation.first_message.as_ref().unwrap();
+            let mut evidence = result.clone();
+            evidence.state = first.state;
+            evidence.failed_at.clone_from(&first.failed_at);
+            evidence.failure.clone_from(&first.failure);
+            assert_eq!(evidence, first);
+            assert_eq!(result.state, FirstMessageDelivery::Failed);
+            assert_eq!(result.failed_at.as_deref(), Some(retire_at));
+            assert!(!result.failure.as_ref().unwrap().retryable);
+            result.validate().unwrap();
+            assert!(logs.iter().any(|entry| matches!(
+                entry.kind,
+                AgentLogKind::FirstMessageChanged {
+                    state: FirstMessageDelivery::Failed,
+                    recovery_generation,
+                } if recovery_generation == first.recovery_generation
+            )));
+            assert_eq!(logs.first().unwrap().seq, 13);
+            assert_eq!(retired.conversation.last_seq, logs.last().unwrap().seq);
+            assert!(retired.conversation.active_turn.is_none());
+        }
     }
 }
