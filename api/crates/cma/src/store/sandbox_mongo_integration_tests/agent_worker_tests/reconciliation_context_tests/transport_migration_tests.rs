@@ -2,6 +2,7 @@
 //! absence, active-goal, ambiguity and unavailable-proof cases live in the
 //! adapter transport_refresh_tests; this fixture supplies their receipt result.
 use super::*;
+use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer3_adapter::{ConversationInput, ConversationSettingsSupport};
 
 #[derive(Default)]
@@ -128,11 +129,19 @@ async fn explicit_transport_reaches_fresh_admission_despite_unknown_local_goal()
                     agents: vec![agent.id.to_string()],
                 })),
         );
+        let connections = worker.scoped_connections(store.clone());
+        let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+        let scope = WorkScope {
+            member_instance_id: "transport-hint",
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
         reads.agent.store(0, Ordering::SeqCst);
         reads.parent.store(0, Ordering::SeqCst);
         assert_eq!(
-            worker
-                .reconcile_connections(SystemTime::now())
+            connections
+                .reconcile_in(&scope, SystemTime::now())
                 .await
                 .unwrap(),
             0
@@ -165,8 +174,8 @@ async fn explicit_transport_reaches_fresh_admission_despite_unknown_local_goal()
         }
         // Applied work is current; refused proof remains under the existing
         // optional-maintenance cooldown, not a retry on every scheduler tick.
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap();
         assert_eq!(proof.receipt_calls.load(Ordering::SeqCst), 1);
