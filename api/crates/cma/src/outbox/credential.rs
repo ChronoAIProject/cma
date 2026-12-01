@@ -16,6 +16,22 @@ pub(crate) enum CredentialFailure {
     CustodyLost,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) enum ExactKeyDisposition {
+    Pending,
+    Revoked,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct ExactKeyReceipt {
+    pub provider_identity: String,
+    pub owner: SubjectId,
+    pub key_id: String,
+    pub receipt_id: String,
+    pub revision: u64,
+    pub disposition: ExactKeyDisposition,
+}
+
 /// The key-only path needs a positive issuer receipt for this exact key.
 /// A generic successful HTTP response or a key-list miss is insufficient.
 #[async_trait::async_trait]
@@ -28,7 +44,7 @@ pub(crate) trait ExactKeyRetirement: Send + Sync {
         grant: &SecretValue,
         effect_key: Option<&DerivedOpKey>,
         is_current: &(dyn Fn() -> bool + Send + Sync),
-    ) -> Result<String, CredentialFailure>;
+    ) -> Result<ExactKeyReceipt, CredentialFailure>;
 }
 
 pub(crate) struct CredentialRetirement<'a> {
@@ -64,6 +80,11 @@ impl CredentialRetirement<'_> {
                 provider_identity,
                 provider_key_id,
             } => {
+                // Both supplied Sandbox credentials and binding credentials
+                // use this local custody namespace rather than issuer key IDs.
+                if provider_key_id.starts_with("provided-") {
+                    return Err(Permanent(AttemptError::AuthorityMismatch));
+                }
                 if !valid_provider_key_id(provider_key_id)
                     || matches!(provider_key_id.as_str(), "." | "..")
                 {
@@ -120,11 +141,19 @@ impl CredentialRetirement<'_> {
                         is_current,
                     )
                     .await?;
-                if !is_digest(&receipt) {
+                if receipt.provider_identity != *provider_identity
+                    || receipt.owner != *owner
+                    || receipt.key_id != *provider_key_id
+                {
                     return Err(Permanent(AttemptError::AuthorityMismatch));
                 }
-                serde_json::to_vec(&(provider_identity, owner.as_str(), provider_key_id, receipt))
-                    .map_err(|_| Permanent(AttemptError::InvalidPayload))?
+                if receipt.disposition == ExactKeyDisposition::Pending {
+                    return Err(Retry(AttemptError::ProofUnavailable));
+                }
+                if !valid_provider_key_id(&receipt.receipt_id) || receipt.revision == 0 {
+                    return Err(Permanent(AttemptError::AuthorityMismatch));
+                }
+                serde_json::to_vec(&receipt).map_err(|_| Permanent(AttemptError::InvalidPayload))?
             }
         };
         if !is_current() {

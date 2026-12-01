@@ -60,6 +60,18 @@ fn retire(
     })
 }
 
+fn retire_mint(
+    issuer: &Arc<KeyIssuer>,
+    digest: &str,
+) -> JoinHandle<Result<String, CredentialFailure>> {
+    retire(
+        issuer.clone(),
+        target(issuer, MINT, digest.into()),
+        current(),
+        None,
+    )
+}
+
 fn current() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(true))
 }
@@ -93,14 +105,19 @@ fn receipt(operation: &str, digest: &str, revoked: bool) -> Value {
     value
 }
 
-/// Controls the original POST barrier in the issuer fixture. B2 can feed its
-/// real admitted request and subsequent receipt lookup into the same fixture.
+type MintIdentity = (String, String, String);
+
+enum Issuance {
+    Active(Value),
+    Retired(Value),
+}
+
+/// Holds the original POST while the issuer records its exact retirement.
 pub(crate) struct HeldMint {
-    exchange: Exchange,
-    operation: String,
-    owner: String,
-    digest: String,
-    disposition: Option<Value>,
+    exchange: Option<Exchange>,
+    identity: MintIdentity,
+    authorization: axum::http::HeaderValue,
+    ledger: std::collections::BTreeMap<MintIdentity, Issuance>,
 }
 
 impl HeldMint {
@@ -109,48 +126,79 @@ impl HeldMint {
         assert_eq!(exchange.uri.path(), "/api/v1/api-keys");
         assert_eq!(format!("{:x}", Sha256::digest(&exchange.body)), digest);
         Self {
-            exchange,
-            operation: operation.into(),
-            owner: owner.into(),
-            digest: digest.into(),
-            disposition: None,
+            identity: (operation.into(), owner.into(), digest.into()),
+            authorization: exchange.headers[header::AUTHORIZATION].clone(),
+            exchange: Some(exchange),
+            ledger: Default::default(),
         }
     }
 
     pub(crate) fn seal(&mut self, lookup: Exchange) -> Value {
+        let (operation, owner, digest) = &self.identity;
+        self.ledger.entry(self.identity.clone()).or_insert_with(|| {
+            let mut proof = receipt(operation, digest, false);
+            proof["owner"] = json!(owner);
+            Issuance::Retired(proof)
+        });
+        self.replay(lookup)
+    }
+
+    pub(crate) fn replay(&self, lookup: Exchange) -> Value {
+        let (operation, _, digest) = &self.identity;
         assert_eq!(lookup.method, Method::GET);
         assert_eq!(
             lookup.uri.path(),
-            format!("/api/v1/api-key-issuances/{}/retirement", self.operation)
+            format!("/api/v1/api-key-issuances/{operation}/retirement")
         );
         assert_eq!(
             lookup.uri.query(),
-            Some(format!("request_sha256={}", self.digest).as_str())
+            Some(format!("request_sha256={digest}").as_str())
         );
-        assert_eq!(
-            lookup.headers[header::AUTHORIZATION],
-            self.exchange.headers[header::AUTHORIZATION]
-        );
-        let disposition = self
-            .disposition
-            .get_or_insert_with(|| {
-                let mut value = receipt(&self.operation, &self.digest, false);
-                value["owner"] = json!(self.owner);
-                value
-            })
-            .clone();
-        lookup.json(disposition.clone());
-        disposition
+        assert_eq!(lookup.headers[header::AUTHORIZATION], self.authorization);
+        let Issuance::Retired(proof) = &self.ledger[&self.identity] else {
+            panic!("retirement lookup requires a terminal issuer receipt");
+        };
+        lookup.json(proof.clone());
+        proof.clone()
     }
 
-    pub(crate) fn release(self) -> usize {
-        if self.disposition.is_some() {
-            self.exchange.respond(409, "mint was retired by the issuer");
-            0
+    pub(crate) fn release(&mut self) -> usize {
+        let exchange = self
+            .exchange
+            .take()
+            .expect("the original POST releases once");
+        if self.ledger.contains_key(&self.identity) {
+            exchange.respond(409, "mint was retired by the issuer");
         } else {
-            self.exchange.respond(201, "unexpected active key");
-            1
+            let request: Value = serde_json::from_slice(&exchange.body).unwrap();
+            let key = json!({
+                "id":"fixture-provider-key", "full_key":"fixture-issued-value",
+                "state_version":7, "name":request["name"], "scopes":request["scopes"],
+                "allowed_service_ids":request["allowed_service_ids"],
+                "allowed_node_ids":request["allowed_node_ids"],
+                "allow_all_services":false, "allow_all_nodes":false,
+                "allow_auto_connected_services":false
+            });
+            let row = json!({ "id": key["id"], "name": key["name"] });
+            self.ledger
+                .insert(self.identity.clone(), Issuance::Active(row));
+            exchange.respond(201, key.to_string());
         }
+        self.active().count()
+    }
+
+    fn active(&self) -> impl Iterator<Item = &Value> {
+        self.ledger.values().filter_map(|entry| match entry {
+            Issuance::Active(row) => Some(row),
+            Issuance::Retired(_) => None,
+        })
+    }
+
+    fn list(&self, request: Exchange) {
+        assert_eq!(request.method, Method::GET);
+        assert_eq!(request.uri.path(), "/api/v1/api-keys");
+        assert_eq!(request.headers[header::AUTHORIZATION], self.authorization);
+        request.json(json!(self.active().collect::<Vec<_>>()));
     }
 }
 
@@ -161,12 +209,7 @@ async fn d2_outbox_revoked_and_no_issuance_settle() {
     let digest = "a".repeat(64);
     let mut ids = Vec::new();
     for revoked in [true, false] {
-        let task = retire(
-            issuer.clone(),
-            target(&issuer, MINT, digest.clone()),
-            current(),
-            None,
-        );
+        let task = retire_mint(&issuer, &digest);
         let exchange = peer.next().await;
         verify_lookup(&exchange, MINT, &digest);
         exchange.json(receipt(MINT, &digest, revoked));
@@ -190,12 +233,7 @@ async fn d2_outbox_receipt_202_and_404_do_not_settle() {
         (429, AttemptError::Unavailable),
         (503, AttemptError::Unavailable),
     ] {
-        let task = retire(
-            issuer.clone(),
-            target(&issuer, MINT, digest.clone()),
-            current(),
-            None,
-        );
+        let task = retire_mint(&issuer, &digest);
         let exchange = peer.next().await;
         verify_lookup(&exchange, MINT, &digest);
         exchange.respond(status, receipt(MINT, &digest, true).to_string());
@@ -232,12 +270,7 @@ async fn d2_outbox_wrong_issuer_owner_digest_or_disposition_has_no_custody_effec
         ("state", json!("no_issuance")),
         ("key_id", Value::Null),
     ] {
-        let task = retire(
-            issuer.clone(),
-            target(&issuer, MINT, digest.clone()),
-            current(),
-            None,
-        );
+        let task = retire_mint(&issuer, &digest);
         let exchange = peer.next().await;
         verify_lookup(&exchange, MINT, &digest);
         let mut invalid = receipt(MINT, &digest, true);
@@ -250,66 +283,71 @@ async fn d2_outbox_wrong_issuer_owner_digest_or_disposition_has_no_custody_effec
 
 #[tokio::test]
 async fn d2_outbox_mint_delayed_past_retire_is_tombstoned() {
-    let mut peer = Peer::start().await;
-    let issuer = issuer(&peer);
-    let prepare = {
-        let issuer = issuer.clone();
-        tokio::spawn(async move {
-            issuer
-                .prepare_mint(
-                    MINT,
-                    &SubjectId::new(OWNER),
-                    GRANT,
-                    &[ServiceId::new("chrono-llm-public")],
-                )
-                .await
-        })
-    };
-    let services = peer.next().await;
-    assert_eq!(services.uri.path(), "/api/v1/user-services");
-    services.json(json!([{"id":"fixture-service","slug":"chrono-llm-public","is_active":true}]));
-    let scope = peer.next().await;
-    assert_eq!(scope.uri.path(), "/api/v1/api-keys/scope-plan");
-    let body = serde_json::from_slice(&scope.body).unwrap();
-    scope.json(crate::auth::keys::scope_plan_fixture(
-        OWNER,
-        &body,
-        &["fixture-node"],
-    ));
-    let prepared = finish(prepare).await.unwrap();
-    let digest = prepared.request_digest().to_owned();
-    let mint = tokio::spawn(async move { prepared.dispatch().await });
-    let mut held = HeldMint::new(peer.next().await, MINT, OWNER, &digest);
+    for seal in [false, true] {
+        let mut peer = Peer::start().await;
+        let issuer = issuer(&peer);
+        let prepare = {
+            let issuer = issuer.clone();
+            tokio::spawn(async move {
+                issuer
+                    .prepare_mint(
+                        MINT,
+                        &SubjectId::new(OWNER),
+                        GRANT,
+                        &[ServiceId::new("chrono-llm-public")],
+                    )
+                    .await
+            })
+        };
+        let services = peer.next().await;
+        assert_eq!(services.uri.path(), "/api/v1/user-services");
+        services
+            .json(json!([{"id":"fixture-service","slug":"chrono-llm-public","is_active":true}]));
+        let scope = peer.next().await;
+        assert_eq!(scope.uri.path(), "/api/v1/api-keys/scope-plan");
+        let body = serde_json::from_slice(&scope.body).unwrap();
+        scope.json(crate::auth::keys::scope_plan_fixture(
+            OWNER,
+            &body,
+            &["fixture-node"],
+        ));
+        let prepared = finish(prepare).await.unwrap();
+        let digest = prepared.request_digest().to_owned();
+        let mint = tokio::spawn(async move { prepared.dispatch().await });
+        let mut held = HeldMint::new(peer.next().await, MINT, OWNER, &digest);
 
-    let task = retire(
-        issuer.clone(),
-        target(&issuer, MINT, digest.clone()),
-        current(),
-        None,
-    );
-    let lookup = peer.next().await;
-    verify_lookup(&lookup, MINT, &digest);
-    let disposition = held.seal(lookup);
-    let settled = finish(task).await.unwrap();
+        if seal {
+            let attempt = retire_mint(&issuer, &digest);
+            let proof = held.seal(peer.next().await);
+            let settled = finish(attempt).await.unwrap();
+            held.release();
+            assert_eq!(finish(mint).await.unwrap_err().http_status, Some(409));
+            let replay = retire_mint(&issuer, &digest);
+            assert_eq!(held.replay(peer.next().await), proof);
+            assert_eq!(finish(replay).await.unwrap(), settled);
+            assert_eq!(
+                peer.count_route("GET", "/api/v1/api-key-issuances/original-mint/retirement"),
+                2
+            );
+        } else {
+            held.release();
+            let issued = finish(mint).await.unwrap();
+            assert_eq!(issued.id, "fixture-provider-key");
+            assert_eq!(issued.value.expose(), "fixture-issued-value");
+        }
 
-    assert_eq!(held.release(), 0);
-    assert_eq!(finish(mint).await.unwrap_err().http_status, Some(409));
-
-    let replay = retire(
-        issuer.clone(),
-        target(&issuer, MINT, digest.clone()),
-        current(),
-        None,
-    );
-    let lookup = peer.next().await;
-    verify_lookup(&lookup, MINT, &digest);
-    lookup.json(disposition);
-    assert_eq!(finish(replay).await.unwrap(), settled);
-    assert_eq!(peer.count_route("POST", "/api/v1/api-keys"), 1);
-    assert_eq!(
-        peer.count_route("GET", "/api/v1/api-key-issuances/original-mint/retirement"),
-        2
-    );
+        let inventory = tokio::spawn(async move { issuer.owned_keys(GRANT).await });
+        held.list(peer.next().await);
+        let active = finish(inventory).await.unwrap();
+        if seal {
+            assert!(active.is_empty());
+        } else {
+            assert_eq!(active.len(), 1);
+            assert_eq!(active[0].id, "fixture-provider-key");
+            assert_eq!(active[0].credential_id, MINT);
+        }
+        assert_eq!(peer.count_route("POST", "/api/v1/api-keys"), 1);
+    }
 }
 
 #[tokio::test]
@@ -351,34 +389,35 @@ async fn d2_outbox_takeover_reuses_original_mint_identity() {
 
 #[tokio::test]
 async fn d2_outbox_key_only_requires_exact_terminal_receipt() {
-    struct ExactReceipt(&'static str);
+    struct Port(ExactKeyReceipt, std::sync::atomic::AtomicUsize);
 
     #[async_trait::async_trait]
-    impl ExactKeyRetirement for ExactReceipt {
+    impl ExactKeyRetirement for Port {
         async fn revoke_with_receipt(
             &self,
             owner: &SubjectId,
-            provider_identity: &str,
-            key_id: &str,
+            provider: &str,
+            key: &str,
             grant: &SecretValue,
-            effect_key: Option<&DerivedOpKey>,
+            effect: Option<&DerivedOpKey>,
             is_current: &(dyn Fn() -> bool + Send + Sync),
-        ) -> Result<String, CredentialFailure> {
+        ) -> Result<ExactKeyReceipt, CredentialFailure> {
+            self.1.fetch_add(1, Ordering::SeqCst);
             assert_eq!(owner.as_str(), OWNER);
-            assert!(is_digest(provider_identity));
-            assert_eq!(key_id, "fixture-key");
+            assert!(is_digest(provider));
+            assert_eq!(key, "fixture-key");
             assert_eq!(grant.expose(), GRANT);
-            assert!(effect_key.is_some());
-            assert!(is_current());
-            Ok(self.0.into())
+            assert!(effect.is_some() && is_current());
+            Ok(self.0.clone())
         }
     }
 
     let peer = Peer::start().await;
     let issuer = issuer(&peer);
     let owner = SubjectId::new(OWNER);
+    let provider_identity = issuer.provider_identity();
     let target = CredentialTarget::Key {
-        provider_identity: issuer.provider_identity(),
+        provider_identity: provider_identity.clone(),
         provider_key_id: "fixture-key".into(),
     };
     let key = DeterministicKeyTree::new("sandbox-fixture", "retire", 7).compensation_effect_key(
@@ -386,36 +425,76 @@ async fn d2_outbox_key_only_requires_exact_terminal_receipt() {
         "revoke",
         "fixture-key",
     );
-    let valid = ExactReceipt(concat!(
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let valid = ExactKeyReceipt {
+        provider_identity: provider_identity.clone(),
+        owner: owner.clone(),
+        key_id: "fixture-key".into(),
+        receipt_id: "fixture-revocation-receipt".into(),
+        revision: 7,
+        disposition: ExactKeyDisposition::Revoked,
+    };
+
+    let unavailable = Err(CredentialFailure::Retry(AttemptError::ProofUnavailable));
+    let mismatch = Err(CredentialFailure::Permanent(
+        AttemptError::AuthorityMismatch,
     ));
-    let invalid = ExactReceipt("unverified-response");
-    for (port, failure) in [
-        (
-            None,
-            Some(CredentialFailure::Retry(AttemptError::ProofUnavailable)),
-        ),
-        (
-            Some(&invalid as &dyn ExactKeyRetirement),
-            Some(CredentialFailure::Permanent(
-                AttemptError::AuthorityMismatch,
-            )),
-        ),
-        (Some(&valid as &dyn ExactKeyRetirement), None),
-    ] {
-        let outcome = CredentialRetirement {
+    let retire = async |port: Option<&dyn ExactKeyRetirement>, target: &CredentialTarget| {
+        CredentialRetirement {
             issuer: &issuer,
             grants: &Grants,
             exact_keys: port,
         }
-        .retire_credential(&owner, &target, Some(&key), &|| true)
-        .await;
-        if let Some(failure) = failure {
-            assert_eq!(outcome, Err(failure));
-        } else {
-            assert!(is_digest(&outcome.unwrap()));
-        }
+        .retire_credential(&owner, target, Some(&key), &|| true)
+        .await
+    };
+    let port = Port(valid.clone(), 0.into());
+    for (source, digit) in [("supplied", "a"), ("binding", "b")] {
+        let reserved = CredentialTarget::Key {
+            provider_identity: provider_identity.clone(),
+            provider_key_id: format!("provided-{}", digit.repeat(64)),
+        };
+        assert_eq!(
+            retire(Some(&port), &reserved).await,
+            mismatch,
+            "{source} custody"
+        );
     }
+    assert_eq!(port.1.load(Ordering::SeqCst), 0);
+    assert_eq!(retire(None, &target).await, unavailable);
+
+    let mut port = port;
+    for receipt in [
+        ExactKeyReceipt {
+            provider_identity: "other-provider".into(),
+            ..valid.clone()
+        },
+        ExactKeyReceipt {
+            owner: SubjectId::new("foreign-owner"),
+            ..valid.clone()
+        },
+        ExactKeyReceipt {
+            key_id: "other-key".into(),
+            ..valid.clone()
+        },
+        ExactKeyReceipt {
+            receipt_id: String::new(),
+            ..valid.clone()
+        },
+        ExactKeyReceipt {
+            revision: 0,
+            ..valid.clone()
+        },
+    ] {
+        port.0 = receipt;
+        assert_eq!(retire(Some(&port), &target).await, mismatch);
+    }
+    port.0 = ExactKeyReceipt {
+        disposition: ExactKeyDisposition::Pending,
+        ..valid.clone()
+    };
+    assert_eq!(retire(Some(&port), &target).await, unavailable);
+    port.0 = valid;
+    assert!(is_digest(&retire(Some(&port), &target).await.unwrap()));
+    assert_eq!(port.1.load(Ordering::SeqCst), 7);
     assert_eq!(peer.count(), 0);
 }
