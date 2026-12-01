@@ -81,6 +81,8 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 
 # Migration contracts require isolated credentials, real DDL and a replica set.
 contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cma) and test(=store::account_erasure::catalog_fixture_tests::d5_outbox_erasure_removes_only_settled_exact_owner_rows)'
+contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cma-service-migrations) and kind(lib)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~migrations::)'

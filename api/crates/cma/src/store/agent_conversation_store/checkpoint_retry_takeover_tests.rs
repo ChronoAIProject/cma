@@ -228,7 +228,7 @@ async fn retry_after_takeover(lose_terminal_reply: bool) {
     successor_store.agent_manager_instance = Some(successor.token.instance_id.clone());
     if !lose_terminal_reply {
         successor
-            .run(super::super::anchor::publish_connection(
+            .run(super::publish_available_commands(
                 &successor_store,
                 &agent.id,
             ))

@@ -7,7 +7,7 @@ use crate::store::{
     sandbox_quarantine::FIELD,
     work_schema,
 };
-use layer2_core::sandbox::SandboxHomeRecovery;
+use layer2_core::sandbox::{SandboxHomeRecovery, SandboxWorkState};
 use layer3_adapter::agent_sandbox::{
     NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup,
     NativePoolConfiguration, NativePoolControl, NativePoolSpec, NativePoolStatus,
