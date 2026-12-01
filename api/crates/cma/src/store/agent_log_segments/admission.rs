@@ -281,7 +281,7 @@ pub(in crate::store) async fn apply_catalogue(
         AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
     };
     advance_workspace(store, &workspace, &next_workspace, scope.session()).await?;
-    let (next_sandbox, revival) =
+    let (next_sandbox, revival_event) =
         advance_parent_for_child(store, admission, &sandbox, &workspace, cause, scope).await?;
 
     store
@@ -368,19 +368,6 @@ pub(in crate::store) async fn apply_catalogue(
         scope.session(),
     )
     .await?;
-    let revival_event = match revival {
-        Some(event) => Some(
-            append_in_transaction(
-                store,
-                scope.session(),
-                &sandbox.id,
-                admission.event_at.clone(),
-                event,
-            )
-            .await?,
-        ),
-        None => None,
-    };
     let worktree_event = append_in_transaction(
         store,
         scope.session(),

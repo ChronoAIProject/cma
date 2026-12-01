@@ -190,7 +190,7 @@ pub(super) async fn reuse_profile_agent(
             .checked_add(1)
             .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
         advance_workspace(store, workspace, &next_workspace, scope.session()).await?;
-        let (_, revival) = super::advance_parent_for_child(
+        super::advance_parent_for_child(
             store,
             admission,
             sandbox,
@@ -199,16 +199,6 @@ pub(super) async fn reuse_profile_agent(
             scope,
         )
         .await?;
-        if let Some(event) = revival {
-            append_in_transaction(
-                store,
-                scope.session(),
-                &sandbox.id,
-                admission.event_at.clone(),
-                event,
-            )
-            .await?;
-        }
     }
     if attached_first {
         let startup = first_message::startup_lease(store, &agent, scope.session()).await?;

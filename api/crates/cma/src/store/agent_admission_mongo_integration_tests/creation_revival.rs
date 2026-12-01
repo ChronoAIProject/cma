@@ -4,7 +4,9 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     SandboxEventStore, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
 };
-use layer2_core::sandbox::{SandboxEventKind, SandboxHomeRecovery};
+use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, SandboxHomeRecovery};
+
+const CHILD_ADMITTED_AT: &str = "2026-09-05T00:00:01Z";
 
 async fn pause(store: &MongoSandboxStore, mut sandbox: Sandbox) -> Sandbox {
     let revision = sandbox.revision;
@@ -78,11 +80,33 @@ fn assert_retained_revive(paused: &Sandbox, reviving: &Sandbox) {
     );
 }
 
+async fn only_revival_event(store: &MongoSandboxStore, id: &SandboxId) -> SandboxEvent {
+    let events: Vec<_> = store
+        .sandbox_events(id, 0, 20)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Paused,
+                    to: SandboxStatus::Reviving,
+                }
+            )
+        })
+        .collect();
+    assert_eq!(events.len(), 1);
+    events.into_iter().next().unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn paused_agent_admission_replays_one_revival_after_store_reopen() {
-    let (client, database, store, sandbox, workspace, request) = fixture("paused_replay").await;
+    let (client, database, store, sandbox, workspace, mut request) = fixture("paused_replay").await;
     let paused = pause(&store, sandbox).await;
+    request.event_at = CHILD_ADMITTED_AT.into();
+    assert_ne!(paused.last_activity_at, request.event_at);
     let (left, right) = tokio::join!(
         store.admit_agent(request.clone()),
         store.admit_agent(request.clone())
@@ -96,12 +120,15 @@ async fn paused_agent_admission_replays_one_revival_after_store_reopen() {
         1
     );
     assert_eq!(results[0].creation(), results[1].creation());
+    let revival = only_revival_event(&store, &paused.id).await;
+    assert_eq!(revival.appended_at, request.event_at);
     let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
     reopened
         .install_sandbox_admission_routing_fixture()
         .unwrap();
     let reviving = reopened.get_sandbox(&paused.id).await.unwrap().unwrap();
     assert_retained_revive(&paused, &reviving);
+    assert_eq!(reviving.last_activity_at, request.event_at);
     assert_eq!(
         reopened.admit_agent(request).await.unwrap().creation(),
         results[0].creation()
@@ -110,30 +137,14 @@ async fn paused_agent_admission_replays_one_revival_after_store_reopen() {
         reopened.get_sandbox(&paused.id).await.unwrap(),
         Some(reviving.clone())
     );
-    reopened
-        .admit_agent(admission(&workspace, "during_revival"))
-        .await
-        .unwrap();
+    let mut during = admission(&workspace, "during_revival");
+    during.event_at = CHILD_ADMITTED_AT.into();
+    reopened.admit_agent(during).await.unwrap();
     assert_eq!(
         reopened.get_sandbox(&paused.id).await.unwrap(),
         Some(reviving)
     );
-    assert_eq!(
-        reopened
-            .sandbox_events(&paused.id, 0, 20)
-            .await
-            .unwrap()
-            .iter()
-            .filter(|event| matches!(
-                event.kind,
-                SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Paused,
-                    to: SandboxStatus::Reviving
-                }
-            ))
-            .count(),
-        1
-    );
+    assert_eq!(only_revival_event(&reopened, &paused.id).await, revival);
     client.database(&database).drop().await.unwrap();
 }
 
@@ -431,17 +442,31 @@ async fn operator_stop_keeps_profile_agent_reuse_and_its_launch_revival_exactly_
         "trigger-profile:{}",
         layer2_core::profiles::content_digest(&trigger.origin).unwrap()
     );
+    trigger.event_at = CHILD_ADMITTED_AT.into();
+    assert_ne!(paused.last_activity_at, trigger.event_at);
     let first = store
         .admit_agent_reusing_profile(trigger.clone())
         .await
         .unwrap();
     assert_eq!(first.creation().agent.id, existing.id);
     let reviving = store.get_sandbox(&paused.id).await.unwrap().unwrap();
-    assert_eq!(reviving.status, SandboxStatus::Reviving);
-    let replay = store.admit_agent_reusing_profile(trigger).await.unwrap();
-    assert_eq!(replay.creation().agent.id, existing.id);
-    assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(reviving));
-    assert_eq!(store.agents.count_documents(doc! {}).await.unwrap(), 1);
+    assert_retained_revive(&paused, &reviving);
+    assert_eq!(reviving.last_activity_at, trigger.event_at);
+    let revival = only_revival_event(&store, &paused.id).await;
+    assert_eq!(revival.appended_at, trigger.event_at);
+
+    let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
+    reopened
+        .install_sandbox_admission_routing_fixture()
+        .unwrap();
+    let replay = reopened.admit_agent_reusing_profile(trigger).await.unwrap();
+    assert_eq!(replay.creation(), first.creation());
+    assert_eq!(
+        reopened.get_sandbox(&paused.id).await.unwrap(),
+        Some(reviving)
+    );
+    assert_eq!(only_revival_event(&reopened, &paused.id).await, revival);
+    assert_eq!(reopened.agents.count_documents(doc! {}).await.unwrap(), 1);
     client.database(&database).drop().await.unwrap();
 }
 
