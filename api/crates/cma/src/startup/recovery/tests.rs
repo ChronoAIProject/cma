@@ -25,11 +25,10 @@ pub(super) mod mongo {
         mongo_regressions::expired_mongo_membership_recovers_while_pool_work_is_held().await;
     }
 
-    const COUNT: u32 = 50_000;
-
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn readyz_50k_reaches_200_while_reconciliation_is_held() {
+        const COUNT: u32 = 50_000;
         if std::env::var_os("CMA_E1_PROCESS_CHILD").is_some() {
             crate::startup::run_fixture_process().await;
             return;
@@ -45,8 +44,11 @@ pub(super) mod mongo {
             async move {
                 assert!(path.path().starts_with("/apis/"));
                 if path.path().ends_with("/sandboxes") {
+                    // Composition checks provider access before starting reconciliation.
                     inventory_seen.send_modify(|calls| *calls += 1);
-                    held.wait_for(|released| *released).await.unwrap();
+                    if *inventory_seen.borrow() > 1 {
+                        held.wait_for(|released| *released).await.unwrap();
+                    }
                 }
                 axum::Json(serde_json::json!({
                     "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
@@ -66,13 +68,11 @@ pub(super) mod mongo {
         let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
         let first_response = profile::clock(&fixture.db).await;
         let ready = until_ready(&http, &origin, "/ready", &mut process, started).await;
-        timeout(
-            Duration::from_secs(5),
-            observed.wait_for(|count| *count > 0),
-        )
-        .await
-        .expect("supervised reconciliation must call inventory")
-        .unwrap();
+        let reconciliation_started = observed.wait_for(|count| *count > 1);
+        timeout(Duration::from_secs(5), reconciliation_started)
+            .await
+            .expect("supervised reconciliation must call inventory")
+            .unwrap();
         assert!(
             !*release.borrow(),
             "inventory stays held across both readiness responses"
