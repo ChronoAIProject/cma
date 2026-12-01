@@ -5,10 +5,7 @@ use crate::store::sandbox_maintenance::mongo_integration_tests::{
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::sandbox::*;
-use layer3_adapter::{
-    HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
-    RUNTIME_CONTRACT_LABEL,
-};
+use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 use mongodb::bson::doc;
 
 const NOW: &str = "2026-09-05T00:30:00Z";
