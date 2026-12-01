@@ -45,10 +45,6 @@ impl Fixture {
     }
 
     async fn start(&mut self) {
-        self.start_with_installation(false).await;
-    }
-
-    async fn start_with_installation(&mut self, install: bool) {
         let transfer = self.root.join("transfer");
         let mut config = RuntimeConfig::for_test(self.root.join("home"));
         config.home_identity = Some(HOME.into());
@@ -62,19 +58,6 @@ impl Fixture {
         let supervisor = Supervisor::start(config, SupervisorBoundary::default())
             .await
             .unwrap();
-        if install {
-            use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-            let installed = supervisor
-                .dispatch(RequestFrame::Install(layer3_adapter::InstallRequest::new(
-                    "rotation-fixture-install",
-                    Vec::new(),
-                )))
-                .await;
-            assert!(
-                matches!(installed, ResponseFrame::Install(_)),
-                "{installed:?}"
-            );
-        }
         self.runtime.boot_id = supervisor.boot_id().into();
         let auth = crate::control_auth::ControlAuth::from_token(self.token.clone()).unwrap();
         let router = super::router(supervisor).layer(axum::middleware::from_fn_with_state(
@@ -166,6 +149,22 @@ impl Fixture {
             *owner
         );
     }
+
+    async fn bootstrap(&self) -> BootstrapRuntimeResponse {
+        let request = self.envelope(
+            1,
+            1,
+            false,
+            json!({
+                "rt_op_id": id(10), "credential": credential(), "install": commands(),
+                "default_workspace": {
+                    "workspace_id": "default-workspace", "name": "default-project",
+                    "source": {"type":"init"}, "clone_depth": 1
+                }
+            }),
+        );
+        self.receipt(BOOTSTRAP_RUNTIME_PATH, &request, None).await
+    }
 }
 
 impl Drop for Fixture {
@@ -218,24 +217,95 @@ async fn failure(response: reqwest::Response, status: StatusCode, code: &str) {
     assert_eq!(response.json::<Value>().await.unwrap()["code"], code);
 }
 
+async fn assert_receipt_bound_attachment(fixture: &Fixture, receipt: &OpenAgentCompleteReceipt) {
+    use super::conversation::tests::{acknowledge_prefix, next, ready};
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
+    let first = owner(1);
+    fixture.confirm(&first).await;
+    let endpoint = format!(
+        "ws://{}/runtime/agents/{SLOT}/conversation",
+        fixture.address
+    );
+    let connect = |boot: &str, operation: &str, stream: Option<&str>, owner: &TransportOwner| {
+        let mut url = reqwest::Url::parse(&endpoint).unwrap();
+        url.query_pairs_mut().append_pair("outputAck", "1");
+        if !boot.is_empty() {
+            url.query_pairs_mut()
+                .append_pair("bootId", boot)
+                .append_pair("rtOpId", operation)
+                .append_pair("conversationId", &receipt.conversation_id.0);
+        }
+        if let Some(stream) = stream {
+            url.query_pairs_mut().append_pair("streamId", stream);
+        }
+        let mut request = url.as_str().into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("x-cma-runtime-token", fixture.token.parse().unwrap());
+        request
+            .headers_mut()
+            .insert(OWNER_HEADER, owner.header().unwrap().parse().unwrap());
+        tokio_tungstenite::connect_async(request)
+    };
+    let boot = fixture.runtime.boot_id.as_str();
+    for (boot, operation, stream) in [
+        ("", "", None),
+        ("another-boot", receipt.rt_op_id.as_str(), None),
+        (boot, "another-operation", None),
+        (
+            boot,
+            receipt.rt_op_id.as_str(),
+            Some("00000000-0000-0000-0000-000000000000"),
+        ),
+    ] {
+        let Error::Http(response) = connect(boot, operation, stream, &first).await.unwrap_err()
+        else {
+            panic!("attachment must be refused before the upgrade");
+        };
+        assert_eq!(response.status().as_u16(), 409);
+        let body: Value = serde_json::from_slice(response.body().as_deref().unwrap()).unwrap();
+        assert_eq!(body["code"], "output_reattachment_refused");
+    }
+    let (mut socket, _) = connect(boot, &receipt.rt_op_id, None, &first)
+        .await
+        .unwrap();
+    let initial = ready(&mut socket).await;
+    let stream = initial["outputAcknowledgement"]["streamId"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        initial["reattachedOutput"]["boundary"]["acknowledged_through"],
+        0
+    );
+    let (digest, terminal) = acknowledge_prefix(
+        &mut socket,
+        stream.parse().unwrap(),
+        &receipt.conversation_id,
+    )
+    .await;
+    socket.close(None).await.unwrap();
+    let successor = owner(2);
+    fixture.confirm(&successor).await;
+    assert!(matches!(
+        connect(boot, &receipt.rt_op_id, None, &first).await,
+        Err(Error::Http(response)) if response.status().as_u16() == 400
+    ));
+    let (mut socket, _) = connect(boot, &receipt.rt_op_id, Some(stream), &successor)
+        .await
+        .unwrap();
+    let resumed = ready(&mut socket).await;
+    let output = &resumed["reattachedOutput"];
+    assert_eq!(output["boundary"]["acknowledged_through"], 1);
+    assert_eq!(output["boundary"]["stream_id"], stream);
+    assert_eq!(output["acknowledgedPayloadSha256"], digest);
+    assert_eq!(next(&mut socket).await, terminal);
+    socket.close(None).await.unwrap();
+}
+
 #[tokio::test]
 async fn v4_contract_routes_round_trip() {
     let fixture = Fixture::new().await;
-    let bootstrap = fixture.envelope(
-        1,
-        1,
-        false,
-        json!({
-            "rt_op_id": id(10), "credential": credential(), "install": commands(),
-            "default_workspace": {
-                "workspace_id": "default-workspace", "name": "default-project",
-                "source": {"type":"init"}, "clone_depth": 1
-            }
-        }),
-    );
-    let reply: BootstrapRuntimeResponse = fixture
-        .receipt(BOOTSTRAP_RUNTIME_PATH, &bootstrap, None)
-        .await;
+    let reply = fixture.bootstrap().await;
     assert_eq!(reply.authority_fence, 1);
     assert_eq!(reply.receipt.rt_op_id, id(10));
     assert!(fixture.root.join("home/default-project").is_dir());
@@ -259,6 +329,9 @@ while IFS= read -r request; do
     case "$request" in
         *session/new*) result='{"sessionId":"test-conversation"}' ;;
         *session/load*) result='{}' ;;
+        *session/prompt*)
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-conversation"}}'
+            result='{"stopReason":"end_turn"}' ;;
         *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
     esac
     id=$(printf '%s\n' "$request" | sed -n 's/.*"id":[[:space:]]*\("[^"]*"\|[0-9][0-9]*\).*/\1/p')
@@ -286,6 +359,7 @@ done
         opened.receipt.conversation_id.0.as_ref() as &str,
         "test-conversation"
     );
+    assert_receipt_bound_attachment(&fixture, &opened.receipt).await;
 
     let mismatched = fixture.envelope(
         2,
@@ -301,7 +375,7 @@ done
     .await;
     assert!(std::path::Path::new(&opened.receipt.resources.home).is_dir());
     let purge = purge_request(&fixture, 2, 2);
-    let purged: PurgeAgentSlotResponse = fixture.receipt(PURGE, &purge, None).await;
+    let purged: PurgeAgentSlotResponse = fixture.receipt(PURGE, &purge, Some(&owner(2))).await;
     assert_eq!(purged.receipt.slot.as_str(), SLOT);
     assert!(!std::path::Path::new(&opened.receipt.resources.home).exists());
 
@@ -330,11 +404,8 @@ done
 
 #[tokio::test]
 async fn v4_replay_checks_fence_before_cached_receipt() {
-    let mut fixture = Fixture::new().await;
-    let server = fixture.task.take().unwrap();
-    server.abort();
-    assert!(server.await.unwrap_err().is_cancelled());
-    fixture.start_with_installation(true).await;
+    let fixture = Fixture::new().await;
+    fixture.bootstrap().await;
 
     let rotation = |fence, origin, id, generation| {
         json!({
@@ -346,10 +417,10 @@ async fn v4_replay_checks_fence_before_cached_receipt() {
         })
     };
     const CONTROL: &str = "/runtime/control";
-    let first = rotation(1, 1, id(1), 1);
+    let first = rotation(1, 1, id(1), 2);
     let saved: ControlResponse = fixture.receipt(CONTROL, &first, None).await;
     let _: ControlResponse = fixture
-        .receipt(CONTROL, &rotation(2, 2, id(2), 2), None)
+        .receipt(CONTROL, &rotation(2, 2, id(2), 3), None)
         .await;
 
     let stale = fixture.post(CONTROL, &first, None).await;
@@ -360,7 +431,7 @@ async fn v4_replay_checks_fence_before_cached_receipt() {
     );
 
     let replay: ControlResponse = fixture
-        .receipt(CONTROL, &rotation(3, 1, id(1), 1), None)
+        .receipt(CONTROL, &rotation(3, 1, id(1), 2), None)
         .await;
     let (ControlResponse::RotateCredential(replay), ControlResponse::RotateCredential(saved)) =
         (replay, saved)
@@ -370,7 +441,7 @@ async fn v4_replay_checks_fence_before_cached_receipt() {
     assert_eq!(replay.authority_fence, 3);
     assert_eq!(replay.receipt, saved.receipt);
     failure(
-        fixture.post(CONTROL, &rotation(3, 1, id(1), 3), None).await,
+        fixture.post(CONTROL, &rotation(3, 1, id(1), 4), None).await,
         StatusCode::BAD_REQUEST,
         "runtime_mutation_replay_mismatch",
     )

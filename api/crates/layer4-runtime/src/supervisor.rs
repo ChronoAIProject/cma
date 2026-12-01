@@ -122,6 +122,10 @@ impl Supervisor {
         &self.boot_id
     }
 
+    pub(crate) fn has_retained_home(&self) -> bool {
+        self.config.home_identity.is_some()
+    }
+
     pub(crate) fn desktop_state(&self) -> Option<crate::desktop_process::DesktopState> {
         self.desktop_process
             .as_ref()
