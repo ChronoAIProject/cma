@@ -1,22 +1,17 @@
 use super::*;
+use crate::install::InheritedInstallProof;
 use crate::install_state::InstallRecord;
 use crate::persistent_home::Binding;
-use layer3_adapter::{RestoreBootstrapReceipt, RestoreBootstrapRequest, RestoreRequest};
 
 const OPERATION: &str = "inspection-inherited-installation";
 const BINDING: &str = "home-binding/binding.json";
 const INSTALLATION: &str = "runtime-state/install-v2.json";
 const MATCHING: (&str, &str) = ("RECOGNIZED", "binding_matches");
-
-fn checkpoint(content: &[u8]) -> RestoreRequest {
-    let sha256 = sha256(content);
-    let checkpoint = RestoreRequest {
-        object_reference: format!("home-{sha256}.cma"),
-        sha256,
-    };
-    assert!(checkpoint.has_valid_reference());
-    checkpoint
-}
+// Digests from the original contract-3 bootstrap and archive requests.
+const BOOTSTRAP_SHA256: &str = "927e69649ba92d8d78ec2551a25e24d211dea563137320fdc1753a04b3f3dcb1";
+const RESTORE_SHA256: &str = "7ef712475a59a2d596be4234ba2e905e75ba46e54af8257f29d16aac212dd990";
+const OTHER_RESTORE_SHA256: &str =
+    "f01e3812b6aa21c3ce7ad7012f27c588ed0778fec100ce07af8b32aa50284b1c";
 
 fn inherited(combined: bool) -> Fixture {
     let fixture = Fixture::new();
@@ -24,17 +19,10 @@ fn inherited(combined: bool) -> Fixture {
         fixture.v2();
         fixture.retirement(3);
     }
-    let request = RestoreBootstrapRequest::new(
-        OPERATION,
-        &fixture.config.sandbox_id,
-        checkpoint(b"synthetic inherited home"),
-    );
-    assert!(request.has_valid_sha256());
-    let restore_request_sha256 = request.checkpoint.computed_sha256();
-    let receipt = RestoreBootstrapReceipt {
-        operation_id: request.operation_id,
-        request_sha256: request.request_sha256,
-        restore_request_sha256: restore_request_sha256.clone(),
+    let receipt = InheritedInstallProof {
+        operation_id: OPERATION.into(),
+        request_sha256: BOOTSTRAP_SHA256.into(),
+        restore_request_sha256: RESTORE_SHA256.into(),
         installation_inherited: true,
     };
     fixture.write(
@@ -44,7 +32,7 @@ fn inherited(combined: bool) -> Fixture {
     );
     fixture.edit(io::STATE, BINDING, |value| {
         value["restore"] = json!({
-            "request_sha256": restore_request_sha256,
+            "request_sha256": RESTORE_SHA256,
             "completed": true,
         });
     });
@@ -145,9 +133,8 @@ fn independently_valid_restore_digests_must_match() {
     for combined in [false, true] {
         let fixture = inherited(combined);
         fixture.edit(io::STATE, BINDING, |value| {
-            let other = checkpoint(b"another synthetic home").computed_sha256();
-            assert_ne!(value["restore"]["request_sha256"], other);
-            value["restore"]["request_sha256"] = json!(other);
+            assert_eq!(value["restore"]["request_sha256"], RESTORE_SHA256);
+            value["restore"]["request_sha256"] = json!(OTHER_RESTORE_SHA256);
         });
         independently_valid(&fixture);
         check(

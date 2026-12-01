@@ -1,4 +1,5 @@
 use super::*;
+use crate::install::{InstallCompletion, InstallIntent};
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 
@@ -73,14 +74,14 @@ impl Fixture {
         write(&path, &serde_json::to_vec(&value).unwrap());
     }
     fn install(&self, pending: bool) {
-        let request = layer3_adapter::InstallRequest::new("inspection-install", vec![]);
+        let request = InstallIntent::new("inspection-install", vec![]);
         let record = if pending {
             crate::install_state::InstallRecord::started(&self.config, &request)
         } else {
             crate::install_state::InstallRecord::completed(
                 &self.config,
                 &request,
-                layer3_adapter::InstallReceipt {
+                InstallCompletion {
                     operation_id: request.operation_id.clone(),
                     request_sha256: request.request_sha256.clone(),
                     commands: vec![],
