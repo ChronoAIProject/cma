@@ -188,7 +188,9 @@ mod lifecycle_mongo {
                         "starting",
                         doc! {"op_lease.phase": "executing"},
                         doc! {"$set": {"op_lease.phase": "fencing_rollback",
-                        "op_rollback_cause": mongodb::bson::serialize_to_bson(&cause).unwrap()}},
+                        "op_rollback_cause": mongodb::bson::serialize_to_bson(&cause).unwrap(),
+                        "startup_open_payload": {"fixture": "pending-open"},
+                        "startup_open_provenance": {"fixture": "pending-origin"}}},
                     )
                     .await
                     .unwrap(),
@@ -534,15 +536,45 @@ mod lifecycle_mongo {
     const MEMBER: &str = "fixture-member";
 
     #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn settings_survive_reattachment_with_original_profile_and_open_receipt() {
+        super::settings_replay_tests::exercise().await;
+    }
+
+    #[derive(Clone, Copy)]
+    enum ExistingOpenPin {
+        Matching,
+        MissingProvenance,
+        DifferentBoot,
+    }
+
+    #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
     async fn c3_existing_pin_requires_majority_confirmation_before_open() {
+        exercise_existing_open_pin(ExistingOpenPin::Matching).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_existing_pin_refuses_missing_or_changed_provenance() {
+        exercise_existing_open_pin(ExistingOpenPin::MissingProvenance).await;
+        exercise_existing_open_pin(ExistingOpenPin::DifferentBoot).await;
+    }
+
+    async fn exercise_existing_open_pin(pin: ExistingOpenPin) {
         use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
         use layer3_adapter::wire::v4::WorktreeTarget;
         use layer3_adapter::AgentHomeRequest;
+        use mongodb::bson::serialize_to_bson;
         use mongodb::options::ClientOptions;
 
-        let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
-            .expect("C3 MongoDB failpoint fixture is required");
+        let fail_commit = matches!(pin, ExistingOpenPin::Matching);
+        let fixture_uri = if fail_commit {
+            "CHRONO_TEST_MONGODB_FAILPOINT_URI"
+        } else {
+            "CHRONO_TEST_MONGODB_URI"
+        };
+        let uri = std::env::var(fixture_uri).expect(fixture_uri);
         let app = format!("c3-pin-{}", uuid::Uuid::new_v4().simple());
         let mut options = ClientOptions::parse(&uri).await.unwrap();
         options.app_name = Some(app.clone());
@@ -590,6 +622,32 @@ mod lifecycle_mongo {
             &CodexConfig::default(),
         )
         .unwrap();
+        let state = harness
+            .adapter
+            .runtime_status(&harness.runtime)
+            .await
+            .unwrap();
+        let provenance = MutationProvenance {
+            originating_fence: lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: state.sandbox_id,
+                generation: state.generation,
+                home_identity: state.home_identity,
+                boot_id: if matches!(pin, ExistingOpenPin::DifferentBoot) {
+                    format!("previous-{}", state.boot_id)
+                } else {
+                    state.boot_id
+                },
+            },
+            workspace_id: Some(agent.workspace_id.to_string()),
+        };
+        let mut pinned = doc! {"startup_open_payload": serialize_to_bson(&payload).unwrap()};
+        if !matches!(pin, ExistingOpenPin::MissingProvenance) {
+            pinned.insert(
+                "startup_open_provenance",
+                serialize_to_bson(&provenance).unwrap(),
+            );
+        }
         let agents = fixture.database.collection::<Document>("agents");
         let (mut received, _release) = harness
             .backend
@@ -610,12 +668,16 @@ mod lifecycle_mongo {
             skills.started.notified().await;
             // Seed the identical material after the worker observes an empty
             // slot, as though its guarded pin raced an earlier acknowledgement.
-            let seeded = agents.update_one(
-                doc! {"_id": agent.id.as_str(), "startup_open_payload": {"$exists": false}},
-                doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_bson(&payload).unwrap()}},
-            ).await.unwrap();
+            let seeded = agents
+                .update_one(
+                    doc! {"_id": agent.id.as_str(), "startup_open_payload": {"$exists": false}},
+                    doc! {"$set": &pinned},
+                )
+                .await
+                .unwrap();
             assert_eq!(seeded.modified_count, 1);
-            let armed = admin
+            let armed = if fail_commit {
+                Some(admin
                 .run_command(doc! {
                     "configureFailPoint": "failCommand", "mode": {"times": 20_i32},
                     "data": {
@@ -625,29 +687,44 @@ mod lifecycle_mongo {
                     },
                 })
                 .await
-                .unwrap();
+                .unwrap())
+            } else {
+                None
+            };
             skills.release.notify_one();
             armed
         };
         let result =
             tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(run, inject) })
                 .await;
-        let disarmed = admin
-            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
-            .await
-            .unwrap();
-        let (outcome, armed) = result.expect("an uncertain pin must stop before Open");
-        let count = |response: &Document| {
-            response
-                .get_i64("count")
-                .or_else(|_| response.get_i32("count").map(i64::from))
-                .unwrap()
+        let disarmed = if fail_commit {
+            Some(
+                admin
+                    .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+                    .await
+                    .unwrap(),
+            )
+        } else {
+            None
         };
-        assert!(count(&disarmed) > count(&armed));
-        assert!(matches!(
-            outcome.unwrap_err().into_compatibility(),
-            SandboxStoreError::Unavailable(message) if message.contains("outcome is unconfirmed")
-        ));
+        let (outcome, armed) = result.expect("an unconfirmed or invalid pin must stop before Open");
+        let error = outcome.unwrap_err().into_compatibility();
+        if let (Some(armed), Some(disarmed)) = (armed, disarmed) {
+            let count = |response: &Document| {
+                response
+                    .get_i64("count")
+                    .or_else(|_| response.get_i32("count").map(i64::from))
+                    .unwrap()
+            };
+            assert!(count(&disarmed) > count(&armed));
+            assert!(matches!(error,
+                SandboxStoreError::Unavailable(message) if message.contains("outcome is unconfirmed")
+            ));
+        } else {
+            assert!(matches!(error,
+                SandboxStoreError::Corrupt(message) if message.contains("missing or conflicting provenance")
+            ));
+        }
         assert!(matches!(
             received.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
@@ -656,6 +733,19 @@ mod lifecycle_mongo {
         assert_eq!(stored.status, AgentStatus::Starting);
         assert_eq!(stored.work.attempts, agent.work.attempts);
         assert!(fixture.effects.ready.lock().unwrap().is_empty());
+        let row = agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.get("startup_open_payload"),
+            pinned.get("startup_open_payload")
+        );
+        assert_eq!(
+            row.get("startup_open_provenance"),
+            pinned.get("startup_open_provenance")
+        );
         fixture.database.drop().await.unwrap();
     }
 
@@ -1221,6 +1311,14 @@ mod lifecycle_mongo {
             )
             .unwrap();
         let pinned_digest = layer2_core::profiles::content_digest(&pinned).unwrap();
+        let pinned_provenance = scheduled.get_document("startup_open_provenance").unwrap();
+        let provenance: MutationProvenance =
+            mongodb::bson::deserialize_from_document(pinned_provenance.clone()).unwrap();
+        assert_eq!(provenance.originating_fence, lease.originating_fence());
+        assert_eq!(
+            provenance.workspace_id,
+            Some(admitted.workspace_id.to_string())
+        );
         let ready_at =
             mongodb::bson::DateTime::parse_rfc3339_str(scheduled.get_str("work_ready_at").unwrap())
                 .unwrap()
@@ -1269,7 +1367,12 @@ mod lifecycle_mongo {
             witness.get_str("open_request_sha256").unwrap(),
             pinned_digest.as_str()
         );
+        assert_eq!(
+            witness.get_document("open_provenance").unwrap(),
+            pinned_provenance
+        );
         assert!(!ready_row.contains_key("startup_open_payload"));
+        assert!(!ready_row.contains_key("startup_open_provenance"));
         let replay = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert_eq!(replay.agents, first.agents);
         assert_eq!(replay.worktrees, first.worktrees);

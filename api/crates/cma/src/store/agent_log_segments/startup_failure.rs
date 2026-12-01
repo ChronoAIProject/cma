@@ -267,7 +267,7 @@ impl Failure<'_> {
                     "op_lease.op_id": "", "op_lease.op_kind": "", "op_lease.owner_member": "",
                     "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
                     "op_lease.phase": "", "op_lease.admitted_fence": "",
-                    "startup_receiver_epoch": "", "startup_open_payload": "",
+                    "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": "",
                     "startup_purge_reservation": "", "op_rollback_cause": "",
                 },
             },

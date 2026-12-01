@@ -20,7 +20,8 @@ use layer2_core::agent_ownership::execution_authority;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{
-    OpenAgentCompletePayload, PurgeAgentSlotPayload, PurgeAgentSlotRequest, PurgeAgentSlotResponse,
+    MutationProvenance, OpenAgentCompletePayload, PurgeAgentSlotPayload, PurgeAgentSlotRequest,
+    PurgeAgentSlotResponse,
 };
 use mongodb::bson::{doc, serialize_to_bson, serialize_to_document, Bson, Document};
 use mongodb::options::{ReadConcern, WriteConcern};
@@ -379,6 +380,7 @@ impl ScopedTimeout<'_> {
         &self,
         context: &OperationContext,
         payload: &OpenAgentCompletePayload,
+        provenance: &MutationProvenance,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let mut session = self.writes.begin().await?;
         let checked = self.check(context, &mut session).await?;
@@ -386,14 +388,16 @@ impl ScopedTimeout<'_> {
             session.abort_guarded().await.map_err(write_unavailable)?;
             return Ok(checked);
         }
-        let encoded = serialize_to_bson(payload)
+        let payload = serialize_to_bson(payload)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let provenance = serialize_to_bson(provenance)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut predicate = self.filter(StartupTiming::Executing)?;
         let Some(row) = self
             .writes
             .agents
             .find_one(predicate.clone())
-            .projection(doc! {"startup_open_payload": 1})
+            .projection(doc! {"startup_open_payload": 1, "startup_open_provenance": 1})
             .session(&mut session)
             .await
             .map_err(write_unavailable)?
@@ -401,20 +405,36 @@ impl ScopedTimeout<'_> {
             session.abort_guarded().await.map_err(write_unavailable)?;
             return Ok(Confirmed::Superseded);
         };
-        if let Some(existing) = row.get("startup_open_payload") {
-            if existing == &encoded {
+        match (
+            row.get("startup_open_payload"),
+            row.get("startup_open_provenance"),
+        ) {
+            (None, None) => {}
+            (Some(existing_payload), Some(existing_provenance))
+                if existing_payload == &payload && existing_provenance == &provenance =>
+            {
                 return self.confirm_observation(&mut session, ()).await;
             }
-            session.abort_guarded().await.map_err(write_unavailable)?;
-            return Err(SandboxStoreError::Conflict);
+            (Some(_), Some(existing_provenance)) if existing_provenance == &provenance => {
+                session.abort_guarded().await.map_err(write_unavailable)?;
+                return Err(SandboxStoreError::Conflict);
+            }
+            _ => {
+                session.abort_guarded().await.map_err(write_unavailable)?;
+                return Err(SandboxStoreError::Corrupt(
+                    "Agent startup Open pin has missing or conflicting provenance".into(),
+                ));
+            }
         }
         predicate.insert("startup_open_payload", doc! {"$exists": false});
+        predicate.insert("startup_open_provenance", doc! {"$exists": false});
         self.update(
             context,
             &mut session,
             predicate,
-            doc! {"$set": {"startup_open_payload": &encoded}},
-            doc! {"op_lease.phase": "executing", "startup_open_payload": encoded},
+            doc! {"$set": {"startup_open_payload": &payload, "startup_open_provenance": &provenance}},
+            doc! {"op_lease.phase": "executing", "startup_open_payload": payload,
+                "startup_open_provenance": provenance},
         )
         .await
     }

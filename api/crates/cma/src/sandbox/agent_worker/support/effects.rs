@@ -543,7 +543,7 @@ impl AgentOperationClaim {
             return Err(PhaseBError::Fatal.into());
         }
         match persistence
-            .pin_open_payload(&self.context, &payload)
+            .pin_open_payload(&self.context, &payload, &provenance)
             .await
             .map_err(|error| match error {
                 SandboxStoreError::Conflict => error.into(),
