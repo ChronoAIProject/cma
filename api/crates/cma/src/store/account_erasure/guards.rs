@@ -107,6 +107,7 @@ pub(super) async fn preflight(
         for row in &context.sandboxes {
             let sandbox = super::super::sandboxes::read_sandbox(row)
                 .map_err(|_| Error::InvalidRecord("sandboxes").attribute(&context.subject))?;
+            released_owner_slot(row).map_err(|error| error.attribute(&context.subject))?;
             if super::sandbox_claims::archive_holds(row) {
                 return Err(Error::blocked(
                     &context.subject,
@@ -209,6 +210,14 @@ async fn check_owner_in_session(
         }
     }
     Ok(true)
+}
+
+pub(super) fn released_owner_slot(row: &Document) -> Result<bool, Error> {
+    match row.get("owner_slot_released") {
+        None => Ok(false),
+        Some(Bson::Boolean(released)) => Ok(*released),
+        Some(_) => Err(Error::InvalidRecord("sandboxes.owner_slot_released")),
+    }
 }
 
 pub(super) fn retirement_lease(row: &Document) -> Result<Option<ActiveOpLease>, Error> {

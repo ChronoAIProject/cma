@@ -140,6 +140,7 @@ pub(super) async fn acknowledge_owner_release(
         .find_one(doc! {
             "owner": owner.as_str(), "owner_slot_released": true,
             "quota_release_acknowledgement": {"$exists": false},
+            "$expr": {"$eq": ["$owner_slot_released", true]},
         })
         .projection(doc! {"_id": 1})
         .await?
@@ -192,8 +193,10 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
             let owner = sandbox.owner;
             let lease =
                 guards::retirement_lease(&row).map_err(|error| error.attribute(owner.as_str()))?;
+            let released = guards::released_owner_slot(&row)
+                .map_err(|error| error.attribute(owner.as_str()))?;
             let quota_required = lease.is_some()
-                || row.get_bool("owner_slot_released").ok() == Some(true)
+                || released
                 || row.contains_key("quota_release_acknowledgement")
                 || row.contains_key("owner_slot_release_origin");
             if quota_required
@@ -445,12 +448,21 @@ mod tests {
         }
         parents
             .update_one(
-                filter,
+                filter.clone(),
                 doc! {"$set": {
+                    "owner_slot_released": "true",
                     "owner_slot_release_origin": {"op_id": &origin.op_id, "op_fence": fence},
                     "quota_release_acknowledgement": &acknowledgement,
                 }},
             )
+            .await
+            .unwrap();
+        assert!(matches!(
+            erase_sandbox_page(&db, filter.clone()).await,
+            Err(Error::Blocked(_))
+        ));
+        parents
+            .update_one(filter, doc! {"$set": {"owner_slot_released": true}})
             .await
             .unwrap();
         let counts = drain(&db, subject.as_str(), &mut ErasureInventory::default()).await;
