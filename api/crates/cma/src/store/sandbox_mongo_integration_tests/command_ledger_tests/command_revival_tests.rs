@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{CommandRevivalStore, SandboxLifecycleCommandResult};
 use layer2_core::sandbox::{
     SandboxCheckpointRef, SandboxLifecycleCommandDisposition, SandboxReviveCause,
@@ -71,7 +72,20 @@ impl Fixture {
     fn mutation(&self, proof: Arc<CommandRevivalAuthorization>) -> SandboxTransaction {
         let mut next = self.parent.clone();
         let event_at = layer2_core::now_rfc3339();
-        next.begin_revive(SandboxReviveCause::AgentMessage, event_at.clone())
+        let admitted_at_ms =
+            i64::try_from(layer2_core::seconds_from_rfc3339(&event_at).unwrap()).unwrap() * 1_000;
+        let lease = ActiveOpLease::successor(
+            self.parent.operation_lease(),
+            format!(
+                "{}:command-revival:{}",
+                self.parent.id, self.parent.revision
+            ),
+            MajorOpKind::ReviveSandbox,
+            "unclaimed".into(),
+            admitted_at_ms,
+        )
+        .unwrap();
+        next.begin_revive(SandboxReviveCause::AgentMessage, event_at.clone(), lease)
             .unwrap();
         SandboxTransaction::SaveSandboxAndAppend {
             command_revival: Some(proof),
