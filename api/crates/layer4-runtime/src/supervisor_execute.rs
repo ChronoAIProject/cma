@@ -1,17 +1,9 @@
 //! Operation execution after the supervisor's authorization and mutation gates.
 use super::*;
-use crate::paths::safe_component;
 
 impl Supervisor {
     pub(super) async fn execute(&self, request: RequestFrame) -> Result<ResponseFrame> {
-        if !matches!(
-            request,
-            RequestFrame::Credential(_)
-                | RequestFrame::CredentialForReceiver { .. }
-                | RequestFrame::Resources
-        ) {
-            self.authorize_preparation(&request).await?;
-        }
+        self.authorize_preparation(&request).await?;
         let filesystem_identity = match &request {
             RequestFrame::ListAgentFiles(r) => {
                 Some((&r.sandbox_id, r.runtime_generation, &r.boot_id))
@@ -93,61 +85,6 @@ impl Supervisor {
                 Ok(ResponseFrame::CacheSkillArchive {
                     sha256: archive.sha256,
                 })
-            }
-            RequestFrame::Credential(frame) if frame.github_route.is_none() => {
-                self.credential(frame).await
-            }
-            RequestFrame::Credential(_) => Err(RuntimeError::rejected(
-                "credential_receiver_required",
-                "a bound credential requires the negotiated runtime receiver",
-            )),
-            RequestFrame::CredentialForReceiver {
-                receiver,
-                boot_id,
-                credential,
-            } => {
-                if credential.github_route.is_none()
-                    || receiver.sandbox_id != self.config.sandbox_id
-                    || receiver.generation != self.config.generation
-                    || Some(&receiver.home_identity) != self.config.home_identity.as_ref()
-                    || boot_id != self.boot_id
-                {
-                    return Err(RuntimeError::rejected(
-                        "credential_receiver_changed",
-                        "credential receiver does not match the negotiated runtime",
-                    ));
-                }
-                self.runtime_status(receiver).await?;
-                self.credential(credential).await
-            }
-            RequestFrame::PrepareWorkspace(_)
-            | RequestFrame::WorkspaceSetup(_)
-            | RequestFrame::RemoveWorkspace(_)
-            | RequestFrame::WorkspaceRemovalSupport(_)
-            | RequestFrame::ReconcileWorkspaceRemoval(_)
-            | RequestFrame::PrepareAgentResources(_)
-            | RequestFrame::AddWorktree(_)
-            | RequestFrame::RemoveWorktree(_)
-            | RequestFrame::InstallAgentSkill(_)
-            | RequestFrame::MaterializeAgentHome(_)
-            | RequestFrame::RemoveAgentHome(_)
-            | RequestFrame::OpenAgent(_)
-            | RequestFrame::CloseAgent(_) => Err(RuntimeError::rejected(
-                "unknown_frame",
-                "use the fenced v4 lifecycle route",
-            )),
-            RequestFrame::CaptureAgent(reference) => {
-                safe_component(reference.agent_id.as_str(), "agent id")?;
-                let home = self.config.agent_home(reference.agent_id.as_str());
-                if !path_is_directory(&home) {
-                    return Err(RuntimeError::rejected(
-                        "agent_home_not_found",
-                        "agent home was not found",
-                    ));
-                }
-                Ok(ResponseFrame::CaptureAgent(crate::conversation::capture(
-                    &home,
-                )?))
             }
             RequestFrame::Resources => Ok(ResponseFrame::Resources(
                 self.resources.sample(std::time::Instant::now()).into(),

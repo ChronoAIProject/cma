@@ -5,12 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot,
-    ConversationSnapshot, CredentialFrame, ResourceReading, SetupReceipt, WorkspaceReceipt,
-    WorkspaceRemoveReceipt, WorkspaceRemoveRequest, WorkspaceRequest, WorkspaceSetupRequest,
-    WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest,
-};
+use crate::{AgentSlot, ResourceReading};
 
 /// Opt in to the additive Agent resource capability in RuntimeStatus responses.
 /// Old runtimes ignore Accept and retain their original request/response shape.
@@ -87,21 +82,6 @@ impl<T> FencedReceipt<T> {
     }
 }
 
-/// Two ordered resource operations retain their original identities and receipts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentResourcesPlan {
-    pub worktree: WorktreeRequest,
-    pub home: AgentHomePlan,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentResourcesReceipt {
-    pub worktree: WorktreeReceipt,
-    pub home: AgentHomeReceipt,
-}
-
 /// Credential installation acknowledgement correlated with the request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -166,21 +146,6 @@ pub enum WireOperation {
     CacheSkillArchive,
     RuntimeStatus,
     ToolProxyStatus,
-    WorkspaceRemovalSupport,
-    ReconcileWorkspaceRemoval,
-    PrepareWorkspace,
-    WorkspaceSetup,
-    RemoveWorkspace,
-    PrepareAgentResources,
-    AddWorktree,
-    RemoveWorktree,
-    MaterializeAgentHome,
-    InstallAgentSkill,
-    RemoveAgentHome,
-    OpenAgent,
-    CloseAgent,
-    CaptureAgent,
-    Credential,
     Resources,
 }
 
@@ -194,7 +159,7 @@ pub struct WireFailure {
     pub retryable: bool,
 }
 
-/// Requests accepted by a contract-3 runtime.
+/// Resource observations and control commands accepted by the runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum RequestFrame {
@@ -209,26 +174,6 @@ pub enum RequestFrame {
     CacheSkillArchive(crate::SkillArchive),
     RuntimeStatus(crate::RuntimeStatusRequest),
     ToolProxyStatus(crate::ToolProxyRequest),
-    WorkspaceRemovalSupport(crate::RuntimeStatusRequest),
-    ReconcileWorkspaceRemoval(crate::WorkspaceRemovalRequest),
-    PrepareWorkspace(WorkspaceRequest),
-    WorkspaceSetup(WorkspaceSetupRequest),
-    RemoveWorkspace(WorkspaceRemoveRequest),
-    PrepareAgentResources(FencedRequest<AgentResourcesPlan>),
-    AddWorktree(FencedRequest<WorktreeRequest>),
-    RemoveWorktree(FencedRequest<WorktreeRef>),
-    MaterializeAgentHome(FencedRequest<AgentHomePlan>),
-    InstallAgentSkill(FencedRequest<crate::AgentSkillInstallRequest>),
-    RemoveAgentHome(FencedRequest<AgentHomeRemoveRequest>),
-    OpenAgent(FencedRequest<AgentLaunch>),
-    CloseAgent(FencedRequest<AgentCloseRequest>),
-    CaptureAgent(AgentRef),
-    Credential(CredentialFrame),
-    CredentialForReceiver {
-        receiver: crate::RuntimeStatusRequest,
-        boot_id: String,
-        credential: CredentialFrame,
-    },
     Resources,
 }
 
@@ -246,27 +191,12 @@ impl RequestFrame {
             Self::CacheSkillArchive(_) => WireOperation::CacheSkillArchive,
             Self::RuntimeStatus(_) => WireOperation::RuntimeStatus,
             Self::ToolProxyStatus(_) => WireOperation::ToolProxyStatus,
-            Self::WorkspaceRemovalSupport(_) => WireOperation::WorkspaceRemovalSupport,
-            Self::ReconcileWorkspaceRemoval(_) => WireOperation::ReconcileWorkspaceRemoval,
-            Self::PrepareWorkspace(_) => WireOperation::PrepareWorkspace,
-            Self::WorkspaceSetup(_) => WireOperation::WorkspaceSetup,
-            Self::RemoveWorkspace(_) => WireOperation::RemoveWorkspace,
-            Self::PrepareAgentResources(_) => WireOperation::PrepareAgentResources,
-            Self::AddWorktree(_) => WireOperation::AddWorktree,
-            Self::RemoveWorktree(_) => WireOperation::RemoveWorktree,
-            Self::MaterializeAgentHome(_) => WireOperation::MaterializeAgentHome,
-            Self::InstallAgentSkill(_) => WireOperation::InstallAgentSkill,
-            Self::RemoveAgentHome(_) => WireOperation::RemoveAgentHome,
-            Self::OpenAgent(_) => WireOperation::OpenAgent,
-            Self::CloseAgent(_) => WireOperation::CloseAgent,
-            Self::CaptureAgent(_) => WireOperation::CaptureAgent,
-            Self::Credential(_) | Self::CredentialForReceiver { .. } => WireOperation::Credential,
             Self::Resources => WireOperation::Resources,
         }
     }
 }
 
-/// Typed replies returned by a contract-3 runtime.
+/// Typed replies to runtime observations and control commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ResponseFrame {
@@ -281,21 +211,6 @@ pub enum ResponseFrame {
     CacheSkillArchive { sha256: String },
     RuntimeStatus(crate::RuntimeStatus),
     ToolProxyStatus(crate::ToolProxyStatus),
-    WorkspaceRemovalSupport(crate::WorkspaceRemovalSupport),
-    ReconcileWorkspaceRemoval(crate::WorkspaceRemovalObservation),
-    PrepareWorkspace(WorkspaceReceipt),
-    WorkspaceSetup(SetupReceipt),
-    RemoveWorkspace(WorkspaceRemoveReceipt),
-    PrepareAgentResources(FencedReceipt<AgentResourcesReceipt>),
-    AddWorktree(FencedReceipt<WorktreeReceipt>),
-    RemoveWorktree(FencedReceipt<WorktreeRemoveReceipt>),
-    MaterializeAgentHome(FencedReceipt<AgentHomeReceipt>),
-    InstallAgentSkill(FencedReceipt<crate::AgentSkillInstallReceipt>),
-    RemoveAgentHome(FencedReceipt<AgentHomeRemoveReceipt>),
-    OpenAgent(FencedReceipt<AgentOpenReceipt>),
-    CloseAgent(FencedReceipt<AgentCloseReceipt>),
-    CaptureAgent(ConversationSnapshot),
-    Credential(CredentialReceipt),
     Resources(ResourceReading),
     Failure(WireFailure),
 }

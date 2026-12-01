@@ -160,3 +160,124 @@ pub(super) fn invalid_target() -> RuntimeError {
         "mutation requires its exact runtime and resource identity",
     )
 }
+
+#[cfg(test)]
+pub(super) mod tests {
+    use crate::link::conversation::tests::{acknowledge_prefix, next, ready, ClientSocket};
+    use crate::link::v4_tests::{owner, Fixture};
+    use layer3_adapter::{
+        owner_protocol::{TransportOwner, OWNER_HEADER},
+        wire::v4::OpenAgentCompleteReceipt,
+        ConversationId,
+    };
+    use serde_json::Value;
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
+
+    pub(in crate::link) async fn connect(
+        fixture: &Fixture,
+        boot: &str,
+        operation: &str,
+        conversation: &ConversationId,
+        stream: Option<&str>,
+        owner: &TransportOwner,
+    ) -> Result<ClientSocket, Error> {
+        let mut url = reqwest::Url::parse(&format!(
+            "ws://{}/runtime/agents/{}/conversation",
+            fixture.address, owner.agent_id
+        ))
+        .unwrap();
+        url.query_pairs_mut().append_pair("outputAck", "1");
+        if !boot.is_empty() {
+            url.query_pairs_mut()
+                .append_pair("bootId", boot)
+                .append_pair("rtOpId", operation)
+                .append_pair("conversationId", &conversation.0);
+        }
+        if let Some(stream) = stream {
+            url.query_pairs_mut().append_pair("streamId", stream);
+        }
+        let mut request = url.as_str().into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("x-cma-runtime-token", fixture.token.parse().unwrap());
+        request
+            .headers_mut()
+            .insert(OWNER_HEADER, owner.header().unwrap().parse().unwrap());
+        tokio_tungstenite::connect_async(request)
+            .await
+            .map(|(socket, _)| socket)
+    }
+
+    pub(in crate::link) async fn assert_receipt_bound_attachment(
+        fixture: &Fixture,
+        receipt: &OpenAgentCompleteReceipt,
+    ) {
+        let first = owner(1);
+        fixture.confirm(&first).await;
+        let boot = fixture.runtime.boot_id.as_str();
+        let operation = receipt.rt_op_id.as_str();
+        let conversation = &receipt.conversation_id;
+        for (boot, operation, stream) in [
+            ("", "", None),
+            ("another-boot", operation, None),
+            (boot, "another-operation", None),
+            (
+                boot,
+                operation,
+                Some("00000000-0000-0000-0000-000000000000"),
+            ),
+        ] {
+            let Error::Http(response) =
+                connect(fixture, boot, operation, conversation, stream, &first)
+                    .await
+                    .unwrap_err()
+            else {
+                panic!("attachment must be refused before the upgrade");
+            };
+            assert_eq!(response.status().as_u16(), 409);
+            let body: Value = serde_json::from_slice(response.body().as_deref().unwrap()).unwrap();
+            assert_eq!(body["code"], "output_reattachment_refused");
+        }
+        let mut socket = connect(fixture, boot, operation, conversation, None, &first)
+            .await
+            .unwrap();
+        let initial = ready(&mut socket).await;
+        let stream = initial["outputAcknowledgement"]["streamId"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            initial["reattachedOutput"]["boundary"]["acknowledged_through"],
+            0
+        );
+        let (digest, terminal) =
+            acknowledge_prefix(&mut socket, stream.parse().unwrap(), conversation).await;
+        socket.close(None).await.unwrap();
+        let successor = owner(2);
+        fixture.confirm(&successor).await;
+        assert!(matches!(
+            connect(fixture, boot, operation, conversation, None, &first).await,
+            Err(Error::Http(response)) if response.status().as_u16() == 400
+        ));
+        assert!(matches!(
+            connect(fixture, boot, operation, conversation, None, &successor).await,
+            Err(Error::Http(response)) if response.status().as_u16() == 409
+        ));
+        let mut socket = connect(
+            fixture,
+            boot,
+            operation,
+            conversation,
+            Some(stream),
+            &successor,
+        )
+        .await
+        .unwrap();
+        let resumed = ready(&mut socket).await;
+        let output = &resumed["reattachedOutput"];
+        assert_eq!(output["boundary"]["acknowledged_through"], 1);
+        assert_eq!(output["boundary"]["stream_id"], stream);
+        assert_eq!(output["acknowledgedPayloadSha256"], digest);
+        assert_eq!(next(&mut socket).await, terminal);
+        socket.close(None).await.unwrap();
+    }
+}

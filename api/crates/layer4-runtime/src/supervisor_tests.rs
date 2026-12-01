@@ -1,43 +1,20 @@
 use crate::install::InstallIntent;
+#[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use layer3_adapter::wire::{AgentRef, FencedRequest, ResponseFrame, WireOperation};
-use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot,
-    CredentialFrame, HomeFile, RuntimeCredential, WorkspaceRemoveRequest, WorkspaceRequest,
-    WorkspaceSetupRequest, WorkspaceSource, WorktreeRef, WorktreeRequest,
-};
+#[cfg(target_os = "linux")]
+use layer3_adapter::{wire::v4::*, HomeFile};
+use layer3_adapter::{CredentialFrame, RuntimeCredential};
 
 use super::*;
 
-fn add_worktree_request(request: WorktreeRequest) -> RequestFrame {
-    RequestFrame::AddWorktree(FencedRequest::new(1, request))
-}
-
-fn remove_worktree_request(request: WorktreeRef) -> RequestFrame {
-    RequestFrame::RemoveWorktree(FencedRequest::new(1, request))
-}
-
-fn materialize_home_request(request: AgentHomePlan) -> RequestFrame {
-    RequestFrame::MaterializeAgentHome(FencedRequest::new(1, request))
-}
-
-fn remove_home_request(request: AgentHomeRemoveRequest) -> RequestFrame {
-    RequestFrame::RemoveAgentHome(FencedRequest::new(1, request))
-}
-
-fn open_agent_request(request: AgentLaunch) -> RequestFrame {
-    RequestFrame::OpenAgent(FencedRequest::new(1, request))
-}
-
-fn close_agent_request(request: AgentCloseRequest) -> RequestFrame {
-    RequestFrame::CloseAgent(FencedRequest::new(1, request))
-}
-
 fn root(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("cma-supervisor-{}-{name}", std::process::id()));
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("cma-supervisor-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     root
 }
@@ -73,22 +50,20 @@ fn corrupt_install_journal(config: &RuntimeConfig) {
     .unwrap();
 }
 
-fn credential(operation_id: &str) -> RequestFrame {
-    RequestFrame::Credential(CredentialFrame {
-        operation_id: operation_id.into(),
-        value: RuntimeCredential::new("test-credential"),
-        custody_generation: Some(1),
-        github_route: None,
-    })
+async fn deliver_credential(supervisor: &Supervisor, operation_id: &str) -> Result<()> {
+    let _operation = supervisor.operation_gate.lock().await;
+    supervisor.recover_journals_locked().await?;
+    supervisor
+        .install_credential_for_test(&CredentialFrame {
+            operation_id: operation_id.into(),
+            value: RuntimeCredential::new("test-credential"),
+            custody_generation: Some(1),
+            github_route: None,
+        })
+        .await
 }
 
-fn failure(response: ResponseFrame) -> layer3_adapter::wire::WireFailure {
-    match response {
-        ResponseFrame::Failure(failure) => failure,
-        other => panic!("expected failure response, got {other:?}"),
-    }
-}
-
+#[cfg(target_os = "linux")]
 async fn wait_for_contents(path: &Path, expected: &[u8]) {
     tokio::time::timeout(Duration::from_secs(3), async {
         while !std::fs::read(path).is_ok_and(|contents| contents == expected) {
@@ -120,8 +95,9 @@ fn bounded_install(
 async fn credential_is_refused_until_install_completes() {
     let home = root("credential-order");
     let supervisor = supervisor(RuntimeConfig::for_test(home.clone()));
-    let rejected = failure(supervisor.dispatch(credential("too-early")).await);
-    assert_eq!(rejected.operation, WireOperation::Credential);
+    let rejected = deliver_credential(&supervisor, "too-early")
+        .await
+        .unwrap_err();
     assert_eq!(rejected.code, "install_not_completed");
     assert_eq!(supervisor.phase().await, Phase::Provisioned);
     cleanup(&home);
@@ -158,8 +134,9 @@ async fn install_and_credential_validate_workspace_journals_before_mutating() {
     assert_eq!(install.code, "workspace_journal_corrupt");
     assert!(!home.join("must-not-run").exists());
 
-    let credential = failure(supervisor.dispatch(credential("also-blocked")).await);
-    assert_eq!(credential.operation, WireOperation::Credential);
+    let credential = deliver_credential(&supervisor, "also-blocked")
+        .await
+        .unwrap_err();
     assert_eq!(credential.code, "workspace_journal_corrupt");
     cleanup(&home);
 }
@@ -189,10 +166,9 @@ async fn an_identical_install_replay_returns_the_receipt_without_rerunning_comma
         "ran\n"
     );
 
-    assert!(matches!(
-        supervisor.dispatch(credential("credential-1")).await,
-        ResponseFrame::Credential(_)
-    ));
+    deliver_credential(&supervisor, "credential-1")
+        .await
+        .unwrap();
     let credentialed_replay = supervisor
         .prepare_installation_for_test(&request)
         .await
@@ -229,11 +205,9 @@ async fn recreated_supervisor_recovers_completed_install_before_credential_deliv
 
     let recreated = supervisor(config);
     assert_eq!(recreated.phase().await, Phase::Installed);
-    let delivered = recreated.dispatch(credential("after-recreation")).await;
-    assert!(
-        matches!(delivered, ResponseFrame::Credential(_)),
-        "{delivered:?}"
-    );
+    deliver_credential(&recreated, "after-recreation")
+        .await
+        .unwrap();
     assert_eq!(recreated.phase().await, Phase::Credentialed);
     assert_eq!(
         std::fs::read_to_string(home.join("install-runs")).unwrap(),
@@ -251,10 +225,9 @@ async fn post_start_install_corruption_fences_every_mutation() {
         .prepare_installation_for_test(&InstallIntent::new("install-before-corruption", Vec::new()))
         .await
         .unwrap();
-    assert!(matches!(
-        supervisor.dispatch(credential("before-corruption")).await,
-        ResponseFrame::Credential(_)
-    ));
+    deliver_credential(&supervisor, "before-corruption")
+        .await
+        .unwrap();
     corrupt_install_journal(&config);
 
     let blocked_install = supervisor
@@ -267,21 +240,26 @@ async fn post_start_install_corruption_fences_every_mutation() {
     assert_eq!(blocked_install.code, "install_state_invalid");
     assert!(!home.join("must-not-install").exists());
 
-    let blocked_credential = failure(supervisor.dispatch(credential("after-corruption")).await);
+    let blocked_credential = deliver_credential(&supervisor, "after-corruption")
+        .await
+        .unwrap_err();
     assert_eq!(blocked_credential.code, "install_state_invalid");
 
-    let blocked_workspace = failure(
-        supervisor
-            .dispatch(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
-                "workspace:wks_blocked:prepare:v1",
-                "wks_blocked",
-                "must-not-prepare",
-                WorkspaceSource::Init,
-            )))
-            .await,
-    );
-    assert_eq!(blocked_workspace.code, "install_state_invalid");
-    assert!(!home.join("must-not-prepare").exists());
+    use sha2::{Digest, Sha256};
+    let bytes = b"fixture skill archive".to_vec();
+    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let archive = layer3_adapter::SkillArchive {
+        sha256: sha256.clone(),
+        bytes,
+    };
+    let ResponseFrame::Failure(blocked_control) = supervisor
+        .dispatch(RequestFrame::CacheSkillArchive(archive))
+        .await
+    else {
+        panic!("skill cache accepted a corrupt install journal");
+    };
+    assert_eq!(blocked_control.code, "install_state_invalid");
+    assert!(!config.state_root.join("warm-skills").join(sha256).exists());
     cleanup(&home);
 }
 
@@ -322,11 +300,7 @@ touch install-complete"#,
     assert!(home.join("install-complete").is_file());
     assert!(tokio::net::TcpStream::connect(proxy_bind).await.is_err());
 
-    let response = supervisor.dispatch(credential("initial")).await;
-    assert!(
-        matches!(response, ResponseFrame::Credential(_)),
-        "{response:?}"
-    );
+    deliver_credential(&supervisor, "initial").await.unwrap();
     tokio::time::timeout(
         Duration::from_secs(2),
         tokio::net::TcpStream::connect(proxy_bind),
@@ -337,189 +311,251 @@ touch install-complete"#,
     cleanup(&home);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn complete_frame_sequence_uses_real_git_home_and_process() {
-    let home = root("frame-sequence");
-    let mut config = RuntimeConfig::for_test(home.clone());
+    use super::indexed_tests::fixture::{
+        commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
+    };
+    use layer3_adapter::owner_protocol::{
+        OwnerConfirmation, TransportOwner, OWNER_HEADER, OWNER_PROTOCOL_VERSION,
+    };
+
+    const WORKSPACE: &str = "wks_project";
+    const SLOT: &str = "agent-1";
+    let root = root("frame-sequence");
+    let mut config = retained_config(&root);
     config
         .process_env
         .insert("CHRONO_POST_CREDENTIAL".into(), "chrono-visible".into());
     config
         .process_env
         .insert("NYXID_POST_CREDENTIAL".into(), "nyxid-visible".into());
-    let agent_home = config.agent_home("agent-1");
-    let supervisor = supervisor(config);
-
-    supervisor
-        .prepare_installation_for_test(&bounded_install(
-            "install-sequence",
-            vec!["touch installed".into()],
-            5,
-            32 * 1024,
-        ))
+    let agent_home = config.agent_home(SLOT);
+    let home = config.home.clone();
+    let supervisor = Supervisor::start(config, SupervisorBoundary::install().unwrap())
         .await
         .unwrap();
-    assert!(matches!(
-        supervisor.dispatch(credential("initial")).await,
-        ResponseFrame::Credential(_)
-    ));
-
-    let workspace = match supervisor
-        .dispatch(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
-            "workspace:wks_project:prepare:v1",
-            "wks_project",
-            "project",
-            WorkspaceSource::Init,
-        )))
-        .await
-    {
-        ResponseFrame::PrepareWorkspace(receipt) => receipt,
-        other => panic!("workspace preparation failed: {other:?}"),
-    };
-    let setup = supervisor
-        .dispatch(RequestFrame::WorkspaceSetup(WorkspaceSetupRequest::new(
-            "workspace:wks_project:setup:v1",
-            "wks_project",
-            "project",
-            vec![
-                r#"printf '%s|%s|%s' "$CHRONO_POST_CREDENTIAL" "$NYXID_POST_CREDENTIAL" "$CMA_TEST_ENV" > setup-env"#
-                    .into(),
-            ],
-        )))
-        .await;
-    assert!(
-        matches!(setup, ResponseFrame::WorkspaceSetup(_)),
-        "{setup:?}"
+    let operation = |id: u64| format!("{id:064x}");
+    let bootstrap = fenced_v4(
+        &supervisor,
+        1,
+        1,
+        None,
+        BootstrapRuntimePayload {
+            rt_op_id: operation(1),
+            credential: test_credential(),
+            install: CommandPlan {
+                commands: vec!["touch installed".into()],
+                ..commands()
+            },
+            default_workspace: workspace_plan("wks_default", "default"),
+        },
     );
+    let bootstrapped: BootstrapRuntimeResponse =
+        receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &bootstrap).await);
+    layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt_for_home(
+        &bootstrap,
+        &bootstrapped,
+        &home,
+    )
+    .unwrap();
+    assert!(home.join("installed").is_file());
+
+    let initialize = fenced_v4(
+        &supervisor,
+        1,
+        1,
+        None,
+        InitializeWorkspacePayload {
+            rt_op_id: operation(2),
+            workspace: workspace_plan(WORKSPACE, "project"),
+            setup: CommandPlan {
+                commands: vec![
+                    r#"printf '%s|%s|%s' "$CHRONO_POST_CREDENTIAL" "$NYXID_POST_CREDENTIAL" "$CMA_TEST_ENV" > setup-env"#
+                        .into(),
+                ],
+                ..commands()
+            },
+        },
+    );
+    let initialized: InitializeWorkspaceResponse =
+        receipt(submit(&supervisor, INITIALIZE_WORKSPACE_PATH, &initialize).await);
     assert_eq!(
         std::fs::read_to_string(home.join("project/setup-env")).unwrap(),
         "chrono-visible|nyxid-visible|visible"
     );
 
-    let worktree = match supervisor
-        .dispatch(add_worktree_request(WorktreeRequest::new(
-            "worktree:project:agent-1:add:v1",
-            "project",
-            "agent-1",
-            workspace.resolved_commit,
-        )))
-        .await
-    {
-        ResponseFrame::AddWorktree(receipt) => receipt,
-        other => panic!("worktree addition failed: {other:?}"),
-    };
-    let materialized = supervisor
-        .dispatch(materialize_home_request(AgentHomePlan {
-            operation_id: "agent:agent-1:home:create:v1".into(),
-            request_sha256: "a".repeat(64),
-            agent_id: AgentSlot::new("agent-1"),
-            files: vec![HomeFile {
-                path: "config.toml".into(),
-                bytes: b"model = \"test\"\n".to_vec(),
-            }],
-            symlinks: Vec::new(),
-            skills: Vec::new(),
-        }))
-        .await;
-    assert!(
-        matches!(materialized, ResponseFrame::MaterializeAgentHome(_)),
-        "{materialized:?}"
+    let slot = AgentSlot::new(SLOT);
+    let open = fenced_v4(
+        &supervisor,
+        1,
+        1,
+        Some(WORKSPACE),
+        OpenAgentCompletePayload {
+            rt_op_id: operation(3),
+            resources: AgentResourcePlan {
+                agent_id: slot.clone(),
+                worktree: WorktreeTarget {
+                    workspace: "project".into(),
+                    name: SLOT.into(),
+                },
+                base: initialized.receipt.workspace.resolved_commit,
+                files: vec![HomeFile {
+                    path: "config.toml".into(),
+                    bytes: b"model = \"test\"\n".to_vec(),
+                }],
+                symlinks: Vec::new(),
+                skills: Vec::new(),
+            },
+            launch: AgentProcessPlan {
+                program: "/bin/sh".into(),
+                args: vec![
+                    "-c".into(),
+                    r#"mkdir -p "$HOME/sessions" || exit 16
+printf '%s|%s|%s|%s' "$CHRONO_POST_CREDENTIAL" "$NYXID_POST_CREDENTIAL" "$AGENT_ONLY" "$CODEX_HOME" > "$HOME/environment"
+printf '%s\n' '{"payload":{"id":"conversation-1"}}' > "$HOME/sessions/rollout.jsonl"
+while IFS= read -r request; do
+    case "$request" in
+        *session/new*) result='{"sessionId":"conversation-1"}' ;;
+        *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
+    esac
+    id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+done"#
+                        .into(),
+                ],
+                env: BTreeMap::from([
+                    ("AGENT_ONLY".into(), "agent-visible".into()),
+                    ("CODEX_HOME".into(), agent_home.to_str().unwrap().into()),
+                ]),
+            },
+        },
+    );
+    let opened: OpenAgentCompleteResponse =
+        receipt(submit(&supervisor, OPEN_AGENT_COMPLETE_PATH, &open).await);
+    assert_eq!(opened.receipt.resources.agent_id, slot);
+    assert_eq!(
+        opened.receipt.conversation_id.0.as_ref() as &str,
+        "conversation-1"
+    );
+    assert_eq!(
+        std::fs::read(agent_home.join("config.toml")).unwrap(),
+        b"model = \"test\"\n"
     );
 
-    let environment_file = agent_home.join("environment");
-    let launch = AgentLaunch {
-        operation_id: "agent:agent-1:open:v1".into(),
-        request_sha256: "b".repeat(64),
-        agent_id: AgentSlot::new("agent-1"),
-        cwd: worktree.receipt.path.clone(),
-        home: agent_home.to_string_lossy().into_owned(),
-        program: "/bin/sh".into(),
-        args: vec![
-            "-c".into(),
-            r#"mkdir -p "$HOME/sessions"
-printf '%s|%s|%s|%s' "$CHRONO_POST_CREDENTIAL" "$NYXID_POST_CREDENTIAL" "$AGENT_ONLY" "$CODEX_HOME" > "$HOME/environment"
-printf '{"payload":{"id":"conversation-1"}}\n' > "$HOME/sessions/rollout.jsonl"
-while IFS= read -r line; do printf '%s\n' "$line"; done"#
-                .into(),
-        ],
-        env: BTreeMap::from([
-            ("AGENT_ONLY".into(), "agent-visible".into()),
-            (
-                "CODEX_HOME".into(),
-                agent_home.to_string_lossy().into_owned(),
-            ),
-        ]),
-    };
-    let opened = supervisor.dispatch(open_agent_request(launch)).await;
-    assert!(matches!(opened, ResponseFrame::OpenAgent(_)), "{opened:?}");
     let expected_environment = format!(
         "chrono-visible|nyxid-visible|agent-visible|{}",
         agent_home.display()
     );
-    wait_for_contents(&environment_file, expected_environment.as_bytes()).await;
-    assert_eq!(
-        std::fs::read_to_string(&environment_file).unwrap(),
-        expected_environment
-    );
     wait_for_contents(
-        &agent_home.join("sessions/rollout.jsonl"),
-        b"{\"payload\":{\"id\":\"conversation-1\"}}\n",
+        &agent_home.join("environment"),
+        expected_environment.as_bytes(),
     )
     .await;
-    let captured = supervisor
-        .dispatch(RequestFrame::CaptureAgent(AgentRef {
-            agent_id: AgentSlot::new("agent-1"),
-        }))
-        .await;
-    match captured {
-        ResponseFrame::CaptureAgent(snapshot) => {
-            assert_eq!(snapshot.conversation_id, "conversation-1");
-            assert_eq!(snapshot.archive_sha256.len(), 64);
-        }
-        other => panic!("conversation capture failed: {other:?}"),
-    }
+    let captured = crate::conversation::capture_named(&agent_home, "conversation-1").unwrap();
+    assert_eq!(captured.conversation_id, "conversation-1");
+    assert_eq!(captured.archive_sha256.len(), 64);
 
-    let closed = supervisor
-        .dispatch(close_agent_request(AgentCloseRequest::new(
-            "agent:agent-1:close:v1",
-            AgentSlot::new("agent-1"),
-        )))
-        .await;
-    assert!(matches!(closed, ResponseFrame::CloseAgent(_)), "{closed:?}");
+    let owner = TransportOwner {
+        protocol: OWNER_PROTOCOL_VERSION,
+        agent_id: SLOT.into(),
+        instance_id: "fixture-owner".into(),
+        epoch: 1,
+    };
+    let challenge = supervisor
+        .manager_ownership
+        .challenge(owner.clone())
+        .await
+        .unwrap();
+    supervisor
+        .manager_ownership
+        .confirm(OwnerConfirmation {
+            owner: owner.clone(),
+            nonce: challenge.nonce,
+        })
+        .await
+        .unwrap();
+    let stop = ControlRequest::StopAgent(fenced_v4(
+        &supervisor,
+        2,
+        2,
+        Some(WORKSPACE),
+        StopAgentPayload {
+            rt_op_id: operation(4),
+            slot: slot.clone(),
+        },
+    ));
+    let send = |path, body: Vec<u8>| {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::ServiceExt as _;
+
+        crate::link::router(Arc::clone(&supervisor)).oneshot(
+            Request::post(path)
+                .header("content-type", "application/json")
+                .header(OWNER_HEADER, owner.header().unwrap())
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+    let response = send("/runtime/control", serde_json::to_vec(&stop).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 16_384)
+        .await
+        .unwrap();
+    let ControlResponse::StopAgent(stopped) =
+        receipt::<ControlResponse>((status, serde_json::from_slice(&bytes).unwrap()))
+    else {
+        panic!("expected a strict Stop receipt");
+    };
+    assert_eq!(stopped.receipt.live_processes, 0);
     assert!(agent_home.exists());
-    let removed_home = supervisor
-        .dispatch(remove_home_request(AgentHomeRemoveRequest::new(
-            "agent:agent-1:home:remove:v1",
-            AgentSlot::new("agent-1"),
-        )))
-        .await;
-    assert!(
-        matches!(removed_home, ResponseFrame::RemoveAgentHome(_)),
-        "{removed_home:?}"
-    );
-    assert!(!agent_home.exists());
 
-    let removed = supervisor
-        .dispatch(remove_worktree_request(WorktreeRef::new(
-            "worktree:project:agent-1:remove:v1",
-            "project",
-            "agent-1",
-        )))
-        .await;
-    assert!(
-        matches!(removed, ResponseFrame::RemoveWorktree(_)),
-        "{removed:?}"
+    let purge = fenced_v4(
+        &supervisor,
+        3,
+        3,
+        Some(WORKSPACE),
+        PurgeAgentSlotPayload {
+            rt_op_id: operation(5),
+            slot,
+            worktree: None,
+        },
     );
-    let removed = supervisor
-        .dispatch(RequestFrame::RemoveWorkspace(WorkspaceRemoveRequest::new(
-            "workspace:wks_project:remove:v1",
-            "wks_project",
-            "project",
-        )))
-        .await;
-    assert!(
-        matches!(removed, ResponseFrame::RemoveWorkspace(_)),
-        "{removed:?}"
+    let response = send(
+        "/runtime/agents/agent-1/purge",
+        serde_json::to_vec(&purge).unwrap(),
+    )
+    .await
+    .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 16_384)
+        .await
+        .unwrap();
+    let purged: PurgeAgentSlotResponse = receipt((status, serde_json::from_slice(&bytes).unwrap()));
+    assert_eq!(purged.receipt.slot.as_str(), SLOT);
+    assert!(!agent_home.exists());
+    assert!(!Path::new(&opened.receipt.resources.worktree_path).exists());
+
+    let remove = fenced_v4(
+        &supervisor,
+        4,
+        4,
+        None,
+        RemoveWorkspacePayload {
+            rt_op_id: operation(6),
+            workspace_id: WORKSPACE.into(),
+            name: "project".into(),
+            agent_slots: Vec::new(),
+        },
     );
-    cleanup(&home);
+    let removed: RemoveWorkspaceResponse =
+        receipt(submit(&supervisor, REMOVE_WORKSPACE_PATH, &remove).await);
+    assert_eq!(removed.receipt.workspace_id, WORKSPACE);
+    assert!(!home.join("project").exists());
+    drop(supervisor);
+    std::fs::remove_dir_all(root).unwrap();
 }

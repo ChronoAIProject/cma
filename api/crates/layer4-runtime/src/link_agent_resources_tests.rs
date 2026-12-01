@@ -3,8 +3,12 @@ use super::*;
 #[path = "link_native_close_effect_fixture.rs"]
 mod close_effect;
 use crate::config::RuntimeConfig;
+use layer3_adapter::wire::v4::{
+    ControlRequest, ControlResponse, CredentialPlan, MutationProvenance, RotateCredentialPayload,
+    RotateCredentialReceipt, RuntimeIdentity,
+};
 use layer3_adapter::wire::{
-    AGENT_COMPUTER_STATUS_MEDIA_TYPE, AGENT_RESOURCES_STATUS_MEDIA_TYPE,
+    FencedRequest, AGENT_COMPUTER_STATUS_MEDIA_TYPE, AGENT_RESOURCES_STATUS_MEDIA_TYPE,
     AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE, GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE,
 };
 use layer3_adapter::RuntimeStatusRequest;
@@ -164,11 +168,19 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
     };
     let mut supervisors = Vec::new();
     let mut cleanup = Vec::new();
-    for name in ["gh-one", "gh-two"] {
+    let fixture_parent = std::env::temp_dir().canonicalize().unwrap();
+    for name in ["g1", "g2"] {
+        let home = fixture_parent.join(root(name).file_name().unwrap());
+        let transfer = home.with_extension("transfer");
+        std::fs::create_dir_all(&transfer).unwrap();
         let mut config = RuntimeConfig {
             home_identity: Some("a".repeat(43)),
-            ..RuntimeConfig::for_test(root(name))
+            checkpoint_root: transfer.join("cma-checkpoints"),
+            ..RuntimeConfig::for_test(home)
         };
+        config
+            .process_env
+            .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
         config.github_proxy = crate::github_proxy::configuration(
             &config.state_root,
             &mut config.process_env,
@@ -176,13 +188,12 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
         )
         .unwrap();
         std::fs::create_dir_all(&config.home).unwrap();
-        cleanup.extend([
-            config.home.clone(),
-            config.state_root.clone(),
-            config.checkpoint_root.clone(),
-        ]);
+        std::fs::create_dir_all(&config.state_root).unwrap();
+        cleanup.extend([config.home.clone(), config.state_root.clone(), transfer]);
         let supervisor =
-            Supervisor::new(config, crate::writer_fence::SupervisorBoundary::default()).unwrap();
+            Supervisor::start(config, crate::writer_fence::SupervisorBoundary::default())
+                .await
+                .unwrap();
         prepare_test_installation(&supervisor, "install").await;
         supervisors.push(serve(supervisor).await);
     }
@@ -208,34 +219,60 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
         panic!("expected runtime status");
     };
     assert!(status.installation_ready && status.exact_github_credential_route);
-    let request = RequestFrame::CredentialForReceiver {
-        receiver: identity.clone(),
-        boot_id: status.boot_id,
-        credential: CredentialFrame {
-            operation_id: "selected-credential".into(),
-            value: RuntimeCredential::new("synthetic-selected-credential"),
-            custody_generation: Some(1),
-            github_route: Some(layer3_adapter::GithubCredentialRoute {
-                catalog_id: "github-catalog".into(),
-                service_id: "selected-connection".into(),
-                other_services: Vec::new(),
-                repository_scope: None,
-            }),
+    let operation = "a".repeat(64);
+    let request = ControlRequest::RotateCredential(FencedRequest::new_v4(
+        1,
+        RotateCredentialPayload {
+            rt_op_id: operation.clone(),
+            credential: CredentialPlan {
+                value: RuntimeCredential::new("synthetic-selected-credential"),
+                custody_generation: Some(1),
+                github_route: Some(layer3_adapter::GithubCredentialRoute {
+                    catalog_id: "github-catalog".into(),
+                    service_id: "selected-connection".into(),
+                    other_services: Vec::new(),
+                    repository_scope: None,
+                }),
+            },
         },
+        MutationProvenance {
+            originating_fence: 1,
+            runtime: RuntimeIdentity {
+                sandbox_id: identity.sandbox_id.clone(),
+                generation: identity.generation,
+                home_identity: identity.home_identity.clone(),
+                boot_id: status.boot_id,
+            },
+            workspace_id: None,
+        },
+    ));
+    let rotate = |address| {
+        client
+            .post(format!("http://{address}/runtime/control"))
+            .json(&request)
+            .send()
     };
-    let response = exchange(&client, replacement, &request).await;
-    assert!(
-        matches!(response, ResponseFrame::Failure(ref failure) if failure.code == "credential_receiver_changed")
-    );
+    let response = rotate(replacement).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let failure: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(failure["code"], "runtime_mutation_identity");
     let replacement_status =
         exchange(&client, replacement, &RequestFrame::RuntimeStatus(identity)).await;
     assert!(
         matches!(replacement_status, ResponseFrame::RuntimeStatus(status) if !status.credential_ready)
     );
 
-    let response = exchange(&client, first, &request).await;
-    assert!(
-        matches!(response, ResponseFrame::Credential(receipt) if receipt.installed && receipt.operation_id == "selected-credential")
+    let response = rotate(first).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.json::<ControlResponse>().await.unwrap(),
+        ControlResponse::RotateCredential(layer3_adapter::wire::FencedReceipt::new(
+            1,
+            RotateCredentialReceipt {
+                rt_op_id: operation,
+                installed: true,
+            },
+        ))
     );
     for (_, server) in supervisors {
         server.abort();
@@ -244,4 +281,40 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
     for path in cleanup {
         let _ = std::fs::remove_dir_all(path);
     }
+}
+
+#[tokio::test]
+async fn online_archive_routes_refuse_downloads_and_uploads() {
+    let home = root("archive-route-removed");
+    let supervisor = supervisor(home.clone());
+    let (address, server) = serve(supervisor).await;
+    let url = format!(
+        "http://{address}/runtime/checkpoints/home-{}.cma",
+        "a".repeat(64)
+    );
+    let client = reqwest::Client::new();
+
+    for response in [
+        client.get(&url).send().await.unwrap(),
+        client
+            .put(&url)
+            .body("former upload body")
+            .send()
+            .await
+            .unwrap(),
+    ] {
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    let archive_root = home.with_extension("checkpoints");
+    if archive_root.exists() {
+        assert!(!std::fs::read_dir(&archive_root).unwrap().any(|entry| {
+            let name = entry.unwrap().file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(".upload-") || name.ends_with(".cma")
+        }));
+        std::fs::remove_dir_all(archive_root).unwrap();
+    }
+    server.abort();
+    let _ = server.await;
+    std::fs::remove_dir_all(home).unwrap();
 }

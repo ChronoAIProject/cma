@@ -1,14 +1,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use layer3_adapter::wire::{CredentialReceipt, RequestFrame, ResponseFrame};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{AgentLaunch, AgentSlot};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::bridge::Bridge;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::install_state::RecoveryState;
 use crate::paths::path_is_directory;
 use crate::upstream::{CredentialHolder, PreparedProxies};
 use crate::writer_fence::SupervisorBoundary;
@@ -37,7 +36,7 @@ mod browser;
 mod execute;
 #[path = "supervisor_guards.rs"]
 mod guards;
-pub(crate) use guards::MutationExecutor;
+pub(crate) use guards::{mutation_fingerprint, MutationChecks, MutationExecutor};
 #[path = "supervisor_recovery.rs"]
 mod recovery;
 #[path = "supervisor_startup.rs"]
@@ -195,14 +194,6 @@ impl Supervisor {
         }
     }
 
-    async fn credential(&self, frame: layer3_adapter::CredentialFrame) -> Result<ResponseFrame> {
-        self.install_credential(&frame).await?;
-        Ok(ResponseFrame::Credential(CredentialReceipt {
-            operation_id: frame.operation_id,
-            installed: true,
-        }))
-    }
-
     async fn install_credential(&self, frame: &layer3_adapter::CredentialFrame) -> Result<()> {
         if frame.operation_id.is_empty() || frame.operation_id.len() > 256 {
             return Err(RuntimeError::rejected(
@@ -255,6 +246,31 @@ impl Supervisor {
 
     pub(crate) async fn phase(&self) -> Phase {
         *self.phase.read().await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn start_bridge_for_test(
+        &self,
+        launch: AgentLaunch,
+    ) -> std::io::Result<Arc<Bridge>> {
+        let bridge = Arc::new(Bridge::start(&launch, &self.config.process_env)?);
+        self.agents.write().await.insert(
+            launch.agent_id.clone(),
+            AgentProcess {
+                launch,
+                bridge: Arc::clone(&bridge),
+                slot: None,
+            },
+        );
+        Ok(bridge)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn install_credential_for_test(
+        &self,
+        frame: &layer3_adapter::CredentialFrame,
+    ) -> Result<()> {
+        self.install_credential(frame).await
     }
 
     #[cfg(test)]

@@ -47,17 +47,15 @@ async fn browser_observation_is_disabled_by_default_and_fences_the_runtime_boot(
         .prepare_installation_for_test(&InstallIntent::new("browser-scope-install", Vec::new()))
         .await
         .unwrap();
-    exchange(
-        &router,
-        serde_json::to_value(RequestFrame::Credential(CredentialFrame {
+    supervisor
+        .install_credential(&CredentialFrame {
             operation_id: "browser-scope-credential".into(),
             value: RuntimeCredential::new("browser-scope-credential"),
             custody_generation: Some(1),
             github_route: None,
-        }))
-        .unwrap(),
-    )
-    .await;
+        })
+        .await
+        .unwrap();
     let request = json!({"t":"browser", "sandbox_id":"sandbox-test", "runtime_generation":1,
         "boot_id":supervisor.boot_id, "agent_id":"agent-a", "operation":"status"});
     let response = exchange(&router, request.clone()).await;
@@ -90,18 +88,15 @@ async fn browser_observation_discards_a_mediator_with_closed_transport() {
         .prepare_installation_for_test(&InstallIntent::new("browser-exit-install", Vec::new()))
         .await
         .unwrap();
-    let credential = exchange(
-        &router,
-        serde_json::to_value(RequestFrame::Credential(CredentialFrame {
+    supervisor
+        .install_credential(&CredentialFrame {
             operation_id: "browser-exit-credential".into(),
             value: RuntimeCredential::new("fixture-runtime-authority"),
             custody_generation: Some(1),
             github_route: None,
-        }))
-        .unwrap(),
-    )
-    .await;
-    assert_eq!(credential["t"], "credential");
+        })
+        .await
+        .unwrap();
 
     let launcher = fixture.0.join("node");
     std::fs::write(&launcher, "#!/bin/sh\nexit 1\n").unwrap();
@@ -149,18 +144,15 @@ async fn filesystem_http_hides_configured_private_state_and_refuses_aliases_with
         .prepare_installation_for_test(&InstallIntent::new("file-scope-install", Vec::new()))
         .await
         .unwrap();
-    let credentialed = exchange(
-        &router,
-        serde_json::to_value(RequestFrame::Credential(CredentialFrame {
+    supervisor
+        .install_credential(&CredentialFrame {
             operation_id: "file-scope-credential".into(),
             value: RuntimeCredential::new("file-scope-credential"),
             custody_generation: Some(1),
             github_route: None,
-        }))
-        .unwrap(),
-    )
-    .await;
-    assert_eq!(credentialed["t"], "credential");
+        })
+        .await
+        .unwrap();
     for path in [
         "runtime-private/state.json",
         "checkpoint-private/archive.bin",
