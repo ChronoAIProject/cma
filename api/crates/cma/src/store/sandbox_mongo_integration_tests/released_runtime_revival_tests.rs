@@ -27,6 +27,19 @@ async fn command_revival_recheck_uses_the_captured_runtime() {
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn retained_revive_fixture_custody(
+        client: &mongodb::Client,
+        database: &str,
+    ) -> crate::store::MongoSandboxCredentialStore {
+        let key = crate::store::AuthEncryptionKey::from_base64(
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        .unwrap();
+        crate::store::MongoSandboxCredentialStore::open(client, database, "test", &key)
+            .await
+            .unwrap()
+    }
+
     pub(crate) async fn admit_retained_pause_fixture(
         &self,
     ) -> (

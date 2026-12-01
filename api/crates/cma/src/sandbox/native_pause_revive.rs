@@ -105,6 +105,7 @@ impl RetainedReviveRollback {
     pub(in crate::sandbox) async fn publish(
         self,
         store: &MongoSandboxStore,
+        custody: &crate::store::MongoSandboxCredentialStore,
         ctx: &OperationContext,
         cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
         at: &str,
@@ -133,9 +134,15 @@ impl RetainedReviveRollback {
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let fingerprint = format!("{:x}", Sha256::digest(evidence));
         store
-            .publish_rolled_back_revive(ctx, proof, cause, failure, &fingerprint, |current| {
-                self.prepare_publication(current, at)
-            })
+            .publish_rolled_back_revive(
+                custody,
+                ctx,
+                proof,
+                cause,
+                failure,
+                &fingerprint,
+                |current| self.prepare_publication(current, at),
+            )
             .await
     }
 

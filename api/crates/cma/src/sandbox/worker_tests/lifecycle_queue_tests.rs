@@ -473,6 +473,7 @@ mod b3_mongo_contracts {
         let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
         let database = format!("b3_revive_timeout_{}", uuid::Uuid::new_v4().simple());
         let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let custody = MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await;
         let peer_client = mongodb::Client::with_uri_str(&uri).await.unwrap();
         let peer = MongoSandboxStore::open(&peer_client, &database)
             .await
@@ -557,7 +558,7 @@ mod b3_mongo_contracts {
                 .unwrap()
                 .expect("exact retained runtime has no compute");
             receipt
-                .publish(&store, &rollback, RollbackCause::Deadline, &at)
+                .publish(&store, &custody, &rollback, RollbackCause::Deadline, &at)
                 .await
         };
         tokio::pin!(publication);
@@ -625,6 +626,7 @@ mod b3_mongo_contracts {
         let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
         let database = format!("b3_late_batch_{}", uuid::Uuid::new_v4().simple());
         let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let custody = MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await;
         let second_client = mongodb::Client::with_uri_str(&uri).await.unwrap();
         let peer = MongoSandboxStore::open(&second_client, &database)
             .await
@@ -775,7 +777,7 @@ mod b3_mongo_contracts {
         .expect("the revived generation must be fenced and suspended");
         assert_eq!(
             receipt
-                .publish(&store, &fenced, RollbackCause::EffectRefused, &at)
+                .publish(&store, &custody, &fenced, RollbackCause::EffectRefused, &at)
                 .await
                 .unwrap(),
             Confirmed::Applied(())

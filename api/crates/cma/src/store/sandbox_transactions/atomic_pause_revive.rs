@@ -315,6 +315,7 @@ impl MongoSandboxStore {
 
     pub(crate) async fn publish_rolled_back_revive(
         &self,
+        custody: &crate::store::MongoSandboxCredentialStore,
         ctx: &OperationContext,
         proof: crate::sandbox::worker::fenced_timeout::QuiescenceProof,
         cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
@@ -325,7 +326,11 @@ impl MongoSandboxStore {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::agent_commands::binding::{CommandReviveOperation, ReviveSettlement};
         use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
+        use crate::store::outbox_debts::{
+            CredentialTarget, DebtResource, DebtWriter, Origin, PendingIntent, WriterError,
+        };
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandbox_transactions::ReviveIssuanceDisposition;
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
         use layer2_core::sandbox::AgentStatus;
@@ -383,7 +388,26 @@ impl MongoSandboxStore {
                 };
             };
             let previous = read_sandbox(&row).map_err(ApplyError::Domain)?;
-            let next = prepare(&previous).map_err(ApplyError::Domain)?;
+            let mut next = prepare(&previous).map_err(ApplyError::Domain)?;
+            let mut credential_target = None;
+            if let Some(generation) = ReviveCredentialRenewal::admitted(&row, &previous)? {
+                credential_target = match custody
+                    .revive_issuance_for_rollback(&mut session, &previous, ctx, generation)
+                    .await?
+                {
+                    ReviveIssuanceDisposition::NoDispatch => None,
+                    ReviveIssuanceDisposition::Accepted { provider_identity, provider_key_id } => {
+                        Some(CredentialTarget::Key { provider_identity, provider_key_id })
+                    }
+                    ReviveIssuanceDisposition::Unknown { mint_op_id, provider_identity, request_digest } => {
+                        Some(CredentialTarget::Mint { mint_op_id, provider_identity, request_digest })
+                    }
+                };
+                if credential_target.is_some() {
+                    next.credential.key_generation = generation;
+                    next.validate().map_err(|error| corrupt(error.to_string()))?;
+                }
+            }
             let agents = load_sandbox_agents(self, &previous.id, &mut session)
                 .await
                 .map_err(|error| match error {
@@ -417,17 +441,43 @@ impl MongoSandboxStore {
                 doc! {"$set": fields, "$unset": {
                     "pending_followup_update": "",
                     "op_retry_at_ms": "",
+                    "op_revive_credential_renewal": "",
                 }},
                 doc! {
                     "wake_failure": bson::serialize_to_bson(&failure).map_err(encode)?,
                     "paused_agents": paused_agents,
                     "event": bson::serialize_to_bson(&event).map_err(encode)?,
+                    "credential_target": bson::serialize_to_bson(&credential_target).map_err(encode)?,
                     "previous_revision": signed(previous.revision, "Sandbox revision").map_err(corrupt)?,
                 },
             ).map_err(ApplyError::Domain)?;
             let outcome = phases.publish_terminal_in_session(&write, &mut session).await?;
             if outcome != Confirmed::Applied(()) {
                 return Ok(outcome);
+            }
+            if let Some(target) = credential_target {
+                let origin = Origin {
+                    resource: DebtResource::Sandbox(previous.id.clone()),
+                    sandbox_id: previous.id.clone(),
+                    owner_id: previous.owner.clone(),
+                    op_id: ctx.lease.op_id.clone(),
+                    op_fence: ctx.lease.originating_fence(),
+                    write_fence: ctx.lease.op_fence,
+                };
+                let now_ms = phases.server_time_ms().await.map_err(ApplyError::Domain)?;
+                self.outbox_debts()
+                    .upsert_pending(
+                        &mut session,
+                        &origin,
+                        &[PendingIntent::CredentialRevoke(vec![target])],
+                        now_ms,
+                    )
+                    .await
+                    .map_err(|error| match error {
+                        WriterError::Mongo(error) => ApplyError::Driver(error),
+                        WriterError::StaleFence | WriterError::Superseded => conflict(),
+                        error => corrupt(error.to_string()),
+                    })?;
             }
             for agent in agents
                 .iter()
