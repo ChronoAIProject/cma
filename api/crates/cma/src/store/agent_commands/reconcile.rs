@@ -216,11 +216,6 @@ pub(super) async fn apply_observed(
     let evidence = load_evidence(store, &agent, &agent_row, &command, session).await;
     let (evidence, legacy) = match evidence {
         Ok(evidence) => evidence,
-        Err(EvidenceError::Block(_) | EvidenceError::LegacyContradiction(_))
-            if recheck_target_loss =>
-        {
-            return Ok((command, Outcome::Unchanged));
-        }
         Err(EvidenceError::LegacyContradiction(sequence)) => {
             reconcile_park::fence_legacy_evidence(store, &agent.id, sequence, session).await?;
             let block = reconcile_park::block(
@@ -285,7 +280,7 @@ pub(super) async fn apply_observed(
         Err(CommandLedgerError::Corrupt) => {
             let reason = if source_deferred {
                 Reason::ContinuationFold
-            } else if legacy {
+            } else if legacy && !recheck_target_loss {
                 Reason::EvidenceRead
             } else {
                 Reason::InvalidFold

@@ -30,6 +30,10 @@ pub(super) fn dispatched_status_filter() -> Document {
     doc! { "$in": [RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
 }
 
+pub(super) fn work_scan_status_filter() -> Document {
+    doc! { "$in": ["queued", RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
+}
+
 pub(super) fn claimable_status_filter() -> Document {
     // Legacy waiting rows still require the command-level eligibility check.
     doc! { "$in": ["queued", WAITING_ACTION] }

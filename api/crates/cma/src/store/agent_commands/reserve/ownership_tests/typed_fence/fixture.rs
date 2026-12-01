@@ -261,3 +261,196 @@ fn is_admission_fence(command: &Document) -> bool {
             })
         })
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_persists_recheck_disposition() {
+    use super::{discovered, pair, seed_predecessor_park};
+    use crate::store::agent_commands::reconcile_park::{
+        assert_stale_predecessor_park_is_fenced, recovery, Reason, FIELD,
+    };
+    use layer2_core::sandbox::{
+        agent_io::{
+            AgentCommandStore, AgentCommandWorkerStore, AgentResponseStatus, CommandFailureCode,
+        },
+        AgentOperationDelivery,
+    };
+    use mongodb::bson::DateTime;
+
+    for reason in [
+        Reason::MissingEvidence,
+        Reason::MissingLane,
+        Reason::InvalidEvidence,
+        Reason::InvalidFold,
+    ] {
+        let f = Fixture::new().await;
+        let store = &f.store;
+        let (prior, control) = pair::dispatch_targeted_interrupt(store).await;
+        pair::finish_naturally(
+            store,
+            &prior,
+            false,
+            Some(AgentOperationDelivery::PreWriteFailed),
+        )
+        .await;
+        let id = &control.binding.command_id;
+        let filter = doc! {"_id": id.as_str()};
+        let pending = store.get_command(id).await.unwrap().unwrap();
+        let old = seed_predecessor_park(store, &pending, "stop_response_turn_changed").await;
+        let dispatch = pending.work.dispatch.as_ref().unwrap();
+        let lane_filter = doc! {"_id": prior.id.as_str()};
+        let source_filter = doc! {"_id": control.binding.response_command_id.as_str()};
+        let budget = doc! {"_id": crate::store::budget::turn_key(&prior, control.binding.turn_sequence),
+        "record": {"reservation": {"settled": false}}};
+        store.model_budget.insert_one(&budget).await.unwrap();
+        let snapshot = async || {
+            let mut lane = store
+                .agent_command_orders
+                .find_one(lane_filter.clone())
+                .await
+                .unwrap();
+            if let Some(lane) = &mut lane {
+                lane.remove("command_reconciliation_fence");
+            }
+            [
+                store
+                    .agent_commands
+                    .find_one(source_filter.clone())
+                    .await
+                    .unwrap(),
+                lane,
+                store
+                    .model_budget
+                    .find_one(doc! {"_id": &budget["_id"]})
+                    .await
+                    .unwrap(),
+            ]
+        };
+
+        let saved = match reason {
+            Reason::MissingEvidence => store.agent_log.find_one_and_delete(doc! {
+                "agent_id": prior.id.as_str(), "seq": i64::try_from(dispatch.operation_sequence + 1).unwrap()
+            }).await.unwrap().unwrap(),
+            Reason::MissingLane => store.agent_command_orders.find_one_and_delete(lane_filter.clone())
+                .await.unwrap().unwrap(),
+            Reason::InvalidEvidence => {
+                let mut entry = store.agent_log.find_one(doc! {
+                    "agent_id": prior.id.as_str(), "seq": i64::try_from(dispatch.operation_sequence).unwrap()
+                }).await.unwrap().unwrap();
+                let original = entry.clone();
+                // The projected record remains readable but contradicts the dispatch timestamp.
+                let at = "2021-01-01T00:00:00Z";
+                entry.insert("appended_at", at);
+                entry.get_document_mut("record").unwrap().insert("appended_at", at);
+                store.agent_log.replace_one(doc! {"_id": &original["_id"]}, entry).await.unwrap();
+                original
+            }
+            Reason::InvalidFold => store.agent_commands.find_one_and_update(filter.clone(), doc! {
+                "$set": {"record.work.observation": {"delivery": "dispatch_fenced", "event_cursor": i64::try_from(prior.conversation.last_seq + 10).unwrap()}}
+            }).await.unwrap().unwrap(),
+            _ => unreachable!(),
+        };
+        let before = snapshot().await;
+        let predecessor = store
+            .agent_commands
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(discovered(store, &pending).await);
+        let current = store.get_command(id).await.unwrap().unwrap();
+        assert_eq!(store.reconcile_command(id).await.unwrap(), current);
+        for _ in 0..2 {
+            assert!(!discovered(store, &pending).await);
+        }
+        let row = store
+            .agent_commands
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut expected = predecessor.clone();
+        expected.insert(FIELD, &row[FIELD]);
+        assert_eq!(row, expected);
+        let marker = row.get_document(FIELD).unwrap();
+        assert_eq!(marker.get_str("reason").unwrap(), reason.code());
+        assert_eq!(marker.get_bool("parked").unwrap(), reason.parked());
+        assert_ne!(marker.get_str("id").unwrap(), old.get_str("id").unwrap());
+        if !reason.parked() {
+            assert!(marker.get_datetime("retry_after").unwrap() > &DateTime::now());
+        }
+        assert_stale_predecessor_park_is_fenced(store, &predecessor).await;
+        assert_eq!(
+            store.agent_commands.find_one(filter.clone()).await.unwrap(),
+            Some(row)
+        );
+        assert_eq!(snapshot().await, before);
+
+        match reason {
+            Reason::MissingEvidence => {
+                store.agent_log.insert_one(saved).await.unwrap();
+            }
+            Reason::MissingLane => {
+                store.agent_command_orders.insert_one(saved).await.unwrap();
+            }
+            Reason::InvalidEvidence => {
+                store
+                    .agent_log
+                    .replace_one(doc! {"_id": &saved["_id"]}, &saved)
+                    .await
+                    .unwrap();
+            }
+            Reason::InvalidFold => {
+                let work = saved
+                    .get_document("record")
+                    .unwrap()
+                    .get_document("work")
+                    .unwrap();
+                store
+                    .agent_commands
+                    .update_one(
+                        filter.clone(),
+                        doc! {
+                            "$set": {"record.work.observation": &work["observation"]}
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        if reason.parked() {
+            let database = f.admin.database(&f.name);
+            let inspection = recovery::run(&f.admin, &database, id.as_str(), None)
+                .await
+                .unwrap();
+            let token = inspection["retry_token"].as_str().unwrap();
+            let retry = recovery::run(&f.admin, &database, id.as_str(), Some(token))
+                .await
+                .unwrap();
+            assert_eq!(retry["requeued"], true);
+        } else {
+            store
+                .agent_commands
+                .update_one(
+                    filter,
+                    doc! {
+                        "$set": {format!("{FIELD}.retry_after"): DateTime::from_millis(0)}
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        assert!(discovered(store, &pending).await);
+        let applied = store.reconcile_command(id).await.unwrap();
+        assert_eq!(applied.status, AgentResponseStatus::Failed);
+        assert_eq!(
+            applied.work.failure.as_ref().unwrap().code,
+            CommandFailureCode::RuntimeUnavailable
+        );
+        assert_eq!(store.get_command(id).await.unwrap(), Some(applied.clone()));
+        assert_eq!(store.reconcile_command(id).await.unwrap(), applied);
+        assert!(!discovered(store, &pending).await);
+        f.cleanup().await;
+    }
+}

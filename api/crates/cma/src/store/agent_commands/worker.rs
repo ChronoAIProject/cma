@@ -68,7 +68,7 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         layer2_core::sandbox::store::PageRequest::new(page.limit, page.cursor.clone())
             .map_err(|_| CommandLedgerError::Invalid)?;
         let mut filter = doc! {
-            "status": { "$in": ["queued", "in_progress", "waiting_action"] },
+            "status": super::records::work_scan_status_filter(),
             "_id": { "$type": "string" },
             "$expr": { "$not": [super::reconcile_park::blocks_discovery()] },
         };

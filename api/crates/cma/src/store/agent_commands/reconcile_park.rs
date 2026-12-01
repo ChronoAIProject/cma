@@ -155,7 +155,8 @@ pub(super) fn blocked(row: &Document) -> bool {
 }
 
 pub(super) fn stop_response_needs_failure_check(row: &Document) -> bool {
-    blocked(row)
+    row.get_document("turn_cancel").is_ok()
+        && blocked(row)
         && row.get_document(FIELD).is_ok_and(|marker| {
             marker.get_bool("parked").ok() == Some(true)
                 && marker
@@ -257,6 +258,10 @@ fn dispatch(row: &Document) -> Result<&Document, CommandLedgerError> {
 }
 
 fn command_filter(row: &Document) -> Result<Document, CommandLedgerError> {
+    // A failed recheck may replace only the predecessor park it inspected.
+    if stop_response_needs_failure_check(row) {
+        return exact(row);
+    }
     let dispatch = dispatch(row)?;
     Ok(doc! {
         "_id": row.get("_id").ok_or(CommandLedgerError::Corrupt)?,
@@ -365,6 +370,30 @@ pub(super) async fn block(
         return Err(CommandLedgerError::Conflict.into());
     }
     Ok(block)
+}
+
+#[cfg(test)]
+pub(in crate::store) async fn assert_stale_predecessor_park_is_fenced(
+    store: &MongoSandboxStore,
+    predecessor: &Document,
+) {
+    use crate::store::sandbox_mongo::start_transaction;
+
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        block(
+            store,
+            predecessor,
+            Reason::MissingEvidence,
+            None,
+            None,
+            &mut session
+        )
+        .await,
+        Err(ApplyError::Domain(CommandLedgerError::Conflict))
+    ));
+    session.abort_transaction().await.unwrap();
 }
 
 #[cfg(test)]

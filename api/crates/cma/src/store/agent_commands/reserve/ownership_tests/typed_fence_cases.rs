@@ -362,13 +362,15 @@ async fn targeted_interrupt_recovers_failures_from_predecessor_parks() {
         (
             AgentOperationDelivery::PreWriteFailed,
             CommandFailureCode::RuntimeUnavailable,
+            "in_progress",
         ),
         (
             AgentOperationDelivery::RuntimeLost,
             CommandFailureCode::RuntimeLost,
+            "running",
         ),
     ];
-    for (delivery, expected) in cases {
+    for (delivery, expected, stored_status) in cases {
         for reason in reasons {
             let f = Fixture::new().await;
             let (prior, control) = pair::dispatch_targeted_interrupt(&f.store).await;
@@ -376,6 +378,16 @@ async fn targeted_interrupt_recovers_failures_from_predecessor_parks() {
             let id = &control.binding.command_id;
             let pending = f.store.get_command(id).await.unwrap().unwrap();
             seed_predecessor_park(&f.store, &pending, reason.code()).await;
+            let updated = f
+                .store
+                .agent_commands
+                .update_one(
+                    doc! {"_id": id.as_str()},
+                    doc! {"$set": {"status": stored_status, "record.status": stored_status}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(updated.matched_count, 1);
             assert!(discovered(&f.store, &pending).await);
             let applied = f.store.reconcile_command(id).await.unwrap();
             assert_eq!(applied.status, AgentResponseStatus::Failed);
