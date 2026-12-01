@@ -14,7 +14,8 @@ impl Supervisor {
     ) -> layer3_adapter::RuntimeStartupPolicyObservation {
         layer3_adapter::RuntimeStartupPolicyObservation {
             runtime,
-            legacy_journal_recovery_enabled: self.config.legacy_journal_recovery_enabled,
+            // Contract 4 uses indexed recovery and has no serving V1 override.
+            legacy_journal_recovery_enabled: false,
         }
     }
 
