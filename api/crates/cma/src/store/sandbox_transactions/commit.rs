@@ -324,8 +324,9 @@ impl SandboxTransactionStore for MongoSandboxStore {
         sandbox: &layer2_core::sandbox::Sandbox,
         requested_at: &str,
     ) -> Result<layer2_core::sandbox::Sandbox, SandboxStoreError> {
-        self.retire_owner_sandbox(sandbox, requested_at, |_, _| {
+        self.retire_owner_sandbox(sandbox, requested_at, |_, outcome| {
             self.sandbox_admitted.notify_one();
+            self.wake_outbox_after_retirement(outcome);
         })
         .await
     }
@@ -370,6 +371,9 @@ impl SandboxTransactionStore for MongoSandboxStore {
         // A hint grants no authority; discovery and claims still use durable state.
         if wake || retirement.is_some() {
             self.sandbox_admitted.notify_one();
+        }
+        if let Some(receipt) = retirement {
+            self.wake_outbox_after_retirement(&RetirementOutcome::Sealed(receipt));
         }
         if parent_ready {
             self.agent_admitted.notify_one();
