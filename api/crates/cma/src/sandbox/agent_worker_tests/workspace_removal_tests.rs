@@ -10,7 +10,6 @@ use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
     RuntimeIdentity, WorkspacePlan,
 };
-use layer3_adapter::wire::RequestFrame;
 
 mod settlement_fixture;
 mod settlement_tests;
@@ -271,14 +270,22 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_close(
     harness
         .backend
         .lose_next_response(WireOperation::CloseAgent);
+    let removals = Arc::default();
     let mut complete = false;
     for tick in 0..90 {
         let now = harness.now + Duration::from_secs(tick);
         // Each pass is a new worker: only persisted Workspace and Agent work can advance it.
-        workspace_worker(&harness)
-            .run_one(&harness.workspace.id, now)
-            .await
-            .unwrap();
+        WorkspaceWorker::new_recording_removals(
+            WorkspaceWorkerDependencies {
+                store: harness.store.clone(),
+                adapter: harness.adapter.clone(),
+            },
+            WorkspaceWorkerConfig::new("workspace-removal", DEPLOYMENT_ID),
+            removals.clone(),
+        )
+        .run_one(&harness.workspace.id, now)
+        .await
+        .unwrap();
         if tick == 0 {
             assert_eq!(
                 harness.stored(&first.id).await.requested_stop_reason,
@@ -299,12 +306,7 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_close(
             complete = true;
             break;
         }
-        assert!(!harness
-            .backend
-            .requests()
-            .await
-            .iter()
-            .any(|(_, request)| matches!(request, RequestFrame::RemoveWorkspace(_))));
+        assert!(removals.lock().unwrap().is_empty());
         for id in [&first.id, &second.id] {
             harness.worker.run_one(id, now).await.unwrap();
         }
@@ -325,16 +327,7 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_close(
             WorktreeStatus::Removed
         );
     }
-    assert_eq!(
-        harness
-            .backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::RemoveWorkspace(_)))
-            .count(),
-        1
-    );
+    assert_eq!(removals.lock().unwrap().len(), 1);
     assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
 }
 

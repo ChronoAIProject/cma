@@ -16,12 +16,14 @@ use layer2_core::sandbox::{
     WorktreeStatus,
 };
 use layer2_core::{AgentId, AgentProfileId, WorkspaceId, WorktreeId};
+use layer3_adapter::wire::v4::RemoveWorkspaceRequest;
 
 struct Fixture {
     harness: Harness,
     service: Arc<WorkspaceService>,
     parent_id: SandboxId,
     now: SystemTime,
+    removals: Arc<Mutex<Vec<RemoveWorkspaceRequest>>>,
 }
 
 impl Fixture {
@@ -39,11 +41,12 @@ impl Fixture {
             service,
             parent_id: created.id,
             now,
+            removals: Arc::default(),
         }
     }
 
     fn worker(&self, holder: &str) -> Arc<WorkspaceWorker> {
-        WorkspaceWorker::new(
+        WorkspaceWorker::new_recording_removals(
             WorkspaceWorkerDependencies {
                 store: self.harness.store.clone(),
                 adapter: self.harness.adapter.clone(),
@@ -52,6 +55,7 @@ impl Fixture {
                 .with_execution(ProvisioningExecution::default())
                 .with_replicas(true)
                 .with_prepare_observations(true),
+            self.removals.clone(),
         )
     }
 
@@ -154,14 +158,7 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
     let paused_at = f.now + Duration::from_secs(5);
     let paused_parent = f.pause_parent(paused_at).await;
     assert_eq!(paused_parent.status, SandboxStatus::Paused);
-    let remove_rpcs_before = f
-        .harness
-        .backend
-        .requests()
-        .await
-        .iter()
-        .filter(|(_, frame)| matches!(frame, RequestFrame::RemoveWorkspace(_)))
-        .count();
+    let remove_rpcs_before = f.removals.lock().unwrap().len();
 
     let worker = f.worker("remove-worker");
     let run_at = paused_at + Duration::from_secs(5);
@@ -213,16 +210,7 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
         .unwrap()
         .is_empty());
     assert!(!worker.run_one(&alpha.id, later).await.unwrap());
-    assert_eq!(
-        f.harness
-            .backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, frame)| matches!(frame, RequestFrame::RemoveWorkspace(_)))
-            .count(),
-        remove_rpcs_before
-    );
+    assert_eq!(f.removals.lock().unwrap().len(), remove_rpcs_before);
 
     // Name stays reserved while Failed & Paused, and retrying Delete workspace is refused with guidance.
     assert_eq!(
@@ -277,16 +265,7 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
     assert!(removed.removed_at.is_some());
     assert!(removed.failed.is_none());
     assert_eq!(f.stored_workspace(&sibling.id).await, sibling);
-    assert_eq!(
-        f.harness
-            .backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, frame)| matches!(frame, RequestFrame::RemoveWorkspace(_)))
-            .count(),
-        remove_rpcs_before + 1
-    );
+    assert_eq!(f.removals.lock().unwrap().len(), remove_rpcs_before + 1);
 
     // Only after Removed is the Workspace name slot released.
     let recreated = f
