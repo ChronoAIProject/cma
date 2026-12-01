@@ -13,6 +13,11 @@ use layer3_adapter::{AgentSlot, ConversationChannel, RuntimeAdoptionRequest, Run
 mod skills;
 mod slow;
 
+use layer3_adapter::wire::v4::{
+    OpenAgentCompleteRequest, OpenAgentSignInNotice, ReadOpenAgentNoticeReceipt,
+    ReadOpenAgentNoticeRequest, ReadOpenAgentNoticeResponse,
+};
+
 pub(super) fn due(agent: &Agent) -> SystemTime {
     SystemTime::UNIX_EPOCH
         + Duration::from_secs(layer2_core::seconds_from_rfc3339(&agent.work.ready_at).unwrap())
@@ -135,6 +140,7 @@ pub(super) struct ReceiverBackend {
     replies: Mutex<VecDeque<(ReceiverEffect, Reply)>>,
     calls: Mutex<Vec<ReceiverCall>>,
     mutations: Mutex<Vec<HostedMutation>>,
+    sign_in: std::sync::OnceLock<BlockedOpen>,
 }
 
 impl ReceiverBackend {
@@ -144,7 +150,28 @@ impl ReceiverBackend {
             replies: Mutex::default(),
             calls: Mutex::default(),
             mutations: Mutex::default(),
+            sign_in: std::sync::OnceLock::new(),
         }
+    }
+
+    pub(super) fn require_sign_in(
+        &self,
+        notice: OpenAgentSignInNotice,
+        lose_notice_reply: bool,
+        visible: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Arc<tokio::sync::Notify> {
+        let release = Arc::new(tokio::sync::Notify::new());
+        assert!(self
+            .sign_in
+            .set(BlockedOpen {
+                notice,
+                visible,
+                request: Mutex::default(),
+                lose_notice_reply: lose_notice_reply.into(),
+                release: release.clone(),
+            })
+            .is_ok());
+        release
     }
 
     pub(super) fn refuse(&self, effect: ReceiverEffect, error: AdapterError) {
@@ -203,6 +230,14 @@ impl ReceiverBackend {
         let index = replies.iter().position(|(pending, _)| *pending == effect)?;
         replies.remove(index).map(|(_, reply)| reply)
     }
+}
+
+struct BlockedOpen {
+    notice: OpenAgentSignInNotice,
+    visible: Arc<std::sync::atomic::AtomicBool>,
+    request: Mutex<Option<OpenAgentCompleteRequest>>,
+    lose_notice_reply: std::sync::atomic::AtomicBool,
+    release: Arc<tokio::sync::Notify>,
 }
 
 fn mutation_call(request: &HostedMutation) -> Option<ReceiverCall> {
@@ -268,6 +303,11 @@ impl HostedBackend for ReceiverBackend {
             }
             return Err(error);
         }
+        if let (Some(sign_in), HostedMutation::OpenComplete(open)) = (self.sign_in.get(), request) {
+            *sign_in.request.lock().unwrap() = Some(open.clone());
+            sign_in.release.notified().await;
+            sign_in.request.lock().unwrap().take();
+        }
         let receipt = self.backend.exchange_mutation(handle, request).await?;
         if matches!(reply, Some(Reply::Lost)) {
             return Err(AdapterError::Unavailable(
@@ -275,6 +315,40 @@ impl HostedBackend for ReceiverBackend {
             ));
         }
         Ok(receipt)
+    }
+
+    async fn read_open_agent_notice(
+        &self,
+        _: &RuntimeHandle,
+        request: &ReadOpenAgentNoticeRequest,
+    ) -> layer3_adapter::Result<ReadOpenAgentNoticeResponse> {
+        let notice = self.sign_in.get().and_then(|blocked| {
+            let opening = blocked.request.lock().unwrap();
+            let open = opening.as_ref()?;
+            (blocked.visible.load(Ordering::Acquire)
+                && request.authority_fence == open.authority_fence
+                && request.provenance == open.provenance
+                && request.request.slot == open.request.resources.agent_id
+                && request.request.rt_op_id == open.request.rt_op_id)
+                .then(|| blocked.notice.clone())
+        });
+        if notice.is_some()
+            && self
+                .sign_in
+                .get()
+                .is_some_and(|blocked| blocked.lose_notice_reply.swap(false, Ordering::SeqCst))
+        {
+            return Err(AdapterError::Unavailable(
+                "receiver notice reply lost".into(),
+            ));
+        }
+        Ok(layer3_adapter::wire::FencedReceipt::new(
+            request.authority_fence,
+            ReadOpenAgentNoticeReceipt {
+                rt_op_id: request.request.rt_op_id.clone(),
+                notice,
+            },
+        ))
     }
 
     async fn attach_agent(

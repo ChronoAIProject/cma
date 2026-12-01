@@ -385,6 +385,14 @@ super::adapter::native_hosted_backend! {
         }
         self.teardown(&expected.handle).await
     }
+    async fn read_open_agent_notice(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        self.transport.read_open_agent_notice(handle, request).await
+    }
+
     async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
