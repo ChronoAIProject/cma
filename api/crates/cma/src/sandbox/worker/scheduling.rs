@@ -231,7 +231,7 @@ impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperati
                     return Ok(false);
                 }
                 worker
-                    .deliver_pending_credential(&self.store, &sandbox, proof, &|| {
+                    .maintain_active_credential(&self.store, &sandbox, proof, &|| {
                         placement_accepts(routing, &candidate)
                     })
                     .await

@@ -1,13 +1,19 @@
 //! Deliver pending credentials under independent custody of the active runtime.
 
-use super::{support::material_matches, SandboxWorker};
-use crate::store::MongoSandboxStore;
+use super::{
+    fenced_timeout::OperationContext,
+    support::{credential_rotation_at, material_matches},
+    SandboxWorker,
+};
+use crate::sandbox::ManagedSandboxCredentials;
+use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
 use layer2_core::DeterministicKeyTree;
 use layer3_adapter::wire::v4::{CredentialPlan, RotateCredentialPayload, RuntimeIdentity};
 use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{RuntimeCredential, RuntimeHandle};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 /// E5 confirms the selected member at this exact, running receiver.
@@ -26,24 +32,63 @@ pub(crate) struct CredentialMaintenanceGrant {
     pub(crate) lease_until_ms: i64,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum CredentialIssuanceFence<'a> {
+    Revive(&'a OperationContext),
+    Active(&'a CredentialMaintenanceGrant),
+}
+
+pub(super) struct ManagedMaintenance {
+    credentials: Arc<ManagedSandboxCredentials>,
+    custody: Arc<MongoSandboxCredentialStore>,
+}
+
+impl CredentialMaintenanceGrant {
+    pub(crate) fn effect_keys(
+        &self,
+        sandbox: &Sandbox,
+        generation: u64,
+    ) -> Result<DeterministicKeyTree, SandboxStoreError> {
+        let fence = u64::try_from(self.write_fence).map_err(unavailable)?;
+        Ok(DeterministicKeyTree::new(
+            sandbox.id.as_str(),
+            format!("credential-maintenance:{generation}"),
+            fence,
+        ))
+    }
+}
+
 impl SandboxWorker {
-    pub(super) async fn deliver_pending_credential(
+    pub(crate) fn install_managed_credential_maintenance(
+        &self,
+        credentials: Arc<ManagedSandboxCredentials>,
+        custody: Arc<MongoSandboxCredentialStore>,
+    ) -> Result<(), SandboxStoreError> {
+        self.managed_maintenance
+            .set(ManagedMaintenance {
+                credentials,
+                custody,
+            })
+            .map_err(|_| {
+                SandboxStoreError::InvalidTransaction(
+                    "managed credential maintenance is already registered",
+                )
+            })
+    }
+
+    pub(super) async fn maintain_active_credential(
         &self,
         store: &MongoSandboxStore,
         sandbox: &Sandbox,
         confirmed: CredentialReceiverProof,
         placement_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, SandboxStoreError> {
-        let (Some(binding), Some(pending), Some(lease)) = (
-            sandbox.runtime.as_ref(),
-            sandbox.credential.pending.as_ref(),
-            sandbox.operation_lease(),
-        ) else {
+        let (Some(binding), Some(lease)) = (sandbox.runtime.as_ref(), sandbox.operation_lease())
+        else {
             return Ok(false);
         };
         let runtime = confirmed.runtime;
-        if sandbox.credential.source.is_managed()
-            || runtime.sandbox_id != sandbox.id.as_str()
+        if runtime.sandbox_id != sandbox.id.as_str()
             || binding.provision_generation != Some(runtime.generation)
             || binding.boot_id.as_deref() != Some(runtime.boot_id.as_str())
         {
@@ -51,6 +96,18 @@ impl SandboxWorker {
         }
         let phases = store.sandbox_phases("active");
         let now_ms = phases.server_time_ms().await?;
+        let now = system_time(now_ms)?;
+        let managed = sandbox.credential.source.is_managed();
+        let cleanup = sandbox.credential.revoke_debt.first().filter(|_| managed);
+        let pending = sandbox.credential.pending.as_ref();
+        let issue = managed
+            && pending.is_none()
+            && (sandbox.needs_service_access_credential()
+                || sandbox.credential.current.is_none()
+                || credential_rotation_at(sandbox).is_some_and(|due| due <= now));
+        if pending.is_none() && cleanup.is_none() && !issue {
+            return Ok(false);
+        }
         let grant = CredentialMaintenanceGrant {
             member: self.config.holder.clone(),
             generation: i64::try_from(runtime.generation).map_err(unavailable)?,
@@ -67,6 +124,48 @@ impl SandboxWorker {
             .saturating_sub(phases.server_time_ms().await?);
         let duration = Duration::from_millis(u64::try_from(remaining).unwrap_or(0));
         let work = async {
+            if let Some(cleanup) = cleanup {
+                self.dependencies
+                    .credentials
+                    .revoke(sandbox, &cleanup.provider_key_id)
+                    .await
+                    .map_err(unavailable)?;
+                if !placement_current() {
+                    return Ok(false);
+                }
+                let at = layer2_core::rfc3339_at(system_time(phases.server_time_ms().await?)?);
+                return store
+                    .complete_managed_credential_cleanup(
+                        sandbox,
+                        &grant,
+                        &cleanup.provider_key_id,
+                        at,
+                    )
+                    .await;
+            }
+            if issue {
+                let issuer =
+                    self.managed_maintenance
+                        .get()
+                        .ok_or(SandboxStoreError::InvalidTransaction(
+                            "managed credential maintenance is unregistered",
+                        ))?;
+                let material = issuer
+                    .credentials
+                    .issue_for_maintenance(&issuer.custody, sandbox, &grant, now)
+                    .await
+                    .map_err(unavailable)?;
+                if !placement_current()
+                    || !material_matches(sandbox, &material.authority, &material)
+                {
+                    return Ok(false);
+                }
+                let at = layer2_core::rfc3339_at(system_time(phases.server_time_ms().await?)?);
+                return store
+                    .stage_managed_credential(sandbox, &grant, material.authority, at)
+                    .await;
+            }
+            let pending = pending.ok_or(SandboxStoreError::Conflict)?;
             let material = self
                 .dependencies
                 .credentials
@@ -78,11 +177,7 @@ impl SandboxWorker {
             if !placement_current() {
                 return Ok(false);
             }
-            let keys = DeterministicKeyTree::new(
-                sandbox.id.as_str(),
-                format!("credential-maintenance:{}", pending.generation),
-                lease.op_fence,
-            );
+            let keys = grant.effect_keys(sandbox, pending.generation)?;
             let action = keys
                 .supervisor_operation_key("rotate_credential")
                 .to_string();
@@ -117,12 +212,7 @@ impl SandboxWorker {
             if !placement_current() {
                 return Ok(false);
             }
-            let at_ms = phases.server_time_ms().await?;
-            let at = SystemTime::UNIX_EPOCH
-                .checked_add(Duration::from_millis(
-                    u64::try_from(at_ms).map_err(unavailable)?,
-                ))
-                .ok_or(SandboxStoreError::Conflict)?;
+            let at = system_time(phases.server_time_ms().await?)?;
             store
                 .commit_credential_maintenance(
                     sandbox,
@@ -137,6 +227,14 @@ impl SandboxWorker {
             Err(_) => Ok(false),
         }
     }
+}
+
+fn system_time(ms: i64) -> Result<SystemTime, SandboxStoreError> {
+    SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_millis(
+            u64::try_from(ms).map_err(unavailable)?,
+        ))
+        .ok_or(SandboxStoreError::Conflict)
 }
 
 fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
