@@ -1,10 +1,11 @@
 use super::ownership::Ownership;
 use layer3_adapter::desktop_ownership::DesktopOwnedRuntime;
 use layer3_adapter::{
-    hosted::{HostedBackend, HostedMutation, HostedMutationReceipt},
+    hosted::{HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt},
     provider::ProviderSandboxRequest,
     wire::{RequestFrame, ResponseFrame},
-    AdapterError, DesktopConnection, DesktopConnectionHandle, DesktopFrame, Result, RuntimeHandle,
+    AdapterError, AgentSlot, ConversationChannel, ConversationUpdate, DesktopConnection,
+    DesktopConnectionHandle, DesktopFrame, Result, RuntimeHandle,
 };
 use layer3_adapter::{DesktopOwnership, DesktopOwnershipChallenge, DesktopOwnershipControl};
 use std::sync::Arc;
@@ -34,8 +35,20 @@ impl HostedBackend for DesktopBackend {
         &self,
         _: &RuntimeHandle,
         _: &HostedMutation,
-    ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        panic!("desktop access must not mutate a runtime")
+    ) -> Result<HostedMutationReceipt> {
+        panic!("desktop access must not issue runtime mutations")
+    }
+    async fn attach_agent(
+        &self,
+        _: &RuntimeHandle,
+        _: &AgentSlot,
+        _: u64,
+        _: &str,
+        _: &str,
+        _: HostedAgentOpenSettings,
+        _: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<ConversationChannel> {
+        panic!("desktop access must not attach to an Agent conversation")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
         panic!("desktop access must not delete a runtime")
