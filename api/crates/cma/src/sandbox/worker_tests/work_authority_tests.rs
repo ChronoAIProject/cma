@@ -1262,6 +1262,7 @@ mod b1_mongo_contracts {
             0,
         );
         fixture.drop_database().await;
+        super::super::lifecycle_failure_clock_tests::assert_sealed_retirement_retries().await;
     }
 
     #[tokio::test]
@@ -1791,9 +1792,6 @@ fn renewable_for(
             adapter: h.adapter.clone(),
             credentials,
             workspaces: Arc::new(WorkspaceRecorder {
-                actions: h.actions.clone(),
-            }),
-            agents: Arc::new(AgentStopRecorder {
                 actions: h.actions.clone(),
             }),
             registry: h.registry.clone(),

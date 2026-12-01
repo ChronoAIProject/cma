@@ -193,6 +193,51 @@ fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<Sand
 }
 
 impl SandboxWorker {
+    #[cfg(test)]
+    pub(super) async fn run_fixture_operation(
+        &self,
+        id: &SandboxId,
+        routing: &DispatchRouting,
+    ) -> Result<bool, SandboxStoreError> {
+        let work = self
+            .scoped_operations
+            .get()
+            .ok_or(SandboxStoreError::InvalidTransaction(
+                "Sandbox fixture operations are unregistered",
+            ))?;
+        let Some(view) = routing.snapshot(tokio::time::Instant::now()) else {
+            return Ok(false);
+        };
+        let Some(scope) = view.work_scope() else {
+            return Ok(false);
+        };
+        let candidate = ScopedCandidate {
+            id: id.clone(),
+            sandbox_id: id.clone(),
+            shard_id: layer2_core::sandbox_shard_id(id.as_str()),
+            placement_revision: scope.placement_revision,
+        };
+        let Some(_slot) = self.scoped_inflight.reserve(id) else {
+            return Ok(false);
+        };
+        let Some(claim) = work.claim_in(routing, &scope, &candidate).await? else {
+            return Ok(false);
+        };
+        if claim.sandbox_id != *id || claim.lease.owner_member != scope.member_instance_id {
+            return Err(SandboxStoreError::Corrupt(
+                "Sandbox claim returned another resource or custodian".into(),
+            ));
+        }
+        if !placement_accepts(routing, &candidate) {
+            return Ok(false);
+        }
+        super::diagnostics::executing();
+        Ok(!matches!(
+            work.execute_claimed(self, &claim).await?,
+            Outcome::StaleFence | Outcome::Superseded
+        ))
+    }
+
     pub(crate) fn install_sealed_retirements(
         &self,
         store: Arc<MongoSandboxStore>,

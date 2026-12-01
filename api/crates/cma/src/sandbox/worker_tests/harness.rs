@@ -101,9 +101,6 @@ impl Harness {
             workspaces: Arc::new(WorkspaceRecorder {
                 actions: actions.clone(),
             }),
-            agents: Arc::new(AgentStopRecorder {
-                actions: actions.clone(),
-            }),
             registry: registry.clone(),
             updates: DurableAgentUpdateRecorder::new(store.clone()),
             operations: AgentOperationService::new(store.clone(), registry.clone()),
@@ -252,9 +249,6 @@ impl Harness {
             adapter,
             credentials,
             workspaces: Arc::new(WorkspaceRecorder {
-                actions: self.actions.clone(),
-            }),
-            agents: Arc::new(AgentStopRecorder {
                 actions: self.actions.clone(),
             }),
             registry: self.registry.clone(),
