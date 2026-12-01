@@ -251,19 +251,7 @@ async fn launch_revive_persists_numbered_custody_and_honors_reuse_origin_mode() 
         saved.runtime_generation,
         created.lifecycle.runtime_generation_high_water + 1
     );
-    assert_eq!(
-        store
-            .sandbox_events(&created.id, 0, 10)
-            .await
-            .unwrap()
-            .last()
-            .unwrap()
-            .kind,
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Paused,
-            to: SandboxStatus::Reviving,
-        }
-    );
+    assert_trigger_revive_event(&store, &created.id).await;
 
     let older = admit_paused(&store, "older", "launch-older").await;
     assert_eq!(
@@ -297,6 +285,8 @@ async fn launch_revive_persists_numbered_custody_and_honors_reuse_origin_mode() 
         SandboxLaunchCommandDisposition::Scheduled
     );
 
+    assert_trigger_revive_event(&store, &older.id).await;
+
     let manual = manual_paused("manual");
     store.create_sandbox(manual.clone()).await.unwrap();
     let SandboxLaunchCommandResult::Accepted(reused) = store
@@ -316,7 +306,30 @@ async fn launch_revive_persists_numbered_custody_and_honors_reuse_origin_mode() 
         reused.disposition,
         SandboxLaunchCommandDisposition::Scheduled
     );
+    assert_trigger_revive_event(&store, &manual.id).await;
     client.database(&name).drop().await.unwrap();
+}
+
+async fn assert_trigger_revive_event(store: &MongoSandboxStore, id: &SandboxId) {
+    let events = store.sandbox_events(id, 0, 10).await.unwrap();
+    let event = events.last().unwrap();
+    assert_eq!(
+        event.kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Paused,
+            to: SandboxStatus::Reviving,
+        }
+    );
+    let row = store
+        .sandbox_events
+        .find_one(doc! {"_id": crate::store::sandbox_events::event_id(id, event.seq)})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_str("lifecycle_command_revive_cause").unwrap(),
+        "trigger_launch"
+    );
 }
 
 async fn admit_failed(
