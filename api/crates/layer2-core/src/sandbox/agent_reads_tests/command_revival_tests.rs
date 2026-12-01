@@ -71,9 +71,9 @@ async fn transaction(
     let now_ms = i64::try_from(crate::seconds_from_rfc3339(&event_at).unwrap()).unwrap() * 1_000;
     let lease = ActiveOpLease::successor(
         parent.operation_lease(),
-        format!("revive:{}", parent.id),
+        format!("{}:revision:{}", parent.id, parent.revision),
         MajorOpKind::ReviveSandbox,
-        "fixture-member".into(),
+        "in-memory".into(),
         now_ms,
     )
     .unwrap();
@@ -401,6 +401,8 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
     let revision = parent.revision;
     parent.status = SandboxStatus::Active;
     parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
+    parent.runtime.as_mut().unwrap().provision_generation =
+        Some(parent.lifecycle.runtime_generation_high_water);
     let at = crate::now_rfc3339();
     parent
         .transition(SandboxStatus::Pausing, at.clone(), None)

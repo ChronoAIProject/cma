@@ -1,7 +1,6 @@
 //! A retained browser observation never grants runtime input authority (#1801).
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::lifecycle_test_support::retained_launch_home;
 use crate::sandbox::store::{
     SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
 };
@@ -12,7 +11,6 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
     parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
     parent.runtime.as_mut().unwrap().provision_generation = Some(1);
     parent.lifecycle.runtime_generation_high_water = 1;
-    parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
     let at = crate::now_rfc3339();
@@ -29,7 +27,9 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
                 now_ms,
             )
             .unwrap();
-            next.begin_pause(at.clone(), None, lease).unwrap();
+            next.transition(SandboxStatus::Pausing, at.clone(), None)
+                .unwrap();
+            next.hydrate_operation_lease(Some(lease));
         }
         "failed" => {
             next.status = SandboxStatus::Failed;
