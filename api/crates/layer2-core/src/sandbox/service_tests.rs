@@ -13,7 +13,7 @@ use crate::profiles::{
 };
 use crate::sandbox::store::{
     PageRequest, SandboxAdmission, SandboxAdmissionStore, SandboxEventStore, SandboxStore as _,
-    SandboxTransaction, SandboxTransactionStore, SandboxWorkerStore as _,
+    SandboxTransaction, SandboxTransactionStore,
 };
 use crate::{
     Authorization, Caller, Capability, SandboxId, SandboxProfileId, ServiceId, SubjectId,
