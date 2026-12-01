@@ -44,10 +44,7 @@ impl TriggerExecutionProof {
             != Some(&binding)
             || !agent.status.is_live()
             || agent.requested_stop_reason.is_some()
-            || !matches!(
-                parent.status,
-                SandboxStatus::Active | SandboxStatus::CredentialRotating
-            )
+            || parent.status != SandboxStatus::Active
             || parent.lifecycle.checkpoint_capture.is_some()
             || policy.sandbox_id != parent.id
             || policy.sandbox_created_at != parent.created_at
