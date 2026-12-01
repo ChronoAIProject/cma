@@ -403,8 +403,6 @@ use self::schemas::*;
         super::instances_openapi_shapes::SandboxLifecycleResultView,
         super::instances_openapi_shapes::SandboxInterruptionView,
         super::instances_openapi_shapes::SandboxLifecycleEligibilityView,
-        super::instances_openapi_shapes::SandboxCheckpointView,
-        super::instances_openapi_shapes::SandboxBackgroundSaveView,
         super::instances_openapi_shapes::SandboxLifecycleOperationView,
         SandboxView,
         OwnerSandboxSummaryView,

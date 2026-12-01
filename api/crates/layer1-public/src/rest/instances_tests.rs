@@ -588,9 +588,16 @@ async fn sandbox_lifecycle_routes_enforce_auth_and_operation_keys() {
 
 #[tokio::test]
 async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed() {
+    use runtime_update_tests::retained::reopen::paused_with_retained_home;
+
     let fixture = fixture(10);
     let active = stored_sandbox("sbx_pause", "owner", SandboxStatus::Active, 4);
-    let paused = paused_sandbox("sbx_revive", "owner");
+    let paused = paused_with_retained_home(stored_sandbox(
+        "sbx_revive",
+        "owner",
+        SandboxStatus::Active,
+        4,
+    ));
     fixture.store.create_sandbox(active.clone()).await.unwrap();
     fixture.store.create_sandbox(paused.clone()).await.unwrap();
 
@@ -629,6 +636,14 @@ async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed()
         .unwrap();
     assert_eq!(stored.status, SandboxStatus::Pausing);
     assert_eq!(stored.revision, active.revision + 1);
+    assert_eq!(
+        paused_view["lifecycle"]["operation"],
+        json!({
+            "op_id": stored.operation_lease().unwrap().op_id,
+            "op_kind": "pause_sandbox",
+            "phase": "executing",
+        })
+    );
     assert_eq!(
         fixture
             .store
@@ -673,6 +688,22 @@ async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed()
     assert_eq!(stored.status, SandboxStatus::Reviving);
     assert_eq!(stored.revision, paused.revision + 1);
     assert_eq!(
+        stored.retained_home_recovery(),
+        paused.retained_home_recovery()
+    );
+    assert_eq!(
+        stored.retained_runtime_binding(),
+        paused.retained_runtime_binding()
+    );
+    assert_eq!(
+        revived_view["lifecycle"]["operation"],
+        json!({
+            "op_id": stored.operation_lease().unwrap().op_id,
+            "op_kind": "revive_sandbox",
+            "phase": "executing",
+        })
+    );
+    assert_eq!(
         fixture
             .store
             .sandbox_events(&paused.id, 0, 10)
@@ -685,9 +716,16 @@ async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed()
 
 #[tokio::test]
 async fn sandbox_lifecycle_routes_project_conflicts_and_conceal_foreign_ids() {
+    use runtime_update_tests::retained::reopen::paused_with_retained_home;
+
     let fixture = fixture(10);
     let active = stored_sandbox("sbx_retiring", "owner", SandboxStatus::Active, 4);
-    let foreign = paused_sandbox("sbx_foreign_lifecycle", "foreign");
+    let foreign = paused_with_retained_home(stored_sandbox(
+        "sbx_foreign_lifecycle",
+        "foreign",
+        SandboxStatus::Active,
+        4,
+    ));
     fixture.store.create_sandbox(active).await.unwrap();
     fixture.store.create_sandbox(foreign).await.unwrap();
     let (status, retiring) = json_response(
@@ -1027,11 +1065,25 @@ async fn hierarchy_reads_filter_page_count_and_replay_events() {
         .unwrap();
     fixture.store.create_worktree(tree.clone()).await.unwrap();
     fixture.store.create_agent(agent).await.unwrap();
-    fixture
-        .store
-        .append_sandbox_event(&last.id, NOW.into(), SandboxEventKind::Created)
-        .await
-        .unwrap();
+    let historical_checkpoint = serde_json::from_value(json!({
+        "type": "checkpoint_sealed",
+        "object_reference": "fixture-checkpoint",
+    }))
+    .unwrap();
+    for kind in [
+        SandboxEventKind::Created,
+        historical_checkpoint,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Provisioning,
+            to: SandboxStatus::Active,
+        },
+    ] {
+        fixture
+            .store
+            .append_sandbox_event(&last.id, NOW.into(), kind)
+            .await
+            .unwrap();
+    }
 
     let (status, page) = json_response(
         &fixture.router,
@@ -1111,11 +1163,31 @@ async fn hierarchy_reads_filter_page_count_and_replay_events() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(events[0]["seq"], 1);
+    let (status, events) = json_response(
+        &fixture.router,
+        authenticated(
+            Method::GET,
+            "/api/v1/sandboxes/sbx_3/events?after=1&limit=1",
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        events,
+        json!([{
+            "sandbox_id": "sbx_3",
+            "seq": 3,
+            "appended_at": NOW,
+            "kind": {"type": "status_changed", "from": "provisioning", "to": "active"},
+        }])
+    );
     let (_, events) = json_response(
         &fixture.router,
         authenticated(
             Method::GET,
-            "/api/v1/sandboxes/sbx_3/events?after=1",
+            "/api/v1/sandboxes/sbx_3/events?after=3",
             None,
             None,
         ),

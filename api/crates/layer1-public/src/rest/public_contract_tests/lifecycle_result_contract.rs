@@ -3,6 +3,10 @@ use serde_json::Value;
 
 pub(super) fn validate(value: &Value) {
     if let Some(result) = value.pointer("/lifecycle/result") {
+        assert!(result.get("blocked_retirement_step").is_none());
+        if let Some(operation) = value.pointer("/lifecycle/operation/op_id") {
+            assert_eq!(&result["operation_id"], operation);
+        }
         if result["code"] == "lifecycle_failed_admission_unavailable" {
             assert_eq!(result["state"], "failed");
             assert_eq!(result["continuing"], false);
@@ -63,27 +67,76 @@ fn variable_deadline_captures_cannot_hide_a_reset_or_extended_budget() {
 }
 
 #[test]
+fn a_current_operation_cannot_present_a_previous_result() {
+    let mut body = serde_json::json!({"lifecycle":{
+        "operation":{"op_id":"current"},
+        "result":{
+            "operation_id":"current",
+            "started_at":"2026-09-05T00:00:00Z",
+            "result_due_at":"2026-09-05T00:01:30Z"
+        }
+    }});
+    validate(&body);
+    body["lifecycle"]["result"]["operation_id"] = "previous".into();
+    assert!(std::panic::catch_unwind(|| validate(&body)).is_err());
+}
+
+#[test]
+fn hierarchy_status_schemas_match_canonical_wire_values() {
+    use crate::rest::instances_openapi_shapes::{
+        OwnerAgentSummaryView, OwnerWorkspaceSummaryView, SandboxView, WorkspaceView,
+        AGENT_STATUSES, SANDBOX_STATUSES, WORKSPACE_STATUSES,
+    };
+    use serde_json::{json, to_value};
+    use utoipa::PartialSchema;
+
+    for (schema, canonical) in [
+        (SandboxView::schema(), json!(SANDBOX_STATUSES)),
+        (WorkspaceView::schema(), json!(WORKSPACE_STATUSES)),
+        (
+            OwnerWorkspaceSummaryView::schema(),
+            json!(WORKSPACE_STATUSES),
+        ),
+        (OwnerAgentSummaryView::schema(), json!(AGENT_STATUSES)),
+    ] {
+        let schema = to_value(schema).unwrap();
+        assert_eq!(schema["properties"]["status"]["enum"], canonical);
+    }
+}
+
+#[test]
 fn failed_result_wire_fixture_omits_retry_after() {
     use layer2_core::sandbox::{
-        SandboxLifecycleAction, SandboxLifecycleResult, SandboxLifecycleResultState,
+        SandboxLifecycleAdmission, SandboxLifecycleResult, SandboxStatus, TypedFailure,
     };
-    let result = crate::rest::instances_openapi_shapes::SandboxLifecycleResultView::from(
-        SandboxLifecycleResult {
-            state: SandboxLifecycleResultState::Failed,
-            code: Some("lifecycle_failed"),
-            operation_id: Some("original".into()),
-            started_at: Some("2026-11-16T00:00:00Z".into()),
-            result_due_at: Some("2026-11-16T00:01:30Z".into()),
-            continuing: false,
-            owner_slot_released: None,
-            blocked_retirement_step: None,
-            actions: vec![
-                SandboxLifecycleAction::Observe,
-                SandboxLifecycleAction::Retire,
-            ],
-            retry_after_seconds: None,
-        },
-    );
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let admission = SandboxLifecycleAdmission {
+        operation_id: "original".into(),
+        requested_at: "2026-11-16T00:00:00Z".into(),
+    };
+    let failed_at = "2026-11-16T00:01:30Z";
+    let mut sandbox = crate::rest::agents_tests::sandbox("sbx_failed", "owner");
+    sandbox
+        .transition(
+            SandboxStatus::Failed,
+            failed_at.into(),
+            Some(TypedFailure {
+                class: "lifecycle_failed".into(),
+                detail: "Sandbox lifecycle failed".into(),
+            }),
+        )
+        .unwrap();
+    let seconds = layer2_core::seconds_from_rfc3339(failed_at).unwrap();
+    let observed = SandboxLifecycleResult::observe_with_admission(
+        &sandbox,
+        None,
+        Some(&admission),
+        UNIX_EPOCH + Duration::from_secs(seconds),
+        true,
+    )
+    .unwrap();
+    let result = crate::rest::instances_openapi_shapes::SandboxLifecycleResultView::from(observed);
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/lifecycle-result-failed.json"
     ))
