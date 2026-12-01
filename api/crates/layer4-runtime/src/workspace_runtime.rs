@@ -246,8 +246,15 @@ async fn recover_remove(
         .ensure_historical_workspace_removal_idle(&request.workspace_id, &request.name)
         .await
     {
-        // Keep the original intent pending so the Agent's fenced Stop can settle.
-        Err(error) if error.code == "workspace_agent_open" => return Ok(()),
+        // Keep the original intent pending so fenced Stop or repair can settle custody.
+        Err(error)
+            if matches!(
+                error.code.as_str(),
+                "workspace_agent_open" | "workspace_writer_unconfirmed"
+            ) =>
+        {
+            return Ok(())
+        }
         result => result?,
     }
     execute_remove(config, request, pending.ticket)
