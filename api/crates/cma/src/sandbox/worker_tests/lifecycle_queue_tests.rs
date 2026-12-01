@@ -358,6 +358,8 @@ mod b3_mongo_contracts {
         use crate::sandbox::worker::fenced_timeout::{
             Confirmed, RollbackCause, TimeoutPersistence,
         };
+        use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+        use mongodb::bson::{doc, Document};
 
         let uri =
             std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
@@ -365,6 +367,32 @@ mod b3_mongo_contracts {
         let database = format!("b3_pause_cancel_{}", uuid::Uuid::new_v4().simple());
         let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
         let (active, operation, live, terminal_agents) = store.admit_retained_pause_fixture().await;
+        let pausing = store.get_sandbox(&active.id).await.unwrap().unwrap();
+        let parked = store.get_agent(&live.id).await.unwrap().unwrap();
+        let command = store
+            .reserve_retained_reopen_fixture_command(&pausing, &parked)
+            .await;
+        let command_id = &command.receipt.envelope.command_id;
+        let commands = client
+            .database(&database)
+            .collection::<Document>("agent_commands");
+        let command_filter = doc! {"_id": command_id.as_str()};
+        let held = commands
+            .find_one(command_filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.get_str("status").unwrap(), "admitted");
+        assert_eq!(
+            held.get_document("wake_after_pause")
+                .unwrap()
+                .get_str("admission_key")
+                .unwrap(),
+            operation
+                .keys()
+                .supervisor_operation_key("wake_after_pause")
+                .as_str(),
+        );
         let adapter = Arc::new(RetainedRuntimeObservation::default());
         {
             let worker = retained_worker(store.clone(), adapter.clone()).await;
@@ -407,6 +435,10 @@ mod b3_mongo_contracts {
             readback.get_sandbox(&active.id).await.unwrap(),
             Some(current.clone())
         );
+        assert_eq!(
+            commands.find_one(command_filter.clone()).await.unwrap(),
+            Some(held)
+        );
         *adapter.cancellation_boot.lock().unwrap() =
             active.runtime.as_ref().unwrap().boot_id.clone();
         let proof = restarted
@@ -443,6 +475,14 @@ mod b3_mongo_contracts {
             ready.conversation.last_seq,
             parked.conversation.last_seq + 1
         );
+        let released = readback.get_command(command_id).await.unwrap().unwrap();
+        assert_eq!(released.status, AgentResponseStatus::Queued);
+        assert_eq!(released.receipt, command.receipt);
+        assert_eq!(released.queue_deadline, command.queue_deadline);
+        assert_eq!(released.work, command.work);
+        let row = commands.find_one(command_filter).await.unwrap().unwrap();
+        assert_eq!(row.get_str("status").unwrap(), "queued");
+        assert!(row.get("wake_after_pause").is_none());
         for agent in terminal_agents {
             assert_eq!(readback.get_agent(&agent.id).await.unwrap(), Some(agent));
         }
