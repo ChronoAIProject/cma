@@ -144,6 +144,15 @@ impl MongoSandboxStore {
             let snapshot =
                 validate_lineage_transaction(self, &record.requester, session, false).await?;
             let sandbox = &snapshot.resource.lineage.sandbox;
+            let hot_grant_superseded =
+                match (expected, next, record.progress.sandbox_operation_fence) {
+                    (AgentAccessPhase::Updating, AgentAccessPhase::Notifying, Some(captured)) => {
+                        super::grant::read_sandbox_operation_fence(self, &sandbox.id, session)
+                            .await?
+                            != captured
+                    }
+                    _ => false,
+                };
             let parent_operation = if next == AgentAccessPhase::Granting
                 || record.phase == AgentAccessPhase::Reviving && next == AgentAccessPhase::Notifying
             {
@@ -158,24 +167,29 @@ impl MongoSandboxStore {
             } else {
                 None
             };
-            validate_progress(
-                &record,
-                next,
-                &progress,
-                &snapshot,
-                parent_operation.as_ref(),
-            )?;
-            if next.applying() && self.agent_access_requests.count_documents(doc! {
-                "_id":{"$ne":&record.id},"record.requester.sandbox_id":record.requester.sandbox_id.as_str(),
-                "record.phase":{"$in":APPLYING},
-            }).session(&mut *session).await? > 0 { return Err(AgentAccessError::Conflict.into()); }
+            if hot_grant_superseded {
+                record.phase = AgentAccessPhase::Failed;
+                record.error = Some("agent_notification_runtime_changed".into());
+            } else {
+                validate_progress(
+                    &record,
+                    next,
+                    &progress,
+                    &snapshot,
+                    parent_operation.as_ref(),
+                )?;
+                if next.applying() && self.agent_access_requests.count_documents(doc! {
+                    "_id":{"$ne":&record.id},"record.requester.sandbox_id":record.requester.sandbox_id.as_str(),
+                    "record.phase":{"$in":APPLYING},
+                }).session(&mut *session).await? > 0 { return Err(AgentAccessError::Conflict.into()); }
+                record.phase = next;
+                record.progress = progress.clone();
+            }
             fence(self, &snapshot, session).await?;
             let revision = record.revision;
             record.revision += 1;
-            record.phase = next;
-            record.progress = progress.clone();
             record.updated_at = layer2_core::now_rfc3339();
-            if next.terminal() {
+            if record.phase.terminal() {
                 record.lease = None;
             }
             replace_leased(self, lease, revision, &record, session).await?;

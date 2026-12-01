@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::sandboxes::sandbox_replacement_fields;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStore;
 use layer2_core::sandbox::{Sandbox, SandboxWorkState, SandboxWorkStep};
 use std::sync::Arc;
@@ -351,5 +352,79 @@ async fn mongo_hot_notification_transition_requires_old_key_revoked_and_exact_sc
         .unwrap();
     assert_eq!(result.phase, AgentAccessPhase::Notifying);
     assert_eq!(result.progress.hot_update, applied.progress.hot_update);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_hot_notification_transition_settles_superseded_sandbox_fence() {
+    let (client, name, store, original) = super::super::tests::approved_fixture().await;
+    let lease = original.lease.as_ref().unwrap();
+    let mut applied = store
+        .grant_live_access_request_services(lease)
+        .await
+        .unwrap();
+    // Model the immutable fence captured by an admission that saw no retained operation.
+    applied.progress.sandbox_operation_fence = Some(0);
+    store
+        .agent_access_requests
+        .replace_one(doc! {"_id": &applied.id}, document(&applied).unwrap())
+        .await
+        .unwrap();
+    let mut sandbox = store
+        .get_sandbox(&applied.requester.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    sandbox.credential.key_generation += 1;
+    let delivered = sandbox.credential.current.as_mut().unwrap();
+    delivered.generation = sandbox.credential.key_generation;
+    delivered.provider_key_id = "delivered-scope-key".into();
+    put(&store, &sandbox).await;
+    let newer = ActiveOpLease::successor(
+        None,
+        "superseding-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "lifecycle-worker".into(),
+        now_millis(),
+    )
+    .unwrap();
+    let changed = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": sandbox.id.as_str()},
+            doc! {"$set": {"op_lease": crate::store::sandbox_mongo::record_bson(&newer).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.modified_count, 1);
+
+    let mut progress = applied.progress.clone();
+    progress.delivered_credential = sandbox.credential.current.clone();
+    progress.delivered_runtime = sandbox.runtime.clone();
+    let failed = store
+        .advance_access_request(
+            applied.lease.as_ref().unwrap(),
+            AgentAccessPhase::Updating,
+            AgentAccessPhase::Notifying,
+            progress,
+        )
+        .await
+        .unwrap();
+    assert_eq!(failed.phase, AgentAccessPhase::Failed);
+    assert_eq!(failed.progress, applied.progress);
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("agent_notification_runtime_changed")
+    );
+    assert!(failed.lease.is_none());
+    assert_eq!(
+        store.read_access_request(&applied.id).await.unwrap(),
+        Some(failed)
+    );
+    assert_eq!(
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
+        0
+    );
     client.database(&name).drop().await.unwrap();
 }
