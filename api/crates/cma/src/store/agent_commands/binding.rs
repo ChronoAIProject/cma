@@ -7,7 +7,7 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
 use layer2_core::sandbox::Agent;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
@@ -119,44 +119,42 @@ impl CommandReviveOperation<'_> {
         status: SandboxStatus,
         tx: &mut ClientSession,
     ) -> Result<Document, ApplyError> {
-        let fence = check_fence(
-            &store.sandboxes,
-            tx,
-            self.sandbox_id.as_str(),
-            self.op_fence,
-        )
-        .await
-        .map_err(records::guard_error)?;
-        if fence != FenceCheck::Current {
-            return Err(CommandLedgerError::StaleClaim.into());
-        }
         let op_fence =
             signed(self.op_fence, "revive fence").map_err(|_| CommandLedgerError::Corrupt)?;
         let op_kind =
             record_bson(&MajorOpKind::ReviveSandbox).map_err(|_| CommandLedgerError::Corrupt)?;
         let operation = store
             .sandboxes
-            .find_one(doc! {
-                "_id": self.sandbox_id.as_str(), "status": status.as_str(),
-                "op_lease.op_id": self.op_id, "op_lease.op_kind": op_kind,
-                "op_lease.op_fence": op_fence,
-            })
-            .projection(doc! {"op_lease.admitted_fence": 1, "status": 1})
+            .find_one(doc! {"_id": self.sandbox_id.as_str()})
+            .projection(doc! {"op_lease": 1, "status": 1})
             .session(tx)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
+        let lease = match operation.get("op_lease") {
+            Some(Bson::Document(lease)) => lease,
+            None | Some(Bson::Null) => return Err(CommandLedgerError::StaleClaim.into()),
+            _ => return Err(CommandLedgerError::Corrupt.into()),
+        };
+        let stored_fence = match lease.get("op_fence") {
+            Some(Bson::Int32(fence)) if *fence >= 0 => i64::from(*fence),
+            Some(Bson::Int64(fence)) if *fence >= 0 => *fence,
+            _ => return Err(CommandLedgerError::Corrupt.into()),
+        };
+        if stored_fence != op_fence
+            || operation.get_str("status").ok() != Some(status.as_str())
+            || lease.get_str("op_id").ok() != Some(self.op_id)
+            || lease.get("op_kind") != Some(&op_kind)
+        {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
         // Takeover advances the write fence while leaving the parked command
         // attached to the original admission.
-        let admitted_fence = operation
-            .get_document("op_lease")
-            .ok()
-            .and_then(|lease| lease.get("admitted_fence"))
+        let admitted_fence = lease
+            .get("admitted_fence")
             .map(|value| value.as_i64().ok_or(CommandLedgerError::Corrupt))
             .transpose()?
             .unwrap_or(op_fence);
-        if operation.get_str("status").ok() != Some(status.as_str())
-            || !(1..=op_fence).contains(&admitted_fence)
-        {
+        if !(1..=op_fence).contains(&admitted_fence) {
             return Err(CommandLedgerError::Corrupt.into());
         }
         Ok(doc! {
@@ -415,13 +413,14 @@ async fn revive_agent_status(
 ) -> Result<layer2_core::sandbox::lifecycle::AgentStatus, ApplyError> {
     let agent = store
         .agents
-        .find_one(doc! {
-            "_id": agent.as_str(), "sandbox_id": operation.sandbox_id.as_str(),
-        })
-        .projection(doc! {"status": 1})
+        .find_one(doc! {"_id": agent.as_str()})
+        .projection(doc! {"status": 1, "sandbox_id": 1})
         .session(tx)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
+    if agent.get_str("sandbox_id").ok() != Some(operation.sandbox_id.as_str()) {
+        return Err(CommandLedgerError::NotFound.into());
+    }
     let status = agent.get("status").ok_or(CommandLedgerError::Corrupt)?;
     mongodb::bson::deserialize_from_bson(status.clone())
         .map_err(|_| CommandLedgerError::Corrupt.into())

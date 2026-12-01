@@ -322,6 +322,48 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         .session(&mut tx)
         .await
         .unwrap();
+    let malformed_authority = [
+        (
+            &store.sandboxes,
+            parent.id.as_str(),
+            "op_lease.op_id",
+            [lease.op_id.as_str(), "different-revive"],
+            CommandLedgerError::StaleClaim,
+        ),
+        (
+            &store.sandboxes,
+            parent.id.as_str(),
+            "op_lease.op_kind",
+            ["revive_sandbox", "pause_sandbox"],
+            CommandLedgerError::StaleClaim,
+        ),
+        (
+            &store.agents,
+            agent.id.as_str(),
+            "sandbox_id",
+            [parent.id.as_str(), "sbx_other"],
+            CommandLedgerError::NotFound,
+        ),
+    ];
+    let elected = fixture_row(&store.agent_commands, &mut tx, id).await;
+    for (collection, target, field, values, expected) in &malformed_authority {
+        let (original_row, malformed) =
+            array_authority(collection, &mut tx, target, field, values).await;
+        assert!(
+            matches!(
+                store.park_for_revive(
+                    &mut tx, operation(&lease.op_id, lease.op_fence), original.clone(), None,
+                ).await,
+                Err(ApplyError::Domain(ref error)) if error == expected
+            ),
+            "{field}"
+        );
+        restore_fixture_row(collection, &mut tx, target, original_row, malformed).await;
+    }
+    assert_eq!(
+        fixture_row(&store.agent_commands, &mut tx, id).await,
+        elected
+    );
     let mut changed = original.clone();
     changed.receipt.envelope.command =
         layer2_core::sandbox::agent_io::AgentCommand::message("Changed retained input");
@@ -481,6 +523,25 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
             Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
         ));
     }
+    let elected = fixture_row(&store.agent_commands, &mut tx, id).await;
+    for (collection, target, field, values, expected) in &malformed_authority {
+        let (original_row, malformed) =
+            array_authority(collection, &mut tx, target, field, values).await;
+        assert!(
+            matches!(
+                store.settle_revive(
+                    &mut tx, operation(&lease.op_id, successor.op_fence), &agent.id, final_status, outcome(),
+                ).await,
+                Err(ApplyError::Domain(ref error)) if error == expected
+            ),
+            "{field}"
+        );
+        restore_fixture_row(collection, &mut tx, target, original_row, malformed).await;
+    }
+    assert_eq!(
+        fixture_row(&store.agent_commands, &mut tx, id).await,
+        elected
+    );
     let (revive_row, malformed_revive) =
         array_marker(&store, &mut tx, id, "revive_operation").await;
     assert!(matches!(
@@ -605,6 +666,37 @@ async fn array_marker(
         .await
         .unwrap();
     (original, malformed)
+}
+
+async fn fixture_row(
+    collection: &mongodb::Collection<mongodb::bson::Document>,
+    tx: &mut mongodb::ClientSession,
+    id: &str,
+) -> mongodb::bson::Document {
+    use mongodb::bson::doc;
+    collection
+        .find_one(doc! {"_id": id})
+        .session(tx)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn array_authority(
+    collection: &mongodb::Collection<mongodb::bson::Document>,
+    tx: &mut mongodb::ClientSession,
+    id: &str,
+    field: &str,
+    values: &[&str],
+) -> (mongodb::bson::Document, mongodb::bson::Document) {
+    use mongodb::bson::doc;
+    let original = collection
+        .find_one_and_update(doc! {"_id": id}, doc! {"$set": {field: values.to_vec()}})
+        .session(&mut *tx)
+        .await
+        .unwrap()
+        .unwrap();
+    (original, fixture_row(collection, tx, id).await)
 }
 
 async fn restore_fixture_row(
