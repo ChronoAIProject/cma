@@ -180,6 +180,8 @@ impl Supervisor {
             .map_err(slot_record_io)?
             .next()
             .is_none()
+            && interrupted_git_registration(&self.config, &binding.worktree, &stage, &operation)?
+                .is_none()
         {
             crate::worktree::stage_resource(
                 &self.config.home,
@@ -204,6 +206,14 @@ impl Supervisor {
                 .publish_mutation(permit, move || {
                     identity.require(&stage)?;
                     let owned = OwnedPath::capture(&config.home, &stage)?;
+                    if let Some(registration) = interrupted_git_registration(
+                        &config,
+                        &binding.worktree,
+                        &stage,
+                        &operation,
+                    )? {
+                        atomic_move_to_trash(&config.home, &registration, &operation)?;
+                    }
                     atomic_move_to_trash(&config.home, &owned, &operation)?;
                     binding.worktree_identity = None;
                     binding.worktree_stage_attempt = binding
@@ -233,6 +243,82 @@ impl Supervisor {
             Err(refusal) => Ok(Err(refusal)),
         }
     }
+}
+
+fn interrupted_git_registration(
+    config: &RuntimeConfig,
+    target: &WorktreeTarget,
+    stage: &Path,
+    operation: &str,
+) -> Result<Option<OwnedPath>> {
+    let repository = config.home.join(&target.workspace);
+    if !crate::worktree::repository_exists(&repository)? {
+        return Ok(None);
+    }
+    let parent = repository.join(".git/worktrees");
+    if !crate::worktree::real_directory_or_absent(&parent)? {
+        return Ok(None);
+    }
+    let forward = stage.join(".git");
+    let mut matching = None;
+    for entry in std::fs::read_dir(parent).map_err(slot_record_io)? {
+        let entry = entry.map_err(slot_record_io)?;
+        if !entry.file_type().map_err(slot_record_io)?.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        let directory = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(&path)
+            .map_err(slot_record_io)?;
+        let Some(reverse) = registration_record(&directory, "gitdir")? else {
+            continue;
+        };
+        if Path::new(reverse.trim_end()) != forward
+            || registration_record(&directory, "locked")?
+                .is_none_or(|reason| reason.trim_end() != operation)
+        {
+            continue;
+        }
+        let identity = DirectoryIdentity::inspect(&path)?.ok_or_else(invalid_slot_record)?;
+        identity.require_directory(&directory)?;
+        if matching.is_some() {
+            return Err(invalid_slot_record());
+        }
+        matching = Some(OwnedPath::capture(&config.home, &path)?);
+    }
+    Ok(matching)
+}
+
+fn registration_record(directory: &std::fs::File, name: &str) -> Result<Option<String>> {
+    let file = match crate::agent_attachment::open_at(
+        directory,
+        name,
+        libc::O_RDONLY | libc::O_NONBLOCK,
+        0,
+    ) {
+        Ok(file) => file,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ELOOP) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(slot_record_io(error)),
+    };
+    let stat = file.metadata().map_err(slot_record_io)?;
+    if !stat.is_file() || stat.nlink() != 1 || stat.len() > 4096 {
+        return Ok(None);
+    }
+    let mut contents = Vec::new();
+    file.take(4097)
+        .read_to_end(&mut contents)
+        .map_err(slot_record_io)?;
+    if contents.len() > 4096 {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(contents).ok())
 }
 
 pub(super) fn publish_worktree(

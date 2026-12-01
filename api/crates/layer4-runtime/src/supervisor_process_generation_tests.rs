@@ -100,7 +100,7 @@ async fn post_start_ledger_corruption_fences_v4_mutations() {
 #[tokio::test]
 async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
     use crate::supervisor::agent::receipts::{
-        worktree_stage, DirectoryIdentity, HomeAdoption, SlotBinding,
+        slot_registration, worktree_stage, DirectoryIdentity, HomeAdoption, SlotBinding,
     };
     use layer3_adapter::wire::v4::{
         OpenAgentCompleteResponse, PreparedAgentResources, OPEN_AGENT_COMPLETE_PATH,
@@ -114,7 +114,28 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
     let worktree = &plan.worktree;
     let stage = worktree_stage(&config.home, operation).unwrap();
     std::fs::create_dir_all(&stage).unwrap();
-    std::fs::write(stage.join("partial-checkout"), b"interrupted").unwrap();
+    let git_stage = crate::worktree::stage_resource(
+        &config.home,
+        config.allow_local_git,
+        worktree,
+        &plan.base,
+        operation,
+        stage.clone(),
+    )
+    .await
+    .unwrap();
+    let registration = slot_registration(&config.home, worktree, &stage, operation)
+        .unwrap()
+        .unwrap();
+    std::fs::remove_file(stage.join(".git")).unwrap();
+    let other_registration = registration.with_extension("unrelated");
+    std::fs::create_dir(&other_registration).unwrap();
+    std::fs::write(
+        other_registration.join("gitdir"),
+        stage.join(".git").as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    std::fs::write(other_registration.join("locked"), b"another-operation").unwrap();
     let namesake = stage.with_extension("1");
     std::fs::create_dir(&namesake).unwrap();
     std::fs::write(namesake.join("unrelated"), b"preserved").unwrap();
@@ -126,11 +147,6 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
         crate::agent_home::adoption_stage_path(config, plan.agent_id.as_str(), operation, 1);
     std::fs::create_dir(&home_namesake).unwrap();
     std::fs::write(home_namesake.join("unrelated"), b"preserved").unwrap();
-    let repository = config.home.join(&worktree.workspace);
-    let git = crate::git::GitRunner::new(config.allow_local_git);
-    let base = crate::workspace_source::resolve_commit(&repository, &git, &plan.base)
-        .await
-        .unwrap();
     let resolved = PreparedAgentResources {
         agent_id: plan.agent_id.clone(),
         worktree_path: crate::worktree::expected_path(
@@ -142,7 +158,7 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
         .unwrap()
         .into(),
         branch: crate::worktree::slot_branch(&worktree.name, operation),
-        base_commit: base,
+        base_commit: git_stage.base_commit,
         home: config
             .agent_home(plan.agent_id.as_str())
             .to_str()
@@ -179,6 +195,11 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
         "agent_worktree_stage_isolated"
     );
     assert!(!stage.exists());
+    assert!(!registration.exists());
+    assert_eq!(
+        std::fs::read(other_registration.join("locked")).unwrap(),
+        b"another-operation"
+    );
     assert!(!std::path::Path::new(&resolved.worktree_path).exists());
 
     let opened = fixture
