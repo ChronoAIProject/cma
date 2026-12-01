@@ -199,9 +199,8 @@ impl NumberedAdmission {
                     .map_err(lifecycle_error)?;
                 (session, sandbox)
             }
-            MaintenanceRequest::Rotation(rotation)
-            | MaintenanceRequest::FleetRotation(rotation, _) => {
-                stage_rotation(store, transaction, current, candidate, rotation, admission).await?
+            request if let Some(target) = request.image_update_target() => {
+                stage_rotation(store, transaction, current, candidate, target, admission).await?
             }
             MaintenanceRequest::RetainedTransition { .. } => {
                 let lease = candidate
@@ -274,7 +273,7 @@ async fn stage_rotation<'session>(
     transaction: MaintenanceTransaction<'session>,
     current: &Sandbox,
     candidate: Sandbox,
-    rotation: &layer2_core::sandbox::store::SandboxImageRotationRequest,
+    target: &str,
     admission: Admission,
 ) -> Result<(&'session mut ClientSession, Sandbox), ApplyError> {
     let (session, sandbox) = match candidate.status {
@@ -286,11 +285,11 @@ async fn stage_rotation<'session>(
                     ActiveImageUpdate {
                         request_id: &admission.id,
                         operation_id: &admission.id,
-                        target_image: &rotation.expected_runtime_version,
+                        target_image: target,
                         owner_member: &admission.member,
                         owner_epoch: admission.epoch,
                         admitted_at_ms: admission.at_ms,
-                        at: &rotation.requested_at,
+                        at: &candidate.updated_at,
                     },
                     Some(&candidate),
                 )
@@ -308,11 +307,11 @@ async fn stage_rotation<'session>(
                     PausedImageUpdate {
                         request_id: &admission.id,
                         first_leg_id: &first_leg_id,
-                        target_image: &rotation.expected_runtime_version,
+                        target_image: target,
                         owner_member: &admission.member,
                         owner_epoch: admission.epoch,
                         admitted_at_ms: admission.at_ms,
-                        at: &rotation.requested_at,
+                        at: &candidate.updated_at,
                         evidence: Some(&candidate),
                     },
                 )
@@ -322,7 +321,9 @@ async fn stage_rotation<'session>(
         }
         _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     };
-    if sandbox.lifecycle.runtime_migration_admission.is_some() {
+    if sandbox.lifecycle.runtime_migration_admission.is_some()
+        || sandbox.lifecycle.custom_runtime.is_some()
+    {
         crate::store::work_schema::floor::retain_runtime_migration(store, session)
             .await
             .map_err(ApplyError::Driver)?;
