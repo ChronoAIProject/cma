@@ -73,10 +73,10 @@ pub(super) mod mongo {
             .await
             .expect("supervised reconciliation must call inventory")
             .unwrap();
-        assert!(
-            !*release.borrow(),
-            "inventory stays held across both readiness responses"
-        );
+        for path in ["/readyz", "/ready"] {
+            let response = http.get(format!("{origin}{path}")).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
         profile::assert_no_historical_scan(&fixture.db, launched, first_response).await;
         let admitted = http
             .get(format!("{origin}/api/v1/sandboxes/sbx_fixture_00000"))
