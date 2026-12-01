@@ -132,7 +132,7 @@ fn run_launch_after_admission(stopped: bool) -> impl std::future::Future<Output 
 }
 
 async fn run_launch_scenario(stopped: bool) {
-    let (f, launch, _) = pending().await;
+    let (f, launch, admitted) = pending().await;
     if stopped {
         use layer2_core::admission::AdmissionControlStore;
         crate::store::admission_control::MongoAdmissionControlStore::open(
@@ -170,17 +170,21 @@ async fn run_launch_scenario(stopped: bool) {
     assert_eq!(durable.work.step, LaunchWorkStep::WaitForAgent);
     assert!(durable.work.effect.is_none());
     assert!(durable.input_binding_sha256.is_some());
+    assert_eq!(durable.initiation, launch.initiation);
     let mut agent = f
         .resources
         .get_agent(durable.resolution.agent.id().unwrap())
         .await
         .unwrap()
         .unwrap();
-    let receipt = agent
-        .conversation
-        .first_message
-        .as_ref()
-        .unwrap()
+    assert_eq!(agent.owner, launch.owner);
+    assert_eq!(agent.workspace_id, admitted.workspace_id);
+    assert_eq!(agent.creation_key, admitted.creation_key);
+    assert_eq!(agent.origin, admitted.origin);
+    let first_message = agent.conversation.first_message.as_ref().unwrap();
+    assert_eq!(first_message.origin_key, admitted.creation_key);
+    let payload_sha256 = first_message.payload_sha256.clone();
+    let receipt = first_message
         .common_binding
         .as_ref()
         .unwrap()
@@ -229,6 +233,7 @@ async fn run_launch_scenario(stopped: bool) {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(claim.receipt, receipt);
     operations.execute_trigger_claim(&claim).await.unwrap();
     DurableAgentUpdateRecorder::new(f.resources.clone())
         .record_update(
@@ -261,10 +266,10 @@ async fn run_launch_scenario(stopped: bool) {
         durable.work.step,
         durable.failure
     );
-    assert_eq!(
-        durable.first_message_evidence.as_ref().unwrap().agent_id,
-        agent.id
-    );
+    let evidence = durable.first_message_evidence.as_ref().unwrap();
+    assert_eq!(evidence.agent_id, agent.id);
+    assert_eq!(evidence.origin_key, admitted.creation_key);
+    assert_eq!(evidence.payload_sha256, payload_sha256);
     assert_eq!(runtime.sends.load(Ordering::SeqCst), 1);
     let command = f
         .resources

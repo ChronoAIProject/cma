@@ -136,28 +136,25 @@ impl MongoBindingCredentials {
             return Err(conflict());
         }
         self.fence(&binding, session).await?;
-        let sandbox = self
+        let sandbox_row = self
             .store
             .sandboxes
             .find_one(doc! {"_id": binding.sandbox_id.as_str()})
             .session(&mut *session)
             .await
             .map_err(unavailable)?
-            .map(|value| crate::store::sandboxes::read_sandbox(&value))
-            .transpose()
-            .map_err(unavailable)?
             .ok_or_else(conflict)?;
-        let workspace = self
+        let sandbox = crate::store::sandboxes::read_sandbox(&sandbox_row).map_err(unavailable)?;
+        let workspace_row = self
             .store
             .workspaces
             .find_one(doc! {"_id": binding.workspace_id.as_str()})
             .session(&mut *session)
             .await
             .map_err(unavailable)?
-            .map(|value| crate::store::workspaces::read_workspace(&value))
-            .transpose()
-            .map_err(unavailable)?
             .ok_or_else(conflict)?;
+        let workspace =
+            crate::store::workspaces::read_workspace(&workspace_row).map_err(unavailable)?;
         let receipt = binding.prepare_retired_hierarchy(
             intent,
             &sandbox,
@@ -167,19 +164,26 @@ impl MongoBindingCredentials {
         )?;
         // Exact parent writes serialize child admission and out-of-record
         // cleanup reservations. Original aggregates remain byte-identical.
-        for (collection, id, revision) in [
-            (&self.store.sandboxes, sandbox.id.as_str(), sandbox.revision),
+        for (collection, id, revision, row) in [
+            (
+                &self.store.sandboxes,
+                sandbox.id.as_str(),
+                sandbox.revision,
+                &sandbox_row,
+            ),
             (
                 &self.store.workspaces,
                 workspace.id.as_str(),
                 workspace.revision,
+                &workspace_row,
             ),
         ] {
+            let schema = row.get("document_schema_version").ok_or_else(conflict)?;
             let changed = collection
                 .update_one(
                     doc! {
                         "_id":id, "revision":integer(revision).map_err(unavailable)?,
-                        "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+                        "document_schema_version": schema,
                         "channel_reuse_cleanup_execution":{"$exists":false},
                         "owned_workspace_cleanup_admission_v1":{"$exists":false},
                     },

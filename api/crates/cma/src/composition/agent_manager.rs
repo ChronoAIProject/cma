@@ -1,5 +1,171 @@
 use super::*;
 use axum::Router;
+use layer2_core::agent_ownership::{
+    ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
+    PROTOCOL_VERSION,
+};
+use std::time::Duration;
+use tokio::{
+    sync::{watch, Notify},
+    time::{interval, Instant, MissedTickBehavior},
+};
+
+use crate::{
+    agent_manager::shard_router::{DispatchRouting, ShardRouter},
+    shutdown::{signalled, ShutdownCoordinator},
+    store::MongoSandboxStore,
+};
+
+pub(super) struct ShardRouting {
+    pub(super) dispatch: DispatchRouting,
+    pub(super) membership: ShardMembership,
+    pub(super) workspace_admitted: Arc<Notify>,
+}
+
+const LOCAL_CONFIRMATION_LIFETIME: Duration = Duration::from_secs(15);
+const LOCAL_CONFIRMATION_INTERVAL: Duration = Duration::from_secs(5);
+
+pub(super) fn shard_routing(
+    instance_id: &str,
+    relay_address: &str,
+    coordinator: Option<&Arc<OwnershipCoordinator>>,
+    store: &MongoSandboxStore,
+) -> Result<ShardRouting, String> {
+    let workspace_admitted = Arc::new(Notify::new());
+    let (router, dispatch, source) = if let Some(coordinator) = coordinator {
+        let router = Arc::new(ShardRouter::new(instance_id.to_owned()));
+        let dispatch = DispatchRouting::new(coordinator.clone(), router.clone());
+        (
+            router,
+            dispatch,
+            ShardSource::Distributed(coordinator.clone()),
+        )
+    } else {
+        let (router, dispatch, member) = standalone_routing(instance_id, relay_address)?;
+        (router, dispatch, ShardSource::Standalone(member))
+    };
+    let membership = ShardMembership {
+        source,
+        router,
+        wakes: [
+            store.sandbox_admitted.clone(),
+            workspace_admitted.clone(),
+            store.agent_admitted.clone(),
+            Arc::new(Notify::new()),
+        ],
+    };
+    Ok(ShardRouting {
+        dispatch,
+        membership,
+        workspace_admitted,
+    })
+}
+
+fn standalone_routing(
+    instance_id: &str,
+    relay_address: &str,
+) -> Result<(Arc<ShardRouter>, DispatchRouting, Member), String> {
+    let member = Member {
+        instance_id: instance_id.to_owned(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: relay_address.to_owned(),
+        expires_at_ms: LOCAL_CONFIRMATION_LIFETIME.as_millis() as i64,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: u32::MAX,
+    };
+    let (router, dispatch) = DispatchRouting::standalone(instance_id.to_owned());
+    confirm_standalone(&router, &member, 1)
+        .map_err(|error| format!("standalone membership is unavailable: {error}"))?;
+    Ok((router, dispatch, member))
+}
+
+fn confirm_standalone(
+    router: &ShardRouter,
+    member: &Member,
+    sequence: u64,
+) -> Result<bool, layer2_core::agent_ownership::OwnershipError> {
+    let started = Instant::now();
+    router
+        .replace_membership(
+            &MembershipUpdate::Confirmed(ConfirmedMembership {
+                sequence,
+                routing_generation: 1,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![member.clone()],
+                },
+                sample_started_at: started,
+                valid_until: started + LOCAL_CONFIRMATION_LIFETIME,
+            }),
+            started,
+        )
+        .map(|change| change.wake_local_lanes)
+}
+
+enum ShardSource {
+    Distributed(Arc<OwnershipCoordinator>),
+    Standalone(Member),
+}
+
+pub(super) struct ShardMembership {
+    source: ShardSource,
+    router: Arc<ShardRouter>,
+    wakes: [Arc<Notify>; 4],
+}
+
+impl ShardMembership {
+    pub(super) fn router(&self) -> Arc<ShardRouter> {
+        self.router.clone()
+    }
+
+    pub(super) fn register(self, shutdown: &mut ShutdownCoordinator) {
+        let stop = shutdown.subscribe();
+        shutdown.push(
+            "shard_membership",
+            tokio::spawn(async move {
+                match &self.source {
+                    ShardSource::Distributed(coordinator) => {
+                        self.router
+                            .run_membership_updates(coordinator, &self.wakes, stop)
+                            .await;
+                    }
+                    ShardSource::Standalone(member) => self.refresh_standalone(member, stop).await,
+                }
+                self.router.drain();
+            }),
+        );
+    }
+
+    async fn refresh_standalone(&self, member: &Member, stop: watch::Receiver<bool>) {
+        let stopped = signalled(stop);
+        tokio::pin!(stopped);
+        let mut ticks = interval(LOCAL_CONFIRMATION_INTERVAL);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut sequence = 1;
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut stopped => return,
+                _ = ticks.tick() => {
+                    sequence += 1;
+                    match confirm_standalone(&self.router, member, sequence) {
+                        Ok(true) => {
+                            for wake in &self.wakes {
+                                wake.notify_one();
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, "standalone shard confirmation refused");
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 pub(super) async fn register(
     config: &Config,
@@ -96,5 +262,28 @@ pub(super) fn internal_router(
     match (relay, manager) {
         (Some(relay), Some(manager)) => relay.internal_router(router, manager.clone()),
         _ => router,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::SHARD_BUCKET_COUNT;
+
+    #[test]
+    fn standalone_shard_routing_uses_the_generation_incarnation() {
+        let (router, routing, _) =
+            standalone_routing("fixture-member", "https://example.invalid").unwrap();
+        let view = routing
+            .snapshot(Instant::now())
+            .expect("confirmed local scope");
+        let scope = view.work_scope().expect("local member is assigned");
+
+        assert_eq!(scope.member_instance_id, "fixture-member");
+        assert_eq!(scope.buckets.len(), usize::from(SHARD_BUCKET_COUNT));
+        assert!(view.is_rank_zero());
+        router.drain();
+        assert!(routing.snapshot(Instant::now()).is_none());
+        assert!(standalone_routing("", "https://example.invalid").is_err());
     }
 }

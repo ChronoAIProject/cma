@@ -17,6 +17,14 @@ use layer3_adapter::{
 };
 
 mod b3_mongo_contracts {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn all_revive_causes_pin_original_image_after_release_change() {
+        crate::store::MongoSandboxStore::verify_all_revive_causes_use_the_retained_image().await;
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn op7_admission_pins_retained_image_and_followup_in_one_write() {
@@ -29,6 +37,145 @@ mod b3_mongo_contracts {
     async fn op6_admission_keeps_the_running_generation_and_home() {
         crate::store::MongoSandboxStore::verify_op6_admission_keeps_the_running_generation_and_home()
             .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b3_late_batch_c_loses_to_same_fence_rollback() {
+        use crate::sandbox::worker::fenced_timeout::{
+            Confirmed, RollbackCause, TimeoutPersistence,
+        };
+        use crate::store::MongoSandboxStore;
+        use layer2_core::sandbox::agent_io::AgentCommandStore;
+        use layer2_core::sandbox::lifecycle::OpExecPhase;
+        use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
+        use mongodb::bson::{Bson, Document, doc};
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let database = format!("b3_late_batch_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let second_client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let peer = MongoSandboxStore::open(&second_client, &database)
+            .await
+            .unwrap();
+        let at = layer2_core::now_rfc3339();
+        let (reviving, lease, agent, command) = store.admit_reopen_fixture(&at).await;
+        let ctx = peer
+            .read_admitted_sandbox_operation(
+                &reviving.id,
+                layer2_core::sandbox_shard_id(reviving.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let home = reviving.retained_home_recovery().unwrap();
+        let binding = reviving.retained_runtime_binding().unwrap();
+        let runtime = RuntimeIdentity {
+            sandbox_id: reviving.id.to_string(),
+            generation: ctx.runtime_generation,
+            home_identity: home.home_identity.clone(),
+            boot_id: "b".repeat(32),
+        };
+        let handle = RuntimeHandle::new(binding.runtime_id.clone());
+        let tombstone = RetainedDirectoryTombstone {
+            home_identity: home.home_identity.clone(),
+            incarnation_id: "wkt_retired".into(),
+            path: "/home/test/retired".into(),
+        };
+        let entry = mongodb::bson::serialize_to_document(&tombstone).unwrap();
+        let sandboxes = client
+            .database(&database)
+            .collection::<Document>("sandboxes");
+        let filter = doc! {"_id": reviving.id.as_str()};
+        let seeded = sandboxes
+            .update_one(
+                filter.clone(),
+                doc! {"$set": {"pending_dir_tombstones": [&entry]}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(seeded.matched_count, 1);
+
+        let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
+            runtime.clone(),
+            false,
+        ));
+        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let registry = Arc::new(LiveAgentRegistry::default());
+        let worker = SandboxWorker::new(
+            SandboxWorkerDependencies {
+                store: store.clone(),
+                adapter: adapter.clone(),
+                credentials: harness.credentials,
+                workspaces: Arc::new(WorkspaceRecorder {
+                    actions: harness.actions.clone(),
+                }),
+                agents: Arc::new(AgentStopRecorder {
+                    actions: harness.actions,
+                }),
+                registry: registry.clone(),
+                updates: DurableAgentUpdateRecorder::new(store.clone()),
+                operations: AgentOperationService::new(store.clone(), registry),
+            },
+            SandboxWorkerConfig::new("fixture-member", "test", runtime_image(), harness.policy),
+        );
+        let phases = peer.sandbox_phases("reviving");
+        let now_ms = phases.server_time_ms().await.unwrap();
+        let observed = adapter.status().unwrap();
+        let batch = SandboxWorker::retained_reopen_fixture_batch(
+            &lease,
+            runtime,
+            &agent,
+            vec![tombstone],
+            now_ms,
+        );
+        let (result, rollback) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                worker
+                    .dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch,),
+                adapter.before_releasing_reply(
+                    phases.mark_fencing_rollback(&ctx, Some(RollbackCause::EffectRefused)),
+                )
+            )
+        })
+        .await
+        .expect("the receiver must hold the successful batch until R1 commits");
+        assert!(matches!(
+            rollback.unwrap(),
+            Confirmed::Applied(RollbackCause::EffectRefused)
+        ));
+        assert_eq!(
+            result
+                .unwrap()
+                .publish(&store, &ctx, now_ms, &at)
+                .await
+                .unwrap(),
+            Confirmed::Superseded
+        );
+        let fenced = peer
+            .read_admitted_sandbox_operation(
+                &reviving.id,
+                layer2_core::sandbox_shard_id(reviving.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fenced.lease.op_fence, ctx.lease.op_fence);
+        assert_eq!(fenced.lease.phase, OpExecPhase::FencingRollback);
+        assert_eq!(peer.get_agent(&agent.id).await.unwrap(), Some(agent));
+        let command_id = &command.receipt.envelope.command_id;
+        assert_eq!(
+            peer.get_command(command_id).await.unwrap().as_ref(),
+            Some(&command)
+        );
+        let row = sandboxes.find_one(filter).await.unwrap().unwrap();
+        assert_eq!(
+            row.get_array("pending_dir_tombstones").unwrap(),
+            &[Bson::Document(entry)],
+        );
+        client.database(&database).drop().await.unwrap();
     }
 }
 

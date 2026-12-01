@@ -28,6 +28,93 @@ async fn command_revival_recheck_uses_the_captured_runtime() {
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn verify_all_revive_causes_use_the_retained_image() {
+        use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use layer2_core::sandbox::lifecycle::MajorOpKind;
+        use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::SandboxReviveCause;
+        use layer3_adapter::ReleasedRuntimeSource;
+        use mongodb::bson::doc;
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+        let database_name = format!("b3_revive_causes_{}", uuid::Uuid::new_v4().simple());
+        let store = Self::open(&client, &database_name).await.unwrap();
+        let source = ControlledSource::new(release(1, 'a'));
+        let mut cases = Vec::new();
+        for (key, cause) in [
+            ("command", SandboxReviveCause::AgentMessage),
+            ("workspace", SandboxReviveCause::WorkspaceCreation),
+            ("agent", SandboxReviveCause::AgentCreation),
+            ("control", SandboxReviveCause::ExplicitRequest),
+            ("launch", SandboxReviveCause::TriggerLaunch),
+            ("runtime-loss", SandboxReviveCause::RuntimeLost),
+        ] {
+            let sandbox = store
+                .seed_retained_paused_sandbox(&format!("sandbox-revive-{key}"))
+                .await;
+            cases.push((key, cause, sandbox));
+        }
+        let latest = release(2, 'b');
+        source.refresh_to(latest.clone());
+        assert_eq!(source.snapshot(), latest);
+
+        let mut session = client.start_session().await.unwrap();
+        for (operation_id, cause, paused) in cases {
+            let at = layer2_core::now_rfc3339();
+            let retained = paused.retained_runtime_binding().unwrap();
+            assert_ne!(retained.runtime_version, latest.agent);
+            start_transaction(&mut session).await.unwrap();
+            let staged = store
+                .admit_same_image_revive(
+                    &mut session,
+                    &paused,
+                    SameImageRevive {
+                        operation_id,
+                        owner_member: "fixture-member",
+                        owner_epoch: 1,
+                        cause,
+                        at: &at,
+                        pending_followup_update: None,
+                    },
+                )
+                .await;
+            let (admitted, lease) = match staged {
+                Ok(result) => result,
+                Err(crate::store::sandbox_transactions::ApplyError::Domain(error)) => {
+                    panic!("{cause:?}: {error}")
+                }
+                Err(crate::store::sandbox_transactions::ApplyError::Driver(error)) => {
+                    panic!("{cause:?}: {error}")
+                }
+            };
+            assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+            assert_eq!(lease.op_fence, 1);
+            assert_eq!(lease.deadline_at_ms - lease.lease_until_ms, 85_000);
+            assert!(matches!(
+                commit_transaction(&mut session).await,
+                CommitOutcome::Committed
+            ));
+            let row = store
+                .sandboxes
+                .find_one(doc! {"_id": paused.id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                row.get_str("runtime_image").unwrap(),
+                retained.runtime_version
+            );
+            assert_eq!(admitted.lifecycle.home, paused.lifecycle.home);
+            assert_eq!(admitted.retained_runtime_binding(), Some(retained));
+            assert!(row.get("pending_followup_update").is_none());
+            assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(admitted));
+        }
+        client.database(&database_name).drop().await.unwrap();
+    }
+
     pub(crate) async fn verify_op7_admission_pins_retained_image_and_followup() {
         verify_op7_admission_pins_retained_image_and_followup().await;
     }
@@ -245,6 +332,7 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
             .home_identity
             .clone(),
         payload_sha256: "c".repeat(64),
+        tombstones: Vec::new(),
     };
     for _ in 0..2 {
         start_transaction(&mut session).await.unwrap();

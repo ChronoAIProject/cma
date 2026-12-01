@@ -112,12 +112,15 @@ async fn prepare(
                     && pre_write_budget_available(store, &record, intent, session).await?)
             {
                 select_unadmitted(
+                    store,
                     &mut record,
                     agent,
                     sandbox,
                     Some(intent),
                     Some(command.receipt.envelope.command_id),
-                )?;
+                    session,
+                )
+                .await?;
             } else {
                 // A lost admission reply is pinned even when its turn ended.
                 // Unknown delivery never changes kind, target or key.
@@ -141,7 +144,16 @@ async fn prepare(
             if previous.notification_command_id.is_some() {
                 return Err(AgentAccessError::Unavailable.into());
             }
-            select_unadmitted(&mut record, agent, sandbox, Some(intent), None)?;
+            select_unadmitted(
+                store,
+                &mut record,
+                agent,
+                sandbox,
+                Some(intent),
+                None,
+                session,
+            )
+            .await?;
         }
     } else {
         // Only the new hot workflow selects intent. Legacy paused workflows
@@ -149,7 +161,7 @@ async fn prepare(
         if previous.notification_command_id.is_some() {
             return Err(AgentAccessError::Invalid.into());
         }
-        select_unadmitted(&mut record, agent, sandbox, None, None)?;
+        select_unadmitted(store, &mut record, agent, sandbox, None, None, session).await?;
     }
     if record.phase == AgentAccessPhase::Notifying && record.progress == previous {
         return Ok(record);
@@ -167,19 +179,29 @@ async fn prepare(
     Ok(record)
 }
 
-fn select_unadmitted(
+async fn select_unadmitted(
+    store: &MongoSandboxStore,
     record: &mut AgentAccessRecord,
     agent: &Agent,
     sandbox: &Sandbox,
     previous: Option<&AgentAccessNotificationIntent>,
     failed_command: Option<layer2_core::ids::AgentCommandId>,
-) -> Result<(), AgentAccessError> {
+    session: &mut ClientSession,
+) -> TxResult<()> {
     let hot = record
         .progress
         .hot_update
         .as_ref()
         .ok_or(AgentAccessError::Invalid)?;
-    if sandbox.lifecycle.next_authority != hot.lifecycle_next_authority
+    let captured_fence_changed = match record.progress.sandbox_operation_fence {
+        Some(expected) => {
+            super::grant::read_sandbox_operation_fence(store, &sandbox.id, session).await?
+                != expected
+        }
+        None => false,
+    };
+    if captured_fence_changed
+        || sandbox.lifecycle.next_authority != hot.lifecycle_next_authority
         || sandbox
             .runtime
             .as_ref()
@@ -198,9 +220,15 @@ fn select_unadmitted(
         record.progress.notification_command_id = failed_command;
         return Ok(());
     }
-    if sandbox.status != SandboxStatus::Active || sandbox.runtime.is_none() {
-        // Ordinary credential rotation can settle on the same runtime.
-        return Err(AgentAccessError::Conflict);
+    if sandbox.status != SandboxStatus::Active
+        || sandbox.runtime.is_none()
+        || !sandbox.credential.delivered
+        || sandbox.needs_service_access_credential()
+        || sandbox.credential.pending.is_some()
+        || !sandbox.credential.revoke_debt.is_empty()
+    {
+        // Credential delivery and revocation can settle on the same runtime.
+        return Err(AgentAccessError::Conflict.into());
     }
     let mut next = choose(agent, previous, failed_command.is_some())?;
     if let Some(command) = failed_command {

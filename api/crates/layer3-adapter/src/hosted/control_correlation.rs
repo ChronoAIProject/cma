@@ -87,8 +87,11 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
         ) => request.request.workspace_id == response.receipt.workspace_id,
         (HostedMutation::OpenComplete(request), HostedMutationReceipt::OpenComplete(response)) => {
             let receipt = &response.receipt;
-            resources_match(&request.request.resources, &receipt.resources)
-                && super::acp_session_identity::validate(&receipt.conversation_id.0).is_ok()
+            resources_match(
+                &request.request.resources,
+                &receipt.resources,
+                Some(&request.request.rt_op_id),
+            ) && super::acp_session_identity::validate(&receipt.conversation_id.0).is_ok()
         }
         (HostedMutation::PurgeSlot(request), HostedMutationReceipt::PurgeSlot(response)) => {
             request.request.slot == response.receipt.slot
@@ -117,8 +120,11 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
             HostedMutation::PrepareResources(request),
             HostedMutationReceipt::PrepareResources(response),
         ) => {
-            resources_match(&request.request.resources, &response.receipt.resources)
-                && request.request.conversation_id == response.receipt.conversation_id
+            resources_match(
+                &request.request.resources,
+                &response.receipt.resources,
+                None,
+            ) && request.request.conversation_id == response.receipt.conversation_id
                 && !response.receipt.output_stream_id.is_nil()
         }
         (HostedMutation::Restart(request), HostedMutationReceipt::Restart(response)) => {
@@ -155,11 +161,18 @@ fn workspace_matches(plan: &v4::WorkspacePlan, workspace: &v4::PublishedWorkspac
         }
 }
 
-fn resources_match(plan: &v4::AgentResourcePlan, resources: &v4::PreparedAgentResources) -> bool {
+fn resources_match(
+    plan: &v4::AgentResourcePlan,
+    resources: &v4::PreparedAgentResources,
+    creation_operation: Option<&str>,
+) -> bool {
     resources.agent_id == plan.agent_id
         && std::path::Path::new(&resources.worktree_path).is_absolute()
         && std::path::Path::new(&resources.home).is_absolute()
-        && resources.branch == format!("cma/{}", plan.worktree.name)
+        && super::adapter::worktree_branch_operation(&plan.worktree.name, &resources.branch)
+            .is_some_and(|operation| {
+                creation_operation.is_none_or(|expected| expected == operation)
+            })
         && valid_git_commit(&resources.base_commit)
         && (!valid_git_commit(&plan.base) || resources.base_commit == plan.base)
         && std::path::Path::new(&resources.worktree_path).ends_with(

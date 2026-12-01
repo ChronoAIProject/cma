@@ -1,7 +1,8 @@
 //! Commit exact owner scope and same-runtime credential renewal with its lease.
+use super::grant::retained_lifecycle_lease;
 use super::*;
 use crate::store::sandbox_events::{
-    append_in_transaction, validate_in_transaction, TransactionEventError,
+    TransactionEventError, append_in_transaction, validate_in_transaction,
 };
 use crate::store::sandbox_mongo::{signed, unsigned};
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
@@ -50,8 +51,13 @@ async fn apply_at(
         .await?
         .ok_or(AgentAccessError::NotFound)?;
     let current = read_sandbox(&value).map_err(|_| AgentAccessError::Unavailable)?;
+    let operation_fence = match retained_lifecycle_lease(&value)? {
+        None => 0,
+        Some(lease) if lease.op_fence > 0 => lease.op_fence,
+        Some(_) => return Err(AgentAccessError::Unavailable.into()),
+    };
     if record.phase == AgentAccessPhase::Updating {
-        validate_replay(&record, &current)?;
+        validate_replay(&record, &current, operation_fence)?;
         fence(store, &snapshot, session).await?;
         return Ok(record);
     }
@@ -159,12 +165,17 @@ async fn apply_at(
         lifecycle_next_authority: current.lifecycle.next_authority,
     });
     record.progress.grant_generation_floor = Some(floor);
+    record.progress.sandbox_operation_fence = Some(operation_fence);
     record.updated_at = at;
     replace_leased(store, lease, revision, &record, session).await?;
     Ok(record)
 }
 
-fn validate_replay(record: &AgentAccessRecord, sandbox: &Sandbox) -> Result<(), AgentAccessError> {
+fn validate_replay(
+    record: &AgentAccessRecord,
+    sandbox: &Sandbox,
+    operation_fence: u64,
+) -> Result<(), AgentAccessError> {
     let binding = record
         .progress
         .hot_update
@@ -177,6 +188,10 @@ fn validate_replay(record: &AgentAccessRecord, sandbox: &Sandbox) -> Result<(), 
         .ok_or(AgentAccessError::Conflict)?;
     if sandbox.runtime.as_ref() != Some(&binding.runtime)
         || sandbox.lifecycle.next_authority != binding.lifecycle_next_authority
+        || record
+            .progress
+            .sandbox_operation_fence
+            .is_some_and(|expected| expected != operation_fence)
         || scope.revision
             != record
                 .expected_scope_revision

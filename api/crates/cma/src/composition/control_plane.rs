@@ -4,6 +4,7 @@ impl ControlPlaneComposition {
     pub(super) async fn assemble(
         config: &Config,
         stores: Arc<MongoStores>,
+        worker_holder: String,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         let creation_outcomes = creation_outcomes::open(config, &stores).await?;
@@ -69,6 +70,16 @@ impl ControlPlaneComposition {
         let ownership = agent_manager
             .as_ref()
             .map(|manager| manager.coordinator.clone());
+        let agent_manager::ShardRouting {
+            dispatch: routing,
+            membership: shard_membership,
+            workspace_admitted,
+        } = agent_manager::shard_routing(
+            &worker_holder,
+            &config.public_url,
+            ownership.as_ref(),
+            &stores.sandbox_model,
+        )?;
         let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
         let agent_page_origin = layer1_public::agent_page::AgentPageOrigin::new(&config.public_url)
             .map_err(|error| error.to_string())?;
@@ -182,8 +193,15 @@ impl ControlPlaneComposition {
         ));
         let (recorder, activity_worker) = activity::compose(config, &activity, &stores);
         let profile_authoring = profiles::authoring_router(config, &auth, authoring_bounds)?;
-        let sandbox_credentials =
-            credentials::sandbox_credentials(config, auth.clone(), &stores, broker.clone());
+        let credential_authority =
+            credentials::managed_credential_authority(config, auth.clone(), &stores);
+        let sandbox_credentials = credentials::sandbox_credentials(
+            config,
+            &auth,
+            &stores,
+            broker.clone(),
+            credential_authority.as_ref(),
+        );
         let model_routes = routes::models(
             config,
             projections.reads(),
@@ -192,10 +210,11 @@ impl ControlPlaneComposition {
         )?;
         let agent_skills = credentials::agent_skills(config, sandbox_credentials.clone())?;
         let limits = crate::control_admission::limiters(config, stores.request_limits.clone());
-        let worker_holder = format!("{}:{}", config.deployment_id, uuid::Uuid::new_v4());
         let mut sandbox_lifecycle = SandboxLifecycleComposition::new(
             SandboxLifecycleDependencies {
                 store: stores.sandbox_model.clone(),
+                routing,
+                workspace_admitted,
                 pending_homes: Arc::new(stores.admission_ceilings.pending_homes.clone()),
                 title_budget: stores.request_limits.clone(),
                 title_runtime: Arc::new(PlatformTitleEndpoint {
@@ -451,6 +470,8 @@ impl ControlPlaneComposition {
             router: agent_manager::internal_router(&relay, &agent_manager, router),
             agent_manager,
             agent_relay: relay,
+            shard_router: shard_membership.router(),
+            shard_membership: Some(shard_membership),
             auth,
             bindings,
             bots,

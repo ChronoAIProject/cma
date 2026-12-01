@@ -378,7 +378,7 @@ impl SandboxWorker {
         Ok(true)
     }
 
-    pub(super) async fn run_renewable_claim_for_test(
+    pub(in crate::sandbox) async fn run_renewable_claim_for_test(
         &self,
         sandbox: Sandbox,
         now: SystemTime,
@@ -387,7 +387,7 @@ impl SandboxWorker {
             .await
     }
 
-    pub(super) async fn resume_claim_for_test(
+    pub(in crate::sandbox) async fn resume_claim_for_test(
         &self,
         sandbox: Sandbox,
         now: SystemTime,
@@ -446,7 +446,7 @@ impl SandboxWorker {
         Err(SandboxStoreError::Conflict)
     }
 
-    pub(super) async fn run_claimed_for_test(
+    pub(in crate::sandbox) async fn run_claimed_for_test(
         &self,
         sandbox: Sandbox,
         now: SystemTime,
@@ -454,7 +454,7 @@ impl SandboxWorker {
         self.run_claimed(sandbox, now, 0).await
     }
 
-    pub(super) async fn execute_claimed_for_test(
+    pub(in crate::sandbox) async fn execute_claimed_for_test(
         &self,
         sandbox: Sandbox,
         now: SystemTime,

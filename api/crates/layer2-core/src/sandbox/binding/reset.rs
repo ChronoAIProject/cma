@@ -300,6 +300,8 @@ pub fn reset_eligibility(
         )
         || sandbox.work.step != SandboxWorkStep::None
         || sandbox.work.lease.is_some()
+        || sandbox.credential.pending.is_some()
+        || !sandbox.credential.revoke_debt.is_empty()
         || workspace.status != WorkspaceStatus::Ready
         || workspace.work.step != WorkspaceWorkStep::None
         || workspace.work.lease.is_some()

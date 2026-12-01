@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    renewal_batch::{lifecycle_coll, lifecycle_set_filter},
+    *,
+};
 use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, with_member_permit_until_settled, AdmittedTransaction,
@@ -6,6 +9,7 @@ use crate::store::transaction_terminal::{
 use layer2_core::agent_ownership::STORE_DEADLINE_MS;
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
+use mongodb::options::{ReadConcern, ReadPreference};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
@@ -34,6 +38,8 @@ impl MongoAgentOwnership {
         let rows: Vec<Document> = self
             .members
             .find(doc! {"$expr": {"$gt": ["$expires_at", "$$NOW"]}})
+            .read_concern(ReadConcern::majority())
+            .selection_criteria(ReadPreference::Primary.into())
             .await
             .map_err(unavailable)?
             .try_collect()
@@ -269,4 +275,194 @@ fn heartbeat_requires_a_positive_whole_millisecond_after_the_response_margin() {
         heartbeat_max_time_ms(HEARTBEAT_RESPONSE_MARGIN + Duration::from_millis(1)),
         Some(1)
     );
+}
+
+impl MongoAgentOwnership {
+    pub(super) async fn renew_observed_lifecycle_leases(
+        &self,
+        member: &str,
+        claims: &[LifecycleLeaseClaim],
+    ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
+        let until = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
+        timeout_at(
+            until,
+            self.renew_lifecycle_transaction(member, claims, until),
+        )
+        .await
+        .map_err(|_| unavailable("lifecycle lease renewal timed out"))?
+    }
+
+    async fn renew_lifecycle_transaction(
+        &self,
+        member: &str,
+        claims: &[LifecycleLeaseClaim],
+        until: Instant,
+    ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
+        let now_ms = self.server_now().await?;
+        let work = lifecycle_renewal_sets(member, claims, now_ms)?;
+        if work.is_empty() {
+            return Ok(Vec::new());
+        }
+        let permit = self
+            .admit_member_write(member, until, "renew_lifecycle")
+            .await
+            .map_err(unavailable)?;
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        let committed = with_member_permit(
+            permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+            async {
+                start_transaction(&mut session).await.map_err(unavailable)?;
+                let write = self.apply_lifecycle_renewal(member, &work, &mut session).await;
+                if write.is_err() {
+                    if let Err(error) =
+                        crate::store::transaction_terminal::GuardedTerminal::abort_guarded(&mut session).await
+                    {
+                        tracing::warn!(error_kind = ?error.kind, "Lifecycle renewal abort was not acknowledged");
+                    }
+                }
+                write?;
+                Ok::<_, OwnershipError>(commit_transaction(&mut session).await)
+            },
+        )
+        .await?;
+        let uncertain = match committed {
+            CommitOutcome::Committed => false,
+            CommitOutcome::Unknown(_) => true,
+            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                return Err(unavailable(error))
+            }
+        };
+        let mut confirmed = Vec::new();
+        for (resource, candidates) in work {
+            let collection = self
+                .database
+                .collection::<Document>(lifecycle_coll(resource));
+            let predicate =
+                lifecycle_set_filter(resource, candidates.iter().map(|(_, after)| after))?;
+            let rows = collection
+                .find(predicate)
+                .projection(doc! {"_id": 1})
+                .read_concern(ReadConcern::majority())
+                .selection_criteria(ReadPreference::Primary.into())
+                .await
+                .map_err(unavailable)?
+                .try_collect::<Vec<_>>()
+                .await
+                .map_err(unavailable)?;
+            let ids: std::collections::BTreeSet<_> = rows
+                .iter()
+                .map(|row| row.get_str("_id").map_err(invalid))
+                .collect::<Result<_, _>>()?;
+            confirmed.extend(candidates.into_iter().filter_map(|(_, after)| {
+                ids.contains(after.resource_id.as_str()).then_some(after)
+            }));
+        }
+        if uncertain && confirmed.is_empty() {
+            return Err(unavailable(
+                "lifecycle lease renewal outcome remains unknown",
+            ));
+        }
+        Ok(confirmed)
+    }
+
+    async fn apply_lifecycle_renewal(
+        &self,
+        member: &str,
+        work: &LifecycleRenewalSets<'_>,
+        session: &mut ClientSession,
+    ) -> Result<(), OwnershipError> {
+        self.open_with_read(member, session)
+            .await
+            .map_err(unavailable)?;
+        let current = self
+            .members
+            .update_one(
+                doc! { "_id": member, "protocol": i64::from(PROTOCOL_VERSION), "draining": false,
+                "$expr": {"$gt": ["$expires_at", "$$NOW"]}},
+                doc! { "$inc": {"renewal_revision": 1_i64}},
+            )
+            .session(&mut *session)
+            .await
+            .map_err(unavailable)?;
+        if current.matched_count != 1 {
+            return Err(OwnershipError::Stale);
+        }
+        for (resource, rows) in work {
+            let filter = lifecycle_set_filter(*resource, rows.iter().map(|(before, _)| *before))?;
+            let updates = rows
+                .iter()
+                .map(|(before, after)| {
+                    doc! {
+                        "case": {"$eq": ["$_id", {"$literal": &before.resource_id}]},
+                        "then": after.lease.lease_until_ms,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let change = vec![doc! {"$set": {"op_lease.lease_until_ms": {
+                "$switch": { "branches": updates, "default": "$op_lease.lease_until_ms" },
+            }}}];
+            let result = self
+                .database
+                .collection::<Document>(lifecycle_coll(*resource))
+                .update_many(filter, change)
+                .session(&mut *session)
+                .await
+                .map_err(unavailable)?;
+            tracing::debug!(
+                collection = lifecycle_coll(*resource),
+                captured = rows.len(),
+                matched = result.matched_count,
+                "Lifecycle lease renewal batch attempted"
+            );
+        }
+        Ok(())
+    }
+}
+
+pub(super) type LifecycleRenewalSets<'a> = std::collections::BTreeMap<
+    LifecycleResource,
+    Vec<(&'a LifecycleLeaseClaim, LifecycleLeaseClaim)>,
+>;
+
+pub(super) fn lifecycle_renewal_sets<'a>(
+    member: &str,
+    claims: &'a [LifecycleLeaseClaim],
+    now_ms: i64,
+) -> Result<LifecycleRenewalSets<'a>, OwnershipError> {
+    let mut grouped = std::collections::BTreeMap::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for claim in claims {
+        if claim.resource_id.is_empty()
+            || claim.lease.owner_member != member
+            || !ids.insert((claim.resource, claim.resource_id.as_str()))
+        {
+            return Err(invalid(
+                "expected one exact lifecycle claim per resource of the serving member",
+            ));
+        }
+        if now_ms >= claim.lease.lease_until_ms || now_ms >= claim.lease.deadline_at_ms {
+            continue;
+        }
+        let mut renewed = claim
+            .lease
+            .renew(now_ms)
+            .unwrap_or_else(|| claim.lease.clone());
+        // A takeover can legitimately hold custody past the operation deadline.
+        // Keep that existing expiry and cap any extension at the deadline.
+        renewed.lease_until_ms = renewed
+            .lease_until_ms
+            .min(renewed.deadline_at_ms)
+            .max(claim.lease.lease_until_ms);
+        grouped
+            .entry(claim.resource)
+            .or_insert_with(Vec::new)
+            .push((
+                claim,
+                LifecycleLeaseClaim {
+                    lease: renewed,
+                    ..claim.clone()
+                },
+            ));
+    }
+    Ok(grouped)
 }

@@ -5,6 +5,7 @@ impl OwnershipCoordinator {
     pub(super) async fn acquire_legacy(
         &self,
         id: &AgentId,
+        target: Option<&AgentPlacementTarget>,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         if !self.is_ready() {
             acquisition_refused("coordinator_not_ready");
@@ -27,7 +28,9 @@ impl OwnershipCoordinator {
             .map(|slot| (slot.authority.clone(), slot.acquisition.clone()))
             .unwrap_or_default();
         let cancelled = match old {
-            Some(authority) if authority.is_current() => return Ok(Some(authority)),
+            Some(authority) if authority.is_current() => {
+                return Self::match_acquired_parent(authority, target)
+            }
             Some(authority) if authority.receiver_cancelled() => Some(authority),
             Some(_) => {
                 acquisition_refused("retained_authority_stale");
@@ -47,8 +50,13 @@ impl OwnershipCoordinator {
             None => None,
         };
         let (operation, may_publish) = match existing {
-            Some(operation) => (operation, false),
-            None => match self.start_acquisition(id, cancelled.as_ref()) {
+            Some(operation) => {
+                if target.is_some_and(|target| operation.placement_target() != Some(target)) {
+                    return Ok(None);
+                }
+                (operation, false)
+            }
+            None => match self.start_acquisition_for(id, cancelled.as_ref(), target) {
                 Some(operation) => (operation, true),
                 None => return Ok(None),
             },

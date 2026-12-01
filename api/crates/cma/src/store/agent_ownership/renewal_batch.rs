@@ -3,25 +3,28 @@ use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
 };
-use layer2_core::agent_ownership::{RenewalBatch, MAX_RENEWAL_BATCH, STORE_DEADLINE_MS};
-use mongodb::bson::Bson;
+use layer2_core::agent_ownership::{RenewalBatch, STORE_DEADLINE_MS};
+use mongodb::{
+    bson::Bson,
+    options::{ReadConcern, ReadPreference},
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use tokio::time::Instant;
 
-struct Chunk<'a> {
+struct RenewalSet<'a> {
     instance: &'a str,
     tokens: &'a [OwnershipToken],
     owners: Document,
 }
 
-impl<'a> Chunk<'a> {
+impl<'a> RenewalSet<'a> {
     fn new(tokens: &'a [OwnershipToken]) -> Result<Self, OwnershipError> {
         let first = tokens
             .first()
             .ok_or_else(|| invalid("empty renewal batch"))?;
-        if tokens.len() > MAX_RENEWAL_BATCH || first.instance_id.is_empty() {
-            return Err(invalid("invalid renewal batch size or member"));
+        if first.instance_id.is_empty() {
+            return Err(invalid("invalid renewal member"));
         }
         let mut ids = BTreeSet::new();
         let mut predicates = Vec::with_capacity(tokens.len());
@@ -31,13 +34,42 @@ impl<'a> Chunk<'a> {
                     "batch renewal requires distinct Agents for one member",
                 ));
             }
-            predicates.push(token_filter(token)?);
+            if token.protocol != PROTOCOL_VERSION {
+                return Err(OwnershipError::IncompatibleProtocol);
+            }
+            if token.epoch == 0 {
+                return Err(OwnershipError::Stale);
+            }
+            let epoch = i64::try_from(token.epoch).map_err(invalid)?;
+            predicates.push(doc! {"_id": token.agent_id.as_str(), "epoch": epoch});
+        }
+        let owners = doc! {
+            "instance_id": &first.instance_id,
+            "protocol": i64::from(first.protocol),
+            "$or": predicates,
+            "$expr": {"$and": [
+                {"$eq": [{"$type": "$instance_id"}, "string"]},
+                {"$eq": [{"$type": "$protocol"}, "long"]},
+                {"$eq": [{"$type": "$epoch"}, "long"]},
+                {"$eq": [{"$type": "$expires_at"}, "date"]},
+                {"$gt": ["$expires_at", "$$NOW"]},
+            ]},
+        };
+        // Reserve space for the driver session and update envelope.
+        if owners.to_vec().map_err(invalid)?.len() > 15 * 1024 * 1024 {
+            return Err(invalid(
+                "ownership renewal predicate exceeds the BSON budget",
+            ));
         }
         Ok(Self {
             instance: &first.instance_id,
             tokens,
-            owners: doc! {"$or": predicates},
+            owners,
         })
+    }
+
+    fn row_limit(&self) -> u32 {
+        u32::try_from(self.tokens.len()).expect("renewal set is bounded by BSON size")
     }
 }
 
@@ -67,16 +99,16 @@ impl MongoAgentOwnership {
         &self,
         tokens: &[OwnershipToken],
     ) -> Result<RenewalBatch, OwnershipError> {
-        let chunk = Chunk::new(tokens)?;
-        let mut diagnostic = RenewalDiagnostic::for_batch(chunk.tokens);
+        let set = RenewalSet::new(tokens)?;
+        let mut diagnostic = RenewalDiagnostic::for_batch(set.tokens);
         let started = Instant::now();
         let deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
-        if self.uses_member_admission(chunk.instance) {
+        if self.uses_member_admission(set.instance) {
             diagnostic.observe_admission(started, deadline);
         }
         let result = tokio::time::timeout_at(
             deadline,
-            self.renew_batch_with_retry(&chunk, &mut diagnostic, deadline),
+            self.renew_batch_with_retry(&set, &mut diagnostic, deadline),
         )
         .await;
         diagnostic.finish(match &result {
@@ -89,7 +121,7 @@ impl MongoAgentOwnership {
 
     async fn renew_batch_with_retry(
         &self,
-        chunk: &Chunk<'_>,
+        set: &RenewalSet<'_>,
         diagnostic: &mut RenewalDiagnostic<'_>,
         deadline: Instant,
     ) -> Result<RenewalBatch, OwnershipError> {
@@ -97,7 +129,7 @@ impl MongoAgentOwnership {
         loop {
             diagnostic.phase("member_admission");
             let permit = self
-                .admit_member_write(chunk.instance, deadline, "renew_batch")
+                .admit_member_write(set.instance, deadline, "renew_batch")
                 .await
                 .map_err(unavailable)?;
             diagnostic.phase("start_session");
@@ -109,7 +141,7 @@ impl MongoAgentOwnership {
                 .map_err(unavailable)?;
             let aborted = match with_member_permit(
                 permit.map(|permit| AdmittedTransaction::new(permit, &session)),
-                self.batch_transaction(chunk, diagnostic, &mut session),
+                self.batch_transaction(set, diagnostic, &mut session),
             )
             .await?
             {
@@ -132,14 +164,14 @@ impl MongoAgentOwnership {
 
     async fn batch_transaction(
         &self,
-        chunk: &Chunk<'_>,
+        set: &RenewalSet<'_>,
         diagnostic: &mut RenewalDiagnostic<'_>,
         session: &mut ClientSession,
     ) -> Result<AttemptOutcome, OwnershipError> {
         diagnostic.start_attempt();
         diagnostic.phase("start_transaction");
         let attempt = match start_transaction(session).await {
-            Ok(()) => self.renew_batch_attempt(chunk, diagnostic, session).await,
+            Ok(()) => self.renew_batch_attempt(set, diagnostic, session).await,
             Err(error) => Err(AttemptError::Driver(error)),
         };
         match attempt {
@@ -157,7 +189,17 @@ impl MongoAgentOwnership {
                         diagnostic.driver_error(&error);
                         Ok(AttemptOutcome::Retry(error))
                     }
-                    CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                    CommitOutcome::Unknown(error) => {
+                        diagnostic.driver_error(&error);
+                        if self.confirm_batch_after_unknown(set, &leases).await? {
+                            metrics::counter!("cma_agent_ownership_batch_confirmed_total")
+                                .increment(1);
+                            Ok(AttemptOutcome::Finished(RenewalBatch::Committed(leases)))
+                        } else {
+                            Err(unavailable(error))
+                        }
+                    }
+                    CommitOutcome::Failed(error) => {
                         diagnostic.driver_error(&error);
                         Err(unavailable(error))
                     }
@@ -179,27 +221,111 @@ impl MongoAgentOwnership {
         }
     }
 
+    pub(super) async fn observe_batch(
+        &self,
+        tokens: &[OwnershipToken],
+    ) -> Result<Vec<OwnershipLease>, OwnershipError> {
+        let set = RenewalSet::new(tokens)?;
+        let rows = self
+            .batch_read(&set)
+            .await
+            .map_err(unavailable)?
+            .try_collect::<Vec<_>>()
+            .await
+            .map_err(unavailable)?;
+        rows.iter().map(owner_from).collect()
+    }
+
+    fn batch_read(&self, set: &RenewalSet<'_>) -> mongodb::action::Find<'_, Document> {
+        let count = set.row_limit();
+        self.owners
+            .find(set.owners.clone())
+            .limit(i64::from(count))
+            .batch_size(count)
+            .read_concern(ReadConcern::majority())
+            .selection_criteria(ReadPreference::Primary.into())
+    }
+
+    async fn confirm_batch_after_unknown(
+        &self,
+        set: &RenewalSet<'_>,
+        proposed: &[OwnershipLease],
+    ) -> Result<bool, OwnershipError> {
+        // A commit reply can precede the majority commit point. The unique
+        // member read orders the causal readback after the primary's applied
+        // writes without issuing another renewal or writing a receipt.
+        let mut proof = self
+            .client
+            .start_session()
+            .causal_consistency(true)
+            .await
+            .map_err(unavailable)?;
+        let member = self
+            .members
+            .find_one(doc! {"_id": set.instance})
+            .projection(doc! {"_id": 1})
+            .read_concern(ReadConcern::linearizable())
+            .selection_criteria(ReadPreference::Primary.into())
+            .max_time(Duration::from_millis(750))
+            .session(&mut proof)
+            .await
+            .map_err(unavailable)?;
+        if member.is_none() || proof.operation_time().is_none() {
+            return Ok(false);
+        }
+        let mut cursor = self
+            .batch_read(set)
+            .session(&mut proof)
+            .await
+            .map_err(unavailable)?;
+        let rows = cursor
+            .stream(&mut proof)
+            .try_collect::<Vec<_>>()
+            .await
+            .map_err(unavailable)?;
+        let observed = rows.iter().map(owner_from).collect::<Result<Vec<_>, _>>()?;
+        let by_id: BTreeMap<_, _> = observed
+            .iter()
+            .map(|lease| (&lease.token.agent_id, lease))
+            .collect();
+        if observed.len() != proposed.len()
+            || proposed
+                .iter()
+                .any(|lease| by_id.get(&lease.token.agent_id) != Some(&lease))
+        {
+            return Ok(false);
+        }
+        Ok(self
+            .members
+            .find_one(live_member(set.instance, set.tokens.len()))
+            .read_concern(ReadConcern::majority())
+            .selection_criteria(ReadPreference::Primary.into())
+            .session(&mut proof)
+            .await
+            .map_err(unavailable)?
+            .is_some())
+    }
+
     async fn renew_batch_attempt(
         &self,
-        chunk: &Chunk<'_>,
+        set: &RenewalSet<'_>,
         diagnostic: &mut RenewalDiagnostic<'_>,
         session: &mut ClientSession,
     ) -> Result<Attempt, AttemptError> {
         diagnostic.phase("read_member");
-        self.open_with_read(chunk.instance, session).await?;
+        self.open_with_read(set.instance, session).await?;
         diagnostic.phase("fence_member");
-        let trace = MemberWrite::start(
-            "renew_batch",
-            chunk.instance,
-            None,
-            None,
-            Some(session.id()),
-        );
-        let member = trace.observe(self.members.update_one(
-            doc! {"_id": chunk.instance, "draining": false, "protocol": i64::from(PROTOCOL_VERSION),
-                "$expr": {"$gt": ["$expires_at", "$$NOW"]}},
-            doc! {"$inc": {"renewal_revision": 1_i64}},
-        ).session(&mut *session)).await?;
+        let trace = MemberWrite::start("renew_batch", set.instance, None, None, Some(session.id()));
+        let member = trace
+            .observe(
+                self.members
+                    .update_one(
+                        live_member(set.instance, set.tokens.len()),
+                        doc! {"$inc": {"renewal_revision": 1_i64}},
+                    )
+                    .session(&mut *session),
+            )
+            .await?;
         if member.matched_count != 1 {
             return Err(AttemptError::Domain(OwnershipError::Stale));
         }
@@ -207,18 +333,20 @@ impl MongoAgentOwnership {
         let updated = self
             .owners
             .update_many(
-                chunk.owners.clone(),
+                set.owners.clone(),
                 vec![doc! {"$set": {"expires_at": {"$add": ["$$NOW", DEFAULT_LEASE_MS as i64]}}}],
             )
             .session(&mut *session)
             .await?;
-        if updated.matched_count != chunk.tokens.len() as u64 {
+        if updated.matched_count != set.tokens.len() as u64 {
             return Ok(Attempt::PartialMatch);
         }
         diagnostic.phase("read_owners");
         let mut cursor = self
             .owners
-            .find(chunk.owners.clone())
+            .find(set.owners.clone())
+            .limit(i64::from(set.row_limit()))
+            .batch_size(set.row_limit())
             .session(&mut *session)
             .await?;
         let mut leases = BTreeMap::new();
@@ -230,8 +358,8 @@ impl MongoAgentOwnership {
                 )));
             }
         }
-        let mut ordered = Vec::with_capacity(chunk.tokens.len());
-        for token in chunk.tokens {
+        let mut ordered = Vec::with_capacity(set.tokens.len());
+        for token in set.tokens {
             let lease = leases
                 .remove(&token.agent_id)
                 .filter(|lease| lease.token == *token)
@@ -246,6 +374,22 @@ impl MongoAgentOwnership {
             )));
         }
         Ok(Attempt::Updated(ordered))
+    }
+}
+
+fn live_member(instance: &str, count: usize) -> Document {
+    let count = i64::try_from(count).expect("renewal set is bounded by BSON size");
+    doc! {
+        "_id": instance,
+        "$expr": {"$and": [
+            {"$eq": ["$draining", false]},
+            {"$eq": [{"$type": "$protocol"}, "long"]},
+            {"$eq": ["$protocol", i64::from(PROTOCOL_VERSION)]},
+            {"$eq": [{"$type": "$expires_at"}, "date"]},
+            {"$gt": ["$expires_at", "$$NOW"]},
+            {"$eq": [{"$type": "$max_owned_agents"}, "long"]},
+            {"$gte": ["$max_owned_agents", count]},
+        ]},
     }
 }
 
@@ -287,4 +431,69 @@ fn is_write_conflict(error: &mongodb::error::Error) -> bool {
         ErrorKind::Write(WriteFailure::WriteError(error)) => error.code == 112,
         _ => false,
     }
+}
+
+pub(super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
+    match resource {
+        LifecycleResource::Sandbox => super::super::sandbox_mongo::SANDBOXES,
+        LifecycleResource::Workspace => super::super::sandbox_mongo::WORKSPACES,
+        LifecycleResource::Agent => super::super::sandbox_mongo::AGENTS,
+        LifecycleResource::Outbox => "outbox_debts",
+    }
+}
+
+pub(super) fn lifecycle_set_filter<'a>(
+    resource: LifecycleResource,
+    claims: impl Iterator<Item = &'a LifecycleLeaseClaim>,
+) -> Result<Document, OwnershipError> {
+    let mut predicates = Vec::new();
+    for claim in claims {
+        let lease = &claim.lease;
+        let encoded = mongodb::bson::serialize_to_document(lease).map_err(invalid)?;
+        predicates.push(doc! {
+            "_id": &claim.resource_id,
+            "op_lease.op_id": &lease.op_id,
+            "op_lease.op_kind": mongodb::bson::serialize_to_bson(&lease.op_kind).map_err(invalid)?,
+            "op_lease.op_fence": i64::try_from(lease.op_fence).map_err(invalid)?,
+            "op_lease.admitted_fence": encoded.get("admitted_fence").unwrap_or(&Bson::Null).clone(),
+            "op_lease.owner_member": &lease.owner_member,
+            "op_lease.lease_until_ms": lease.lease_until_ms,
+            "op_lease.deadline_at_ms": lease.deadline_at_ms,
+            "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase).map_err(invalid)?,
+            "status": &claim.status,
+        });
+    }
+    let terminal = match resource {
+        LifecycleResource::Outbox => vec![
+            layer2_core::OutboxStatus::Settled.as_str(),
+            layer2_core::OutboxStatus::DeadLetter.as_str(),
+        ],
+        _ => layer2_core::sandbox::lifecycle::TERMINAL_STATUS_NAMES.to_vec(),
+    };
+    let filter = doc! {
+        "$and": [
+            {"$or": predicates},
+            {"status": {"$nin": terminal}},
+        ],
+        "$expr": {"$and": [
+            {"$eq": [{"$type": "$status"}, "string"]},
+            {"$eq": [{"$type": "$op_lease"}, "object"]},
+            {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
+            {"$eq": [{"$type": "$op_lease.op_kind"}, "string"]},
+            {"$eq": [{"$type": "$op_lease.owner_member"}, "string"]},
+            {"$eq": [{"$type": "$op_lease.phase"}, "string"]},
+            {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
+            {"$in": [{"$type": "$op_lease.admitted_fence"}, ["missing", "null", "int", "long"]]},
+            {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
+            {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["int", "long"]]},
+            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+        ]},
+    };
+    if filter.to_vec().map_err(invalid)?.len() > 12 * 1024 * 1024 {
+        return Err(invalid(
+            "lifecycle lease renewal exceeds the command size budget",
+        ));
+    }
+    Ok(filter)
 }

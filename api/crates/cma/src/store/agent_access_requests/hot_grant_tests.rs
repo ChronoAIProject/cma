@@ -71,8 +71,8 @@ async fn mongo_hot_scope_is_atomic_restart_durable_and_replay_does_not_rotate_ag
         granted.progress.hot_update.as_ref().unwrap().runtime,
         before.runtime.clone().unwrap()
     );
-    assert!(after.work.is_due(&layer2_core::now_rfc3339()));
-    assert_eq!(after.work.step, SandboxWorkStep::WaitForCredentialRotation);
+    assert!(after.needs_service_access_credential());
+    assert_eq!(after.work, before.work);
     assert!(granted.progress.pause_operation_id.is_none());
     assert!(granted.progress.revive_operation_id.is_none());
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();

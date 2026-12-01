@@ -5,6 +5,11 @@ use crate::sandbox::agent_skills::{AgentSkillResolutionError, AgentSkillResolver
 use crate::sandbox::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
 use layer2_core::sandbox::store::WorkspaceStore;
 use layer2_core::sandbox::{SandboxLifecycleOperation, SandboxRevivePhase};
+use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+
+fn retained_runtime_image() -> String {
+    format!("registry.example/runtime@sha256:{}", "a".repeat(64))
+}
 
 struct RecoverySkills;
 #[async_trait::async_trait]
@@ -88,11 +93,16 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     let created = harness.create().await;
     let now = start_time(&created);
     let (worker, adapter) = if retained {
-        let homes = home_tests::Homes::new(&harness);
-        (
-            home_tests::worker(&harness, homes.clone(), "recovery-worker"),
-            home_tests::adapter(&harness, homes),
-        )
+        let image = retained_runtime_image();
+        let mut spec = CodexSandboxSpec::default();
+        spec.deployment.image.uri.clone_from(&image);
+        let adapter: Arc<dyn SandboxAdapter> = Arc::new(
+            CodexAdapter::with_backend(harness.backend.clone(), spec)
+                .with_home_volumes(home_tests::Homes::new(&harness)),
+        );
+        let worker =
+            home_tests::worker_with_adapter(&harness, adapter.clone(), "recovery-worker", image);
+        (worker, adapter)
     } else {
         (harness.worker.clone(), harness.adapter.clone())
     };
@@ -105,6 +115,12 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     }
     let active = harness.stored(&created.id).await;
     assert_eq!(active.status, SandboxStatus::Active);
+    if retained {
+        assert_eq!(
+            active.runtime.as_ref().unwrap().runtime_version,
+            retained_runtime_image()
+        );
+    }
     crate::sandbox::runtime_attachment::adopt_bound_runtime(adapter.as_ref(), &active, "test")
         .await
         .unwrap();
@@ -285,6 +301,12 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     let restored = harness.stored(&active.id).await;
     assert_eq!(restored.status, SandboxStatus::Active);
     assert_eq!(restored.lifecycle.home, active.lifecycle.home);
+    if retained {
+        assert_eq!(
+            restored.runtime.as_ref().unwrap().runtime_version,
+            active.runtime.as_ref().unwrap().runtime_version,
+        );
+    }
     assert_eq!(reconnected.worktree_id, agent.worktree_id);
 }
 

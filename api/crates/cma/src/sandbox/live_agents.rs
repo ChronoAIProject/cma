@@ -142,7 +142,10 @@ impl LiveAgentRegistry {
         }
         let mut state = self.lock();
         validate_authority(&state, &agent_id, runtime_generation, authority_fence)?;
-        if let Some(existing) = state.staged.get(&agent_id) {
+        for existing in [&state.staged, &state.entries]
+            .into_iter()
+            .filter_map(|entries| entries.get(&agent_id))
+        {
             validate_replacement(
                 existing,
                 &conversation_id,
@@ -150,18 +153,13 @@ impl LiveAgentRegistry {
                 authority_fence,
             )?;
             if exact_authority(existing, runtime_generation, authority_fence) {
-                return Ok(attachment(&agent_id, existing, false));
-            }
-        }
-        if let Some(existing) = state.entries.get(&agent_id) {
-            validate_replacement(
-                existing,
-                &conversation_id,
-                runtime_generation,
-                authority_fence,
-            )?;
-            if exact_authority(existing, runtime_generation, authority_fence) {
-                return Ok(attachment(&agent_id, existing, false));
+                return match (&existing.manager_authority, &manager_authority) {
+                    (Some(old), Some(new)) if Arc::ptr_eq(old, new) && new.is_current() => {
+                        Ok(attachment(&agent_id, existing, false))
+                    }
+                    (None, None) => Ok(attachment(&agent_id, existing, false)),
+                    _ => Err(LiveAgentRegistryError::StaleGeneration),
+                };
             }
         }
         accept_authority(&mut state, &agent_id, runtime_generation, authority_fence);

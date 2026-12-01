@@ -6,8 +6,8 @@ use layer3_adapter::{
     RetainedStartupPolicyControl, RuntimeHandle, RuntimeStatus, RuntimeStatusRequest,
 };
 
-use super::super::support::{adapter_failure, WorkerFailure};
 use super::super::SandboxWorker;
+use super::super::support::{WorkerFailure, adapter_failure};
 use super::support::{lifecycle_lease, model_error};
 
 impl SandboxWorker {
@@ -284,7 +284,10 @@ impl SandboxWorker {
                     boot_id,
                     image: &transition.request.target_image,
                     config_digest: &transition.request.target_config_digest,
-                    journal_recovery: transition.request.journal_recovery,
+                    expectation:
+                        layer3_adapter::RetainedStartupPolicyExpectation::HistoricalJournal {
+                            enabled: transition.request.journal_recovery,
+                        },
                 },
             )
             .await

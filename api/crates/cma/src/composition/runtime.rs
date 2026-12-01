@@ -214,7 +214,6 @@ pub(super) fn lifecycle_config(
         managed_documents_enabled: config.document_storage.is_some(),
         event_driven_reconciliation: config.features.event_driven_reconciliation,
         pace_idle_agent_reconciliation: config.features.pace_idle_agent_reconciliation,
-        pace_idle_agent_discovery: config.features.pace_idle_agent_discovery,
         resume_agent_reconciliation: config.features.resume_agent_reconciliation,
         stale_turn_reconciliation: config.features.stale_turn_reconciliation,
         stale_turn_terminal: config.features.stale_turn_terminal,

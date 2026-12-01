@@ -2,11 +2,12 @@
 
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
-    Member, Membership, OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore,
-    OwnershipToken, ReconciliationOwner, DEFAULT_LEASE_MS, PROTOCOL_VERSION,
+    AgentPlacementTarget, LifecycleLeaseClaim, LifecycleResource, Member, Membership,
+    OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore, OwnershipToken,
+    ParentPlacement, ReconciliationOwner, DEFAULT_LEASE_MS, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::AgentId;
+use layer2_core::{sandbox_shard_id, AgentId, SandboxId};
 use mongodb::bson::{doc, Document};
 use mongodb::{Client, ClientSession, Collection, Database};
 
@@ -43,7 +44,7 @@ pub(crate) struct MongoAgentOwnership {
 }
 
 /// Preserve driver labels until the owning transaction decides whether it can retry.
-pub(in crate::store) enum FenceError {
+pub(crate) enum FenceError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
@@ -105,7 +106,8 @@ impl MongoAgentOwnership {
             .map_err(FenceError::into_store)
     }
 
-    pub(in crate::store) async fn fence_transaction_typed(
+    /// Fence the exact owner in the caller's effect transaction so takeover conflicts with publication.
+    pub(crate) async fn fence_transaction_typed(
         &self,
         token: &OwnershipToken,
         session: &mut ClientSession,
@@ -192,6 +194,16 @@ impl MongoAgentOwnership {
         } else {
             Err(FenceError::Domain(SandboxStoreError::Conflict))
         }
+    }
+}
+
+impl ParentPlacement for MongoAgentOwnership {
+    fn preferred_member<'a>(
+        &self,
+        parent: &SandboxId,
+        membership: &'a Membership,
+    ) -> Result<Option<&'a Member>, OwnershipError> {
+        crate::agent_manager::shard_router::preferred_member(parent, membership)
     }
 }
 
@@ -305,7 +317,53 @@ impl OwnershipStore for MongoAgentOwnership {
         agent_id: &AgentId,
         instance_id: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        self.acquire_owner(agent_id, instance_id).await
+        let target = self
+            .placement_target(agent_id)
+            .await?
+            .ok_or(OwnershipError::Stale)?;
+        self.acquire_target(&target, instance_id).await
+    }
+
+    async fn placement_target(
+        &self,
+        agent_id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        let row = self
+            .database
+            .collection::<Document>(super::sandbox_mongo::AGENTS)
+            .find_one(doc! {"_id": agent_id.as_str()})
+            .projection(doc! {"sandbox_id": 1, "record.sandbox_id": 1, "shard_id": 1})
+            .await
+            .map_err(unavailable)?
+            .ok_or(OwnershipError::Stale)?;
+        let parent = row.get_str("sandbox_id").map_err(invalid)?;
+        let record = row.get_document("record").map_err(invalid)?;
+        let shard = row
+            .get_i64("shard_id")
+            .or_else(|_| row.get_i32("shard_id").map(i64::from))
+            .map_err(invalid)?;
+        if parent.is_empty()
+            || record.get_str("sandbox_id").map_err(invalid)? != parent
+            || i64::from(sandbox_shard_id(parent)) != shard
+        {
+            return Err(OwnershipError::Stale);
+        }
+        Ok(Some(AgentPlacementTarget {
+            agent_id: agent_id.clone(),
+            sandbox_id: SandboxId(parent.into()),
+        }))
+    }
+
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance_id: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.acquire_owner(target, instance_id, self).await
+    }
+
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        Some(self)
     }
 
     async fn reconcile_acquisition(
@@ -330,6 +388,21 @@ impl OwnershipStore for MongoAgentOwnership {
         tokens: &[OwnershipToken],
     ) -> Result<layer2_core::agent_ownership::RenewalBatch, OwnershipError> {
         self.renew_owner_batch(tokens).await
+    }
+
+    async fn observe_renewal_batch(
+        &self,
+        tokens: &[OwnershipToken],
+    ) -> Result<Vec<OwnershipLease>, OwnershipError> {
+        self.observe_batch(tokens).await
+    }
+
+    async fn renew_lifecycle_leases(
+        &self,
+        member: &str,
+        claims: &[LifecycleLeaseClaim],
+    ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
+        self.renew_observed_lifecycle_leases(member, claims).await
     }
 
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
@@ -429,3 +502,41 @@ fn known_aborted(error: &mongodb::error::Error) -> bool {
 pub(crate) mod command_test_support;
 #[cfg(test)]
 mod fence_error_tests;
+
+#[cfg(test)]
+mod lifecycle_renewal_tests {
+    use super::{membership::lifecycle_renewal_sets, *};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    #[test]
+    fn lifecycle_batch_preserves_incumbent_fence_and_absolute_deadline() {
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "admission".into(),
+            MajorOpKind::StopAgent,
+            "member".into(),
+            0,
+        )
+        .unwrap();
+        lease.deadline_at_ms = 5_300;
+        let claim = LifecycleLeaseClaim {
+            resource: LifecycleResource::Agent,
+            resource_id: "agent".into(),
+            status: "stopping".into(),
+            lease,
+        };
+        let claims = [claim.clone()];
+        let groups = lifecycle_renewal_sets("member", &claims, 2_000).unwrap();
+        let renewed = &groups[&LifecycleResource::Agent][0].1.lease;
+        let key =
+            |lease: &ActiveOpLease| lease.effect_keys("agent").supervisor_operation_key("close");
+        let mut expected = claim.lease.clone();
+        expected.lease_until_ms = 5_300;
+        assert_eq!(renewed, &expected);
+        assert_eq!(key(renewed), key(&claim.lease));
+        assert!(lifecycle_renewal_sets("other", &claims, 2_000).is_err());
+        assert!(lifecycle_renewal_sets("member", &claims, 5_000)
+            .unwrap()
+            .is_empty());
+    }
+}
