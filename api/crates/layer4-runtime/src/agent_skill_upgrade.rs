@@ -1,13 +1,13 @@
 //! Replace exactly one proved installation; the published directory is never absent.
 use crate::{
-    agent_skill_install::{root, Stage, MARKER},
+    agent_skill_install::{require_live_target, root, Stage, MARKER},
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
 use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
 };
@@ -20,7 +20,7 @@ mod retention;
 #[path = "agent_skill_upgrade_tests.rs"]
 mod tests;
 #[path = "agent_skill_upgrade_tree.rs"]
-mod tree;
+pub(super) mod tree;
 use preparation::DirectoryIdentity;
 pub(crate) use tree::{exchange_entries, install_staged_archive};
 
@@ -169,6 +169,7 @@ async fn replace(
         .ok_or_else(|| conflict("upgrade intent is absent"))?;
     let parent = root(config, request)?;
     let target = parent.join(&request.skill.id);
+    let skills = tree::directory(&parent)?;
     let default_stage = staging(&parent, request);
     let stage_parent = default_stage.parent().expect("upgrade stage parent");
     let reservation_path = Stage::evidence(config, request);
@@ -179,8 +180,17 @@ async fn replace(
     let receipt = AgentSkillInstallReceipt::from_request(request);
     // The correlated receipt proves exchange even if files changed afterward or
     // the optional cleanup evidence is damaged. Never report the previous version.
-    if tree::receipt_matches(&target, &receipt).unwrap_or(false) {
+    let installed = tree::child_directory(&skills, &request.skill.id)
+        .map_err(|_| conflict("previous skill destination is not a real directory"))?;
+    if tree::read_receipt(&installed).ok().flatten().as_ref() == Some(&receipt) {
+        let pending_exchange = Stage::verify_publication(&reservation_path, &skills, &installed)
+            .map_err(|_| recovery_conflict())?;
         let proof = load_proof(&evidence, request).ok().flatten();
+        if let Some(identity) = proof.as_ref().and_then(|proof| proof.candidate_directory) {
+            if DirectoryIdentity::from_file(&installed)? != identity {
+                return Err(recovery_conflict());
+            }
+        }
         let stage = Stage::read(
             config,
             &reservation_path,
@@ -190,10 +200,25 @@ async fn replace(
         .ok()
         .flatten();
         check()?;
+        if let Some(expected) = pending_exchange {
+            let staged = match &stage {
+                Some(stage) => stage.open(),
+                None => tree::directory(&default_stage),
+            }
+            .map_err(|_| recovery_conflict())?;
+            let displaced =
+                tree::child_directory(&staged, "new").map_err(|_| recovery_conflict())?;
+            if DirectoryIdentity::from_file(&displaced)? != expected {
+                return Err(recovery_conflict());
+            }
+            require_live_target(&parent, &skills, &request.skill.id, &installed)
+                .map_err(|_| recovery_conflict())?;
+            Stage::confirm_exchange(&reservation_path, &skills, &installed, &displaced)?;
+        }
         return finish_published(
             config,
             request,
-            &parent,
+            (&parent, &skills, &installed),
             stage.as_ref(),
             proof.as_ref(),
             receipt,
@@ -222,7 +247,6 @@ async fn replace(
                 if let Some(stage) = reservation {
                     stage.clean(&reservation_path)?;
                 }
-                preparation::begin(&evidence, request)?;
                 retention::prepare(&default_stage)?;
                 let stage = Stage::reserve(
                     config,
@@ -230,6 +254,10 @@ async fn replace(
                     stage_parent,
                     &request.request_sha256,
                 )?;
+                if let Err(error) = preparation::begin(&evidence, request) {
+                    let _ = stage.clean(&reservation_path);
+                    return Err(error);
+                }
                 let result =
                     prepare(config, client, request, (&target, &evidence), &stage, check).await;
                 if result.is_err()
@@ -250,9 +278,6 @@ async fn replace(
     }
     .map_err(|_| recovery_conflict())?;
     let candidate = tree::child_directory(&staged, "new").map_err(|_| recovery_conflict())?;
-    let skills = tree::directory(&parent).map_err(|_| recovery_conflict())?;
-    let installed =
-        tree::child_directory(&skills, &request.skill.id).map_err(|_| recovery_conflict())?;
     // Without this request's receipt, only the two proved trees permit exchange.
     // Every other observed state fails terminally with the previous version;
     // preserve all staged, installed and journal evidence for owner action.
@@ -277,21 +302,34 @@ async fn replace(
     crate::fs_durability::sync_parent(&evidence).map_err(|_| recovery_conflict())?;
     root(config, request).map_err(|_| recovery_conflict())?;
     check()?;
+    require_live_target(&parent, &skills, &request.skill.id, &installed)
+        .map_err(|_| recovery_conflict())?;
     if let Some(reservation) = &reservation {
         reservation
             .require_current()
             .map_err(|_| recovery_conflict())?;
     }
-    if tree::exchange(&skills, &staged, &request.skill.id, &installed, &candidate).is_err()
-        && !tree::receipt_matches(&target, &receipt).unwrap_or(false)
-    {
-        return Err(recovery_conflict());
+    Stage::record_publication(&reservation_path, &skills, &candidate, Some(&installed))?;
+    tree::exchange(&skills, &staged, &request.skill.id, &installed, &candidate)
+        .map_err(|_| recovery_conflict())?;
+    if let Some(reservation) = &reservation {
+        reservation
+            .require_current()
+            .map_err(|_| recovery_conflict())?;
+        tree::require_child(&reservation.open()?, "new", &installed)
+            .map_err(|_| recovery_conflict())?;
+    } else {
+        tree::require_child(&tree::directory(stage)?, "new", &installed)
+            .map_err(|_| recovery_conflict())?;
     }
+    require_live_target(&parent, &skills, &request.skill.id, &candidate)
+        .map_err(|_| recovery_conflict())?;
+    Stage::confirm_exchange(&reservation_path, &skills, &candidate, &installed)?;
     point(config, "exchanged")?;
     finish_published(
         config,
         request,
-        &parent,
+        (&parent, &skills, &candidate),
         reservation.as_ref(),
         Some(&proof),
         receipt,
@@ -367,12 +405,15 @@ async fn prepare(
 fn finish_published(
     config: &RuntimeConfig,
     request: &AgentSkillInstallRequest,
-    parent: &Path,
+    publication: (&Path, &File, &File),
     reservation: Option<&Stage>,
     proof: Option<&Proof>,
     receipt: AgentSkillInstallReceipt,
 ) -> Result<AgentSkillInstallReceipt> {
-    crate::fs_durability::sync_directory(parent).map_err(io)?;
+    let (parent, skills, target) = publication;
+    require_live_target(parent, skills, &request.skill.id, target)
+        .map_err(|_| recovery_conflict())?;
+    skills.sync_all().map_err(io)?;
     if let Some(stage) = reservation {
         if let Ok(directory) = stage.open() {
             directory.sync_all().map_err(io)?;
@@ -412,6 +453,12 @@ fn finish_published(
         }
     }
     point(config, "previous_retained")?;
+    Stage::finish_search(&Stage::evidence(config, request))?;
+    if tree::read_receipt(target)?.as_ref() != Some(&receipt) {
+        return Err(recovery_conflict());
+    }
+    require_live_target(parent, skills, &request.skill.id, target)
+        .map_err(|_| recovery_conflict())?;
     Ok(receipt)
 }
 

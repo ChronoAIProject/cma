@@ -5,6 +5,7 @@ use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use layer3_adapter::{AgentAttachmentReceipt, AgentAttachmentRequest};
 use sha2::{Digest as _, Sha256};
@@ -267,10 +268,21 @@ impl Stage {
 }
 
 pub(crate) fn staging_names(prefix: String) -> impl Iterator<Item = String> {
-    (0..=u64::MAX).map(move |attempt| match attempt {
-        0 => prefix.clone(),
-        _ => format!("{prefix}-{attempt}"),
-    })
+    static NEXT_RANGE: AtomicUsize = AtomicUsize::new(STAGING_PROBES);
+    let start = NEXT_RANGE.fetch_add(STAGING_PROBES, Ordering::Relaxed);
+    (0..STAGING_PROBES)
+        .chain((start..).take(STAGING_PROBES))
+        .map(move |attempt| staging_name(&prefix, attempt))
+}
+
+pub(crate) const STAGING_PROBES: usize = 64;
+
+pub(crate) fn staging_name(prefix: &str, attempt: usize) -> String {
+    if attempt == 0 {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}-{attempt}")
+    }
 }
 impl Drop for Stage {
     fn drop(&mut self) {
