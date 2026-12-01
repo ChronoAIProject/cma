@@ -268,6 +268,7 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     };
     config.configure_stale_turn_seal(control_auth.is_some());
     let bind = config.bind;
+    let startup_started = std::time::Instant::now();
     let writer_boundary = writer_fence::SupervisorBoundary::install()?;
     let supervisor = supervisor::Supervisor::start(config, writer_boundary)
         .await
@@ -280,6 +281,7 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|error| format!("bind runtime supervisor at {bind}: {error}"))?;
+    supervisor.observe_listener_ready(startup_started);
     tracing::info!(
         %bind,
         runtime_contract = layer3_adapter::RUNTIME_CONTRACT_VERSION,
