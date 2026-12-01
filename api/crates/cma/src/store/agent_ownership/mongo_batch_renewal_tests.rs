@@ -1,3 +1,4 @@
+use super::super::membership::{lifecycle_coll, lifecycle_renewal_sets};
 use super::*;
 use crate::agent_manager::shard_router::preferred_member;
 use layer2_core::agent_ownership::RenewalBatch;
@@ -548,12 +549,9 @@ async fn near_deadline_takeover_does_not_block_peer_lifecycle_renewal() {
         now - 1_000,
     )
     .unwrap();
-    let collection =
-        store
-            .database
-            .collection::<Document>(super::super::renewal_batch::lifecycle_coll(
-                LifecycleResource::Agent,
-            ));
+    let collection = store
+        .database
+        .collection::<Document>(lifecycle_coll(LifecycleResource::Agent));
     let mut registrations = Vec::new();
     for (id, lease) in [("takeover-agent", &takeover), ("peer-agent", &peer)] {
         collection
@@ -692,7 +690,7 @@ async fn assert_lifecycle_bulk_renewal(resource: LifecycleResource, active: &str
 
     let (store, commands) = monitored_fixture().await;
     store.register(member(INSTANCE)).await.unwrap();
-    let collection_name = super::super::renewal_batch::lifecycle_coll(resource);
+    let collection_name = lifecycle_coll(resource);
     let collection = store.database.collection::<Document>(collection_name);
     let now = store.server_now().await.unwrap();
     let ids = ["incumbent", "successor", "malformed", "terminal", "expired"];
@@ -862,4 +860,37 @@ async fn containment_and_default_both_use_bulk_renewal() {
         }
         store.database.drop().await.unwrap();
     }
+}
+
+#[test]
+fn lifecycle_batch_preserves_incumbent_fence_and_absolute_deadline() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "admission".into(),
+        MajorOpKind::StopAgent,
+        "member".into(),
+        0,
+    )
+    .unwrap();
+    lease.deadline_at_ms = 5_300;
+    let claim = LifecycleLeaseClaim {
+        resource: LifecycleResource::Agent,
+        resource_id: "agent".into(),
+        status: "stopping".into(),
+        lease,
+    };
+    let claims = [claim.clone()];
+    let groups = lifecycle_renewal_sets("member", &claims, 2_000).unwrap();
+    let renewed = &groups[&LifecycleResource::Agent][0].1.lease;
+    let key = |lease: &ActiveOpLease| lease.effect_keys("agent").supervisor_operation_key("close");
+    let mut expected = claim.lease.clone();
+    expected.lease_until_ms = 5_300;
+    assert_eq!(renewed, &expected);
+    assert_eq!(key(renewed), key(&claim.lease));
+    assert!(lifecycle_renewal_sets("other", &claims, 2_000).is_err());
+    assert!(lifecycle_renewal_sets("member", &claims, 5_000)
+        .unwrap()
+        .is_empty());
 }
