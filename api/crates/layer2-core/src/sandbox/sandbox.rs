@@ -73,6 +73,25 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
+    /// The pinned image to apply after the current same-image revival.
+    pub fn pending_followup_update(&self) -> Option<&str> {
+        self.lifecycle
+            .pending_followup_update
+            .as_ref()
+            .map(super::lifecycle::PendingFollowupUpdate::as_str)
+    }
+
+    /// Load the follow-up pin from the verified lifecycle metadata for this Sandbox.
+    pub fn hydrate_pending_followup_update(
+        &mut self,
+        stored: Option<String>,
+    ) -> Result<(), SandboxModelError> {
+        self.lifecycle.pending_followup_update = stored
+            .map(super::lifecycle::PendingFollowupUpdate::try_from)
+            .transpose()?;
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if let Some(execution) = self.work.execution {
             execution.validate()?;
