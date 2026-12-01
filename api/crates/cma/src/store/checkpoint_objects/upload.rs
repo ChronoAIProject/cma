@@ -92,7 +92,16 @@ async fn existing_stage(
         .await
         .map_err(|_| unavailable("checkpoint archive stage lookup failed"))?
     else {
-        return Ok(None);
+        let deleted = store
+            .tombstones
+            .find_one(doc! { "_id": &candidate.id })
+            .await
+            .map_err(|_| unavailable("checkpoint archive deletion fence is unavailable"))?;
+        return if deleted.is_some() {
+            Err(rejected("snapshot export stage was deleted"))
+        } else {
+            Ok(None)
+        };
     };
     publication::verify_active(store, &candidate.sandbox_id).await?;
     let recorded = read_manifest(row)?;
