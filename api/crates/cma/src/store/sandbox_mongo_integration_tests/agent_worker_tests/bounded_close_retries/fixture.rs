@@ -187,6 +187,11 @@ impl Fixture {
         // Keep ownership traffic out of the legacy writer's command counters.
         let scoped = readback
             .clone()
+            .prepare_bounded_admission(std::slice::from_ref(&agent.id))
+            .await
+            .unwrap()
+            .with_bounded_close_retries(true)
+            .with_retry_single_marker(true)
             .enable_agent_ownership("worker".into())
             .await
             .unwrap();

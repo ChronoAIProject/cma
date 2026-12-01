@@ -12,10 +12,11 @@ use layer3_adapter::wire::v4::{
     WorktreeTarget,
 };
 
-struct CleanupReceiver {
+pub(super) struct CleanupReceiver {
     inspection: adapter::RuntimeInspection,
     stopped: Mutex<Vec<StopAgentRequest>>,
     purged: Mutex<Vec<PurgeAgentSlotRequest>>,
+    pub(super) failure: Mutex<Option<adapter::AdapterError>>,
 }
 
 #[async_trait::async_trait]
@@ -42,6 +43,9 @@ impl adapter::SandboxAdapter for CleanupReceiver {
     ) -> adapter::Result<PurgeAgentSlotResponse> {
         assert_eq!(*handle, self.inspection.observation.handle);
         self.purged.lock().unwrap().push(request.clone());
+        if let Some(error) = self.failure.lock().unwrap().clone() {
+            return Err(error);
+        }
         Ok(PurgeAgentSlotResponse::new(
             request.authority_fence,
             PurgeAgentSlotReceipt {
@@ -58,6 +62,9 @@ impl adapter::SandboxAdapter for CleanupReceiver {
     ) -> adapter::Result<StopAgentResponse> {
         assert_eq!(*handle, self.inspection.observation.handle);
         self.stopped.lock().unwrap().push(request.clone());
+        if let Some(error) = self.failure.lock().unwrap().clone() {
+            return Err(error);
+        }
         Ok(StopAgentResponse::new(
             request.authority_fence,
             StopAgentReceipt {
@@ -95,7 +102,7 @@ impl adapter::SandboxAdapter for CleanupReceiver {
     }
 }
 
-fn cleanup_worker(
+pub(super) fn cleanup_worker(
     f: &Fixture,
     runtime: &layer2_core::sandbox::RuntimeBinding,
     runtime_identity: &RuntimeIdentity,
@@ -135,9 +142,13 @@ fn cleanup_worker(
         },
         stopped: Mutex::new(Vec::new()),
         purged: Mutex::new(Vec::new()),
+        failure: Mutex::new(None),
     });
     let store = Arc::new(f.scoped.clone());
     let registry = Arc::new(crate::sandbox::LiveAgentRegistry::default());
+    let mut config = AgentWorkerConfig::new("worker", "bounded-close-retry")
+        .with_ownership(Some(f.coordinator.clone()));
+    config.retry_delay = Duration::from_secs(1);
     let worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
@@ -147,13 +158,12 @@ fn cleanup_worker(
             operations: AgentOperationService::new(store.clone(), registry.clone()),
             registry,
         },
-        AgentWorkerConfig::new("worker", "bounded-close-retry")
-            .with_ownership(Some(f.coordinator.clone())),
+        config,
     );
     (worker, receiver)
 }
 
-async fn run_numbered_cleanup(
+pub(super) async fn run_numbered_cleanup(
     f: &Fixture,
     worker: &Arc<AgentWorker>,
 ) -> Result<Outcome, ExecError> {
@@ -190,6 +200,52 @@ async fn run_numbered_cleanup(
         })
         .await
         .unwrap()
+}
+
+pub(super) async fn failure_worker(
+    f: &mut Fixture,
+    operation: MajorOpKind,
+) -> (Arc<AgentWorker>, Arc<CleanupReceiver>) {
+    let sandbox = f
+        .readback
+        .get_sandbox(&f.agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let runtime = sandbox.runtime.as_ref().unwrap();
+    let home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let identity = RuntimeIdentity {
+        sandbox_id: sandbox.id.to_string(),
+        generation: runtime.provision_generation.unwrap(),
+        home_identity: home.identity().unwrap(),
+        boot_id: runtime.boot_id.clone().unwrap(),
+    };
+    let (worker, receiver) = cleanup_worker(f, runtime, &identity);
+    if operation == MajorOpKind::DeleteAgent {
+        assert_eq!(
+            run_numbered_cleanup(f, &worker).await.unwrap(),
+            Outcome::Published
+        );
+        let stopped = f.readback.get_agent(&f.agent.id).await.unwrap().unwrap();
+        assert_eq!(stopped.status, AgentStatus::Stopped);
+        let at = layer2_core::now_rfc3339();
+        f.store
+            .schedule_agent_delete(AgentDeleteRequest {
+                target: AgentControlTarget::from(&stopped),
+                requested_at: at.clone(),
+            })
+            .await
+            .unwrap();
+        f.agent = f.claim(&at).await;
+    }
+    assert_eq!(f.agent.operation_lease().unwrap().op_kind, operation);
+    (worker, receiver)
 }
 
 #[tokio::test]

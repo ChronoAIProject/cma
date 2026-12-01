@@ -247,3 +247,97 @@ async fn repeated_failure_unknown_commit_uses_full_receipt_without_appending() {
     );
     f.cleanup().await;
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn numbered_cleanup_publishes_first_and_changed_classes_once() {
+    use super::cleanup_fixture::{failure_worker, run_numbered_cleanup};
+    use crate::sandbox::worker::fenced_timeout::Outcome;
+    use layer2_core::sandbox::store::AGENT_RUNTIME_LEDGER_HOLD;
+    use layer3_adapter::AdapterError;
+
+    for operation in [MajorOpKind::StopAgent, MajorOpKind::DeleteAgent] {
+        let mut f = Fixture::without_retained_failure(500).await;
+        let (worker, receiver) = failure_worker(&mut f, operation).await;
+        let id = f.agent.id.clone();
+        let initial_head = f.agent.conversation.last_seq;
+        let mut head = initial_head;
+        let mut previous_tail = None;
+        for (error, class, appended) in [
+            (
+                AdapterError::Unavailable("fixture cleanup transport refused".into()),
+                "agent_cleanup_unavailable",
+                true,
+            ),
+            (
+                AdapterError::Unavailable("fixture cleanup transport refused again".into()),
+                "agent_cleanup_unavailable",
+                false,
+            ),
+            (
+                AdapterError::RuntimeLedgerHold("fixture cleanup ledger held".into()),
+                AGENT_RUNTIME_LEDGER_HOLD,
+                true,
+            ),
+        ] {
+            let before = f.readback.get_agent(&id).await.unwrap().unwrap();
+            if let Some(delay) = (UNIX_EPOCH
+                + Duration::from_secs(seconds_from_rfc3339(&before.work.ready_at).unwrap()))
+            .duration_since(std::time::SystemTime::now())
+            .ok()
+            {
+                tokio::time::sleep(delay).await;
+            }
+            *receiver.failure.lock().unwrap() = Some(error);
+            let (audit, consumed) = scans::isolated_test(reads::isolated_test(async {
+                assert_eq!(
+                    run_numbered_cleanup(&f, &worker).await.unwrap(),
+                    Outcome::RetryScheduled,
+                );
+                (
+                    scans::snapshot(ScanCaller::WorkerPublication(operation), true),
+                    reads::snapshot(AGENT_LOG),
+                )
+            }))
+            .await;
+            assert_eq!(audit[0], u64::from(appended), "{operation:?}/{class}");
+            if appended {
+                assert!(consumed[2] >= before.conversation.last_seq);
+            } else {
+                assert!((1..=2).contains(&consumed[2]));
+            }
+
+            let after = f.readback.get_agent(&id).await.unwrap().unwrap();
+            let row = f.row().await;
+            let retry = row.get_document("agent_control_retry").unwrap();
+            assert_eq!(retry.get_str("failure_class").unwrap(), class);
+            assert_eq!(after.status, before.status);
+            assert_eq!(after.revision, before.revision + 1);
+            assert_eq!(after.work.attempts, before.work.attempts + 1);
+            assert!(after.work.ready_at > after.updated_at);
+            head += u64::from(appended);
+            assert_eq!(after.conversation.last_seq, head);
+            let marker = f
+                .readback
+                .agent_log_entry(&id, head)
+                .await
+                .unwrap()
+                .unwrap();
+            let content = serde_json::to_value(&marker.kind).unwrap();
+            assert_eq!(content["failure"]["class"], class);
+            if !appended {
+                assert_eq!(previous_tail.as_ref(), Some(&marker));
+            }
+            previous_tail = Some(marker);
+        }
+        assert_eq!(
+            f.store
+                .agent_log
+                .count_documents(doc! {"agent_id": id.as_str()})
+                .await
+                .unwrap(),
+            initial_head + 2,
+        );
+        f.cleanup().await;
+    }
+}

@@ -259,3 +259,73 @@ async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
         f.cleanup().await;
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn numbered_cleanup_reaches_the_log_limit_through_the_worker() {
+    use super::cleanup_fixture::{failure_worker, run_numbered_cleanup};
+    use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
+    use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::{
+        fill_normal_capacity, fingerprint,
+    };
+
+    for operation in [MajorOpKind::StopAgent, MajorOpKind::DeleteAgent] {
+        let mut f = Fixture::without_retained_failure(100).await;
+        let (worker, receiver) = failure_worker(&mut f, operation).await;
+        f.agent = fill_normal_capacity(&f.store, f.agent, false).await;
+        let before = f.agent.clone();
+        let id = &before.id;
+        let head = before.conversation.last_seq;
+        assert_eq!(head, 10_000);
+        let retained = fingerprint(&f.readback, id, head).await;
+        *receiver.failure.lock().unwrap() = Some(layer3_adapter::AdapterError::Unavailable(
+            "fixture capacity cleanup transport refused".into(),
+        ));
+        let (result, scan) = scans::isolated_test(async {
+            let result = run_numbered_cleanup(&f, &worker).await;
+            (
+                result,
+                scans::snapshot(ScanCaller::CapacitySettlement(operation), true),
+            )
+        })
+        .await;
+        assert_eq!(scan[0], 1, "{operation:?}");
+        assert_eq!(scan[1], head);
+        let saved = f.readback.get_agent(id).await.unwrap().unwrap();
+        assert_eq!(saved.status, before.status);
+        assert_eq!(fingerprint(&f.readback, id, head).await, retained);
+        let count = f
+            .store
+            .agent_log
+            .count_documents(doc! {"agent_id": id.as_str()})
+            .await
+            .unwrap();
+        match result {
+            Err(ExecError::Store(SandboxStoreError::AgentLogCapacityExceeded)) => {
+                assert_eq!(saved.work, before.work);
+                assert_eq!(saved.revision, before.revision);
+                assert_eq!(saved.conversation.last_seq, head);
+                assert_eq!(count, head);
+            }
+            Ok(Outcome::RetryScheduled) => {
+                assert_eq!(saved.work.attempts, before.work.attempts + 1);
+                assert_eq!(saved.revision, before.revision + 1);
+                assert_eq!(saved.conversation.last_seq, head + 1);
+                assert_eq!(count, head + 1);
+                let marker = f
+                    .readback
+                    .agent_log_entry(id, head + 1)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(matches!(
+                    marker.kind,
+                    AgentLogKind::LifecycleCapacityExhausted { failure }
+                        if failure.class == layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE
+                ));
+            }
+            result => panic!("unexpected numbered cleanup outcome for {operation:?}: {result:?}"),
+        }
+        f.cleanup().await;
+    }
+}
