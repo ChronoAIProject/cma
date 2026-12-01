@@ -77,13 +77,16 @@ impl ProviderHostedControlTransport {
     ) -> crate::Result<HostedMutationReceipt> {
         if let Some(router) = &self.owner_router {
             if let Some(request) = mutation.control_request() {
-                dispatch.record_request_started();
                 if let Some(response) = router.route_v4(handle, &request).await {
-                    let receipt = HostedMutationReceipt::from(response?);
+                    let response = match response {
+                        Ok(response) => response,
+                        Err(error) => return Err(error),
+                    };
+                    dispatch.record_request_started();
+                    let receipt = HostedMutationReceipt::from(response);
                     control_correlation::validate_mutation(mutation, &receipt)?;
                     return Ok(receipt);
                 }
-                dispatch.clear();
             }
         }
         if self.binding(handle).await?.sandbox_id != provenance.runtime.sandbox_id {
