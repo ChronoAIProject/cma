@@ -355,6 +355,9 @@ pub enum SandboxEventKind {
     Failed {
         failure: TypedFailure,
     },
+    /// Retained wire evidence validated by the persistence reader.
+    #[serde(untagged, skip_deserializing)]
+    Historical(serde_json::Value),
 }
 
 impl SandboxEventKind {
@@ -365,7 +368,8 @@ impl SandboxEventKind {
         match self {
             Self::WorkStepCompleted { .. }
             | Self::WorkStepFailed { .. }
-            | Self::CheckpointSealed { .. } => false,
+            | Self::CheckpointSealed { .. }
+            | Self::Historical(_) => false,
             Self::StatusChanged { from, to } => !retired_status(*from) && !retired_status(*to),
             Self::RuntimeRecoveryAdmitted {
                 previous_status, ..
