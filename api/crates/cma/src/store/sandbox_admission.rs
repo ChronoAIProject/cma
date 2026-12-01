@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionReplay, SandboxAdmissionResult, SandboxAdmissionStore,
     SandboxLimitClass, SandboxStoreError,
@@ -18,7 +19,9 @@ use super::sandbox_transactions::{
     atomic_create::{create_admission_context, insert_create_with_guard},
     ApplyError as CreateApplyError,
 };
-use super::sandboxes::{admitted_sandbox_document, read_sandbox_admission_replay};
+use super::sandboxes::{admitted_sandbox_document, read_sandbox, read_sandbox_admission_replay};
+use super::work_schema::sandbox_phase_filter;
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 
 mod canary;
 mod catalogue;
@@ -29,6 +32,24 @@ mod retry;
 mod runtime_image_origin;
 
 const REPLAY_CANDIDATE_LIMIT: i64 = 2;
+
+impl MongoSandboxStore {
+    pub(crate) async fn read_executing_create(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        let phase = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
+        let row = self
+            .sandboxes
+            .find_one(doc! {"$and": [phase,
+                {"$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]}}
+            ]})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        row.as_ref().map(read_sandbox).transpose()
+    }
+}
 pub(super) enum AdmissionError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
@@ -312,6 +333,7 @@ where
         CreateApplyError::Driver(error) => classify_insert(error),
         CreateApplyError::Domain(error) => AdmissionError::Domain(error),
     })?;
+    sandbox.hydrate_operation_lease(Some(ctx.lease));
     store
         .sandbox_events
         .insert_one(event_document(&event).map_err(AdmissionError::Domain)?)

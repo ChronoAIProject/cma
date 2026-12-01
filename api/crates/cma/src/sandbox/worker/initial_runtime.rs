@@ -1,22 +1,95 @@
 //! Transfer an exact installation proof while adopting the initial runtime.
 use std::time::SystemTime;
 
-use layer2_core::sandbox::{Sandbox, SandboxStoreError, SandboxWorkStep};
-use layer3_adapter::{AdapterError, InstallRequest, RuntimeAdoptionRequest, RuntimeHandle};
-
-use super::{support::adapter_failure, SandboxWorker};
-use crate::sandbox::{
-    runtime_attachment::validate_bound_inspection, runtime_mapping::sandbox_spec,
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{
+    Sandbox, SandboxCredentialAuthority, SandboxStatus, SandboxStoreError, SandboxWorkStep,
+};
+use layer3_adapter::wire::v4::{
+    BootstrapRuntimePayload, BootstrapRuntimeRequest, BootstrapRuntimeResponse, CommandPlan,
+    CredentialPlan, MutationProvenance, RuntimeIdentity, WorkspacePlan,
+};
+use layer3_adapter::{
+    AdapterError, RuntimeAdoptionRequest, RuntimeCredential, RuntimeHandle, RuntimeStatusRequest,
 };
 
-pub(super) fn installation_request(sandbox: &Sandbox) -> Option<InstallRequest> {
-    let execution = sandbox.work.execution?;
-    Some(InstallRequest::with_timeouts(
-        format!("sandbox-install-v1:{}", sandbox.id),
-        sandbox.profile.content.software_install_commands.clone(),
-        execution.command_timeout_seconds,
-        execution.total_timeout_seconds,
-        layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+use super::fenced_timeout::{OperationContext, OperationResource, PhaseBError};
+use super::{support::adapter_failure, SandboxWorker};
+use crate::sandbox::{
+    credential::CredentialMaterial, runtime_attachment::validate_bound_inspection,
+    runtime_mapping::sandbox_spec,
+};
+use crate::store::MongoSandboxStore;
+
+fn cold_bootstrap_request(
+    sandbox: &Sandbox,
+    ctx: &OperationContext,
+    credential: CredentialPlan,
+    workspace: WorkspacePlan,
+) -> layer3_adapter::Result<BootstrapRuntimeRequest> {
+    let invalid =
+        || AdapterError::Rejected("cold bootstrap requires exact create authority".into());
+    let lease = &ctx.lease;
+    if sandbox.status != SandboxStatus::Provisioning
+        || ctx.sandbox_id != sandbox.id
+        || ctx.resource != OperationResource::Sandbox
+        || lease.op_kind != MajorOpKind::ProvisionSandbox
+        || lease.phase != OpExecPhase::Executing
+        || lease.originating_fence() == 0
+        || lease.originating_fence() > lease.op_fence
+        || lease.op_id.is_empty()
+        || credential.custody_generation != Some(1)
+    {
+        return Err(invalid());
+    }
+
+    let binding = sandbox.runtime.as_ref().ok_or_else(invalid)?;
+    let boot_id = binding
+        .boot_id
+        .as_ref()
+        .filter(|_| binding.valid_boot_id())
+        .ok_or_else(invalid)?;
+    let generation = ctx.runtime_generation;
+    if binding.provision_generation != Some(generation) {
+        return Err(invalid());
+    }
+    let home = sandbox.lifecycle.home.as_ref().ok_or_else(invalid)?;
+    home.validate(&sandbox.id).map_err(|_| invalid())?;
+    let target = RuntimeStatusRequest {
+        sandbox_id: sandbox.id.to_string(),
+        generation,
+        home_identity: home.attachment().ok_or_else(invalid)?.identity()?,
+    };
+    target.validate()?;
+    let receiver = RuntimeIdentity {
+        sandbox_id: target.sandbox_id,
+        generation: target.generation,
+        home_identity: target.home_identity,
+        boot_id: boot_id.clone(),
+    };
+    let execution = sandbox.work.execution.ok_or_else(invalid)?;
+    execution.validate().map_err(|_| invalid())?;
+    if workspace.clone_depth != execution.clone_depth {
+        return Err(invalid());
+    }
+    Ok(BootstrapRuntimeRequest::new_v4(
+        lease.op_fence,
+        BootstrapRuntimePayload {
+            rt_op_id: ctx.keys().supervisor_operation_key("bootstrap").to_string(),
+            credential,
+            install: CommandPlan {
+                commands: sandbox.profile.content.software_install_commands.clone(),
+                timeout_seconds: execution.command_timeout_seconds,
+                total_timeout_seconds: execution.total_timeout_seconds,
+                output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+            },
+            default_workspace: workspace,
+        },
+        MutationProvenance {
+            originating_fence: lease.originating_fence(),
+            runtime: receiver,
+            workspace_id: None,
+        },
     ))
 }
 
@@ -42,6 +115,103 @@ pub(super) fn managed_desktop_creation_release(
 }
 
 impl SandboxWorker {
+    /// Complete Phase B after the allocation and the issuer return their durable results.
+    pub(in crate::sandbox) async fn execute_cold_bootstrap(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        workspace: WorkspacePlan,
+        material: CredentialMaterial,
+    ) -> Result<(BootstrapRuntimeResponse, SandboxCredentialAuthority), PhaseBError> {
+        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+        {
+            return Err(PhaseBError::CustodyLost);
+        }
+        let retry = || PhaseBError::RetryAfter(std::time::Duration::from_millis(250));
+        let current = store
+            .read_executing_create(ctx)
+            .await
+            .map_err(|_| retry())?
+            .ok_or(PhaseBError::CustodyLost)?;
+        if current.runtime.is_none() {
+            return Err(retry());
+        }
+        let authority = material.authority.clone();
+        let response = self
+            .bootstrap_initial_runtime(&current, ctx, workspace, material)
+            .await
+            .map_err(|error| match error {
+                AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
+                error => {
+                    if adapter_failure(error).is_retryable() {
+                        retry()
+                    } else {
+                        PhaseBError::Fatal
+                    }
+                }
+            })?;
+        Ok((response, authority))
+    }
+
+    /// Dispatch the owned Bootstrap only after admission, receiver binding and
+    /// credential custody have been confirmed by the creation operation.
+    async fn bootstrap_initial_runtime(
+        &self,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+        workspace: WorkspacePlan,
+        material: CredentialMaterial,
+    ) -> layer3_adapter::Result<BootstrapRuntimeResponse> {
+        if material.sandbox_id != sandbox.id
+            || material.owner != sandbox.owner
+            || material.source != sandbox.credential.source
+            || !material.matches_source()
+            || !material.matches_connection(sandbox)
+        {
+            return Err(AdapterError::Rejected(
+                "bootstrap credential custody does not match the admitted Sandbox".into(),
+            ));
+        }
+        if material.source.is_managed() {
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default();
+            let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at);
+            let expected =
+                layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
+                    .map_err(|_| {
+                        AdapterError::Rejected("invalid admitted credential scope".into())
+                    })?;
+            if material.authority.grant_fingerprint != expected
+                || expiry.is_none_or(|expiry| {
+                    expiry
+                        <= now
+                            .as_secs()
+                            .saturating_add(super::CREDENTIAL_EXPIRY_MARGIN.as_secs())
+                })
+            {
+                return Err(AdapterError::Rejected(
+                    "bootstrap requires a current credential for the admitted scope".into(),
+                ));
+            }
+        }
+        let credential = CredentialPlan {
+            value: RuntimeCredential::new(material.value.expose()),
+            custody_generation: Some(material.authority.generation),
+            github_route: material.github_route,
+        };
+        let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)?;
+        let binding = sandbox
+            .runtime
+            .as_ref()
+            .ok_or_else(|| AdapterError::Rejected("bootstrap runtime binding is absent".into()))?;
+        self.dependencies
+            .adapter
+            .bootstrap_runtime(&RuntimeHandle::new(&binding.runtime_id), &request)
+            .await
+    }
+
     pub(super) async fn initial_runtime_release(
         &self,
         sandbox: &Sandbox,
@@ -116,7 +286,8 @@ impl SandboxWorker {
         )
         .with_expected_image(&binding.runtime_version);
         let transfer = completed_digest.is_some_and(|digest| {
-            installation_request(&sandbox).is_some_and(|request| request.request_sha256 == digest)
+            sandbox.profile.content.software_install_commands.is_empty()
+                && sandbox.work.prepared_installation_digest.as_deref() == Some(digest)
         });
         let inspection_started = std::time::Instant::now();
         let next = if transfer {

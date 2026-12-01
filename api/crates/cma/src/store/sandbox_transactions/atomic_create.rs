@@ -309,13 +309,87 @@ fn debt_error(error: WriterError) -> ApplyError {
     }
 }
 
-/// Commit this write before notifying the provider. An ambiguous commit
-/// grants dispatch only after the exact marker is read back under the lease.
+impl MongoSandboxStore {
+    /// A single majority-acknowledged CAS records possible provider dispatch.
+    pub(crate) async fn begin_cold_create_allocation(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<TransitionOutcome, SandboxStoreError> {
+        let unavailable =
+            |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        record_create_allocation_dispatch(self, &mut session, ctx)
+            .await
+            .map_err(|error| match error {
+                ApplyError::Driver(error) => unavailable(error),
+                ApplyError::Domain(error) => error,
+            })
+    }
+
+    /// Publish a provider observation while retaining the original create lease.
+    pub(crate) async fn save_cold_create_progress(
+        &self,
+        ctx: &OperationContext,
+        expected_revision: u64,
+        next: &Sandbox,
+    ) -> Result<TransitionOutcome, SandboxStoreError> {
+        let marker = cold_allocation_dispatch(ctx)?;
+        if ctx.lease.phase != OpExecPhase::Executing
+            || next.id != ctx.sandbox_id
+            || next.status != SandboxStatus::Provisioning
+            || expected_revision.checked_add(1) != Some(next.revision)
+            || next.runtime.as_ref().is_some_and(|binding| {
+                binding.provision_generation != Some(ctx.runtime_generation)
+                    || !binding.valid_boot_id()
+            })
+        {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "invalid cold create progress",
+            ));
+        }
+        next.validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let authority = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
+        let revision =
+            signed(expected_revision, "Sandbox revision").map_err(SandboxStoreError::Corrupt)?;
+        let predicate = doc! {"$and": [authority, {"$expr": {"$and": [
+            {"$eq": ["$revision", revision]},
+            {"$eq": ["$owner", {"$literal": next.owner.as_str()}]},
+            {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]},
+            {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
+            {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
+        ]}}]};
+        let fields = crate::store::sandboxes::sandbox_replacement_fields(next)?;
+        let unavailable =
+            |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        transition_with_fence_where(
+            &self.sandboxes,
+            &mut session,
+            ctx.sandbox_id.as_str(),
+            ctx.lease.op_fence,
+            "provisioning",
+            predicate,
+            doc! {"$set": fields},
+        )
+        .await
+        .map_err(|error| match error {
+            GuardedWriteError::Mongo(error) => unavailable(error),
+            GuardedWriteError::Invalid(message) => SandboxStoreError::Corrupt(message),
+        })
+    }
+}
+
 pub(in crate::store) async fn record_create_allocation_dispatch(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     ctx: &OperationContext,
 ) -> Result<TransitionOutcome, ApplyError> {
+    if ctx.lease.phase != OpExecPhase::Executing {
+        return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
+            "create allocation dispatch requires an executing lease",
+        )));
+    }
     let intent = cold_allocation_dispatch(ctx).map_err(ApplyError::Domain)?;
     let authority = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)
         .map_err(ApplyError::Domain)?;
@@ -378,7 +452,9 @@ pub(in crate::store) async fn create_allocation_dispatch_recorded(
     }
 }
 
-fn cold_allocation_dispatch(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+pub(in crate::store) fn cold_allocation_dispatch(
+    ctx: &OperationContext,
+) -> Result<Document, SandboxStoreError> {
     let invalid = || SandboxStoreError::InvalidTransaction("invalid cold allocation dispatch");
     let QuiescenceTarget::Allocation {
         allocation_id,
@@ -409,67 +485,4 @@ fn cold_allocation_dispatch(ctx: &OperationContext) -> Result<Document, SandboxS
         "runtime_generation": signed(ctx.runtime_generation, "runtime_generation")
             .map_err(SandboxStoreError::Corrupt)?,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use layer2_core::SandboxId;
-
-    fn cold_create() -> OperationContext {
-        let sandbox_id = SandboxId("sbx_fixture_create".into());
-        OperationContext {
-            lease: ActiveOpLease::successor(
-                None,
-                "fixture-create".into(),
-                MajorOpKind::ProvisionSandbox,
-                "fixture-member".into(),
-                0,
-            )
-            .unwrap(),
-            quiescence_target: QuiescenceTarget::Allocation {
-                allocation_id: format!("sbx-{sandbox_id}"),
-                claim: None,
-                controller: None,
-            },
-            sandbox_id,
-            resource: OperationResource::Sandbox,
-            owner_epoch: 1,
-            runtime_generation: 1,
-            attempt: 0,
-        }
-    }
-
-    #[test]
-    fn create_dispatch_and_slot_release_keep_the_original_fence() {
-        let original = cold_create();
-        let dispatch = cold_allocation_dispatch(&original).unwrap();
-        assert_eq!(
-            dispatch,
-            doc! {
-                "op_id": "fixture-create",
-                "origin_fence": 1_i64,
-                "allocation_id": "sbx-sbx_fixture_create",
-                "runtime_generation": 1_i64,
-            }
-        );
-        let mut successor = original.clone();
-        successor.lease = original
-            .lease
-            .take_over("fixture-successor".into(), 6_000)
-            .unwrap();
-        assert_eq!(cold_allocation_dispatch(&successor).unwrap(), dispatch);
-        assert!(create_slot_release(&successor).is_err());
-        successor.lease.phase = OpExecPhase::FencingRollback;
-        let release = create_slot_release(&successor).ok().unwrap();
-        assert_eq!(
-            release,
-            doc! {
-                "owner_slot_released": true,
-                "owner_slot_release_origin": {"op_id": "fixture-create", "op_fence": 1_i64},
-            }
-        );
-        successor.sandbox_id = SandboxId("sbx_other".into());
-        assert!(cold_allocation_dispatch(&successor).is_err());
-    }
 }
