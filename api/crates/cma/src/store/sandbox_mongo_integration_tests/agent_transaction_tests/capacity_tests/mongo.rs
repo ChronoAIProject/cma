@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::{
     fill_normal_capacity, fingerprint,
 };
@@ -259,7 +260,7 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
         .unwrap();
     let closing = claim(&store, &agent.id, MINUTE).await;
     let mut closed = advance(&closing, AgentWorkStep::PublishStopped, MINUTE);
-    add_receipt(&mut closed, AgentWorkStep::CloseProcess);
+    add_receipt(&mut closed, AgentEffect::CloseProcess);
     let mut unproved = closed.clone();
     unproved.agent.work.receipts = closing.work.receipts.clone();
     assert_eq!(
@@ -318,9 +319,9 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
                 // The existing CloseProcess receipt proves the process effect.
                 change_worktree(&store, &mut publication, WorktreeStatus::Removing).await;
             }
-            AgentWorkStep::RemoveHome => add_receipt(&mut publication, AgentWorkStep::RemoveHome),
+            AgentWorkStep::RemoveHome => add_receipt(&mut publication, AgentEffect::RemoveHome),
             AgentWorkStep::RemoveWorktree => {
-                add_receipt(&mut publication, AgentWorkStep::RemoveWorktree);
+                add_receipt(&mut publication, AgentEffect::RemoveWorktree);
                 change_worktree(&store, &mut publication, WorktreeStatus::Removed).await;
                 publication.sandbox_event = Some(SandboxEventKind::WorktreeRemoved {
                     workspace_id: current.workspace_id.clone(),
@@ -460,16 +461,16 @@ fn advance(current: &Agent, next: AgentWorkStep, at: &str) -> AgentWorkMutation 
     }
 }
 
-fn add_receipt(publication: &mut AgentWorkMutation, step: AgentWorkStep) {
+fn add_receipt(publication: &mut AgentWorkMutation, effect: AgentEffect) {
     let agent = &mut publication.agent;
-    let operation_id = match step {
-        AgentWorkStep::CloseProcess => format!("agent:{}:close:v1", agent.id),
-        AgentWorkStep::RemoveHome => format!("agent:{}:home:remove:v1", agent.id),
-        AgentWorkStep::RemoveWorktree => format!("worktree:{}:remove:v1", agent.worktree_id),
+    let operation_id = match effect {
+        AgentEffect::CloseProcess => format!("agent:{}:close:v1", agent.id),
+        AgentEffect::RemoveHome => format!("agent:{}:home:remove:v1", agent.id),
+        AgentEffect::RemoveWorktree => format!("worktree:{}:remove:v1", agent.worktree_id),
         _ => panic!("unexpected cleanup receipt"),
     };
     agent.work.receipts.push(AgentWorkReceipt {
-        step,
+        effect,
         operation_id,
         request_sha256: "b".repeat(64),
         completed_at: publication.appended_at.clone(),

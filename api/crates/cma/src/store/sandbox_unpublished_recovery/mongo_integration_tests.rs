@@ -41,7 +41,7 @@ pub(in crate::store) async fn fixture(
     let mut agent = ready_agent(&sandbox, &format!("agt_{id}"));
     agent.status = AgentStatus::Paused;
     agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
+        effect: AgentEffect::OpenConversation,
         operation_id: format!("agent:{}:open:v1", agent.id),
         request_sha256: "a".repeat(64),
         completed_at: NOW.into(),

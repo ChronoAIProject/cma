@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, WorktreeRequest};
 
 pub(crate) async fn hierarchy(store: &MongoSandboxStore) -> (Agent, Sandbox, Workspace, Worktree) {
@@ -183,19 +184,19 @@ pub(crate) async fn hierarchy_with_plan(
     let open = AgentOpenRequest::new(format!("agent:{}:open:v1", current.id), options, None);
     current.work.receipts = [
         (
-            AgentWorkStep::AddWorktree,
+            AgentEffect::AddWorktree,
             add.operation_id,
             add.request_sha256,
         ),
         (
-            AgentWorkStep::MaterializeHome,
+            AgentEffect::MaterializeHome,
             home.operation_id,
             home.request_sha256,
         ),
     ]
     .into_iter()
-    .map(|(step, operation_id, request_sha256)| AgentWorkReceipt {
-        step,
+    .map(|(effect, operation_id, request_sha256)| AgentWorkReceipt {
+        effect,
         operation_id,
         request_sha256,
         completed_at: NOW.into(),
@@ -203,7 +204,7 @@ pub(crate) async fn hierarchy_with_plan(
     .collect();
     current.work.step = AgentWorkStep::OpenConversation;
     current.work.cleanup_debt = vec![AgentCleanupDebt {
-        step: AgentWorkStep::OpenConversation,
+        effect: AgentEffect::OpenConversation,
         operation_id: open.operation_id,
         request_sha256: open.request_sha256,
     }];
@@ -287,7 +288,7 @@ pub(in crate::store) fn completion(agent: &Agent, tree: &Worktree) -> AgentWorkM
     let mut next = agent.clone();
     let debt = next.work.cleanup_debt.pop().unwrap();
     next.work.receipts.push(AgentWorkReceipt {
-        step: debt.step,
+        effect: debt.effect,
         operation_id: debt.operation_id,
         request_sha256: debt.request_sha256,
         completed_at: stamp.clone(),

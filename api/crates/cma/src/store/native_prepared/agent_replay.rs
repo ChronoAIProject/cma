@@ -1,6 +1,6 @@
 //! Exact consumed preparation eligibility; effects still replay their own fences.
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxStoreError,
+    Agent, AgentEffect, AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxStoreError,
     Workspace, WorkspaceOrigin, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use layer3_adapter::{AgentHomeRequest, WorktreeRequest};
@@ -107,18 +107,18 @@ pub(in crate::store) async fn replay_proof_revision(
                 .iter()
                 .zip([
                     (
-                        AgentWorkStep::AddWorktree,
+                        AgentEffect::AddWorktree,
                         request.operation_id,
                         request.request_sha256,
                     ),
                     (
-                        AgentWorkStep::MaterializeHome,
+                        AgentEffect::MaterializeHome,
                         home.operation_id,
                         home.request_sha256,
                     ),
                 ])
-                .any(|(debt, (step, operation, digest))| {
-                    debt.step != step
+                .any(|(debt, (effect, operation, digest))| {
+                    debt.effect != effect
                         || debt.operation_id != operation
                         || debt.request_sha256 != digest
                 })

@@ -1,6 +1,6 @@
 //! Exact consumed preparation authority for one completed Open and Ready publication.
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxStoreError,
+    Agent, AgentEffect, AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxStoreError,
     Workspace, WorkspaceOrigin, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, WorktreeRequest};
@@ -110,12 +110,12 @@ pub(in crate::store) async fn open_ready_proof_revision(
     let open = AgentOpenRequest::new(format!("agent:{}:open:v1", agent.id), options, None);
     let expected = [
         (
-            AgentWorkStep::AddWorktree,
+            AgentEffect::AddWorktree,
             worktree.operation_id,
             worktree.request_sha256,
         ),
         (
-            AgentWorkStep::MaterializeHome,
+            AgentEffect::MaterializeHome,
             home.operation_id,
             home.request_sha256,
         ),
@@ -125,11 +125,11 @@ pub(in crate::store) async fn open_ready_proof_revision(
         .receipts
         .iter()
         .zip(expected)
-        .any(|(receipt, (step, id, digest))| {
-            receipt.step != step || receipt.operation_id != id || receipt.request_sha256 != digest
+        .any(|(receipt, (effect, id, digest))| {
+            receipt.effect != effect || receipt.operation_id != id || receipt.request_sha256 != digest
         })
         || agent.work.cleanup_debt.len() != 1
-        || agent.work.cleanup_debt[0].step != AgentWorkStep::OpenConversation
+        || !agent.work.cleanup_debt[0].is_open()
         || agent.work.cleanup_debt[0].operation_id != open.operation_id
         || agent.work.cleanup_debt[0].request_sha256 != open.request_sha256
     {

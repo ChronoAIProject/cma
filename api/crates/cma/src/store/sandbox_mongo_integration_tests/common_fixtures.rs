@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 
 pub(super) async fn database(prefix: &str) -> (Client, String) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
@@ -377,21 +378,21 @@ pub(super) fn ready_publication_claim(mut agent: Agent, conversation_id: &str) -
     agent.conversation.runtime_generation = Some(1);
     agent.work.receipts = [
         (
-            AgentWorkStep::AddWorktree,
+            AgentEffect::AddWorktree,
             format!("worktree:{}:add:v1", agent.worktree_id),
         ),
         (
-            AgentWorkStep::MaterializeHome,
+            AgentEffect::MaterializeHome,
             format!("agent:{}:home:create:v1", agent.id),
         ),
         (
-            AgentWorkStep::OpenConversation,
+            AgentEffect::OpenConversation,
             format!("agent:{}:open:v1", agent.id),
         ),
     ]
     .into_iter()
-    .map(|(step, operation_id)| AgentWorkReceipt {
-        step,
+    .map(|(effect, operation_id)| AgentWorkReceipt {
+        effect,
         operation_id,
         request_sha256: "a".repeat(64),
         completed_at: NOW.into(),

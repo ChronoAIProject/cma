@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentEffect;
 use super::open_ready_fixture::{retained_step_completed, seed_retained_claim};
 use super::workspace_proof_tests::prepared_claim;
 use super::*;
@@ -152,12 +153,12 @@ pub(in crate::store) fn intent(
     let mut next = agent.clone();
     next.work.cleanup_debt = vec![
         AgentCleanupDebt {
-            step: AgentWorkStep::AddWorktree,
+            effect: AgentEffect::AddWorktree,
             operation_id: worktree.operation_id,
             request_sha256: worktree.request_sha256,
         },
         AgentCleanupDebt {
-            step: AgentWorkStep::MaterializeHome,
+            effect: AgentEffect::MaterializeHome,
             operation_id: home.operation_id,
             request_sha256: home.request_sha256,
         },
@@ -183,7 +184,7 @@ pub(in crate::store) fn completion(agent: &Agent) -> AgentWorkMutation {
         .cleanup_debt
         .drain(..)
         .map(|debt| AgentWorkReceipt {
-            step: debt.step,
+            effect: debt.effect,
             operation_id: debt.operation_id,
             request_sha256: debt.request_sha256,
             completed_at: NOW.into(),
@@ -281,7 +282,7 @@ async fn native_prepared_agent_pair_refuses_changed_boot_owner_profile_home_and_
             5 => a.work.warm_conversation_id = Some("foreign".into()),
             6 => {
                 a.work.cleanup_debt = vec![AgentCleanupDebt {
-                    step: AgentWorkStep::AddWorktree,
+                    effect: AgentEffect::AddWorktree,
                     operation_id: "foreign".into(),
                     request_sha256: "e".repeat(64),
                 }]

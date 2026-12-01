@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
 use layer2_core::sandbox::{
@@ -378,7 +379,7 @@ pub(super) async fn prepare_agent_with_conversation(
         );
     }
     agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
+        effect: AgentEffect::OpenConversation,
         operation_id: open_operation.to_string(),
         request_sha256,
         completed_at: rfc3339_at(now),

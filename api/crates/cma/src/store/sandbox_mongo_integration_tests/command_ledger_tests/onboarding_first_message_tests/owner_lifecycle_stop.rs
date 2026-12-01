@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 use crate::store::agent_log_integrity::{
     audit_checkpoint, integrity_document, scan_complete_log_with_session, INTEGRITY_FIELD,
 };
@@ -74,7 +75,7 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
     assert!(current.conversation.active_turn.is_some());
     assert_eq!(current.status, AgentStatus::Working);
     current.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
+        effect: AgentEffect::OpenConversation,
         operation_id: AgentProcessAction::Open.operation_id(current.id.as_str(), 1),
         request_sha256: "a".repeat(64),
         completed_at: opened_at,
@@ -309,7 +310,7 @@ async fn claim_protected_stop(store: &MongoSandboxStore, current: Agent, at: &st
         .into_agent();
     let close = pending.close_process_request().unwrap();
     pending.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
+        effect: AgentEffect::CloseProcess,
         operation_id: close.operation_id,
         request_sha256: close.request_sha256,
         completed_at: at.into(),

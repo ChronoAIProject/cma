@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 use layer2_core::sandbox::{
     store::{AgentRestartRequest, AgentRestartSource, AgentRuntimeLineage},
     RuntimeBinding, SandboxHome,
@@ -323,8 +324,8 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
     };
     assert_eq!(pending.operation_id, dispatch.open.operation_id);
     assert!(armed.work.receipts.iter().all(|receipt| !matches!(
-        receipt.step,
-        AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess
+        receipt.effect,
+        AgentEffect::OpenConversation | AgentEffect::CloseProcess
     )));
     assert_eq!(
         store.prepare_agent_restart_dispatch(dispatch.clone()).await,
