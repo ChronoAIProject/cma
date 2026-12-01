@@ -7,10 +7,13 @@ import {
   matchesRevisionReceipt,
   revisionProfile,
   type RevisionAction,
+  type RevisionSubmission,
 } from './channelProfileRevision';
+import { eventWorkerProfileDigest } from './eventWorkerProfileDigest';
 import type { Channel } from './channelTypes';
 import { segment, serviceRequest, ServiceError, type Denied } from './client';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
+import { useRelayCapabilities } from './RelayCapabilities';
 
 export const gateway = new Cmaeg({
   baseUrl: '/api/event-gateway',
@@ -31,10 +34,10 @@ export const gateway = new Cmaeg({
 
 type Availability =
   | { kind: 'observed'; view: ChannelConfigurationView }
-  | { kind: 'loading' | 'legacy' | 'unknown' | 'conflict' | 'unavailable' };
+  | { kind: 'loading' | 'verified_address' | 'unknown' | 'conflict' | 'unavailable' };
 type Operation =
   | { kind: 'idle' }
-  | { kind: 'sending'; action: RevisionAction }
+  | { kind: 'sending' }
   | { kind: 'uncertain'; action: RevisionAction; replayConflict?: boolean }
   | { kind: 'conflict'; version: number }
   | { kind: 'refused' }
@@ -54,12 +57,14 @@ export function useChannelProfileRevision(
   denied: Denied,
   onChanged: () => void,
 ) {
+  const capabilities = useRelayCapabilities();
   const [sequence, setSequence] = useState(0);
   const readKey = JSON.stringify([
     channel.channel_id,
     channel.record_id,
     channel.version,
     channel.definition.profile_digest,
+    writable,
     sequence,
   ]);
   const [observation, setObservation] = useState<{ key: string; result: Availability }>();
@@ -98,7 +103,7 @@ export function useChannelProfileRevision(
           return;
         }
         if (error instanceof ApiError && error.status === 404) {
-          // Verify the original address independently before treating a missing view as legacy.
+          // A missing view can only indicate legacy support if its parent channel is still readable.
           try {
             const expected = currentChannel.current;
             const address = await serviceRequest<Channel>(
@@ -111,7 +116,7 @@ export function useChannelProfileRevision(
                 address.channel_id === channelId &&
                 address.version === expected.version &&
                 channelResponseMatches(expected, address)
-                  ? 'legacy'
+                  ? 'verified_address'
                   : 'unavailable',
             });
           } catch (readError) {
@@ -173,23 +178,59 @@ export function useChannelProfileRevision(
   const canBaseline = useChannelWriteGuard(baselineAvailable);
   const canPublish = useChannelWriteGuard(publishAvailable);
   const retryAvailable =
-    writable && result.kind !== 'unavailable' && operation.kind === 'uncertain';
+    writable && (view !== undefined || result.kind === 'loading') && operation.kind === 'uncertain';
   const canRetry = useChannelWriteGuard(retryAvailable);
 
-  async function send(action: RevisionAction, retry = false) {
+  const uncertainBaseline =
+    operation.kind === 'uncertain' && operation.action.kind === 'baseline'
+      ? operation.action
+      : undefined;
+  const matchingBaseline =
+    uncertainBaseline !== undefined &&
+    view !== undefined &&
+    profile !== undefined &&
+    view.channel_version > uncertainBaseline.version &&
+    revision?.current_revision === uncertainBaseline.revision &&
+    revision.profile_digest === uncertainBaseline.digest &&
+    JSON.stringify(profile) === uncertainBaseline.profile;
+  const baselineObserved =
+    matchingBaseline && revision?.baseline_complete === true && publishAvailable;
+  const baselineResumable =
+    matchingBaseline && revision?.baseline_complete === false && baselineAvailable;
+
+  async function send(
+    submission: RevisionSubmission,
+    retry = false,
+  ): Promise<'digest_unavailable' | void> {
     if (inFlight.current) return;
+    let action: RevisionAction | undefined;
     if (retry) {
-      if (!canRetry() || operation.kind !== 'uncertain' || operation.action !== action) return;
+      if (!canRetry() || operation.kind !== 'uncertain' || operation.action !== submission) return;
+      action = operation.action;
     } else if (
-      (action.kind === 'baseline' ? !canBaseline() : !canPublish()) ||
-      (action.kind === 'baseline' ? action.version : action.body.expected_version) !==
-        channel.version
+      (submission.kind === 'baseline'
+        ? !canBaseline() || (operation.kind === 'uncertain' && !baselineResumable)
+        : !canPublish() || operation.kind === 'uncertain') ||
+      (submission.kind === 'baseline' ? submission.version : submission.body.expected_version) !==
+        currentChannel.current.version
     )
       return;
     const controller = new AbortController();
     inFlight.current = controller;
-    setOperation({ kind: 'sending', action });
+    setOperation({ kind: 'sending' });
     try {
+      if (!action && submission.kind === 'publish') {
+        const digest = await eventWorkerProfileDigest(submission.body.profile);
+        if (controller.signal.aborted) return;
+        // The channel and its write authority can change while Web Crypto prepares the request.
+        if (!canPublish() || submission.body.expected_version !== currentChannel.current.version) {
+          setOperation({ kind: 'idle' });
+          return;
+        }
+        action = { ...submission, digest };
+      }
+      action ??= submission.kind === 'baseline' ? submission : undefined;
+      if (!action) return;
       const options = { signal: controller.signal };
       const next =
         action.kind === 'baseline'
@@ -202,6 +243,7 @@ export function useChannelProfileRevision(
       if (controller.signal.aborted) return;
       if (!matchesRevisionReceipt(action, channelId, next)) {
         setOperation({ kind: 'uncertain', action });
+        if (action.kind === 'baseline') refresh();
         return;
       }
       setConfirmedVersion(next.version);
@@ -210,6 +252,10 @@ export function useChannelProfileRevision(
       refresh();
     } catch (error) {
       if (controller.signal.aborted) return;
+      if (!action) {
+        setOperation({ kind: 'idle' });
+        return 'digest_unavailable';
+      }
       const inaccessible = refusal(error, denied);
       if (error instanceof ApiError && error.status === 409 && error.code === 'conflict') {
         setOperation(
@@ -231,31 +277,40 @@ export function useChannelProfileRevision(
         refresh();
       } else {
         setOperation({ kind: 'uncertain', action });
+        if (action.kind === 'baseline') refresh();
       }
     } finally {
       inFlight.current = null;
     }
   }
 
-  const baselineObserved =
-    operation.kind === 'uncertain' &&
-    operation.action.kind === 'baseline' &&
-    view !== undefined &&
-    profile !== undefined &&
-    view.channel_version > operation.action.version &&
-    revision?.baseline_complete === true;
+  const availability =
+    result.kind === 'verified_address'
+      ? capabilities.status === 'loading'
+        ? 'loading'
+        : capabilities.sourceFeatures &&
+            !capabilities.sourceFeatures.includes('channel_configuration_view_v1')
+          ? 'legacy'
+          : 'unknown'
+      : result.kind === 'observed' && !view
+        ? 'conflict'
+        : result.kind;
 
   return {
-    observation: result.kind === 'observed' && !view ? { kind: 'conflict' as const } : result,
+    availability,
     view,
     profile,
     operation,
     receipt,
     baselineAvailable,
     baselineObserved,
+    baselineResumable,
     retryAvailable,
     publishAvailable,
-    refresh,
+    refresh: () => {
+      if (result.kind === 'verified_address') capabilities.retry?.();
+      refresh();
+    },
     send,
     clearOperation: () => setOperation({ kind: 'idle' }),
   };

@@ -3,7 +3,7 @@ import type { Channel } from '../../src/services/channelTypes';
 import { localOwner, teamChannel } from './eventGateway';
 
 export const oldDigest = `sha256:${'a'.repeat(64)}`;
-export const newDigest = `sha256:${'b'.repeat(64)}`;
+export const newDigest = 'sha256:6f6634e298d510e4ba5ae75645e28f7374b1aa01f11cae5d73d443681ec48420';
 export const channelProfile: EventWorkerProfile = {
   schema_version: 1,
   metadata: {

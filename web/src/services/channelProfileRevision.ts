@@ -53,19 +53,16 @@ export function revisionProfile(
   return undefined;
 }
 
-export type RevisionAction =
-  | {
-      kind: 'baseline';
-      version: number;
-      revision: number;
-      digest: string;
-    }
-  | {
-      kind: 'publish';
-      body: RevisionRequest;
-      revision: number;
-      digest: string;
-    };
+type Baseline = {
+  kind: 'baseline';
+  version: number;
+  revision: number;
+  digest: string;
+  profile: string;
+};
+type Publication = { kind: 'publish'; body: RevisionRequest; revision: number };
+export type RevisionSubmission = Baseline | Publication;
+export type RevisionAction = Baseline | (Publication & { digest: string });
 
 export function matchesRevisionReceipt(
   action: RevisionAction,
@@ -78,7 +75,6 @@ export function matchesRevisionReceipt(
     receipt.version > (baseline ? action.version : action.body.expected_version) &&
     receipt.profile_revision === action.revision + (baseline ? 0 : 1) &&
     receipt.baseline_complete &&
-    isProfileDigest(receipt.profile_digest) &&
-    (baseline ? receipt.profile_digest === action.digest : receipt.profile_digest !== action.digest)
+    receipt.profile_digest === action.digest
   );
 }

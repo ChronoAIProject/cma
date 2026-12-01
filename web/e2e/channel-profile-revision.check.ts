@@ -22,6 +22,7 @@ for (const width of [390, 1600]) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       let channel = structuredClone(revisionChannel);
+      const baselineVersions: number[] = [];
       const writes: unknown[] = [];
       const inspections: { partition: string | null; consumer: string | null }[] = [];
       const paths = {
@@ -42,6 +43,27 @@ for (const width of [390, 1600]) {
       await page.route('**/api/event-gateway/**', async (route) => {
         const request = route.request();
         const url = new URL(request.url());
+        if (
+          request.method() === 'POST' &&
+          url.pathname === paths.channel + '/profile-revisions/baseline'
+        ) {
+          const expectedVersion = (request.postDataJSON() as { expected_version: number })
+            .expected_version;
+          baselineVersions.push(expectedVersion);
+          if (expectedVersion === 3) {
+            channel = { ...channel, version: 4 };
+            return route.fulfill({ status: 503, json: { title: 'Baseline enumeration failed' } });
+          }
+          channel = { ...channel, version: 5 };
+          return route.fulfill({
+            json: {
+              ...publicationReceipt,
+              version: 5,
+              profile_revision: 1,
+              profile_digest: oldDigest,
+            },
+          });
+        }
         if (request.method() === 'PUT' && url.pathname === paths.channel + '/profile-revisions') {
           writes.push(request.postDataJSON());
           if (writes.length === 1) {
@@ -55,7 +77,7 @@ for (const width of [390, 1600]) {
               },
             };
             await written;
-            return route.abort('failed');
+            return route.fulfill({ json: { ...publicationReceipt, profile_digest: oldDigest } });
           }
           return route.fulfill({ json: publicationReceipt });
         }
@@ -70,7 +92,16 @@ for (const width of [390, 1600]) {
           if (url.pathname.endsWith('/v1/channels'))
             return route.fulfill({ json: { items: [channel], next_cursor: null } });
           if (url.pathname === paths.channel + '/configuration-view')
-            return route.fulfill({ json: configurationView(channel) });
+            return route.fulfill({
+              json:
+                channel.version < 5
+                  ? configurationView(
+                      channel,
+                      'baseline_required',
+                      'profile_revision_baseline_required',
+                    )
+                  : configurationView(channel),
+            });
           if (url.pathname === paths.channel + '/partition') {
             const partition = url.searchParams.get('partition_key');
             const consumer = url.searchParams.get('consumer_id');
@@ -148,6 +179,31 @@ for (const width of [390, 1600]) {
       expect(writes).toEqual([]);
 
       const prepare = panel.getByRole('button', { name: 'Prepare future partition configuration' });
+      const confirmBaseline = panel.getByRole('button', { name: 'Confirm partition baseline' });
+      const consent = panel.getByRole('checkbox');
+      await expect(confirmBaseline).toHaveAttribute('aria-disabled', 'true');
+      await consent.focus();
+      await page.keyboard.press('Space');
+      await confirmBaseline.focus();
+      await page.keyboard.press('Enter');
+      await expect(
+        panel.getByText('Continue recording the baseline at channel version 4.'),
+      ).toBeVisible();
+      await expect(panel.getByRole('button', { name: 'Retry original baseline' })).toBeFocused();
+      await expect(consent).not.toBeChecked();
+      await expect(prepare).toHaveCount(0);
+      expect(baselineVersions).toEqual([3]);
+      await consent.focus();
+      await page.keyboard.press('Space');
+      const continueBaseline = panel.getByRole('button', {
+        name: 'Confirm continuing the baseline',
+      });
+      await continueBaseline.focus();
+      await page.keyboard.press('Enter');
+      await expect(panel.getByText(/Baseline confirmed at channel version 5/)).toBeVisible();
+      await expect(confirmBaseline).toBeFocused();
+      expect(baselineVersions).toEqual([3, 4]);
+
       await expect(prepare).toBeVisible();
       await prepare.focus();
       await page.keyboard.press('Enter');
@@ -174,7 +230,8 @@ for (const width of [390, 1600]) {
       await expect(panel.getByRole('heading', { name: 'Publication receipt' })).toBeVisible();
       await expect(publish).toBeFocused();
       await expect(panel.getByText('Channel version 8 · Profile revision 2')).toBeVisible();
-      expect(writes).toEqual([revisionRequest, revisionRequest]);
+      const publication = { ...revisionRequest, expected_version: 5 };
+      expect(writes).toEqual([publication, publication]);
 
       await checkPartition('existing');
       await expect(panel.getByText(/Independent observation/)).toBeVisible();

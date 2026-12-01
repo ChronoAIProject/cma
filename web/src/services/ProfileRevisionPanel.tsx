@@ -17,6 +17,7 @@ import {
   type RevisionDraft,
 } from './ProfileRevisionFields';
 import { useChannelProfileRevision } from './useChannelProfileRevision';
+import type { ChannelConfigurationView } from '../api-client/cmaeg/types';
 import './ProfileRevisionPanel.css';
 
 const availabilityText: Record<string, string> = {
@@ -47,6 +48,14 @@ export function ProfileRevisionPanel(props: Props) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [visited, setVisited] = useState(false);
+  const owner = object(props.channel.definition.owner);
+  const identity = JSON.stringify([
+    props.subject,
+    props.channel.channel_id,
+    props.channel.record_id,
+    owner.subject,
+    owner.kind,
+  ]);
   return (
     <section className="profile-revision-panel" aria-labelledby={id}>
       <h2 id={id}>Future partition configuration</h2>
@@ -62,7 +71,7 @@ export function ProfileRevisionPanel(props: Props) {
         {open ? 'Hide configuration and partition check' : 'Show configuration and partition check'}
       </Button>
       <div id={`${id}-details`} hidden={!open}>
-        {visited ? <ProfileRevisionEditor {...props} /> : null}
+        {visited ? <ProfileRevisionEditor key={identity} {...props} /> : null}
       </div>
     </section>
   );
@@ -70,12 +79,12 @@ export function ProfileRevisionPanel(props: Props) {
 
 function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }: Props) {
   const state = useChannelProfileRevision(channel, subject, writable, denied, onChanged);
-  const { view, profile, operation, receipt, observation } = state;
+  const { view, profile, operation, receipt } = state;
   const revision = view?.profile_revision;
   const [draft, setDraft] = useState<RevisionDraft>();
   const [key, setKey] = useState('');
-  const [baselineConsent, setBaselineConsent] = useState<number>();
-  const baselineConfirmed = baselineConsent === channel.version;
+  const [baselineConsent, setBaselineConsent] = useState<ChannelConfigurationView>();
+  const baselineConfirmed = view !== undefined && baselineConsent === view;
   const [baselineStarted, setBaselineStarted] = useState(false);
   const [error, setError] = useState<string>();
   const errorId = useId();
@@ -83,6 +92,9 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
   const busy = operation.kind === 'sending';
   const uncertain = operation.kind === 'uncertain';
   const locked = busy || uncertain;
+  const uncertainBaseline = uncertain && operation.action.kind === 'baseline';
+  const baselineEditable = state.baselineAvailable && (!locked || state.baselineResumable);
+  const resumeConfirmed = state.baselineResumable && baselineConfirmed;
   const staleDraft = draft !== undefined && draft.version !== channel.version;
   const fields = revision?.editable_fields ?? draft?.fields ?? [];
   const proposed = draft ? projectRevision(draft, fields) : undefined;
@@ -107,7 +119,7 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
   }
 
   function baseline() {
-    if (!state.baselineAvailable || !baselineConfirmed || locked || !revision) return;
+    if (!baselineEditable || !baselineConfirmed || !revision || !profile) return;
     setBaselineStarted(true);
     setBaselineConsent(undefined);
     void state.send({
@@ -115,6 +127,7 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
       version: channel.version,
       revision: revision.current_revision ?? 1,
       digest: revision.profile_digest,
+      profile: JSON.stringify(profile),
     });
   }
 
@@ -137,24 +150,32 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
     }
     const submittedKey = key;
     setKey('');
-    void state.send({
-      kind: 'publish',
-      body: { expected_version: draft.version, profile: proposed, agent_key: submittedKey },
-      revision: revision.current_revision,
-      digest: revision.profile_digest,
-    });
+    void state
+      .send({
+        kind: 'publish',
+        body: { expected_version: draft.version, profile: proposed, agent_key: submittedKey },
+        revision: revision.current_revision,
+      })
+      .then((result) => {
+        if (result === 'digest_unavailable') {
+          setError(
+            'The proposed configuration could not be verified. Review it before trying again.',
+          );
+          errorRef.current?.focus();
+        }
+      });
   }
 
   const availability = revision?.availability ?? 'unknown';
   const stamp = formatActivityTimestamp(view?.observed_at);
   const status =
-    observation.kind === 'loading'
+    state.availability === 'loading'
       ? 'Checking publishing availability…'
-      : observation.kind === 'legacy'
+      : state.availability === 'legacy'
         ? 'This gateway only provides saved configuration. Publishing availability is unverified.'
-        : observation.kind === 'unavailable'
+        : state.availability === 'unavailable'
           ? 'The channel configuration is unavailable.'
-          : observation.kind === 'conflict'
+          : state.availability === 'conflict'
             ? 'The channel and its configuration view differ. Refresh before making changes.'
             : revision &&
                 (availability === 'ready' || availability === 'baseline_required') &&
@@ -247,7 +268,9 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
           The operation result is unconfirmed.{' '}
           {operation.replayConflict
             ? 'The service reported a conflict for the original request. Review the refreshed channel configuration.'
-            : 'Retry the original request.'}{' '}
+            : state.baselineResumable || state.baselineObserved
+              ? 'The original baseline receipt is still unavailable.'
+              : 'Retry the original request.'}{' '}
           {operation.action.kind === 'publish'
             ? 'Leaving this channel clears the key needed for an exact retry.'
             : ''}
@@ -272,35 +295,37 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
               type="checkbox"
               checked={baselineConfirmed}
               onFocus={() => setBaselineStarted(true)}
-              aria-disabled={locked || !state.baselineAvailable}
+              aria-disabled={!baselineEditable}
               onChange={(event) => {
-                if (!locked && state.baselineAvailable)
-                  setBaselineConsent(event.target.checked ? channel.version : undefined);
+                if (baselineEditable) setBaselineConsent(event.target.checked ? view : undefined);
               }}
             />
-            Record the current configuration for existing assignments.
+            {state.baselineResumable
+              ? `Continue recording the baseline at channel version ${channel.version}.`
+              : 'Record the current configuration for existing assignments.'}
           </label>
           <Button
             variant="outline"
             aria-disabled={
               !state.baselineObserved &&
-              (uncertain && operation.action.kind === 'baseline'
-                ? !state.retryAvailable
-                : !state.baselineAvailable || !baselineConfirmed || locked)
+              !resumeConfirmed &&
+              (uncertainBaseline ? !state.retryAvailable : !baselineEditable || !baselineConfirmed)
             }
             onFocus={() => setBaselineStarted(true)}
             onClick={() => {
               if (state.baselineObserved) state.clearOperation();
-              else if (uncertain && operation.action.kind === 'baseline')
-                void state.send(operation.action, true);
+              else if (resumeConfirmed) baseline();
+              else if (uncertainBaseline) void state.send(operation.action, true);
               else baseline();
             }}
           >
             {state.baselineObserved
               ? 'Continue with the observed baseline'
-              : uncertain && operation.action.kind === 'baseline'
-                ? 'Retry original baseline'
-                : 'Confirm partition baseline'}
+              : resumeConfirmed
+                ? 'Confirm continuing the baseline'
+                : uncertainBaseline
+                  ? 'Retry original baseline'
+                  : 'Confirm partition baseline'}
           </Button>
           {state.baselineObserved ? (
             <p role="status">
