@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home};
 use crate::sandbox::store::{
     CommandRevivalStore, SandboxEventStore, SandboxLifecycleCommandResult, SandboxTransaction,
     SandboxTransactionStore,
@@ -30,8 +32,10 @@ async fn pending() -> (
     let revision = parent.revision;
     parent.status = SandboxStatus::Paused;
     parent.runtime = None;
-    parent.lifecycle.checkpoints.latest =
-        Some(crate::sandbox::lifecycle_test_support::checkpoint(1, NOW));
+    parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+    parent.lifecycle.runtime_generation_high_water =
+        parent.lifecycle.runtime_generation_high_water.max(1);
+    parent.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
     parent.revision += 1;
     parent.validate().unwrap();
     store.save_sandbox(revision, parent).await.unwrap();
@@ -64,8 +68,17 @@ async fn transaction(
     let expected_revision = parent.revision;
     let event_at = crate::now_rfc3339();
     let from = parent.status;
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(&event_at).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        format!("{}:revision:{}", parent.id, parent.revision),
+        MajorOpKind::ReviveSandbox,
+        "in-memory".into(),
+        now_ms,
+    )
+    .unwrap();
     parent
-        .begin_revive(SandboxReviveCause::AgentMessage, event_at.clone())
+        .begin_revive(SandboxReviveCause::AgentMessage, event_at.clone(), lease)
         .unwrap();
     SandboxTransaction::SaveSandboxAndAppend {
         command_revival: Some(proof),
@@ -388,11 +401,12 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
     let revision = parent.revision;
     parent.status = SandboxStatus::Active;
     parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
+    parent.runtime.as_mut().unwrap().provision_generation =
+        Some(parent.lifecycle.runtime_generation_high_water);
     let at = crate::now_rfc3339();
     parent
         .transition(SandboxStatus::Pausing, at.clone(), None)
         .unwrap();
-    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1000;
     parent.hydrate_operation_lease(ActiveOpLease::successor(
         parent.operation_lease(),
