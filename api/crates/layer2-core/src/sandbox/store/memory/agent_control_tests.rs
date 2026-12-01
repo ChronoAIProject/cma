@@ -4,11 +4,11 @@ use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use crate::sandbox::store::{
     AgentAdmissionStore, AgentControlResult, AgentControlStore, AgentControlStoreError,
     AgentControlTarget, AgentDeleteRequest, AgentLogStore, AgentStopRequest, AgentStore,
-    AgentWorkMutation, AgentWorkerStore, SandboxEventStore, SandboxStoreError, VersionedWorktree,
+    AgentWorkMutation, SandboxEventStore, SandboxStoreError, VersionedWorktree,
 };
 use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentStopReason, AgentWorkStep, SandboxEventKind,
-    TypedFailure, WorktreeStatus,
+    Agent, AgentLogKind, AgentStatus, AgentStopReason, SandboxEventKind, TypedFailure,
+    WorktreeStatus,
 };
 
 use super::agent_admission_tests::{admission, created, ready_store, NOW};
@@ -20,7 +20,6 @@ mod retirement_stop_tests;
 mod stop;
 
 const MINUTE: &str = "2026-09-05T00:01:00Z";
-const TWO_MINUTES: &str = "2026-09-05T00:02:00Z";
 
 fn stop_request(agent: &Agent, reason: AgentStopReason) -> AgentStopRequest {
     AgentStopRequest {
@@ -52,7 +51,8 @@ fn replace_worktree_status(store: &InMemorySandboxStore, agent: &Agent, status: 
 
 fn terminal_agent(mut agent: Agent, status: AgentStatus) -> Agent {
     agent.status = status;
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.settle(NOW.into());
+    agent.hydrate_operation_lease(None);
     agent.requested_stop_reason = None;
     agent.stop_reason = None;
     agent.stopped_at = None;
@@ -83,21 +83,15 @@ fn terminal_agent(mut agent: Agent, status: AgentStatus) -> Agent {
     agent
 }
 
-fn all_work_steps() -> [AgentWorkStep; 14] {
-    [
-        AgentWorkStep::AddWorktree,
-        AgentWorkStep::MaterializeHome,
-        AgentWorkStep::OpenConversation,
-        AgentWorkStep::PublishReady,
-        AgentWorkStep::PublishConnection,
-        AgentWorkStep::DispatchFirstMessage,
-        AgentWorkStep::FenceInteraction,
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::PublishStopped,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-        AgentWorkStep::PublishDeleted,
-        AgentWorkStep::None,
-    ]
+fn claim_control(store: &InMemorySandboxStore, mut agent: Agent, worker: &str) -> (Agent, String) {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let admitted = agent.operation_lease().unwrap();
+    let acquired_at = admitted.lease_until_ms;
+    let lease = admitted.take_over(worker.into(), acquired_at).unwrap();
+    let appended_at =
+        crate::rfc3339_at(UNIX_EPOCH + Duration::from_millis(u64::try_from(acquired_at).unwrap()));
+    agent.hydrate_operation_lease(Some(lease));
+    replace_agent(store, agent.clone());
+    (agent, appended_at)
 }

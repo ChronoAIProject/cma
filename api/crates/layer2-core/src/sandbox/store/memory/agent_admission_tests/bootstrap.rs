@@ -1,10 +1,11 @@
 use super::*;
 use crate::resource_access::{ResourceAccessStore, ResourceTarget};
 use crate::sandbox::agent_io::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::store::{
     AgentStartupPublication, AgentStartupReady, AgentWorkerStore, WorktreeStore,
 };
-use crate::sandbox::{AgentWorkStep, WorktreeStatus};
+use crate::sandbox::WorktreeStatus;
 
 async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     let store = ready_store(2).await;
@@ -14,7 +15,7 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     let reference = crate::profiles::WorkspaceProfileRef::new(
         workspace.profile.id.clone(),
         workspace.profile.revision,
@@ -24,7 +25,16 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
         operation_id: "bootstrap-one".into(),
     };
     parent.status = SandboxStatus::Provisioning;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
+    parent.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "bootstrap-one".into(),
+        MajorOpKind::ProvisionSandbox,
+        "bootstrap-worker".into(),
+        (crate::seconds_from_rfc3339(NOW).unwrap() * 1000)
+            .try_into()
+            .unwrap(),
+    ));
     parent.profile.content.workspace_profiles = vec![reference];
     drop(state);
     let mut request = admission("unused");
@@ -53,7 +63,7 @@ async fn bootstrap_admission_reserves_one_real_agent_and_unresolved_worktree_bef
             != matches!(right, AgentAdmissionResult::Created(_))
     );
     let creation = left.creation();
-    assert_eq!(creation.agent.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(creation.agent.status, AgentStatus::Starting);
     assert!(creation.worktree.base_commit.is_empty());
     assert!(creation.agent.conversation.conversation_id.is_none());
     let parent = store
@@ -389,7 +399,7 @@ async fn bootstrap_ready_workspace_still_waits_for_parent_activation_without_bin
         state.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Provisioning;
     }
     let creation = created(store.admit_agent(request).await.unwrap());
-    assert_eq!(creation.agent.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(creation.agent.status, AgentStatus::Starting);
     assert!(creation.worktree.base_commit.is_empty());
     let parent = store
         .get_sandbox(&creation.agent.sandbox_id)
@@ -455,7 +465,12 @@ async fn bootstrap_workspace_claim_waits_without_mutation_until_installation_can
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, WorkspaceWorkStep::Prepare);
+    assert_eq!(claimed.status, WorkspaceStatus::Preparing);
+    assert!(claimed
+        .work
+        .lease
+        .as_ref()
+        .is_some_and(|lease| lease.holder == "workspace-worker"));
     assert_eq!(claimed.work.attempts, 0);
     assert_eq!(claimed.revision, original.revision + 1);
     assert!(claimed.failed.is_none());

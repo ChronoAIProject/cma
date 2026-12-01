@@ -7,8 +7,8 @@ use layer3_adapter::runtime_ledger_retirement::{
 };
 
 use super::{
-    Agent, AgentSkillInstallStatus, AgentStatus, AgentWorkStep, SandboxHierarchyRecord,
-    SandboxModelError, WorktreeStatus,
+    Agent, AgentSkillInstallStatus, AgentStatus, SandboxHierarchyRecord, SandboxModelError,
+    WorktreeStatus,
 };
 
 impl SandboxHierarchyRecord {
@@ -260,10 +260,7 @@ fn settled(agent: &Agent) -> bool {
             .deleted_at
             .as_deref()
             .is_some_and(|at| crate::seconds_from_rfc3339(at).is_some())
-        && agent.work.step == AgentWorkStep::None
-        && agent.work.lease.is_none()
-        && agent.work.cleanup_debt.is_empty()
-        && agent.work.cleanup_not_before.is_none()
+        && agent.work.is_settled()
         && agent.work.worktree_recoveries.is_empty()
         && agent
             .work

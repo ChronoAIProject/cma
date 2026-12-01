@@ -47,17 +47,14 @@ fn stalled_reopen(revive: bool) -> SandboxUnpublishedRecoverySnapshot {
         .conversation
         .queued_messages
         .push(QueuedAgentMessage::new(1, "retained owner input".into(), NOW.into()).unwrap());
+    let kind = if revive {
+        MajorOpKind::ReviveSandbox
+    } else {
+        MajorOpKind::UpdateSandboxImage
+    };
     held.sandbox
-        .work
-        .schedule(SandboxWorkStep::RunLifecycleOperation, NOW.into());
-    let fence = held
-        .sandbox
-        .work
-        .claim(HOLDER.into(), NOW, END.into())
-        .unwrap();
-    held.sandbox
-        .retry_lifecycle(END.into(), HOLDER, fence, NOW.into())
-        .unwrap();
+        .hydrate_operation_lease(Some(recovery_fixture_lease(kind)));
+    held.sandbox.work.ready_at = END.into();
     held.sandbox.work.attempts = 4036;
     held.sandbox.validate().unwrap();
     held
@@ -119,12 +116,14 @@ fn stalled_reopen_requires_prior_retry_exact_phase_and_no_worker_authority() {
             match case {
                 0 => held.sandbox.work.attempts = 0,
                 1 => {
-                    held.sandbox
-                        .work
-                        .claim(HOLDER.into(), END, "2026-09-05T02:00:00Z".into())
-                        .unwrap();
+                    held.sandbox.work.next_fence += 1;
+                    held.sandbox.work.lease = Some(crate::sandbox::SandboxWorkLease {
+                        holder: HOLDER.into(),
+                        fence: held.sandbox.work.next_fence - 1,
+                        expires_at: "2026-09-05T02:00:00Z".into(),
+                    });
                 }
-                2 => held.sandbox.work.step = SandboxWorkStep::None,
+                2 => held.sandbox.hydrate_operation_lease(None),
                 3 => held.sandbox.runtime = None,
                 4 | 5 => match held.sandbox.lifecycle.operation.as_mut().unwrap() {
                     SandboxLifecycleOperation::Revive { phase, .. } => {
@@ -215,11 +214,14 @@ fn reopen_worker_claim_after_native_inspection_invalidates_recovery_snapshot() {
     let held = stalled_reopen(true);
     let requested = request(held.clone());
     let mut claimed = held;
-    claimed
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(END).unwrap()).unwrap() * 1000;
+    let lease = claimed
         .sandbox
-        .work
-        .claim(HOLDER.into(), END, "2026-09-05T02:00:00Z".into())
+        .in_flight_operation()
+        .unwrap()
+        .take_over("replacement-worker".into(), now_ms)
         .unwrap();
+    claimed.sandbox.hydrate_operation_lease(Some(lease));
     assert!(matches!(
         apply_unpublished_runtime_recovery(&claimed, &requested),
         Err(SandboxStoreError::Conflict)

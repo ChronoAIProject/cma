@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::ids::{AgentId, SandboxId, SubjectId};
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{agent, log, sandbox, IDLE_AT, NOW};
 use crate::sandbox::store::{
     AgentStore, PageRequest, SandboxEventStore, SandboxImageRotationRequest,
@@ -9,7 +10,7 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::{
     inactivity_pause_notice, Agent, AgentStatus, Sandbox, SandboxEvent, SandboxEventKind,
-    SandboxLifecycleOperation, SandboxStatus, SandboxWorkStep,
+    SandboxRotationIdentity, SandboxStatus,
 };
 
 use super::InMemorySandboxStore;
@@ -227,13 +228,13 @@ async fn inactivity_pause_uses_every_live_agents_exact_newest_log_and_appends_st
         scheduled.lifecycle.paused_notice.as_deref(),
         Some(inactivity_pause_notice(900).as_str())
     );
-    assert_eq!(scheduled.work.step, SandboxWorkStep::RunLifecycleOperation);
-    let Some(SandboxLifecycleOperation::Pause { authority, .. }) =
-        scheduled.lifecycle.operation.as_ref()
-    else {
-        panic!("inactivity did not schedule a pause operation");
-    };
-    assert_eq!(authority.requested_at, NOW);
+    let lease = scheduled
+        .in_flight_operation()
+        .expect("inactivity pause must have numbered custody");
+    value
+        .validate_operation_successor(lease, MajorOpKind::PauseSandbox)
+        .unwrap();
+    assert_eq!(scheduled.updated_at, NOW);
 
     assert_eq!(
         store.sandbox_events(&value.id, 0, 10).await.unwrap(),
@@ -403,18 +404,21 @@ async fn image_rotation_captures_all_live_identity_in_order_and_excludes_termina
     let rotated = store.get_sandbox(&value.id).await.unwrap().unwrap();
     assert_eq!(rotated.status, SandboxStatus::Rotating);
     assert_eq!(rotated.revision, value.revision + 1);
-    assert_eq!(rotated.work.step, SandboxWorkStep::RunLifecycleOperation);
-    let Some(SandboxLifecycleOperation::ImageRotation {
-        authority,
-        target_runtime_version,
-        identity,
-        ..
-    }) = rotated.lifecycle.operation.as_ref()
-    else {
-        panic!("image drift did not schedule a rotation operation");
-    };
-    assert_eq!(authority.requested_at, NOW);
-    assert_eq!(target_runtime_version, TARGET_IMAGE);
+    let lease = rotated
+        .in_flight_operation()
+        .expect("image update must have numbered custody");
+    value
+        .validate_operation_successor(lease, MajorOpKind::UpdateSandboxImage)
+        .unwrap();
+    assert_eq!(rotated.updated_at, NOW);
+    assert_eq!(rotated.admitted_runtime_update_target(), Some(TARGET_IMAGE));
+    let unchanged_agents = [
+        store.get_agent(&later.id).await.unwrap().unwrap(),
+        store.get_agent(&terminal.id).await.unwrap().unwrap(),
+        store.get_agent(&earlier.id).await.unwrap().unwrap(),
+    ];
+    assert_eq!(unchanged_agents, [later, terminal, earlier]);
+    let identity = SandboxRotationIdentity::capture(&rotated, &unchanged_agents).unwrap();
     assert_eq!(identity.sandbox_id, value.id);
     assert_eq!(identity.owner, value.owner);
     assert_eq!(identity.profile_id, value.profile.id);

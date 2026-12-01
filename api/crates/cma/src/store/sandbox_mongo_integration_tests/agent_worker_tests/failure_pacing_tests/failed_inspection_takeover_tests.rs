@@ -199,28 +199,30 @@ async fn observe_takeover(
     assert_eq!(second.get_agent(&agent.id).await.unwrap().unwrap(), parked);
 
     if interrupt_retry {
-        use crate::store::child_writer_claims::{persist, ChildWriterClaim};
+        use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+        use layer2_core::sandbox::lifecycle::MajorOpKind;
         let second_authority = second_manager.acquire(&agent.id).await?.unwrap();
-        let now = SystemTime::now();
-        let ready = layer2_core::rfc3339_at(now);
-        let expires = layer2_core::rfc3339_at(now + Duration::from_secs(18 * 60));
-        let mut claim = parked.clone();
-        claim.work.lease = None;
-        claim
-            .work
-            .claim("queued".into(), &ready, expires.clone())
-            .unwrap();
-        claim.revision += 1;
+        let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+        let buckets = [shard];
+        let scope = WorkScope {
+            member_instance_id: &second_authority.token.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
+        let candidate = ScopedCandidate {
+            id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+            shard_id: shard,
+            placement_revision: scope.placement_revision,
+        };
         assert!(
-            !second_authority
-                .run(persist(
-                    &second,
-                    parked.revision,
-                    ChildWriterClaim::Agent(Box::new(claim))
-                ))
+            second_authority
+                .run(second.claim_scoped_agent_control(&scope, &candidate, SystemTime::now()))
                 .await?
-                .unwrap(),
-            "claim transaction itself refuses a parked step"
+                .unwrap()
+                .is_none(),
+            "claim transaction itself refuses the parked Stop operation"
         );
         assert!(crate::store::agent_inspection_park::recovery::consume(
             &second.agents,
@@ -229,23 +231,20 @@ async fn observe_takeover(
         )
         .await
         .unwrap());
-        let claimed = second_authority
-            .run(second.claim_agent_work(&agent.id, "interrupted", ready, expires))
+        let (claimed, parent, _, _, lease, status, _) = second_authority
+            .run(second.claim_scoped_agent_control(&scope, &candidate, SystemTime::now()))
             .await?
             .unwrap()
             .unwrap();
-        assert_eq!(claimed.work.step, step);
-        let parent = second
-            .get_sandbox(&agent.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
+        assert_eq!(status, AgentStatus::Stopping);
+        assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+        assert_eq!(lease.owner_member, second_authority.token.instance_id);
         let binding = parent.runtime.as_ref().unwrap();
         let mut changed_binding = binding.clone();
         changed_binding.boot_id = Some("b".repeat(32));
         assert_eq!(
             second_authority
-                .run(second.confirm_agent_inspection(&claimed, &changed_binding))
+                .run(second.confirm_agent_inspection(&claimed, &lease, &changed_binding))
                 .await
                 .unwrap(),
             Err(SandboxStoreError::Conflict)
@@ -261,7 +260,7 @@ async fn observe_takeover(
             .unwrap();
         assert_eq!(
             second_authority
-                .run(second.confirm_agent_inspection(&claimed, binding))
+                .run(second.confirm_agent_inspection(&claimed, &lease, binding))
                 .await
                 .unwrap(),
             Err(SandboxStoreError::Conflict)
