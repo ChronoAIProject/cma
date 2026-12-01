@@ -5,7 +5,10 @@ use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStoreError, AgentControlTarget, AgentDeleteRequest,
     AgentStopRequest,
 };
-use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason, SandboxStatus};
+use layer2_core::sandbox::{
+    lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState},
+    Agent, AgentStatus, AgentStopReason, SandboxStatus,
+};
 use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
@@ -353,8 +356,13 @@ fn validate_receipt(
     let request_status_matches = match &receipt.request {
         ControlRequest::Stop(request) => request.target.expected_status.is_live(),
         ControlRequest::Delete(request) => matches!(
-            request.target.expected_status,
-            AgentStatus::Stopped | AgentStatus::Failed
+            // Some live statuses can be deleted only under a Paused parent.
+            // The admission transaction checks the actual parent state.
+            admit(
+                AdmissionState::new(SandboxStatus::Paused),
+                AdmissionRequest::DeleteAgent(request.target.expected_status),
+            ),
+            AdmissionDecision::Admit | AdmissionDecision::Preempt
         ),
     };
     if receipt.document_schema_version != DOCUMENT_SCHEMA_VERSION
