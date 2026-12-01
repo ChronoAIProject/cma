@@ -125,11 +125,21 @@ impl InMemorySandboxStore {
                 .iter()
                 .any(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }))
                 || state
-                    .agent_startup
-                    .get(&agent.id)
-                    .is_some_and(|startup| startup.first_command.is_some());
+                    .agent_commands
+                    .values()
+                    .any(|command| command.receipt.envelope.agent_id == agent.id);
             let mut candidate = state.clone();
-            if let Some(kind) = admission.initialize_reused_agent(&mut agent, has_input)? {
+            let first_event = admission.initialize_reused_agent(&mut agent, has_input)?;
+            if let Some(kind) = first_event.clone() {
+                if let (Some(input), Some(retained)) = (
+                    &admission.first_message,
+                    &mut agent.conversation.first_message,
+                ) {
+                    retained.desktop = input.desktop;
+                }
+                if agent.status == crate::sandbox::AgentStatus::Ready {
+                    agent.work.step = crate::sandbox::AgentWorkStep::None;
+                }
                 candidate
                     .agent_logs
                     .get_mut(&agent.id)
@@ -141,13 +151,19 @@ impl InMemorySandboxStore {
                         kind,
                     });
                 candidate.agents.insert(agent.id.clone(), agent.clone());
-                super::startup_commands::stage_pending_command(&mut candidate, &admission, &agent)?;
+                super::startup_commands::admit_first_command(&mut candidate, &admission, &agent)?;
+                agent = candidate.agents[&agent.id].clone();
             }
-            if matches!(admission.origin, AgentOrigin::Trigger { .. }) {
+            if reuse_existing
+                || first_event.is_some()
+                || matches!(admission.origin, AgentOrigin::Trigger { .. })
+            {
                 candidate.agent_reuse_bindings.insert(
                     (admission.owner.clone(), admission.creation_key.clone()),
-                    (agent.id.clone(), admission.fingerprint()?),
+                    (agent.id.clone(), reuse_fingerprint(&admission)?),
                 );
+            }
+            if matches!(admission.origin, AgentOrigin::Trigger { .. }) {
                 let mut next_sandbox = sandbox.clone();
                 let revival = next_sandbox
                     .record_creation_admission_with_managed_runtime(
@@ -323,11 +339,10 @@ fn replay_agent_admission(
             "Agent reuse binding target is missing".into(),
         ));
     }
-    if binding
-        .as_ref()
-        .is_some_and(|(_, fingerprint)| admission.fingerprint().ok().as_ref() != Some(fingerprint))
-    {
-        return Err(SandboxStoreError::AgentCreationConflict);
+    if let Some((_, fingerprint)) = &binding {
+        if &reuse_fingerprint(admission)? != fingerprint {
+            return Err(SandboxStoreError::AgentCreationConflict);
+        }
     }
     if let Some(existing) = state
         .agents
@@ -367,4 +382,114 @@ fn replay_agent_admission(
         return Ok(Some(AgentAdmissionResult::Existing(creation)));
     }
     Ok(None)
+}
+
+fn reuse_fingerprint(admission: &AgentAdmission) -> Result<String, SandboxStoreError> {
+    crate::profiles::content_digest(&(
+        admission.fingerprint()?,
+        admission.first_message.as_ref().map(|first| first.purpose),
+    ))
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn startup_probe_and_exclusion_distinguish_a_takeover() {
+    use crate::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use crate::sandbox::store::{
+        AgentWorkDiscovery, AgentWorkerStore, PendingAgentWork, StartupWorkFilter,
+    };
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        time::SystemTime,
+    };
+
+    let store = super::agent_admission_tests::ready_store(2).await;
+    let admission = super::agent_admission_tests::admission("startup-probe");
+    let created = store.admit_agent(admission).await.unwrap();
+    let agent = &created.creation().agent;
+    let parent = BTreeSet::from([agent.sandbox_id.clone()]);
+    let held = BTreeSet::from([agent.id.clone()]);
+    let buckets = [crate::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "initial",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let now = SystemTime::now();
+    let none = BTreeSet::new();
+    let probe = AgentWorkDiscovery::new(&none, StartupWorkFilter::Probe(&agent.sandbox_id));
+    let exclude = AgentWorkDiscovery::new(&held, StartupWorkFilter::Exclude(&parent));
+    assert!(store
+        .due_in(&scope, now, None, 1, probe)
+        .await
+        .unwrap()
+        .candidates
+        .is_empty());
+    super::startup_commands::bind_fixture_runtime(
+        store.lock().sandboxes.get_mut(&agent.sandbox_id).unwrap(),
+    );
+    let page = store.due_in(&scope, now, None, 1, probe).await.unwrap();
+    assert_eq!(page.candidates.len(), 1);
+    assert!(store
+        .due_in(&scope, now, None, 1, exclude)
+        .await
+        .unwrap()
+        .candidates
+        .is_empty());
+    let cooldowns = BTreeMap::from([(
+        agent.id.clone(),
+        PendingAgentWork::from_agent(agent).unwrap(),
+    )]);
+    let cooling = AgentWorkDiscovery {
+        acquisition_cooldowns: Some(&cooldowns),
+        ..probe
+    };
+    assert!(store
+        .due_in(&scope, now, None, 1, cooling)
+        .await
+        .unwrap()
+        .candidates
+        .is_empty());
+    let first = store
+        .claim_in(&scope, &page.candidates[0], now, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    store
+        .lock()
+        .agent_startup
+        .get_mut(&agent.id)
+        .unwrap()
+        .lease
+        .as_mut()
+        .unwrap()
+        .lease_until_ms = 0;
+    let different = WorkScope {
+        member_instance_id: "takeover",
+        ..scope
+    };
+    assert!(store
+        .due_in(&different, now, None, 1, probe)
+        .await
+        .unwrap()
+        .candidates
+        .is_empty());
+    let due = store
+        .due_in(&different, now, None, 1, exclude)
+        .await
+        .unwrap();
+    let second = store
+        .claim_in(&different, &due.candidates[0], now, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.lease.op_fence, first.lease.op_fence + 1);
+    assert_eq!(
+        second.lease.originating_fence(),
+        first.lease.originating_fence()
+    );
 }

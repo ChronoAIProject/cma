@@ -1,6 +1,8 @@
 use super::*;
 use crate::store::agent_admission::ApplyError;
-use crate::store::agent_log_segments::admission::first_message::{command_error, command_ids};
+use crate::store::agent_log_segments::admission::first_message::{
+    command_error, command_ids_at, startup_lease,
+};
 use crate::store::agents::startup_operation_id;
 use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
 use cma_am_mongo_primitives::guarded_update;
@@ -64,9 +66,21 @@ pub(in crate::store) async fn attach(
         sandbox_created_at: parent.created_at.clone(),
         policy_revision: policy.as_ref().map_or(0, |policy| policy.revision),
     };
-    let operation_id =
-        startup_operation_id(&admission.origin, &admission.owner, &admission.creation_key);
-    let ids = command_ids(&operation_id, agent);
+    let startup = startup_lease(store, agent, session).await?;
+    if startup.as_ref().map(|lease| lease.op_fence) != startup_fence {
+        return Err(conflict());
+    }
+    let operation_id = startup.as_ref().map_or_else(
+        || startup_operation_id(&admission.origin, &admission.owner, &admission.creation_key),
+        |lease| lease.op_id.clone(),
+    );
+    let ids = command_ids_at(
+        &operation_id,
+        startup
+            .as_ref()
+            .map_or(1, |lease| lease.originating_fence()),
+        agent,
+    );
     let (mut binding, request) = match launch {
         Some(launch) => TriggerFirstMessageBinding::prepare(
             launch, admission, agent, &parent, fence, owner, ids,
@@ -128,7 +142,12 @@ pub(in crate::store) async fn attach(
             return Err(conflict());
         }
     }
-    if let Some(launch) = launch {
+    if let Some((launch, protocol)) = launch.and_then(|launch| {
+        launch
+            .input_protocol
+            .as_ref()
+            .map(|protocol| (launch, protocol))
+    }) {
         let launches = super::super::durability::majority_collection::<Document>(
             &store.client.database(&store.agents.namespace().db),
             "trigger_launches",
@@ -136,7 +155,6 @@ pub(in crate::store) async fn attach(
         let revision = super::super::sandbox_mongo::signed(launch.revision, "Launch revision")
             .map_err(corrupt)?;
         let next_revision = revision.checked_add(1).ok_or_else(conflict)?;
-        let protocol = launch.input_protocol.as_ref().ok_or_else(conflict)?;
         let changed = launches.update_one(doc! {"_id":launch.id.as_str(), "revision":revision, "trigger_input_binding_sha256":{"$exists":false},
         "trigger_input_protocol":record_bson(protocol).map_err(corrupt)?},
         doc! {"$set":{"trigger_input_binding_sha256":binding.digest().map_err(corrupt)?,

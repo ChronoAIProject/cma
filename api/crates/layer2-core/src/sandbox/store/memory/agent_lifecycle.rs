@@ -19,20 +19,33 @@ pub(super) fn verify_startup_replay(
     admission: &AgentAdmission,
 ) -> Result<(), SandboxStoreError> {
     let Some(startup) = state.agent_startup.get(agent) else {
-        return Ok(());
+        let retained = state
+            .agents
+            .get(agent)
+            .and_then(|agent| agent.conversation.first_message.as_ref());
+        return if admission.first_message.as_ref().is_none_or(|expected| {
+            retained.is_some_and(|first| {
+                first.purpose == expected.purpose && first.payload_sha256 == expected.payload_sha256
+            })
+        }) {
+            Ok(())
+        } else {
+            Err(SandboxStoreError::AgentCreationConflict)
+        };
     };
     let purpose = startup
         .first_command
         .as_ref()
-        .filter(|(key, _, _)| key == &admission.creation_key)
-        .map(|(_, first, _)| first.purpose);
+        .filter(|first| first.admission_key == admission.creation_key)
+        .map(|first| first.input.purpose);
     if purpose != admission.first_message.as_ref().map(|first| first.purpose) {
         return Err(SandboxStoreError::AgentCreationConflict);
     }
-    if let Some((_, _, record)) = &startup.first_command {
-        let id = &record.receipt.envelope.command_id;
-        let released = state.agent_commands.get(id).map(|command| &command.receipt);
-        if released != startup.publication.as_ref().map(|_| &record.receipt) {
+    if let Some(first) = &startup.first_command {
+        let id = &first.record.receipt.envelope.command_id;
+        if state.agent_commands.get(id).map(|command| &command.receipt)
+            != Some(&first.record.receipt)
+        {
             return Err(SandboxStoreError::Corrupt(
                 "startup command custody disagrees with admission".into(),
             ));
@@ -62,15 +75,9 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let mut entries: Vec<_> = state
             .agents
             .values()
-            .filter(|agent| startup::is_due(&state, agent, &now, now_ms))
             .filter(|agent| {
-                filter.startup.includes(agent) && !filter.receiver_holds.contains(&agent.id)
-            })
-            .filter(|agent| {
-                !filter
-                    .acquisition_cooldowns
-                    .and_then(|work| work.get(&agent.id))
-                    .is_some_and(|work| PendingAgentWork::from_agent(agent).as_ref() == Some(work))
+                startup::is_due(&state, agent, &now, now_ms)
+                    && startup::includes(&state, agent, filter)
             })
             .filter_map(|agent| {
                 let candidate = ScopedCandidate {
@@ -122,19 +129,17 @@ impl AgentWorkerStore for InMemorySandboxStore {
                 return None;
             }
             let startup = state.agent_startup.get_mut(&claim.agent.id)?;
-            if startup.publication.is_some()
-                || !startup::lease_matches(&startup.lease, &claim.lease)
-                || startup.lease.lease_until_ms <= now
-            {
+            let lease = startup.lease.as_mut()?;
+            if !startup::lease_matches(lease, &claim.lease) || lease.lease_until_ms <= now {
                 return None;
             }
             if let Some(renew) = renew {
-                if renew != &startup.lease {
+                if renew != lease {
                     return None;
                 }
-                startup.lease = startup.lease.renew(now)?;
+                *lease = lease.renew(now)?;
             }
-            Some(startup.lease.clone())
+            Some(lease.clone())
         })();
         Ok(current)
     }

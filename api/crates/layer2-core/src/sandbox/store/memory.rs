@@ -22,6 +22,7 @@ mod agent_conversation;
 #[cfg(test)]
 mod agent_conversation_tests;
 mod agent_lifecycle;
+pub(super) use agent_lifecycle::startup::MemoryAgentStartup;
 #[cfg(test)]
 mod agent_lifecycle_tests;
 mod agent_log;
@@ -383,13 +384,13 @@ impl AgentStore for InMemorySandboxStore {
         &self,
         command: &super::super::agent_io::AdmittedAgentCommand,
     ) -> Result<(), SandboxStoreError> {
-        startup_commands::onboarding_proof(&self.lock(), command, false).map(|_| ())
+        startup_commands::bound_first_command_proof(&self.lock(), command, false).map(|_| ())
     }
     async fn trigger_execution_proof(
         &self,
         command: &super::super::agent_io::AdmittedAgentCommand,
     ) -> Result<super::super::agent_io::TriggerExecutionProof, SandboxStoreError> {
-        startup_commands::onboarding_proof(&self.lock(), command, true)
+        startup_commands::bound_first_command_proof(&self.lock(), command, true)
     }
     async fn require_legacy_first_message(&self, agent: &Agent) -> Result<(), SandboxStoreError> {
         let current = self

@@ -8,7 +8,6 @@ use crate::store::{
     },
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
 
 pub(super) struct Observation {
     store: MongoSandboxStore,
@@ -73,34 +72,9 @@ pub(super) async fn capture(
     let Some(key) = Key::capture(claimed, &row, &parent) else {
         return Ok(None);
     };
-    let operation: Option<ActiveOpLease> = row
-        .get("op_lease")
-        .filter(|value| !matches!(value, Bson::Null))
-        .filter(|value| {
-            value
-                .as_document()
-                .is_none_or(|lease| lease.contains_key("op_id"))
-        })
-        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
-        .transpose()
-        .map_err(|_| SandboxStoreError::Corrupt("invalid Agent operation lease".into()))?;
-    let completed = row
-        .get_document("startup_ready_receipt")
-        .ok()
-        .and_then(|receipt| receipt.get_str("operation_id").ok());
-    let retained_fence = row
-        .get_document("op_lease")
-        .ok()
-        .and_then(|lease| lease.get_i64("op_fence").ok())
-        .and_then(|fence| u64::try_from(fence).ok());
-    let (op_id, op_fence) = operation
-        .as_ref()
-        .map(|operation| (operation.op_id.as_str(), operation.op_fence))
-        .or_else(|| completed.zip(retained_fence))
-        // Historical observations still have the admitted Agent's immutable
-        // creation identity and the durable worker claim's fence.
-        .unwrap_or((claimed.creation_fingerprint.as_str(), lease.fence));
-    let id = observation_id(&claimed.id, op_id, op_fence, claimed.revision);
+    let (op_id, op_fence, generation) =
+        observation_operation(&row, &claimed.creation_fingerprint, lease.fence)?;
+    let id = observation_id(&claimed.id, &op_id, op_fence, generation);
     let Some(until) = now
         .timestamp_millis()
         .checked_add(HOLD_MS)
@@ -116,6 +90,7 @@ pub(super) async fn capture(
         "work_lease_fence",
         "work_lease_expires_at",
         "op_lease",
+        SETTLED_OPERATION,
         FIELD,
     ] {
         exact(&mut filter, &row, field);

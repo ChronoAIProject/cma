@@ -11,6 +11,8 @@ use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 pub(super) mod discovery;
 mod discovery_probe;
 #[cfg(test)]
+pub(super) use discovery_probe::assert_bad_startup_row_does_not_hide_next;
+#[cfg(test)]
 mod discovery_scope_tests;
 pub(in crate::store) mod ownership;
 const FIELD: &str = "worker_failure_pacing_v1";

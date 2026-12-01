@@ -1,21 +1,73 @@
 //! Startup custody and publication under the in-memory store mutex.
 use super::*;
 use crate::agent_ownership::PROTOCOL_VERSION;
+use crate::sandbox::agent_io::AdmittedAgentCommand;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::store::agent_lifecycle::MemoryAgentStartup;
+use crate::sandbox::store::AgentAdmission;
 use crate::sandbox::store::{AgentStartupClaim, AgentStartupPublication, AgentStartupReady};
-use crate::sandbox::{store::AgentAdmission, AgentOrigin};
+use crate::sandbox::FirstMessageRecord;
 use crate::sandbox::{SandboxEventKind, WorktreeStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone)]
+pub(in crate::sandbox::store) struct MemoryAgentStartup {
+    pub lease: Option<ActiveOpLease>,
+    pub first_command: Option<MemoryStartupCommand>,
+    pub publication: Option<MemoryStartupPublication>,
+}
+
+#[derive(Clone)]
+pub(in crate::sandbox::store) struct MemoryStartupCommand {
+    pub admission_key: String,
+    pub input: FirstMessageRecord,
+    pub record: AdmittedAgentCommand,
+    pub hold: Option<String>,
+    pub release_fence: Option<u64>,
+}
+
+#[derive(Clone)]
+pub(in crate::sandbox::store) struct MemoryStartupPublication {
+    lease: ActiveOpLease,
+    proof: AgentStartupReady,
+    source_tree: Worktree,
+    ready_tree: Worktree,
+    logs: [AgentLogEntry; 2],
+    event: SandboxEvent,
+}
 
 pub(super) fn is_due(state: &State, agent: &Agent, now: &str, now_ms: i64) -> bool {
     agent.status == AgentStatus::Starting
         && agent.requested_stop_reason.is_none()
         && agent.work.ready_at.as_str() <= now
-        && state.agent_startup.get(&agent.id).is_some_and(|startup| {
-            startup.publication.is_none() && startup.lease.lease_until_ms <= now_ms
-        })
+        && state
+            .agent_startup
+            .get(&agent.id)
+            .and_then(|startup| startup.lease.as_ref())
+            .is_some_and(|lease| lease.lease_until_ms <= now_ms)
         && hierarchy(state, agent, WorktreeStatus::Creating).is_some()
+}
+
+pub(super) fn includes(state: &State, agent: &Agent, filter: AgentWorkDiscovery<'_>) -> bool {
+    use crate::sandbox::store::StartupWorkFilter;
+    let unclaimed = state.agent_startup[&agent.id]
+        .lease
+        .as_ref()
+        .is_some_and(|lease| lease.owner_member == UNCLAIMED_STARTUP);
+    let included = match filter.startup {
+        StartupWorkFilter::All => true,
+        StartupWorkFilter::Exclude(ids) => !unclaimed || !ids.contains(&agent.sandbox_id),
+        StartupWorkFilter::Probe(id) => unclaimed && id == &agent.sandbox_id,
+    };
+    included
+        && (!unclaimed
+            || !(filter.receiver_holds.contains(&agent.id)
+                || filter
+                    .acquisition_cooldowns
+                    .and_then(|items| items.get(&agent.id))
+                    .is_some_and(|work| {
+                        work.control_revision == Some(agent.revision)
+                            && work.ready_at == agent.work.ready_at
+                    })))
 }
 
 pub(super) fn claim(
@@ -50,7 +102,9 @@ pub(super) fn claim(
     let Some(startup) = state.agent_startup.get_mut(&candidate.id) else {
         return Ok(None);
     };
-    let previous = &startup.lease;
+    let Some(previous) = &startup.lease else {
+        return Ok(None);
+    };
     let lease = if previous.owner_member == UNCLAIMED_STARTUP {
         ActiveOpLease::successor(
             None,
@@ -72,8 +126,11 @@ pub(super) fn claim(
     let first_command = startup
         .first_command
         .as_ref()
-        .map(|(_, _, record)| record.receipt.clone());
-    startup.lease = lease.clone();
+        .map(|first| first.record.receipt.clone());
+    let first_command_hold = startup
+        .first_command
+        .as_ref()
+        .and_then(|first| first.hold.clone());
     if worktree.base_commit.is_empty() {
         worktree.base_commit.clone_from(
             workspace
@@ -81,10 +138,15 @@ pub(super) fn claim(
                 .as_ref()
                 .expect("checked ready base"),
         );
+        worktree.revision = worktree
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
         state
             .worktrees
             .insert(worktree.id.clone(), worktree.clone());
     }
+    startup.lease = Some(lease.clone());
     Ok(Some(AgentStartupClaim {
         lease,
         receiver_epoch: None,
@@ -95,7 +157,7 @@ pub(super) fn claim(
         workspace_fence: None,
         worktree,
         first_command,
-        first_command_hold: None,
+        first_command_hold,
     }))
 }
 
@@ -109,16 +171,27 @@ pub(super) fn publish(
     let Some(startup) = state.agent_startup.get(&claim.agent.id) else {
         return Ok(Superseded);
     };
-    if startup.lease.op_fence > claim.lease.op_fence {
+    let authority = startup
+        .lease
+        .as_ref()
+        .or_else(|| startup.publication.as_ref().map(|witness| &witness.lease));
+    let Some(lease) = authority else {
+        return Ok(Superseded);
+    };
+    if lease.op_fence > claim.lease.op_fence {
         return Ok(StaleFence);
     }
-    if !lease_matches(&startup.lease, &claim.lease)
+    if !lease_matches(lease, &claim.lease)
         || claim.receiver_epoch.is_some()
-        || claim.first_command_hold.is_some()
         || startup
             .first_command
             .as_ref()
-            .map(|(_, _, record)| &record.receipt)
+            .and_then(|first| first.hold.as_ref())
+            != claim.first_command_hold.as_ref()
+        || startup
+            .first_command
+            .as_ref()
+            .map(|first| &first.record.receipt)
             != claim.first_command.as_ref()
     {
         return Ok(Superseded);
@@ -129,21 +202,32 @@ pub(super) fn publish(
         ));
     }
     if let Some(prior) = &startup.publication {
-        if prior != proof {
+        if &prior.proof != proof || prior.source_tree != claim.worktree {
             return Ok(Superseded);
         }
-        return Ok(if published_matches(state, claim, proof) {
-            Replayed
-        } else {
-            Unresolved
-        });
+        return Ok(
+            if published_matches(state, claim, prior, startup.first_command.as_ref()) {
+                Replayed
+            } else {
+                Unresolved
+            },
+        );
     }
     let now = millis(SystemTime::now());
     if !current_hierarchy(state, claim)
-        || startup.lease.lease_until_ms <= now
-        || startup.lease.deadline_at_ms <= now
+        || lease.lease_until_ms <= now
+        || lease.deadline_at_ms <= now
     {
         return Ok(Superseded);
+    }
+    let log = state
+        .agent_logs
+        .get(&claim.agent.id)
+        .ok_or(SandboxStoreError::SequenceConflict)?;
+    if u64::try_from(log.len()).ok() != Some(claim.agent.conversation.last_seq)
+        || log.last().map(|entry| entry.seq) != Some(claim.agent.conversation.last_seq)
+    {
+        return Err(SandboxStoreError::SequenceConflict);
     }
     let mut candidate = state.clone();
     let mut next = claim.agent.clone();
@@ -171,18 +255,19 @@ pub(super) fn publish(
     tree.branch.clone_from(&proof.worktree_branch);
     tree.base_commit.clone_from(&proof.worktree_base_commit);
     tree.transition(WorktreeStatus::Ready).map_err(corrupt)?;
-    if let Some((_, _, record)) = &startup.first_command {
-        let id = &record.receipt.envelope.command_id;
-        let key = (record.scope(), record.key_sha256.clone());
-        if candidate.agent_commands.contains_key(id)
-            || candidate.agent_command_keys.contains_key(&key)
+    let mut command = startup.first_command.clone();
+    if let Some(first) = &mut command {
+        let id = &first.record.receipt.envelope.command_id;
+        let key = (first.record.scope(), first.record.key_sha256.clone());
+        if first.release_fence.is_some()
+            || candidate.agent_command_keys.get(&key) != Some(id)
+            || candidate.agent_commands.get(id) != Some(&first.record)
         {
-            return Err(SandboxStoreError::Conflict);
+            return Ok(Superseded);
         }
-        candidate.agent_command_keys.insert(key, id.clone());
-        candidate.agent_commands.insert(id.clone(), record.clone());
+        first.release_fence = Some(claim.lease.op_fence);
     }
-    for kind in [
+    let kinds = [
         AgentLogKind::ConversationOpened {
             conversation_id: proof.conversation_id.clone(),
             runtime_generation: proof.runtime_generation,
@@ -191,10 +276,19 @@ pub(super) fn publish(
             from: AgentStatus::Starting,
             to: AgentStatus::Ready,
         },
-    ] {
-        append_agent_log(&mut candidate, &next.id, at.to_owned(), kind)?;
-    }
-    append_sandbox_event(
+    ];
+    let logs = std::array::from_fn(|index| AgentLogEntry {
+        agent_id: next.id.clone(),
+        seq: next.conversation.last_seq - 1 + index as u64,
+        appended_at: at.to_owned(),
+        kind: kinds[index].clone(),
+    });
+    candidate
+        .agent_logs
+        .get_mut(&next.id)
+        .ok_or(SandboxStoreError::SequenceConflict)?
+        .extend_from_slice(&logs);
+    let event = append_sandbox_event(
         &mut candidate,
         &next.sandbox_id,
         at.to_owned(),
@@ -204,12 +298,21 @@ pub(super) fn publish(
             to: AgentStatus::Ready,
         },
     )?;
-    candidate.worktrees.insert(tree.id.clone(), tree);
-    candidate
+    candidate.worktrees.insert(tree.id.clone(), tree.clone());
+    let settled = candidate
         .agent_startup
         .get_mut(&next.id)
-        .expect("copied startup")
-        .publication = Some(proof.clone());
+        .expect("copied startup");
+    settled.lease = None;
+    settled.first_command = command;
+    settled.publication = Some(MemoryStartupPublication {
+        lease: lease.clone(),
+        proof: proof.clone(),
+        source_tree: claim.worktree.clone(),
+        ready_tree: tree,
+        logs,
+        event,
+    });
     candidate.agents.insert(next.id.clone(), next);
     *state = candidate;
     Ok(Committed)
@@ -224,6 +327,7 @@ fn hierarchy<'a>(
     let workspace = state.workspaces.get(&agent.workspace_id)?;
     let worktree = state.worktrees.get(&agent.worktree_id)?;
     (sandbox.status == SandboxStatus::Active
+        && sandbox.runtime.is_some()
         && workspace.status == WorkspaceStatus::Ready
         && worktree.status == status
         && sandbox.owner == agent.owner
@@ -254,6 +358,7 @@ pub(super) fn current_hierarchy(state: &State, claim: &AgentStartupClaim) -> boo
 fn same_parents(sandbox: &Sandbox, workspace: &Workspace, claim: &AgentStartupClaim) -> bool {
     sandbox.id == claim.sandbox.id
         && sandbox.created_at == claim.sandbox.created_at
+        && sandbox.runtime.is_some()
         && sandbox.runtime == claim.sandbox.runtime
         && sandbox.lifecycle.runtime_generation_high_water
             == claim.sandbox.lifecycle.runtime_generation_high_water
@@ -262,7 +367,13 @@ fn same_parents(sandbox: &Sandbox, workspace: &Workspace, claim: &AgentStartupCl
         && workspace.resolved_commit == claim.workspace.resolved_commit
 }
 
-fn published_matches(state: &State, claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bool {
+fn published_matches(
+    state: &State,
+    claim: &AgentStartupClaim,
+    witness: &MemoryStartupPublication,
+    command: Option<&MemoryStartupCommand>,
+) -> bool {
+    let proof = &witness.proof;
     let Some(agent) = state.agents.get(&claim.agent.id) else {
         return false;
     };
@@ -276,17 +387,27 @@ fn published_matches(state: &State, claim: &AgentStartupClaim, proof: &AgentStar
         && agent.conversation.runtime_generation == Some(proof.runtime_generation)
         && hierarchy(state, agent, WorktreeStatus::Ready).is_some_and(
             |(sandbox, workspace, tree)| {
-                same_parents(sandbox, workspace, claim)
-                    && tree.path == proof.worktree_path
-                    && tree.branch == proof.worktree_branch
-                    && tree.base_commit == proof.worktree_base_commit
+                same_parents(sandbox, workspace, claim) && tree == &witness.ready_tree
             },
         )
-        && claim.first_command.as_ref().is_none_or(|receipt| {
-            state
-                .agent_commands
-                .get(&receipt.envelope.command_id)
-                .is_some_and(|command| &command.receipt == receipt)
+        && state.agent_logs.get(&agent.id).is_some_and(|log| {
+            witness.logs.iter().all(|entry| {
+                usize::try_from(entry.seq - 1)
+                    .ok()
+                    .and_then(|index| log.get(index))
+                    == Some(entry)
+            })
+        })
+        && state
+            .sandbox_events
+            .get(&agent.sandbox_id)
+            .is_some_and(|events| events.contains(&witness.event))
+        && command.is_none_or(|first| {
+            first.release_fence == Some(claim.lease.op_fence)
+                && state
+                    .agent_commands
+                    .get(&first.record.receipt.envelope.command_id)
+                    .is_some_and(|live| live.receipt == first.record.receipt)
         })
 }
 
@@ -297,6 +418,11 @@ fn valid_open(claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bool {
         .supervisor_operation_key("open_agent_complete");
     proof.agent_id == claim.agent.id
         && proof.effect_key == key.as_str()
+        && proof.open_request_sha256.len() == 64
+        && proof
+            .open_request_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         && proof.authority_fence == claim.lease.op_fence
         && claim
             .agent
@@ -343,14 +469,7 @@ pub(in crate::sandbox::store::memory) fn stage_startup(
     admission: &AgentAdmission,
     agent: &Agent,
 ) -> Result<(), SandboxStoreError> {
-    let operation_id = match &admission.origin {
-        AgentOrigin::Lifecycle { operation_id } => operation_id.clone(),
-        _ => crate::DeterministicKeyTree::ingress_scope_key(
-            agent.owner.as_str(),
-            "start_agent",
-            &admission.creation_key,
-        ),
-    };
+    let operation_id = super::super::startup_commands::startup_operation_id(admission);
     let now_ms = millis(SystemTime::now());
     let mut lease = ActiveOpLease::successor(
         None,
@@ -364,10 +483,10 @@ pub(in crate::sandbox::store::memory) fn stage_startup(
     state.agent_startup.insert(
         agent.id.clone(),
         MemoryAgentStartup {
-            lease,
+            lease: Some(lease),
             first_command: None,
             publication: None,
         },
     );
-    super::super::startup_commands::stage_pending_command(state, admission, agent)
+    super::super::startup_commands::admit_first_command(state, admission, agent)
 }

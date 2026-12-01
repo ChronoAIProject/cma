@@ -75,6 +75,8 @@ impl AgentControlStore for InMemorySandboxStore {
         let mut next = current;
         next.request_stop(request.reason, request.requested_at)
             .map_err(|_| AgentControlStoreError::Conflict)?;
+        super::startup_commands::settle_pending_startup_for_stop(&mut state, &next.id)
+            .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
         state.agents.insert(next.id.clone(), next.clone());
         Ok(AgentControlResult::Scheduled(next))
     }

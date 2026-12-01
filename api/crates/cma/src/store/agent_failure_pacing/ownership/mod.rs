@@ -39,6 +39,82 @@ pub(super) fn policy_now(store: &MongoSandboxStore) -> Bson {
     Bson::String("$$NOW".into())
 }
 
+pub(in crate::store) const SETTLED_OPERATION: &str = "agent_settled_operation";
+
+fn observation_operation(
+    row: &Document,
+    historical_creation: &str,
+    worker_fence: u64,
+) -> Result<(String, u64, u64), SandboxStoreError> {
+    let invalid = || SandboxStoreError::Corrupt("invalid Agent operation evidence".into());
+    let positive =
+        |doc: &Document, field| doc.get_i64(field).ok().filter(|n| *n > 0).map(|n| n as u64);
+    let generation = positive(row, "revision").ok_or_else(invalid)?;
+    let lease = match row.get("op_lease") {
+        None | Some(Bson::Null)
+            if [
+                SETTLED_OPERATION,
+                "startup_ready_receipt",
+                "admission_first_input",
+            ]
+            .iter()
+            .all(|field| !row.contains_key(field)) =>
+        {
+            return Ok((historical_creation.to_owned(), worker_fence, generation));
+        }
+        Some(Bson::Document(lease)) => lease,
+        _ => return Err(invalid()),
+    };
+    let fence = positive(lease, "op_fence").ok_or_else(invalid)?;
+    if lease.contains_key("op_id") {
+        let active: layer2_core::sandbox::lifecycle::ActiveOpLease =
+            mongodb::bson::deserialize_from_document(lease.clone()).map_err(|_| invalid())?;
+        if active.op_id.is_empty()
+            || active.originating_fence() == 0
+            || active.originating_fence() > fence
+        {
+            return Err(invalid());
+        }
+        return Ok((active.op_id, fence, generation));
+    }
+    let settled = row.get_document(SETTLED_OPERATION).map_err(|_| invalid())?;
+    let operation = settled.get_str("operation_id").map_err(|_| invalid())?;
+    let recorded = positive(settled, "observation_generation").ok_or_else(invalid)?;
+    if positive(settled, "op_fence") != Some(fence) || recorded > generation || operation.is_empty()
+    {
+        return Err(invalid());
+    }
+    Ok((operation.to_owned(), fence, recorded))
+}
+
+#[cfg(test)]
+#[test]
+fn settled_operation_keeps_its_own_fence_and_observation_generation() {
+    let mut row = doc! {"revision": 9_i64};
+    assert_eq!(
+        observation_operation(&row, "historical", 3).unwrap(),
+        ("historical".into(), 3, 9)
+    );
+    row.insert(
+        "startup_ready_receipt",
+        doc! {"operation_id": "startup", "proof": {"authority_fence": 1_i64}},
+    );
+    row.insert("op_lease", doc! {"op_fence": 2_i64});
+    assert!(observation_operation(&row, "historical", 3).is_err());
+    row.insert(
+        SETTLED_OPERATION,
+        doc! {"operation_id": "restart", "op_fence": 2_i64, "observation_generation": 8_i64},
+    );
+    assert_eq!(
+        observation_operation(&row, "historical", 3).unwrap(),
+        ("restart".into(), 2, 8)
+    );
+    row.insert("op_lease", doc! {"op_fence": 2_i32});
+    assert!(observation_operation(&row, "historical", 3).is_err());
+    row.remove("op_lease");
+    assert!(observation_operation(&row, "historical", 3).is_err());
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Key {

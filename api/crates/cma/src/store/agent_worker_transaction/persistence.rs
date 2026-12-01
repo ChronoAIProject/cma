@@ -25,6 +25,10 @@ pub(super) async fn read_startup_witness(
     let command_bson = record_bson(&claim.first_command).map_err(invalid_startup)?;
     let hold_bson = record_bson(&claim.first_command_hold).map_err(invalid_startup)?;
     if witness.get_str("operation_id").ok() != Some(&claim.lease.op_id)
+        || witness.get_i64("originating_fence").ok()
+            != i64::try_from(claim.lease.originating_fence()).ok()
+        || witness.get("worktree_source")
+            != Some(&record_bson(&claim.worktree).map_err(invalid_startup)?)
         || witness.get_str("owner_member").ok() != Some(&claim.lease.owner_member)
         || witness.get("receiver_epoch")
             != Some(&record_bson(&claim.receiver_epoch).map_err(invalid_startup)?)
@@ -35,6 +39,7 @@ pub(super) async fn read_startup_witness(
         || current.sandbox_id != claim.agent.sandbox_id
         || current.workspace_id != claim.agent.workspace_id
         || current.worktree_id != claim.agent.worktree_id
+        || witness.get_str("open_request_sha256").ok() != Some(&proof.open_request_sha256)
         || witness.get("proof") != Some(&proof_bson)
         || witness.get("first_command") != Some(&command_bson)
         || witness.get("first_command_hold") != Some(&hold_bson)
@@ -52,18 +57,13 @@ pub(super) async fn read_startup_witness(
     else {
         return Ok(StartupOutcome::Unresolved);
     };
-    let (sandbox, workspace, worktree) =
-        (hierarchy.sandbox, hierarchy.workspace, hierarchy.worktree);
-    if sandbox.created_at != claim.sandbox.created_at
-        || hierarchy.sandbox_fence != claim.sandbox_fence
-        || hierarchy.workspace_fence != claim.workspace_fence
-        || sandbox.runtime != claim.sandbox.runtime
-        || workspace.created_at != claim.workspace.created_at
+    let worktree = &hierarchy.worktree;
+    if !super::prepared_open_ready::same_startup_parents(&hierarchy, claim)
         || worktree.status != layer2_core::sandbox::WorktreeStatus::Ready
         || worktree.path != proof.worktree_path
         || worktree.branch != proof.worktree_branch
         || worktree.base_commit != proof.worktree_base_commit
-        || witness.get("worktree") != Some(&record_bson(&worktree).map_err(invalid_startup)?)
+        || witness.get("worktree") != Some(&record_bson(worktree).map_err(invalid_startup)?)
     {
         return Ok(StartupOutcome::Unresolved);
     }

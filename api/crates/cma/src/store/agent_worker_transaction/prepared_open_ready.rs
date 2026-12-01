@@ -63,7 +63,9 @@ pub(in crate::store) async fn startup_hierarchy(
         return Ok(None);
     };
     if sandbox.status != SandboxStatus::Active
+        || sandbox.runtime.is_none()
         || workspace.status != WorkspaceStatus::Ready
+        || workspace.resolved_commit.is_none()
         || !matches!(
             worktree.status,
             WorktreeStatus::Creating | WorktreeStatus::Ready
@@ -147,7 +149,7 @@ pub(in crate::store) async fn pin_startup_hierarchy(
     Ok(true)
 }
 
-fn parent_fence(row: &Document) -> Result<Option<u64>, GuardedWriteError> {
+pub(super) fn parent_fence(row: &Document) -> Result<Option<u64>, GuardedWriteError> {
     let lease = match row.get("op_lease") {
         None | Some(Bson::Null) => return Ok(None),
         Some(Bson::Document(lease)) => lease,
@@ -305,17 +307,19 @@ pub(in crate::store) async fn verify_startup_source(
         row.get_document("op_lease").map_err(invalid)?.clone(),
     )
     .map_err(invalid)?;
-    if persisted.op_id != claim.lease.op_id
-        || persisted.op_kind != claim.lease.op_kind
-        || persisted.owner_member != claim.lease.owner_member
-        || persisted.phase != claim.lease.phase
-        || persisted.deadline_at_ms != claim.lease.deadline_at_ms
+    if !same_startup_operation(&persisted, &claim.lease)
         || row.get("startup_receiver_epoch")
             != Some(&record_bson(&claim.receiver_epoch).map_err(invalid)?)
     {
         return Ok(StartupSource::Refused(StartupOutcome::Superseded));
     }
-    let first = first_message::command_witness(store, &row, &current, session).await?;
+    let first = match first_message::command_witness(store, &row, &current, session).await {
+        Ok(first) => first,
+        Err(GuardedWriteError::Invalid(_)) => {
+            return Ok(StartupSource::Refused(StartupOutcome::Unresolved));
+        }
+        Err(error) => return Err(error),
+    };
     if !super::rebuild_parents::fence_startup_receiver(
         store,
         &current.id,
@@ -330,21 +334,8 @@ pub(in crate::store) async fn verify_startup_source(
     let Some(hierarchy) = startup_hierarchy(store, &current, session).await? else {
         return Ok(StartupSource::Refused(StartupOutcome::Superseded));
     };
-    let (sandbox, workspace, worktree) = (
-        &hierarchy.sandbox,
-        &hierarchy.workspace,
-        &hierarchy.worktree,
-    );
-    if sandbox.created_at != claim.sandbox.created_at
-        || hierarchy.sandbox_fence != claim.sandbox_fence
-        || hierarchy.workspace_fence != claim.workspace_fence
-        || sandbox.runtime.is_none()
-        || sandbox.runtime != claim.sandbox.runtime
-        || sandbox.lifecycle.runtime_generation_high_water
-            != claim.sandbox.lifecycle.runtime_generation_high_water
-        || workspace.created_at != claim.workspace.created_at
-        || workspace.resolved_commit != claim.workspace.resolved_commit
-        || worktree != &claim.worktree
+    if !same_startup_parents(&hierarchy, claim)
+        || hierarchy.worktree != claim.worktree
         || !pin_startup_hierarchy(store, &hierarchy, session).await?
         || first.receipt != claim.first_command
         || (first.receipt.is_some() && !first.pending)
@@ -357,4 +348,52 @@ pub(in crate::store) async fn verify_startup_source(
         current,
         hierarchy,
     })))
+}
+
+/// Renewal may extend the deadline of the lease, while the admitted effect
+/// identity and hard operation deadline remain immutable.
+pub(super) fn same_startup_operation(persisted: &ActiveOpLease, claimed: &ActiveOpLease) -> bool {
+    persisted.op_id == claimed.op_id
+        && persisted.op_kind == claimed.op_kind
+        && persisted.op_fence == claimed.op_fence
+        && persisted.originating_fence() == claimed.originating_fence()
+        && persisted.owner_member == claimed.owner_member
+        && persisted.phase == claimed.phase
+        && persisted.deadline_at_ms == claimed.deadline_at_ms
+}
+
+pub(super) fn same_startup_parents(
+    hierarchy: &StartupHierarchy,
+    claim: &AgentStartupClaim,
+) -> bool {
+    let sandbox = &hierarchy.sandbox;
+    let workspace = &hierarchy.workspace;
+    sandbox.id == claim.sandbox.id
+        && sandbox.created_at == claim.sandbox.created_at
+        && sandbox.runtime.is_some()
+        && sandbox.runtime == claim.sandbox.runtime
+        && sandbox.lifecycle.runtime_generation_high_water
+            == claim.sandbox.lifecycle.runtime_generation_high_water
+        && workspace.id == claim.workspace.id
+        && workspace.created_at == claim.workspace.created_at
+        && workspace.resolved_commit == claim.workspace.resolved_commit
+        && hierarchy.sandbox_fence == claim.sandbox_fence
+        && hierarchy.workspace_fence == claim.workspace_fence
+}
+
+pub(super) fn startup_write_filter(
+    row: &Document,
+    claim: &AgentStartupClaim,
+) -> Result<Document, GuardedWriteError> {
+    Ok(doc! {
+        "_id": claim.agent.id.as_str(),
+        "status": "starting",
+        "revision": i64::try_from(claim.agent.revision).map_err(invalid)?,
+        "op_lease": row.get_document("op_lease").map_err(invalid)?,
+        "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
+        "$expr": {"$and": [
+            {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.lease_until_ms"]},
+            {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
+        ]},
+    })
 }

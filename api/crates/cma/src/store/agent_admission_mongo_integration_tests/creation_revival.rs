@@ -407,7 +407,6 @@ async fn operator_stop_keeps_profile_agent_reuse_and_its_launch_revival_exactly_
     assert_eq!(store.agents.count_documents(doc! {}).await.unwrap(), 1);
     client.database(&database).drop().await.unwrap();
 }
-use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
 
 pub(in crate::store) async fn c3b_startup_fixture(
     suffix: &str,
@@ -426,9 +425,11 @@ pub(in crate::store) async fn c3b_startup_fixture(
         boot_id: None,
         runtime_id: "fixture-runtime".into(),
         runtime_version: "fixture".into(),
-        provision_generation: None,
+        provision_generation: Some(1),
         bound_at: NOW.into(),
     });
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    super::super::commit::attach_startup_fixture_home(&mut sandbox);
     store.save_sandbox(previous, sandbox).await.unwrap();
     let budget = BudgetSettings {
         enabled: true,
@@ -480,21 +481,4 @@ pub(in crate::store) async fn c3b_startup_fixture(
     assert_eq!(row.get_str("status").ok(), Some("pending_startup"));
     let command_id = layer2_core::ids::AgentCommandId(row.get_str("_id").unwrap().to_owned());
     (client, database, store, admission, command_id)
-}
-
-pub(super) async fn assert_pending_startup_unclaimable(
-    store: &MongoSandboxStore,
-    admission: &AgentAdmission,
-) {
-    let now = std::time::SystemTime::now();
-    assert!(store
-        .claim_next_command(CommandClaimRequest {
-            agent_id: admission.agent_id.clone(),
-            holder: "fixture-command-worker".into(),
-            now: layer2_core::rfc3339_at(now),
-            expires_at: layer2_core::rfc3339_at(now + std::time::Duration::from_secs(5)),
-        })
-        .await
-        .unwrap()
-        .is_none());
 }

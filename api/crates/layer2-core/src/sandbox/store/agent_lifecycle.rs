@@ -1,15 +1,13 @@
+use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use crate::ids::{AgentId, SandboxId};
+use crate::sandbox::agent_io::AdmissionReceipt;
+use crate::sandbox::lifecycle::ActiveOpLease;
+use crate::sandbox::{
+    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxEventKind, Workspace, Worktree,
+};
 use async_trait::async_trait;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
-
-use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::ids::{AgentId, SandboxId};
-use crate::sandbox::agent_io::{AdmissionReceipt, AdmittedAgentCommand};
-use crate::sandbox::lifecycle::ActiveOpLease;
-use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkStep, FirstMessageRecord, Sandbox, SandboxEventKind,
-    Workspace, Worktree,
-};
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
@@ -64,13 +62,15 @@ pub struct PendingAgentWork {
 impl PendingAgentWork {
     pub fn from_agent(agent: &Agent) -> Option<Self> {
         let work = &agent.work;
-        work.step.is_pending().then(|| Self {
+        let startup =
+            agent.status == AgentStatus::Starting && agent.requested_stop_reason.is_none();
+        (startup || work.step.is_pending()).then(|| Self {
             step: work.step,
             status: agent.status,
             ready_at: work.ready_at.clone(),
             attempts: work.attempts,
             next_fence: work.next_fence,
-            control_revision: (!AgentWorkStep::RECEIVER_PACED.contains(&work.step))
+            control_revision: (startup || !AgentWorkStep::RECEIVER_PACED.contains(&work.step))
                 .then_some(agent.revision),
         })
     }
@@ -143,12 +143,7 @@ pub use publication::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 
-#[derive(Clone)]
-pub(super) struct MemoryAgentStartup {
-    pub lease: ActiveOpLease,
-    pub first_command: Option<(String, FirstMessageRecord, AdmittedAgentCommand)>,
-    pub publication: Option<AgentStartupReady>,
-}
+pub(super) use super::memory::MemoryAgentStartup;
 
 /// Original startup custody and hierarchy read in the claim transaction.
 #[derive(Debug, Clone)]
@@ -170,6 +165,7 @@ pub struct AgentStartupClaim {
 pub struct AgentStartupReady {
     pub agent_id: AgentId,
     pub effect_key: String,
+    pub open_request_sha256: String,
     pub authority_fence: u64,
     pub runtime_generation: u64,
     pub conversation_id: String,

@@ -73,9 +73,9 @@ async fn read_or_renew_startup(
             .clone(),
     )
     .map_err(invalid_startup_custody)?;
-    if lease.op_kind != claim.lease.op_kind
-        || lease.phase != claim.lease.phase
-        || lease.deadline_at_ms != claim.lease.deadline_at_ms
+    if !super::prepared_open_ready::same_startup_operation(&lease, &claim.lease)
+        || row.get("startup_receiver_epoch")
+            != Some(&record_bson(&claim.receiver_epoch).map_err(invalid_startup_custody)?)
     {
         return Ok(None);
     }
@@ -84,14 +84,7 @@ async fn read_or_renew_startup(
     else {
         return Ok(None);
     };
-    if hierarchy.sandbox_fence != claim.sandbox_fence
-        || hierarchy.workspace_fence != claim.workspace_fence
-        || hierarchy.sandbox.created_at != claim.sandbox.created_at
-        || hierarchy.sandbox.runtime != claim.sandbox.runtime
-        || hierarchy.sandbox.lifecycle.runtime_generation_high_water
-            != claim.sandbox.lifecycle.runtime_generation_high_water
-        || hierarchy.workspace.created_at != claim.workspace.created_at
-        || hierarchy.workspace.resolved_commit != claim.workspace.resolved_commit
+    if !super::prepared_open_ready::same_startup_parents(&hierarchy, claim)
         || hierarchy.worktree != claim.worktree
     {
         return Ok(None);
@@ -126,12 +119,7 @@ async fn read_or_renew_startup(
     let pinned = store
         .agents
         .update_one(
-            doc! {
-                "_id": id,
-                "status": "starting",
-                "op_lease": row.get_document("op_lease").map_err(invalid_startup_custody)?,
-                "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            },
+            super::prepared_open_ready::startup_write_filter(&row, claim)?,
             doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
         )
         .session(&mut *session)

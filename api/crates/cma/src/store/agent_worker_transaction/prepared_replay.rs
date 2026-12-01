@@ -168,6 +168,11 @@ fn valid_ready_proof(claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bo
         && proof.agent_id == claim.agent.id
         && proof.authority_fence == claim.lease.op_fence
         && proof.effect_key == expected_effect.as_str()
+        && proof.open_request_sha256.len() == 64
+        && proof
+            .open_request_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         && claim
             .agent
             .conversation
@@ -198,6 +203,22 @@ async fn apply_startup(
             StartupSource::Fresh(snapshot) => (snapshot.row, snapshot.current, snapshot.hierarchy),
             StartupSource::Refused(outcome) => return Ok(outcome),
         };
+    let persisted_digest = row
+        .get("startup_open_payload")
+        .cloned()
+        .map(
+            mongodb::bson::deserialize_from_bson::<
+                layer3_adapter::wire::v4::OpenAgentCompletePayload,
+            >,
+        )
+        .transpose()
+        .map_err(invalid)?
+        .map(|payload| layer2_core::profiles::content_digest(&payload))
+        .transpose()
+        .map_err(invalid)?;
+    if persisted_digest.as_deref() != Some(proof.open_request_sha256.as_str()) {
+        return Ok(StartupOutcome::Superseded);
+    }
     let worktree = &hierarchy.worktree;
     let mut tree = worktree.clone();
     tree.branch.clone_from(&proof.worktree_branch);
@@ -216,6 +237,9 @@ async fn apply_startup(
     next.validate_conversation().map_err(invalid)?;
     let witness = doc! {
         "operation_id": &claim.lease.op_id,
+        "originating_fence": i64::try_from(claim.lease.originating_fence()).map_err(invalid)?,
+        "open_request_sha256": &proof.open_request_sha256,
+        "worktree_source": record_bson(&claim.worktree).map_err(invalid)?,
         "owner_member": &claim.lease.owner_member,
         "receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
         "agent_created_at": &current.created_at,
@@ -273,13 +297,20 @@ pub(in crate::store) async fn finish_startup(
     }
     // The active custody ends here. Keep the fence recognized by U3 for
     // replay and preemption of the completed operation.
+    use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
+    let operation = doc! {
+        "operation_id": &claim.lease.op_id,
+        "op_fence": i64::try_from(claim.lease.op_fence).map_err(invalid)?,
+        "observation_generation": i64::try_from(next.revision).map_err(invalid)?,
+    };
     let finished = guarded_update!(
         &store.agents,
         session,
         next.id.as_str(),
         claim.lease.op_fence,
         "ready",
-        doc! {"$set": {"startup_ready_receipt.sandbox_event": record_bson(&event).map_err(invalid)?},
+        doc! {"$set": {"startup_ready_receipt.sandbox_event": record_bson(&event).map_err(invalid)?,
+            (SETTLED_OPERATION): operation},
             "$unset": {"op_lease.op_id": "", "op_lease.op_kind": "",
         "op_lease.owner_member": "", "op_lease.lease_until_ms": "",
         "op_lease.deadline_at_ms": "", "op_lease.phase": "", "op_lease.admitted_fence": "",

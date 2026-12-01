@@ -167,6 +167,7 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
         let mut state = store.lock();
         let parent = state.sandboxes.get_mut(&agent.sandbox_id).unwrap();
         parent.status = SandboxStatus::Active;
+        super::super::startup_commands::bind_fixture_runtime(parent);
         parent.credential.delivered = true;
         let workspace = state.workspaces.get_mut(&agent.workspace_id).unwrap();
         workspace.status = WorkspaceStatus::Ready;
@@ -203,6 +204,7 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
     let proof = AgentStartupReady {
         agent_id: agent.id.clone(),
         effect_key: effect.to_string(),
+        open_request_sha256: "a".repeat(64),
         authority_fence: claim.lease.op_fence,
         runtime_generation: 1,
         conversation_id: "fixture-conversation".into(),
