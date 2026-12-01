@@ -47,7 +47,6 @@ async fn missing_runtime_retirement_seal_fences_the_original_close_writer() {
     denied.work.retry("worker", fence, backoff.clone()).unwrap();
     denied.revision += 1;
     denied.updated_at.clone_from(&at);
-    denied.conversation.last_seq += 1;
     let refusal = AgentWorkMutation {
         expected_agent_revision: child.revision,
         holder: "worker".into(),
@@ -56,13 +55,7 @@ async fn missing_runtime_retirement_seal_fences_the_original_close_writer() {
         worktree: None,
         appended_at: at.clone(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::CloseProcess,
-            failure: TypedFailure {
-                class: "agent_cleanup_unavailable".into(),
-                detail: "provider read refused".into(),
-            },
-        }],
+        agent_logs: Vec::new(),
     };
     let capacity = layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry(
         &child, None, "worker", fence, &at, &backoff,

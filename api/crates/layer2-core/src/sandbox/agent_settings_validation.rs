@@ -26,7 +26,7 @@ pub(super) fn validate_settings_mutation(
             && mutation.admission_guard.is_some()
             && current.status == AgentStatus::Ready
             && next.status == AgentStatus::Ready
-            && current.work.step == super::AgentWorkStep::None
+            && current.work.is_settled()
             && current.conversation.active_turn.is_none()
             && current
                 .conversation
@@ -95,7 +95,7 @@ impl layer3_adapter::ConversationInputGuard for SettingsInputGuard {
             .ok_or_else(refused)?;
         let valid = agent.status == AgentStatus::Ready
             && agent.requested_stop_reason.is_none()
-            && agent.work.step == super::AgentWorkStep::None
+            && agent.work.is_settled()
             && agent.conversation.conversation_id.as_ref() == Some(&self.target.conversation_id)
             && agent.conversation.runtime_generation == Some(self.target.runtime_generation)
             && agent

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::store::{
     plan_agent_repeated_failure, validate_agent_repeated_failure, AgentRepeatedFailure,
     SandboxStoreError,
@@ -20,8 +21,8 @@ fn ordinary(current: &Agent, at: &str, due: &str, class: &str) -> AgentWorkMutat
         worktree: None,
         appended_at: at.into(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepFailed {
-            step: current.work.step,
+        agent_logs: vec![AgentLogKind::InitialPreparationFailed {
+            stage: AgentPreparationStage::AddWorktree,
             failure: TypedFailure {
                 class: class.into(),
                 detail: "temporary failure".into(),
@@ -48,6 +49,8 @@ fn repeat(current: &Agent, marker: &AgentLogEntry) -> AgentRepeatedFailure {
 async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
     let store = ready_store(1).await;
     let creation = created(store.admit_agent(admission("repeat")).await.unwrap());
+    // This fixture exercises retry for Agents with persisted step-based startup.
+    store.lock().agent_startup.remove(&creation.agent.id);
     let current = store
         .claim_agent_work(&creation.agent.id, "worker", NOW.into(), MINUTE.into())
         .await
@@ -98,7 +101,9 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
                 invalid.mutation.agent.work.ready_at = "2026-09-05T00:03:00Z".into();
             }
             _ => {
-                if let AgentLogKind::WorkStepFailed { failure, .. } = &mut invalid.marker.kind {
+                if let AgentLogKind::InitialPreparationFailed { failure, .. } =
+                    &mut invalid.marker.kind
+                {
                     failure.class = "different".into();
                 }
             }
@@ -159,9 +164,11 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
 }
 
 #[tokio::test]
-async fn repeated_failure_requires_same_step_class_and_exact_snapshot_tail() {
+async fn repeated_failure_requires_same_stage_class_and_exact_snapshot_tail() {
     let store = ready_store(1).await;
     let creation = created(store.admit_agent(admission("repeat-marker")).await.unwrap());
+    // This fixture exercises retry for Agents with persisted step-based startup.
+    store.lock().agent_startup.remove(&creation.agent.id);
     let current = store
         .claim_agent_work(&creation.agent.id, "worker", NOW.into(), MINUTE.into())
         .await
@@ -188,22 +195,23 @@ async fn repeated_failure_requires_same_step_class_and_exact_snapshot_tail() {
             0 => tail.agent_id = crate::AgentId("different".into()),
             1 => tail.seq -= 1,
             2 => {
-                tail.kind = AgentLogKind::WorkStepCompleted {
-                    step: current.work.step,
+                tail.kind = AgentLogKind::ConversationOpened {
+                    conversation_id: "different".into(),
+                    runtime_generation: 1,
                 }
             }
             3 => {
-                if let AgentLogKind::WorkStepFailed { step, .. } = &mut tail.kind {
-                    *step = AgentWorkStep::RemoveHome;
+                if let AgentLogKind::InitialPreparationFailed { stage, .. } = &mut tail.kind {
+                    *stage = AgentPreparationStage::MaterializeHome;
                 }
             }
             4 => {
-                if let AgentLogKind::WorkStepFailed { failure, .. } = &mut tail.kind {
+                if let AgentLogKind::InitialPreparationFailed { failure, .. } = &mut tail.kind {
                     failure.class = "different".into();
                 }
             }
             _ => {
-                if let AgentLogKind::WorkStepFailed { failure, .. } = &mut tail.kind {
+                if let AgentLogKind::InitialPreparationFailed { failure, .. } = &mut tail.kind {
                     failure.detail.push('!');
                 }
             }
@@ -246,7 +254,7 @@ async fn repeated_failure_requires_same_step_class_and_exact_snapshot_tail() {
         crate::sandbox::store::AGENT_RUNTIME_LEDGER_HOLD,
     ] {
         let mut tail = marker.clone();
-        if let AgentLogKind::WorkStepFailed { failure, .. } = &mut tail.kind {
+        if let AgentLogKind::InitialPreparationFailed { failure, .. } = &mut tail.kind {
             failure.class = reserved.into();
         }
         assert!(plan_agent_repeated_failure(

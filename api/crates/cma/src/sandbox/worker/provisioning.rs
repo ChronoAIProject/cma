@@ -6,19 +6,20 @@ use std::time::SystemTime;
 
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
+    lifecycle::{MajorOpKind, OpExecPhase},
     ProvisioningExecution, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
     SandboxWorkStep,
 };
 use layer2_core::WorkspaceId;
 use layer3_adapter::wire::v4::{
-    BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, CredentialPlan,
-    MutationProvenance, RuntimeIdentity, WorkspacePlan,
+    BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, MutationProvenance,
+    RuntimeIdentity, WorkspacePlan,
 };
 use layer3_adapter::{RuntimeProvisionRequest, SandboxAdapter, WorkspaceSource};
 
 use crate::sandbox::credential::CredentialMaterial;
 
-use super::support::{adapter_failure, dependency_failure, operation_id, runtime};
+use super::support::{adapter_failure, dependency_failure, runtime};
 use super::SandboxWorker;
 
 impl SandboxWorker {
@@ -43,6 +44,18 @@ impl SandboxWorker {
                 "incomplete profile Workspace claim".into(),
             ));
         };
+        let lease = sandbox
+            .operation_lease()
+            .filter(|lease| {
+                sandbox.status == SandboxStatus::Provisioning
+                    && lease.op_kind == MajorOpKind::ProvisionSandbox
+                    && lease.phase == OpExecPhase::Executing
+                    && lease.owner_member == self.config.holder
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let operation_id = lease
+            .effect_keys(sandbox.id.as_str())
+            .supervisor_operation_key(&format!("create-profile-workspace-{index}"));
         if self.dependencies.workspaces.requires_runtime_adoption() {
             if let Err(error) = crate::sandbox::runtime_attachment::adopt_bound_runtime(
                 self.dependencies.adapter.as_ref(),
@@ -59,7 +72,7 @@ impl SandboxWorker {
         if let Err(error) = self
             .dependencies
             .workspaces
-            .create_profile_workspace(&sandbox, &runtime, profile, index, &operation_id(&sandbox))
+            .create_profile_workspace(&sandbox, &runtime, profile, index, operation_id.as_str())
             .await
         {
             if matches!(
@@ -129,16 +142,11 @@ impl SandboxWorker {
             layer2_core::DeterministicKeyTree::new(parent.id.as_str(), "fixture-bootstrap", 1)
                 .supervisor_operation_key("bootstrap-runtime")
                 .to_string();
-        let frame = material.into_runtime_frame(rt_op_id.clone());
         let request = BootstrapRuntimeRequest::new_v4(
             1,
             BootstrapRuntimePayload {
                 rt_op_id,
-                credential: CredentialPlan {
-                    value: frame.value,
-                    custody_generation: frame.custody_generation,
-                    github_route: frame.github_route,
-                },
+                credential: material.into_runtime_plan(),
                 install: CommandPlan {
                     commands: parent.profile.content.software_install_commands.clone(),
                     timeout_seconds: execution.command_timeout_seconds,

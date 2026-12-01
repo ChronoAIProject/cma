@@ -9,7 +9,7 @@ const FOURTH: &str = "2026-09-05T00:04:00Z";
 
 async fn full_history() -> Fixture {
     let mut f = Fixture::new(100).await;
-    let kind = retry(&f.agent).agent_logs.remove(0);
+    let kind = fixture::retained_failure(f.agent.work.step.operation_name(), "runtime_unavailable");
     let rows: Vec<_> = (f.agent.conversation.last_seq + 1..=10_000)
         .map(|seq| {
             log_document(&AgentLogEntry {
@@ -79,7 +79,7 @@ async fn startup_hold_reserves_one_tail_reuses_metadata_and_appends_after_ledger
                     .unwrap()
                     .unwrap();
                 assert!(
-                    matches!(tail.kind, AgentLogKind::WorkStepFailed { failure, .. }
+                    matches!(tail.kind, AgentLogKind::LifecycleCapacityExhausted { failure }
                     if failure.class == AGENT_RUNTIME_LEDGER_HOLD)
                 );
                 (TWO_MINUTES, THIRD, FOURTH)
@@ -99,8 +99,8 @@ async fn startup_hold_reserves_one_tail_reuses_metadata_and_appends_after_ledger
                 .unwrap()
                 .unwrap();
             assert!(
-                matches!(&marker.kind, AgentLogKind::WorkStepFailed { step, failure }
-                if *step == original.work.step && failure.class == AGENT_RUNTIME_STARTUP_HOLD
+                matches!(&marker.kind, AgentLogKind::LifecycleCapacityExhausted { failure }
+                if failure.class == AGENT_RUNTIME_STARTUP_HOLD
                     && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL)
             );
 

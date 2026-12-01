@@ -78,8 +78,7 @@ impl<S: FixtureStore> BootstrapHarness<S> {
         workspace.status = WorkspaceStatus::Preparing;
         workspace.resolved_commit = None;
         workspace.ready_at = None;
-        workspace.work =
-            WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, rfc3339_at(original.now));
+        workspace.work = WorkspaceWorkState::pending(rfc3339_at(original.now));
         store.create_workspace(workspace.clone()).await.unwrap();
         let registry = Arc::new(LiveAgentRegistry::default());
         let operations = AgentOperationService::new(store.clone(), registry.clone());
@@ -160,10 +159,8 @@ impl<S: FixtureStore> BootstrapHarness<S> {
             })
             .await
             .unwrap();
-        assert_eq!(
-            created.creation().agent.work.step,
-            AgentWorkStep::WaitForWorkspace
-        );
+        assert_eq!(created.creation().agent.status, AgentStatus::Starting);
+        assert!(created.creation().agent.has_no_runtime_effects());
         created.creation().agent.clone()
     }
 
@@ -240,7 +237,7 @@ async fn bootstrap_expected_wait_defers_without_failure_logs_or_runtime_effects(
     assert_eq!(started.elapsed(), Duration::from_secs(1));
     let waiting = h.stored(&agent.id).await;
     assert_eq!(waiting.status, AgentStatus::Starting);
-    assert_eq!(waiting.work.step, AgentWorkStep::WaitForWorkspace);
+    assert!(waiting.has_no_runtime_effects());
     assert!(waiting.work.lease.is_none());
     assert_eq!(waiting.work.attempts, 1);
     assert_eq!(
@@ -261,7 +258,7 @@ async fn bootstrap_readiness_after_observation_budget_does_not_wait_for_failure_
     let before = h.backend.requests().await.len();
     h.run(&agent.id, h.now).await;
     let waiting = h.stored(&agent.id).await;
-    assert_eq!(waiting.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(waiting.status, AgentStatus::Starting);
     assert!(waiting.has_no_runtime_effects());
     assert_eq!(h.backend.requests().await.len(), before);
 
@@ -292,7 +289,7 @@ async fn bootstrap_due_parent_wait_still_observes_a_bounded_interval_without_bus
             .unwrap());
         assert_eq!(started.elapsed(), Duration::from_secs(1));
         let waiting = h.stored(&agent.id).await;
-        assert_eq!(waiting.work.step, AgentWorkStep::WaitForWorkspace);
+        assert_eq!(waiting.status, AgentStatus::Starting);
         assert!(waiting.work.lease.is_none());
         assert!(waiting.has_no_runtime_effects());
     }
@@ -385,7 +382,11 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
     }
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.step, AgentWorkStep::DispatchFirstMessage);
+    assert!(ready.operation_lease().is_none());
+    assert_eq!(
+        ready.conversation.first_message.as_ref().unwrap().state,
+        FirstMessageDelivery::Queued
+    );
     worker.run_one(id).await.unwrap();
     assert_eq!(
         h.store.get_command(id).await.unwrap().unwrap().status,

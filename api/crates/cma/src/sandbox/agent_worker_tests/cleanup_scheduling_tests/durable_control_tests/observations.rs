@@ -1,4 +1,202 @@
 use super::*;
+use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+
+struct RetryStopBackend(InMemoryHostedBackend);
+
+#[async_trait::async_trait]
+impl HostedBackend for RetryStopBackend {
+    async fn provision(
+        &self,
+        request: ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        self.0.provision(request).await
+    }
+
+    async fn adopt(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeObservation>> {
+        self.0.adopt(handle, request).await
+    }
+
+    async fn exchange(
+        &self,
+        handle: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> layer3_adapter::Result<ResponseFrame> {
+        self.0.exchange(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        if matches!(request, HostedMutation::Stop(_)) {
+            return Err(AdapterError::Unavailable(
+                "fixture Stop receiver refusal".into(),
+            ));
+        }
+        self.0.exchange_mutation(handle, request).await
+    }
+
+    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        self.0.teardown(handle).await
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
+    use super::ScopedDeleteFixture;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use layer2_core::sandbox::store::{AgentLogStore as _, AgentStopRequest};
+    use mongodb::bson::Bson;
+
+    let fixture = ScopedDeleteFixture::with_runtime(Some(Box::new(|backend| {
+        Arc::new(RetryStopBackend(backend))
+    })))
+    .await;
+    let harness = &fixture.harness;
+    let agent = harness.admit("stop-retry-tail", Vec::new()).await;
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = harness.stored(&agent.id).await;
+    let accepted = harness
+        .store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    let stopping = accepted.agent();
+    let admitted_lease = fixture.lease(&agent.id).await;
+    let tail = harness
+        .store
+        .agent_log_entry(&agent.id, stopping.conversation.last_seq)
+        .await
+        .unwrap()
+        .expect("a started Agent has a durable history tail");
+    let expected_digest = MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
+
+    fixture.run(&candidate).await;
+    let next = harness.stored(&agent.id).await;
+    let retry_lease = fixture.lease(&agent.id).await;
+    let row = fixture.row(&agent.id).await;
+    let retry = row.get_document("agent_control_retry").unwrap();
+    assert_eq!(next.status, AgentStatus::Stopping);
+    assert_eq!(next.revision, stopping.revision + 1);
+    assert_eq!(next.work.attempts, stopping.work.attempts + 1);
+    assert!(next.work.ready_at > next.updated_at);
+    assert_eq!(row.get_str("work_ready_at").unwrap(), next.work.ready_at);
+    assert_eq!(retry_lease.op_id, admitted_lease.op_id);
+    assert_eq!(
+        retry_lease.originating_fence(),
+        admitted_lease.originating_fence()
+    );
+    assert_eq!(
+        retry.get_i64("write_fence").unwrap(),
+        i64::try_from(retry_lease.op_fence).unwrap()
+    );
+    assert_eq!(
+        retry.get_i64("tail_seq").unwrap(),
+        i64::try_from(tail.seq).unwrap()
+    );
+    assert_eq!(
+        retry.get("tail_digest"),
+        Some(&Bson::Binary(expected_digest))
+    );
+    assert_eq!(next.conversation.last_seq, stopping.conversation.last_seq);
+    assert_eq!(
+        harness
+            .store
+            .agent_log_entry(&agent.id, tail.seq)
+            .await
+            .unwrap(),
+        Some(tail)
+    );
+    assert!(!row.contains_key("owner_stop_acknowledgement"));
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn scoped_restart_publishes_one_sandbox_ready_event() {
+    use super::ScopedDeleteFixture;
+    use crate::sandbox::agent_process_proof::RestartObservation;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use layer2_core::sandbox::store::{AgentStopRequest, SandboxEventStore as _};
+    use layer2_core::sandbox::{AgentRestartControl, AgentRestartService, SandboxEventKind};
+    use layer2_core::{Authorization, Caller, Capability};
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
+    let agent = harness.admit("restart-ready-event", Vec::new()).await;
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = harness.stored(&agent.id).await;
+    harness
+        .store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Stopped);
+
+    let service = AgentRestartService::new(
+        harness.store.clone(),
+        Arc::new(RestartObservation {
+            store: harness.store.clone(),
+        }),
+    );
+    let caller = Caller {
+        subject: agent.owner.clone(),
+        authorization: Authorization::new([Capability::UseOwnSandboxes]),
+    };
+    let accepted = service
+        .restart(&caller, &agent.id, "ready-event")
+        .await
+        .unwrap();
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Ready);
+    assert_eq!(
+        service
+            .restart(&caller, &agent.id, "ready-event")
+            .await
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+    let events = harness
+        .store
+        .sandbox_events(&agent.sandbox_id, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.kind,
+                SandboxEventKind::AgentStatusChanged {
+                    agent_id,
+                    from: AgentStatus::Restarting,
+                    to: AgentStatus::Ready,
+                } if agent_id == &agent.id
+            ))
+            .count(),
+        1
+    );
+    fixture.database.drop().await.unwrap();
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -120,7 +318,7 @@ impl Fixture {
                 "refusal must not invent admission"
             );
         }
-        let value = json!({"case":case,"method":if self.deleting {"DELETE"} else {"STOP"},"ingress":if ingress==self.owner {"owner"} else {"non_owner"}, "status":status,"body":body,"elapsed_ms":start.elapsed().as_millis(),"handler_entries":self.replicas.iter().map(|r|r.entered.load(Ordering::SeqCst)).sum::<usize>()-entries,"before_revision":before.revision,"after_revision":after.revision,"status_after":format!("{:?}",after.status),"work_after":format!("{:?}",after.work.step),"durable_lease_live":lease.is_some(),"epoch":lease.map(|l|l.token.epoch),"original_authority_cancelled":self.authority.receiver_cancelled(),"failed_mongo_commands":self.failed_commands.load(Ordering::SeqCst),"log_format":log_format});
+        let value = json!({"case":case,"method":if self.deleting {"DELETE"} else {"STOP"},"ingress":if ingress==self.owner {"owner"} else {"non_owner"}, "status":status,"body":body,"elapsed_ms":start.elapsed().as_millis(),"handler_entries":self.replicas.iter().map(|r|r.entered.load(Ordering::SeqCst)).sum::<usize>()-entries,"before_revision":before.revision,"after_revision":after.revision,"status_after":format!("{:?}",after.status),"work_after":after.operation_lease().map(|lease| lease.op_kind),"durable_lease_live":lease.is_some(),"epoch":lease.map(|l|l.token.epoch),"original_authority_cancelled":self.authority.receiver_cancelled(),"failed_mongo_commands":self.failed_commands.load(Ordering::SeqCst),"log_format":log_format});
         println!("AM503_RESULT {value}");
         if expected != 0 {
             assert_eq!(status, expected, "{value}");
@@ -147,7 +345,7 @@ impl Fixture {
                 );
             }
             let agent = self.h.stored(&self.agent.id).await;
-            if agent.work.step == AgentWorkStep::None
+            if agent.work.is_settled()
                 && agent.status
                     == if self.deleting {
                         AgentStatus::Deleted
@@ -192,7 +390,7 @@ impl Fixture {
         }
         panic!(
             "cleanup did not complete: {:?}",
-            self.h.stored(&self.agent.id).await.work.step
+            self.h.stored(&self.agent.id).await.operation_lease()
         );
     }
     pub(super) async fn assert_pending_while_cancelled(&self, case: &str) {
@@ -212,10 +410,18 @@ impl Fixture {
         }
         let after = self.h.stored(&self.agent.id).await;
         assert_eq!(before.revision, after.revision);
-        assert_ne!(after.work.step, AgentWorkStep::None);
+        let expected = if self.deleting {
+            MajorOpKind::DeleteAgent
+        } else {
+            MajorOpKind::StopAgent
+        };
+        assert_eq!(
+            after.operation_lease().map(|lease| lease.op_kind),
+            Some(expected)
+        );
         println!(
             "AM503_PENDING {}",
-            json!({"case":case,"method":if self.deleting {"DELETE"} else {"STOP"},"status":format!("{:?}",after.status),"work":format!("{:?}",after.work.step),"no_worker_progress":true,"revision":after.revision})
+            json!({"case":case,"method":if self.deleting {"DELETE"} else {"STOP"},"status":format!("{:?}",after.status),"work":after.operation_lease().map(|lease| lease.op_kind),"no_worker_progress":true,"revision":after.revision})
         );
     }
     pub(super) async fn acquire_successor_for_worker(&self) {

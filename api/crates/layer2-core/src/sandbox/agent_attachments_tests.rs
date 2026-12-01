@@ -39,7 +39,7 @@ async fn fixture() -> (
     a.status = AgentStatus::Ready;
     a.conversation.conversation_id = Some("conversation".into());
     a.conversation.runtime_generation = Some(1);
-    a.work.step = AgentWorkStep::None;
+    a.work.settle(a.updated_at.clone());
     store.create_agent(a).await.unwrap();
     let service = AgentAttachmentService::new(
         Arc::new(ResourceAccessService::new(
@@ -314,7 +314,10 @@ pub(super) fn persistent_home() -> SandboxHome {
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                        (
+                            RUNTIME_CONTRACT_LABEL.into(),
+                            RUNTIME_CONTRACT_VERSION.into(),
+                        ),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
@@ -405,7 +408,7 @@ async fn attachment_runtime_writer_requires_actual_capability_and_exact_boot() {
         a.status = AgentStatus::Ready;
         a.conversation.conversation_id = Some("conversation".into());
         a.conversation.runtime_generation = Some(1);
-        a.work.step = AgentWorkStep::None;
+        a.work.settle(a.updated_at.clone());
         store.create_agent(a).await.unwrap();
         let service = AgentAttachmentService::new(
             Arc::new(ResourceAccessService::new(store, Arc::new(NoOrganizations))),

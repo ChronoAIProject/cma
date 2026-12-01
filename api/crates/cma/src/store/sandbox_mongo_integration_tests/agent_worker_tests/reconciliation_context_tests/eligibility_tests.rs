@@ -69,10 +69,18 @@ async fn eligibility_contract(reuse: bool) {
         AgentWorkerConfig::new("eligibility", "eligibility"),
     );
 
+    let connections = worker.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "eligibility",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     reads.store(0, Ordering::SeqCst);
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         0
@@ -98,8 +106,8 @@ async fn eligibility_contract(reuse: bool) {
     replace_agent_fixture(&store, &closing).await;
     reads.store(0, Ordering::SeqCst);
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         2
@@ -116,8 +124,8 @@ async fn eligibility_contract(reuse: bool) {
     }
     reads.store(0, Ordering::SeqCst);
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         0

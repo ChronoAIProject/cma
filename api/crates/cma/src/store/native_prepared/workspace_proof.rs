@@ -1,6 +1,8 @@
 //! Optional envelope evidence. Older writers may drop it; absence always means replay.
 use super::{model, record_bson, Record};
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::{RuntimeBinding, SandboxHome, SandboxStoreError, WarmSandbox};
+use layer3_adapter::wire::v4::{InitializeWorkspaceRequest, InitializeWorkspaceResponse};
 use layer3_adapter::{
     SetupReceipt, WorkspaceReceipt, WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource,
 };
@@ -18,6 +20,87 @@ pub(crate) struct NativePreparedWorkspaceProof {
     home: Box<SandboxHome>,
     pub(crate) prepare: WorkspaceReceipt,
     pub(crate) setup: Option<SetupReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    initialization: Option<InitializedWorkspace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InitializedWorkspace {
+    request: InitializeWorkspaceRequest,
+    response: InitializeWorkspaceResponse,
+}
+
+impl InitializedWorkspace {
+    fn completion(
+        &self,
+        record: &WarmSandbox,
+        runtime: &RuntimeBinding,
+        home: &SandboxHome,
+        prepare: WorkspaceRequest,
+        setup: WorkspaceSetupRequest,
+    ) -> Result<(WorkspaceReceipt, SetupReceipt), SandboxStoreError> {
+        let invalid = || model::corrupt("prepared Workspace initialization evidence changed");
+        let provenance = self.request.provenance.as_ref().ok_or_else(invalid)?;
+        let payload = &self.request.request;
+        let workspace = &self.response.receipt.workspace;
+        let attachment = home.attachment().ok_or_else(invalid)?;
+        let home_identity = attachment.identity().map_err(|_| invalid())?;
+        let effect_id = DeterministicKeyTree::new(
+            record.id.as_str(),
+            format!("native-preparation:{}", record.id),
+            provenance.originating_fence,
+        )
+        .supervisor_operation_key("initialize_workspace");
+        if provenance.originating_fence == 0
+            || provenance.originating_fence > self.request.authority_fence
+            || provenance.runtime.sandbox_id != record.id.as_str()
+            || Some(provenance.runtime.generation) != runtime.provision_generation
+            || provenance.runtime.generation == 0
+            || !runtime.valid_boot_id()
+            || runtime.boot_id.as_deref() != Some(provenance.runtime.boot_id.as_str())
+            || provenance.runtime.home_identity != home_identity
+            || provenance.workspace_id.as_deref() != Some(prepare.workspace_id.as_str())
+            || payload.rt_op_id != effect_id.as_str()
+            || payload.workspace.workspace_id != prepare.workspace_id
+            || payload.workspace.name != prepare.name
+            || payload.workspace.source != prepare.source
+            || payload.workspace.clone_depth != prepare.clone_depth
+            || payload.workspace.repository_connection_id.is_some()
+            || payload.setup.commands != setup.commands
+            || payload.setup.timeout_seconds != setup.timeout_seconds
+            || payload.setup.total_timeout_seconds != setup.total_timeout_seconds
+            || payload.setup.output_limit_bytes != setup.output_limit_bytes
+            || self.response.authority_fence != self.request.authority_fence
+            || self.response.receipt.rt_op_id != payload.rt_op_id
+            || workspace.workspace_id != prepare.workspace_id
+            || workspace.name != prepare.name
+            || workspace.source_commit.is_some()
+            || !self.response.receipt.setup_commands.is_empty()
+        {
+            return Err(invalid());
+        }
+
+        // The guarded transfer consumes these completion details. Keep the
+        // exact fenced response as the durable source of both.
+        Ok((
+            WorkspaceReceipt {
+                operation_id: prepare.operation_id,
+                request_sha256: prepare.request_sha256,
+                workspace_id: workspace.workspace_id.clone(),
+                name: workspace.name.clone(),
+                path: workspace.path.clone(),
+                resolved_commit: workspace.resolved_commit.clone(),
+                source_commit: None,
+            },
+            SetupReceipt {
+                operation_id: setup.operation_id,
+                request_sha256: setup.request_sha256,
+                workspace_id: setup.workspace_id,
+                commands: Vec::new(),
+            },
+        ))
+    }
 }
 
 pub(crate) fn requests(
@@ -76,6 +159,7 @@ impl NativePreparedWorkspaceProof {
                 .ok_or_else(|| model::corrupt("workspace proof home missing"))?,
             prepare: receipt,
             setup: None,
+            initialization: None,
         };
         proof.validate(record)?;
         Ok(proof)
@@ -92,11 +176,46 @@ impl NativePreparedWorkspaceProof {
         Ok(proof)
     }
 
+    pub(crate) fn initialized(
+        record: &WarmSandbox,
+        request: &InitializeWorkspaceRequest,
+        response: InitializeWorkspaceResponse,
+    ) -> Result<Self, SandboxStoreError> {
+        let (prepare_request, setup_request) = requests(record)?;
+        let runtime = record
+            .runtime
+            .clone()
+            .ok_or_else(|| model::corrupt("workspace proof runtime missing"))?;
+        let home = record
+            .home
+            .clone()
+            .ok_or_else(|| model::corrupt("workspace proof home missing"))?;
+        let initialization = InitializedWorkspace {
+            request: request.clone(),
+            response,
+        };
+        let (prepare, setup) =
+            initialization.completion(record, &runtime, &home, prepare_request, setup_request)?;
+        let proof = Self {
+            contract_version: 2,
+            plan_sha256: model::digest(&record.plan)?,
+            runtime,
+            home,
+            prepare,
+            setup: Some(setup),
+            initialization: Some(initialization),
+        };
+        proof.validate(record)?;
+        Ok(proof)
+    }
+
     pub(crate) fn validate(&self, record: &WarmSandbox) -> Result<(), SandboxStoreError> {
         let (prepare, setup) = requests(record)?;
         let workspace = &record.workspaces[0];
-        if self.contract_version != 1
-            || self.plan_sha256 != model::digest(&record.plan)?
+        if !matches!(
+            (self.contract_version, self.initialization.as_ref()),
+            (1, None) | (2, Some(_))
+        ) || self.plan_sha256 != model::digest(&record.plan)?
             || record.runtime.as_ref() != Some(&self.runtime)
             || record.home.as_ref() != Some(&self.home)
             || self.runtime.boot_id.is_none()
@@ -129,6 +248,15 @@ impl NativePreparedWorkspaceProof {
             return Err(model::corrupt(
                 "workspace completion proof does not match preparation",
             ));
+        }
+        if let Some(initialization) = &self.initialization {
+            let (expected_prepare, expected_setup) =
+                initialization.completion(record, &self.runtime, &self.home, prepare, setup)?;
+            if self.prepare != expected_prepare || self.setup.as_ref() != Some(&expected_setup) {
+                return Err(model::corrupt(
+                    "workspace completion proof differs from its initialization receipt",
+                ));
+            }
         }
         Ok(())
     }

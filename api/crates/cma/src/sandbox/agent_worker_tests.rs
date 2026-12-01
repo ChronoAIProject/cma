@@ -16,12 +16,12 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationService, AgentOrigin, AgentRuntimeError,
-    AgentRuntimeRegistry, AgentRuntimeTarget, AgentStatus, AgentStopReason, AgentWorkStep,
+    AgentRuntimeRegistry, AgentRuntimeTarget, AgentStatus, AgentStopReason,
     DurableAgentUpdateRecorder, FirstMessageDelivery, FirstMessageRecord, InMemorySandboxStore,
     ResolvedAgentSkill, RuntimeBinding, Sandbox, SandboxCredentialAuthority,
     SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus,
-    SandboxWorkState, SandboxWorkStep, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep, WorktreeStatus,
+    SandboxWorkState, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState, WorktreeStatus,
 };
 use layer2_core::{
     rfc3339_at, AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId,
@@ -36,8 +36,8 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::wire::WireOperation;
 use layer3_adapter::{
     AdapterError, AgentSkill, AgentSlot, ConversationInput, ConversationInputSender,
-    ConversationUpdate, CredentialFrame, RuntimeCredential, RuntimeHandle, SandboxAdapter,
-    SandboxCapacity, SandboxSpec, WorkspaceRequest, WorkspaceSource as AdapterWorkspaceSource,
+    ConversationUpdate, RuntimeCredential, RuntimeHandle, SandboxAdapter, SandboxCapacity,
+    SandboxSpec, WorkspaceRequest, WorkspaceSource as AdapterWorkspaceSource,
 };
 use tokio::sync::mpsc;
 
@@ -69,6 +69,39 @@ mod retired_runtime_tests;
 mod runtime_attachment_tests;
 mod sdk_conformance_tests;
 mod settings_replay_tests;
+
+mod lifecycle_mongo {
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn settings_survive_reattachment_with_original_profile_and_open_receipt() {
+        super::settings_replay_tests::exercise_settings_replay().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_open_complete_lost_reply_one_session() {
+        super::settings_replay_tests::exercise_lost_open_reply().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_delete_during_open_never_resurrects() {
+        super::settings_replay_tests::exercise_delete_during_open().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_corrupt_attachment_does_not_starve_later_agents() {
+        super::settings_replay_tests::exercise_corrupt_attachment().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_reconcile_replaces_unowned_recording_and_keeps_current_recording() {
+        super::settings_replay_tests::exercise_unowned_recording().await;
+    }
+}
+
 mod sign_in_tests;
 mod skill_home;
 mod skill_material_tests;
@@ -318,10 +351,10 @@ impl<S: FixtureStore> Harness<S> {
             if attempt == 250 {
                 let agent = self.stored(id).await;
                 panic!(
-                    "agent {id:?} did no work: step={:?} ready_at={:?} lease={:?} now={now:?} elapsed={:?} attempts={attempt}",
-                    agent.work.step,
+                    "agent {id:?} did no work: status={:?} ready_at={:?} lease={:?} now={now:?} elapsed={:?} attempts={attempt}",
+                    agent.status,
                     agent.work.ready_at,
-                    agent.work.lease,
+                    agent.operation_lease(),
                     started.elapsed()
                 );
             }
@@ -331,12 +364,10 @@ impl<S: FixtureStore> Harness<S> {
     }
 
     async fn drive_ready(&self, id: &AgentId) -> Agent {
-        for _ in 0..5 {
-            self.run(id, self.now).await;
-        }
+        self.run(id, self.now).await;
         let agent = self.stored(id).await;
         assert_eq!(agent.status, AgentStatus::Ready);
-        assert_eq!(agent.work.step, AgentWorkStep::None);
+        assert!(agent.operation_lease().is_none());
         agent
     }
 

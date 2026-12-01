@@ -37,6 +37,7 @@ mod bootstrap_v4;
 mod browser;
 #[path = "supervisor_execute.rs"]
 mod execute;
+pub(crate) use execute::MutationObservation;
 #[path = "supervisor_guards.rs"]
 mod guards;
 pub(crate) use guards::{mutation_fingerprint, MutationChecks, MutationExecutor};

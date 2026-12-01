@@ -3,6 +3,10 @@ use super::{
     corrupt, receipt_belongs_to_agent, validate_receipt, Agent, AgentControlStoreError,
     AgentStatus, ControlReceipt, ControlRequest, ControlSnapshot, Document,
 };
+use crate::store::agent_control_transaction::restart::{
+    qualified_restart_source, ACTIVE_RESTART_FIELD,
+};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{AgentRestartAcceptance, AgentStopReceipt};
 use layer2_core::sandbox::AgentStopReason;
 use layer2_core::seconds_from_rfc3339;
@@ -223,7 +227,6 @@ pub(super) fn validate_predecessor(
         }
     };
     if restart_revision > agent.revision
-        || (restart_revision == agent.revision && agent.status != AgentStatus::Starting)
         || agent.conversation.conversation_id.as_ref() != Some(&predecessor.conversation_id)
         || predecessor.conversation_id.trim().is_empty()
         || predecessor.provision_generation == 0
@@ -236,32 +239,52 @@ pub(super) fn validate_predecessor(
     {
         return Err(invalid());
     }
+    if restart_revision == agent.revision {
+        if predecessor.stop_evidence.is_some() {
+            let acceptance = row
+                .get(ACTIVE_RESTART_FIELD)
+                .cloned()
+                .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok())
+                .ok_or_else(invalid)?;
+            let lease: ActiveOpLease = row
+                .get("op_lease")
+                .cloned()
+                .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok())
+                .ok_or_else(invalid)?;
+            qualified_restart_source(row, agent, &lease, &acceptance).ok_or_else(invalid)?;
+        } else if agent.status != AgentStatus::Starting {
+            return Err(invalid());
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::agent_log_segments::mongo_tests::fixtures;
+    use crate::store::sandbox_mongo::record_bson;
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
     use layer2_core::sandbox::store::{AgentRestartSource, AgentRuntimeLineage};
     use layer2_core::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
     const STOPPED: &str = "2026-01-01T00:00:00Z";
 
     fn acceptance() -> AgentRestartAcceptance {
-        let agent_id = AgentId::new("agent-fixture");
+        let agent_id = AgentId("agent-fixture".into());
         AgentRestartAcceptance {
             operation_id: "restart-fixture".into(),
             agent_id: agent_id.clone(),
-            worktree_id: WorktreeId::new("worktree-fixture"),
+            worktree_id: WorktreeId("worktree-fixture".into()),
             revision: 7,
             accepted_at: "2026-01-01T00:01:00Z".into(),
             source: Some(AgentRestartSource {
                 conversation_id: "conversation-fixture".into(),
                 stop: AgentStopReceipt {
                     agent_id,
-                    workspace_id: WorkspaceId::new("workspace-fixture"),
+                    workspace_id: WorkspaceId("workspace-fixture".into()),
                     runtime: AgentRuntimeLineage {
-                        sandbox_id: SandboxId::new("sandbox-fixture"),
+                        sandbox_id: SandboxId("sandbox-fixture".into()),
                         generation: 2,
                         home_identity: "a".repeat(43),
                         boot_id: "b".repeat(32),
@@ -295,5 +318,123 @@ mod tests {
             encode(None, STOPPED, &accepted),
             Err(AgentControlStoreError::Conflict)
         ));
+    }
+
+    #[test]
+    fn scoped_restart_source_requires_the_admitted_stop_and_restart_authority() {
+        let mut agent = fixtures::agent();
+        let mut accepted = acceptance();
+        let stop = ActiveOpLease::successor(
+            None,
+            accepted.predecessor_stop_operation.clone(),
+            MajorOpKind::StopAgent,
+            "fixture-owner".into(),
+            0,
+        )
+        .unwrap();
+        let restart = ActiveOpLease::successor(
+            Some(&stop),
+            accepted.operation_id.clone(),
+            MajorOpKind::RestartAgent,
+            "fixture-owner".into(),
+            1_000,
+        )
+        .unwrap();
+        let mut taken_over = restart
+            .take_over("fixture-successor".into(), restart.lease_until_ms)
+            .unwrap();
+        assert!(taken_over.op_fence > taken_over.originating_fence());
+        agent.status = AgentStatus::Restarting;
+        agent.revision = accepted.revision;
+        agent.conversation.runtime_generation = Some(accepted.next_incarnation);
+        accepted.agent_id = agent.id.clone();
+        accepted.worktree_id = agent.worktree_id.clone();
+        let source = accepted.source.as_mut().unwrap();
+        agent.conversation.conversation_id = Some(source.conversation_id.clone());
+        source.stop.agent_id = agent.id.clone();
+        source.stop.workspace_id = agent.workspace_id.clone();
+        source.stop.runtime.sandbox_id = agent.sandbox_id.clone();
+        source.stop.originating_fence = stop.originating_fence();
+
+        let mut row = encode(None, STOPPED, &accepted).unwrap();
+        row.insert(ACTIVE_RESTART_FIELD, record_bson(&accepted).unwrap());
+        row.insert("op_lease", record_bson(&restart).unwrap());
+        validate_predecessor(&row, &agent, None, None).unwrap();
+        row.remove("op_lease");
+        assert!(validate_predecessor(&row, &agent, None, None).is_err());
+
+        for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+            taken_over.phase = phase;
+            assert_eq!(
+                qualified_restart_source(&row, &agent, &taken_over, &accepted),
+                accepted.source.as_ref()
+            );
+
+            for (field, mismatch) in [
+                (
+                    "worktree",
+                    AgentRestartAcceptance {
+                        worktree_id: WorktreeId("unrelated-worktree".into()),
+                        ..accepted.clone()
+                    },
+                ),
+                (
+                    "zero revision",
+                    AgentRestartAcceptance {
+                        revision: 0,
+                        ..accepted.clone()
+                    },
+                ),
+                (
+                    "future revision",
+                    AgentRestartAcceptance {
+                        revision: agent.revision + 1,
+                        ..accepted.clone()
+                    },
+                ),
+                (
+                    "incarnation",
+                    AgentRestartAcceptance {
+                        next_incarnation: accepted.next_incarnation + 1,
+                        ..accepted.clone()
+                    },
+                ),
+            ] {
+                let witnesses = encode(None, STOPPED, &mismatch).unwrap();
+                assert!(matches_acceptance(&witnesses, &mismatch), "{field}");
+                assert!(
+                    qualified_restart_source(&witnesses, &agent, &taken_over, &mismatch).is_none(),
+                    "{field}"
+                );
+            }
+
+            let mut wrong_stop = accepted.clone();
+            wrong_stop.predecessor_stop_operation = "unrelated-stop".into();
+            assert!(qualified_restart_source(&row, &agent, &taken_over, &wrong_stop).is_none());
+            wrong_stop.predecessor_stop_operation.clear();
+            wrong_stop
+                .source
+                .as_mut()
+                .unwrap()
+                .stop
+                .operation_id
+                .clear();
+            let witnesses = encode(None, STOPPED, &wrong_stop).unwrap();
+            assert!(matches_acceptance(&witnesses, &wrong_stop));
+            assert!(
+                qualified_restart_source(&witnesses, &agent, &taken_over, &wrong_stop).is_none()
+            );
+
+            for fence in [0, taken_over.originating_fence(), taken_over.op_fence] {
+                let mut mismatch = accepted.clone();
+                mismatch.source.as_mut().unwrap().stop.originating_fence = fence;
+                let witnesses = encode(None, STOPPED, &mismatch).unwrap();
+                assert!(matches_acceptance(&witnesses, &mismatch));
+                assert!(
+                    qualified_restart_source(&witnesses, &agent, &taken_over, &mismatch).is_none(),
+                    "Stop fence {fence}"
+                );
+            }
+        }
     }
 }

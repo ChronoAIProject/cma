@@ -144,7 +144,7 @@ impl StartupControl {
     }
 }
 
-pub(super) mod scoped_startup {
+pub(in crate::sandbox) mod scoped_startup {
     use super::*;
     use crate::agent_manager::shard_router::DispatchRouting;
     use crate::sandbox::agent_worker::support::effects::{
@@ -229,8 +229,8 @@ pub(super) mod scoped_startup {
         }
     }
 
-    pub(in crate::sandbox::agent_worker_tests) struct Fixture {
-        pub harness: Harness<MongoSandboxStore>,
+    pub(in crate::sandbox) struct Fixture {
+        pub(in crate::sandbox::agent_worker_tests) harness: Harness<MongoSandboxStore>,
         pub database: mongodb::Database,
         pub wake: tokio::sync::broadcast::Receiver<AgentId>,
         routing: DispatchRouting,
@@ -327,6 +327,71 @@ pub(super) mod scoped_startup {
                 .unwrap()
         }
 
+        pub async fn admit(&self, key: &str, first_message: Option<&str>) -> Agent {
+            self.harness
+                .admit_with_first_message(key, Vec::new(), first_message)
+                .await
+        }
+
+        pub async fn stored(&self, id: &AgentId) -> Agent {
+            self.harness.stored(id).await
+        }
+
+        pub fn pause_open_reply(
+            &self,
+            effect_key: &str,
+        ) -> (
+            tokio::sync::oneshot::Receiver<()>,
+            tokio::sync::oneshot::Sender<()>,
+        ) {
+            self.harness
+                .backend
+                .pause_open_agent_complete_reply(&self.harness.runtime, effect_key)
+        }
+
+        pub async fn runtime_snapshot(&self) -> layer3_adapter::hosted::InMemoryRuntimeSnapshot {
+            self.harness
+                .backend
+                .snapshot(&self.harness.runtime)
+                .await
+                .unwrap()
+        }
+
+        pub(in crate::sandbox) async fn runtime_status_calls(&self) -> usize {
+            self.harness
+                .backend
+                .requests()
+                .await
+                .iter()
+                .filter(|(handle, request)| {
+                    handle == &self.harness.runtime
+                        && matches!(
+                            request,
+                            layer3_adapter::wire::RequestFrame::RuntimeStatus(_)
+                        )
+                })
+                .count()
+        }
+
+        pub(in crate::sandbox) fn open_calls(&self) -> usize {
+            self.harness
+                .backend
+                .open_agent_complete_observations()
+                .len()
+        }
+
+        pub(in crate::sandbox) fn detach(&self, authority: &Authority) {
+            self.harness.registry.detach_owner(&authority.token);
+        }
+
+        pub(in crate::sandbox) fn is_attached(&self, target: &LiveAgentTarget) -> bool {
+            self.harness.registry.target_is_attached(target)
+        }
+
+        pub(in crate::sandbox) fn store(&self) -> &MongoSandboxStore {
+            self.harness.store.as_ref()
+        }
+
         pub async fn run_startup(&self, id: &AgentId) -> ScheduleOutcome {
             self.run_startup_if_due(id)
                 .await
@@ -398,26 +463,24 @@ pub(super) mod scoped_startup {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn c3_first_prompt_commits_with_ready() {
-    use super::startup_publication_tests::aborted::startup_hold;
+    use super::first_message_publication_tests::startup_hold;
     use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
+
+    super::startup_cases::startup_is_isolated_receipted_published_and_records_runtime_updates()
+        .await;
+    super::create_completion_tests::ordinary_completion_is_after_ready_has_open_phases_and_does_not_repeat().await;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
     for first in [Some("Original startup prompt"), None] {
         let mut fixture =
             scoped_startup::Fixture::new(Client::with_uri_str(&uri).await.unwrap()).await;
         super::first_message_cases::enable_startup_budget(&fixture.database).await;
-        let agent = fixture
-            .harness
-            .admit_with_first_message("atomic-ready", Vec::new(), first)
-            .await;
+        let agent = fixture.admit("atomic-ready", first).await;
         let lease = fixture.admitted_lease(&agent.id).await;
         let key = lease
             .effect_keys(agent.id.as_str())
             .supervisor_operation_key("open_agent_complete");
-        let (settled, release) = fixture
-            .harness
-            .backend
-            .pause_open_agent_complete_reply(&fixture.harness.runtime, key.as_str());
+        let (settled, release) = fixture.pause_open_reply(key.as_str());
         let before = fixture.command(&agent).await;
         let hold = startup_hold(&fixture, &agent).await;
         assert_eq!(hold.is_some(), first.is_some());
@@ -434,7 +497,7 @@ async fn c3_first_prompt_commits_with_ready() {
                 settled = settled => settled.expect("receiver must settle Open first"),
                 finished = &mut attempt => panic!("startup completed before Open reply release: {finished:?}"),
             }
-            let starting = fixture.harness.stored(&agent.id).await;
+            let starting = fixture.stored(&agent.id).await;
             assert_eq!(starting.status, AgentStatus::Starting);
             assert!(starting.conversation.conversation_id.is_none());
             let now = SystemTime::now();
@@ -452,14 +515,9 @@ async fn c3_first_prompt_commits_with_ready() {
             outcome,
             super::super::agent_worker::ScheduleOutcome::Completed
         ));
-        let ready = fixture.harness.stored(&agent.id).await;
+        let ready = fixture.stored(&agent.id).await;
         assert_eq!(ready.status, AgentStatus::Ready);
-        let snapshot = fixture
-            .harness
-            .backend
-            .snapshot(&fixture.harness.runtime)
-            .await
-            .unwrap();
+        let snapshot = fixture.runtime_snapshot().await;
         let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
         assert_eq!(snapshot.agents.len(), 1);
         let conversation = snapshot.agents[&slot].to_string();
@@ -493,7 +551,7 @@ async fn c3_first_prompt_commits_with_ready() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn c3f_ready_commit_loss_does_not_resend_first_command() {
     super::first_message_publication_tests::ready_commit_reply_loss(false).await;
-    super::startup_publication_tests::aborted::unconfirmed_ready_stays_in_recovery().await;
+    super::first_message_publication_tests::unconfirmed_ready_stays_in_recovery().await;
     super::first_message_publication_tests::preempt_ready_replay().await;
     super::first_message_cases::crash_before_first_prompt_write_keeps_the_original_binding().await;
 }
@@ -705,4 +763,233 @@ async fn completed_open_cannot_publish_after_parent_or_lease_custody_changes() {
         );
         fixture.database.drop().await.unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn late_first_prompt_survives_held_open_and_dispatches_once_after_retry() {
+    use layer2_core::ids::AgentCommandId;
+    use layer2_core::profiles::content_digest;
+    use layer2_core::resource_access::ResourceActor;
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use mongodb::bson::{doc, DateTime, Document};
+
+    const PROMPT: &str = "Inspect the prepared workspace";
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let mut fixture = scoped_startup::Fixture::new(client.clone()).await;
+    super::first_message_cases::enable_startup_budget(&fixture.database).await;
+    let h = &fixture.harness;
+    let workspace = &h.workspace;
+    let mut profile = agent_profile(Vec::new());
+    profile.digest = content_digest(&profile.content).unwrap();
+    let origin = AgentOrigin::Trigger {
+        trigger_id: "trg_late_prompt_fixture".into(),
+        launch_id: "lch_late_prompt_fixture".into(),
+    };
+    let original_admission = AgentAdmission {
+        binding: None,
+        created_by: None,
+        owner: workspace.owner.clone(),
+        workspace_id: workspace.id.clone(),
+        agent_id: AgentId::generate(),
+        worktree_id: WorktreeId::generate(),
+        profile,
+        capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+        title: None,
+        first_message: None,
+        creation_key: format!("trigger-profile:{}", content_digest(&origin).unwrap()),
+        origin,
+        event_at: rfc3339_at(SystemTime::now()),
+    };
+    let agent = h
+        .store
+        .admit_agent(original_admission.clone())
+        .await
+        .unwrap()
+        .creation()
+        .agent
+        .clone();
+    assert_eq!(agent.status, AgentStatus::Starting);
+    assert!(fixture.command(&agent).await.is_none());
+    let launch = super::startup_cases::retained_launch_for_first_prompt(
+        client,
+        fixture.database.name(),
+        h,
+        &agent,
+        PROMPT,
+    )
+    .await;
+    let original_lease = fixture.admitted_lease(&agent.id).await;
+    let key = original_lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let (settled, release) = h
+        .backend
+        .pause_open_agent_complete_reply(&h.runtime, key.as_str());
+
+    let (pending, settled_open) = tokio::time::timeout(Duration::from_secs(10), async {
+        let attempt = fixture.try_run_startup_if_due(&agent.id);
+        tokio::pin!(attempt);
+        tokio::select! {
+            settled = settled => settled.expect("Open must finish at the receiver"),
+            finished = &mut attempt => panic!("startup returned before Open reply: {finished:?}"),
+        }
+        let settled_open = h.backend.snapshot(&h.runtime).await.unwrap();
+        assert_eq!(settled_open.agents.len(), 1);
+        assert_eq!(settled_open.worktrees.len(), 1);
+        assert_eq!(settled_open.homes.len(), 1);
+        let mut admission = original_admission;
+        admission.origin = AgentOrigin::Trigger {
+            trigger_id: launch.trigger_id.to_string(),
+            launch_id: launch.id.to_string(),
+        };
+        admission.creation_key = format!("trigger:{}", content_digest(&admission.origin).unwrap());
+        admission.created_by = Some(ResourceActor::Trigger {
+            subject: agent.owner.clone(),
+            launch_id: launch.id,
+        });
+        admission.event_at = rfc3339_at(SystemTime::now());
+        admission.first_message = Some(
+            FirstMessageRecord::new(&admission.creation_key, PROMPT, &admission.event_at).unwrap(),
+        );
+        let reused = h
+            .store
+            .admit_agent_reusing_profile(admission)
+            .await
+            .unwrap();
+        assert!(matches!(&reused, AgentAdmissionResult::Existing(_)));
+        assert_eq!(reused.creation().agent.id, agent.id);
+        assert_eq!(reused.creation().agent.worktree_id, agent.worktree_id);
+        assert_eq!(reused.creation().worktree.id, agent.worktree_id);
+        let pending = fixture.command(&agent).await.unwrap();
+        assert_eq!(pending.get_str("status").unwrap(), "pending_startup");
+        assert!(fixture.wake.is_empty());
+        assert!(h.backend.prompt_acceptances().is_empty());
+
+        release.send(()).unwrap();
+        let outcome = attempt.await.unwrap();
+        assert!(!matches!(
+            outcome,
+            Some(super::super::agent_worker::ScheduleOutcome::Completed)
+        ));
+        (pending, settled_open)
+    })
+    .await
+    .expect("bounded late first-prompt admission");
+
+    let starting = h.stored(&agent.id).await;
+    assert_eq!(starting.status, AgentStatus::Starting);
+    assert!(starting.conversation.conversation_id.is_none());
+    assert_eq!(fixture.command(&agent).await.unwrap(), pending);
+    assert!(fixture.wake.is_empty());
+    // Expire the old claim inside the disposable fixture. The normal claim
+    // transaction must take over the original operation and receiver effect.
+    let previous_claim = fixture.admitted_lease(&agent.id).await;
+    let previous_fence = i64::try_from(previous_claim.op_fence).unwrap();
+    let changed = fixture
+        .database
+        .collection::<Document>("agents")
+        .update_one(
+            doc! {"_id": agent.id.as_str(), "op_lease.op_id": &previous_claim.op_id,
+            "op_lease.op_fence": previous_fence, "status": "starting"},
+            doc! {"$set": {
+                "op_lease.lease_until_ms": DateTime::now().timestamp_millis() - 1,
+                "work_ready_at": rfc3339_at(SystemTime::now()),
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.matched_count, 1);
+    assert!(matches!(
+        fixture.run_startup(&agent.id).await,
+        super::super::agent_worker::ScheduleOutcome::Completed
+    ));
+    assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
+    assert!(fixture.wake.is_empty());
+
+    let ready = h.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(h.backend.snapshot(&h.runtime).await.unwrap(), settled_open);
+    let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
+    let conversation = settled_open.agents[&slot].to_string();
+    assert_eq!(
+        ready.conversation.conversation_id.as_deref(),
+        Some(conversation.as_str())
+    );
+    let opens = h.backend.open_agent_complete_observations();
+    assert!(opens.len() >= 2);
+    assert!(opens.iter().all(|effect| {
+        effect.request.request.rt_op_id == key.as_str()
+            && effect.request.request.resources.agent_id == slot
+    }));
+
+    let released = fixture.command(&agent).await.unwrap();
+    assert_eq!(released.get("_id"), pending.get("_id"));
+    assert_eq!(released.get_str("status").unwrap(), "queued");
+    assert!(released.get_i64("startup_release_fence").unwrap() > previous_fence);
+    let authority = fixture.authority(&ready).await;
+    let command_id = AgentCommandId(released.get_str("_id").unwrap().into());
+    for holder in ["first-command-worker", "replacement-command-worker"] {
+        let worker = super::sdk_conformance_tests::command_worker_for_startup(h, holder).await;
+        authority
+            .run(worker.run_scheduled(&command_id))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let accepts = h.backend.prompt_acceptances();
+    let [prompt] = accepts.as_slice() else {
+        panic!(
+            "expected one native first-prompt acceptance, got {}",
+            accepts.len()
+        );
+    };
+    assert_eq!(prompt.slot, slot);
+    assert_eq!(
+        prompt.conversation_id,
+        layer3_adapter::ConversationId::new(conversation.as_str())
+    );
+    assert!(matches!(
+        prompt.content.as_slice(),
+        [layer3_adapter::ContentBlock::Text(text)] if text.text == PROMPT
+    ));
+    let command = h.store.get_command(&command_id).await.unwrap().unwrap();
+    assert_eq!(command.receipt.envelope.command_id, command_id);
+    let turn = command.work.dispatch.unwrap();
+    assert_eq!(
+        prompt.prompt_id,
+        layer3_adapter::PromptIdentity::new(
+            &conversation,
+            turn.runtime_generation,
+            turn.turn_sequence
+        )
+    );
+    let logs = h.store.agent_log(&agent.id, 0, 100).await.unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        fixture
+            .command(&agent)
+            .await
+            .unwrap()
+            .get_i64("startup_release_fence")
+            .unwrap(),
+        released.get_i64("startup_release_fence").unwrap()
+    );
+    assert_eq!(
+        fixture
+            .database
+            .collection::<Document>("agent_commands")
+            .count_documents(doc! {"agent_id": agent.id.as_str()})
+            .await
+            .unwrap(),
+        1
+    );
+    fixture.database.drop().await.unwrap();
 }

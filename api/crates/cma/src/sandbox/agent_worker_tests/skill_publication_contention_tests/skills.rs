@@ -39,7 +39,7 @@ async fn completed_result(rejected: bool) {
         let saved = h.stored(&claimed.id).await;
         assert_eq!(attempts(&store), 2, "{change:?} rejected={rejected}");
         assert_eq!(saved.status, AgentStatus::Ready);
-        assert_eq!(saved.work.step, AgentWorkStep::None);
+        assert!(saved.work.is_settled());
         assert!(saved.work.lease.is_none());
         assert_eq!(
             saved.work.live_skills[0].status,
@@ -120,9 +120,9 @@ async fn skill_result_refuses_changed_intent_claim_or_parent_after_native_effect
                 assert_eq!(saved.requested_stop_reason, Some(AgentStopReason::Owner));
             } else {
                 assert_eq!(saved.stop_reason, Some(AgentStopReason::Owner));
-                assert_eq!(saved.work.step, AgentWorkStep::EnsureProcessClosed);
+                assert_eq!(saved.status, AgentStatus::Deleting);
             }
-            assert_ne!(saved.work.step, AgentWorkStep::InstallSkill);
+            assert!(saved.work.pending_skill().is_none());
         } else {
             assert_eq!(
                 installation.status,
@@ -159,7 +159,10 @@ async fn skill_result_abort_budget_never_repeats_install() {
     assert_eq!(attempts(&store), 8);
     let saved = h.stored(&claimed.id).await;
     assert_eq!(saved.work.lease, claimed.work.lease);
-    assert_eq!(saved.work.step, AgentWorkStep::InstallSkill);
+    assert_eq!(
+        saved.work.live_skills[0].origin,
+        claimed.work.live_skills[0].origin
+    );
     assert_eq!(
         saved.work.live_skills[0].status,
         AgentSkillInstallStatus::Pending

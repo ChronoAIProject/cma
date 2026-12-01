@@ -4,6 +4,7 @@ use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use layer2_core::sandbox::store::{AgentAdmission, AgentCreation};
 use layer2_core::sandbox::{
+    lifecycle::{MajorOpKind, OpExecPhase},
     AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError, Workspace,
     WorkspaceOrigin, WorkspaceStatus,
 };
@@ -13,10 +14,11 @@ pub(in crate::store) async fn completed_installation_digest(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
 ) -> Result<Option<String>, SandboxStoreError> {
-    use layer2_core::sandbox::SandboxWorkStep;
     if sandbox.status != SandboxStatus::Provisioning
-        || sandbox.work.step != SandboxWorkStep::ProvisionRuntime
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.operation_lease().is_none_or(|lease| {
+            lease.op_kind != MajorOpKind::ClaimPreparedSandbox
+                || lease.phase != OpExecPhase::Executing
+        })
         || !matches!(sandbox.origin, SandboxOrigin::Lifecycle { .. })
         || !sandbox.credential.source.is_managed()
         || sandbox.credential.key_generation != 0
@@ -112,6 +114,12 @@ pub(in crate::store) async fn completed_workspace(
     workspace: &Workspace,
 ) -> Result<Option<layer2_core::sandbox::store::WorkspacePreparationCompletion>, SandboxStoreError>
 {
+    use crate::store::work_claim_authority::workspace_claim;
+    use crate::store::workspace_admission::commit::live_workspace_operation_claim;
+
+    if workspace.status != WorkspaceStatus::Preparing || workspace.work.lease.is_none() {
+        return Ok(None);
+    }
     // Coherent current ownership/lease snapshot before the worker's fresh runtime observation.
     let mut session = store
         .client
@@ -136,17 +144,22 @@ pub(in crate::store) async fn completed_workspace(
     }
     let Some(child) = store
         .workspaces
-        .find_one(doc! {"_id":workspace.id.as_str()})
+        .find_one(doc! {"$and": [
+            workspace_claim(workspace)?,
+            {
+                "status": "preparing",
+                "op_lease.phase": "executing",
+                "$expr": live_workspace_operation_claim(),
+            },
+        ]})
         .session(&mut session)
         .await
         .map_err(unavailable)?
     else {
         return Ok(None);
     };
-    if !crate::store::work_lease_update::workspace_matches(
-        Some(&super::super::workspaces::read_workspace(&child)?),
-        workspace,
-    ) {
+    let current = super::super::workspaces::read_workspace(&child)?;
+    if !crate::store::work_lease_update::workspace_matches(Some(&current), workspace) {
         return Ok(None);
     }
     let Some(record) = claimed(store, sandbox, &mut session).await? else {
@@ -182,6 +195,14 @@ pub(super) fn workspace_completion(
     let Some(setup) = proof.setup.as_ref() else {
         return Ok(None);
     };
+    let owns_prepared_runtime = match sandbox.status {
+        SandboxStatus::Provisioning => sandbox.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::ClaimPreparedSandbox
+                && lease.phase == OpExecPhase::Executing
+        }),
+        SandboxStatus::Active => true,
+        _ => false,
+    };
     if sandbox.origin
         != (SandboxOrigin::Lifecycle {
             operation_id: owned.operation_id.clone(),
@@ -199,7 +220,6 @@ pub(super) fn workspace_completion(
         || workspace.path != proof.prepare.path
         || workspace.source != layer2_core::sandbox::WorkspaceSource::Empty
         || workspace.work.execution != Some(record.payload.plan.execution)
-        || workspace.work.step != layer2_core::sandbox::WorkspaceWorkStep::Prepare
         || workspace.status != WorkspaceStatus::Preparing
         || workspace.work.lease.is_none()
         || workspace
@@ -207,11 +227,7 @@ pub(super) fn workspace_completion(
             .as_ref()
             .is_some_and(|commit| commit != &proof.prepare.resolved_commit)
         || !sandbox.credential.delivered
-        || !matches!(
-            sandbox.status,
-            SandboxStatus::Installing | SandboxStatus::Active
-        )
-        || sandbox.lifecycle.operation.is_some()
+        || !owns_prepared_runtime
         || sandbox.lifecycle.checkpoint_capture.is_some()
     {
         return Ok(None);

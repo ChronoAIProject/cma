@@ -11,21 +11,27 @@ use layer3_adapter::SandboxAdapter;
 use super::{
     agent_scheduler::AgentScheduler,
     agent_skills::AgentSkillResolver,
-    agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies},
-    credential::SandboxCredentialController,
+    agent_worker::{
+        support::effects::ScopedAgentOperations, AgentWorker, AgentWorkerConfig,
+        AgentWorkerDependencies,
+    },
+    credential::{ManagedSandboxCredentials, SandboxCredentialController},
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
     reconciliation::SandboxReconciler,
     scheduler::SandboxScheduler,
+    scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver},
     title_scheduler::AgentTitleScheduler,
     title_worker::{AgentTitleWorker, TitleRuntimeEndpoint},
-    worker::{SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies},
+    worker::{
+        SandboxReceiverCustody, SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies,
+    },
     workspace_worker::{
         DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
         WorkspaceWorkerDependencies,
     },
     LiveAgentRegistry,
 };
-use crate::store::MongoSandboxStore;
+use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 mod spawn;
 
@@ -36,6 +42,9 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub pending_homes: Arc<crate::store::pending_launch_homes::PendingLaunchHomes>,
     pub adapter: Arc<dyn SandboxAdapter>,
     pub credentials: Arc<dyn SandboxCredentialController>,
+    pub managed_credentials: Option<Arc<ManagedSandboxCredentials>>,
+    pub credential_store: Arc<MongoSandboxCredentialStore>,
+    pub sandbox_receiver: Option<Arc<dyn SandboxReceiverCustody>>,
     pub registry: Arc<LiveAgentRegistry>,
     pub workspaces: Arc<WorkspaceService>,
     pub agents: Arc<AgentService>,
@@ -243,6 +252,7 @@ impl SandboxLifecycleComposition {
                 let _ = command_wake.send(agent_id.clone());
             }));
         }
+        let scoped_agent_startup = config.ownership.is_some();
         let mut agent_config =
             AgentWorkerConfig::new(config.holder.clone(), config.deployment_id.clone())
                 .with_parent_readiness(Arc::clone(&dependencies.store.agent_parent_ready))
@@ -271,6 +281,22 @@ impl SandboxLifecycleComposition {
             },
             agent_config,
         );
+        if scoped_agent_startup {
+            let startup_writes = dependencies
+                .store
+                .scoped_agent_startup_writes()
+                .ok_or("Scoped Agent startup requires the Mongo ownership store")?;
+            agent_worker
+                .install_scoped_operations(
+                    ScopedAgentOperations {
+                        controls: agent_worker.mongo_controls(Arc::clone(&dependencies.store)),
+                        connections: agent_worker.scoped_connections(dependencies.store.clone()),
+                    },
+                    startup_writes,
+                    layer3_adapter::codex::CodexConfig::default(),
+                )
+                .map_err(|error| error.to_string())?;
+        }
         let funding_renewal = FundingRenewalWorker::new(Arc::clone(&dependencies.funding));
         let mut sandbox_config = SandboxWorkerConfig::with_policy_source(
             config.holder,
@@ -309,6 +335,30 @@ impl SandboxLifecycleComposition {
         sandbox_worker
             .install_sealed_retirements(dependencies.store.clone())
             .map_err(|error| error.to_string())?;
+        if let Some(credentials) = &dependencies.managed_credentials {
+            sandbox_worker
+                .install_managed_credential_maintenance(
+                    credentials.clone(),
+                    dependencies.credential_store.clone(),
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        if let Some(receiver) = dependencies.sandbox_receiver {
+            let receiver = SandboxReceiver(Some(receiver));
+            sandbox_worker
+                .install_scoped_operations(
+                    dependencies.store.clone(),
+                    receiver.clone(),
+                    RetainedSandboxEffects {
+                        worker: Arc::downgrade(&sandbox_worker),
+                        store: dependencies.store.clone(),
+                        managed_credentials: dependencies.managed_credentials,
+                        credential_store: dependencies.credential_store,
+                        receiver,
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+        }
 
         Ok(Self {
             inline_lifecycle: None,

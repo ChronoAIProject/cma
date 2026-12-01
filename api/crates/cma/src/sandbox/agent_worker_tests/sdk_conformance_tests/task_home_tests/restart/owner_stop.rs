@@ -2,8 +2,11 @@ use super::*;
 use crate::sandbox::agent_process_proof::RestartObservation;
 use layer2_core::sandbox::AgentServiceError;
 
+#[path = "owner_stop_replay.rs"]
+mod replay;
 #[path = "owner_stop_scheduler.rs"]
 mod scheduler;
+pub(super) use replay::replay_retained_history;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
@@ -178,8 +181,8 @@ async fn exercise_owner_stop_restart(
         .expect("the original Open installed the managed access tool");
     if segmented {
         enable_segments(&store, &ready).await;
-        let marker = AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::None,
+        let marker = AgentLogKind::AvailableCommandsSet {
+            commands: Vec::new(),
         };
         let identity = AgentLogPublicationIdentity {
             key: "restart-adoption".into(),
@@ -336,8 +339,20 @@ async fn exercise_owner_stop_restart(
             assert_eq!(conversation.get_i64("last_seq").unwrap(), expected);
         }
         let starting = harness.stored(&agent.id).await;
-        assert_eq!(starting.status, AgentStatus::Starting);
-        assert_eq!(starting.work.step, AgentWorkStep::RestartConversation);
+        assert_eq!(starting.status, AgentStatus::Restarting);
+        let row = agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+            mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+                .unwrap();
+        assert_eq!(
+            lease.op_kind,
+            layer2_core::sandbox::lifecycle::MajorOpKind::RestartAgent
+        );
+        assert_eq!(lease.op_id, acceptance.operation_id);
         assert_eq!(starting.conversation.active_turn, None);
         assert_eq!(
             starting.conversation.last_seq,
@@ -357,7 +372,7 @@ async fn exercise_owner_stop_restart(
         harness.run(&agent.id, SystemTime::now()).await;
         let restarted = harness.stored(&agent.id).await;
         assert_eq!(restarted.status, AgentStatus::Ready);
-        assert_eq!(restarted.work.step, AgentWorkStep::None);
+        assert!(restarted.work.is_settled());
         assert_eq!(restarted.id, stopped.id);
         assert_eq!(restarted.worktree_id, stopped.worktree_id);
         assert_eq!(
@@ -401,7 +416,7 @@ async fn exercise_owner_stop_restart(
         harness.run(&agent.id, SystemTime::now()).await;
         let ready = harness.stored(&agent.id).await;
         assert_eq!(ready.status, AgentStatus::Ready);
-        assert_eq!(ready.work.step, AgentWorkStep::None);
+        assert!(ready.work.is_settled());
         assert_eq!(ready.id, stopped.id);
         assert_eq!(ready.worktree_id, stopped.worktree_id);
         assert_eq!(
@@ -449,51 +464,4 @@ async fn exercise_owner_stop_restart(
     runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
     runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &stopped, &worktree.path);
     database.drop().await.unwrap();
-}
-
-pub(super) async fn replay_retained_history(
-    conversation: &str,
-    updates: &mpsc::Sender<ConversationUpdate>,
-) -> layer3_adapter::Result<()> {
-    use layer3_adapter::{
-        RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate, SessionUpdate,
-    };
-    let (ack, mut acknowledged) = mpsc::channel(1);
-    let chunk = || layer3_adapter::ContentChunk::new(ContentBlock::from("prior turn"));
-    // Match the real ACP bridge: initialize and load replies have receipts
-    // but no effect, and historical assistant output has no prompt authority.
-    let effects = [
-        None,
-        Some(ConversationUpdate::Said(SessionUpdate::UserMessageChunk(
-            chunk(),
-        ))),
-        Some(
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(chunk()))
-                .without_prompt_evidence(),
-        ),
-        None,
-    ];
-    let stream_id = uuid::Uuid::new_v4().to_string();
-    for (index, effect) in effects.into_iter().enumerate() {
-        let source = RuntimeOutputSource {
-            stream_id: stream_id.clone(),
-            cursor: index as u64 + 1,
-            native_conversation_id: conversation.into(),
-            payload_sha256: format!("{index:064x}"),
-        };
-        updates
-            .send(ConversationUpdate::RuntimeOutput {
-                receipt: RuntimeOutputReceipt::new(source.clone(), ack.clone()),
-                update: effect.map(|update| RuntimeOutputUpdate::new(update, true)),
-            })
-            .await
-            .map_err(|_| AdapterError::Unavailable("restart output receiver closed".into()))?;
-        let receipt = tokio::time::timeout(Duration::from_secs(3), acknowledged.recv())
-            .await
-            .map_err(|_| {
-                AdapterError::Unavailable("restart output acknowledgment timed out".into())
-            })?;
-        assert_eq!(receipt, Some(source));
-    }
-    Ok(())
 }

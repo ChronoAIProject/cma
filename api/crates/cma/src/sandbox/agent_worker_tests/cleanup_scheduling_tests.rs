@@ -205,7 +205,7 @@ impl ScopedDeleteFixture {
     }
 }
 
-pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Agent {
+pub(super) async fn admit_stopped(fixture: &ScopedDeleteFixture, key: &str) -> Agent {
     let harness = &fixture.harness;
     let admitted = harness.admit(key, Vec::new()).await;
     let candidate = fixture.candidate(&admitted.id).await;
@@ -231,7 +231,14 @@ pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Ag
     assert!(!runtime.agents.contains_key(&slot));
     assert!(runtime.homes.contains_key(&slot));
     assert_eq!(runtime.worktrees.len(), 1);
-    let result = harness
+    stopped
+}
+
+pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Agent {
+    let stopped = admit_stopped(fixture, key).await;
+    let stop = fixture.lease(&stopped.id).await;
+    let result = fixture
+        .harness
         .store
         .schedule_agent_delete(AgentDeleteRequest {
             target: AgentControlTarget::from(&stopped),
@@ -240,8 +247,8 @@ pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Ag
         .await
         .unwrap()
         .into_agent();
-    assert_eq!(result.id, admitted.id);
-    let lease = fixture.lease(&admitted.id).await;
+    assert_eq!(result.id, stopped.id);
+    let lease = fixture.lease(&result.id).await;
     assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
     assert_eq!(lease.phase, OpExecPhase::Executing);
     assert!(lease.op_fence > stop.op_fence);
@@ -259,7 +266,7 @@ async fn cleanup_continuation_preserves_fresh_claims_and_exact_effect_order() {
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let terminal = fixture.harness.stored(&deleting.id).await;
     assert_eq!(terminal.status, AgentStatus::Deleted);
-    assert_eq!(terminal.work.step, AgentWorkStep::None);
+    assert!(terminal.work.is_settled());
     assert_eq!(
         fixture.lease(&deleting.id).await.op_fence,
         admitted.op_fence
@@ -467,6 +474,18 @@ pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
     assert_eq!(predecessor.get_str("conversation_id").unwrap(), native_id);
     let restarting = harness.stored(&ready.id).await;
     let lease = fixture.lease(&ready.id).await;
+    let receiver_requests = harness.backend.requests().await.len();
+    assert_eq!(restarting.status, AgentStatus::Restarting);
+    assert_eq!(
+        service
+            .restart(&caller, &ready.id, "restart-first-prompt")
+            .await
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(fixture.lease(&ready.id).await, lease);
+    assert_eq!(harness.stored(&ready.id).await, restarting);
+    assert_eq!(harness.backend.requests().await.len(), receiver_requests);
     let agents = fixture.database.collection::<Document>("agents");
     let filter = doc! {"_id": ready.id.as_str(), "op_lease.op_id": &lease.op_id};
     assert_eq!(

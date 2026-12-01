@@ -1,5 +1,6 @@
 use crate::ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use crate::profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort};
+use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::{
     Agent, AgentCleanupDebt, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
     AgentWorkReceipt, AgentWorkState, AgentWorkStep, ConversationState, FirstMessageRecord,
@@ -285,7 +286,10 @@ fn intent_retry_and_startup_advance_have_exact_work_deltas() {
     let mut invalid_intent = intent.clone();
     invalid_intent
         .agent_logs
-        .push(completed(AgentWorkStep::AddWorktree));
+        .push(AgentLogKind::ConversationOpened {
+            conversation_id: "unpublished".into(),
+            runtime_generation: 1,
+        });
     invalid_intent.agent.conversation.last_seq += 1;
     assert_conflict(&current, &worktree, &invalid_intent);
 
@@ -304,13 +308,7 @@ fn intent_retry_and_startup_advance_have_exact_work_deltas() {
             AT.into(),
         )
         .unwrap();
-    let advanced = publication(
-        &intent_current,
-        advanced,
-        vec![completed(AgentWorkStep::AddWorktree)],
-        None,
-        None,
-    );
+    let advanced = publication(&intent_current, advanced, vec![], None, None);
     assert_valid(&intent_current, &worktree, &advanced);
 
     let mut changed_grants = advanced.clone();
@@ -338,13 +336,7 @@ fn intent_retry_and_startup_advance_have_exact_work_deltas() {
         .work
         .retry("worker", fence(&current), RETRY_AT.into())
         .unwrap();
-    let retry = publication(
-        &current,
-        retry_agent,
-        vec![failed(AgentWorkStep::AddWorktree, "runtime_unavailable")],
-        None,
-        None,
-    );
+    let retry = publication(&current, retry_agent, vec![], None, None);
     assert_valid(&current, &worktree, &retry);
 
     let mut invalid_retry = retry.clone();
@@ -354,7 +346,11 @@ fn intent_retry_and_startup_advance_have_exact_work_deltas() {
     invalid_retry.agent.work.ready_at = AT.into();
     assert_conflict(&current, &worktree, &invalid_retry);
     let mut invalid_retry = retry.clone();
-    invalid_retry.agent_logs = vec![completed(AgentWorkStep::AddWorktree)];
+    invalid_retry.agent_logs = vec![AgentLogKind::ConversationOpened {
+        conversation_id: "unpublished".into(),
+        runtime_generation: 1,
+    }];
+    invalid_retry.agent.conversation.last_seq += 1;
     assert_conflict(&current, &worktree, &invalid_retry);
 }
 
@@ -384,13 +380,21 @@ fn only_effect_free_parent_wait_can_remain_due_at_publication() {
     let mut failure = publication(
         &current,
         waiting,
-        vec![failed(AgentWorkStep::WaitForWorkspace, "store_unavailable")],
+        vec![failed(
+            AgentPreparationStage::WaitForWorkspace,
+            "store_unavailable",
+        )],
         None,
         None,
     );
     assert_conflict(&current, &worktree, &failure);
     failure.agent.work.ready_at = RETRY_AT.into();
-    assert_valid(&current, &worktree, &failure);
+    assert_conflict(&current, &worktree, &failure);
+
+    let mut retry = failure;
+    retry.agent_logs.clear();
+    retry.agent.conversation.last_seq = current.conversation.last_seq;
+    assert_valid(&current, &worktree, &retry);
 
     let mut effected = current.clone();
     effected
@@ -490,8 +494,8 @@ fn startup_failure_preserves_debt_and_requires_matching_failure_evidence() {
     let failed = publication(
         &current,
         next,
-        vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::MaterializeHome,
+        vec![AgentLogKind::InitialPreparationFailed {
+            stage: AgentPreparationStage::MaterializeHome,
             failure: failure.clone(),
         }],
         Some(SandboxEventKind::AgentStatusChanged {
@@ -707,7 +711,7 @@ fn cleanup_advance_settles_only_the_required_compensation() {
     let mutation = publication(
         &current,
         next,
-        vec![completed(AgentWorkStep::RemoveWorktree)],
+        vec![],
         Some(SandboxEventKind::WorktreeRemoved {
             workspace_id: worktree.workspace_id.clone(),
             worktree_id: worktree.id.clone(),
@@ -744,13 +748,7 @@ fn elapsed_cleanup_delay_allows_fenced_agent_shutdown_to_continue() {
             .unwrap();
         assert_eq!(next.work.ready_at, AT);
         assert!(next.work.cleanup_not_before.is_none());
-        let mutation = publication(
-            &current,
-            next,
-            vec![completed(AgentWorkStep::FenceInteraction)],
-            None,
-            None,
-        );
+        let mutation = publication(&current, next, vec![], None, None);
         assert_valid(&current, &worktree, &mutation);
         let mut premature = mutation.clone();
         premature.agent.work.ready_at = NOW.into();
@@ -776,13 +774,7 @@ fn immutable_fields_histories_and_delayed_readiness_are_enforced() {
             AT.into(),
         )
         .unwrap();
-    let mutation = publication(
-        &delayed,
-        next,
-        vec![completed(AgentWorkStep::FenceInteraction)],
-        None,
-        None,
-    );
+    let mutation = publication(&delayed, next, vec![], None, None);
     assert_valid(&delayed, &worktree, &mutation);
     let mut invalid = mutation.clone();
     invalid.agent.work.ready_at = AT.into();
@@ -1010,13 +1002,7 @@ fn completed_advance(current: &Agent, next_step: AgentWorkStep) -> AgentWorkMuta
     next.work
         .advance("worker", fence(current), next_step, AT.into())
         .unwrap();
-    publication(
-        current,
-        next,
-        vec![completed(current.work.step)],
-        None,
-        None,
-    )
+    publication(current, next, vec![], None, None)
 }
 
 fn retry_publication(current: &Agent) -> AgentWorkMutation {
@@ -1024,13 +1010,7 @@ fn retry_publication(current: &Agent) -> AgentWorkMutation {
     next.work
         .retry("worker", fence(current), RETRY_AT.into())
         .unwrap();
-    publication(
-        current,
-        next,
-        vec![failed(current.work.step, "retryable")],
-        None,
-        None,
-    )
+    publication(current, next, vec![], None, None)
 }
 
 fn versioned(current: &Worktree, next: Worktree) -> VersionedWorktree {
@@ -1092,13 +1072,9 @@ fn operation_id(agent: &Agent, step: AgentWorkStep) -> String {
     }
 }
 
-fn completed(step: AgentWorkStep) -> AgentLogKind {
-    AgentLogKind::WorkStepCompleted { step }
-}
-
-fn failed(step: AgentWorkStep, class: &str) -> AgentLogKind {
-    AgentLogKind::WorkStepFailed {
-        step,
+fn failed(stage: AgentPreparationStage, class: &str) -> AgentLogKind {
+    AgentLogKind::InitialPreparationFailed {
+        stage,
         failure: typed(class),
     }
 }

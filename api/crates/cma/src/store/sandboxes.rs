@@ -6,6 +6,7 @@ use crate::sandbox::worker::{
 };
 use futures_util::TryStreamExt;
 use layer2_core::ids::{SandboxId, SubjectId};
+use layer2_core::profiles::{content_digest, WorkspaceProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::store::{
     valid_admission_fingerprint, Page, PageRequest, SandboxAdmissionName, SandboxAdmissionReplay,
     SandboxStore, SandboxStoreError, MAX_PAGE_SIZE,
@@ -19,6 +20,7 @@ use super::sandbox_mongo::{
     i64_field_matches, is_duplicate_key, nullable, record_bson, signed, string_field_matches,
     wait_for_reconciliation, MongoSandboxStore,
 };
+use super::sandbox_transactions::ApplyError;
 use super::work_schema::{
     add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches,
 };
@@ -337,6 +339,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     }
     let mut sandbox: Sandbox =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
+    hydrate_sandbox_operation(&mut sandbox, document)?;
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
     })?;
@@ -378,7 +381,6 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     crate::store::legacy_finalization::validate_document(document, &sandbox).map_err(|_| {
         SandboxStoreError::Corrupt("Channel retirement finalization is inconsistent".into())
     })?;
-    hydrate_sandbox_operation(&mut sandbox, document)?;
     Ok(sandbox)
 }
 
@@ -455,6 +457,39 @@ pub(super) fn sandbox_replacement_fields(sandbox: &Sandbox) -> Result<Document, 
     fields.remove("admission_name");
     fields.remove("admission_fingerprint");
     Ok(fields)
+}
+
+pub(super) fn valid_admitted_workspace_profile(
+    profile: &WorkspaceProfileSnapshot,
+    reference: Option<&WorkspaceProfileRef>,
+) -> bool {
+    !profile.id.as_str().is_empty()
+        && profile.revision > 0
+        && reference.is_none_or(|reference| {
+            profile.id == reference.id && profile.revision == reference.revision
+        })
+        && profile.content.validate().is_ok()
+        && content_digest(&profile.content).is_ok_and(|digest| digest == profile.digest)
+}
+
+pub(super) async fn read_admitted_workspace_profile(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    reference: &WorkspaceProfileRef,
+) -> Result<WorkspaceProfileSnapshot, ApplyError> {
+    let database = store.client.database(&store.sandboxes.namespace().db);
+    let row = database
+        .collection::<Document>(crate::store::sandbox_mongo::WORKSPACE_PROFILE_REVISIONS)
+        .find_one(
+            doc! { "profile_id": reference.id.as_str(), "revision": i64::from(reference.revision) },
+        )
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or_else(|| ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let revision = crate::store::workspace_profiles::read_revision(&row)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    Ok(WorkspaceProfileSnapshot::from(&revision))
 }
 
 pub(super) mod capacity;

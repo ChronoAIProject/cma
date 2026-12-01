@@ -293,7 +293,7 @@ async fn connection_contention_recovers_through_normal_worker_and_sends_input_on
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at disposable replica set"]
 async fn c3e_recovery_reuses_admitted_key_after_lost_commit() {
-    super::connection_recovery_cases::c3e_recovery_reuses_admitted_key_after_lost_commit().await;
+    super::first_message_publication_tests::ready_commit_reply_loss(true).await;
 }
 
 #[tokio::test]

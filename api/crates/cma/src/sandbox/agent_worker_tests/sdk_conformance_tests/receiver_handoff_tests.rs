@@ -115,7 +115,12 @@ async fn queued_message_recovers_closed_writer_without_binding_twice() {
     assert!(queued.work.dispatch.is_none() && queued.work.lease.is_none());
     assert!(probe.inputs().is_empty());
     let recovering = harness.stored(&agent.id).await;
-    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+    assert!(recovering.revision > agent.revision);
+    assert!(
+        !AgentConnectionRecoveryCandidate::from_agent(&recovering)
+            .unwrap()
+            .recovery_eligible
+    );
     assert_eq!(recovering.conversation, agent.conversation);
 
     owner
@@ -123,7 +128,7 @@ async fn queued_message_recovers_closed_writer_without_binding_twice() {
         .await
         .unwrap();
     let ready = harness.stored(&agent.id).await;
-    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert!(ready.work.is_settled());
     assert_eq!(Harness::target(&ready), target);
     assert!(harness.registry.target_is_attached(&target));
 
@@ -353,7 +358,12 @@ async fn exercise<S: FixtureStore>(
     assert!(queued.work.dispatch.is_none() && queued.work.lease.is_none());
     assert!(probe.inputs().is_empty());
     let recovering = harness.stored(&agent.id).await;
-    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+    assert!(recovering.revision > agent.revision);
+    assert!(
+        !AgentConnectionRecoveryCandidate::from_agent(&recovering)
+            .unwrap()
+            .recovery_eligible
+    );
     assert_eq!(recovering.conversation, agent.conversation);
     assert_current_proof(database, &recovering).await;
 
@@ -366,7 +376,7 @@ async fn exercise<S: FixtureStore>(
     harness.run(&agent.id, SystemTime::now()).await;
     let recovered = harness.stored(&agent.id).await;
     assert_current_proof(database, &recovered).await;
-    assert_eq!(recovered.work.step, AgentWorkStep::None);
+    assert!(recovered.work.is_settled());
     assert_eq!(
         recovered.conversation.conversation_id,
         agent.conversation.conversation_id
@@ -412,7 +422,7 @@ async fn exercise<S: FixtureStore>(
     assert_eq!(scheduled, AgentConnectionRecoveryOutcome::Scheduled);
     harness.run(&agent.id, SystemTime::now()).await;
     let published = harness.stored(&agent.id).await;
-    assert_eq!(published.work.step, AgentWorkStep::None);
+    assert!(published.work.is_settled());
     resume.send(()).unwrap();
     delayed.await.unwrap();
     assert_eq!(
@@ -510,7 +520,11 @@ async fn exercise<S: FixtureStore>(
     let scheduled = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let agent = harness.stored(&agent.id).await;
-            if agent.work.step == AgentWorkStep::PublishConnection {
+            if agent.revision > ready.revision
+                && !AgentConnectionRecoveryCandidate::from_agent(&agent)
+                    .unwrap()
+                    .recovery_eligible
+            {
                 break agent;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -518,7 +532,11 @@ async fn exercise<S: FixtureStore>(
     })
     .await
     .unwrap();
-    assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
+    assert!(
+        !AgentConnectionRecoveryCandidate::from_agent(&scheduled)
+            .unwrap()
+            .recovery_eligible
+    );
     assert_eq!(scheduled.revision, ready.revision + 1);
     assert_eq!(scheduled.conversation, ready.conversation);
 }

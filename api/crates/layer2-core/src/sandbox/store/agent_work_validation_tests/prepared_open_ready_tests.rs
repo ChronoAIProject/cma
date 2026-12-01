@@ -36,7 +36,7 @@ fn ready() -> (Agent, Worktree, AgentWorkMutation) {
         .unwrap();
     next.transition(AgentStatus::Ready, AT.into(), None)
         .unwrap();
-    next.conversation.last_seq += 3;
+    next.conversation.last_seq += 2;
     let mut ready_tree = tree.clone();
     ready_tree.transition(WorktreeStatus::Ready).unwrap();
     let mutation = AgentWorkMutation {
@@ -55,7 +55,6 @@ fn ready() -> (Agent, Worktree, AgentWorkMutation) {
             to: AgentStatus::Ready,
         }),
         agent_logs: vec![
-            completed(AgentWorkStep::OpenConversation),
             AgentLogKind::ConversationOpened {
                 conversation_id: "prepared-conversation".into(),
                 runtime_generation: 1,
@@ -89,6 +88,7 @@ fn prepared_open_ready_is_exact_and_requires_the_dedicated_validator() {
             3 => mutation.agent.conversation.runtime_generation = Some(2),
             4 => {
                 mutation.agent_logs.remove(0);
+                mutation.agent.conversation.last_seq -= 1;
             }
             5 => mutation.sandbox_event = None,
             6 => mutation.worktree = None,
