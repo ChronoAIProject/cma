@@ -151,6 +151,54 @@ async fn workspace_worker_refuses_stale_in_memory_custody_after_takeover() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn workspace_worker_settles_in_memory_removal_after_pause() {
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let now = SystemTime::now();
+    let target = &harness.workspace;
+    let removing = harness
+        .store
+        .begin_workspace_removal(&target.id, &target.owner, rfc3339_at(now))
+        .await
+        .unwrap();
+    assert_eq!(removing.status, WorkspaceStatus::Removing);
+    let mut paused = harness
+        .store
+        .get_sandbox(&target.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let revision = paused.revision;
+    paused.status = SandboxStatus::Paused;
+    paused.runtime = None;
+    paused.revision += 1;
+    harness
+        .store
+        .save_sandbox(revision, paused.clone())
+        .await
+        .unwrap();
+
+    let request_count = harness.backend.requests().await.len();
+    assert!(workspace_worker(&harness)
+        .run_one(&target.id, now)
+        .await
+        .unwrap());
+    let removed = harness
+        .store
+        .get_workspace(&target.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(removed.status, WorkspaceStatus::Removed);
+    assert_eq!(harness.backend.requests().await.len(), request_count);
+    let runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    assert!(runtime.workspaces.contains_key(&target.name));
+    assert_eq!(
+        harness.store.get_sandbox(&target.sandbox_id).await.unwrap(),
+        Some(paused)
+    );
+}
+
 fn preparing_workspace(harness: &Harness, name: &str, at: &str) -> Workspace {
     let mut workspace = harness.workspace.clone();
     workspace.id = WorkspaceId::generate();
