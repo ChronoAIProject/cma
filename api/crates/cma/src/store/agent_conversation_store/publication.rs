@@ -350,15 +350,9 @@ pub(super) async fn require_current_replay(
     let mut scope = TransactionScope::start(&mut session)
         .await
         .map_err(unavailable)?;
-    if let Some(ownership) = &store.agent_ownership {
-        let token = owner
-            .filter(|token| &token.agent_id == id)
-            .ok_or(SandboxStoreError::Conflict)?;
-        ownership
-            .fence_transaction_typed(token, scope.session())
-            .await
-            .map_err(crate::store::agent_ownership::FenceError::into_store)?;
-    }
+    scoped::fence_checkpoint_writer(store, id, owner, &mut scope)
+        .await
+        .map_err(crate::store::agent_ownership::FenceError::into_store)?;
     if let Some(authority) = authority {
         let row = scope
             .find_one(&store.agents, doc! {"_id": id.as_str()})

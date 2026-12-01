@@ -36,10 +36,17 @@ pub(in crate::store) enum PublicationSource {
 pub(in crate::store) async fn fence_checkpoint_writer(
     store: &MongoSandboxStore,
     id: &layer2_core::AgentId,
+    owner: Option<&layer2_core::agent_ownership::OwnershipToken>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(), crate::store::agent_ownership::FenceError> {
-    store
-        .fence_agent_effect_transaction(id, scope.session())
+    let Some(ownership) = &store.agent_ownership else {
+        return Ok(());
+    };
+    let owner = owner.filter(|owner| &owner.agent_id == id).ok_or(
+        crate::store::agent_ownership::FenceError::Domain(SandboxStoreError::Conflict),
+    )?;
+    ownership
+        .fence_transaction_typed(owner, scope.session())
         .await
 }
 
