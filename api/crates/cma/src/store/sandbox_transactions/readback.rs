@@ -35,7 +35,7 @@ struct LaunchWorkspacePin {
     profile: WorkspaceProfileSnapshot,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct WorkspaceAdmissionLineage {
     op_id: String,
@@ -72,28 +72,24 @@ pub(super) async fn qualify_launch_workspace(
 ) -> Result<(), ApplyError> {
     let predecessor = current.operation_lease();
     let successor = next.operation_lease().ok_or_else(workspace_conflict)?;
-    let lineage: WorkspaceAdmissionLineage = match row.get(LAUNCH_WORKSPACE_LINEAGE) {
-        Some(stored) if predecessor.is_some() => {
-            bson::deserialize_from_bson(stored.clone()).map_err(workspace_corrupt)?
-        }
-        Some(_) => return Err(workspace_conflict()),
-        None => match predecessor {
-            Some(lease) => WorkspaceAdmissionLineage {
-                op_id: lease.op_id.clone(),
-                originating_fence: lease.originating_fence(),
-            },
-            None => WorkspaceAdmissionLineage {
-                op_id: format!("create:{}", current.id),
-                originating_fence: 1,
-            },
-        },
+    // B2's initial cold admission owns the default ID throughout Launch repair.
+    let lineage = WorkspaceAdmissionLineage {
+        op_id: format!("create:{}", current.id),
+        originating_fence: 1,
     };
-    if lineage.op_id.is_empty()
-        || lineage.originating_fence == 0
-        || predecessor.is_some_and(|lease| lineage.originating_fence > lease.originating_fence())
-    {
-        return Err(workspace_conflict());
+    let retained_lineage = row.get(LAUNCH_WORKSPACE_LINEAGE);
+    if let Some(stored) = retained_lineage {
+        let stored: WorkspaceAdmissionLineage =
+            bson::deserialize_from_bson(stored.clone()).map_err(workspace_corrupt)?;
+        if predecessor.is_none() || stored != lineage {
+            return Err(workspace_conflict());
+        }
     }
+    let can_reconstruct = predecessor.is_some_and(|lease| {
+        retained_lineage.is_some()
+            || (lease.op_id == lineage.op_id
+                && lease.originating_fence() == lineage.originating_fence)
+    });
     let original = DeterministicKeyTree::new(
         current.id.as_str(),
         &lineage.op_id,
@@ -103,7 +99,7 @@ pub(super) async fn qualify_launch_workspace(
     let references = &current.profile.content.workspace_profiles;
     let pin: LaunchWorkspacePin = match row.get(LAUNCH_WORKSPACE_PIN) {
         Some(stored) => bson::deserialize_from_bson(stored.clone()).map_err(workspace_corrupt)?,
-        None if predecessor.is_some() => LaunchWorkspacePin {
+        None if can_reconstruct => LaunchWorkspacePin {
             id: default_id.clone(),
             profile: read_admitted_workspace_profile(
                 store,
