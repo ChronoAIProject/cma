@@ -155,14 +155,9 @@ impl AgentWorker {
                 (parents, current)
             }
             None => {
-                if original
-                    .work
-                    .cleanup_debt
-                    .iter()
-                    .any(|debt| debt.step == original.work.step)
-                {
-                    // This work has an outstanding native request. A fresh parent
-                    // snapshot cannot establish which runtime authorized it.
+                // An operation with runtime effects must supply the parent
+                // authority that authorized its request.
+                if !original.has_no_runtime_effects() {
                     return Err(SandboxStoreError::Conflict);
                 }
                 let Some(parents) = self.publication_parents(&original).await? else {

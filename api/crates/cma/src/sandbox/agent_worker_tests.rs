@@ -16,12 +16,12 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationService, AgentOrigin, AgentRuntimeError,
-    AgentRuntimeRegistry, AgentRuntimeTarget, AgentStatus, AgentStopReason, AgentWorkStep,
+    AgentRuntimeRegistry, AgentRuntimeTarget, AgentStatus, AgentStopReason,
     DurableAgentUpdateRecorder, FirstMessageDelivery, FirstMessageRecord, InMemorySandboxStore,
     ResolvedAgentSkill, RuntimeBinding, Sandbox, SandboxCredentialAuthority,
     SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus,
-    SandboxWorkState, SandboxWorkStep, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep, WorktreeStatus,
+    SandboxWorkState, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState, WorktreeStatus,
 };
 use layer2_core::{
     rfc3339_at, AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId,
@@ -36,8 +36,8 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::wire::WireOperation;
 use layer3_adapter::{
     AdapterError, AgentSkill, AgentSlot, ConversationInput, ConversationInputSender,
-    ConversationUpdate, CredentialFrame, RuntimeCredential, RuntimeHandle, SandboxAdapter,
-    SandboxCapacity, SandboxSpec, WorkspaceRequest, WorkspaceSource as AdapterWorkspaceSource,
+    ConversationUpdate, RuntimeCredential, RuntimeHandle, SandboxAdapter, SandboxCapacity,
+    SandboxSpec, WorkspaceRequest, WorkspaceSource as AdapterWorkspaceSource,
 };
 use tokio::sync::mpsc;
 
@@ -318,8 +318,8 @@ impl<S: FixtureStore> Harness<S> {
             if attempt == 250 {
                 let agent = self.stored(id).await;
                 panic!(
-                    "agent {id:?} did no work: step={:?} ready_at={:?} lease={:?} now={now:?} elapsed={:?} attempts={attempt}",
-                    agent.work.step,
+                    "agent {id:?} did no work: status={:?} ready_at={:?} lease={:?} now={now:?} elapsed={:?} attempts={attempt}",
+                    agent.status,
                     agent.work.ready_at,
                     agent.work.lease,
                     started.elapsed()
@@ -331,12 +331,10 @@ impl<S: FixtureStore> Harness<S> {
     }
 
     async fn drive_ready(&self, id: &AgentId) -> Agent {
-        for _ in 0..5 {
-            self.run(id, self.now).await;
-        }
+        self.run(id, self.now).await;
         let agent = self.stored(id).await;
         assert_eq!(agent.status, AgentStatus::Ready);
-        assert_eq!(agent.work.step, AgentWorkStep::None);
+        assert!(agent.work.is_settled());
         agent
     }
 

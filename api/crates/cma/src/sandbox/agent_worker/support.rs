@@ -1,14 +1,10 @@
-use std::time::SystemTime;
-
-use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
-    AgentRetryObservation, AgentWorkMutation, AgentWorkPublicationLineage,
-    AgentWorkPublicationParents, SandboxStoreError, VersionedWorktree, MAX_AGENT_WORK_RECEIPTS,
+    AgentRetryObservation, AgentSkillResultGuard, AgentWorkPublicationLineage,
+    AgentWorkPublicationParents, SandboxStoreError,
 };
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, Sandbox, SandboxEventKind,
-    TypedFailure, Workspace, Worktree, WorktreeStatus,
+    Agent, AgentStatus, Sandbox, TypedFailure, Workspace, Worktree, WorktreeStatus,
 };
 use layer3_adapter::{AdapterError, RuntimeHandle};
 
@@ -16,24 +12,21 @@ use super::super::agent_skills::AgentSkillResolutionError;
 use super::AgentWorker;
 
 mod context;
-mod effects;
+pub(in crate::sandbox) mod effects;
 mod failures;
-mod lifecycle_failure;
-pub(super) use failures::{
-    adapter_failure, cleanup_failure, receiver_close_failure, skill_failure,
-};
+pub(in crate::sandbox) mod lifecycle_failure;
+pub(super) use failures::{adapter_failure, cleanup_failure, skill_failure};
 use failures::{missing_parent, parent_store_failure};
 #[cfg(test)]
 mod ledger_hold_tests;
 mod mapping;
 mod publication;
 pub(super) use publication::{same_publication_claim, PublicationParents};
-mod repeated_failure;
 mod retry_delay;
 #[cfg(test)]
 mod startup_hold_tests;
-pub(super) use crate::sandbox::runtime_mapping::{runtime_capabilities, runtime_options};
-pub(super) use effects::{settle_cleanup_debt, settle_compensated_cleanup_debt};
+pub(super) use crate::sandbox::runtime_mapping::runtime_capabilities;
+pub(super) use crate::sandbox::runtime_mapping::runtime_options;
 pub(super) use mapping::{validate_runtime_skills, validate_skills};
 
 pub(super) struct AgentContext {
@@ -41,6 +34,7 @@ pub(super) struct AgentContext {
     pub(super) workspace: Workspace,
     pub(super) worktree: Worktree,
     pub(super) runtime: RuntimeHandle,
+    #[cfg(test)]
     pub(super) agent_resource_preparation: bool,
 }
 
@@ -53,13 +47,6 @@ impl AgentContext {
             lineage: AgentWorkPublicationLineage::Authorized,
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct RequestEvidence {
-    pub(super) step: AgentWorkStep,
-    pub(super) operation_id: String,
-    pub(super) request_sha256: String,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -119,94 +106,12 @@ impl WorkerFailure {
         }
     }
 
-    #[cfg(test)]
     pub(in crate::sandbox::agent_worker) fn class(&self) -> &'static str {
         self.class
     }
 
     pub(in crate::sandbox::agent_worker) fn is_retryable(&self) -> bool {
         self.retryable
-    }
-}
-
-impl AgentWorker {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one atomic lifecycle publication carries its optional evidence and artifacts"
-    )]
-    pub(super) async fn progress(
-        &self,
-        agent: Agent,
-        next_step: AgentWorkStep,
-        now: SystemTime,
-        evidence: Option<RequestEvidence>,
-        logs: Vec<AgentLogKind>,
-        worktree: Option<VersionedWorktree>,
-        sandbox_event: Option<SandboxEventKind>,
-    ) -> Result<(), SandboxStoreError> {
-        let mutation = self.progress_mutation(
-            agent,
-            next_step,
-            now,
-            evidence,
-            logs,
-            worktree,
-            sandbox_event,
-        )?;
-        self.dependencies.store.commit_agent_work(mutation).await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn progress_mutation(
-        &self,
-        mut agent: Agent,
-        next_step: AgentWorkStep,
-        now: SystemTime,
-        evidence: Option<RequestEvidence>,
-        mut logs: Vec<AgentLogKind>,
-        worktree: Option<VersionedWorktree>,
-        sandbox_event: Option<SandboxEventKind>,
-    ) -> Result<AgentWorkMutation, SandboxStoreError> {
-        let expected = agent.revision;
-        let fence = claimed_fence(&agent, &self.config.holder)?;
-        let stamp = rfc3339_at(now);
-        if let Some(evidence) = evidence {
-            record_receipt(&mut agent, evidence, &stamp)?;
-        }
-        if logs.is_empty() {
-            logs.push(AgentLogKind::WorkStepCompleted {
-                step: agent.work.step,
-            });
-        }
-        agent
-            .work
-            .advance(&self.config.holder, fence, next_step, stamp.clone())
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        agent.updated_at = stamp.clone();
-        agent.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-        bump_log_sequence(&mut agent, logs.len())?;
-        Ok(AgentWorkMutation {
-            expected_agent_revision: expected,
-            holder: self.config.holder.clone(),
-            fence,
-            agent,
-            worktree,
-            appended_at: stamp,
-            sandbox_event,
-            agent_logs: logs,
-        })
-    }
-}
-
-pub(super) fn request_evidence(
-    step: AgentWorkStep,
-    operation_id: &str,
-    request_sha256: &str,
-) -> RequestEvidence {
-    RequestEvidence {
-        step,
-        operation_id: operation_id.to_owned(),
-        request_sha256: request_sha256.to_owned(),
     }
 }
 
@@ -229,37 +134,6 @@ pub(super) fn bump_log_sequence(agent: &mut Agent, count: usize) -> Result<(), S
     Ok(())
 }
 
-pub(super) fn record_receipt(
-    agent: &mut Agent,
-    evidence: RequestEvidence,
-    completed_at: &str,
-) -> Result<(), SandboxStoreError> {
-    if evidence.step != agent.work.step
-        || evidence.operation_id.trim().is_empty()
-        || evidence.operation_id.len() > 256
-        || !valid_sha256(&evidence.request_sha256)
-        || agent.work.receipts.len() >= MAX_AGENT_WORK_RECEIPTS
-        || agent
-            .work
-            .receipts
-            .iter()
-            .any(|receipt| receipt.step == evidence.step)
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "agent lifecycle receipt history is invalid".into(),
-        ));
-    }
-    settle_cleanup_debt(agent, &evidence)?;
-    settle_compensated_cleanup_debt(agent, evidence.step);
-    agent.work.receipts.push(AgentWorkReceipt {
-        step: evidence.step,
-        operation_id: evidence.operation_id,
-        request_sha256: evidence.request_sha256,
-        completed_at: completed_at.into(),
-    });
-    Ok(())
-}
-
 pub(super) fn validate_lineage(
     agent: &Agent,
     sandbox: &Sandbox,
@@ -277,7 +151,7 @@ pub(super) fn validate_lineage(
         && worktree.owner == agent.owner
         && worktree.agent_id.as_ref() == Some(&agent.id)
         && worktree.path == format!("{}/.worktrees/{}", workspace.path, worktree.name)
-        && worktree.branch == format!("cma/{}", worktree.name)
+        && AgentSkillResultGuard::matches_worktree_branch(&worktree.name, &worktree.branch)
         && (workspace.resolved_commit.as_ref() == Some(&worktree.base_commit)
             || (worktree.base_commit.is_empty()
                 && agent.has_no_runtime_effects()
@@ -311,13 +185,6 @@ pub(super) fn validate_lineage(
         }
         Err(failure)
     }
-}
-
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn bounded(value: &str, limit: usize) -> String {

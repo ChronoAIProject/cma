@@ -141,7 +141,6 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
     initial.credential.key_generation = 0;
     initial.credential.delivered = false;
     initial.credential.current = None;
-    initial.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
     initial.revision = 1;
     let name = SandboxAdmissionName::Exact(initial.name.clone());
     let admission = SandboxAdmission::new(initial, name, 4, NOW.into()).unwrap();
