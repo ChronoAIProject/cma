@@ -465,6 +465,39 @@ pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
     .unwrap();
     assert_eq!(stored_stop, ack.stop);
     assert_eq!(predecessor.get_str("conversation_id").unwrap(), native_id);
+    let restarting = harness.stored(&ready.id).await;
+    let lease = fixture.lease(&ready.id).await;
+    let agents = fixture.database.collection::<Document>("agents");
+    let filter = doc! {"_id": ready.id.as_str(), "op_lease.op_id": &lease.op_id};
+    assert_eq!(
+        agents
+            .update_one(
+                filter.clone(),
+                doc! {"$unset": {"control_restart_predecessor_v1": ""}},
+            )
+            .await
+            .unwrap()
+            .modified_count,
+        1
+    );
+    assert!(matches!(
+        harness
+            .store
+            .scoped_restart_source(&restarting, &lease)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(
+        agents
+            .update_one(
+                filter,
+                doc! {"$set": {"control_restart_predecessor_v1": predecessor}},
+            )
+            .await
+            .unwrap()
+            .modified_count,
+        1
+    );
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let restarted = harness.stored(&ready.id).await;
     assert_eq!(restarted.status, AgentStatus::Ready);

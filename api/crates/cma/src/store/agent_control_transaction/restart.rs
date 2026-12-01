@@ -2,7 +2,9 @@ use super::*;
 use super::{restart_publication, restart_receipt as receipts};
 use crate::store::{
     agent_control_lineage::fence_restart_lineage,
-    agent_control_receipt::STOP_RECEIPT_FIELD,
+    agent_control_receipt::{
+        matches_restart_predecessor, RESTART_PREDECESSOR_FIELD, STOP_RECEIPT_FIELD,
+    },
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         publication::{self, PublicationIdentity},
@@ -440,7 +442,7 @@ impl MongoSandboxStore {
             "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
             "status": "restarting",
             "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-        }).projection(doc! {(ACTIVE_RESTART_FIELD): 1})
+        }).projection(doc! {(ACTIVE_RESTART_FIELD): 1, (RESTART_PREDECESSOR_FIELD): 1})
           .read_concern(ReadConcern::majority()).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
           .ok_or(SandboxStoreError::Conflict)?;
         let acceptance: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(
@@ -449,6 +451,9 @@ impl MongoSandboxStore {
                 .clone(),
         )
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if !matches_restart_predecessor(&row, &acceptance) {
+            return Err(SandboxStoreError::Conflict);
+        }
         let source = acceptance.source.ok_or(SandboxStoreError::Conflict)?;
         if acceptance.operation_id != lease.op_id
             || acceptance.agent_id != agent.id
