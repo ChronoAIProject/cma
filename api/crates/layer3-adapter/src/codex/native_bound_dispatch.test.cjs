@@ -102,13 +102,18 @@ test("only an ordered fence for the requested turn retires its binding", async (
   const target = { threadId: turn.threadId, turnId: "native-turn", dispatchKey: key,
     listenerIncarnation: "current-listener", dispatchSequence: 3 };
   const fence = { ...target, status: "stoppedWithoutCanonical" };
-  const receipt = "e".repeat(32);
+  const receipt = "e".repeat(64);
   const stops = createNativeStopCoordinator(true);
   stops.bind(client, target);
   assert.equal(stops.acceptFence(client, fence), null);
   assert.deepEqual(await stops.stop(client, turn.threadId, target.turnId, "wrong-key", receipt), { status: "hold" });
   assert.deepEqual(await stops.stop(client, turn.threadId, target.turnId, key, "invalid"), { status: "hold" });
+  assert.deepEqual(await stops.stop(client, turn.threadId, target.turnId, key, receipt.slice(0, 32)), {
+    status: "hold",
+  });
+  assert.deepEqual(requests, []);
   assert.deepEqual(await stops.stop(client, turn.threadId, target.turnId, key, receipt), { status: "hold" });
+  assert.deepEqual(await stops.stop(client, turn.threadId, target.turnId, key, receipt), { status: "pending" });
   assert.equal(stops.acceptFence(client, { ...fence, status: "canonical" }), null);
   assert.equal(stops.acceptFence(client, { ...fence, listenerIncarnation: "lost-listener" }), null);
   assert.equal(stops.acceptFence(client, { ...fence, dispatchSequence: 2 }), null);
