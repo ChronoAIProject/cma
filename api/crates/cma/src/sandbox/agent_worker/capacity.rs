@@ -5,7 +5,7 @@ use layer2_core::sandbox::store::{
     agent_cleanup_capacity_retry_hint, plan_agent_cleanup_capacity_retry,
     plan_agent_log_capacity_failure, plan_agent_marked_cleanup_capacity_retry, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentWorkStep};
+use layer2_core::sandbox::{Agent, AgentPreparationStage, AgentStatus, AgentWorkStep};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 
 use super::AgentWorker;
@@ -188,6 +188,27 @@ impl AgentWorker {
                     &rfc3339_at(at + decision.delay),
                 )?
             } else {
+                let stage = match (current.status, current.work.step) {
+                    (AgentStatus::Starting, AgentWorkStep::WaitForWorkspace) => {
+                        Some(AgentPreparationStage::WaitForWorkspace)
+                    }
+                    (AgentStatus::Starting, AgentWorkStep::AddWorktree) => {
+                        Some(AgentPreparationStage::AddWorktree)
+                    }
+                    (AgentStatus::Starting, AgentWorkStep::MaterializeHome) => {
+                        Some(AgentPreparationStage::MaterializeHome)
+                    }
+                    (AgentStatus::Starting, AgentWorkStep::InstallSkill) => {
+                        Some(AgentPreparationStage::InstallSkill)
+                    }
+                    (AgentStatus::Starting, AgentWorkStep::OpenConversation) => {
+                        Some(AgentPreparationStage::OpenConversation)
+                    }
+                    (AgentStatus::Starting, AgentWorkStep::PublishReady) => {
+                        Some(AgentPreparationStage::PublishReady)
+                    }
+                    _ => None,
+                };
                 let worktree = self
                     .dependencies
                     .store
@@ -199,6 +220,7 @@ impl AgentWorker {
                     &worktree,
                     &self.config.holder,
                     fence,
+                    stage,
                     &rfc3339_at(at),
                 )?
             };
