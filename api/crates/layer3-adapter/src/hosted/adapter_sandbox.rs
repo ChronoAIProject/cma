@@ -198,6 +198,10 @@ impl SandboxAdapter for HostedAdapter {
         self.inventory_exact().await
     }
 
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        self.backend.runtime_exists_for_sandbox(sandbox_id).await
+    }
+
     async fn adopt_runtime(
         &self,
         request: &RuntimeAdoptionRequest,
