@@ -456,6 +456,7 @@ impl FailedProjection {
         if event.sandbox_id != self.agent.sandbox_id
             || event.appended_at != self.log.appended_at
             || event.kind != self.event_kind()
+            || !super::recorded_event_matches(store, scope, event).await?
         {
             return Ok(false);
         }

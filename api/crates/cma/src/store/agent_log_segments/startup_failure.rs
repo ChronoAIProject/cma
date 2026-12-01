@@ -6,7 +6,7 @@ use cma_am_mongo_primitives::guarded::{
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, SandboxEvent};
 use mongodb::bson::{doc, serialize_to_bson, serialize_to_document, Bson, Document};
 
 use super::transaction_scope::TransactionScope;
@@ -476,4 +476,19 @@ fn event_error(error: crate::store::sandbox_events::TransactionEventError) -> Ap
         TransactionEventError::Driver(error) => ApplyError::Driver(error),
         TransactionEventError::Domain(error) => ApplyError::Domain(error),
     }
+}
+
+async fn recorded_event_matches(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    event: &SandboxEvent,
+) -> Result<bool, ApplyError> {
+    use crate::store::sandbox_events::{event_id, read_event};
+    let row = scope
+        .find_one(
+            &store.sandbox_events,
+            doc! {"_id": event_id(&event.sandbox_id, event.seq)},
+        )
+        .await?;
+    Ok(row.as_ref().map(read_event).transpose()?.as_ref() == Some(event))
 }
