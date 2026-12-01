@@ -1,33 +1,15 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import type { AccountQuota, Cma } from '@cma/client';
+import { Button } from '../ui/Button';
 import './AccountLimits.css';
 
-type LoadState = { kind: 'ready'; quota: AccountQuota } | { kind: 'unavailable' };
+type QuotaReader = Pick<Cma['accountQuotas'], 'read'>;
+type LoadResult = { kind: 'ready'; quota: AccountQuota } | { kind: 'unavailable' };
 
-export function AccountLimits({
-  api,
-  active,
-}: {
-  api: Pick<Cma['accountQuotas'], 'read'>;
-  active: boolean;
-}) {
+export function AccountLimits({ api, active }: { api: QuotaReader; active: boolean }) {
   const panel = useId();
+  const disclosure = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<LoadState>();
-  useEffect(() => {
-    if (!active || !expanded) return;
-    const controller = new AbortController();
-    void api.read({ signal: controller.signal }).then(
-      (quota) => {
-        if (!controller.signal.aborted) setResult({ kind: 'ready', quota });
-      },
-      () => {
-        if (!controller.signal.aborted) setResult({ kind: 'unavailable' });
-      },
-    );
-    return () => controller.abort();
-  }, [active, api, attempt, expanded]);
 
   return (
     <div className="account-limits">
@@ -35,38 +17,83 @@ export function AccountLimits({
         <p className="usage-section-description">Usage only, not a bill</p>
         <button
           type="button"
+          ref={disclosure}
           className="account-limits__toggle"
           aria-expanded={expanded}
           aria-controls={panel}
-          onClick={() => {
-            setResult(undefined);
-            setExpanded(!expanded);
-          }}
+          onClick={() => setExpanded(!expanded)}
         >
           Account limits
         </button>
       </div>
       <section id={panel} aria-label="Account limits" hidden={!expanded}>
-        {result?.kind === 'ready' ? (
-          <Limits quota={result.quota} />
-        ) : result?.kind === 'unavailable' ? (
-          <>
-            <p role="status">Account limits are temporarily unavailable.</p>
-            <button
-              type="button"
-              onClick={() => {
-                setResult(undefined);
-                setAttempt(attempt + 1);
-              }}
-            >
-              Retry
-            </button>
-          </>
-        ) : (
-          <p role="status">Loading account limits…</p>
-        )}
+        {active && expanded && <AccountLimitsRead api={api} disclosure={disclosure} />}
       </section>
     </div>
+  );
+}
+
+function AccountLimitsRead({
+  api,
+  disclosure,
+}: {
+  api: QuotaReader;
+  disclosure: RefObject<HTMLButtonElement | null>;
+}) {
+  const retry = useRef<HTMLButtonElement>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState<{
+    api: QuotaReader;
+    attempt: number;
+    result: LoadResult;
+  }>();
+  const result = settled?.api === api && settled.attempt === attempt ? settled.result : undefined;
+  const pending = result === undefined;
+  const retrying = pending && attempt > 0;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api.read({ signal: controller.signal }).then(
+      (quota) => {
+        if (controller.signal.aborted) return;
+        if (retry.current && document.activeElement === retry.current) {
+          disclosure.current?.focus({ preventScroll: true });
+        }
+        setSettled({ api, attempt, result: { kind: 'ready', quota } });
+      },
+      () => {
+        if (!controller.signal.aborted) {
+          setSettled({ api, attempt, result: { kind: 'unavailable' } });
+        }
+      },
+    );
+    return () => controller.abort();
+  }, [api, attempt, disclosure]);
+
+  if (result?.kind === 'ready') return <Limits quota={result.quota} />;
+
+  return (
+    <>
+      <p role="status">
+        {retrying
+          ? 'Retrying account limits…'
+          : pending
+            ? 'Loading account limits…'
+            : 'Account limits are temporarily unavailable.'}
+      </p>
+      {(retrying || result?.kind === 'unavailable') && (
+        <Button
+          ref={retry}
+          size="sm"
+          aria-disabled={pending}
+          onClick={() => {
+            if (!pending) setAttempt(attempt + 1);
+          }}
+        >
+          Retry
+        </Button>
+      )}
+    </>
   );
 }
 

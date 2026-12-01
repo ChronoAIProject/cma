@@ -2,6 +2,22 @@ import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 
+const limits = {
+  sandboxes: { limit: 7, used: 7, available: 0, observed_at: '2026-01-01T10:00:00Z' },
+  daily_model_budget: {
+    status: 'active',
+    limit_units: 1200,
+    available_units: 0,
+    reset_at: '2026-01-02T00:00:00Z',
+  },
+  request_rates: {
+    default_per_minute: 75,
+    create_per_minute: 8,
+    input_per_minute: 55,
+    response_input_tier: true,
+  },
+};
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [width, height] of [
     [390, 844],
@@ -23,23 +39,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.route('**/api/v1/account/quota', (route) => {
         expect(route.request().method()).toBe('GET');
         reads += 1;
-        return route.fulfill({
-          json: {
-            sandboxes: { limit: 7, used: 7, available: 0, observed_at: '2026-01-01T10:00:00Z' },
-            daily_model_budget: {
-              status: 'active',
-              limit_units: 1200,
-              available_units: 0,
-              reset_at: '2026-01-02T00:00:00Z',
-            },
-            request_rates: {
-              default_per_minute: 75,
-              create_per_minute: 8,
-              input_per_minute: 55,
-              response_input_tier: true,
-            },
-          },
-        });
+        return route.fulfill({ json: limits });
       });
 
       await page.goto('/usage');
@@ -66,3 +66,75 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+test('LOCAL account limits preserve Retry focus and load fresh limits after reopening Usage', async ({
+  page,
+  baseURL,
+}, info) => {
+  const startup = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await startup.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page);
+
+  let finishRetry!: () => void;
+  const retryResponse = new Promise<void>((resolve) => {
+    finishRetry = resolve;
+  });
+  let finishReopen!: () => void;
+  const reopenResponse = new Promise<void>((resolve) => {
+    finishReopen = resolve;
+  });
+  let reads = 0;
+  await page.route('**/api/v1/account/quota', async (route) => {
+    switch (++reads) {
+      case 1:
+        await route.fulfill({ status: 503, json: { code: 'store_failed' } });
+        return;
+      case 2:
+        await retryResponse;
+        await route.fulfill({ json: limits });
+        return;
+      case 3:
+        await reopenResponse;
+        await route.fulfill({
+          json: { ...limits, sandboxes: { ...limits.sandboxes, used: 6, available: 1 } },
+        });
+        return;
+      default:
+        throw new Error('Unexpected account limits read');
+    }
+  });
+
+  await page.goto('/agent-manager');
+  await page.getByRole('button', { name: /Account menu for/ }).click();
+  await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
+  const usage = page.getByRole('dialog', { name: 'Your usage' });
+  const disclosure = usage.getByRole('button', { name: 'Account limits' });
+  await disclosure.press('Enter');
+  const quota = usage.getByRole('region', { name: 'Account limits' });
+  const retry = quota.getByRole('button', { name: 'Retry' });
+  await expect(quota.getByRole('status')).toHaveText('Account limits are temporarily unavailable.');
+  await retry.press('Enter');
+  await expect(retry).toBeFocused();
+  await expect(retry).toHaveAttribute('aria-disabled', 'true');
+  await expect(quota.getByRole('status')).toHaveText('Retrying account limits…');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => reads).toBe(2);
+  await page.screenshot({ path: info.outputPath('retry-focus.png') });
+  finishRetry();
+  await expect(quota.getByText('7 of 7 used')).toBeVisible();
+  await expect(disclosure).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(usage).toBeHidden();
+  await page.goForward();
+  await expect.poll(() => reads).toBe(3);
+  await expect(quota.getByRole('status')).toHaveText('Loading account limits…');
+  await expect(quota.getByText('7 of 7 used')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('reopen-loading.png') });
+  finishReopen();
+  await expect(quota.getByText('6 of 7 used')).toBeVisible();
+  expect(startup.writes).toEqual([]);
+});
