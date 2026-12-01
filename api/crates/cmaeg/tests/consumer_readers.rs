@@ -47,8 +47,16 @@ const ALLOWED: &[(&str, &str)] = &[
         "storage fixtures: publish and retain synthetic worker revisions",
     ),
     (
+        "channels/update_replay.rs",
+        "management: retain the committed update response for replay",
+    ),
+    (
         "connections/",
         "connection flows stay default-only by design",
+    ),
+    (
+        "delivery/worker_tests.rs",
+        "delivery fixture: seed the stored provider credential",
     ),
     (
         "http/management.rs",
