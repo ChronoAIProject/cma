@@ -24,13 +24,11 @@ use layer2_core::{AgentId, SandboxId, SubjectId};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend, InMemoryHostedBackend};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
-};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{
-    AgentLaunch, AvailableCommand, AvailableCommandsUpdate, ConversationInput,
-    ConversationInputSender, ConversationUpdate, RuntimeHandle, RuntimeObservation,
-    RuntimeProvisionRequest, SandboxAdapter as _, SessionUpdate,
+    AvailableCommand, AvailableCommandsUpdate, ConversationInput, ConversationInputSender,
+    ConversationUpdate, RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest,
+    SandboxAdapter as _, SessionUpdate,
 };
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -63,14 +61,16 @@ impl HostedBackend for ReattachBackend {
     async fn exchange(&self, h: &RuntimeHandle, req: RequestFrame) -> AdapterRes<ResponseFrame> {
         self.inner.exchange(h, req).await
     }
-    async fn open_agent(
+    async fn attach_agent(
         &self,
         _handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        _slot: &layer3_adapter::AgentSlot,
+        _fence: u64,
+        conversation_id: &str,
+        _cwd: &str,
         _settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> AdapterRes<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> AdapterRes<layer3_adapter::ConversationChannel> {
         let update = self.startup_update.lock().unwrap().take();
         if let Some(update) = update {
             updates.send(update).await.unwrap();
@@ -87,25 +87,10 @@ impl HostedBackend for ReattachBackend {
                 Ok(())
             }
         });
-        let conversation_id = resume_conversation.or_else(|| Some(CONVERSATION_ID.into()));
-        let receipt = FencedReceipt::new(
-            launch.authority_fence,
-            AgentOpenReceipt {
-                operation_id: launch.request.operation_id,
-                request_sha256: launch.request.request_sha256,
-                agent_id: launch.request.agent_id,
-                cwd: launch.request.cwd,
-                home: launch.request.home,
-                conversation_id: conversation_id.clone(),
-            },
-        );
-        Ok((
-            ConversationChannel {
-                input,
-                conversation_id,
-            },
-            receipt,
-        ))
+        Ok(layer3_adapter::ConversationChannel {
+            input,
+            conversation_id: Some(conversation_id.to_owned()),
+        })
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> AdapterRes<()> {
         self.inner.teardown(handle).await

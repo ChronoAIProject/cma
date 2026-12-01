@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::*;
+use layer3_adapter::{wire::v4, *};
 use std::sync::atomic::AtomicBool;
 
 #[path = "continuation_tests.rs"]
@@ -56,10 +56,8 @@ impl SandboxAdapter for ObservedAdapter {
     async fn prepare_agent_resources(
         &self,
         handle: &RuntimeHandle,
-        fence: u64,
-        worktree: &WorktreeRequest,
-        home: &AgentHomeRequest,
-    ) -> layer3_adapter::Result<WorktreeReceipt> {
+        request: &v4::PrepareAgentResourcesRequest,
+    ) -> layer3_adapter::Result<v4::PrepareAgentResourcesResponse> {
         self.batches.fetch_add(1, Ordering::SeqCst);
         let agent = self.store.get_agent(&self.agent_id).await.unwrap().unwrap();
         assert_eq!(
@@ -68,18 +66,36 @@ impl SandboxAdapter for ObservedAdapter {
             "both intents precede either effect"
         );
         assert!(agent.work.receipts.is_empty());
-        assert_eq!(agent.work.lease.as_ref().unwrap().fence, fence);
-        let receipt = self.inner.add_worktree(handle, fence, worktree).await?;
-        self.inner
-            .materialize_agent_home(handle, fence, home)
-            .await?;
+        assert_eq!(
+            agent.work.lease.as_ref().unwrap().fence,
+            request.authority_fence
+        );
+        assert_eq!(
+            request.request.resources.agent_id.as_str(),
+            agent.id.as_str()
+        );
+        assert!(request.authority_fence > 0);
+        let provenance = request
+            .provenance
+            .as_ref()
+            .expect("admitted receiver provenance");
+        assert_eq!(provenance.runtime.sandbox_id, agent.sandbox_id.as_str());
+        assert_eq!(
+            provenance.workspace_id.as_deref(),
+            Some(agent.workspace_id.as_str())
+        );
+        assert_eq!(
+            agent.work.warm_conversation_id.as_deref(),
+            Some(request.request.conversation_id.0.as_ref())
+        );
+        let receipt = self.inner.prepare_agent_resources(handle, request).await?;
         let change = self.after_replay.lock().unwrap().take();
         if let Some(change) = change {
             change.apply(self).await;
         }
         if self.lose_response.swap(false, Ordering::SeqCst) {
             return Err(AdapterError::Unavailable(
-                "response lost after both effects".into(),
+                "response lost after the prepared resource mutation".into(),
             ));
         }
         Ok(receipt)
@@ -93,103 +109,38 @@ impl SandboxAdapter for ObservedAdapter {
         self.inner.provision(spec).await
     }
 
-    async fn run_install(
+    async fn bootstrap_runtime(
         &self,
         handle: &RuntimeHandle,
-        request: &InstallRequest,
-    ) -> layer3_adapter::Result<InstallReceipt> {
-        self.inner.run_install(handle, request).await
+        request: &v4::BootstrapRuntimeRequest,
+    ) -> layer3_adapter::Result<v4::BootstrapRuntimeResponse> {
+        self.inner.bootstrap_runtime(handle, request).await
     }
 
-    async fn deliver_credential(
+    async fn initialize_workspace(
         &self,
         handle: &RuntimeHandle,
-        frame: CredentialFrame,
-    ) -> layer3_adapter::Result<()> {
-        self.inner.deliver_credential(handle, frame).await
-    }
-
-    async fn prepare_workspace(
-        &self,
-        handle: &RuntimeHandle,
-        request: &WorkspaceRequest,
-    ) -> layer3_adapter::Result<WorkspaceReceipt> {
-        self.inner.prepare_workspace(handle, request).await
-    }
-
-    async fn run_workspace_setup(
-        &self,
-        handle: &RuntimeHandle,
-        request: &WorkspaceSetupRequest,
-    ) -> layer3_adapter::Result<SetupReceipt> {
-        self.inner.run_workspace_setup(handle, request).await
+        request: &v4::InitializeWorkspaceRequest,
+    ) -> layer3_adapter::Result<v4::InitializeWorkspaceResponse> {
+        self.inner.initialize_workspace(handle, request).await
     }
 
     async fn remove_workspace(
         &self,
         handle: &RuntimeHandle,
-        request: &WorkspaceRemoveRequest,
-    ) -> layer3_adapter::Result<()> {
+        request: &v4::RemoveWorkspaceRequest,
+    ) -> layer3_adapter::Result<v4::RemoveWorkspaceResponse> {
         self.inner.remove_workspace(handle, request).await
     }
 
-    async fn add_worktree(
+    async fn open_agent_complete(
         &self,
         handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &WorktreeRequest,
-    ) -> layer3_adapter::Result<WorktreeReceipt> {
+        request: &v4::OpenAgentCompleteRequest,
+    ) -> layer3_adapter::Result<v4::OpenAgentCompleteResponse> {
         self.individual.fetch_add(1, Ordering::SeqCst);
-        self.inner
-            .add_worktree(handle, authority_fence, request)
-            .await
-    }
-
-    async fn remove_worktree(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &WorktreeRef,
-    ) -> layer3_adapter::Result<()> {
-        self.inner
-            .remove_worktree(handle, authority_fence, request)
-            .await
-    }
-
-    async fn materialize_agent_home(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentHomeRequest,
-    ) -> layer3_adapter::Result<()> {
-        self.individual.fetch_add(1, Ordering::SeqCst);
-        self.inner
-            .materialize_agent_home(handle, authority_fence, request)
-            .await
-    }
-
-    async fn remove_agent_home(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentHomeRemoveRequest,
-    ) -> layer3_adapter::Result<()> {
-        self.inner
-            .remove_agent_home(handle, authority_fence, request)
-            .await
-    }
-
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentOpenRequest,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<ConversationChannel> {
-        self.observe_open(authority_fence).await?;
-        self.inner
-            .open_agent(handle, authority_fence, request, updates)
-            .await
+        self.observe_open(request.authority_fence).await?;
+        self.inner.open_agent_complete(handle, request).await
     }
 
     async fn reconnect_agent(
@@ -206,39 +157,44 @@ impl SandboxAdapter for ObservedAdapter {
             .await
     }
 
-    async fn close_agent(
+    async fn stop_agent(
         &self,
         handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentCloseRequest,
-    ) -> layer3_adapter::Result<()> {
-        self.inner
-            .close_agent(handle, authority_fence, request)
-            .await
+        request: &v4::StopAgentRequest,
+    ) -> layer3_adapter::Result<v4::StopAgentResponse> {
+        self.inner.stop_agent(handle, request).await
     }
 
-    async fn capture_agent(
+    async fn purge_agent_slot(
         &self,
         handle: &RuntimeHandle,
-        agent: &AgentSlot,
-    ) -> layer3_adapter::Result<ConversationSnapshot> {
-        self.inner.capture_agent(handle, agent).await
+        request: &v4::PurgeAgentSlotRequest,
+    ) -> layer3_adapter::Result<v4::PurgeAgentSlotResponse> {
+        self.inner.purge_agent_slot(handle, request).await
     }
 
-    async fn checkpoint(
+    async fn restart_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &CheckpointRequest,
-    ) -> layer3_adapter::Result<CheckpointReceipt> {
-        self.inner.checkpoint(handle, request).await
+        request: &v4::RestartAgentRequest,
+    ) -> layer3_adapter::Result<v4::RestartAgentResponse> {
+        self.inner.restart_agent(handle, request).await
     }
 
-    async fn restore(
+    async fn restore_and_reopen_batch(
         &self,
         handle: &RuntimeHandle,
-        request: &RestoreRequest,
-    ) -> layer3_adapter::Result<()> {
-        self.inner.restore(handle, request).await
+        request: &v4::RestoreAndReopenBatchRequest,
+    ) -> layer3_adapter::Result<v4::RestoreAndReopenBatchResponse> {
+        self.inner.restore_and_reopen_batch(handle, request).await
+    }
+
+    async fn rotate_credential(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::RotateCredentialRequest,
+    ) -> layer3_adapter::Result<v4::RotateCredentialResponse> {
+        self.inner.rotate_credential(handle, request).await
     }
 
     async fn resources(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {

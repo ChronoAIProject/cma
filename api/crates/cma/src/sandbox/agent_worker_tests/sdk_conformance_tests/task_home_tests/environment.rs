@@ -136,6 +136,7 @@ pub(super) async fn initial_task_environment(
         ]),
     )
     .await;
+    harness.backend.record_receiver_observations();
     let desktop_runtime = if desktop {
         Some(super::desktop::configure(&mut harness).await)
     } else {
@@ -351,12 +352,9 @@ pub(super) async fn initial_task_environment(
         assert!(first.write_confirmed_at.is_none() && first.execution_observed_at.is_none());
         assert!(!harness
             .backend
-            .requests()
-            .await
+            .open_agent_complete_observations()
             .iter()
-            .any(|(_, request)| matches!(request,
-            layer3_adapter::wire::RequestFrame::OpenAgent(frame)
-                if frame.request.agent_id.as_str() == agent_id.as_str())));
+            .any(|call| call.request.request.resources.agent_id.as_str() == agent_id.as_str()));
         let (status, replay) = create(&service, &input, "default-environment-task").await;
         assert_eq!(status, StatusCode::ACCEPTED, "{replay}");
         assert_eq!(replay["id"], receipt["id"]);
