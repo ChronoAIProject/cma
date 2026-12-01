@@ -290,14 +290,18 @@ impl Supervisor {
         }
     }
 
-    async fn install_credential(&self, frame: &layer3_adapter::CredentialFrame) -> Result<()> {
-        if frame.operation_id.is_empty() || frame.operation_id.len() > 256 {
+    async fn install_credential(
+        &self,
+        operation: &str,
+        credential: &layer3_adapter::wire::v4::CredentialPlan,
+    ) -> Result<()> {
+        if operation.is_empty() || operation.len() > 256 {
             return Err(RuntimeError::rejected(
                 "credential_operation_invalid",
                 "credential operation id is empty or too large",
             ));
         }
-        if frame.github_route.is_some() && !self.supports_exact_github_credential_route() {
+        if credential.github_route.is_some() && !self.supports_exact_github_credential_route() {
             return Err(RuntimeError::rejected(
                 "credential_github_route_unavailable",
                 "runtime does not have a GitHub credential proxy",
@@ -313,11 +317,11 @@ impl Supervisor {
             }
             Phase::Installed => {
                 let proxies = PreparedProxies::bind(&self.config).await?;
-                self.credential.install(frame).await?;
+                self.credential.install(credential).await?;
                 proxies.start(self.credential.clone());
                 *self.phase.write().await = Phase::Credentialed;
             }
-            Phase::Credentialed => self.credential.install(frame).await?,
+            Phase::Credentialed => self.credential.install(credential).await?,
         }
         Ok(())
     }
@@ -364,9 +368,10 @@ impl Supervisor {
     #[cfg(test)]
     pub(crate) async fn install_credential_for_test(
         &self,
-        frame: &layer3_adapter::CredentialFrame,
+        operation: &str,
+        credential: &layer3_adapter::wire::v4::CredentialPlan,
     ) -> Result<()> {
-        self.install_credential(frame).await
+        self.install_credential(operation, credential).await
     }
 
     #[cfg(test)]
