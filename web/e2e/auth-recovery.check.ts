@@ -50,15 +50,15 @@ for (const resource of ['sandbox', 'workspace'] as const) {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect.poll(() => refusals, { timeout: 10_000 }).toBeGreaterThan(0);
     expect(fixture.writes).toEqual([]);
+    const recheck = page.getByRole('button', {
+      name: resource === 'sandbox' ? 'Retry environment check' : 'Check Workspace access',
+    });
+    await expect(recheck).toBeVisible();
     const recoveredName = `Freshly verified ${resource}`;
     if (resource === 'sandbox') fixture.sandbox = { ...fixture.sandbox, name: recoveredName };
     else fixture.workspace = { ...fixture.workspace, name: recoveredName };
     unavailable = false;
-    await page
-      .getByRole('button', {
-        name: `Check ${resource === 'sandbox' ? 'Sandbox' : 'Workspace'} access`,
-      })
-      .click();
+    await recheck.click();
     await expect(page.locator('main h1')).toHaveText(recoveredName, { timeout: 10_000 });
     expect(fixture.writes).toEqual([]);
     expect(fixture.errors).toEqual([]);
