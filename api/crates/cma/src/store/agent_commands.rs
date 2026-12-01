@@ -13,6 +13,7 @@ use super::sandbox_mongo::MongoSandboxStore;
 pub(super) mod audit;
 pub(super) mod binding;
 pub(super) mod command_review;
+mod indexes;
 mod interrupting_message;
 pub(in crate::store) mod lane_records;
 pub(in crate::store) mod queued_cancellation;
@@ -24,15 +25,20 @@ pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
+#[cfg(test)]
+mod retry_tests;
+mod startup;
+#[cfg(test)]
+mod startup_tests;
 pub(in crate::store) mod targeted_control;
 pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 
+pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
 #[cfg(test)]
 pub(super) use records::document as command_document;
-pub(super) use records::ensure_indexes;
 pub(super) use records::read as read_command;
 
 #[derive(Debug)]
@@ -390,7 +396,7 @@ impl AgentCommandStore for MongoSandboxStore {
 
 #[cfg(test)]
 mod mongo_contracts {
-    use super::{lane_records, retry};
+    use super::{lane_records, retry_tests, startup_tests};
     use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
     use mongodb::bson::{doc, Document};
 
@@ -410,31 +416,37 @@ mod mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn c4_turn_replay_owns_one_debit() {
-        retry::exercise_replay_race().await;
+        retry_tests::exercise_replay_race().await;
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn captured_sandbox_fence_guards_only_fresh_admission() {
-        retry::exercise_sandbox_fenced_admission().await;
+        retry_tests::exercise_sandbox_fenced_admission().await;
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn c4_paused_turns_share_revive_and_settle_on_timeout() {
-        retry::exercise_revive_release(true).await;
+        retry_tests::exercise_revive_release(true).await;
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn revive_release_matches_the_original_operation() {
-        retry::exercise_revive_release(false).await;
+        retry_tests::exercise_revive_release(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn cancelled_pause_releases_only_its_parked_messages() {
+        retry_tests::exercise_cancelled_pause_release().await;
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn successor_startup_cannot_release_a_predecessor_prompt() {
-        lane_records::exercise_startup_release().await;
+        startup_tests::exercise_startup_release().await;
     }
 
     #[tokio::test]

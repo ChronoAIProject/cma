@@ -13,7 +13,8 @@ use crate::store::sandbox_mongo::{
 
 mod apply;
 mod fences;
-pub(in crate::store) use apply::TurnInterruptPublication;
+mod settlement;
+pub(in crate::store) use settlement::TurnInterruptPublication;
 
 pub(super) async fn read_receipt(
     store: &MongoSandboxStore,

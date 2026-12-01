@@ -1,0 +1,685 @@
+use super::super::sandbox_mongo::{
+    commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
+};
+use super::ApplyError;
+use crate::store::transaction_terminal::GuardedTerminal as _;
+use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
+
+pub(super) async fn exercise_replay_race() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{
+        active_sandbox, database, insert_agent, ready_agent,
+    };
+    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
+    use layer2_core::budget::OwnerBudget;
+    use layer2_core::sandbox::agent_io::{AgentCommand, AgentCommandStore};
+    use layer2_core::sandbox::store::SandboxStore as _;
+    use layer2_core::RuntimeCapabilities;
+    use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database().await;
+    let parent = active_sandbox("sbx_command_replay");
+    let mut agent = ready_agent(&parent, "agt_command_replay");
+    agent.capabilities = RuntimeCapabilities::new([Conversation, Usage, Interrupt]);
+    store.create_sandbox(parent.clone()).await.unwrap();
+    insert_agent(&store, &agent, &agent.updated_at).await;
+    super::lane_records::configure_test_budget(&store, &agent.owner, 100).await;
+
+    let stores = [
+        store,
+        MongoSandboxStore::open(&client, &name).await.unwrap(),
+        MongoSandboxStore::open(&client, &name).await.unwrap(),
+    ];
+    let results = futures_util::future::join_all((0..20).map(|index| {
+        stores[index % stores.len()].reserve_command(request(&agent, &parent, "same-key"))
+    }))
+    .await
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()
+    .unwrap();
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| matches!(result, CommandReservationResult::Created(_)))
+            .count(),
+        1,
+    );
+    let original = record(results[0].clone());
+    assert!(results.into_iter().all(|result| record(result) == original));
+
+    let store = &stores[0];
+    for status in [super::records::ADMITTED, super::records::PENDING_STARTUP] {
+        store
+            .agent_commands
+            .update_one(
+                doc! {"_id": original.receipt.envelope.command_id.as_str()},
+                doc! {"$set": {"status": status, "record.status": status}},
+            )
+            .await
+            .unwrap();
+        let mut replay = request(&agent, &parent, "same-key");
+        replay.queue_capacity = 1;
+        assert_eq!(
+            store.reserve_command(replay).await.unwrap(),
+            CommandReservationResult::Existing(Box::new(original.clone())),
+        );
+        let mut newcomer = request(&agent, &parent, "full-queue");
+        newcomer.queue_capacity = 1;
+        assert_eq!(
+            store.reserve_command(newcomer).await,
+            Err(CommandLedgerError::QueueFull)
+        );
+    }
+
+    let mut mismatch = request(&agent, &parent, "same-key");
+    mismatch.envelope.command = AgentCommand::message("A different input.");
+    mismatch.envelope.request_fingerprint = mismatch.envelope.command.fingerprint().unwrap();
+    assert_eq!(
+        store.reserve_command(mismatch).await,
+        Err(CommandLedgerError::IdempotencyConflict),
+    );
+    assert_eq!(
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        store.model_budget.count_documents(doc! {}).await.unwrap(),
+        2
+    );
+    let owner = store
+        .model_budget
+        .find_one(doc! {"_id": format!("owner:{}", agent.owner)})
+        .await
+        .unwrap()
+        .unwrap();
+    let budget: OwnerBudget =
+        mongodb::bson::deserialize_from_document(owner.get_document("record").unwrap().clone())
+            .unwrap();
+    assert_eq!((budget.reserved, budget.spent), (100, 0));
+    client.database(&name).drop().await.unwrap();
+}
+
+pub(super) async fn exercise_sandbox_fenced_admission() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{
+        active_sandbox, database, insert_agent, ready_agent,
+    };
+    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
+    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use layer2_core::sandbox::agent_io::AgentCommandStore as _;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::store::SandboxStore as _;
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database().await;
+    let parent = active_sandbox("sbx_fenced_command");
+    let agent = ready_agent(&parent, "agt_fenced_command");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    insert_agent(&store, &agent, &agent.updated_at).await;
+
+    let original = request(&agent, &parent, "original");
+    let admitted = record(
+        store
+            .reserve_command_at_sandbox_fence(original.clone(), 0)
+            .await
+            .unwrap(),
+    );
+    let lease = ActiveOpLease::successor(
+        None,
+        "retained-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        10,
+    )
+    .unwrap();
+    let mut tx = client.start_session().await.unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    assert_eq!(
+        preempt_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
+            mongodb::bson::serialize_to_document(&lease).unwrap(),
+            doc! {},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied {
+            fence: lease.op_fence
+        },
+    );
+    let successor =
+        super::lane_records::take_over_fixture_lease(&store, &mut tx, &parent.id, &lease).await;
+    assert!(matches!(
+        commit_transaction(&mut tx).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(
+        store
+            .get_sandbox(&parent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .revision,
+        parent.revision
+    );
+
+    let fresh = request(&agent, &parent, "fresh");
+    for stale in [0, lease.op_fence] {
+        assert_eq!(
+            store
+                .reserve_command_at_sandbox_fence(fresh.clone(), stale)
+                .await,
+            Err(CommandLedgerError::StaleClaim),
+        );
+    }
+    assert_eq!(
+        store
+            .reserve_command_at_sandbox_fence(original, 0)
+            .await
+            .unwrap(),
+        CommandReservationResult::Existing(Box::new(admitted)),
+    );
+    assert!(matches!(
+        store
+            .reserve_command_at_sandbox_fence(fresh, successor.op_fence)
+            .await,
+        Ok(CommandReservationResult::Created(_)),
+    ));
+    assert_eq!(
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
+        2
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+pub(super) async fn exercise_revive_release(timed_out: bool) {
+    use super::binding::{CommandReviveOperation, PauseAdmission, ReviveSettlement};
+    use super::lane_records::take_over_fixture_lease;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{
+        active_sandbox, database, insert_agent, ready_agent,
+    };
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
+    use cma_am_mongo_primitives::guarded::{
+        preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
+    };
+    use layer2_core::sandbox::agent_io::AgentCommandStore as _;
+    use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailure, CommandFailureCode};
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
+    use layer2_core::sandbox::store::SandboxStore as _;
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database().await;
+    let parent = active_sandbox("sbx_command_revive_contract");
+    let mut agent = ready_agent(&parent, "agt_command_revive_contract");
+    if timed_out {
+        use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
+        agent.capabilities =
+            layer2_core::RuntimeCapabilities::new([Conversation, Interrupt, Usage]);
+        super::lane_records::configure_test_budget(&store, &agent.owner, 1000).await;
+    }
+    store.create_sandbox(parent.clone()).await.unwrap();
+    insert_agent(&store, &agent, &agent.updated_at).await;
+    let other = ready_agent(&parent, "agt_revive_other");
+    insert_agent(&store, &other, &other.updated_at).await;
+    let unrelated = record(
+        store
+            .reserve_command(request(&agent, &parent, "already-queued"))
+            .await
+            .unwrap(),
+    );
+    let mut pending = Vec::new();
+    for key in ["first", "second"] {
+        let mut wake = request(&agent, &parent, key);
+        wake.queue_capacity = 8;
+        pending.push(record(store.reserve_command(wake).await.unwrap()));
+    }
+    let pause = ActiveOpLease::successor(
+        None,
+        "previous-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    let operation = |op_id, op_fence| CommandReviveOperation {
+        sandbox_id: &parent.id,
+        op_id,
+        op_fence,
+    };
+    let mut reviving = parent.clone();
+    use layer2_core::sandbox::{
+        SandboxHomeRecovery, SandboxReviveCause, SandboxWorkState, SandboxWorkStep,
+    };
+    reviving.status = layer2_core::sandbox::SandboxStatus::Paused;
+    reviving.runtime = None;
+    reviving.work = SandboxWorkState::new(SandboxWorkStep::None, parent.updated_at.clone());
+    let home =
+        crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id);
+    reviving.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: home.attachment().unwrap().identity().unwrap(),
+        source_generation: parent.lifecycle.runtime_generation_high_water,
+        resume_pause: None,
+    }));
+    reviving.lifecycle.home = Some(Box::new(home));
+    let paused_parent = reviving.clone();
+    reviving
+        .begin_revive(SandboxReviveCause::AgentMessage, parent.updated_at.clone())
+        .unwrap();
+    let mut pausing = parent.clone();
+    pausing
+        .begin_pause(parent.updated_at.clone(), None)
+        .unwrap();
+    let mut tx = client.start_session().await.unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    assert_eq!(
+        preempt_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
+            mongodb::bson::serialize_to_document(&pause).unwrap(),
+            doc! {"$set": fixture_sandbox_fields(&pausing)},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied {
+            fence: pause.op_fence
+        },
+    );
+    let mut wake = request(&agent, &pausing, "wake-after-pause");
+    wake.queue_capacity = 8;
+    let wake_command = record(super::reserve::apply(&store, &wake, &mut tx).await.unwrap());
+    let pause_successor = take_over_fixture_lease(&store, &mut tx, &parent.id, &pause).await;
+    let lease = ActiveOpLease::successor(
+        Some(&pause_successor),
+        "revive-receipt".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        10,
+    )
+    .unwrap();
+    assert_eq!(
+        preempt_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
+            mongodb::bson::serialize_to_document(&lease).unwrap(),
+            doc! {"$set": fixture_sandbox_fields(&reviving)},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied {
+            fence: lease.op_fence
+        },
+    );
+    let original = &pending[0];
+    let id = original.receipt.envelope.command_id.as_str();
+    let hold_key = format!("command:{id}");
+    let original_hold = store
+        .model_budget
+        .find_one(doc! {"_id": &hold_key})
+        .session(&mut tx)
+        .await
+        .unwrap();
+    let mut changed = original.clone();
+    changed.receipt.envelope.command =
+        layer2_core::sandbox::agent_io::AgentCommand::message("Changed retained input");
+    changed.receipt.envelope.request_fingerprint =
+        changed.receipt.envelope.command.fingerprint().unwrap();
+    let mut foreign = original.clone();
+    foreign.receipt.envelope.agent_id = other.id.clone();
+    for forged in [changed, foreign] {
+        assert!(matches!(
+            store
+                .park_for_revive(
+                    &mut tx,
+                    operation(&lease.op_id, lease.op_fence),
+                    forged,
+                    None
+                )
+                .await,
+            Err(ApplyError::Domain(CommandLedgerError::Conflict)),
+        ));
+    }
+    let stored = store
+        .agent_commands
+        .find_one(doc! {"_id": id})
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&super::records::read(&stored).unwrap(), original);
+    assert_eq!(
+        store
+            .model_budget
+            .find_one(doc! {"_id": &hold_key})
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        original_hold,
+    );
+    for command in &pending {
+        store
+            .park_for_revive(
+                &mut tx,
+                operation(&lease.op_id, lease.op_fence),
+                command.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    store
+        .park_for_revive(
+            &mut tx,
+            operation(&lease.op_id, lease.op_fence),
+            wake_command.clone(),
+            Some(PauseAdmission {
+                sandbox_id: &parent.id,
+                lease: &pause_successor,
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(&mut tx).await,
+        CommitOutcome::Committed
+    ));
+    let mut join = request(&agent, &reviving, "joins-revive");
+    join.queue_capacity = 8;
+    let joined = record(store.reserve_command(join).await.unwrap());
+    assert_eq!(
+        store
+            .agent_commands
+            .count_documents(doc! {"status": super::records::ADMITTED})
+            .await
+            .unwrap(),
+        4,
+    );
+
+    start_transaction(&mut tx).await.unwrap();
+    let successor = take_over_fixture_lease(&store, &mut tx, &parent.id, &lease).await;
+    let failure = timed_out.then(|| CommandFailure {
+        code: CommandFailureCode::SandboxReviveTimeout,
+        at: agent.updated_at.clone(),
+    });
+    let outcome = || match &failure {
+        Some(failure) => ReviveSettlement::Failed(failure.clone()),
+        None => ReviveSettlement::Runnable,
+    };
+    let final_parent = if timed_out { &paused_parent } else { &parent };
+    let final_status = if timed_out {
+        SandboxStatus::Paused
+    } else {
+        SandboxStatus::Active
+    };
+    assert_eq!(
+        transition_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
+            successor.op_fence,
+            SandboxStatus::Reviving.as_str(),
+            doc! {"$set": fixture_sandbox_fields(final_parent)},
+        )
+        .await
+        .unwrap(),
+        TransitionOutcome::Applied,
+    );
+    if timed_out {
+        let mut paused = agent.clone();
+        paused
+            .transition(
+                layer2_core::sandbox::AgentStatus::Paused,
+                agent.updated_at.clone(),
+                None,
+            )
+            .unwrap();
+        let fields = crate::store::agents::agent_replacement_fields(&paused).unwrap();
+        let updated = store
+            .agents
+            .update_one(doc! {"_id": agent.id.as_str()}, doc! {"$set": fields})
+            .session(&mut tx)
+            .await
+            .unwrap();
+        assert_eq!(updated.matched_count, 1);
+    }
+    for rejected in [
+        operation("other-revive", successor.op_fence),
+        operation(&lease.op_id, lease.op_fence),
+    ] {
+        assert!(matches!(
+            store
+                .settle_revive(&mut tx, rejected, &agent.id, final_status, outcome(),)
+                .await,
+            Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+        ));
+    }
+    for expected in [4, 0] {
+        assert_eq!(
+            store
+                .settle_revive(
+                    &mut tx,
+                    operation(&lease.op_id, successor.op_fence),
+                    &agent.id,
+                    final_status,
+                    outcome(),
+                )
+                .await
+                .unwrap(),
+            expected,
+        );
+    }
+    assert!(matches!(
+        commit_transaction(&mut tx).await,
+        CommitOutcome::Committed
+    ));
+    let expected_status = if timed_out {
+        AgentResponseStatus::Failed
+    } else {
+        AgentResponseStatus::Queued
+    };
+    for (command, revision_increment) in pending
+        .into_iter()
+        .map(|command| (command, 2))
+        .chain([(joined, 1), (wake_command, 2)])
+    {
+        let observed = store
+            .get_command(&command.receipt.envelope.command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(observed.receipt, command.receipt);
+        assert_eq!(observed.revision, command.revision + revision_increment);
+        assert_eq!(observed.status, expected_status);
+        assert_eq!(observed.work.failure, failure);
+    }
+    assert_eq!(
+        store
+            .get_command(&unrelated.receipt.envelope.command_id)
+            .await
+            .unwrap(),
+        Some(unrelated),
+    );
+    if timed_out {
+        let owner = store
+            .model_budget
+            .find_one(doc! {"_id": format!("owner:{}", agent.owner)})
+            .await
+            .unwrap()
+            .unwrap();
+        let budget: layer2_core::budget::OwnerBudget =
+            mongodb::bson::deserialize_from_document(owner.get_document("record").unwrap().clone())
+                .unwrap();
+        assert_eq!((budget.reserved, budget.spent), (100, 0));
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+fn fixture_sandbox_fields(sandbox: &layer2_core::sandbox::Sandbox) -> mongodb::bson::Document {
+    sandbox.validate().unwrap();
+    let mut fields = crate::store::sandboxes::sandbox_document(sandbox, 1).unwrap();
+    fields.remove("_id");
+    fields
+}
+
+pub(super) async fn exercise_cancelled_pause_release() {
+    use super::binding::PauseAdmission;
+    use super::lane_records::{configure_test_budget, take_over_fixture_lease};
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{
+        active_sandbox, database, insert_agent, ready_agent,
+    };
+    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
+    use cma_am_mongo_primitives::guarded::{
+        preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::store::SandboxStore as _;
+    use layer2_core::{RuntimeCapabilities, RuntimeCapability};
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database().await;
+    let parent = active_sandbox("sbx_pause_release");
+    let mut agent = ready_agent(&parent, "agt_pause_release");
+    agent.capabilities = RuntimeCapabilities::new([
+        RuntimeCapability::Conversation,
+        RuntimeCapability::Interrupt,
+        RuntimeCapability::Usage,
+    ]);
+    store.create_sandbox(parent.clone()).await.unwrap();
+    insert_agent(&store, &agent, &agent.updated_at).await;
+    configure_test_budget(&store, &agent.owner, 1000).await;
+    let mut pausing = parent.clone();
+    pausing
+        .begin_pause(parent.updated_at.clone(), None)
+        .unwrap();
+    let original = ActiveOpLease::successor(
+        None,
+        "cancelled-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    let mut tx = client.start_session().await.unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    assert_eq!(
+        preempt_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
+            mongodb::bson::serialize_to_document(&original).unwrap(),
+            doc! {"$set": fixture_sandbox_fields(&pausing)},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied {
+            fence: original.op_fence
+        },
+    );
+    let waking = record(
+        super::reserve::apply(&store, &request(&agent, &pausing, "exact-pause"), &mut tx)
+            .await
+            .unwrap(),
+    );
+    let unrelated = record(
+        super::reserve::apply(&store, &request(&agent, &pausing, "other-pause"), &mut tx)
+            .await
+            .unwrap(),
+    );
+    let other_id = unrelated.receipt.envelope.command_id.as_str();
+    store
+        .agent_commands
+        .update_one(
+            doc! {"_id": other_id},
+            doc! {"$set": {"wake_after_pause.admission_key": "other-pause-admission"}},
+        )
+        .session(&mut tx)
+        .await
+        .unwrap();
+    let key = format!("command:{}", waking.receipt.envelope.command_id);
+    let hold = store
+        .model_budget
+        .find_one(doc! {"_id": &key})
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut successor = take_over_fixture_lease(&store, &mut tx, &parent.id, &original).await;
+    successor.phase = OpExecPhase::FencingRollback;
+    let mut active = fixture_sandbox_fields(&parent);
+    active.insert("op_lease.phase", "fencing_rollback");
+    assert_eq!(
+        transition_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
+            successor.op_fence,
+            "pausing",
+            doc! {"$set": active},
+        )
+        .await
+        .unwrap(),
+        TransitionOutcome::Applied,
+    );
+    let admission = |lease| PauseAdmission {
+        sandbox_id: &parent.id,
+        lease,
+    };
+    assert!(matches!(
+        store
+            .release_cancelled_pause(&mut tx, admission(&original))
+            .await,
+        Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+    ));
+    assert_eq!(
+        store
+            .release_cancelled_pause(&mut tx, admission(&successor))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        store
+            .release_cancelled_pause(&mut tx, admission(&successor))
+            .await
+            .unwrap(),
+        0
+    );
+    let released = store
+        .agent_commands
+        .find_one(doc! {"_id": waking.receipt.envelope.command_id.as_str()})
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut expected = waking;
+    expected.revision += 1;
+    assert_eq!(super::records::read(&released).unwrap(), expected);
+    assert_eq!(released.get_str("status").unwrap(), "queued");
+    assert!(!released.contains_key("wake_after_pause"));
+    let still_parked = store
+        .agent_commands
+        .find_one(doc! {"_id": other_id})
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(super::records::read(&still_parked).unwrap(), unrelated);
+    assert_eq!(
+        still_parked.get_str("status").unwrap(),
+        super::records::ADMITTED
+    );
+    assert_eq!(
+        store
+            .model_budget
+            .find_one(doc! {"_id": &key})
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        Some(hold)
+    );
+    tx.abort_guarded().await.unwrap();
+    client.database(&name).drop().await.unwrap();
+}
