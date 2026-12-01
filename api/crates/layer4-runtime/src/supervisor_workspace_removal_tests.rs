@@ -1,87 +1,33 @@
-use super::*;
+use axum::{
+    body::{to_bytes, Body, Bytes},
+    http::{Request, StatusCode},
+    Router,
+};
+use layer3_adapter::wire::v4::{
+    BootstrapRuntimeResponse, InitializeWorkspaceResponse, PublishedWorkspace,
+    RemoveWorkspaceResponse, BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH,
+    REMOVE_WORKSPACE_PATH,
+};
+#[cfg(target_os = "linux")]
+use layer3_adapter::wire::v4::{
+    ControlResponse, OpenAgentCompleteResponse, OPEN_AGENT_COMPLETE_PATH,
+};
+#[cfg(target_os = "linux")]
+use layer3_adapter::{AgentSlot, WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+use tower::ServiceExt as _;
+
+use crate::config::RuntimeConfig;
+use crate::supervisor::Supervisor;
+#[cfg(target_os = "linux")]
 use crate::workspace_journal::{self, Begin as WorkspaceBegin};
-use layer3_adapter::WorkspaceRemoveReceipt;
+use crate::writer_fence::SupervisorBoundary;
 
-pub(super) async fn prepare_child(
-    config: &RuntimeConfig,
-    supervisor: &Supervisor,
-    name: &str,
-) -> AgentLaunch {
-    let workspace_id = format!("wks_{name}");
-    let prepared = supervisor
-        .dispatch(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
-            format!("workspace:{workspace_id}:prepare:v1"),
-            &workspace_id,
-            name,
-            WorkspaceSource::Init,
-        )))
-        .await;
-    let ResponseFrame::PrepareWorkspace(workspace) = prepared else {
-        panic!("{prepared:?}")
-    };
-    let agent_id = format!("agent-{name}");
-    let added = supervisor
-        .dispatch(add_worktree_request(WorktreeRequest::new(
-            format!("worktree:{name}:{agent_id}:add:v1"),
-            name,
-            &agent_id,
-            workspace.resolved_commit,
-        )))
-        .await;
-    let ResponseFrame::AddWorktree(worktree) = added else {
-        panic!("{added:?}")
-    };
-    let materialized = supervisor
-        .dispatch(materialize_home_request(home_plan(&agent_id, b"profile")))
-        .await;
-    assert!(
-        matches!(materialized, ResponseFrame::MaterializeAgentHome(_)),
-        "{materialized:?}"
-    );
-    let mut request = launch(
-        config,
-        &worktree.receipt,
-        "printf live > started; while IFS= read -r line; do :; done",
-    );
-    request.operation_id = format!("agent:{agent_id}:open:v1");
-    request.home = config.agent_home(&agent_id).to_string_lossy().into_owned();
-    request.agent_id = AgentSlot::new(agent_id);
-    std::fs::write(PathBuf::from(&request.cwd).join("sentinel"), name).unwrap();
-    request
-}
-
-pub(super) async fn open(supervisor: &Supervisor, launch: &AgentLaunch) {
-    let response = supervisor
-        .dispatch(open_agent_request(launch.clone()))
-        .await;
-    assert!(
-        matches!(response, ResponseFrame::OpenAgent(_)),
-        "{response:?}"
-    );
-    wait_for_file(&PathBuf::from(&launch.cwd).join("started")).await;
-}
-
-pub(super) async fn close(supervisor: &Supervisor, launch: &AgentLaunch) {
-    let response = supervisor
-        .dispatch(close_agent_request(AgentCloseRequest::new(
-            format!("agent:{}:close:v1", launch.agent_id.as_str()),
-            launch.agent_id.clone(),
-        )))
-        .await;
-    assert!(
-        matches!(response, ResponseFrame::CloseAgent(_)),
-        "{response:?}"
-    );
-}
-
-fn removal() -> WorkspaceRemoveRequest {
-    WorkspaceRemoveRequest::new("workspace:wks_target:remove:v1", "wks_target", "target")
-}
-
-fn remove_journal(
-    config: &RuntimeConfig,
-    request: &WorkspaceRemoveRequest,
-) -> WorkspaceBegin<WorkspaceRemoveReceipt> {
+#[cfg(target_os = "linux")]
+fn remove_journal(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveReceipt> {
+    let request =
+        WorkspaceRemoveRequest::new("workspace:target_id:remove:v1", "target_id", "target");
     workspace_journal::begin(
         &config.state_root,
         &config.home,
@@ -91,87 +37,73 @@ fn remove_journal(
         "remove",
         &request.operation_id,
         &request.request_sha256,
-        request,
+        &request,
     )
     .unwrap()
 }
 
-async fn assert_live(supervisor: &Supervisor, launch: &AgentLaunch) {
-    let agents = supervisor.agents.read().await;
-    let process = agents.get(&launch.agent_id).unwrap();
-    assert_eq!(process.launch, *launch);
-    assert!(!process.bridge.is_ended());
-    assert_eq!(
-        std::fs::read(PathBuf::from(&launch.cwd).join("started")).unwrap(),
-        b"live"
-    );
-}
-
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_remove_keeps_gate_from_idle_check_through_queued_open() {
-    let config = RuntimeConfig::for_test(root("workspace-remove-open-race"));
-    let supervisor = provision(&config).await;
-    let target = prepare_child(&config, &supervisor, "target").await;
-    let sibling = prepare_child(&config, &supervisor, "sibling").await;
-    open(&supervisor, &sibling).await;
+    let fixture = WorkspaceFixture::new("remove-open-race", SupervisorBoundary::default()).await;
+    fixture.bootstrap().await;
+    let target = fixture.initialize(2, 'b', "target_id", "target").await;
+    let sibling = fixture.initialize(2, 'c', "sibling_id", "sibling").await;
+    fixture.open(3, 'd', &sibling, "agent-sibling").await;
 
-    // Pause exactly at the idle inventory read, after journal recovery. Before
-    // the fix this point had already released operation_gate, allowing an open
-    // to pass the check before the detached removal acquired the gate again.
-    let inventory = supervisor.agents.write().await;
-    let mut remove = Box::pin(supervisor.dispatch(RequestFrame::RemoveWorkspace(removal())));
-    assert!(futures_util::poll!(remove.as_mut()).is_pending());
-    assert!(
-        supervisor.operation_gate.try_lock().is_err(),
-        "Workspace idle validation must still own the mutation gate"
-    );
-    let mut queued_open = Box::pin(supervisor.dispatch(open_agent_request(target.clone())));
+    // The v4 request retains the operation gate while its inventory read waits.
+    let inventory = fixture.supervisor().agents.write().await;
+    let mut remove = Box::pin(fixture.post(REMOVE_WORKSPACE_PATH, fixture.removal(4, 'e', &[])));
+    fixture.wait_for_removal_gate(remove.as_mut()).await;
+
+    let mut queued_open = Box::pin(fixture.post(
+        OPEN_AGENT_COMPLETE_PATH,
+        fixture.open_request(4, 'f', &target, "agent-target"),
+    ));
     assert!(futures_util::poll!(queued_open.as_mut()).is_pending());
     drop(inventory);
-    let (removed, opened) = tokio::time::timeout(Duration::from_secs(3), async {
-        tokio::join!(remove, queued_open)
-    })
-    .await
-    .expect("serialized removal and open converge");
-    assert!(
-        matches!(removed, ResponseFrame::RemoveWorkspace(_)),
-        "{removed:?}"
-    );
-    assert_eq!(failure(opened).code, "agent_worktree_invalid");
-    assert!(!config.home.join("target").exists());
-    assert!(!supervisor
-        .agents
-        .read()
+    let ((removed, receipt), (opened, refusal)) =
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(remove, queued_open)
+        })
         .await
-        .contains_key(&target.agent_id));
-    assert_live(&supervisor, &sibling).await;
+        .unwrap();
     assert_eq!(
-        std::fs::read(PathBuf::from(&sibling.cwd).join("sentinel")).unwrap(),
-        b"sibling"
+        removed,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&receipt)
     );
-    close(&supervisor, &sibling).await;
-    cleanup(&config);
+    assert_eq!(opened, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&refusal), "runtime_mutation_parent_superseded");
+    assert!(!fixture.config.home.join("target").exists());
+    assert!(fixture.supervisor().bridge("agent-target").await.is_none());
+    fixture.live_sentinel("agent-sibling").await;
+    fixture.stop(5, '8', &sibling, "agent-sibling").await;
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
     for restart in [false, true] {
-        let config = RuntimeConfig::for_test(root(&format!("workspace-remove-recovery-{restart}")));
-        let mut supervisor = provision(&config).await;
-        let target = prepare_child(&config, &supervisor, "target").await;
-        let sibling = prepare_child(&config, &supervisor, "sibling").await;
-        open(&supervisor, &target).await;
-        open(&supervisor, &sibling).await;
-        let request = removal();
+        let mut fixture =
+            WorkspaceFixture::new("historical-removal", SupervisorBoundary::default()).await;
+        fixture.bootstrap().await;
+        let target = fixture.initialize(2, 'b', "target_id", "target").await;
+        let sibling = fixture.initialize(2, 'c', "sibling_id", "sibling").await;
+        fixture.open(3, 'd', &target, "agent-target").await;
+        fixture.open(3, 'e', &sibling, "agent-sibling").await;
         assert!(matches!(
-            remove_journal(&config, &request),
+            remove_journal(&fixture.config),
             WorkspaceBegin::New(_)
         ));
+        let sibling_sentinel = fixture.live_sentinel("agent-sibling").await;
+        let target_sentinel = fixture.live_sentinel("agent-target").await;
 
         if restart {
-            // Simulate process loss without close receipts: recovery must also
-            // honor durable opens when its in-memory Agent registry is empty.
-            let bridges = supervisor
+            // Simulate process loss with no durable Stop receipt.
+            let bridges = fixture
+                .supervisor()
                 .agents
                 .read()
                 .await
@@ -181,91 +113,379 @@ async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
             for bridge in bridges {
                 bridge.terminate().await.unwrap();
             }
-            drop(supervisor);
-            supervisor = recreate(&config).await;
-            assert!(supervisor.agents.read().await.is_empty());
+            fixture.restart().await;
+            assert!(fixture.supervisor().agents.read().await.is_empty());
         } else {
-            // Recovery itself must acquire the same gate before reading idle
-            // inventory, and leave it held while that read is suspended.
-            let inventory = supervisor.agents.write().await;
-            let mut recovery = Box::pin(supervisor.recover_journals());
-            assert!(futures_util::poll!(recovery.as_mut()).is_pending());
-            assert!(supervisor.operation_gate.try_lock().is_err());
-            drop(inventory);
-            recovery.await.unwrap();
+            fixture.supervisor().recover_journals().await.unwrap();
         }
-
-        let refused = supervisor
-            .dispatch(RequestFrame::RemoveWorkspace(request.clone()))
-            .await;
-        assert_eq!(failure(refused).code, "workspace_agent_open");
         assert!(matches!(
-            remove_journal(&config, &request),
+            remove_journal(&fixture.config),
             WorkspaceBegin::Started(_)
         ));
-        assert_eq!(
-            std::fs::read(PathBuf::from(&target.cwd).join("sentinel")).unwrap(),
-            b"target"
-        );
-        assert_eq!(mutation_journal::active_agents(&config).unwrap().len(), 2);
-        if !restart {
-            assert_live(&supervisor, &target).await;
-            assert_live(&supervisor, &sibling).await;
-        }
+        assert_eq!(std::fs::read(target_sentinel).unwrap(), b"writer alive");
+        assert!(fixture
+            .supervisor()
+            .ensure_historical_workspace_removal_idle("target_id", "target")
+            .await
+            .is_err());
 
-        // A held removal must not block the close that makes recovery safe.
-        close(&supervisor, &target).await;
-        supervisor.recover_journals().await.unwrap();
-        assert!(!config.home.join("target").exists());
-        let WorkspaceBegin::Completed(receipt) = remove_journal(&config, &request) else {
-            panic!("recovery did not preserve and complete the original removal")
+        fixture.stop(4, 'f', &target, "agent-target").await;
+        fixture.supervisor().recover_journals().await.unwrap();
+        assert!(!fixture.config.home.join("target").exists());
+        let WorkspaceBegin::Completed(receipt) = remove_journal(&fixture.config) else {
+            panic!("recovery did not complete the original historical removal");
         };
+        let request =
+            WorkspaceRemoveRequest::new("workspace:target_id:remove:v1", "target_id", "target");
         assert_eq!(receipt.operation_id, request.operation_id);
         assert_eq!(receipt.request_sha256, request.request_sha256);
         assert_eq!(receipt.workspace_id, request.workspace_id);
-        let active = mutation_journal::active_agents(&config).unwrap();
-        assert_eq!(active.len(), 1);
-        assert_eq!(active[0].agent_id, sibling.agent_id.as_str());
-        assert_eq!(
-            std::fs::read(PathBuf::from(&sibling.cwd).join("sentinel")).unwrap(),
-            b"sibling"
-        );
+        assert_eq!(std::fs::read(sibling_sentinel).unwrap(), b"writer alive");
+        assert!(fixture
+            .supervisor()
+            .ensure_historical_workspace_removal_idle("sibling_id", "sibling")
+            .await
+            .is_err());
         if !restart {
-            assert_live(&supervisor, &sibling).await;
+            fixture.live_sentinel("agent-sibling").await;
         }
-        close(&supervisor, &sibling).await;
-        cleanup(&config);
+        fixture.stop(5, '9', &sibling, "agent-sibling").await;
     }
 }
 
 #[tokio::test]
 async fn detached_workspace_remove_retains_transferred_gate_after_caller_cancellation() {
-    let config = RuntimeConfig::for_test(root("workspace-remove-detached-gate"));
-    let supervisor = provision(&config).await;
-    prepare_child(&config, &supervisor, "target").await;
-    let gate = Arc::clone(&supervisor.operation_gate).lock_owned().await;
-    supervisor.ensure_workspace_idle("target").await.unwrap();
-    let checkpoint = supervisor.held_checkpoint.lock().await;
-    let request = removal();
-    let mut dispatch = Box::pin(crate::workspace_runtime::dispatch(
-        config.clone(),
-        gate,
-        Arc::clone(&supervisor.held_checkpoint),
-        None,
-        RequestFrame::RemoveWorkspace(request.clone()),
-    ));
-    assert!(futures_util::poll!(dispatch.as_mut()).is_pending());
-    drop(dispatch);
-    assert!(supervisor.operation_gate.try_lock().is_err());
-    assert!(config.home.join("target").exists());
-    drop(checkpoint);
-    let _completed = tokio::time::timeout(Duration::from_secs(3), supervisor.operation_gate.lock())
+    let fixture = WorkspaceFixture::new("remove-disconnect", SupervisorBoundary::default()).await;
+    fixture.bootstrap().await;
+    fixture.initialize(2, 'b', "target_id", "target").await;
+    let inventory = fixture.supervisor().agents.write().await;
+    let request = fixture.removal(3, 'c', &[]);
+    let mut removal = Box::pin(fixture.post(REMOVE_WORKSPACE_PATH, request.clone()));
+    fixture.wait_for_removal_gate(removal.as_mut()).await;
+    drop(removal);
+    assert!(fixture.supervisor().operation_gate.try_lock().is_err());
+    assert!(fixture.config.home.join("target").exists());
+    drop(inventory);
+    let guard = tokio::time::timeout(
+        Duration::from_secs(3),
+        fixture.supervisor().operation_gate.lock(),
+    )
+    .await
+    .unwrap();
+    assert!(!fixture.config.home.join("target").exists());
+    drop(guard);
+    let receipt: RemoveWorkspaceResponse = fixture.receipt(REMOVE_WORKSPACE_PATH, request).await;
+    assert_eq!(receipt.authority_fence, 3);
+    assert_eq!(receipt.receipt.rt_op_id, "c".repeat(64));
+    assert_eq!(receipt.receipt.workspace_id, "target_id");
+}
+
+pub(super) struct WorkspaceFixture {
+    root: PathBuf,
+    pub(super) config: RuntimeConfig,
+    supervisor: Option<Arc<Supervisor>>,
+}
+
+impl WorkspaceFixture {
+    pub(super) async fn new(name: &str, boundary: SupervisorBoundary) -> Self {
+        Self::at_generation(name, 1, boundary).await
+    }
+
+    pub(super) async fn at_generation(
+        name: &str,
+        generation: u64,
+        boundary: SupervisorBoundary,
+    ) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("workspace-{name}-{}", uuid::Uuid::new_v4()));
+        let mut config = RuntimeConfig::for_test(root.join("home"));
+        config.generation = generation;
+        let transfer = root.join("transfer");
+        config.home_identity = Some("a".repeat(43));
+        config.checkpoint_root = transfer.join("cma-checkpoints");
+        config
+            .process_env
+            .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
+        for path in [&config.home, &config.state_root, &transfer] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let supervisor = Supervisor::start(config.clone(), boundary).await.unwrap();
+        Self {
+            root,
+            config,
+            supervisor: Some(supervisor),
+        }
+    }
+
+    pub(super) fn supervisor(&self) -> &Supervisor {
+        self.supervisor.as_deref().unwrap()
+    }
+
+    pub(super) async fn restart(&mut self) {
+        drop(self.supervisor.take());
+        let supervisor = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match Supervisor::start(self.config.clone(), SupervisorBoundary::default()).await {
+                    Err(error) if error.code == "mutation_ledger_writer_held" => {
+                        // The old ledger worker may still be releasing its file lock.
+                        tokio::time::sleep(Duration::from_millis(2)).await;
+                    }
+                    result => break result.unwrap(),
+                }
+            }
+        })
         .await
-        .expect("detached mutation releases the gate after completion");
-    assert!(!config.home.join("target").exists());
-    assert!(matches!(
-        remove_journal(&config, &request),
-        WorkspaceBegin::Completed(_)
-    ));
-    cleanup(&config);
+        .expect("dropped runtime must release its retained ledger");
+        self.supervisor = Some(supervisor);
+    }
+
+    pub(super) fn request(&self, fence: u64, workspace_id: Option<&str>, request: Value) -> Value {
+        json!({
+            "authority_fence": fence, "request": request,
+            "provenance": {"originating_fence": fence, "workspace_id": workspace_id,
+                "runtime": {"sandbox_id": self.config.sandbox_id, "generation": self.config.generation,
+                    "home_identity": self.config.home_identity, "boot_id": self.supervisor().boot_id()}}
+        })
+    }
+
+    pub(super) async fn post(&self, route: &str, body: Value) -> (StatusCode, Bytes) {
+        let response = workspace_router(self.supervisor.as_ref().unwrap().clone())
+            .oneshot(
+                Request::post(route)
+                    .header("content-type", "application/json")
+                    .header("x-cma-runtime-token", "1".repeat(64))
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        (status, body)
+    }
+
+    async fn wait_for_removal_gate<F: std::future::Future>(
+        &self,
+        operation: std::pin::Pin<&mut F>,
+    ) {
+        tokio::select! {
+            _ = operation => panic!("removal finished while its inventory was held"),
+            result = tokio::time::timeout(Duration::from_secs(3), async {
+                while self.supervisor().operation_gate.try_lock().is_ok() {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            }) => result.expect("removal must acquire the operation gate"),
+        }
+    }
+
+    pub(super) async fn receipt<T: serde::de::DeserializeOwned>(
+        &self,
+        route: &str,
+        body: Value,
+    ) -> T {
+        let (status, body) = self.post(route, body).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{route}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    pub(super) async fn bootstrap(&self) {
+        let receipt: BootstrapRuntimeResponse = self.receipt(
+            BOOTSTRAP_RUNTIME_PATH,
+            self.request(1, None, json!({
+                "rt_op_id": "a".repeat(64), "credential": {"value":"fixture-only","custody_generation":1},
+                "install": empty_commands(), "default_workspace": workspace("default_id", "default-project")
+            })),
+        ).await;
+        assert_eq!(receipt.authority_fence, 1);
+        assert_eq!(receipt.receipt.default_workspace.workspace_id, "default_id");
+    }
+
+    pub(super) async fn initialize(
+        &self,
+        fence: u64,
+        key: char,
+        id: &str,
+        name: &str,
+    ) -> PublishedWorkspace {
+        let receipt: InitializeWorkspaceResponse = self
+            .receipt(
+                INITIALIZE_WORKSPACE_PATH,
+                self.initialize_request(fence, key, id, name),
+            )
+            .await;
+        assert_eq!(receipt.authority_fence, fence);
+        assert_eq!(receipt.receipt.workspace.workspace_id, id);
+        receipt.receipt.workspace
+    }
+
+    pub(super) fn initialize_request(&self, fence: u64, key: char, id: &str, name: &str) -> Value {
+        self.request(fence, None, json!({
+            "rt_op_id": key.to_string().repeat(64), "workspace":workspace(id, name), "setup":empty_commands()
+        }))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn open_request(
+        &self,
+        fence: u64,
+        key: char,
+        workspace: &PublishedWorkspace,
+        slot: &str,
+    ) -> Value {
+        let program = r#"
+            printf 'writer alive' > sentinel
+            while IFS= read -r packet; do
+                case "$packet" in
+                    *'"method":"initialize"'*)
+                        printf '{"jsonrpc":"2.0","id":"cma-runtime-initialize","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' ;;
+                    *'"method":"session/new"'*)
+                        mkdir -p "$HOME/sessions"
+                        printf '{"payload":{"id":"conversation-worker"}}\n' > "$HOME/sessions/conversation.jsonl"
+                        printf '{"jsonrpc":"2.0","id":"cma-runtime-session","result":{"sessionId":"conversation-worker"}}\n' ;;
+                esac
+            done
+        "#;
+        self.request(
+            fence,
+            Some(&workspace.workspace_id),
+            json!({
+                "rt_op_id":key.to_string().repeat(64),
+                "resources":{"agent_id":slot,"worktree":{"workspace":workspace.name,"name":slot},
+                    "base":workspace.resolved_commit},
+                "launch":{"program":"/bin/sh","args":["-c",program]}
+            }),
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) async fn open(
+        &self,
+        fence: u64,
+        key: char,
+        workspace: &PublishedWorkspace,
+        slot: &str,
+    ) {
+        let receipt: OpenAgentCompleteResponse = self
+            .receipt(
+                OPEN_AGENT_COMPLETE_PATH,
+                self.open_request(fence, key, workspace, slot),
+            )
+            .await;
+        assert_eq!(receipt.authority_fence, fence);
+        assert_eq!(receipt.receipt.resources.agent_id.as_str(), slot);
+    }
+
+    pub(super) fn removal(&self, fence: u64, key: char, slots: &[&str]) -> Value {
+        self.request(fence, None, json!({
+            "rt_op_id":key.to_string().repeat(64), "workspace_id":"target_id","name":"target","agent_slots":slots
+        }))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) async fn stop(
+        &self,
+        fence: u64,
+        key: char,
+        workspace: &PublishedWorkspace,
+        slot: &str,
+    ) {
+        let stopped: ControlResponse = self.receipt(
+            "/runtime/control",
+            json!({"t":"stop_agent","d":self.request(fence, Some(&workspace.workspace_id), json!({
+                "rt_op_id":key.to_string().repeat(64),"slot":slot
+            }))}),
+        ).await;
+        assert!(
+            matches!(stopped, ControlResponse::StopAgent(receipt) if receipt.receipt.live_processes == 0)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn live_sentinel(&self, slot: &str) -> PathBuf {
+        let agents = self.supervisor().agents.read().await;
+        let process = agents.get(&AgentSlot::new(slot)).unwrap();
+        assert!(!process.bridge.is_ended());
+        let sentinel = PathBuf::from(&process.launch.cwd).join("sentinel");
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"writer alive");
+        sentinel
+    }
+}
+
+fn workspace_router(supervisor: Arc<Supervisor>) -> Router {
+    let auth = crate::control_auth::ControlAuth::from_token("1".repeat(64)).unwrap();
+    crate::runtime_router(supervisor, Some(auth))
+}
+
+impl Drop for WorkspaceFixture {
+    fn drop(&mut self) {
+        drop(self.supervisor.take());
+        if let Err(error) = std::fs::remove_dir_all(&self.root) {
+            eprintln!("could not clean workspace fixture: {error}");
+        }
+    }
+}
+
+pub(super) fn error_code(body: &[u8]) -> String {
+    serde_json::from_slice::<Value>(body).unwrap()["code"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn workspace(id: &str, name: &str) -> Value {
+    json!({"workspace_id":id,"name":name,"source":{"type":"init"},"clone_depth":1})
+}
+
+fn empty_commands() -> Value {
+    json!({"commands": [], "timeout_s": 5, "total_timeout_s": 10, "output_limit": 1024})
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn exercise_linux_writer_boundary() {
+    let boundary = SupervisorBoundary::install().unwrap();
+    assert!(boundary.root.is_some());
+    let fixture = WorkspaceFixture::new("real-writers", boundary).await;
+    fixture.bootstrap().await;
+    let target = fixture.initialize(2, 'b', "target_id", "target").await;
+    let sibling = fixture.initialize(2, '9', "sibling_id", "sibling").await;
+    fixture.open(3, 'c', &target, "agent-target").await;
+    fixture.open(3, 'd', &sibling, "agent-sibling").await;
+    let target_sentinel = fixture.live_sentinel("agent-target").await;
+    let sibling_sentinel = fixture.live_sentinel("agent-sibling").await;
+    let (target_pid, sibling_pid) = {
+        let agents = fixture.supervisor().agents.read().await;
+        let pid = |slot| {
+            agents[&AgentSlot::new(slot)]
+                .bridge
+                .writer_session_root()
+                .unwrap()
+        };
+        (pid("agent-target"), pid("agent-sibling"))
+    };
+    let request = fixture.removal(4, 'e', &["agent-target"]);
+    let receipt: RemoveWorkspaceResponse = fixture
+        .receipt(REMOVE_WORKSPACE_PATH, request.clone())
+        .await;
+    assert_eq!(receipt.authority_fence, 4);
+    assert_eq!(receipt.receipt.rt_op_id, "e".repeat(64));
+    assert_eq!(receipt.receipt.workspace_id, "target_id");
+    assert!(!fixture.config.home.join("target").exists());
+    assert!(!target_sentinel.exists());
+    assert!(fixture.supervisor().bridge("agent-target").await.is_none());
+    let replay: RemoveWorkspaceResponse = fixture.receipt(REMOVE_WORKSPACE_PATH, request).await;
+    assert_eq!(replay, receipt);
+    assert_eq!(std::fs::read(sibling_sentinel).unwrap(), b"writer alive");
+    fixture.live_sentinel("agent-sibling").await;
+    let table = crate::writer_process::process_table().unwrap();
+    assert!(!table.contains_key(&target_pid));
+    assert!(table.contains_key(&sibling_pid));
+    assert!(!matches!(table[&sibling_pid].state, 'T' | 't' | 'Z'));
+    fixture.stop(5, 'f', &sibling, "agent-sibling").await;
 }

@@ -2,7 +2,32 @@
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use layer2_core::operation_keys::DeterministicKeyTree;
 use mongodb::ClientSession;
+
+pub(super) fn lease_token(identity: &str, holder: &str, fence: u64, action: &str) -> String {
+    let key = DeterministicKeyTree::new(identity, identity, fence)
+        .provider_mutation_key(action, holder, fence);
+    // The journal reader still expects UUID-shaped lease tokens.
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, key.as_str().as_bytes()).to_string()
+}
+
+#[cfg(test)]
+#[test]
+fn backup_lease_token_replays_only_at_the_same_claim_authority() {
+    let capture = "claim-backup-capture";
+    let token = lease_token("backup-one", "worker-one", 1, capture);
+    assert!(uuid::Uuid::parse_str(&token).is_ok());
+    assert_eq!(token, lease_token("backup-one", "worker-one", 1, capture));
+    for changed in [
+        lease_token("backup-two", "worker-one", 1, capture),
+        lease_token("backup-one", "worker-two", 1, capture),
+        lease_token("backup-one", "worker-one", 2, capture),
+        lease_token("backup-one", "worker-one", 1, "claim-backup-expiry"),
+    ] {
+        assert_ne!(token, changed);
+    }
+}
 
 fn canonical(value: &str) -> Result<u64, HomeBackupError> {
     layer2_core::seconds_from_rfc3339(value)
@@ -12,11 +37,15 @@ fn server_time(field: &str) -> Document {
     doc! {"$dateFromString":{"dateString":field,"onError":null,"onNull":null}}
 }
 fn live(lease: &HomeBackupLease, now: &str) -> Document {
-    doc! {"lease.token":&lease.token,"lease.fence":codec::signed(lease.fence).expect("validated fence"),
-    "$expr":{"$and":[
-        {"$gt":[server_time("$lease.expires_at"),server_time(now)]},
-        {"$gt":[server_time("$lease.expires_at"),"$$NOW"]}
-    ]}}
+    doc! {
+        "lease.holder": &lease.holder,
+        "lease.token": &lease.token,
+        "lease.fence": codec::signed(lease.fence).expect("validated fence"),
+        "$expr": {"$and":[
+            {"$gt":[server_time("$lease.expires_at"),server_time(now)]},
+            {"$gt":[server_time("$lease.expires_at"),"$$NOW"]}
+        ]}
+    }
 }
 fn schedule_fence(value: &HomeBackupSchedule, now: &str) -> Result<Document, HomeBackupError> {
     value.validate()?;
@@ -85,7 +114,12 @@ pub(super) async fn claim(
         now,
         HomeBackupLease {
             holder: holder.into(),
-            token: uuid::Uuid::new_v4().to_string(),
+            token: lease_token(
+                &previous.id,
+                holder,
+                previous.next_fence,
+                "claim-capture-schedule",
+            ),
             fence: previous.next_fence,
             expires_at: until.into(),
         },
@@ -117,7 +151,12 @@ pub(super) async fn claim(
                 return Err(HomeBackupError::Conflict);
             }
             let mut next = previous.clone();
-            next.lease = Some(HomeBackupLease { holder:holder.into(),token:uuid::Uuid::new_v4().to_string(),fence:previous.next_fence,expires_at:until.into() });
+            next.lease = Some(HomeBackupLease {
+                holder: holder.into(),
+                token: lease_token(&previous.id, holder, previous.next_fence, "claim-backup-capture"),
+                fence: previous.next_fence,
+                expires_at: until.into(),
+            });
             next.next_fence = increment(previous.next_fence)?;
             next.revision = increment(previous.revision)?;
             let result = store.backups.replace_one(doc! {"_id":&next.id,"revision":codec::signed(previous.revision).map_err(malformed)?,"$expr":{"$or":[{"$eq":["$lease",null]},{"$lte":[server_time("$lease.expires_at"),"$$NOW"]}]}}, backup_document(&next).map_err(malformed)?).session(&mut session).await.map_err(failed)?;
@@ -175,7 +214,12 @@ pub(super) async fn plan(
     let schedule_lease = schedule.lease.as_ref().ok_or(HomeBackupError::Conflict)?;
     backup.lease = Some(HomeBackupLease {
         holder: schedule_lease.holder.clone(),
-        token: uuid::Uuid::new_v4().to_string(),
+        token: lease_token(
+            &backup.id,
+            &schedule_lease.holder,
+            1,
+            "claim-backup-capture",
+        ),
         fence: 1,
         expires_at: schedule_lease.expires_at.clone(),
     });
