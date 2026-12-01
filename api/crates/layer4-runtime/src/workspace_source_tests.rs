@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "workspace_prepare_recovery_snapshot_tests.rs"]
+mod snapshot_recovery;
+
 fn root(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("cma-workspace-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

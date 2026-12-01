@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspaceCheckpoint, InitializeWorkspacePayload,
-    InitializeWorkspaceReceipt, InitializeWorkspaceStage, PublishedWorkspace,
+    InitializeWorkspaceReceipt, InitializeWorkspaceStage, PublishedWorkspace, WorkspacePlan,
 };
 use layer3_adapter::{CommandReceipt, WorkspaceRequest, WorkspaceSource};
 use serde::{Deserialize, Serialize};
@@ -40,8 +40,7 @@ struct Intent {
 pub(crate) struct Stage {
     home: PathBuf,
     directory: PathBuf,
-    workspace_id: String,
-    name: String,
+    plan: WorkspacePlan,
     checkpoint: Checkpoint,
 }
 
@@ -178,8 +177,7 @@ pub(super) async fn prepare_checkpoint(
     Ok(Stage {
         home: config.home.clone(),
         directory,
-        workspace_id: plan.workspace_id.clone(),
-        name: plan.name.clone(),
+        plan: plan.clone(),
         checkpoint,
     })
 }
@@ -249,11 +247,11 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
 
 impl Stage {
     fn checkout(&self) -> PathBuf {
-        self.directory.join("checkout").join(&self.name)
+        self.directory.join("checkout").join(&self.plan.name)
     }
 
     fn published(&self) -> PathBuf {
-        self.home.join(&self.name)
+        self.home.join(&self.plan.name)
     }
 
     fn save(&self) -> Result<()> {
@@ -261,7 +259,8 @@ impl Stage {
     }
 
     fn owns(&self, path: &Path) -> Result<()> {
-        let metadata = checked_checkout(path, &self.workspace_id)?;
+        let metadata =
+            super::checked_staged_checkout(path, &self.plan, &self.checkpoint.source_commit)?;
         if (metadata.dev(), metadata.ino()) != (self.checkpoint.device, self.checkpoint.inode)
             || fs_durability::mount_identity(path).map_err(io_error)?
                 != fs_durability::mount_identity(&self.home).map_err(io_error)?
@@ -353,8 +352,8 @@ impl Stage {
         Ok(InitializeWorkspaceReceipt {
             rt_op_id: self.checkpoint.operation.rt_op_id,
             workspace: PublishedWorkspace {
-                workspace_id: self.workspace_id,
-                name: self.name,
+                workspace_id: self.plan.workspace_id,
+                name: self.plan.name,
                 path: published.to_string_lossy().into_owned(),
                 resolved_commit: self.checkpoint.operation.resolved_commit,
                 source_commit: self.checkpoint.source_commit,

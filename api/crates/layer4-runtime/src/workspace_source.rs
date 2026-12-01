@@ -55,6 +55,22 @@ fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata
     std::fs::symlink_metadata(path).map_err(|error| io_error("inspect workspace checkout", error))
 }
 
+fn checked_staged_checkout(
+    path: &Path,
+    plan: &layer3_adapter::wire::v4::WorkspacePlan,
+    expected_source: &Option<String>,
+) -> Result<std::fs::Metadata> {
+    let metadata = checked_checkout(path, &plan.workspace_id)?;
+    let checkout_source = crate::repository_snapshot::source_commit(path, &plan.source)?;
+    if &checkout_source != expected_source {
+        return Err(RuntimeError::rejected(
+            "workspace_stage_invalid",
+            "workspace checkout source differs from its saved checkpoint",
+        ));
+    }
+    Ok(metadata)
+}
+
 pub(crate) fn validate_clone_depth(depth: u32) -> Result<()> {
     if !(1..=1_000).contains(&depth) {
         return Err(RuntimeError::rejected(

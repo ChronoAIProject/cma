@@ -274,6 +274,7 @@ pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
 
 /// Persist every ancestor entry, including those left visible by a failed mkdir
 /// sync. No nearer ancestor has a durability guarantee, so continue to root.
+#[cfg(test)]
 pub(crate) fn sync_directory_chain(
     path: &Path,
     sync: &mut impl FnMut(&Path) -> io::Result<()>,

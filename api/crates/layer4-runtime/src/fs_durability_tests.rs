@@ -94,6 +94,10 @@ fn directory_chain_repairs_partial_creation_at_every_ancestor() {
             });
             assert!(result.is_err());
             assert!(leaf.is_dir(), "mkdir completed before the failed sync");
+            let marker = leaf.join("marker");
+            recovery
+                .file(&marker, &File::create(&marker).unwrap())
+                .unwrap();
             // The existing missing-only helper is the negative control: its
             // successful retry alone does not repair the unsynced entries.
             create_dir_all_with(&leaf, &mut |path| recovery.directory(path)).unwrap();
@@ -114,6 +118,7 @@ fn directory_chain_repairs_partial_creation_at_every_ancestor() {
             }
             recovery.recover();
             assert_eq!(leaf.is_dir(), repair);
+            assert_eq!(marker.is_file(), repair);
         }
     }
 }
