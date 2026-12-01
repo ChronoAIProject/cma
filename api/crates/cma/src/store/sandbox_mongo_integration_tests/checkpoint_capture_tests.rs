@@ -23,13 +23,16 @@ const QUIET_AT: &str = "2026-09-04T23:58:00Z";
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transaction() {
-    let (client, name) = database("capture_profile_priority").await;
+async fn retained_pause_waits_for_missing_pinned_agents_in_the_same_transaction() {
+    use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+    use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+    use crate::store::sandbox_transactions::ApplyError;
+
+    let (client, name) = database("pause_profile_priority").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut parent = active_sandbox("sbx_capture_profile_priority");
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    let parent = MongoSandboxStore::retained_pause_fixture_sandbox();
     store.create_sandbox(parent.clone()).await.unwrap();
-    let mut agent = ready_agent(&parent, "agt_capture_profile_priority");
+    let mut agent = ready_agent(&parent, "agt_pause_profile_priority");
     let mut workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
     workspace
         .profile
@@ -42,11 +45,24 @@ async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transact
     agent.origin = layer2_core::sandbox::AgentOrigin::WorkspaceProfile { index: 0 };
     agent.creation_key = format!("workspace-profile:{}:0", workspace.id);
     store.create_workspace(workspace.clone()).await.unwrap();
-    let request = begin(&parent);
-    assert_eq!(
-        store.commit_sandbox_lifecycle(request.clone()).await,
-        Err(SandboxStoreError::Conflict)
-    );
+    let at = layer2_core::now_rfc3339();
+    let request = || RetainedPause {
+        operation_id: "fixture-pause-profile-priority",
+        owner_member: "fixture-pause-worker",
+        owner_epoch: 1,
+        at: &at,
+        cause: RetainedPauseCause::Manual,
+        notice: None,
+    };
+    let mut session = client.start_session().await.unwrap();
+    let scope = TransactionScope::start(&mut session).await.unwrap();
+    assert!(matches!(
+        store
+            .stage_retained_pause_with_agents(scope, &parent, request())
+            .await,
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    ));
+    session.abort_transaction().await.unwrap();
     assert_eq!(
         store.get_sandbox(&parent.id).await.unwrap(),
         Some(parent.clone())
@@ -61,15 +77,17 @@ async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transact
         .unwrap()
         .is_empty());
     insert_agent(&store, &agent, QUIET_AT).await;
-    store
-        .commit_sandbox_lifecycle(request.clone())
+    let scope = TransactionScope::start(&mut session).await.unwrap();
+    let (session, pausing, lease) = store
+        .stage_retained_pause_with_agents(scope, &parent, request())
         .await
         .unwrap();
+    session.commit_transaction().await.unwrap();
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
-    assert_eq!(
-        reopened.get_sandbox(&parent.id).await.unwrap(),
-        Some(request.sandbox)
-    );
+    let persisted = reopened.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(persisted, pausing);
+    assert_eq!(persisted.status, SandboxStatus::Pausing);
+    assert_eq!(persisted.operation_lease(), Some(&lease));
     client.database(&name).drop().await.unwrap();
 }
 
