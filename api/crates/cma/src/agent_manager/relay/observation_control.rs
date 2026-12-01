@@ -1,13 +1,80 @@
 //! Control admission is independent of optional observer admission.
 use super::*;
+use layer2_core::sandbox::{
+    agent_io::{AgentCommand, AgentCommandService, CommandAdmissionError},
+    AgentApprovalDecision,
+};
 
-pub(super) fn approval_reply(request: &Request, body: &[u8]) -> bool {
-    capacity::mixed_run(request.uri().path(), request.method())
-        && serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|body| {
-            body.get("resume")
-                .and_then(|value| value.as_array())
-                .is_some_and(|resume| !resume.is_empty())
-        })
+pub(super) fn approval_reply(request: &Request, body: &[u8]) -> Option<String> {
+    if !capacity::mixed_run(request.uri().path(), request.method()) {
+        return None;
+    }
+    let body: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let resume = body.get("resume")?.as_array()?.first()?;
+    Some(
+        resume
+            .get("interruptId")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    )
+}
+
+pub(super) async fn authorize_submission(
+    commands: &AgentCommandService,
+    context: &CallerContext,
+    credential: Option<&str>,
+    id: &AgentId,
+    approval_id: Option<String>,
+    responses_v2: bool,
+) -> Result<(), Response> {
+    let credential = credential.ok_or_else(|| {
+        if responses_v2 {
+            layer1_public::responses::v2::authentication_required()
+        } else {
+            public_access::refusal(StatusCode::FORBIDDEN.into())
+        }
+    })?;
+    // Intent authorization uses the command kind. The public handler parses
+    // and admits the actual input under its own fresh authority check.
+    let command = match approval_id {
+        Some(approval_id) => AgentCommand::AnswerApproval {
+            approval_id,
+            decision: AgentApprovalDecision::Deny,
+        },
+        None => AgentCommand::message(String::new()),
+    };
+    commands
+        .authorize_intent(context, credential, id, &command)
+        .await
+        .map_err(|error| submission_refusal(error, responses_v2))
+}
+
+fn submission_refusal(error: CommandAdmissionError, responses_v2: bool) -> Response {
+    use layer2_core::resource_access::{AccessError, MembershipError, ResourceAccessError};
+    match error {
+        CommandAdmissionError::Access(
+            ResourceAccessError::Access(AccessError::NotFound)
+            | ResourceAccessError::Membership(MembershipError::NotMember),
+        ) if responses_v2 => layer1_public::responses::v2::resource_not_found(),
+        CommandAdmissionError::Access(ResourceAccessError::Access(
+            AccessError::Forbidden | AccessError::UnsafeInteractiveShare,
+        )) if responses_v2 => (
+            StatusCode::FORBIDDEN,
+            [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+            axum::Json(serde_json::json!({"error": {
+                "type": "invalid_request_error",
+                "code": "response_forbidden",
+                "message": "This resource does not permit the requested interaction.",
+                "param": null
+            }})),
+        )
+            .into_response(),
+        CommandAdmissionError::Access(error) => {
+            public_access::refusal(public_access::access_error(error))
+        }
+        _ => public_access::refusal(StatusCode::SERVICE_UNAVAILABLE.into()),
+    }
 }
 
 pub(super) fn retain_body(

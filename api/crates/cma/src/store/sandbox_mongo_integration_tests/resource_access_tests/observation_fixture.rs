@@ -4,6 +4,7 @@ use tokio::sync::watch;
 
 pub(super) struct Server {
     pub address: String,
+    pub router: axum::Router,
     pub relay: Arc<Relay>,
     pub updates: Arc<DurableAgentUpdateRecorder>,
     pub observation: Arc<MongoAgentObservation>,
@@ -267,8 +268,9 @@ async fn start_servers(
                 }
             },
         ));
+        let served_router = router.clone();
         let server = tokio::spawn(async move {
-            axum::serve(listener, router).await.unwrap();
+            axum::serve(listener, served_router).await.unwrap();
         });
         let heartbeating = coordinator.clone();
         let heartbeat = tokio::spawn(async move {
@@ -279,6 +281,7 @@ async fn start_servers(
         });
         servers.push(Server {
             address,
+            router,
             relay,
             updates,
             observation: store,
@@ -414,11 +417,12 @@ async fn identity() -> (Arc<crate::auth::AuthState>, tokio::task::JoinHandle<()>
             Json(json!({"sub": subject}))
         }))
         .route("/api/v1/orgs/org/authorization", get(|headers: HeaderMap| async move {
-            if headers.get("authorization").is_some_and(|value| value == "Bearer observer:shared-reader") {
-                Json(json!({"id":"org", "your_role":"viewer"})).into_response()
-            } else {
-                axum::http::StatusCode::NOT_FOUND.into_response()
-            }
+            let role = match headers.get("authorization").and_then(|value| value.to_str().ok()) {
+                Some("Bearer observer:shared-reader") => "viewer",
+                Some("Bearer observer:shared-admin") => "admin",
+                _ => return axum::http::StatusCode::NOT_FOUND.into_response(),
+            };
+            Json(json!({"id":"org", "your_role":role})).into_response()
         }))
         .route("/introspect", post(|Form(form): Form<std::collections::HashMap<String, String>>| async move {
             let subject = form.get("token").and_then(|token| token.strip_prefix("observer:"));

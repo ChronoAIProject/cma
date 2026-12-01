@@ -8,16 +8,36 @@ impl Relay {
         headers: HeaderMap,
         body: &[u8],
     ) -> HeaderMap {
+        self.observation_fixture_headers(owner, &Method::POST, uri, headers, body)
+    }
+
+    pub(crate) fn observation_fixture_headers(
+        &self,
+        owner: &OwnershipToken,
+        method: &Method,
+        uri: &axum::http::Uri,
+        headers: HeaderMap,
+        body: &[u8],
+    ) -> HeaderMap {
         self.authentication
             .signed_headers(
                 &self.coordinator.instance_id,
                 owner,
-                &Method::POST,
+                method,
                 uri,
                 headers,
                 body,
             )
             .unwrap()
+    }
+
+    pub(crate) fn hold_observation_fixture_slots(&self) -> impl Drop + use<> {
+        [capacity::Class::Observer, capacity::Class::Control]
+            .into_iter()
+            .flat_map(|class| {
+                (0..self.available_slots(class)).map(move |_| self.acquire(class).unwrap())
+            })
+            .collect::<Vec<_>>()
     }
 }
 

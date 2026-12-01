@@ -322,7 +322,9 @@ fn operation(method: &Method, uri: &Uri) -> Result<Operation, StatusCode> {
     })
 }
 
-fn access_error(error: layer2_core::resource_access::ResourceAccessError) -> PublicRefusal {
+pub(super) fn access_error(
+    error: layer2_core::resource_access::ResourceAccessError,
+) -> PublicRefusal {
     use layer2_core::resource_access::{
         AccessError, MembershipError, ResourceAccessError::*, ResourceAccessStoreError,
     };

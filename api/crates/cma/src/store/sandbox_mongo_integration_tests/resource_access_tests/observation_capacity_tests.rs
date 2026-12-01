@@ -2,6 +2,9 @@ use super::*;
 use layer2_core::sandbox::agent_observation::observation_scope;
 use tokio::sync::{watch, Notify};
 
+#[path = "observation_capacity_guard_tests.rs"]
+mod guards;
+
 const HELD_RUN: &str = "fixture-hold-ordinary-run";
 const RUN_REPLICA: &str = "x-fixture-run-replica";
 

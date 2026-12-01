@@ -111,7 +111,7 @@ async fn observation_reselection_rejects_old_signed_posts_before_command_admissi
                 .body(body.clone())
                 .send()
         };
-        for headers in pending {
+        for (index, headers) in pending.into_iter().enumerate() {
             let digest = format!("{:x}", Sha256::digest(headers["x-request-id"].as_bytes()));
             let response = post(headers).await.unwrap();
             assert!(response.headers().get("x-cma-command-id").is_none());
@@ -127,7 +127,11 @@ async fn observation_reselection_rejects_old_signed_posts_before_command_admissi
             assert_eq!(rows[0]["hop"], "receiving_peer");
             assert_eq!(rows[0]["peer_verified"], true);
             assert_eq!(rows[0]["signed_epoch"], original.epoch);
-            assert_eq!(rows[0]["read_epoch"], current.authority.token.epoch);
+            if index == 0 {
+                assert!(rows[0]["read_epoch"].is_null());
+            } else {
+                assert_eq!(rows[0]["read_epoch"], current.authority.token.epoch);
+            }
             assert_eq!(leases.find_one(filter.clone()).await.unwrap(), retained);
             assert_eq!(
                 f.store

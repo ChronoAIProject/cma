@@ -79,6 +79,8 @@ pub(super) fn eligible(request: &Request) -> bool {
 mod admission;
 #[path = "observation_control.rs"]
 mod control;
+#[path = "observation_peer.rs"]
+mod receiver;
 #[path = "observation_trace.rs"]
 mod trace;
 use trace::{Decision, OpenTrace};
@@ -199,7 +201,8 @@ pub(super) async fn route(relay: &Relay, mut request: Request, next: Next) -> Re
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
     let snapshot_fallback = public_response_snapshot(&request);
-    let approval = control::approval_reply(&request, &bytes);
+    let approval_id = control::approval_reply(&request, &bytes);
+    let approval = approval_id.is_some();
     let control_fallback = request.headers().get(PROOF).is_none() && approval;
     let Ok(body_budget) = control::retain_body(relay, &request, approval, bytes.len(), classifying)
     else {
@@ -232,8 +235,29 @@ pub(super) async fn route(relay: &Relay, mut request: Request, next: Next) -> Re
             Err(_) => return StatusCode::BAD_REQUEST.into_response(),
         }
     };
-    // Both replicas authenticate actual wire credentials independently. The read
-    // proof only selects custody; the public handler still authorizes commands.
+    let peer = match receiver::verify(relay, &request, &bytes, &id, &mut trace).await {
+        Ok(peer) => peer,
+        Err(response) => return response,
+    };
+    if request.method() == Method::POST {
+        let Some(commands) = &observation.commands else {
+            return trace::refuse(trace.as_ref(), Decision::CommandServiceMissing, None, None);
+        };
+        if let Err(response) = control::authorize_submission(
+            commands,
+            context,
+            credential,
+            &id,
+            approval_id,
+            responses_v2,
+        )
+        .await
+        {
+            return response;
+        }
+    }
+    // Routed submissions also watch the Agent's stream. Both replicas check
+    // the caller independently before selecting custody for that stream.
     let authorized = match observation
         .reads
         .authorize_event_stream(context, credential, &id)
@@ -245,40 +269,18 @@ pub(super) async fn route(relay: &Relay, mut request: Request, next: Next) -> Re
     let Some(created) = authorized.incarnation() else {
         return trace::refuse(trace.as_ref(), Decision::IncarnationMissing, None, None);
     };
-    let peer = request.headers().get(PROOF).cloned();
-    let verified_peer = if let Some(raw) = &peer {
-        if request.headers().get_all(PROOF).iter().count() != 1 {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        let verified = raw.to_str().ok().and_then(|raw| {
-            relay
-                .authentication
-                .verify(
-                    raw,
-                    request.method(),
-                    request.uri(),
-                    ingress::headers(&request),
-                    &bytes,
-                )
-                .ok()
-        });
-        let Some(verified) = verified else {
-            return StatusCode::FORBIDDEN.into_response();
-        };
-        if let Some(trace) = &mut trace {
-            trace.peer_verified = true;
-        }
-        Some(verified)
-    } else {
-        None
-    };
     let class = if approval {
         capacity::Class::Control
     } else {
         capacity::Class::Observer
     };
-    let Ok(permit) = relay.acquire(class) else {
-        return capacity::refused(class == capacity::Class::Observer);
+    let ingress_permit = if peer.is_none() {
+        match relay.acquire(class) {
+            Ok(permit) => Some(permit),
+            Err(()) => return capacity::refused(class == capacity::Class::Observer),
+        }
+    } else {
+        None
     };
     let resolve = async {
         if peer.is_some() {
@@ -290,7 +292,10 @@ pub(super) async fn route(relay: &Relay, mut request: Request, next: Next) -> Re
     let destination = match tokio::time::timeout(Duration::from_secs(5), resolve).await {
         Ok(Ok(value)) => value,
         _ if snapshot_fallback => {
-            return http::retain(control::durable(next, request).await, permit);
+            return http::retain(
+                control::durable(next, request).await,
+                ingress_permit.unwrap(),
+            );
         }
         Ok(Err(error)) => {
             use crate::store::agent_observation::ObservationDestinationError;
@@ -312,8 +317,8 @@ pub(super) async fn route(relay: &Relay, mut request: Request, next: Next) -> Re
             trace.reselected(&token);
         }
     }
-    if let Some(verified) = verified_peer {
-        if verified.owner != token || token.instance_id != relay.coordinator.instance_id {
+    if let Some(verified) = &peer {
+        if verified.owner != token {
             return trace::refuse(
                 trace.as_ref(),
                 Decision::PeerOwnerMismatch,
@@ -321,28 +326,12 @@ pub(super) async fn route(relay: &Relay, mut request: Request, next: Next) -> Re
                 Some(verified.owner.epoch),
             );
         }
-        let membership = match bounded(relay.coordinator.store.membership()).await {
-            Ok(value) => value,
-            Err(_) => {
-                return trace::refuse(
-                    trace.as_ref(),
-                    Decision::MembershipUnavailable,
-                    Some(&token),
-                    None,
-                );
-            }
-        };
-        if membership.require_compatible().is_err()
-            || !membership.members.iter().any(|member| {
-                member.instance_id == verified.sender
-                    && member.is_live(membership.now_ms)
-                    && !member.draining
-            })
-        {
-            return StatusCode::FORBIDDEN.into_response();
-        }
         request.headers_mut().remove(PROOF);
     }
+    let permit = match ingress_permit.map_or_else(|| relay.acquire(class), Ok) {
+        Ok(permit) => permit,
+        Err(()) => return capacity::refused(class == capacity::Class::Observer),
+    };
     if token.instance_id == relay.coordinator.instance_id {
         // Only a verified peer may request the internal admission envelope.
         let envelope = peer.is_some() && admission::requested(ingress::headers(&request));
@@ -365,14 +354,6 @@ pub(super) async fn route(relay: &Relay, mut request: Request, next: Next) -> Re
             response.await
         };
         return http::retain(response, permit);
-    }
-    if peer.is_some() {
-        return trace::refuse(
-            trace.as_ref(),
-            Decision::PeerReachedNonowner,
-            Some(&token),
-            None,
-        );
     }
     if snapshot_fallback || control_fallback {
         let (parts, body) = request.into_parts();

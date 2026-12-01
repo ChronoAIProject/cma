@@ -3,7 +3,7 @@ use super::{capacity, observation};
 use axum::{
     body::{to_bytes, Body},
     extract::Request,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     middleware::Next,
     response::Response,
 };
@@ -80,13 +80,16 @@ impl super::Relay {
         };
         let path = request.uri().path();
         let method = request.method();
-        let body_limit = super::http::body_limit(path);
+        let is_observation = self.observation.get().is_some() && observation::eligible(&request);
+        let body_limit = if is_observation && *method == Method::GET {
+            0
+        } else {
+            super::http::body_limit(path)
+        };
         let intake = self.body_intake(path, method);
         let Ok(mut budget) = intake.clone().try_acquire_many_owned(body_limit as u32) else {
             let observer = capacity::class(path, method) == capacity::Class::Observer
-                || (!capacity::mixed_run(path, method)
-                    && self.observation.get().is_some()
-                    && observation::eligible(&request));
+                || (!capacity::mixed_run(path, method) && is_observation);
             // No signature has been verified. Keep auditing this as a public
             // arrival and have relay routing return the typed capacity response.
             request.extensions_mut().insert(RefusedBody(observer));
