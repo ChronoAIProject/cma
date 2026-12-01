@@ -53,8 +53,10 @@ impl AgentUpdateRecorder for Recorder {
 }
 
 fn guard() -> AgentReopenGuard {
-    let mut sandbox =
-        crate::store::sandbox_admission_mongo_integration_tests::sandbox("sbx_reopen", "launch-reopen");
+    let mut sandbox = crate::store::sandbox_admission_mongo_integration_tests::sandbox(
+        "sbx_reopen",
+        "launch-reopen",
+    );
     sandbox.status = SandboxStatus::Reviving;
     sandbox.hydrate_operation_lease(ActiveOpLease::successor(
         None,
