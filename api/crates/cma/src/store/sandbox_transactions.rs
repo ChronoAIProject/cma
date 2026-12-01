@@ -23,6 +23,8 @@ mod commit;
 mod missing_runtime_stop_wake;
 mod repository_failure;
 mod sandbox_save;
+pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
+pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
 mod workspace_ready;
 pub(super) enum ApplyError {
     Domain(SandboxStoreError),

@@ -1,14 +1,17 @@
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::{Sandbox, SandboxStoreError};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
 use layer3_adapter::{
-    RetainedStartupPolicyControl, RuntimeHandle, RuntimeStatus, RuntimeStatusRequest,
+    AdapterError, RetainedStartupPolicyControl, RuntimeAdoptionRequest, RuntimeHandle,
+    RuntimeProvisionRequest, RuntimeStatus, RuntimeStatusRequest,
 };
 
 use super::super::support::{adapter_failure, WorkerFailure};
 use super::super::SandboxWorker;
+use super::support::RetainedEffectError;
 use super::support::{lifecycle_lease, model_error};
+use crate::sandbox::runtime_attachment::retained_runtime_request;
 
 impl SandboxWorker {
     pub(super) fn retained_startup_policy(
@@ -284,7 +287,10 @@ impl SandboxWorker {
                     boot_id,
                     image: &transition.request.target_image,
                     config_digest: &transition.request.target_config_digest,
-                    journal_recovery: transition.request.journal_recovery,
+                    expectation:
+                        layer3_adapter::RetainedStartupPolicyExpectation::HistoricalJournal {
+                            enabled: transition.request.journal_recovery,
+                        },
                 },
             )
             .await
@@ -325,4 +331,160 @@ impl SandboxWorker {
 
 fn missing_source() -> WorkerFailure {
     WorkerFailure::terminal_security("the exact retained home recovery source is unavailable")
+}
+
+impl SandboxWorker {
+    /// The dispatcher supplies the image and generation from the fenced
+    /// admission document. Return the observed boot for the reopen batch.
+    #[allow(dead_code, reason = "B1 wires the scoped Op 7 effects at cutover")]
+    pub(crate) async fn resume_retained_sandbox(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        sandbox: &Sandbox,
+        admitted_image: &str,
+        generation: u64,
+        funded_until: Option<u64>,
+    ) -> std::result::Result<(RuntimeHandle, RuntimeStatus), RetainedEffectError> {
+        if sandbox.status != SandboxStatus::Reviving
+            || ctx.sandbox_id != sandbox.id
+            || ctx.runtime_generation != generation
+            || sandbox.runtime.is_some()
+            || generation != sandbox.lifecycle.runtime_generation_high_water
+        {
+            return Err(RetainedEffectError::CustodyLost);
+        }
+        let binding = sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_deref()
+            .filter(|binding| binding.runtime_version == admitted_image)
+            .ok_or_else(|| AdapterError::Rejected("Op 7 retained image changed".into()))?;
+        let home = sandbox
+            .retained_home_recovery()
+            .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
+        home.validate_for(sandbox)
+            .map_err(|error| AdapterError::Rejected(error.to_string()))?;
+        if admitted_image.is_empty() || generation <= home.source_generation {
+            return Err(AdapterError::Rejected("Op 7 admission changed".into()).into());
+        }
+
+        let previous = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
+        if previous.spec.runtime_image.as_deref() != Some(admitted_image) {
+            return Err(AdapterError::Rejected("Op 7 adoption image changed".into()).into());
+        }
+        let mut successor = RuntimeProvisionRequest::new(
+            generation,
+            retained_revive_successor(sandbox, &previous, generation).spec,
+        );
+        successor.funded_until = funded_until;
+        let adapter = &self.dependencies.adapter;
+        let permit = self
+            .retained_transition_permit(
+                store,
+                ctx,
+                sandbox,
+                &previous,
+                layer3_adapter::RuntimeTransitionAction::Resume,
+                "revive.resume",
+            )
+            .await?;
+        let handle = adapter
+            .resume_runtime_with_permit(&previous, &successor, &permit)
+            .await?;
+        if handle != previous.handle {
+            return Err(
+                AdapterError::Rejected("Op 7 changed the retained runtime handle".into()).into(),
+            );
+        }
+        let status = adapter.runtime_status(&handle).await?;
+        status.validate_for(&layer3_adapter::RuntimeStatusRequest {
+            sandbox_id: sandbox.id.to_string(),
+            generation,
+            home_identity: home.home_identity.clone(),
+        })?;
+        if !status.installation_ready
+            || status.restore_pending
+            || binding.boot_id.as_ref() == Some(&status.boot_id)
+        {
+            return Err(AdapterError::Rejected(
+                "Op 7 successor boot did not confirm the retained home".into(),
+            )
+            .into());
+        }
+        tracing::info!(
+            sandbox_id = %sandbox.id,
+            operation_id = %ctx.lease.op_id,
+            fence = ctx.lease.op_fence,
+            generation,
+            image = %admitted_image,
+            boot_id = %status.boot_id,
+            home_identity = %status.home_identity,
+            deadline_at_ms = ctx.lease.deadline_at_ms,
+            "Revive confirmed the retained image and successor boot"
+        );
+        Ok((handle, status))
+    }
+
+    pub(super) async fn retained_transition_permit(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        sandbox: &Sandbox,
+        adoption: &layer3_adapter::RuntimeAdoptionRequest,
+        action: layer3_adapter::RuntimeTransitionAction,
+        effect: &str,
+    ) -> std::result::Result<layer3_adapter::RuntimeTransitionPermit, RetainedEffectError> {
+        use crate::sandbox::worker::fenced_timeout::Confirmed;
+        let unavailable = |error: layer2_core::sandbox::store::SandboxStoreError| {
+            AdapterError::Unavailable(error.to_string())
+        };
+        match store
+            .retained_transition_permit(ctx, sandbox, None)
+            .await
+            .map_err(unavailable)?
+        {
+            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+                return Ok(permit);
+            }
+            Confirmed::Applied(None) | Confirmed::Replayed(None) => {}
+            Confirmed::StaleFence | Confirmed::Superseded => {
+                return Err(RetainedEffectError::CustodyLost);
+            }
+        }
+        let key = ctx.keys().supervisor_operation_key(effect);
+        let proposed = self
+            .dependencies
+            .adapter
+            .prepare_runtime_transition(adoption, key.as_str(), action)
+            .await?;
+        match store
+            .retained_transition_permit(ctx, sandbox, Some(&proposed))
+            .await
+            .map_err(unavailable)?
+        {
+            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => Ok(permit),
+            Confirmed::StaleFence | Confirmed::Superseded => Err(RetainedEffectError::CustodyLost),
+            Confirmed::Applied(None) | Confirmed::Replayed(None) => Err(AdapterError::Rejected(
+                "retained transition permit is absent after reservation".into(),
+            )
+            .into()),
+        }
+    }
+}
+
+pub(super) fn retained_revive_successor(
+    sandbox: &Sandbox,
+    source: &RuntimeAdoptionRequest,
+    generation: u64,
+) -> RuntimeAdoptionRequest {
+    let mut successor = source.clone();
+    successor.generation = generation;
+    successor.spec.reaches = sandbox
+        .credential
+        .effective_reaches()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    successor
 }

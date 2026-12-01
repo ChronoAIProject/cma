@@ -1,270 +1,307 @@
-use std::time::SystemTime;
+//! Fenced Pause on the original retained home.
 
-use layer2_core::rfc3339_at;
-use layer2_core::sandbox::store::{
-    SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope, SandboxStoreError,
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::SandboxStore;
+use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer3_adapter::{AdapterError, Result};
+
+use crate::sandbox::runtime_attachment::retained_runtime_request;
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, OperationContext, OperationResource, PhaseBError,
 };
-use layer2_core::sandbox::{
-    AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep,
-};
+use crate::store::MongoSandboxStore;
 
-use super::super::support::{adapter_failure, funding_failure, runtime, WorkerFailure};
-use super::super::SandboxWorker;
-use super::checkpoint::require_quiet_agent;
-use super::support::{lifecycle_lease, model_error};
+use super::{support::RetainedEffectError, SandboxWorker};
 
-impl SandboxWorker {
-    pub(super) async fn cancel_pause(
-        &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        if !self.lifecycle_state_matches(&sandbox).await? {
+pub(in crate::sandbox) struct RetainedPauseReceipt {
+    runtime: layer2_core::sandbox::RuntimeBinding,
+    home_identity: String,
+}
+
+impl RetainedPauseReceipt {
+    /// Prepare the paused aggregate from newly checked durable state and the
+    /// exact provider suspension receipt. The caller publishes it under Op 6.
+    pub(super) fn prepare_publication(
+        self,
+        current: &Sandbox,
+        at: &str,
+    ) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
+        use layer2_core::sandbox::store::SandboxStoreError;
+
+        if current.status != SandboxStatus::Pausing
+            || current.runtime.as_ref() != Some(&self.runtime)
+            || current
+                .retained_home_recovery()
+                .is_none_or(|home| home.home_identity != self.home_identity)
+            || layer2_core::seconds_from_rfc3339(at).is_none()
+        {
             return Err(SandboxStoreError::Conflict);
         }
-        if !Self::uses_retained_home(&sandbox)
-            && self.resume_lifecycle_writers(&sandbox).await.is_err()
-        {
-            return self
-                .handle_lifecycle_failure(
-                    sandbox,
-                    WorkerFailure::waiting("pause cancellation is waiting for writer resumption"),
-                    now,
-                )
-                .await;
-        }
-        let rotation_at = if sandbox.credential.source.is_managed() {
-            super::super::support::credential_rotation_at(&sandbox)
-        } else {
-            Some(now)
-        }
-        .ok_or_else(|| SandboxStoreError::Corrupt("active credential expiry is absent".into()))?;
-        let stamp = rfc3339_at(now + started.elapsed());
-        let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
-        let mut next = sandbox.clone();
-        next.complete_pause_cancellation(
-            rfc3339_at(rotation_at),
-            &lease.holder,
-            lease.fence,
-            stamp.clone(),
-        )
-        .map_err(model_error)?;
-        self.commit_lifecycle_phase(
-            &sandbox,
-            next,
-            Vec::new(),
-            SandboxLifecycleAgentScope::Touched,
-            stamp,
-            vec![SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Pausing,
-                to: SandboxStatus::Active,
-            }],
-        )
-        .await
+        let mut next = current.clone();
+        next.lifecycle.suspended_runtime = next.runtime.take().map(Box::new);
+        next.lifecycle.operation = None;
+        next.transition(SandboxStatus::Paused, at.to_owned(), None)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        next.validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(next)
+    }
+}
+
+impl SandboxWorker {
+    pub(in crate::sandbox) async fn execute_retained_pause(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+    ) -> std::result::Result<RetainedPauseReceipt, PhaseBError> {
+        use std::time::Duration;
+
+        let wait = || PhaseBError::RetryAfter(Duration::from_secs(1));
+        let sandbox = store
+            .get_sandbox(&ctx.sandbox_id)
+            .await
+            .map_err(|_| wait())?
+            .ok_or(PhaseBError::CustodyLost)?;
+        let receipt = self
+            .suspend_admitted_sandbox(store, &sandbox, ctx)
+            .await
+            .map_err(RetainedEffectError::phase_b)?;
+        self.funding
+            .settle(&sandbox, std::time::SystemTime::now())
+            .await
+            .map_err(|_| wait())?;
+        Ok(receipt)
     }
 
-    pub(super) async fn pause_lifecycle_agents(
+    async fn suspend_admitted_sandbox(
         &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let retained_home = Self::uses_retained_home(&sandbox);
-        if !retained_home {
-            if let Err(failure) = self.ensure_lifecycle_checkpoint_hold(&sandbox).await {
-                return self.abort_lifecycle_hold(sandbox, failure, now).await;
-            }
+        store: &MongoSandboxStore,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+    ) -> std::result::Result<RetainedPauseReceipt, RetainedEffectError> {
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.sandbox_id != sandbox.id
+            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+            || sandbox.status != SandboxStatus::Pausing
+        {
+            return Err(RetainedEffectError::CustodyLost);
         }
-        let agents = self.lifecycle_agents(&sandbox).await?;
-        if let Some(failure) = agents
+        let runtime = sandbox
+            .runtime
+            .as_ref()
+            .ok_or_else(|| AdapterError::Rejected("Op 6 runtime binding is absent".into()))?;
+        let home = sandbox
+            .retained_home_recovery()
+            .ok_or_else(|| AdapterError::Rejected("Op 6 retained home is absent".into()))?;
+        home.validate_for(sandbox)
+            .map_err(|error| AdapterError::Rejected(error.to_string()))?;
+        if runtime.provision_generation != Some(ctx.runtime_generation) {
+            return Err(RetainedEffectError::CustodyLost);
+        }
+        let adoption = retained_runtime_request(sandbox, runtime, &self.config.deployment_id)?;
+        let permit = self
+            .retained_transition_permit(
+                store,
+                ctx,
+                sandbox,
+                &adoption,
+                layer3_adapter::RuntimeTransitionAction::Suspend,
+                "pause.suspend",
+            )
+            .await?;
+        let agents = self
+            .lifecycle_agents(sandbox)
+            .await
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
+        for agent in agents
             .iter()
-            .filter(|agent| agent.status.is_live())
-            .find_map(|agent| require_quiet_agent(agent).err())
+            .filter(|agent| agent.status == layer2_core::sandbox::AgentStatus::Paused)
         {
-            return if retained_home {
-                self.handle_lifecycle_failure(sandbox, failure, now).await
-            } else {
-                self.abort_lifecycle_hold(sandbox, failure, now).await
-            };
+            self.dependencies.registry.fence(
+                &agent.id,
+                agent.conversation.runtime_generation,
+                agent.work.next_fence,
+            );
         }
-
-        let stamp = rfc3339_at(now);
-        let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
-        let mut next = sandbox.clone();
-        next.complete_lifecycle_agent_pause(&lease.holder, lease.fence, stamp.clone())
-            .map_err(model_error)?;
-        let mut events = Vec::new();
-        let mut mutations = Vec::new();
-        for current in agents.iter().filter(|agent| agent.status.is_live()) {
-            let mut agent = current.clone();
-            if current.status == AgentStatus::Paused {
-                agent.revision = agent
-                    .revision
-                    .checked_add(1)
-                    .ok_or(SandboxStoreError::Conflict)?;
-                agent.updated_at = stamp.clone();
-                mutations.push(SandboxLifecycleAgentMutation {
-                    expected_revision: current.revision,
-                    agent,
-                    logs: Vec::new(),
-                });
-                continue;
-            }
-            agent
-                .transition(AgentStatus::Paused, stamp.clone(), None)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            agent.conversation.last_seq = agent
-                .conversation
-                .last_seq
-                .checked_add(1)
-                .ok_or(SandboxStoreError::SequenceConflict)?;
-            let log = AgentLogKind::StatusChanged {
-                from: current.status,
-                to: AgentStatus::Paused,
-            };
-            events.push(SandboxEventKind::AgentStatusChanged {
-                agent_id: current.id.clone(),
-                from: current.status,
-                to: AgentStatus::Paused,
-            });
-            mutations.push(SandboxLifecycleAgentMutation {
-                expected_revision: current.revision,
-                agent,
-                logs: vec![log],
-            });
-        }
-        events.push(SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        });
-        let committed = self
-            .commit_lifecycle_phase(
-                &sandbox,
-                next.clone(),
-                mutations,
-                SandboxLifecycleAgentScope::AllLive,
-                stamp,
-                events,
-            )
-            .await;
-        if committed.is_ok() || self.lifecycle_state_matches(&next).await? {
-            for agent in agents.iter().filter(|agent| agent.status.is_live()) {
-                self.dependencies.registry.fence(
-                    &agent.id,
-                    agent.conversation.runtime_generation,
-                    agent.work.next_fence,
-                );
-            }
-            return Ok(());
-        }
-        if retained_home {
-            self.handle_lifecycle_failure(
-                sandbox,
-                WorkerFailure::retryable("agent parking publication is unconfirmed"),
-                now,
-            )
-            .await
-        } else {
-            self.fail_after_writer_resume(
-                sandbox,
-                WorkerFailure::retryable("agent parking publication is unconfirmed"),
-                now,
-            )
-            .await
-        }
+        self.dependencies
+            .adapter
+            .suspend_runtime_with_permit(&adoption, &permit)
+            .await?;
+        self.dependencies
+            .adapter
+            .verify_suspended_runtime(&adoption)
+            .await?;
+        tracing::info!(
+            sandbox_id = %sandbox.id,
+            operation_id = %ctx.lease.op_id,
+            fence = ctx.lease.op_fence,
+            generation = adoption.generation,
+            home_identity = %home.home_identity,
+            deadline_at_ms = ctx.lease.deadline_at_ms,
+            "Pause confirmed provider compute absence"
+        );
+        Ok(RetainedPauseReceipt {
+            runtime: runtime.clone(),
+            home_identity: home.home_identity.clone(),
+        })
     }
 
-    pub(super) async fn teardown_lifecycle_runtime(
+    pub(in crate::sandbox) async fn publish_admitted_pause(
         &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let retained_home = Self::uses_retained_home(&sandbox);
-        if !retained_home {
-            if let Err(failure) = self.ensure_lifecycle_checkpoint_hold(&sandbox).await {
-                return self.abort_lifecycle_hold(sandbox, failure, now).await;
-            }
+        store: &crate::store::MongoSandboxStore,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        receipt: RetainedPauseReceipt,
+        at: &str,
+    ) -> std::result::Result<
+        crate::sandbox::worker::fenced_timeout::Confirmed<()>,
+        layer2_core::sandbox::store::SandboxStoreError,
+    > {
+        use layer2_core::sandbox::store::SandboxStoreError;
+        use sha2::{Digest, Sha256};
+
+        let evidence = serde_json::to_vec(&(&receipt.runtime, &receipt.home_identity))
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let proof_sha256 = format!("{:x}", Sha256::digest(evidence));
+        let outcome = store
+            .publish_retained_pause(ctx, &proof_sha256, |current| {
+                receipt.prepare_publication(current, at)
+            })
+            .await?;
+        if matches!(outcome, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+            tracing::info!(
+                sandbox_id = %ctx.sandbox_id,
+                operation_id = %ctx.lease.op_id,
+                fence = ctx.lease.op_fence,
+                receipt_sha256 = %proof_sha256,
+                "Pause publication confirmed"
+            );
         }
-        let Some(handle) = runtime(&sandbox) else {
-            return self
-                .handle_lifecycle_failure(
-                    sandbox,
-                    WorkerFailure::terminal_security("lifecycle runtime binding is absent"),
-                    now,
-                )
-                .await;
-        };
-        let suspend = crate::sandbox::runtime_attachment::native_pause_teardown(&sandbox);
-        let stopped = if suspend {
-            if !self.lifecycle_state_matches(&sandbox).await? {
-                return Err(SandboxStoreError::Conflict);
-            }
-            self.suspend_retained_sandbox(&sandbox).await
-        } else {
-            self.dependencies.adapter.teardown(&handle).await
-        };
-        if let Err(error) = stopped {
-            return if retained_home {
-                self.handle_lifecycle_failure(sandbox, adapter_failure(error), now)
-                    .await
-            } else {
-                self.abort_lifecycle_hold(sandbox, adapter_failure(error), now)
-                    .await
-            };
-        }
-        if let Err(error) = self.funding.settle(&sandbox, now).await {
-            return self
-                .handle_lifecycle_failure(sandbox, funding_failure(error), now)
-                .await;
-        }
-        let stamp = rfc3339_at(now);
-        let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
-        let mut next = sandbox.clone();
-        if suspend {
-            next.complete_lifecycle_runtime_suspension(&lease.holder, lease.fence, stamp.clone())
-        } else {
-            next.complete_lifecycle_runtime_teardown(&lease.holder, lease.fence, stamp.clone())
-        }
-        .map_err(model_error)?;
-        let committed = self
-            .complete_sandbox_only_phase(sandbox, next.clone(), stamp)
-            .await;
-        if committed.is_ok() || self.lifecycle_state_matches(&next).await? {
-            Ok(())
-        } else {
-            committed
-        }
+        Ok(outcome)
     }
 
-    pub(super) async fn publish_paused(
+    /// Op 6 can restore Active only after the DB closes dispatch and the
+    /// provider confirms the original boot can still serve.
+    pub(in crate::sandbox) async fn fence_retained_pause_for_cancellation(
         &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let stamp = rfc3339_at(now);
-        let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
-        let mut next = sandbox.clone();
-        next.publish_lifecycle_paused(&lease.holder, lease.fence, stamp.clone())
-            .map_err(model_error)?;
-        self.commit_lifecycle_phase(
-            &sandbox,
-            next,
-            Vec::new(),
-            SandboxLifecycleAgentScope::Touched,
-            stamp,
-            vec![SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Pausing,
-                to: SandboxStatus::Paused,
-            }],
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+    ) -> Result<Option<crate::sandbox::worker::fenced_timeout::QuiescenceProof>> {
+        use crate::sandbox::worker::fenced_timeout::{
+            QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+        };
+
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.sandbox_id != sandbox.id
+            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
+            || ctx.lease.phase != OpExecPhase::FencingRollback
+            || sandbox.status != SandboxStatus::Pausing
+        {
+            return Ok(None);
+        }
+        let binding = sandbox
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.provision_generation == Some(ctx.runtime_generation))
+            .ok_or_else(|| AdapterError::Rejected("Op 6 original runtime changed".into()))?;
+        let request = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
+        let adapter = self.dependencies.adapter.as_ref();
+        match store
+            .retained_transition_permit(ctx, sandbox, None)
+            .await
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))?
+        {
+            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+                adapter.fence_runtime_transition(&request, &permit).await?;
+            }
+            Confirmed::Applied(None) | Confirmed::Replayed(None) => {}
+            Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
+        }
+        let (handle, status) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
+            adapter,
+            sandbox,
+            &self.config.deployment_id,
         )
-        .await
+        .await?;
+        let Some(status) = status.filter(|status| {
+            status.installation_ready && status.credential_ready && !status.restore_pending
+        }) else {
+            return Ok(None);
+        };
+        Ok(QuiescenceProof::confirm(
+            ctx,
+            QuiescenceEvidence::RetainedRuntime {
+                authority: QuiescenceAuthority {
+                    action_key: ctx.quiescence_key().to_string(),
+                    runtime_generation: status.generation,
+                    owner_member: ctx.lease.owner_member.clone(),
+                    owner_epoch: ctx.owner_epoch,
+                },
+                runtime_id: handle.0,
+                boot_id: status.boot_id,
+                home_identity: status.home_identity,
+                suspend_dispatch_closed: true,
+                original_runtime_ready: true,
+            },
+        ))
     }
 
-    async fn abort_lifecycle_hold(
+    pub(in crate::sandbox) async fn publish_cancelled_retained_pause(
         &self,
-        sandbox: Sandbox,
-        failure: WorkerFailure,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        self.fail_after_writer_resume(sandbox, failure, now).await
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        proof: crate::sandbox::worker::fenced_timeout::QuiescenceProof,
+        cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
+        at: &str,
+    ) -> std::result::Result<Confirmed<()>, layer2_core::sandbox::store::SandboxStoreError> {
+        store
+            .publish_retained_pause_cancellation(ctx, proof, cause, at, |current| {
+                cancelled_pause_snapshot(current, ctx, at)
+            })
+            .await
     }
+}
+
+pub(in crate::sandbox) fn cancelled_pause_snapshot(
+    current: &Sandbox,
+    ctx: &OperationContext,
+    at: &str,
+) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
+    use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let QuiescenceTarget::RetainedRuntime {
+        runtime_id,
+        boot_id,
+        home_identity,
+    } = &ctx.quiescence_target
+    else {
+        return Err(SandboxStoreError::Conflict);
+    };
+    let original = current
+        .runtime
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    if current.id != ctx.sandbox_id
+        || current.status != SandboxStatus::Pausing
+        || original.runtime_id != *runtime_id
+        || original.boot_id.as_ref() != Some(boot_id)
+        || original.provision_generation != Some(ctx.runtime_generation)
+        || current
+            .retained_home_recovery()
+            .is_none_or(|home| home.home_identity != *home_identity)
+        || layer2_core::seconds_from_rfc3339(at).is_none()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let mut next = current.clone();
+    next.lifecycle.operation = None;
+    next.lifecycle.home_recovery = None;
+    next.lifecycle.paused_notice = None;
+    next.transition(SandboxStatus::Active, at.to_owned(), None)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    next.validate()
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(next)
 }

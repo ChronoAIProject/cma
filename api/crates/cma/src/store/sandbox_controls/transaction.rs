@@ -1,8 +1,21 @@
 use super::super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::super::{resource_access, sandbox_events, sandboxes};
+use super::atomic_pause_revive::{conflict, corrupt, guarded_error, numeric_matches};
 use super::{records, ApplyError, Change};
+use crate::store::sandbox_mongo::signed;
+use crate::store::sandbox_transactions::ApplyError as RetainedApplyError;
+use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
 use layer2_core::sandbox::control::*;
-use mongodb::{bson::doc, ClientSession};
+use layer2_core::sandbox::lifecycle::{
+    admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
+    SandboxStatus,
+};
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{Sandbox, SandboxEventKind};
+use mongodb::{
+    bson::{self, doc, Bson, Document},
+    ClientSession,
+};
 
 pub(super) async fn apply(
     store: &MongoSandboxStore,
@@ -208,4 +221,182 @@ async fn require_queued(
         return Err(SandboxControlError::Conflict.into());
     }
     Ok(())
+}
+
+impl MongoSandboxStore {
+    pub(super) async fn read_retained_admission(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        request: AdmissionRequest<'_>,
+    ) -> Result<Document, RetainedApplyError> {
+        let row = self
+            .sandboxes
+            .find_one(doc! { "_id": expected.id.as_str(), "owner": expected.owner.as_str() })
+            .session(session)
+            .await
+            .map_err(RetainedApplyError::Driver)?
+            .ok_or(RetainedApplyError::Domain(SandboxStoreError::NotFound))?;
+        let current = sandboxes::read_sandbox(&row).map_err(RetainedApplyError::Domain)?;
+        let status = row
+            .get("status")
+            .cloned()
+            .and_then(|value| bson::deserialize_from_bson::<SandboxStatus>(value).ok());
+        if current != *expected
+            || status.is_none_or(|status| {
+                admit(AdmissionState::new(status), request) != AdmissionDecision::Admit
+            })
+            || row.contains_key("channel_reuse_cleanup_execution")
+            || row
+                .get("pending_followup_update")
+                .is_some_and(|value| value != &Bson::Null)
+        {
+            return Err(conflict());
+        }
+        Ok(row)
+    }
+
+    pub(super) async fn retained_successor(
+        &self,
+        row: &Document,
+        kind: MajorOpKind,
+        id: &str,
+        member: &str,
+    ) -> Result<ActiveOpLease, RetainedApplyError> {
+        let previous = match row.get("op_lease") {
+            None | Some(Bson::Null) => None,
+            Some(value) => Some(
+                bson::deserialize_from_bson::<ActiveOpLease>(value.clone())
+                    .map_err(|error| corrupt(error.to_string()))?,
+            ),
+        };
+        let now = self
+            .client
+            .database("admin")
+            .run_command(doc! { "hello": 1 })
+            .await
+            .map_err(RetainedApplyError::Driver)?
+            .get_datetime("localTime")
+            .map_err(|error| corrupt(error.to_string()))?
+            .timestamp_millis();
+        ActiveOpLease::successor(previous.as_ref(), id.into(), kind, member.into(), now)
+            .ok_or_else(conflict)
+    }
+
+    pub(super) async fn stage_retained_operation(
+        &self,
+        session: &mut ClientSession,
+        previous: &Sandbox,
+        next: &Sandbox,
+        lease: &ActiveOpLease,
+        fields: Document,
+    ) -> Result<(), RetainedApplyError> {
+        let lease_document =
+            bson::serialize_to_document(lease).map_err(|error| corrupt(error.to_string()))?;
+        match preempt_with_fence(
+            &self.sandboxes,
+            session,
+            next.id.as_str(),
+            lease_document,
+            doc! {
+                "$set": fields,
+                "$unset": {
+                    "op_retry_at_ms": "",
+                    "op_rollback_cause": "",
+                    "op_committed_phase": "",
+                    "op_revive_dispatch": "",
+                    "op_revive_receipt_sha256": "",
+                    "op_revive_rollback_sha256": "",
+                    "op_revive_rollback_suspend_permit": "",
+                    "op_runtime_transition_permit": "",
+                    "op_pause_receipt_sha256": "",
+                },
+            },
+        )
+        .await
+        .map_err(guarded_error)?
+        {
+            PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {
+                crate::store::sandbox_usage::save::record_saved(
+                    self,
+                    session,
+                    next,
+                    previous.revision,
+                )
+                .await?;
+                crate::store::sandbox_events::append_in_transaction(
+                    self,
+                    session,
+                    &next.id,
+                    next.updated_at.clone(),
+                    SandboxEventKind::StatusChanged {
+                        from: previous.status,
+                        to: next.status,
+                    },
+                )
+                .await?;
+                tracing::debug!(
+                    sandbox_id = %next.id,
+                    operation_id = %lease.op_id,
+                    operation = ?lease.op_kind,
+                    fence,
+                    generation = next.lifecycle.runtime_generation_high_water,
+                    "staged retained Sandbox operation"
+                );
+                Ok(())
+            }
+            PreemptionOutcome::Applied { .. } => Err(corrupt(
+                "retained operation fence disagrees with admission".into(),
+            )),
+            PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Err(conflict()),
+        }
+    }
+}
+
+pub(super) fn retained_operation_fields(
+    row: &Document,
+    next: &Sandbox,
+    owner_epoch: u64,
+) -> Result<Document, RetainedApplyError> {
+    let claim = next
+        .lifecycle
+        .home
+        .as_ref()
+        .filter(|home| !home.released && home.receipt.is_some())
+        .and_then(|home| home.native_pool.as_ref())
+        .filter(|native| !native.cleaned && native.cleanup.is_none())
+        .and_then(|native| native.claim.as_ref())
+        .ok_or_else(conflict)?;
+    let shard_id = i32::from(layer2_core::sandbox_shard_id(next.id.as_str()));
+    if row
+        .get("shard_id")
+        .is_some_and(|value| value != &Bson::Null && !numeric_matches(value, i64::from(shard_id)))
+    {
+        return Err(corrupt("Sandbox shard disagrees with its identity".into()));
+    }
+    let epoch = signed(owner_epoch, "owner epoch").map_err(corrupt)?;
+    if epoch == 0
+        || row
+            .get("owner_epoch")
+            .is_some_and(|value| !numeric_matches(value, epoch))
+    {
+        return Err(conflict());
+    }
+    let mut fields =
+        sandboxes::sandbox_replacement_fields(next).map_err(RetainedApplyError::Domain)?;
+    fields.insert("shard_id", shard_id);
+    fields.insert("owner_epoch", epoch);
+    fields.insert("op_attempt", 0_i64);
+    // The retained claim remains the allocation authority until the worker
+    // observes the exact controller belonging to the admitted operation.
+    fields.insert(
+        "op_quiescence_target",
+        doc! {
+            "kind": "allocation",
+            "allocation_id": next.id.as_str(),
+            "claim": { "uid": &claim.uid, "resource_version": &claim.resource_version },
+            "controller": Bson::Null,
+        },
+    );
+    Ok(fields)
 }

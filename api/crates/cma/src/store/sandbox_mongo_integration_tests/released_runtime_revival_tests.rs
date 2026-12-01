@@ -1,7 +1,7 @@
 use super::command_ledger_tests::execution_tests::resource_execution::revival::revive_managed_sandbox;
 use crate::store::MongoSandboxStore;
-use crate::warm_pools::tests::runtime_pointer::released_source::{Call, ControlledSource};
-use layer3_adapter::ReleasedRuntime;
+use crate::warm_pools::tests::runtime_pointer::released_source::ControlledSource;
+use layer3_adapter::{ReleasedRuntime, ReleasedRuntimeSource};
 use std::sync::Arc;
 
 #[tokio::test]
@@ -11,23 +11,233 @@ async fn command_revival_recheck_uses_the_captured_runtime() {
     let current = release(2, 'c');
     let source = Arc::new(ControlledSource::new(first.clone()));
     source.advance_after_snapshot(current.clone());
+    assert_eq!(source.snapshot(), first);
+    assert_eq!(source.snapshot(), current);
+    source.take_calls();
+
     let (revived, original) = revive_managed_sandbox(source.clone()).await;
     assert_eq!(revived.lifecycle.home, original.lifecycle.home);
     assert_eq!(
-        revived.runtime_update_request().unwrap().target_version,
-        first.agent
+        revived.retained_runtime_binding(),
+        original.retained_runtime_binding()
     );
-    assert_eq!(snapshot_reads(&source), [Call::Snapshot(first.revision)]);
-
-    let (revived, _) = revive_managed_sandbox(source.clone()).await;
-    assert_eq!(
-        revived.runtime_update_request().unwrap().target_version,
-        current.agent
-    );
-    assert_eq!(snapshot_reads(&source), [Call::Snapshot(current.revision)]);
+    assert!(revived.runtime_update_request().is_none());
+    assert!(revived.pending_followup_update().is_none());
+    assert!(source.take_calls().is_empty());
 }
 
 impl MongoSandboxStore {
+    pub(crate) fn retained_pause_fixture_sandbox() -> layer2_core::sandbox::Sandbox {
+        retained_sandbox("fixture-retained-pause")
+    }
+
+    pub(crate) async fn retained_revive_fixture_custody(
+        client: &mongodb::Client,
+        database: &str,
+    ) -> crate::store::MongoSandboxCredentialStore {
+        let key = crate::store::AuthEncryptionKey::from_base64(
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        .unwrap();
+        crate::store::MongoSandboxCredentialStore::open(client, database, "test", &key)
+            .await
+            .unwrap()
+    }
+
+    pub(crate) async fn admit_provided_credential_pause_fixture(
+        &self,
+        custody: &crate::store::MongoSandboxCredentialStore,
+        at: &str,
+    ) -> (
+        layer2_core::sandbox::Sandbox,
+        crate::sandbox::CredentialMaterial,
+    ) {
+        use crate::auth::persistence::SecretValue;
+        use crate::sandbox::{CredentialMaterial, SandboxCredentialCustody};
+        use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+        use crate::store::sandbox_controls::atomic_pause_revive::{
+            RetainedPause, RetainedPauseCause,
+        };
+        use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+        use crate::store::sandbox_transactions::ApplyError;
+        use layer2_core::sandbox::binding::ProvidedCredential;
+        use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::SandboxCredentialSource;
+
+        let mut active = retained_sandbox("sandbox-provided-retained-revive");
+        let key =
+            ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
+        active.credential.source = SandboxCredentialSource::Provided {
+            key_sha256: key.sha256(),
+        };
+        let authority = active.credential.current.as_mut().unwrap();
+        authority.provider_key_id = format!("provided-{}", key.sha256());
+        authority.provider_state_version = 1;
+        authority.expires_at.clear();
+        let material = CredentialMaterial {
+            source: active.credential.source.clone(),
+            github_route: None,
+            sandbox_id: active.id.clone(),
+            owner: active.owner.clone(),
+            authority: authority.clone(),
+            value: SecretValue::new(key.expose().into()),
+        };
+        self.create_sandbox(active.clone()).await.unwrap();
+        custody.insert(material.clone()).await.unwrap();
+        let mut session = self.client.start_session().await.unwrap();
+        let scope = TransactionScope::start(&mut session).await.unwrap();
+        let session = match self
+            .stage_retained_pause_with_agents(
+                scope,
+                &active,
+                RetainedPause {
+                    operation_id: "fixture-pause-provided-credential",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    at,
+                    cause: RetainedPauseCause::Manual,
+                    notice: None,
+                },
+            )
+            .await
+        {
+            Ok((session, _, _)) => session,
+            Err(ApplyError::Domain(error)) => panic!("retained provided credential Pause: {error}"),
+            Err(ApplyError::Driver(error)) => panic!("retained provided credential Pause: {error}"),
+        };
+        assert!(matches!(
+            commit_transaction(session).await,
+            CommitOutcome::Committed
+        ));
+        (active, material)
+    }
+
+    pub(crate) async fn admit_provided_credential_revive_fixture(
+        &self,
+        paused: &layer2_core::sandbox::Sandbox,
+        at: &str,
+    ) -> layer2_core::sandbox::Sandbox {
+        use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandbox_transactions::ApplyError;
+        use layer2_core::sandbox::SandboxReviveCause;
+
+        let mut session = self.client.start_session().await.unwrap();
+        start_transaction(&mut session).await.unwrap();
+        let reviving = match self
+            .admit_same_image_revive(
+                &mut session,
+                paused,
+                SameImageRevive {
+                    operation_id: "fixture-revive-provided-credential",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    cause: SandboxReviveCause::ExplicitRequest,
+                    at,
+                    pending_followup_update: None,
+                },
+            )
+            .await
+        {
+            Ok((sandbox, _)) => sandbox,
+            Err(ApplyError::Domain(error)) => {
+                panic!("retained provided credential admission: {error}")
+            }
+            Err(ApplyError::Driver(error)) => {
+                panic!("retained provided credential admission: {error}")
+            }
+        };
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
+        reviving
+    }
+
+    pub(crate) async fn admit_retained_pause_fixture(
+        &self,
+    ) -> (
+        layer2_core::sandbox::Sandbox,
+        crate::sandbox::worker::fenced_timeout::OperationContext,
+        layer2_core::sandbox::Agent,
+        Vec<layer2_core::sandbox::Agent>,
+    ) {
+        use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+        use crate::store::sandbox_controls::atomic_pause_revive::{
+            RetainedPause, RetainedPauseCause,
+        };
+        use crate::store::sandbox_maintenance::mongo_integration_tests::{
+            insert_agent, ready_agent,
+        };
+        use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+        use crate::store::sandbox_transactions::ApplyError;
+        use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::{AgentStatus, AgentStopReason};
+
+        let active = retained_sandbox("sandbox-retained-pause");
+        self.create_sandbox(active.clone()).await.unwrap();
+        let at = layer2_core::now_rfc3339();
+        let mut live = ready_agent(&active, "agt_paused_sandbox_live");
+        self.insert_retained_history_fixture(&mut live, &at).await;
+        let mut stopped = ready_agent(&active, "agt_paused_sandbox_stopped");
+        stopped
+            .transition(
+                AgentStatus::Stopped,
+                at.clone(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+        let mut deleted = ready_agent(&active, "agt_paused_sandbox_deleted");
+        deleted
+            .transition(
+                AgentStatus::Stopped,
+                at.clone(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+        deleted
+            .transition(AgentStatus::Deleted, at.clone(), None)
+            .unwrap();
+        let terminal_agents = vec![stopped, deleted];
+        for agent in &terminal_agents {
+            insert_agent(self, agent, &at).await;
+        }
+        let mut session = self.client.start_session().await.unwrap();
+        let scope = TransactionScope::start(&mut session).await.unwrap();
+        let session = match self
+            .stage_retained_pause_with_agents(
+                scope,
+                &active,
+                RetainedPause {
+                    operation_id: "fixture-pause",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    at: &at,
+                    cause: RetainedPauseCause::Manual,
+                    notice: None,
+                },
+            )
+            .await
+        {
+            Ok((session, _, _)) => session,
+            Err(ApplyError::Domain(error)) => panic!("Pause admission: {error}"),
+            Err(ApplyError::Driver(error)) => panic!("Pause admission: {error}"),
+        };
+        assert!(matches!(
+            commit_transaction(session).await,
+            CommitOutcome::Committed
+        ));
+        let operation = self
+            .read_admitted_sandbox_operation(
+                &active.id,
+                layer2_core::sandbox_shard_id(active.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        (active, operation, live, terminal_agents)
+    }
+
     pub(crate) async fn verify_all_revive_causes_use_the_retained_image() {
         use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
@@ -123,40 +333,155 @@ impl MongoSandboxStore {
         verify_op6_admission_keeps_the_running_generation_and_home().await;
     }
 
+    pub(crate) async fn admit_retained_reopen_slots(
+        &self,
+        at: &str,
+        followup_image: &str,
+        credential_expires_at: Option<&str>,
+    ) -> (
+        layer2_core::sandbox::Sandbox,
+        [layer2_core::sandbox::Agent; 3],
+    ) {
+        use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+        use crate::store::sandbox_maintenance::mongo_integration_tests::ready_agent;
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandbox_transactions::ApplyError;
+        use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::{AgentStatus, SandboxReviveCause};
+
+        let mut paused = paused_retained_sandbox("sbx_reopen_slots");
+        if let Some(expires_at) = credential_expires_at {
+            paused.credential.current.as_mut().unwrap().expires_at = expires_at.to_owned();
+        }
+        self.create_sandbox(paused.clone()).await.unwrap();
+        let mut agents = ["agt_reopen_first", "agt_reopen_invalid", "agt_reopen_last"]
+            .map(|id| ready_agent(&paused, id));
+        for agent in &mut agents {
+            agent.status = AgentStatus::Paused;
+            self.insert_retained_history_fixture(agent, at).await;
+        }
+        self.install_segmented_control_fixture(&agents[0]).await;
+        let mut session = self.client.start_session().await.unwrap();
+        start_transaction(&mut session).await.unwrap();
+        let reviving = match self
+            .admit_same_image_revive(
+                &mut session,
+                &paused,
+                SameImageRevive {
+                    operation_id: "fixture-reopen-slots",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    cause: SandboxReviveCause::ExplicitRequest,
+                    at,
+                    pending_followup_update: Some(followup_image),
+                },
+            )
+            .await
+        {
+            Ok((sandbox, _)) => sandbox,
+            Err(ApplyError::Domain(error)) => panic!("admit retained reopen slots: {error}"),
+            Err(ApplyError::Driver(error)) => panic!("admit retained reopen slots: {error}"),
+        };
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
+        (reviving, agents)
+    }
+
+    pub(crate) async fn insert_retained_history_fixture(
+        &self,
+        agent: &mut layer2_core::sandbox::Agent,
+        at: &str,
+    ) {
+        use crate::store::{agent_log::log_document, agents::agent_document};
+        use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
+
+        agent.conversation.last_seq = 2;
+        self.agents
+            .insert_one(agent_document(agent).unwrap())
+            .await
+            .unwrap();
+        let kinds = [
+            AgentLogKind::Created {
+                workspace_id: agent.workspace_id.clone(),
+                worktree_id: agent.creation_worktree_id().clone(),
+            },
+            AgentLogKind::ConversationOpened {
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                runtime_generation: agent.conversation.runtime_generation.unwrap(),
+            },
+        ];
+        let logs = kinds.into_iter().enumerate().map(|(index, kind)| {
+            log_document(&AgentLogEntry {
+                agent_id: agent.id.clone(),
+                seq: index as u64 + 1,
+                appended_at: at.to_owned(),
+                kind,
+            })
+            .unwrap()
+        });
+        self.agent_log.insert_many(logs).await.unwrap();
+    }
+
+    pub(crate) async fn reserve_retained_reopen_fixture_command(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+        agent: &layer2_core::sandbox::Agent,
+    ) -> layer2_core::sandbox::agent_io::AdmittedAgentCommand {
+        use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
+            record, work_tests::live_request,
+        };
+        use layer2_core::sandbox::agent_io::AgentCommandStore;
+
+        record(
+            self.reserve_command(live_request(agent, sandbox, "fixture-reopen-input"))
+                .await
+                .unwrap(),
+        )
+    }
+
     pub(crate) async fn seed_retained_paused_sandbox(
         &self,
         id: &str,
     ) -> layer2_core::sandbox::Sandbox {
         use layer2_core::sandbox::store::SandboxStore;
-        use layer2_core::sandbox::{SandboxHomeRecovery, SandboxStatus};
-
-        let mut sandbox = retained_sandbox(id);
-        sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
-        sandbox.status = SandboxStatus::Paused;
-        let attachment = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .unwrap()
-            .attachment()
-            .unwrap();
-        sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
-            home_identity: attachment.identity().unwrap(),
-            source_generation: 1,
-            resume_pause: None,
-        }));
+        let sandbox = paused_retained_sandbox(id);
         self.create_sandbox(sandbox.clone()).await.unwrap();
         sandbox
     }
 }
 
+fn paused_retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
+    use layer2_core::sandbox::{SandboxHomeRecovery, SandboxStatus};
+
+    let mut sandbox = retained_sandbox(id);
+    sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+    sandbox.status = SandboxStatus::Paused;
+    let attachment = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: attachment.identity().unwrap(),
+        source_generation: 1,
+        resume_pause: None,
+    }));
+    sandbox
+}
+
 async fn verify_op6_admission_keeps_the_running_generation_and_home() {
+    use crate::store::agent_log_segments::transaction_scope::TransactionScope;
     use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{insert_agent, ready_agent};
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_transactions::ApplyError;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
-    use layer2_core::sandbox::SandboxStatus;
+    use layer2_core::sandbox::{AgentStatus, SandboxStatus};
     use mongodb::bson::doc;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
@@ -178,6 +503,27 @@ async fn verify_op6_admission_keeps_the_running_generation_and_home() {
         notice: None,
     };
     let mut session = client.start_session().await.unwrap();
+
+    let busy = retained_sandbox("sandbox-busy-during-pause");
+    store.create_sandbox(busy.clone()).await.unwrap();
+    let mut working = ready_agent(&busy, "agt_busy_during_pause");
+    working.status = AgentStatus::Working;
+    insert_agent(&store, &working, &at).await;
+    for cause in [
+        RetainedPauseCause::Inactivity { eligible_at: &at },
+        RetainedPauseCause::SpendStop,
+    ] {
+        let scope = TransactionScope::start(&mut session).await.unwrap();
+        assert!(matches!(
+            store
+                .stage_retained_pause_with_agents(scope, &busy, request(cause))
+                .await,
+            Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+        ));
+        session.abort_transaction().await.unwrap();
+    }
+    assert_eq!(store.get_sandbox(&busy.id).await.unwrap(), Some(busy));
+
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
@@ -261,9 +607,12 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     let store = MongoSandboxStore::open(&client, &database_name)
         .await
         .unwrap();
-    let paused = store
-        .seed_retained_paused_sandbox("sandbox-paused-update")
-        .await;
+    let mut paused = paused_retained_sandbox("sandbox-paused-update");
+    let authority = paused.credential.current.as_mut().unwrap();
+    let expired = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+    authority.issued_at = layer2_core::rfc3339_at(expired - std::time::Duration::from_secs(3_600));
+    authority.expires_at = layer2_core::rfc3339_at(expired);
+    store.create_sandbox(paused.clone()).await.unwrap();
     let retained_image = &paused.retained_runtime_binding().unwrap().runtime_version;
     let target = release(1, 'b').agent;
     let at = layer2_core::now_rfc3339();
@@ -306,6 +655,13 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
         .unwrap();
     assert_eq!(row.get_str("runtime_image").unwrap(), retained_image);
     assert_eq!(row.get_str("pending_followup_update").unwrap(), target);
+    let renewed = row.get_document("op_revive_credential_renewal").unwrap();
+    assert_eq!(
+        renewed.get_i64("generation").unwrap() as u64,
+        paused.credential.next_generation().unwrap(),
+    );
+    assert_eq!(renewed.get_str("scope_sha256").unwrap().len(), 64);
+    assert_eq!(reviving.credential, paused.credential);
     assert_eq!(
         row.get_i64("runtime_generation").unwrap() as u64,
         paused.lifecycle.runtime_generation_high_water + 1,
@@ -332,12 +688,21 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
             .home_identity
             .clone(),
         payload_sha256: "c".repeat(64),
+        tombstones: Vec::new(),
     };
+    let operation = store
+        .read_admitted_sandbox_operation(
+            &paused.id,
+            layer2_core::sandbox_shard_id(paused.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     for _ in 0..2 {
         start_transaction(&mut session).await.unwrap();
         assert!(matches!(
             store
-                .stage_revive_batch(&mut session, &reviving, &lease, 1, &dispatch)
+                .stage_revive_batch(&mut session, &reviving, &operation, &dispatch)
                 .await,
             Ok(TransitionOutcome::Applied),
         ));
@@ -353,19 +718,29 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
-            .stage_revive_batch(&mut session, &reviving, &lease, 1, &changed)
+            .stage_revive_batch(&mut session, &reviving, &operation, &changed)
             .await,
         Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     ));
     session.abort_transaction().await.unwrap();
-    let mut stale = lease.clone();
-    stale.op_fence += 1;
+    let mut stale = operation.clone();
+    stale.lease.op_fence += 1;
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
-            .stage_revive_batch(&mut session, &reviving, &stale, 1, &changed)
+            .stage_revive_batch(&mut session, &reviving, &stale, &changed)
             .await,
         Ok(TransitionOutcome::StaleFence),
+    ));
+    session.abort_transaction().await.unwrap();
+    let mut superseded = operation.clone();
+    superseded.attempt += 1;
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store
+            .stage_revive_batch(&mut session, &reviving, &superseded, &changed)
+            .await,
+        Ok(TransitionOutcome::Superseded),
     ));
     session.abort_transaction().await.unwrap();
     let saved = store
@@ -406,15 +781,7 @@ fn release(revision: u64, digest: char) -> ReleasedRuntime {
     }
 }
 
-fn snapshot_reads(source: &ControlledSource) -> Vec<Call> {
-    source
-        .take_calls()
-        .into_iter()
-        .filter(|call| matches!(call, Call::Snapshot(_)))
-        .collect()
-}
-
-fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
+pub(super) fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
     use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
     use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxWorkState, SandboxWorkStep};
     use layer3_adapter::agent_sandbox::{
@@ -431,6 +798,7 @@ fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
     };
 
     let mut sandbox = active_sandbox(id);
+    sandbox.credential.current.as_mut().unwrap().expires_at = "2099-01-01T00:00:00Z".into();
     let image = release(1, 'a').agent;
     let binding = sandbox.runtime.as_mut().unwrap();
     binding.runtime_id = "agent-sandbox:member:controller-fixture".into();

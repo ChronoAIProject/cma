@@ -1,22 +1,32 @@
 //! Admission for numbered lifecycle operations on a retained Sandbox home.
 
-use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_transactions::ApplyError;
-use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use cma_am_mongo_primitives::guarded::{
-    check_fence, preempt_with_fence, FenceCheck, GuardedWriteError, PreemptionOutcome,
-    TransitionOutcome,
-};
-use cma_am_mongo_primitives::guarded_update;
-use layer2_core::sandbox::lifecycle::{
-    admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
-    OpExecPhase, SandboxStatus,
-};
+use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxWorkStep};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause, Worktree};
+use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{self, doc, Bson, Document};
-use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[path = "atomic_pause_revive/admission.rs"]
+mod admission;
+#[path = "atomic_pause_revive/agents.rs"]
+mod agents;
+#[path = "atomic_pause_revive/dispatch.rs"]
+mod dispatch;
+#[path = "atomic_pause_revive/pause.rs"]
+mod pause;
+#[path = "atomic_pause_revive/permits.rs"]
+mod permits;
+#[path = "atomic_pause_revive/readback.rs"]
+mod readback;
+#[path = "atomic_pause_revive/revive.rs"]
+mod revive;
+#[path = "atomic_pause_revive/rollback.rs"]
+mod rollback;
 
 /// A caller that admits a Paused image update supplies its authorized target,
 /// as well as the operation identity its request receipt will retain.
@@ -52,436 +62,106 @@ pub(in crate::store) struct ReviveBatchDispatch {
     pub boot_id: String,
     pub home_identity: String,
     pub payload_sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tombstones: Vec<RetainedDirectoryTombstone>,
 }
 
-impl MongoSandboxStore {
-    /// Stage the parent of Op 6 in the session used to settle its children.
-    /// Inactivity and SpendStop callers must fence their policy and quiet-work
-    /// evidence in that same session before committing.
-    pub(in crate::store) async fn stage_retained_pause(
-        &self,
-        session: &mut ClientSession,
-        expected: &Sandbox,
-        request: RetainedPause<'_>,
-    ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
-        let row = self
-            .read_retained_admission(session, expected, AdmissionRequest::Pause)
-            .await?;
-        let (cause, eligible_at) = match request.cause {
-            RetainedPauseCause::Manual => ("manual", Bson::Null),
-            RetainedPauseCause::Inactivity { eligible_at } => {
-                let at = layer2_core::seconds_from_rfc3339(request.at).ok_or_else(conflict)?;
-                if layer2_core::seconds_from_rfc3339(eligible_at).is_none_or(|time| time > at)
-                    || expected.profile.always_on == Some(true)
-                {
-                    return Err(conflict());
-                }
-                ("inactivity", Bson::from(eligible_at))
-            }
-            RetainedPauseCause::SpendStop => ("spend_stop", Bson::Null),
-        };
-        let runtime = expected.runtime.as_ref().ok_or_else(conflict)?;
-        let generation = runtime
-            .provision_generation
-            .filter(|generation| *generation > 0)
-            .ok_or_else(conflict)?;
-        let generation = signed(generation, "runtime generation").map_err(corrupt)?;
-        if runtime.runtime_version.is_empty()
-            || row
-                .get("runtime_generation")
-                .is_some_and(|value| value != &Bson::Null && !numeric_matches(value, generation))
-        {
-            return Err(conflict());
-        }
-        let mut next = expected.clone();
-        next.begin_pause(request.at.into(), request.notice)
-            .map_err(|_| conflict())?;
-        next.work.step = SandboxWorkStep::None;
-        if self
-            .legacy_reuse_blocks_quiescence(expected, &next, session)
-            .await
-            .map_err(ApplyError::Driver)?
-        {
-            return Err(conflict());
-        }
-        let mut fields = retained_operation_fields(&row, &next, request.owner_epoch)?;
-        fields.insert("runtime_generation", generation);
-        fields.insert("runtime_image", &runtime.runtime_version);
-        fields.insert("op_pause_cause", cause);
-        fields.insert("op_pause_eligible_at", eligible_at);
-        let lease = self
-            .retained_successor(
-                &row,
-                MajorOpKind::PauseSandbox,
-                request.operation_id,
-                request.owner_member,
-            )
-            .await?;
-        self.stage_retained_operation(session, expected, &next, &lease, fields)
-            .await?;
-        Ok((next, lease))
-    }
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviveCredentialRenewal {
+    generation: u64,
+    scope_sha256: String,
+}
 
-    /// Record the exact runtime and batch before network dispatch. A caller may
-    /// send the batch only after this transaction's write is confirmed and must
-    /// abort the transaction on error.
-    pub(in crate::store) async fn stage_revive_batch(
-        &self,
-        session: &mut ClientSession,
-        sandbox: &Sandbox,
-        lease: &ActiveOpLease,
-        owner_epoch: u64,
-        dispatch: &ReviveBatchDispatch,
-    ) -> Result<TransitionOutcome, ApplyError> {
-        let id = sandbox.id.as_str();
-        match check_fence(&self.sandboxes, session, id, lease.op_fence)
-            .await
-            .map_err(guarded_error)?
-        {
-            FenceCheck::Current => {}
-            FenceCheck::StaleFence => return Ok(TransitionOutcome::StaleFence),
-            FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
-        }
-        let generation = sandbox.lifecycle.runtime_generation_high_water;
-        let Some(source) = sandbox.lifecycle.suspended_runtime.as_ref() else {
-            return Ok(TransitionOutcome::Superseded);
-        };
-        let valid_digest = |value: &str, length| {
-            value.len() == length
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        };
-        if lease.op_kind != MajorOpKind::ReviveSandbox
-            || lease.phase != OpExecPhase::Executing
-            || sandbox.status.name() != SandboxStatus::Reviving.as_str()
-            || owner_epoch == 0
-            || generation == 0
-            || !valid_digest(&dispatch.boot_id, 32)
-            || !valid_digest(&dispatch.payload_sha256, 64)
-            || source.runtime_id != dispatch.runtime_id
-            || source.boot_id.as_ref() == Some(&dispatch.boot_id)
-            || sandbox
-                .retained_home_recovery()
-                .is_none_or(|home| home.home_identity != dispatch.home_identity)
-        {
-            return Ok(TransitionOutcome::Superseded);
-        }
-        let epoch = signed(owner_epoch, "owner epoch").map_err(corrupt)?;
-        let generation = signed(generation, "runtime generation").map_err(corrupt)?;
-        let predicate = doc! {
-                "_id": id,
-                "owner": sandbox.owner.as_str(),
-                "revision": signed(sandbox.revision, "Sandbox revision").map_err(corrupt)?,
-                "status": SandboxStatus::Reviving.as_str(),
-                "owner_epoch": epoch,
-                "runtime_generation": generation,
-                "runtime_image": &source.runtime_version,
-                "op_lease.op_id": &lease.op_id,
-                "op_lease.op_kind": "revive_sandbox",
-                "op_lease.op_fence": signed(lease.op_fence, "operation fence").map_err(corrupt)?,
-                "op_lease.owner_member": &lease.owner_member,
-                "op_lease.phase": "executing",
-                "op_lease.deadline_at_ms": lease.deadline_at_ms,
-                "$expr": { "$and": [
-                    { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
-                    { "$in": [{ "$type": "$op_lease.deadline_at_ms" }, ["int", "long"]] },
-                    { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
-                    { "$gt": ["$op_lease.deadline_at_ms", { "$toLong": "$$NOW" }] },
-                ] },
-        };
-        let Some(row) = self
-            .sandboxes
-            .find_one(predicate.clone())
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?
+impl ReviveCredentialRenewal {
+    fn admitted(row: &Document, sandbox: &Sandbox) -> Result<Option<u64>, ApplyError> {
+        let Some(value) = row
+            .get("op_revive_credential_renewal")
+            .filter(|value| *value != &Bson::Null)
         else {
-            return Ok(TransitionOutcome::Superseded);
+            return Ok(None);
         };
-        if read_sandbox(&row).map_err(ApplyError::Domain)? != *sandbox
-            || row
-                .get("owner_epoch")
-                .is_none_or(|value| !numeric_matches(value, epoch))
-            || row
-                .get("runtime_generation")
-                .is_none_or(|value| !numeric_matches(value, generation))
-        {
-            return Ok(TransitionOutcome::Superseded);
-        }
-        let serialized =
-            bson::serialize_to_bson(dispatch).map_err(|error| corrupt(error.to_string()))?;
-        if let Some(existing) = row.get("op_revive_dispatch") {
-            return if existing == &serialized {
-                Ok(TransitionOutcome::Applied)
-            } else {
-                Err(conflict())
-            };
-        }
-        let outcome = guarded_update!(
-            &self.sandboxes,
-            session,
-            id,
-            lease.op_fence,
-            SandboxStatus::Reviving.as_str(),
-            doc! { "$set": { "op_revive_dispatch": serialized } },
-        )
-        .await
-        .map_err(guarded_error)?;
-        if outcome == TransitionOutcome::Applied
-            && self
-                .sandboxes
-                .find_one(predicate)
-                .projection(doc! { "_id": 1 })
-                .session(&mut *session)
-                .await
-                .map_err(ApplyError::Driver)?
-                .is_none()
-        {
-            // The guarded write may wait behind another operation until the
-            // lease or execution budget expires. Roll back its staged payload.
-            return Err(conflict());
-        }
-        Ok(outcome)
-    }
-
-    /// Admit Op 7 alongside the caller's receipt, after its authorization and
-    /// release checks. The caller owns the transaction and any post-commit wake.
-    pub(in crate::store) async fn admit_same_image_revive(
-        &self,
-        session: &mut ClientSession,
-        expected: &Sandbox,
-        request: SameImageRevive<'_>,
-    ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
-        let row = self
-            .read_retained_admission(session, expected, AdmissionRequest::Revive)
-            .await?;
-        let image = expected
-            .retained_runtime_binding()
-            .map(|binding| binding.runtime_version.as_str())
-            .ok_or_else(conflict)?;
-        if image.is_empty()
-            || request.pending_followup_update.is_some_and(|target| {
-                target.is_empty()
-                    || target == image
-                    || request.cause != SandboxReviveCause::ExplicitRequest
-            })
+        let renewal: Self = bson::deserialize_from_bson(value.clone())
+            .map_err(|error| corrupt(error.to_string()))?;
+        if sandbox.credential.next_generation() != Some(renewal.generation)
+            || renewal.scope_sha256 != Self::scope_fingerprint(sandbox)?
         {
             return Err(conflict());
         }
-        let saved_generation = match row.get("runtime_generation") {
-            None | Some(Bson::Null) => 0,
-            Some(Bson::Int32(value)) => u64::try_from(*value)
-                .map_err(|_| corrupt("negative Sandbox runtime generation".into()))?,
-            Some(Bson::Int64(value)) => u64::try_from(*value)
-                .map_err(|_| corrupt("negative Sandbox runtime generation".into()))?,
-            Some(_) => return Err(corrupt("invalid Sandbox runtime generation".into())),
-        };
-        let generation = saved_generation
-            .max(expected.lifecycle.runtime_generation_high_water)
-            .checked_add(1)
-            .ok_or_else(conflict)?;
-        let mut next = expected.clone();
-        next.begin_revive(request.cause, request.at.into())
-            .map_err(|_| conflict())?;
-        // The embedded aggregate still validates against the historical shape.
-        // The Op 7 lease is the sole dispatcher authority for this admission.
-        next.work.step = SandboxWorkStep::None;
-        next.lifecycle.runtime_generation_high_water = generation;
-        let mut fields = retained_operation_fields(&row, &next, request.owner_epoch)?;
-        fields.insert(
-            "runtime_generation",
-            signed(generation, "runtime generation").map_err(corrupt)?,
-        );
-        fields.insert("runtime_image", image);
-        if let Some(target) = request.pending_followup_update {
-            fields.insert("pending_followup_update", target);
-        }
-        let lease = self
-            .retained_successor(
-                &row,
-                MajorOpKind::ReviveSandbox,
-                request.operation_id,
-                request.owner_member,
-            )
-            .await?;
-        self.stage_retained_operation(session, expected, &next, &lease, fields)
-            .await?;
-        Ok((next, lease))
+        Ok(Some(renewal.generation))
     }
 
-    async fn read_retained_admission(
-        &self,
-        session: &mut ClientSession,
-        expected: &Sandbox,
-        request: AdmissionRequest<'_>,
-    ) -> Result<Document, ApplyError> {
-        let row = self
-            .sandboxes
-            .find_one(doc! { "_id": expected.id.as_str(), "owner": expected.owner.as_str() })
-            .session(session)
-            .await
-            .map_err(ApplyError::Driver)?
-            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-        let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
-        let status = row
-            .get("status")
-            .cloned()
-            .and_then(|value| bson::deserialize_from_bson::<SandboxStatus>(value).ok());
-        if current != *expected
-            || status.is_none_or(|status| {
-                admit(AdmissionState::new(status), request) != AdmissionDecision::Admit
-            })
-            || row.contains_key("channel_reuse_cleanup_execution")
-            || row
-                .get("pending_followup_update")
-                .is_some_and(|value| value != &Bson::Null)
-        {
-            return Err(conflict());
+    fn capture(sandbox: &Sandbox, deadline_at_ms: i64) -> Result<Option<Self>, ApplyError> {
+        let credential = &sandbox.credential;
+        if !credential.source.is_managed() {
+            return Ok(None);
         }
-        Ok(row)
+        let deadline = u64::try_from(deadline_at_ms.div_euclid(1_000)).map_err(|_| conflict())?;
+        let current_is_usable = credential
+            .current
+            .as_ref()
+            .and_then(|current| layer2_core::seconds_from_rfc3339(&current.expires_at))
+            .is_some_and(|expires_at| expires_at > deadline);
+        if current_is_usable && !sandbox.needs_service_access_credential() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            generation: credential.next_generation().ok_or_else(conflict)?,
+            scope_sha256: Self::scope_fingerprint(sandbox)?,
+        }))
     }
 
-    async fn retained_successor(
-        &self,
-        row: &Document,
-        kind: MajorOpKind,
-        id: &str,
-        member: &str,
-    ) -> Result<ActiveOpLease, ApplyError> {
-        let previous = match row.get("op_lease") {
-            None | Some(Bson::Null) => None,
-            Some(value) => Some(
-                bson::deserialize_from_bson::<ActiveOpLease>(value.clone())
-                    .map_err(|error| corrupt(error.to_string()))?,
-            ),
-        };
-        let now = self
-            .client
-            .database("admin")
-            .run_command(doc! { "hello": 1 })
-            .await
-            .map_err(ApplyError::Driver)?
-            .get_datetime("localTime")
-            .map_err(|error| corrupt(error.to_string()))?
-            .timestamp_millis();
-        ActiveOpLease::successor(previous.as_ref(), id.into(), kind, member.into(), now)
-            .ok_or_else(conflict)
-    }
-
-    async fn stage_retained_operation(
-        &self,
-        session: &mut ClientSession,
-        previous: &Sandbox,
-        next: &Sandbox,
-        lease: &ActiveOpLease,
-        fields: Document,
-    ) -> Result<(), ApplyError> {
-        let lease_document =
-            bson::serialize_to_document(lease).map_err(|error| corrupt(error.to_string()))?;
-        match preempt_with_fence(
-            &self.sandboxes,
-            session,
-            next.id.as_str(),
-            lease_document,
-            doc! {
-                "$set": fields,
-                "$unset": {
-                    "op_retry_at_ms": "",
-                    "op_rollback_cause": "",
-                    "op_committed_phase": "",
-                    "op_revive_dispatch": "",
-                },
-            },
-        )
-        .await
-        .map_err(guarded_error)?
-        {
-            PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {
-                crate::store::sandbox_usage::save::record_saved(
-                    self,
-                    session,
-                    next,
-                    previous.revision,
-                )
-                .await?;
-                crate::store::sandbox_events::append_in_transaction(
-                    self,
-                    session,
-                    &next.id,
-                    next.updated_at.clone(),
-                    SandboxEventKind::StatusChanged {
-                        from: previous.status,
-                        to: next.status,
-                    },
-                )
-                .await?;
-                tracing::debug!(
-                    sandbox_id = %next.id,
-                    operation_id = %lease.op_id,
-                    operation = ?lease.op_kind,
-                    fence,
-                    generation = next.lifecycle.runtime_generation_high_water,
-                    "staged retained Sandbox operation"
-                );
-                Ok(())
-            }
-            PreemptionOutcome::Applied { .. } => Err(corrupt(
-                "retained operation fence disagrees with admission".into(),
-            )),
-            PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Err(conflict()),
-        }
+    fn scope_fingerprint(sandbox: &Sandbox) -> Result<String, ApplyError> {
+        let credential = &sandbox.credential;
+        layer2_core::profiles::content_digest(&(
+            &credential.source,
+            credential.effective_reaches(),
+            credential.selected_connection(),
+            credential.service_access_generation_floor(),
+        ))
+        .map_err(|error| corrupt(error.to_string()))
     }
 }
 
-fn retained_operation_fields(
-    row: &Document,
-    next: &Sandbox,
-    owner_epoch: u64,
-) -> Result<Document, ApplyError> {
-    let claim = next
-        .lifecycle
-        .home
-        .as_ref()
-        .filter(|home| !home.released && home.receipt.is_some())
-        .and_then(|home| home.native_pool.as_ref())
-        .filter(|native| !native.cleaned && native.cleanup.is_none())
-        .and_then(|native| native.claim.as_ref())
-        .ok_or_else(conflict)?;
-    let shard_id = i32::from(layer2_core::sandbox_shard_id(next.id.as_str()));
-    if row
-        .get("shard_id")
-        .is_some_and(|value| value != &Bson::Null && !numeric_matches(value, i64::from(shard_id)))
-    {
-        return Err(corrupt("Sandbox shard disagrees with its identity".into()));
-    }
-    let epoch = signed(owner_epoch, "owner epoch").map_err(corrupt)?;
-    if epoch == 0
-        || row
-            .get("owner_epoch")
-            .is_some_and(|value| !numeric_matches(value, epoch))
-    {
-        return Err(conflict());
-    }
-    let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
-    fields.insert("shard_id", shard_id);
-    fields.insert("owner_epoch", epoch);
-    fields.insert("op_attempt", 0_i64);
-    // The retained claim remains the allocation authority until the worker
-    // observes the exact controller belonging to the admitted operation.
-    fields.insert(
-        "op_quiescence_target",
-        doc! {
-            "kind": "allocation",
-            "allocation_id": next.id.as_str(),
-            "claim": { "uid": &claim.uid, "resource_version": &claim.resource_version },
-            "controller": Bson::Null,
-        },
-    );
-    Ok(fields)
+pub(crate) struct RetainedReviveInputs {
+    pub(crate) lease: ActiveOpLease,
+    pub(crate) sandbox: Sandbox,
+    pub(crate) slots: Vec<(Agent, Worktree)>,
+    pub(crate) tombstones: Vec<RetainedDirectoryTombstone>,
+    pub(crate) credential_renewal: Option<u64>,
 }
 
-fn numeric_matches(value: &Bson, expected: i64) -> bool {
+pub(crate) struct CurrentRevivePublication {
+    pub(crate) lease: ActiveOpLease,
+    pub(crate) sandbox: Sandbox,
+    pub(crate) agents: Vec<layer2_core::sandbox::Agent>,
+    pub(crate) runtime: layer3_adapter::RuntimeHandle,
+    pub(crate) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
+    pub(crate) credential_renewal: Option<u64>,
+    pub(crate) output_streams: BTreeMap<layer2_core::AgentId, uuid::Uuid>,
+}
+
+enum RetainedPermit {
+    Forward,
+    ReviveRollback,
+}
+
+enum RetainedAgentPublication<'a> {
+    PauseAdmission,
+    PauseCancellation,
+    Revive(Option<&'a Document>),
+}
+
+fn command_apply_error(error: crate::store::agent_commands::ApplyError) -> ApplyError {
+    match error {
+        crate::store::agent_commands::ApplyError::Domain(error) => {
+            ApplyError::Domain(crate::store::agent_commands::binding::domain_error(error))
+        }
+        crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+    }
+}
+
+pub(super) fn numeric_matches(value: &Bson, expected: i64) -> bool {
     match value {
         Bson::Int32(value) => i64::from(*value) == expected,
         Bson::Int64(value) => *value == expected,
@@ -489,17 +169,47 @@ fn numeric_matches(value: &Bson, expected: i64) -> bool {
     }
 }
 
-fn guarded_error(error: GuardedWriteError) -> ApplyError {
+fn executing_before_deadline() -> Document {
+    doc! { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } }
+}
+
+fn retained_publication_filter(
+    ctx: &OperationContext,
+    status: SandboxStatus,
+    receipt: Document,
+) -> Result<Document, SandboxStoreError> {
+    let mut filter = crate::store::work_schema::sandbox_phase_filter(
+        status.as_str(),
+        ctx,
+        OpExecPhase::Executing,
+        false,
+    )?;
+    filter.extend(receipt);
+    Ok(filter)
+}
+
+fn db_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
+
+fn domain_error(error: ApplyError) -> SandboxStoreError {
+    match error {
+        ApplyError::Domain(error) => error,
+        ApplyError::Driver(error) => db_unavailable(error),
+    }
+}
+
+pub(super) fn guarded_error(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
         GuardedWriteError::Invalid(message) => corrupt(message),
     }
 }
 
-fn conflict() -> ApplyError {
+pub(super) fn conflict() -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Conflict)
 }
 
-fn corrupt(message: String) -> ApplyError {
+pub(super) fn corrupt(message: String) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(message))
 }

@@ -196,9 +196,6 @@ pub(super) fn worker_with_image(
             workspaces: Arc::new(WorkspaceRecorder {
                 actions: harness.actions.clone(),
             }),
-            agents: Arc::new(AgentStopRecorder {
-                actions: harness.actions.clone(),
-            }),
             registry: harness.registry.clone(),
             updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
             operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
