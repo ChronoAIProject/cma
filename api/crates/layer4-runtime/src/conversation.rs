@@ -11,7 +11,8 @@ const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_OPENING_BYTES: u64 = 64 * 1024;
 const MAX_ENTRIES: usize = 100_000;
 
-pub(crate) fn capture(agent_home: &Path) -> Result<ConversationSnapshot> {
+#[cfg(test)]
+fn capture(agent_home: &Path) -> Result<ConversationSnapshot> {
     let sessions = agent_home.join("sessions");
     let path = newest_file(&sessions)?.ok_or_else(|| {
         RuntimeError::rejected(
@@ -25,6 +26,45 @@ pub(crate) fn capture(agent_home: &Path) -> Result<ConversationSnapshot> {
 /// Snapshot exports must select the admitted conversation, including when a
 /// newer child session also exists. A duplicate identity is ambiguous, not newest-wins.
 pub(crate) fn capture_named(agent_home: &Path, expected: &str) -> Result<ConversationSnapshot> {
+    let path = named_file(agent_home, expected)?;
+    let captured = capture_file(&path)?;
+    if captured.conversation_id != expected {
+        return Err(RuntimeError::rejected(
+            "conversation_changed",
+            "snapshot conversation identity changed during export",
+        ));
+    }
+    Ok(captured)
+}
+
+pub(crate) fn verify_named(agent_home: &Path, expected: &str) -> Result<()> {
+    named_file(agent_home, expected).map(|_| ())
+}
+
+/// Carry the verified retained conversation directory into a staged owner home.
+/// The slot must already be quiescent so the source can no longer append.
+pub(crate) fn stage_retained(agent_home: &Path, stage: &Path, expected: &str) -> Result<()> {
+    verify_named(agent_home, expected)?;
+    let source = agent_home.join("sessions");
+    let destination = stage.join("sessions");
+    let files = session_files(&source)?;
+    crate::fs_durability::create_dir(&destination).map_err(capture_io("create staged sessions"))?;
+    for file in files {
+        let relative = file.strip_prefix(&source).map_err(|_| {
+            RuntimeError::rejected("sessions_invalid", "session escaped the retained directory")
+        })?;
+        let target = destination.join(relative);
+        crate::agent_home::ensure_parents(
+            &destination,
+            target.parent().expect("staged session has a parent"),
+        )?;
+        std::fs::copy(&file, &target).map_err(capture_io("copy retained session"))?;
+    }
+    crate::fs_durability::sync_tree(&destination).map_err(capture_io("sync staged sessions"))?;
+    verify_named(stage, expected)
+}
+
+fn named_file(agent_home: &Path, expected: &str) -> Result<PathBuf> {
     let mut matched = None;
     for path in session_files(&agent_home.join("sessions"))? {
         let file = std::fs::File::open(&path).map_err(capture_io("open conversation header"))?;
@@ -41,20 +81,12 @@ pub(crate) fn capture_named(agent_home: &Path, expected: &str) -> Result<Convers
             ));
         }
     }
-    let path = matched.ok_or_else(|| {
+    matched.ok_or_else(|| {
         RuntimeError::rejected(
             "conversation_not_found",
-            "snapshot does not contain the admitted conversation",
+            "agent home does not contain the admitted conversation",
         )
-    })?;
-    let captured = capture_file(&path)?;
-    if captured.conversation_id != expected {
-        return Err(RuntimeError::rejected(
-            "conversation_changed",
-            "snapshot conversation identity changed during export",
-        ));
-    }
-    Ok(captured)
+    })
 }
 
 fn capture_file(path: &Path) -> Result<ConversationSnapshot> {
@@ -90,6 +122,7 @@ fn capture_file(path: &Path) -> Result<ConversationSnapshot> {
     })
 }
 
+#[cfg(test)]
 fn newest_file(root: &Path) -> Result<Option<PathBuf>> {
     let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
     for path in session_files(root)? {
@@ -188,5 +221,32 @@ mod tests {
         assert_eq!(snapshot.archive, bytes);
         assert_eq!(snapshot.archive_sha256, hex(&Sha256::digest(bytes)));
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn retained_conversation_must_have_exactly_one_matching_header() {
+        let root = std::env::temp_dir().join(format!("cma-conversation-{}", uuid::Uuid::new_v4()));
+        let sessions = root.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let write_header = |file: &str, id: &str| {
+            std::fs::write(
+                sessions.join(file),
+                serde_json::to_vec(&serde_json::json!({"payload": {"id": id}})).unwrap(),
+            )
+            .unwrap();
+        };
+        write_header("original.jsonl", "conversation-7");
+        write_header("subagent.jsonl", "conversation-8");
+        verify_named(&root, "conversation-7").unwrap();
+        assert_eq!(
+            verify_named(&root, "missing").unwrap_err().code,
+            "conversation_not_found"
+        );
+        write_header("duplicate.jsonl", "conversation-7");
+        assert_eq!(
+            verify_named(&root, "conversation-7").unwrap_err().code,
+            "conversation_ambiguous"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
