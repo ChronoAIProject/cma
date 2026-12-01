@@ -400,7 +400,7 @@ async fn selected_full_legacy_ready_publishes_existing_open_receipt() {
     adoption_policy(&fixture.client, &fixture.name, full.id.as_str(), 0, true).await;
     let prefix = preserved_prefix(&fixture, 10_000).await;
     let original_open = full.work.receipts.last().unwrap();
-    assert!(original_open.is_open());
+    assert_eq!(original_open.step.operation_name(), "open_conversation");
     assert_eq!(full.status, AgentStatus::Starting);
 
     finish_ready(&fixture).await.unwrap();
