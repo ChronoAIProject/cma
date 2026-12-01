@@ -230,18 +230,18 @@ async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
 pub(super) fn startup_ready_proof(
     claim: &layer2_core::sandbox::store::AgentStartupClaim,
 ) -> layer2_core::sandbox::store::AgentStartupReady {
+    let effect_key = claim
+        .lease
+        .effect_keys(claim.agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
     layer2_core::sandbox::store::AgentStartupReady {
         agent_id: claim.agent.id.clone(),
-        effect_key: claim
-            .lease
-            .effect_keys(claim.agent.id.as_str())
-            .supervisor_operation_key("open_agent_complete")
-            .to_string(),
+        effect_key: effect_key.to_string(),
         authority_fence: claim.lease.op_fence,
         runtime_generation: 1,
         conversation_id: "fixture-conversation".into(),
         worktree_path: claim.worktree.path.clone(),
-        worktree_branch: claim.worktree.branch.clone(),
+        worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
         worktree_base_commit: claim.workspace.resolved_commit.clone().unwrap(),
     }
 }

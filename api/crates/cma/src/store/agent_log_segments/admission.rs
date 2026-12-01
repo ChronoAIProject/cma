@@ -154,7 +154,6 @@ pub(in crate::store) async fn apply_catalogue(
         scope.session(),
     )
     .await?;
-    // Keep the bounded publication future off the admission caller stack.
     if let Some(creation) = Box::pin(reuse_profile_agent(
         store,
         admission,
@@ -245,6 +244,9 @@ pub(in crate::store) async fn apply_catalogue(
         .map_err(ApplyError::Domain)?,
     };
     creation.validate_replay().map_err(ApplyError::Domain)?;
+    if path == first_message::AdmissionPath::NonLifecycle {
+        creation.agent.conversation.first_message = None;
+    }
     let provenance = crate::store::agent_provenance::record_creation(
         store,
         admission,
