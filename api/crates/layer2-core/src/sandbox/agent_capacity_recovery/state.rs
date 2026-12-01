@@ -10,8 +10,7 @@ use super::{
 };
 use crate::sandbox::store::AgentLogPublicationIdentity;
 use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkLease, AgentWorkReceipt, AgentWorkStep,
-    RuntimeBinding,
+    Agent, AgentLogKind, AgentStatus, AgentWorkLease, AgentWorkStep, RuntimeBinding,
 };
 use crate::{seconds_from_rfc3339, AgentId};
 
@@ -60,6 +59,33 @@ impl RecoveryRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct OriginalOpenReceipt {
+    step: OriginalOpenKind,
+    pub operation_id: String,
+    pub request_sha256: String,
+    pub completed_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum OriginalOpenKind {
+    #[serde(rename = "open_conversation")]
+    Open,
+}
+
+impl OriginalOpenReceipt {
+    /// Keep the persisted receipt layout used for recovery admission fingerprints.
+    pub fn new(operation_id: String, request_sha256: String, completed_at: String) -> Self {
+        Self {
+            step: OriginalOpenKind::Open,
+            operation_id,
+            request_sha256,
+            completed_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecoveryTarget {
     pub agent_id: AgentId,
     pub creation_key: String,
@@ -68,7 +94,7 @@ pub struct RecoveryTarget {
     pub conversation_generation: u64,
     pub runtime: RuntimeBinding,
     pub home_identity: String,
-    pub original_open: AgentWorkReceipt,
+    pub original_open: OriginalOpenReceipt,
     pub active_turn: Option<u64>,
     /// Hashes original input facts, never copies input content into work rows.
     pub input_sha256: String,
@@ -101,7 +127,13 @@ impl RecoveryTarget {
                 .receipts
                 .iter()
                 .find(|r| r.step == AgentWorkStep::OpenConversation)
-                .cloned()
+                .map(|receipt| {
+                    OriginalOpenReceipt::new(
+                        receipt.operation_id.clone(),
+                        receipt.request_sha256.clone(),
+                        receipt.completed_at.clone(),
+                    )
+                })
                 .ok_or(Error::InvalidEvidence)?,
             active_turn: a.conversation.active_turn,
             input_sha256: input_digest(a)?,
@@ -283,7 +315,6 @@ impl RecoveryWork {
             || self.target.original_open.operation_id
                 != format!("agent:{}:open:v1", self.request.agent_id)
             || !valid_sha256(&self.target.original_open.request_sha256)
-            || self.target.original_open.step != AgentWorkStep::OpenConversation
             || seconds_from_rfc3339(&self.target.original_open.completed_at)
                 .is_none_or(|at| Some(at) > seconds_from_rfc3339(&self.request.requested_at))
             || seconds_from_rfc3339(&self.ready_at).is_none()
