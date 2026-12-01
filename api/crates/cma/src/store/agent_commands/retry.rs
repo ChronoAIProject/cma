@@ -421,13 +421,19 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         op_fence,
     };
     let mut reviving = parent.clone();
-    use layer2_core::sandbox::{SandboxReviveCause, SandboxWorkState, SandboxWorkStep};
+    use layer2_core::sandbox::{
+        SandboxHomeRecovery, SandboxReviveCause, SandboxWorkState, SandboxWorkStep,
+    };
     reviving.status = layer2_core::sandbox::SandboxStatus::Paused;
     reviving.runtime = None;
     reviving.work = SandboxWorkState::new(SandboxWorkStep::None, parent.updated_at.clone());
-    reviving.lifecycle.home = Some(Box::new(
-        crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id),
-    ));
+    let home = crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id);
+    reviving.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: home.attachment().unwrap().identity().unwrap(),
+        source_generation: parent.lifecycle.runtime_generation_high_water,
+        resume_pause: None,
+    }));
+    reviving.lifecycle.home = Some(Box::new(home));
     let paused_parent = reviving.clone();
     reviving
         .begin_revive(SandboxReviveCause::AgentMessage, parent.updated_at.clone())
