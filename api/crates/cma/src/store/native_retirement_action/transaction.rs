@@ -287,7 +287,7 @@ impl MongoSandboxStore {
     pub(in crate::store) async fn retirement_transaction<T>(
         &self,
         apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
-        confirm: impl AsyncFn(&T) -> Result<bool, SandboxStoreError>,
+        confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
     ) -> Result<T, SandboxStoreError> {
         let mut tx = self.client.start_session().await.map_err(unavailable)?;
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -319,11 +319,7 @@ impl MongoSandboxStore {
                 CommitOutcome::Committed => return Ok(result),
                 CommitOutcome::Retry(_) => continue,
                 CommitOutcome::Unknown(error) => {
-                    return if confirm(&result).await? {
-                        Ok(result)
-                    } else {
-                        Err(unavailable(error))
-                    };
+                    return confirm(result).await?.ok_or_else(|| unavailable(error));
                 }
                 CommitOutcome::Failed(error) => return Err(unavailable(error)),
             }

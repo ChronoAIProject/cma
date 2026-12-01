@@ -1,5 +1,124 @@
 use super::*;
 
+pub(super) async fn mongo() -> (mongodb::Database, crate::store::MongoSandboxStore) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+        .expect("CHRONO_TEST_MONGODB_URI must point at a disposable replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!("cma_b5_{}", uuid::Uuid::new_v4().simple()));
+    let store = crate::store::MongoSandboxStore::open(&client, database.name())
+        .await
+        .unwrap();
+    (database, store)
+}
+
+pub(super) async fn exercise_retirement_commit_uncertainty() {
+    use crate::sandbox::native_retire::{
+        RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+    };
+    use crate::store::MongoSandboxStore;
+    use mongodb::bson::{doc, Document};
+    use mongodb::options::ClientOptions;
+    use mongodb::Client;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+        .expect("the B5 contract requires a disposable failpoint replica set");
+    let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
+    for committed in [false, true] {
+        let name = format!("b5_commit_{}", uuid::Uuid::new_v4().simple());
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.app_name = Some(name.clone());
+        let client = Client::with_options(options).unwrap();
+        let database = client.database(&name);
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let sandbox = Fixture::new().await.harness.create().await;
+        store.create_sandbox(sandbox.clone()).await.unwrap();
+        let parents = database.collection::<Document>("sandboxes");
+        let parent = doc! { "_id": sandbox.id.as_str() };
+        let before = parents.find_one(parent.clone()).await.unwrap().unwrap();
+        let mut fault = doc! { "failCommands": ["commitTransaction"], "appName": &name };
+        if committed {
+            fault.insert(
+                "writeConcernError",
+                doc! {"code": 50_i32, "codeName": "MaxTimeMSExpired", "errmsg": "fixture lost commit acknowledgement"},
+            );
+        } else {
+            fault.insert("errorCode", 50_i32);
+            fault.insert("errorLabels", vec!["UnknownTransactionCommitResult"]);
+        }
+        admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": { "times": 5_i32 }, "data": fault,
+            })
+            .await
+            .unwrap();
+        let request = RetireRequest {
+            sandbox_id: &sandbox.id,
+            owner: &sandbox.owner,
+            op_id: "fixture-ambiguous-retire",
+            member: "fixture-member",
+            now_ms: mongodb::bson::DateTime::now().timestamp_millis(),
+        };
+        let mut wakes = Vec::new();
+        let result = store
+            .seal_retirement_with_wake(&request, |id, seal| wakes.push((id.clone(), seal.clone())))
+            .await;
+        admin
+            .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+            .await
+            .unwrap();
+
+        if committed {
+            let RetirementOutcome::Sealed(receipt) = result.unwrap() else {
+                panic!("majority read must confirm the fresh seal");
+            };
+            assert_eq!(
+                wakes,
+                vec![(
+                    sandbox.id.clone(),
+                    RetirementOutcome::Sealed(receipt.clone())
+                )],
+            );
+            let replayed = RetirementOutcome::Replayed(receipt.clone());
+            assert_eq!(
+                store
+                    .seal_retirement_with_wake(&request, |id, seal| {
+                        wakes.push((id.clone(), seal.clone()))
+                    })
+                    .await
+                    .unwrap(),
+                replayed,
+            );
+            assert_eq!(wakes.len(), 2);
+            assert_eq!(wakes[1], (sandbox.id.clone(), replayed));
+            let target = RetireTarget {
+                sandbox_id: &sandbox.id,
+                owner: &sandbox.owner,
+                op_id: &receipt.op_id,
+                write_fence: receipt.op_fence,
+            };
+            assert!(matches!(
+                store
+                    .publish_retirement(&target, request.now_ms, Duration::from_secs(60))
+                    .await
+                    .unwrap(),
+                RetirementPublication::Retired { .. }
+            ));
+            assert!(matches!(
+                store
+                    .seal_retirement_with_wake(&request, |_, _| panic!("terminal seal woke outbox"))
+                    .await
+                    .unwrap(),
+                RetirementOutcome::Retired { .. }
+            ));
+        } else {
+            assert!(result.is_err());
+            assert!(wakes.is_empty());
+            assert_eq!(parents.find_one(parent).await.unwrap().unwrap(), before);
+        }
+        database.drop().await.unwrap();
+    }
+}
+
 pub(super) async fn exercise_distinct_home_finality() {
     use crate::sandbox::native_retire::{
         RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,

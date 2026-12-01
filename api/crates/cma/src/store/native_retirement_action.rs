@@ -444,22 +444,7 @@ impl MongoSandboxStore {
         let outcome = self
             .retirement_transaction(
                 async |tx| seal_in_transaction(self, tx, request).await,
-                async |result| {
-                    let (receipt, status) = match result {
-                        RetirementOutcome::Sealed(receipt) | RetirementOutcome::Replayed(receipt) =>
-                            (receipt, doc! { "status": { "$in": ["retiring", "retired"] } }),
-                        RetirementOutcome::Retired { receipt, purge_after } =>
-                            (receipt, doc! { "status": "retired", "purge_after": purge_after }),
-                    };
-                    let mut filter = status;
-                    filter.extend(doc! {
-                        "_id": request.sandbox_id.as_str(),
-                        "owner": request.owner.as_str(),
-                        "retirement_seal.receipt": record_bson(receipt).map_err(SandboxStoreError::Corrupt)?,
-                        "owner_slot_released": true,
-                    });
-                    self.retirement_readback(filter).await
-                },
+                async |result| self.confirm_retirement_seal(result).await,
             )
             .await?;
         if matches!(
@@ -480,8 +465,8 @@ impl MongoSandboxStore {
         self.retirement_transaction(
             async |tx| publish_in_transaction(self, tx, target, now_ms, retention).await,
             async |result| {
-                let RetirementPublication::Retired { purge_after } = result else {
-                    return Ok(false);
+                let RetirementPublication::Retired { purge_after } = &result else {
+                    return Ok(None);
                 };
                 self.retirement_readback(doc! {
                     "_id": target.sandbox_id.as_str(),
@@ -493,6 +478,7 @@ impl MongoSandboxStore {
                     "purge_after": purge_after,
                 })
                 .await
+                .map(|confirmed| confirmed.then_some(result))
             },
         )
         .await

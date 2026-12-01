@@ -10,6 +10,7 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+use super::super::sandbox_mongo::record_bson;
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::agent_lifecycle_operations::{LifecycleBehavior, LifecycleRecord, COLLECTION};
@@ -408,6 +409,61 @@ async fn find(
 }
 
 impl MongoSandboxStore {
+    pub(in crate::store) async fn confirm_retirement_seal(
+        &self,
+        outcome: RetirementOutcome,
+    ) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
+        let (receipt, mut filter) = match &outcome {
+            RetirementOutcome::Sealed(receipt) | RetirementOutcome::Replayed(receipt) => (
+                receipt,
+                doc! { "status": { "$in": ["retiring", "retired"] } },
+            ),
+            RetirementOutcome::Retired {
+                receipt,
+                purge_after,
+            } => (
+                receipt,
+                doc! { "status": "retired", "purge_after": purge_after },
+            ),
+        };
+        filter.extend(doc! {
+            "_id": receipt.sandbox_id.as_str(), "owner": receipt.owner.as_str(),
+            "owner_slot_released": true,
+            "retirement_seal.receipt": record_bson(receipt).map_err(SandboxStoreError::Corrupt)?,
+        });
+        let Some(row) = self
+            .sandboxes
+            .find_one(filter)
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let lease = mongodb::bson::deserialize_from_document(
+            row.get_document("op_lease")
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+                .clone(),
+        )
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let seal =
+            super::atomic_retire::Seal::read(&row, &receipt.sandbox_id, &receipt.owner, &lease)
+                .map_err(|error| match error {
+                    ApplyError::Domain(error) => error,
+                    ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
+                })?;
+        if row.get_str("status").ok() == Some("retired") {
+            let purge_after = row
+                .get_str("purge_after")
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            return Ok(Some(RetirementOutcome::Retired {
+                receipt: seal.receipt,
+                purge_after: purge_after.into(),
+            }));
+        }
+        Ok(Some(outcome))
+    }
+
     pub(in crate::store) async fn retirement_readback(
         &self,
         filter: Document,

@@ -71,6 +71,7 @@ pub(super) async fn failed_revive() -> (Fixture, Sandbox, layer2_core::sandbox::
 
 #[cfg(test)]
 mod b5_mongo_contracts {
+    use super::super::retirement_retry_tests::mongo;
     use super::*;
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
     use crate::store::MongoSandboxStore;
@@ -78,20 +79,14 @@ mod b5_mongo_contracts {
     use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
     use mongodb::bson::{doc, Document};
-    use mongodb::{Client, Database};
 
     const NOW: i64 = 1_800_000_000_000;
     const MEMBER: &str = "test-manager";
 
-    async fn mongo() -> (Database, MongoSandboxStore) {
-        let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
-            .expect("CHRONO_TEST_MONGODB_URI must point at a disposable replica set");
-        let client = Client::with_uri_str(uri).await.unwrap();
-        let database = client.database(&format!("cma_b5_{}", uuid::Uuid::new_v4().simple()));
-        let store = MongoSandboxStore::open(&client, database.name())
-            .await
-            .unwrap();
-        (database, store)
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+    async fn retirement_wake_requires_an_exact_seal_after_an_unknown_commit() {
+        super::super::retirement_retry_tests::exercise_retirement_commit_uncertainty().await;
     }
 
     #[tokio::test]

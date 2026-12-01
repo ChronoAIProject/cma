@@ -384,7 +384,7 @@ impl MongoSandboxStore {
                 )
                 .await
             },
-            async |_| Ok(false),
+            async |_| Ok(None),
         )
         .await
     }
