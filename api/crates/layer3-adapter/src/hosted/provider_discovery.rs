@@ -6,6 +6,46 @@ pub(super) struct AttachmentMutation {
     issued: BTreeMap<AgentSlot, (u64, u64)>,
 }
 
+const ATTACHMENT_OPERATION_HISTORY: usize = 128;
+
+impl AttachmentOrder {
+    fn issue(&mut self, key: (u64, String, String), sequence: u64) -> Option<u64> {
+        let origin = key.0;
+        if self.accepted.is_some_and(|accepted| origin < accepted.0) {
+            return None;
+        }
+        if let Some(issued) = self.issued.get(&key) {
+            return Some(*issued);
+        }
+        if self
+            .forgotten_through
+            .is_some_and(|forgotten| origin <= forgotten)
+        {
+            // An opaque operation ID may be a retry whose order was evicted.
+            return None;
+        }
+        if self.issued.len() == ATTACHMENT_OPERATION_HISTORY {
+            let (oldest, _) = self
+                .issued
+                .iter()
+                .filter(|((origin, _, _), sequence)| self.accepted != Some((*origin, **sequence)))
+                .min_by_key(|((origin, _, _), sequence)| (*origin, **sequence))
+                .expect("bounded history contains an unaccepted entry");
+            if oldest.0 > origin {
+                return None;
+            }
+            let oldest = oldest.clone();
+            self.forgotten_through = Some(
+                self.forgotten_through
+                    .map_or(oldest.0, |previous| previous.max(oldest.0)),
+            );
+            self.issued.remove(&oldest);
+        }
+        self.issued.insert(key, sequence);
+        Some(sequence)
+    }
+}
+
 impl TransportState {
     fn accept_attachment_order(
         &mut self,
@@ -26,92 +66,6 @@ impl TransportState {
 }
 
 impl ProviderHostedControlTransport {
-    /// Construct a provider transport with an explicit archive store binding.
-    pub fn new(
-        client: SandboxClient,
-        archive_factory: Arc<dyn CheckpointArchiveStoreFactory>,
-    ) -> crate::Result<Self> {
-        RuntimeEndpoint::parse(client.base_url(), "runtime.invalid")?;
-        Self::with_discovery(
-            RuntimeDiscovery::Provider(Arc::new(client)),
-            Some(archive_factory),
-        )
-    }
-
-    /// Address retained provider runtimes through contract-4 control.
-    pub fn for_retained_opensandbox(client: SandboxClient) -> crate::Result<Self> {
-        RuntimeEndpoint::parse(client.base_url(), "runtime.invalid")?;
-        Self::with_discovery(RuntimeDiscovery::Provider(Arc::new(client)), None)
-    }
-
-    pub fn for_agent_sandbox(
-        client: crate::agent_sandbox::AgentSandboxClient,
-    ) -> crate::Result<Self> {
-        Self::for_agent_sandbox_with_transport(client, NativeRuntimeTransport::Direct)
-    }
-
-    pub fn for_agent_sandbox_with_transport(
-        client: crate::agent_sandbox::AgentSandboxClient,
-        mode: NativeRuntimeTransport,
-    ) -> crate::Result<Self> {
-        let mut transport =
-            Self::with_discovery(RuntimeDiscovery::AgentSandbox(Arc::new(client)), None)?;
-        transport.native_transport = mode;
-        Ok(transport)
-    }
-
-    fn with_discovery(
-        client: RuntimeDiscovery,
-        archive_factory: Option<Arc<dyn CheckpointArchiveStoreFactory>>,
-    ) -> crate::Result<Self> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_DEADLINE)
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()
-            .map_err(|error| {
-                AdapterError::Unavailable(format!(
-                    "runtime HTTP client could not be built: {error}"
-                ))
-            })?;
-        let runtime_capacity = match &client {
-            RuntimeDiscovery::AgentSandbox(client) => client.runtime_capacity(),
-            RuntimeDiscovery::Provider(_) => {
-                RuntimeCapacityAuthority::new(Default::default()).map_err(AdapterError::Rejected)?
-            }
-        };
-        Ok(Self {
-            desktop_http: reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(3))
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
-                .build()
-                .map_err(|_| {
-                    AdapterError::Unavailable("desktop control client could not be built".into())
-                })?,
-            owner_router: None,
-            output_json_budget: false,
-            client,
-            http,
-            archive_factory,
-            state: Arc::new(Mutex::new(TransportState::default())),
-            subscriptions: None,
-            coordinated_ingress: false,
-            retained_json: false,
-            bounded_raw_output: false,
-            shared_runtime_output: false,
-            native_close_agent_lane: false,
-            open_reply_loss: None,
-            native_transport: NativeRuntimeTransport::Direct,
-            stale_turn_image: None,
-            #[cfg(test)]
-            native_http_budget: runtime_capacity.requests.clone(),
-            runtime_capacity,
-            bounded_permission_state: false,
-            bounded_update_relay: false,
-        })
-    }
-
     pub(super) async fn endpoint(&self, handle: &RuntimeHandle) -> crate::Result<RuntimeEndpoint> {
         match &self.client {
             RuntimeDiscovery::Provider(client) => {
@@ -194,8 +148,9 @@ impl ProviderHostedControlTransport {
                 provenance.runtime.boot_id.clone(),
                 operation.to_owned(),
             );
-            let sequence = *order.issued.entry(key).or_insert(next);
-            issued.insert(slot.clone(), (origin, sequence));
+            if let Some(sequence) = order.issue(key, next) {
+                issued.insert(slot.clone(), (origin, sequence));
+            }
         }
         AttachmentMutation { epoch, issued }
     }
@@ -235,7 +190,8 @@ impl ProviderHostedControlTransport {
                           conversation: &crate::ConversationId,
                           operation: &str,
                           fence,
-                          confirmed_stream: Option<uuid::Uuid>| {
+                          confirmed_stream: Option<uuid::Uuid>,
+                          apply: bool| {
             let Some(order) = stamp.issued.get(slot).copied() else {
                 return Ok(());
             };
@@ -262,6 +218,9 @@ impl ProviderHostedControlTransport {
                         "mutation replay changed the attachment conversation".into(),
                     ));
                 }
+                if !apply {
+                    return Ok(());
+                }
                 if let Some(stream) = confirmed_stream {
                     if *previous.stream.get_or_init(|| stream) != stream {
                         return Err(AdapterError::Rejected(
@@ -285,7 +244,7 @@ impl ProviderHostedControlTransport {
                     "mutation replay changed the attachment identity".into(),
                 ));
             }
-            if !state.accept_attachment_order(&key, order, fence) {
+            if !apply || !state.accept_attachment_order(&key, order, fence) {
                 return Ok(());
             }
             state.advance_slot_epoch(&key);
@@ -316,6 +275,7 @@ impl ProviderHostedControlTransport {
                 &reply.receipt.rt_op_id,
                 reply.authority_fence,
                 None,
+                true,
             )?,
             HostedMutationReceipt::PrepareResources(reply) => record(
                 &reply.receipt.resources.agent_id,
@@ -323,6 +283,7 @@ impl ProviderHostedControlTransport {
                 &reply.receipt.rt_op_id,
                 reply.authority_fence,
                 Some(reply.receipt.output_stream_id),
+                true,
             )?,
             HostedMutationReceipt::Restart(reply) => record(
                 &reply.receipt.reopened.agent_id,
@@ -330,17 +291,21 @@ impl ProviderHostedControlTransport {
                 &reply.receipt.rt_op_id,
                 reply.authority_fence,
                 None,
+                true,
             )?,
             HostedMutationReceipt::RestoreAndReopen(reply) => {
-                for outcome in &reply.receipt.agents {
-                    if let AgentReopenOutcome::Reopened(agent) = outcome {
-                        record(
-                            &agent.agent_id,
-                            &agent.conversation_id,
-                            &reply.receipt.rt_op_id,
-                            reply.authority_fence,
-                            None,
-                        )?;
+                for apply in [false, true] {
+                    for outcome in &reply.receipt.agents {
+                        if let AgentReopenOutcome::Reopened(agent) = outcome {
+                            record(
+                                &agent.agent_id,
+                                &agent.conversation_id,
+                                &reply.receipt.rt_op_id,
+                                reply.authority_fence,
+                                None,
+                                apply,
+                            )?;
+                        }
                     }
                 }
             }
@@ -366,17 +331,6 @@ impl ProviderHostedControlTransport {
             let cached = state.attachment_receipts.get(key);
             let order = state.attachment_order.get(key);
             let accepted = order.and_then(|slot| slot.accepted);
-            let superseded = supplied_identity.as_ref().is_some_and(|supplied| {
-                order.is_some_and(|slot| {
-                    slot.issued
-                        .iter()
-                        .any(|((origin, boot, operation), sequence)| {
-                            boot == &supplied.boot_id
-                                && operation == &supplied.rt_op_id
-                                && accepted.is_some_and(|current| (*origin, *sequence) < current)
-                        })
-                })
-            });
             match cached {
                 Some(cached)
                     if cached.identity.conversation_id.0.as_ref() == conversation_id
@@ -401,14 +355,6 @@ impl ProviderHostedControlTransport {
                         selected.stream_id = supplied.stream_id;
                     }
                     (Some(selected), Some(Arc::clone(&cached.stream)))
-                }
-                Some(cached)
-                    if !superseded
-                        && supplied_identity.as_ref().is_some_and(|supplied| {
-                            supplied.authority_fence > cached.identity.authority_fence
-                        }) =>
-                {
-                    (supplied_identity, None)
                 }
                 None if accepted.is_none() => (supplied_identity, None),
                 _ => {
@@ -454,5 +400,27 @@ impl ProviderHostedControlTransport {
             }
         }
         Ok((identity, pinned_stream))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_fence_churn_keeps_bounded_attachment_order() {
+        let mut order = AttachmentOrder::default();
+        let key = |origin, operation| (origin, "boot".to_owned(), format!("{operation:064x}"));
+        order.accepted = Some((7, 1));
+        assert_eq!(order.issue(key(7, 1), 1), Some(1));
+        for sequence in 2..=2 * ATTACHMENT_OPERATION_HISTORY as u64 {
+            order.issue(key(7, sequence), sequence);
+            assert!(order.issued.len() <= ATTACHMENT_OPERATION_HISTORY);
+        }
+        assert_eq!(order.forgotten_through, Some(7));
+        assert_eq!(order.issue(key(7, 2), 300), None);
+        assert_eq!(order.issue(key(7, 1), 301), Some(1));
+        assert_eq!(order.issue(key(8, 302), 302), Some(302));
+        assert_eq!(order.issued.len(), ATTACHMENT_OPERATION_HISTORY);
     }
 }

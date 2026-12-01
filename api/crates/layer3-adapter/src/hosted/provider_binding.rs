@@ -2,6 +2,92 @@
 use super::*;
 
 impl ProviderHostedControlTransport {
+    /// Construct a provider transport with an explicit archive store binding.
+    pub fn new(
+        client: SandboxClient,
+        archive_factory: Arc<dyn CheckpointArchiveStoreFactory>,
+    ) -> crate::Result<Self> {
+        RuntimeEndpoint::parse(client.base_url(), "runtime.invalid")?;
+        Self::with_discovery(
+            RuntimeDiscovery::Provider(Arc::new(client)),
+            Some(archive_factory),
+        )
+    }
+
+    /// Address retained provider runtimes through contract-4 control.
+    pub fn for_retained_opensandbox(client: SandboxClient) -> crate::Result<Self> {
+        RuntimeEndpoint::parse(client.base_url(), "runtime.invalid")?;
+        Self::with_discovery(RuntimeDiscovery::Provider(Arc::new(client)), None)
+    }
+
+    pub fn for_agent_sandbox(
+        client: crate::agent_sandbox::AgentSandboxClient,
+    ) -> crate::Result<Self> {
+        Self::for_agent_sandbox_with_transport(client, NativeRuntimeTransport::Direct)
+    }
+
+    pub fn for_agent_sandbox_with_transport(
+        client: crate::agent_sandbox::AgentSandboxClient,
+        mode: NativeRuntimeTransport,
+    ) -> crate::Result<Self> {
+        let mut transport =
+            Self::with_discovery(RuntimeDiscovery::AgentSandbox(Arc::new(client)), None)?;
+        transport.native_transport = mode;
+        Ok(transport)
+    }
+
+    fn with_discovery(
+        client: RuntimeDiscovery,
+        archive_factory: Option<Arc<dyn CheckpointArchiveStoreFactory>>,
+    ) -> crate::Result<Self> {
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_DEADLINE)
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .build()
+            .map_err(|error| {
+                AdapterError::Unavailable(format!(
+                    "runtime HTTP client could not be built: {error}"
+                ))
+            })?;
+        let runtime_capacity = match &client {
+            RuntimeDiscovery::AgentSandbox(client) => client.runtime_capacity(),
+            RuntimeDiscovery::Provider(_) => {
+                RuntimeCapacityAuthority::new(Default::default()).map_err(AdapterError::Rejected)?
+            }
+        };
+        Ok(Self {
+            desktop_http: reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(3))
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .build()
+                .map_err(|_| {
+                    AdapterError::Unavailable("desktop control client could not be built".into())
+                })?,
+            owner_router: None,
+            output_json_budget: false,
+            client,
+            http,
+            archive_factory,
+            state: Arc::new(Mutex::new(TransportState::default())),
+            subscriptions: None,
+            coordinated_ingress: false,
+            retained_json: false,
+            bounded_raw_output: false,
+            shared_runtime_output: false,
+            native_close_agent_lane: false,
+            open_reply_loss: None,
+            native_transport: NativeRuntimeTransport::Direct,
+            stale_turn_image: None,
+            #[cfg(test)]
+            native_http_budget: runtime_capacity.requests.clone(),
+            runtime_capacity,
+            bounded_permission_state: false,
+            bounded_update_relay: false,
+        })
+    }
+
     pub fn with_open_reply_loss(
         mut self,
         sandbox_id: String,

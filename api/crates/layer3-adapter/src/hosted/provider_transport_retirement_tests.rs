@@ -145,7 +145,8 @@ async fn purge_and_retirement_remove_only_superseded_attachment_receipts() {
         .attachment_identity(&key, 8, conversation.0.as_ref())
         .await
         .unwrap();
-    assert_eq!(identity.unwrap().authority_fence, 8);
+    let mut old_identity = identity.unwrap();
+    assert_eq!(old_identity.authority_fence, 8);
 
     let purge_id = "e".repeat(64);
     let purge = |fence, provenance| {
@@ -243,6 +244,41 @@ async fn purge_and_retirement_remove_only_superseded_attachment_receipts() {
         .await
         .unwrap();
     assert_eq!(identity.unwrap().rt_op_id, replacement_id);
+
+    let (mut later, mut later_reply) = super::super::open::open_fixture();
+    let mut later_provenance = provenance.clone();
+    later_provenance.originating_fence = 9;
+    later.authority_fence = 9;
+    later.provenance = Some(later_provenance.clone());
+    later.request.rt_op_id = "b".repeat(64);
+    let later_id = later.request.rt_op_id.clone();
+    later_reply.authority_fence = 9;
+    later_reply.receipt.rt_op_id = later_id.clone();
+    let stamp = transport
+        .attachment_mutation(
+            &handle,
+            &HostedMutation::OpenComplete(later),
+            &later_provenance,
+            &later_id,
+        )
+        .await;
+    transport
+        .remember_attachment_receipts(
+            &handle,
+            &later_provenance,
+            stamp,
+            &HostedMutationReceipt::OpenComplete(later_reply),
+            None,
+        )
+        .await
+        .unwrap();
+    old_identity.authority_fence = 10;
+    let stale = crate::hosted::with_hosted_attachment_identity(
+        old_identity,
+        transport.attachment_identity(&key, 10, conversation.0.as_ref()),
+    )
+    .await;
+    assert!(matches!(stale, Err(AdapterError::Rejected(_))));
 
     let outstanding = transport
         .attachment_mutation(&handle, &open, &provenance, &open_id)
@@ -348,4 +384,103 @@ async fn delayed_batch_reopen_records_only_current_slots() {
             .rt_op_id,
         batch_id
     );
+}
+
+#[tokio::test]
+async fn conflicting_batch_reopen_leaves_every_attachment_unchanged() {
+    use crate::wire::v4::{AgentReopenOutcome, ReopenAgent, Reopened};
+
+    for conflict_first in [false, true] {
+        let transport = ProviderHostedControlTransport::for_retained_opensandbox(
+            SandboxClient::new("http://localhost", "fixture"),
+        )
+        .unwrap();
+        let handle = RuntimeHandle::new("runtime-1");
+        let (open, opened) = super::super::open::open_fixture();
+        let current_slot = open.request.resources.agent_id.clone();
+        let other_slot = AgentSlot::new("agent-2");
+        let conversation = opened.receipt.conversation_id.clone();
+        let agent = |slot: AgentSlot, conversation_id| ReopenAgent {
+            agent_id: slot,
+            conversation_id,
+            cwd: opened.receipt.resources.worktree_path.clone(),
+            home: opened.receipt.resources.home.clone(),
+            launch: open.request.launch.clone(),
+        };
+        let mut batch = request();
+        batch.request.agents = vec![agent(current_slot.clone(), conversation.clone())];
+        let operation = batch.request.rt_op_id.clone();
+        let provenance = batch.provenance.clone().unwrap();
+        let receipt = |batch: &RestoreAndReopenBatchRequest| {
+            HostedMutationReceipt::RestoreAndReopen(FencedReceipt::new(
+                batch.authority_fence,
+                RestoreAndReopenBatchReceipt {
+                    rt_op_id: operation.clone(),
+                    agents: batch
+                        .request
+                        .agents
+                        .iter()
+                        .map(|agent| {
+                            AgentReopenOutcome::Reopened(Reopened {
+                                agent_id: agent.agent_id.clone(),
+                                conversation_id: agent.conversation_id.clone(),
+                            })
+                        })
+                        .collect(),
+                },
+            ))
+        };
+        let initial = transport
+            .attachment_mutation(
+                &handle,
+                &HostedMutation::RestoreAndReopen(batch.clone()),
+                &provenance,
+                &operation,
+            )
+            .await;
+        transport
+            .remember_attachment_receipts(&handle, &provenance, initial, &receipt(&batch), None)
+            .await
+            .unwrap();
+        batch.authority_fence += 1;
+        batch.request.agents[0].conversation_id =
+            crate::ConversationId::new("contradictory-conversation");
+        batch
+            .request
+            .agents
+            .push(agent(other_slot.clone(), conversation.clone()));
+        if !conflict_first {
+            batch.request.agents.swap(0, 1);
+        }
+        let conflicting = transport
+            .attachment_mutation(
+                &handle,
+                &HostedMutation::RestoreAndReopen(batch.clone()),
+                &provenance,
+                &operation,
+            )
+            .await;
+        assert!(matches!(
+            transport
+                .remember_attachment_receipts(
+                    &handle,
+                    &provenance,
+                    conflicting,
+                    &receipt(&batch),
+                    None
+                )
+                .await,
+            Err(AdapterError::Rejected(_))
+        ));
+        let state = transport.state.lock().await;
+        let original = &state.attachment_receipts[&(handle.clone(), current_slot)].identity;
+        assert_eq!(original.conversation_id, conversation);
+        assert_eq!(original.authority_fence, 7);
+        assert!(!state
+            .attachment_receipts
+            .contains_key(&(handle.clone(), other_slot.clone())));
+        assert!(state.attachment_order[&(handle, other_slot)]
+            .accepted
+            .is_none());
+    }
 }
