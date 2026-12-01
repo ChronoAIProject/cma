@@ -1,11 +1,11 @@
-use super::{coverage, Scope};
+use super::{coverage, timing, Scope};
 use crate::alv2::{
     client::LifecycleClient,
     config::FiniteConfig,
     create,
-    evidence::{Error, Result},
+    evidence::{Error, EvidenceSink, Result},
     idempotency, multireplica, sandbox,
-    types::{CaseClass, CaseContext, CaseSpec, Row},
+    types::{CaseClass, CaseContext, CaseSpec, OperationResult, Row, Verdict},
     workspace_agent,
 };
 use std::{path::Path, sync::Arc};
@@ -48,34 +48,40 @@ pub(in crate::alv2) async fn execute(lane: &Path, scope: Scope, evidence: &Path)
             | Row::Row833
             | Row::Row834
             | Row::Row835 => {
-                let spec = registered
-                    .iter()
-                    .find(|spec| matches_case(spec, &context))
-                    .ok_or(Error::Invalid("planned case has no runner"))?;
-                match case.row_id {
-                    Row::Row816 | Row::Row817 | Row::Row818 | Row::Row819 => {
+                let spec = registered.iter().find(|spec| matches_case(spec, &context));
+                match (case.row_id, spec) {
+                    (_, None) => Err(Error::Invalid("planned case has no runner")),
+                    (Row::Row816 | Row::Row817 | Row::Row818 | Row::Row819, Some(spec)) => {
                         sandbox::run(spec, &context)
                     }
-                    Row::Row821 | Row::Row822 | Row::Row823 | Row::Row824 => {
+                    (Row::Row821 | Row::Row822 | Row::Row823 | Row::Row824, Some(spec)) => {
                         multireplica::run(spec, &context)
                     }
-                    _ => idempotency::run(spec, &context),
+                    (_, Some(spec)) => idempotency::run(spec, &context),
                 }
             }
             _ => Err(Error::Invalid("planned case has no runner")),
         };
-        if let Err(error) = observed.and_then(|observed| sink.append(&observed)) {
+        if let Err(error) = observed.and_then(|observed| record_case(&sink, &observed)) {
             tracing::error!(case = %case.case_id.as_str(), reason = %error, "qualification case evidence is incomplete");
             if result.is_ok() {
                 result = Err(error);
             }
         }
     }
-    let index = super::checksums::write(evidence)
+    let finished = sink.finish().map(|_| ());
+    let indexed = super::checksums::write(evidence)
         .map_err(|_| Error::Invalid("qualification checksum index"));
-    result?;
-    sink.finish()?;
-    index
+    result.and(finished).and(indexed)
+}
+
+pub(super) fn record_case(sink: &EvidenceSink, observed: &OperationResult) -> Result<()> {
+    sink.append(observed)?;
+    match timing::execution_verdict(&observed.sample) {
+        Verdict::Pass => Ok(()),
+        Verdict::Fail => Err(Error::Invalid("qualification case execution failed")),
+        Verdict::Blocked => Err(Error::Invalid("qualification case execution incomplete")),
+    }
 }
 
 fn matches_case(spec: &CaseSpec, context: &CaseContext<'_>) -> bool {

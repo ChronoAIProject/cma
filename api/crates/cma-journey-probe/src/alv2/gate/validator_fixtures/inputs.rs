@@ -1,7 +1,7 @@
 use super::fixture;
 use crate::alv2::{
     evidence::{self, source::ClockCalibration, Error, EvidenceBundle, EvidenceSink},
-    gate::{report, review},
+    gate::{execute, report, review},
     types::{Execution, OperationResult, PreflightStatus, Report, Sample, Verdict},
 };
 use serde_json::{json, Value};
@@ -18,6 +18,10 @@ struct FrozenInput {
 
 impl FrozenInput {
     fn new() -> Self {
+        Self::with_execution(Execution::Completed)
+    }
+
+    fn with_execution(execution: Execution) -> Self {
         let scratch = tempfile::tempdir().unwrap();
         let source = scratch.path().join("source");
         let directory = scratch.path().join("bundle");
@@ -68,19 +72,32 @@ impl FrozenInput {
             &manifest.cases[0],
             fixture::id("sample"),
             &fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(100), 1),
-            Execution::Completed,
+            execution,
             fixture::id("observed"),
         )
         .unwrap();
         let reference = fixture::artifact("raw-observation");
         fs::write(directory.join(&reference.path), b"raw-observation").unwrap();
         sample.raw_refs.push(reference);
-        sink.append(&OperationResult {
-            sample: sample.clone(),
-            faults: vec![],
-            reconciliation: vec![],
-        })
-        .unwrap();
+        let written = execute::record_case(
+            &sink,
+            &OperationResult {
+                sample: sample.clone(),
+                faults: vec![],
+                reconciliation: vec![],
+            },
+        );
+        match execution {
+            Execution::Completed => written.unwrap(),
+            Execution::Failed | Execution::Timeout => assert!(matches!(
+                written,
+                Err(Error::Invalid("qualification case execution failed"))
+            )),
+            Execution::Unknown | Execution::NotStarted | Execution::Skipped => assert!(matches!(
+                written,
+                Err(Error::Invalid("qualification case execution incomplete"))
+            )),
+        }
         assert_eq!(sink.finish().unwrap().samples, [sample.clone()]);
         Self {
             _scratch: scratch,
@@ -93,6 +110,17 @@ impl FrozenInput {
         super::super::checksums::write(&self.directory).unwrap();
         super::super::checksums::verify(&self.directory).unwrap();
         &self.directory
+    }
+}
+
+#[test]
+fn finite_runner_preserves_evidence_for_failed_and_unavailable_cases() {
+    for execution in [Execution::Failed, Execution::Timeout, Execution::NotStarted] {
+        let frozen = FrozenInput::with_execution(execution);
+        let bundle = EvidenceBundle::read(frozen.refresh_checksums()).unwrap();
+        assert_eq!(bundle.samples.len(), 1);
+        assert_eq!(bundle.samples[0].execution, execution);
+        assert!(!bundle.samples[0].ok);
     }
 }
 
