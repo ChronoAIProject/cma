@@ -1,5 +1,8 @@
 //! Transaction-local persistence for lifecycle compensation debts.
 
+// The checkpoint mounts the store before its production producers and worker.
+#![cfg_attr(not(test), allow(dead_code))]
+
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
@@ -76,6 +79,8 @@ pub(crate) enum PendingIntent {
     CredentialRevoke(Vec<CredentialTarget>),
     ChannelUnbind(Vec<UnbindTarget>),
     HomeStorageRelease(Box<HomeTarget>),
+    HomeReservationRelease(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
+    HomeReleaseGroup(Vec<HomeReleaseTarget>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +116,14 @@ pub(crate) struct ExpectedDebtGroups {
     pub credential: ExpectedDebtGroup,
     pub channel: ExpectedDebtGroup,
     pub home: ExpectedDebtGroup,
+}
+
+/// Written with the first slot release and retained across later operations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OwnerSlotReleaseOrigin {
+    pub op_id: Option<String>,
+    pub op_fence: u64,
 }
 
 /// Stored by B5 on the Sandbox as `retirement_no_effect_proofs` in its seal
@@ -157,6 +170,7 @@ pub(crate) struct DebtCandidate {
     stored_origin_fence: Option<Bson>,
     stored_claim: Option<Bson>,
     stored_claim_revision: Option<Bson>,
+    stored_effect: Document,
 }
 
 impl DebtCandidate {
@@ -179,6 +193,8 @@ pub(crate) enum DebtPayload {
     Credentials(Vec<CredentialTarget>),
     Channels(Vec<UnbindTarget>),
     Home(Box<HomeTarget>),
+    HomeReservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
+    HomeGroup(Vec<HomeReleaseTarget>),
     MigratedCredential {
         mint: Option<CredentialTarget>,
         key_ids: Vec<String>,
@@ -195,11 +211,15 @@ pub(crate) struct ClaimToken {
     pub revision: u64,
     pub expires_at_ms: i64,
     invalid: Option<AttemptError>,
+    settlement_blocked: bool,
+    home: Option<Box<worker::ClaimedHome>>,
+    stored_effect: Document,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ClaimOutcome {
     Claimed(ClaimToken),
+    Isolated(AttemptError),
     Superseded,
 }
 
@@ -207,6 +227,12 @@ pub(crate) enum ClaimOutcome {
 pub(crate) enum AttemptResult {
     Settled {
         evidence_id: String,
+    },
+    ReservationSettled {
+        finality: Box<HomeReservationFinality>,
+    },
+    HomeGroupSettled {
+        finality: Vec<HomeReleaseFinality>,
     },
     Retry {
         next_attempt_at_ms: i64,
@@ -220,24 +246,14 @@ pub(crate) enum AttemptResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AttemptError {
     Unavailable,
+    #[allow(dead_code, reason = "Reserved for the credential and outbox workers")]
     ReauthorizationRequired,
+    #[allow(dead_code, reason = "Reserved for the credential and outbox workers")]
     AuthorityMismatch,
     ProofUnavailable,
     InvalidPayload,
     InvalidEnvelope,
-}
-
-impl AttemptError {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Unavailable => "unavailable",
-            Self::ReauthorizationRequired => "reauthorization_required",
-            Self::AuthorityMismatch => "authority_mismatch",
-            Self::ProofUnavailable => "proof_unavailable",
-            Self::InvalidPayload => "invalid_payload",
-            Self::InvalidEnvelope => "invalid_envelope",
-        }
-    }
+    CounterExhausted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,6 +332,7 @@ pub(crate) struct OutboxDebtStore {
 }
 
 impl MongoSandboxStore {
+    #[allow(dead_code, reason = "Retirement and erasure wiring follows the mount")]
     pub(crate) fn outbox_debts(&self) -> OutboxDebtStore {
         let database = self.client.database(&self.sandboxes.namespace().db);
         OutboxDebtStore::new(&database)
@@ -412,12 +429,15 @@ pub(crate) trait DebtWriter {
 }
 
 mod identity;
+mod quota;
+mod row_state;
 mod settlement;
 mod worker;
 mod writer;
 
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
+pub(crate) use row_state::{HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality};
 
 fn signed(value: u64) -> Result<i64, WriterError> {
     i64::try_from(value).map_err(|_| WriterError::Invalid("BSON integer range"))

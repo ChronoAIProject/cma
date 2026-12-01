@@ -1,4 +1,5 @@
 use super::*;
+use submission::{SubmissionError, SubmissionOutcome};
 
 impl InlineAgentLifecycle {
     pub(super) fn authority(
@@ -30,30 +31,103 @@ impl InlineAgentLifecycle {
     pub(super) async fn replay_receipt(
         &self,
         caller: &Caller,
+        actor: Option<&layer2_core::resource_access::ResourceActor>,
         request: &AgentLifecycleCreateRequest,
         key: &str,
-        expected_operation: Option<&str>,
-    ) -> Result<Option<AgentLifecycleCreateReceipt>, AgentLifecycleProvisioningError> {
+        submission: Option<&layer1_public::rest::creation_outcomes::Submission>,
+    ) -> Result<Option<SubmissionOutcome>, SubmissionError> {
         let Some(record) = self
             .operations
             .replay(&caller.subject, key, request)
             .await
-            .map_err(validation::operation_error)?
+            .map_err(ingress_replay_error)?
         else {
             return Ok(None);
         };
-        if expected_operation.is_some_and(|expected| expected != record.id) {
-            return Err(AgentLifecycleProvisioningError::Unavailable);
+        self.authorize_contextual_replay(caller, actor, request, record.sandbox_id.as_deref())
+            .await?;
+        if layer1_public::rest::creation_outcomes::is_covered_key(key) {
+            let submission = submission.ok_or(AgentLifecycleProvisioningError::Unavailable)?;
+            if submission
+                .replay_operation_id
+                .as_ref()
+                .is_some_and(|id| id != &record.id)
+            {
+                return Err(SubmissionError::StaleFence);
+            }
+            if record.creation_wire.as_ref().is_none_or(|wire| {
+                wire.deployment != submission.deployment || wire.digest != submission.wire_digest
+            }) {
+                return Err(AgentLifecycleProvisioningError::Unavailable.into());
+            }
         }
-        self.operations
-            .resume_connection(&caller.subject, &record.id)
+        let terminal = record.terminal_receipt().map_err(ingress_replay_error)?;
+        let shard_id = record.shard_id.unwrap_or_else(|| {
+            layer2_core::operation_keys::sandbox_shard_id(
+                record.sandbox_id.as_deref().unwrap_or(&record.id),
+            )
+        });
+        Ok(Some(self.project_replay(
+            record.id,
+            record.status,
+            terminal,
+            shard_id,
+        )))
+    }
+
+    pub(super) async fn authorize_contextual_replay(
+        &self,
+        caller: &Caller,
+        actor: Option<&layer2_core::resource_access::ResourceActor>,
+        request: &AgentLifecycleCreateRequest,
+        recorded_parent: Option<&str>,
+    ) -> Result<(), AgentLifecycleProvisioningError> {
+        if request.workspace_id.is_none() && request.sandbox_id.is_none() {
+            return Ok(());
+        }
+        if actor.is_some_and(|actor| actor.ordinary_subject() != Some(&caller.subject)) {
+            return Err(AgentLifecycleProvisioningError::Forbidden);
+        }
+        let parent = if let Some(workspace_id) = &request.workspace_id {
+            self.workspaces
+                .read(caller, &layer2_core::WorkspaceId(workspace_id.clone()))
+                .await
+                .map_err(workspace_error)?
+                .sandbox_id
+        } else {
+            SandboxId(request.sandbox_id.clone().expect("contextual Sandbox ID"))
+        };
+        if recorded_parent.is_some_and(|recorded| recorded != parent.as_str()) {
+            return Err(AgentLifecycleProvisioningError::Forbidden);
+        }
+        self.sandbox
+            .read(caller, &parent)
             .await
-            .map_err(validation::operation_error)?;
-        self.spawn_worker(record.id.clone());
-        Ok(Some(AgentLifecycleCreateReceipt {
-            id: record.id,
-            status: "provisioning".into(),
-        }))
+            .map_err(|error| match error {
+                SandboxServiceError::NotFound => AgentLifecycleProvisioningError::Forbidden,
+                error => sandbox_error(error),
+            })?;
+        Ok(())
+    }
+
+    pub(super) fn project_replay(
+        &self,
+        id: String,
+        phase: String,
+        terminal: Option<(u16, Vec<u8>)>,
+        shard_id: u16,
+    ) -> SubmissionOutcome {
+        if let Some((status, body)) = terminal {
+            tracing::debug!(operation = %id, status, "replaying terminal creation receipt");
+            return SubmissionOutcome::Terminal { id, status, body };
+        }
+        self.in_flight(id, phase, shard_id)
+    }
+
+    pub(super) fn in_flight(&self, id: String, status: String, shard_id: u16) -> SubmissionOutcome {
+        self.creation_wake.notify_one();
+        tracing::debug!(operation = %id, %status, shard_id, "creation scheduler notified after durable admission");
+        SubmissionOutcome::InFlight(AgentLifecycleCreateReceipt { id, status })
     }
 
     pub(super) async fn check_capacity(
@@ -61,7 +135,8 @@ impl InlineAgentLifecycle {
         caller: &Caller,
         request: &AgentLifecycleCreateRequest,
         key: &str,
-    ) -> Result<Option<AgentLifecycleCreateReceipt>, AgentLifecycleProvisioningError> {
+        submission: Option<&layer1_public::rest::creation_outcomes::Submission>,
+    ) -> Result<Option<SubmissionOutcome>, SubmissionError> {
         if request.sandbox_id.is_some() || request.workspace_id.is_some() {
             return Ok(None);
         }
@@ -70,14 +145,28 @@ impl InlineAgentLifecycle {
             return Ok(None);
         }
         // Another caller with this exact intent may have committed during the read.
-        if let Some(receipt) = self.replay_receipt(caller, request, key, None).await? {
+        if let Some(receipt) = self
+            .replay_receipt(caller, None, request, key, submission)
+            .await?
+        {
             return Ok(Some(receipt));
         }
         Err(AgentLifecycleProvisioningError::SandboxLimitReached {
             limit: capacity.limit,
             live: capacity.live,
             quota_usage: Some(capacity.quota_usage()),
-        })
+        }
+        .into())
+    }
+}
+
+pub(super) fn ingress_replay_error(error: layer2_core::StoreError) -> SubmissionError {
+    match error {
+        layer2_core::StoreError::RevisionConflict { .. } => {
+            tracing::debug!("creation replay rejected a changed request");
+            SubmissionError::PayloadMismatch
+        }
+        error => validation::operation_error(error).into(),
     }
 }
 
@@ -100,7 +189,31 @@ pub(super) fn sandbox_admission_error(
 }
 
 impl InlineAgentLifecycle {
+    #[cfg(test)]
     pub(super) async fn admit_operation(
+        &self,
+        caller: &Caller,
+        context: Option<&CallerContext>,
+        delegated_credential: Option<&str>,
+        request: AgentLifecycleCreateRequest,
+        submission: (
+            &str,
+            Option<layer1_public::rest::creation_outcomes::Submission>,
+        ),
+        instructions: &str,
+    ) -> Result<CreateResult, SubmissionError> {
+        self.admit_operation_in_parent(
+            caller,
+            context,
+            delegated_credential,
+            request,
+            submission,
+            (instructions, None),
+        )
+        .await
+    }
+
+    pub(super) async fn admit_operation_in_parent(
         &self,
         caller: &Caller,
         context: Option<&CallerContext>,
@@ -110,8 +223,8 @@ impl InlineAgentLifecycle {
             &str,
             Option<layer1_public::rest::creation_outcomes::Submission>,
         ),
-        instructions: &str,
-    ) -> Result<CreateResult, AgentLifecycleProvisioningError> {
+        (instructions, parent): (&str, Option<SandboxId>),
+    ) -> Result<CreateResult, SubmissionError> {
         use crate::store::LifecycleCreateError;
         use layer2_core::released_runtime::ReleasedLane;
 
@@ -192,7 +305,7 @@ impl InlineAgentLifecycle {
                 .create_with_submission(
                     &caller.subject,
                     idempotency_key,
-                    input,
+                    (input, parent.clone()),
                     submission.clone(),
                     captured.as_ref().zip(lane),
                 )
@@ -204,10 +317,15 @@ impl InlineAgentLifecycle {
                     }
                     tokio::task::yield_now().await;
                 }
-                result => return result.map_err(validation::creation_error),
+                result => {
+                    return result.map_err(|error| match error {
+                        LifecycleCreateError::Store(error) => ingress_replay_error(error),
+                        error => validation::creation_error(error).into(),
+                    })
+                }
             }
         }
-        Err(AgentLifecycleProvisioningError::Unavailable)
+        Err(AgentLifecycleProvisioningError::Unavailable.into())
     }
 }
 

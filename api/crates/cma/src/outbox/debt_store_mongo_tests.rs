@@ -1,5 +1,7 @@
 //! Replica-set contracts for the outbox repository.
 
+#[path = "../store/outbox_debts/review_mongo_tests.rs"]
+mod review;
 use std::time::Duration;
 
 use crate::store::outbox_debts::*;
@@ -101,7 +103,20 @@ impl Fixture {
         self.sandboxes().insert_one(doc! {
             "_id": origin.sandbox_id.as_str(), "status": status, "owner": origin.owner_id.as_str(),
             "op_lease": lease(origin, kind), "revision": 1_i64, "owner_slot_released": status == "retiring",
+            "owner_slot_release_origin": {"op_id": &origin.op_id, "op_fence": origin.op_fence as i64},
         }).await.unwrap();
+    }
+
+    async fn put_retirement_groups(&self, origin: &Origin, groups: &ExpectedDebtGroups) {
+        self.sandboxes()
+            .update_one(
+                doc! {"_id": origin.sandbox_id.as_str()},
+                doc! {"$set": {
+                    "retirement_expected_debt_groups": mongodb::bson::serialize_to_document(groups).unwrap(),
+                }},
+            )
+            .await
+            .unwrap();
     }
 
     async fn transition(
@@ -768,6 +783,7 @@ async fn d1_outbox_never_reserved_requires_native_mint_guard() {
         },
         home: no_effect(),
     };
+    fixture.put_retirement_groups(&retire, &expected).await;
     let mut session = fixture.tx().await;
     let retirement = fixture
         .store
@@ -1284,6 +1300,7 @@ async fn d1_outbox_malformed_native_targets_cannot_dispatch_or_close_gates() {
         channel: group(CHANNEL),
         home: group(HOME),
     };
+    fixture.put_retirement_groups(&origin, &expected).await;
     let mut session = fixture.tx().await;
     let retirement = fixture
         .store
@@ -1484,6 +1501,7 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
         home: no_effect(),
     };
     payable(&fixture, &origin, channel).await;
+    fixture.put_retirement_groups(&origin, &expected).await;
     let mut session = fixture.tx().await;
     let open = fixture
         .store
@@ -1514,16 +1532,21 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
         else {
             panic!("expected claim")
         };
+        let outcome = AttemptResult::Settled {
+            evidence_id: "fixture-receipt".into(),
+        };
+        review::assert_intervening_settlement_preserved(
+            &fixture,
+            &claim,
+            &candidate.debt_key,
+            now,
+            outcome.clone(),
+        )
+        .await;
         assert_eq!(
             fixture
                 .store
-                .finish_claim(
-                    &claim,
-                    AttemptResult::Settled {
-                        evidence_id: "fixture-receipt".into()
-                    },
-                    now
-                )
+                .finish_claim(&claim, outcome, now)
                 .await
                 .unwrap(),
             WriteDisposition::Applied(OutboxStatus::Settled)
@@ -1558,6 +1581,7 @@ async fn d1_outbox_no_effect_requires_every_scoped_retirement_proof() {
         channel: group(1),
         home: group(2),
     };
+    fixture.put_retirement_groups(&origin, &expected).await;
     let proofs = kinds
         .into_iter()
         .zip(&ids)
@@ -1608,265 +1632,7 @@ async fn d1_outbox_no_effect_requires_every_scoped_retirement_proof() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
-    let fixture = Fixture::open().await;
-    fixture.migrate().await;
-    let retire = origin("sandbox-migrated-home", 8);
-    fixture
-        .put_parent(&retire, "retiring", "retire_sandbox")
-        .await;
-    let proofs = [CREDENTIAL, CHANNEL].map(|kind| RetirementNoEffectProof {
-        evidence_id: "fixture-no-owned-effect".into(),
-        kind,
-        owner_id: retire.owner_id.clone(),
-        sandbox_id: retire.sandbox_id.clone(),
-        op_id: retire.op_id.clone(),
-        origin_fence: retire.op_fence,
-    });
-    fixture
-        .sandboxes()
-        .update_one(
-            doc! {"_id": retire.sandbox_id.as_str()},
-            doc! {"$set": {
-                "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&proofs).unwrap(),
-            }},
-        )
-        .await
-        .unwrap();
-    let key = migration::debt_key(retire.sandbox_id.as_str(), HOME.as_str(), 7);
-    fixture
-        .rows()
-        .insert_one(doc! {
-            "_id": &key, "debt_key": &key, "sandbox_id": retire.sandbox_id.as_str(),
-            "owner_id": retire.owner_id.as_str(), "op_fence": 7_i64, "kind": HOME.as_str(),
-            "shard_id": i32::from(retire.shard_id()), "status": "pending", "payload": {},
-            "attempts": 0_i64, "next_attempt_at_ms": 1_i64, "created_at_ms": 1_i64,
-        })
-        .await
-        .unwrap();
-
-    let groups = ExpectedDebtGroups {
-        credential: no_effect(),
-        channel: no_effect(),
-        home: ExpectedDebtGroup::Debts {
-            debts: vec![DebtRef {
-                key: key.clone(),
-                kind: HOME,
-                origin_fence: 7,
-            }],
-        },
-    };
-    fn replace(payload: &mut Document, path: &str, value: &str) {
-        let (field, remaining) = path.split_once('.').unwrap_or((path, ""));
-        if remaining.is_empty() {
-            payload.insert(field, value);
-        } else {
-            replace(payload.get_document_mut(field).unwrap(), remaining, value);
-        }
-    }
-
-    let scope =
-        layer3_adapter::HomeVolumeScope::from_authority("fixture-store", &["fixture-scope"])
-            .unwrap();
-    let home_request = layer3_adapter::HomeVolumeRequest {
-        volume_id: "fixture-volume".into(),
-        sandbox_id: retire.sandbox_id.to_string(),
-        policy: layer3_adapter::HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "fixture-storage".into(),
-            capacity_gib: 1,
-            template_name: "fixture-template".into(),
-            template_generation: "fixture-generation".into(),
-        },
-        scope: Some(scope.clone()),
-    };
-    let mut request = mongodb::bson::serialize_to_document(&home_request).unwrap();
-    let request_digest = home_request.computed_sha256();
-    request.extend(doc! {
-        "owner": FIXTURE_OWNER, "storage_reference": "fixture-home",
-        "storage_generation": "fixture-generation", "request_sha256": &request_digest,
-    });
-    let complete = doc! {
-        "legacy_home": {
-            "request": &request,
-            "receipt": {"volume_id": "fixture-volume", "sandbox_id": retire.sandbox_id.as_str(),
-                "owner_id": FIXTURE_OWNER, "request_sha256": &request_digest,
-                "scope": mongodb::bson::serialize_to_bson(&scope).unwrap(),
-                "storage_reference": "fixture-home", "storage_generation": "fixture-generation"},
-        },
-        "home_pvc": "fixture-home",
-    };
-    let mut cases = vec![
-        ("empty payload", doc! {}, false),
-        ("home request and receipt agree", complete.clone(), true),
-        (
-            "U4b runtime only",
-            doc! {"legacy_runtime": {
-                "runtime_id": "fixture-runtime", "runtime_version": "fixture-image",
-                "provision_generation": 2_i64, "bound_at": "2026-01-01T00:00:00Z",
-            }},
-            true,
-        ),
-        (
-            "U4b reservation only",
-            doc! {"legacy_runtime_provision": {
-                "operation_id": "fixture-provision", "generation": 3_i64,
-            }},
-            true,
-        ),
-    ];
-    for (field, contradictory_value) in [
-        ("legacy_home.request.sandbox_id", "sandbox-foreign"),
-        ("legacy_home.receipt.sandbox_id", "sandbox-foreign"),
-        ("legacy_home.request.owner", "owner-foreign"),
-        ("legacy_home.receipt.owner_id", "owner-foreign"),
-        ("legacy_home.receipt.volume_id", "volume-foreign"),
-        ("legacy_home.receipt.storage_reference", "home-foreign"),
-        ("home_pvc", "home-foreign"),
-        (
-            "legacy_home.receipt.storage_generation",
-            "generation-foreign",
-        ),
-        ("legacy_home.receipt.scope", "scope-foreign"),
-        ("legacy_home.receipt.request_sha256", "digest-foreign"),
-    ] {
-        let mut payload = complete.clone();
-        replace(&mut payload, field, contradictory_value);
-        cases.push((field, payload, false));
-    }
-    let mut false_digest = complete;
-    let invalid_digest = "b".repeat(64);
-    replace(
-        &mut false_digest,
-        "legacy_home.request.request_sha256",
-        &invalid_digest,
-    );
-    replace(
-        &mut false_digest,
-        "legacy_home.receipt.request_sha256",
-        &invalid_digest,
-    );
-    cases.push((
-        "both digests contradict canonical request",
-        false_digest,
-        false,
-    ));
-
-    let native_request = layer3_adapter::HomeVolumeRequest {
-        policy: layer3_adapter::HomeVolumePolicy {
-            mode: layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2,
-            template_name: String::new(),
-            template_generation: String::new(),
-            ..home_request.policy.clone()
-        },
-        ..home_request
-    };
-    let home = mongodb::bson::serialize_to_document(&native_request).unwrap();
-    let claim_request = doc! {
-        "home": &home, "runtime_generation": 7_i64,
-        "pool": {
-            "name": "fixture-pool", "uid": "pool-uid", "template_name": "fixture-template",
-            "template_uid": "template-uid", "config_sha256": "c".repeat(64),
-            "spec": {"image": {"uri": "fixture-image", "labels": {}},
-                "cpu_millis": 1, "memory_mib": 1, "home": home.get_document("policy").unwrap()},
-            "pod_policy": {"service_account": "fixture-runtime", "image_pull_secrets": []},
-        },
-    };
-    let claim = doc! {"request": &claim_request, "name": "fixture-claim", "uid": "claim-uid",
-    "resource_version": "1", "sandbox_name": "fixture-member"};
-    let native = doc! {
-        "home_pvc": "home-fixture-member",
-        "legacy_home": {"request": &home,
-            "native_pool": {"request": &claim_request, "claim": &claim,
-                "cleanup": {"request": &claim_request, "claim": &claim,
-                    "members": [{"name": "fixture-member", "uid": "member-uid", "pvc_uid": "fixture-pvc"}]}},
-            "receipt": {"volume_id": "fixture-volume", "request_sha256": native_request.computed_sha256(),
-                "storage_reference": "home-fixture-member", "storage_generation": "fixture-pvc",
-                "native_authority": {"claim": &claim, "sandbox_uid": "member-uid", "pvc_uid": "fixture-pvc"}},
-        },
-    };
-    cases.push((
-        "native request, pool, claim and receipt agree",
-        native.clone(),
-        true,
-    ));
-    for (field, contradictory_value) in [
-        (
-            "legacy_home.native_pool.request.home.volume_id",
-            "volume-foreign",
-        ),
-        ("legacy_home.native_pool.cleanup.claim.uid", "claim-foreign"),
-        (
-            "legacy_home.receipt.native_authority.claim.uid",
-            "claim-foreign",
-        ),
-        (
-            "legacy_home.receipt.native_authority.claim.name",
-            "claim-foreign",
-        ),
-        (
-            "legacy_home.receipt.native_authority.claim.sandbox_name",
-            "member-foreign",
-        ),
-        (
-            "legacy_home.receipt.native_authority.claim.request.home.scope",
-            "scope-foreign",
-        ),
-        (
-            "legacy_home.receipt.native_authority.claim.request.pool.uid",
-            "pool-foreign",
-        ),
-        (
-            "legacy_home.receipt.native_authority.pvc_uid",
-            "pvc-foreign",
-        ),
-        (
-            "legacy_home.receipt.native_authority.sandbox_uid",
-            "member-foreign",
-        ),
-    ] {
-        let mut payload = native.clone();
-        replace(&mut payload, field, contradictory_value);
-        cases.push((field, payload, false));
-    }
-
-    for (case, payload, valid) in cases {
-        fixture.rows().update_one(doc! {"_id": &key}, doc! {
-            "$set": {"status": "pending", "payload": &payload}, "$unset": {"settlement": ""},
-        }).await.unwrap();
-        let candidates = fixture
-            .store
-            .due_in(&[retire.shard_id()], 1, 1)
-            .await
-            .unwrap();
-        let expected = if valid {
-            DebtPayload::MigratedHome(payload)
-        } else {
-            DebtPayload::Invalid(AttemptError::InvalidPayload)
-        };
-        assert_eq!(candidates[0].payload, expected, "{case}");
-        fixture.rows().update_one(doc! {"_id": &key}, doc! {"$set": {
-            "status": "settled", "settlement": {"at_ms": 2_i64, "evidence_id": "fixture-receipt"},
-        }}).await.unwrap();
-
-        let mut session = fixture.tx().await;
-        let retirement = fixture
-            .store
-            .settled_for_fence(&mut session, &retire, &groups)
-            .await
-            .unwrap();
-        let owner = fixture
-            .store
-            .settled_for_owner(&mut session, &retire.owner_id)
-            .await
-            .unwrap();
-        assert_eq!(retirement.is_closed(), valid, "{case}");
-        assert_eq!(owner, retirement, "{case}");
-        if !valid {
-            assert_eq!(retirement.unresolved, std::slice::from_ref(&key));
-        }
-        session.abort_transaction().await.unwrap();
-    }
-    fixture.cleanup().await;
+    review::assert_migrated_home_requires_original_allocation_evidence().await;
 }
 
 #[tokio::test]

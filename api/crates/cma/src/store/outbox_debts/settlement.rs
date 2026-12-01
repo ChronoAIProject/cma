@@ -1,4 +1,6 @@
+use super::row_state::{guard_resolution, linked_guard_matches, source_guard, validate_state};
 use super::worker::kind;
+use super::writer::reference_matches_retirement;
 use super::*;
 
 fn read_payload(row: &Document) -> Result<&Document, WriterError> {
@@ -15,16 +17,40 @@ fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
     };
     integer(settlement, "at_ms")?;
     string(settlement, "evidence_id")?;
-    let payload = super::worker::decode_payload(row, kind(row)?, native_origin(row)?.as_ref());
-    Ok(payload.is_ok_and(|payload| {
-        !matches!(
-            payload,
-            DebtPayload::MigratedCredential {
-                unobserved: true,
-                ..
-            }
-        )
-    }))
+    let payload = super::row_state::decode_payload(row, kind(row)?, native_origin(row)?.as_ref());
+    Ok(match payload {
+        Ok(DebtPayload::HomeReservation(reservation)) => {
+            let Some(finality) = optional_document(settlement, "reservation_finality")?
+                .map(decode::<HomeReservationFinality>)
+                .transpose()?
+            else {
+                return Ok(false);
+            };
+            string(settlement, "evidence_id")? == finality.evidence_id
+                && super::row_state::validate_reservation_finality(&reservation, &finality).is_ok()
+        }
+        Ok(DebtPayload::MigratedCredential {
+            unobserved: true, ..
+        })
+        | Err(_) => false,
+        Ok(DebtPayload::HomeGroup(targets)) => settlement
+            .get_array("home_group_finality")
+            .ok()
+            .and_then(|proof| {
+                mongodb::bson::deserialize_from_bson::<Vec<HomeReleaseFinality>>(Bson::Array(
+                    proof.clone(),
+                ))
+                .ok()
+            })
+            .is_some_and(|proof| {
+                super::worker::valid_home_group_finality(&targets, &proof)
+                    && settlement.get_str("evidence_id").ok() == Some(proof[0].evidence_id.as_str())
+            }),
+        Ok(_) => {
+            !settlement.contains_key("reservation_finality")
+                && !settlement.contains_key("home_group_finality")
+        }
+    })
 }
 
 pub(super) fn prepared(row: &Document) -> Result<Option<PreparedMintIdentity>, WriterError> {
@@ -37,18 +63,74 @@ pub(super) fn prepared(row: &Document) -> Result<Option<PreparedMintIdentity>, W
     Ok(prepared)
 }
 
-fn guard_resolution(row: &Document) -> Result<Option<GuardResolution>, WriterError> {
-    optional_document(row, "guard_resolution")?
-        .map(decode)
-        .transpose()
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetirementPreemption {
+    predecessor_op_id: String,
+    predecessor_write_fence: u64,
+    retire_op_id: String,
+    retire_fence: u64,
+    reserved_debts: Vec<DebtRef>,
 }
 
 impl OutboxDebtStore {
+    async fn verify_guard_preemption(
+        &self,
+        tx: &mut ClientSession,
+        guard: &GuardRef,
+        retire: &Origin,
+        parent: &Document,
+    ) -> Result<(), WriterError> {
+        let first = guard.origin.write_fence + 1;
+        let Some(evidence) = optional_document(parent, "retirement_preemption")? else {
+            return if first == retire.op_fence {
+                Ok(())
+            } else {
+                Err(WriterError::Superseded)
+            };
+        };
+        let proof: RetirementPreemption = decode(evidence)?;
+        if proof.predecessor_op_id != guard.origin.op_id
+            || proof.predecessor_write_fence != guard.origin.write_fence
+            || proof.retire_op_id != retire.op_id
+            || proof.retire_fence != retire.op_fence
+        {
+            return Err(WriterError::Superseded);
+        }
+        let mut reserved = std::collections::BTreeSet::new();
+        for reference in proof.reserved_debts {
+            if !(first..retire.op_fence).contains(&reference.origin_fence) {
+                return Err(WriterError::Invalid("retirement reservation fence"));
+            }
+            let row = self
+                .read(tx, &reference.key)
+                .await?
+                .ok_or(WriterError::Missing)?;
+            verify_stored_identity(&row)?;
+            if native_origin(&row)?.is_some()
+                || kind(&row)? != reference.kind
+                || fence(&row)? != reference.origin_fence
+                || string(&row, "sandbox_id")? != retire.sandbox_id.as_str()
+                || string(&row, "owner_id")? != retire.owner_id.as_str()
+            {
+                return Err(WriterError::Invalid("retirement reservation identity"));
+            }
+            reserved.insert(reference.origin_fence);
+        }
+        if reserved.len() as u64 != retire.op_fence - first {
+            return Err(WriterError::Invalid(
+                "incomplete retirement reservation proof",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) async fn transfer(
         &self,
         tx: &mut ClientSession,
         guard: &GuardRef,
         retire: &Origin,
+        parent: &Document,
         targets: &[CredentialTarget],
         now_ms: i64,
     ) -> Result<RetireCredentialGroup, WriterError> {
@@ -74,7 +156,9 @@ impl OutboxDebtStore {
         let mut source_guard = None;
         let mut resolve = None;
         match (stat, resolution) {
-            (GUARD, None) if guard.origin.write_fence.checked_add(1) == Some(retire.op_fence) => {
+            (GUARD, None) => {
+                self.verify_guard_preemption(tx, guard, retire, parent)
+                    .await?;
                 if let Some(mint) = mint {
                     extra.push(mint);
                     source_guard = Some(guard.debt_key.as_str());
@@ -231,6 +315,18 @@ impl OutboxDebtStore {
         if status(row)? != SETTLED {
             return Ok(false);
         }
+        let origin = native_origin(row)?;
+        if validate_state(row, kind(row)?, origin.as_ref()).is_err() {
+            return Ok(false);
+        }
+        if let Some(source_key) = source_guard(row)? {
+            let Some(source) = self.read(tx, source_key).await? else {
+                return Ok(false);
+            };
+            if !linked_guard_matches(&source, row).unwrap_or(false) {
+                return Ok(false);
+            }
+        }
         match guard_resolution(row)? {
             Some(GuardResolution::GuardClearedOnSuccess) => {
                 let Some(successor) = optional_document(row, "retirement_successor")? else {
@@ -285,43 +381,20 @@ impl OutboxDebtStore {
         link: &RetireLink,
         successor_key: &str,
     ) -> Result<bool, WriterError> {
-        let Some(source_origin) = native_origin(source)? else {
-            return Ok(false);
-        };
         let Some(successor) = self.read(tx, successor_key).await? else {
             return Ok(false);
         };
-        verify_stored_identity(&successor)?;
-        if kind(source)? != CREDENTIAL || kind(&successor)? != CREDENTIAL {
-            return Ok(false);
-        }
         let Some(destination) = native_origin(&successor)? else {
             return Ok(false);
         };
-        let source_payload = read_payload(source)?;
-        let mint_key = source_origin.key_tree().credential_issuance_key();
-        let expected = prepared(source)?
-            .ok_or(WriterError::Invalid("transferred mint reservation"))?
-            .target(mint_key.as_str());
-        let Ok(DebtPayload::Credentials(targets)) =
-            super::worker::decode_payload(&successor, CREDENTIAL, Some(&destination))
-        else {
-            return Ok(false);
-        };
-        Ok(source_origin.op_fence < link.fence
-            && RetireLink::from(&destination) == *link
+        Ok(RetireLink::from(&destination) == *link
             && retirement.is_none_or(|retire| {
-                RetireLink::from(retire) == link.clone()
+                RetireLink::from(retire) == *link
                     && retire.resource == destination.resource
                     && retire.owner_id == destination.owner_id
                     && retire.sandbox_id == destination.sandbox_id
             })
-            && source_origin.resource == destination.resource
-            && source_origin.sandbox_id == destination.sandbox_id
-            && source_origin.owner_id == destination.owner_id
-            && source_payload.get_str("mint_op_id").ok() == Some(mint_key.as_str())
-            && successor.get_str("source_guard").ok() == Some(string(source, "_id")?)
-            && targets.contains(&expected)
+            && linked_guard_matches(source, &successor).unwrap_or(false)
             && external_settlement_is_valid(&successor)?)
     }
 
@@ -332,6 +405,14 @@ impl OutboxDebtStore {
         parent: &Document,
         expected: &ExpectedDebtGroups,
     ) -> Result<SettlementGate, WriterError> {
+        let sealed = optional_document(parent, "retirement_expected_debt_groups")?
+            .ok_or(WriterError::Invalid(
+                "missing sealed retirement debt groups",
+            ))
+            .and_then(decode::<ExpectedDebtGroups>)?;
+        if &sealed != expected {
+            return Err(WriterError::DuplicateConflict);
+        }
         let mut result = SettlementGate {
             missing: Vec::new(),
             unresolved: Vec::new(),
@@ -371,10 +452,7 @@ impl OutboxDebtStore {
                 }
             };
             for reference in references {
-                if reference.kind != kind_expected
-                    || reference.origin_fence > retire.op_fence
-                    || !digest(&reference.key)
-                {
+                if reference.kind != kind_expected || !digest(&reference.key) {
                     return Err(WriterError::Invalid("retirement debt reference"));
                 }
                 let Some(row) = self.read(tx, &reference.key).await? else {
@@ -385,6 +463,7 @@ impl OutboxDebtStore {
                     || string(&row, "sandbox_id")? != retire.sandbox_id.as_str()
                     || fence(&row)? != reference.origin_fence
                     || kind(&row)? != reference.kind
+                    || !reference_matches_retirement(&row, retire)?
                     || !self.reference_settled(tx, &row, Some(retire)).await?
                 {
                     result.unresolved.push(reference.key.clone());
@@ -415,86 +494,5 @@ impl OutboxDebtStore {
             }
         }
         Ok(result)
-    }
-
-    pub(super) async fn acknowledge_released_slots(
-        &self,
-        tx: &mut ClientSession,
-        owner: &SubjectId,
-    ) -> Result<u64, WriterError> {
-        nonempty(owner.as_str())?;
-        // The caller has already acquired the owner admission fence in this
-        // transaction. Reading its durable revision here binds the offset to
-        // that same owner serialization and refuses an ownerless shortcut.
-        let owner_ledger = self
-            .owner_admissions
-            .find_one(doc! {"_id": owner.as_str()})
-            .session(&mut *tx)
-            .await?
-            .ok_or(WriterError::Superseded)?;
-        if integer(&owner_ledger, "fence")? < 0 {
-            return Err(WriterError::Invalid("owner admission fence"));
-        }
-        let released = doc! {
-            "owner": owner.as_str(), "owner_slot_released": true,
-            "quota_release_acknowledgement": {"$exists": false},
-        };
-        let mut rows = self.sandboxes.find(released.clone())
-            .projection(doc! {"_id": 1, "op_lease": 1, "record.work.next_fence": 1, "revision": 1, "status": 1})
-            .session(&mut *tx).await?;
-        let mut acknowledged = 0;
-        while let Some(row) = rows.next(tx).await.transpose()? {
-            let id = string(&row, "_id")?;
-            let (fence, op_id) = match optional_document(&row, "op_lease")? {
-                Some(lease) => {
-                    let fence = fence(lease)?;
-                    match check_fence(&self.sandboxes, tx, id, fence).await? {
-                        FenceCheck::Current => {}
-                        FenceCheck::StaleFence => return Err(WriterError::StaleFence),
-                        FenceCheck::Superseded => return Err(WriterError::Superseded),
-                    }
-                    (signed(fence)?, Bson::from(string(lease, "op_id")?))
-                }
-                None => {
-                    // U4 publishes the released flag on historical Failed rows
-                    // and advances their old next_fence without an op lease.
-                    if string(&row, "status")? != "failed" {
-                        return Err(WriterError::Invalid("released slot authority"));
-                    }
-                    let work = row
-                        .get_document("record")
-                        .ok()
-                        .and_then(|record| record.get_document("work").ok())
-                        .ok_or(WriterError::Invalid("historical release fence"))?;
-                    let next = integer(work, "next_fence")?;
-                    if next <= 1 {
-                        return Err(WriterError::Invalid("historical release fence"));
-                    }
-                    (next - 1, Bson::Null)
-                }
-            };
-            let mut filter = released.clone();
-            filter.insert("_id", id);
-            filter.insert("revision", integer(&row, "revision")?);
-            filter.insert(
-                "op_lease",
-                row.get("op_lease").cloned().unwrap_or(Bson::Null),
-            );
-            let result = self
-                .sandboxes
-                .update_one(
-                    filter,
-                    doc! {"$set": {
-                        "quota_release_acknowledgement": {"origin_fence": fence, "op_id": op_id},
-                    }},
-                )
-                .session(&mut *tx)
-                .await?;
-            if result.matched_count != 1 {
-                return Err(WriterError::Superseded);
-            }
-            acknowledged += 1;
-        }
-        Ok(acknowledged)
     }
 }

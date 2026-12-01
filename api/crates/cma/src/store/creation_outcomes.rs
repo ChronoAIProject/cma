@@ -7,9 +7,10 @@ use layer1_public::rest::creation_outcomes::{
     self as contract, Backend, Begin, Identity, LookupRequest, Operation, Outcome, RefusalCode,
     ValidationRefusal,
 };
+use layer1_public::rest::AgentLifecycleCreateRequest;
 use layer2_core::{sandbox::store::CreationFence, StoreError, SubjectId};
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{doc, Bson, DateTime, Document},
     options::{IndexOptions, ReturnDocument},
     ClientSession, Collection, Database, IndexModel,
 };
@@ -21,13 +22,15 @@ use crate::{config::CreationOutcomesConfig, store::transaction_terminal::Guarded
 mod coverage;
 mod expiry;
 mod legacy;
-mod publication;
+pub(super) mod publication;
 mod reads;
 mod validation;
 pub(super) use publication::{
-    cancel_with_operation, cancellation_committed, link_operation, publish_sandbox,
-    refuse_with_operation,
+    cancel_with_operation, cancellation_committed, failure_update, link_operation, publish_sandbox,
+    refuse_with_operation, write_claimed_outcome,
 };
+
+pub(super) use crate::agent_lifecycle::TerminalReceipt;
 
 pub(super) const COLLECTION: &str = "sandbox_creation_proofs";
 const VERSION: i64 = schema::DOCUMENT_SCHEMA_VERSION;
@@ -199,8 +202,15 @@ impl CreationOutcomes {
         let Some(clock) = self.admit_day(period.day, session).await? else {
             return Ok(Begin::Closed);
         };
-        let generation = uuid::Uuid::new_v4().simple().to_string();
         let record_id = record_id(identity);
+        // The elected proof stores its generation once. Use the admission
+        // clock from the same transaction to separate successive incarnations.
+        let generation = contract::hash_fields(&[
+            "cma-creation-generation-v1",
+            &record_id,
+            &clock.timestamp_millis().to_string(),
+        ])[..32]
+            .to_owned();
         let result = CreationFence {
             record_id: record_id.clone(),
             generation: generation.clone(),
@@ -274,6 +284,75 @@ impl Backend for CreationOutcomes {
             "Sandbox creation lookup"
         );
         result
+    }
+
+    async fn admitted_bootstrap_key_has_different_payload(
+        &self,
+        identity: &Identity<'_>,
+        request: &AgentLifecycleCreateRequest,
+    ) -> Result<bool, StatusCode> {
+        use super::agent_lifecycle_operations::{LifecycleRecord, COLLECTION as OPERATIONS};
+        use crate::agent_lifecycle::payload_digest;
+
+        if identity.operation != Operation::AgentBootstrap
+            || identity.deployment != self.deployment()
+        {
+            return Ok(false);
+        }
+        let id = record_id(identity);
+        let Some(raw) = self
+            .records
+            .find_one(doc! {
+                "_id": &id, "owner": identity.owner.as_str(), "deployment": identity.deployment,
+                "operation": "agent_bootstrap", "document_schema_version": VERSION,
+            })
+            .max_time(IO_BUDGET)
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(false);
+        };
+        let proof: Record = mongodb::bson::deserialize_from_document(raw).map_err(unavailable)?;
+        let Some(operation_id) = proof.operation_id.as_deref() else {
+            return Ok(false);
+        };
+        let operations = majority_collection::<LifecycleRecord>(&self.database, OPERATIONS);
+        let Some(operation) = operations
+            .find_one(doc! {
+                "_id": operation_id, "owner": identity.owner.as_str(), "key": identity.key,
+                "document_schema_version": VERSION,
+            })
+            .max_time(IO_BUDGET)
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(false);
+        };
+        let (Some(wire), Some(fence)) = (&operation.creation_wire, &operation.creation_fence)
+        else {
+            return Ok(false);
+        };
+        let original = Identity {
+            wire_digest: &wire.digest,
+            ..*identity
+        };
+        let trusted = wire.deployment == identity.deployment
+            && fence.record_id == id
+            && fence.generation == proof.generation
+            && fence.epoch == proof.epoch
+            && contract::lower_hex(&proof.generation, 32)
+            && contract::lower_hex(operation_id, 32)
+            && original.period().is_ok_and(|period| {
+                period.is_some_and(|period| period.epoch == proof.epoch && period.day == proof.day)
+            })
+            && original.digest() == proof.identity;
+        if !trusted {
+            return Ok(false);
+        }
+        Ok(
+            payload_digest(&operation.input.request).map_err(unavailable)?
+                != payload_digest(request).map_err(unavailable)?,
+        )
     }
 
     async fn begin(&self, identity: &Identity<'_>) -> Result<Begin, StatusCode> {
@@ -371,6 +450,49 @@ fn unavailable<E>(_: E) -> StatusCode {
 
 fn driver(_: mongodb::error::Error) -> StoreError {
     StoreError::Unavailable("Sandbox creation evidence store is unavailable".into())
+}
+
+#[cfg(test)]
+async fn sandbox_store(store: &CreationOutcomes) -> super::MongoSandboxStore {
+    let mut sandboxes =
+        super::MongoSandboxStore::open(store.database.client(), store.database.name())
+            .await
+            .unwrap();
+    sandboxes.creation_writer_epoch = Some(store.config.epoch.clone());
+    sandboxes
+}
+
+#[cfg(test)]
+fn admission(
+    id: &str,
+    origin: layer2_core::sandbox::SandboxOrigin,
+    limit: u16,
+) -> layer2_core::sandbox::store::SandboxAdmission {
+    use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName};
+    let mut candidate = super::sandbox_admission_mongo_integration_tests::sandbox(id, "unused");
+    candidate.origin = origin;
+    let name = SandboxAdmissionName::Allocate(candidate.name.clone());
+    SandboxAdmission::new(candidate, name, limit, layer2_core::now_rfc3339()).unwrap()
+}
+
+#[cfg(test)]
+pub(super) use publication::routes;
+
+#[cfg(test)]
+pub(super) async fn routes_with_db(
+    store: &CreationOutcomes,
+    database: &Database,
+) -> publication::TestRoutes {
+    let mut operations = super::MongoAgentLifecycleStore::open(database)
+        .await
+        .unwrap();
+    operations.creation_writer_epoch = Some(store.config.epoch.clone());
+    operations.creation_terminal_settlement_enabled = store.config.terminal_settlement;
+    let operations = std::sync::Arc::new(operations);
+    let (routes, slots) =
+        crate::agent_lifecycle::creation_test_router(&store.database, operations.clone()).await;
+    let backend: std::sync::Arc<dyn Backend> = std::sync::Arc::new(store.clone());
+    (routes.layer(axum::Extension(backend)), operations, slots)
 }
 
 #[cfg(test)]

@@ -376,12 +376,26 @@ async fn pre_proof_manifest_reconciles_without_capturing_live_creation_evidence(
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replaying_it() {
-    let (_temp, store, request, bytes) = fixture().await;
+    let ((_temp, store, request, bytes), blobs) =
+        super::census_tests::prepare_document_source().await;
+
     store.admit(&request, &bytes).await.unwrap();
     let custody = Custody::default();
-    let historical = export::build(&store, &request, &bytes, &custody, None)
+    let receipt = export::publish(&store, &request, &bytes, &custody, Some(blobs.as_ref()))
         .await
         .unwrap();
+    let historical = verify::load(&custody, &receipt, &request, &bytes)
+        .await
+        .unwrap();
+    assert!(historical
+        .database
+        .iter()
+        .any(|row| !row.objects.is_empty()));
+    assert_eq!(historical.external.len(), 1);
+    assert_eq!(
+        custody.read(&historical.external[0].object).await.unwrap(),
+        b"# Retained source bytes"
+    );
     let before = custody.0.lock().unwrap().clone();
     let debts = store
         .database
@@ -428,7 +442,7 @@ async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replayi
             &request,
             &bytes,
             &custody,
-            None,
+            Some(blobs.as_ref()),
             &historical,
         )
         .await;
