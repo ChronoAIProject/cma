@@ -10,7 +10,7 @@ fn sandbox_snapshot() -> SandboxProfileSnapshot {
             runtime_image: None,
             cpu_millis: 1_000,
             memory_mib: 2_048,
-            service_scopes: vec![],
+            nyxid_services: vec![],
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,
