@@ -13,17 +13,25 @@ use layer2_core::ids::{SubjectId, WorkspaceId};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Workspace, WorkspaceStatus};
 
-pub(in crate::store) enum PreparedWorkspaceRemoval {
-    Complete(Workspace),
-    Paused(Box<PausedWorkspaceRemoval>),
+pub(in crate::store) struct PreparedWorkspaceRemoval {
+    workspace: Workspace,
+    paused: Option<Box<PausedWorkspaceRemoval>>,
 }
 
-pub(in crate::store) struct PausedWorkspaceRemoval {
-    pub(in crate::store) workspace: Workspace,
-    pub(in crate::store) lease: ActiveOpLease,
-    pub(in crate::store) parent: Sandbox,
-    pub(in crate::store) parent_fence: u64,
-    pub(in crate::store) children: RemovalChildren,
+impl PreparedWorkspaceRemoval {
+    fn complete(workspace: Workspace) -> Self {
+        Self {
+            workspace,
+            paused: None,
+        }
+    }
+}
+
+struct PausedWorkspaceRemoval {
+    lease: ActiveOpLease,
+    parent: Sandbox,
+    parent_fence: u64,
+    children: RemovalChildren,
 }
 
 pub(in crate::store) async fn prepare_removal(
@@ -52,7 +60,7 @@ pub(in crate::store) async fn prepare_removal(
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     if workspace.status == WorkspaceStatus::Removed {
-        return Ok(PreparedWorkspaceRemoval::Complete(workspace));
+        return Ok(PreparedWorkspaceRemoval::complete(workspace));
     }
     let parent_row = store
         .sandboxes
@@ -68,7 +76,7 @@ pub(in crate::store) async fn prepare_removal(
             Some("paused" | "retired")
         )
     {
-        return Ok(PreparedWorkspaceRemoval::Complete(workspace));
+        return Ok(PreparedWorkspaceRemoval::complete(workspace));
     }
     let parent_row = parent_row.ok_or(ApplyError::Domain(SandboxStoreError::SandboxNotReady))?;
     let parent = read_sandbox(&parent_row).map_err(ApplyError::Domain)?;
@@ -121,7 +129,7 @@ pub(in crate::store) async fn prepare_removal(
                 && children.can_settle_offline()
         }) else {
             if removing {
-                return Ok(PreparedWorkspaceRemoval::Complete(workspace));
+                return Ok(PreparedWorkspaceRemoval::complete(workspace));
             }
             return Err(ApplyError::Domain(
                 SandboxStoreError::WorkspaceRemovalSandboxPaused,
@@ -146,7 +154,7 @@ pub(in crate::store) async fn prepare_removal(
                     .as_ref()
                     .is_some_and(|lease| lease.phase != OpExecPhase::Executing))
     {
-        return Ok(PreparedWorkspaceRemoval::Complete(workspace));
+        return Ok(PreparedWorkspaceRemoval::complete(workspace));
     }
     if retired || paused_fence.is_some() {
         lock_offline_removal_records(store, &workspace, &parent, &children, session).await?;
@@ -154,75 +162,41 @@ pub(in crate::store) async fn prepare_removal(
         lock_sandbox(store, workspace.sandbox_id.as_str(), session).await?;
     }
     lock_workspace(store, &workspace, claimed, session).await?;
-    if let (true, Some(lease)) = (removing, &previous) {
-        return finish_or_stage_paused(
+    let lease = if removing {
+        previous.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?
+    } else {
+        crate::store::workspace_admission::commit::stage_workspace_removal(
             store,
             session,
-            workspace,
-            lease.clone(),
-            parent,
-            paused_fence,
-            children,
+            &mut workspace,
+            &document,
+            previous.as_ref(),
+            &children,
             now,
         )
-        .await;
-    }
-    let lease = crate::store::workspace_admission::commit::stage_workspace_removal(
-        store,
-        session,
-        &mut workspace,
-        &document,
-        previous.as_ref(),
-        &children,
-        now,
-    )
-    .await?;
-    finish_or_stage_paused(
-        store,
-        session,
-        workspace,
-        lease,
-        parent,
-        paused_fence,
-        children,
-        now,
-    )
-    .await
-}
-
-async fn finish_or_stage_paused(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    workspace: Workspace,
-    lease: ActiveOpLease,
-    parent: Sandbox,
-    paused_fence: Option<u64>,
-    children: RemovalChildren,
-    at: &str,
-) -> Result<PreparedWorkspaceRemoval, ApplyError> {
+        .await?
+    };
     if lease.op_kind != MajorOpKind::RemoveWorkspace {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     if let Some(parent_fence) = paused_fence {
-        return Ok(PreparedWorkspaceRemoval::Paused(Box::new(
-            PausedWorkspaceRemoval {
-                workspace,
+        return Ok(PreparedWorkspaceRemoval {
+            workspace,
+            paused: Some(Box::new(PausedWorkspaceRemoval {
                 lease,
                 parent,
                 parent_fence,
                 children,
-            },
-        )));
+            })),
+        });
     }
-    let workspace = if parent.status == SandboxStatus::Retired {
-        crate::store::workspace_admission::commit::settle_workspace_removal(
-            store, session, workspace, &lease, at,
+    if retired {
+        workspace = crate::store::workspace_admission::commit::settle_workspace_removal(
+            store, session, workspace, &lease, now,
         )
-        .await?
-    } else {
-        workspace
-    };
-    Ok(PreparedWorkspaceRemoval::Complete(workspace))
+        .await?;
+    }
+    Ok(PreparedWorkspaceRemoval::complete(workspace))
 }
 
 fn paused_parent_fence(row: &Document) -> Option<u64> {
@@ -283,12 +257,11 @@ pub(in crate::store) async fn apply_removal(
     claimed: Option<&Workspace>,
     mut scope: TransactionScope<'_>,
 ) -> Result<Workspace, ApplyError> {
-    let prepared = scope
+    let PreparedWorkspaceRemoval { workspace, paused } = scope
         .prepare_workspace_removal(store, id, owner, at, claimed)
         .await?;
-    let prepared = match prepared {
-        PreparedWorkspaceRemoval::Complete(workspace) => return Ok(workspace),
-        PreparedWorkspaceRemoval::Paused(prepared) => prepared,
+    let Some(prepared) = paused else {
+        return Ok(workspace);
     };
 
     stage_child_controls(
@@ -301,14 +274,14 @@ pub(in crate::store) async fn apply_removal(
     )
     .await?;
     let session = scope.release();
-    let children = read_removal_children(store, &prepared.workspace, session).await?;
+    let children = read_removal_children(store, &workspace, session).await?;
     if children.identities() != prepared.children.identities() || !children.is_terminal() {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     settle_paused_workspace_removal(
         store,
         session,
-        prepared.workspace,
+        workspace,
         &prepared.lease,
         &TombstoneParent {
             sandbox: &prepared.parent,
