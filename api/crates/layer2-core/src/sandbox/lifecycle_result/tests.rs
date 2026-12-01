@@ -34,7 +34,8 @@ fn exhausted_retirement_preserves_the_original_operation_and_reports_terminal_fa
     let failed = SandboxLifecycleResult::observe(&sandbox, Some(admitted), at(120), true).unwrap();
     assert_eq!(failed.state, SandboxLifecycleResultState::Failed);
     assert_eq!(failed.code, Some("retirement_retry_exhausted"));
-    assert_eq!(failed.blocked_retirement_step, Some("stop_agents"));
+    let payload = serde_json::to_value(&failed).unwrap();
+    assert!(payload.get("blocked_retirement_step").is_none());
     assert_eq!(failed.owner_slot_released, Some(false));
     assert!(!failed.continuing);
     assert_eq!(failed.retry_after_seconds, None);
