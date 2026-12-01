@@ -225,23 +225,39 @@ fn cleanup_and_terminal_intent_win_even_when_parent_is_failed() {
     assert_eq!(f.classify(), CapacityRecoveryDisposition::CleanupOnly);
 }
 
+fn agent_lease(kind: MajorOpKind, expires_at: &str) -> super::super::lifecycle::ActiveOpLease {
+    use super::super::lifecycle::ActiveOpLease;
+    let now_ms = i64::try_from(seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let expires_at_ms = i64::try_from(seconds_from_rfc3339(expires_at).unwrap()).unwrap() * 1_000;
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "capacity-original-operation".into(),
+        kind,
+        "original-worker".into(),
+        now_ms,
+    )
+    .unwrap();
+    lease.lease_until_ms = expires_at_ms;
+    lease
+}
+
 #[test]
 fn valid_old_lease_waits_expiry_and_malformed_lease_never_expires() {
     let mut f = Fixture::new();
-    f.agent.work.lease = Some(AgentWorkLease {
-        holder: "old-worker".into(),
-        fence: 7,
-        expires_at: LATER.into(),
-    });
+    let lease = agent_lease(MajorOpKind::StartAgent, LATER);
+    f.agent.hydrate_operation_lease(Some(lease.clone()));
     assert_eq!(f.classify(), CapacityRecoveryDisposition::LeaseActive);
     assert_eq!(
         f.context().classify(LATER),
         CapacityRecoveryDisposition::EvidenceRequired
     );
-    f.agent.work.lease.as_mut().unwrap().expires_at = "invalid".into();
+
+    let mut corrupted = lease.clone();
+    corrupted.lease_until_ms = -1;
+    f.agent.hydrate_operation_lease(Some(corrupted));
     assert_eq!(f.classify(), CapacityRecoveryDisposition::InvalidState);
-    f.agent.work.lease.as_mut().unwrap().expires_at = NOW.into();
-    f.agent.work.lease.as_mut().unwrap().fence = 8;
+    f.agent.hydrate_operation_lease(Some(lease));
+    f.agent.hydrate_operation_fence(2);
     assert_eq!(f.classify(), CapacityRecoveryDisposition::InvalidState);
 }
 
@@ -254,7 +270,8 @@ fn unrelated_failure_and_new_work_never_get_capacity_permission() {
         CapacityRecoveryDisposition::NotCapacityFailure
     );
     let mut f = Fixture::new();
-    f.agent.work.step = AgentWorkStep::DispatchFirstMessage;
+    f.agent
+        .hydrate_operation_lease(Some(agent_lease(MajorOpKind::Turn, NOW)));
     assert_eq!(
         f.classify(),
         CapacityRecoveryDisposition::NotCapacityFailure
@@ -266,7 +283,8 @@ fn unrelated_failure_and_new_work_never_get_capacity_permission() {
         f.classify(),
         CapacityRecoveryDisposition::NotCapacityFailure
     );
-    f.agent.work.step = AgentWorkStep::PublishConnection;
+    f.agent
+        .hydrate_operation_lease(Some(agent_lease(MajorOpKind::StartAgent, NOW)));
     assert_eq!(
         f.classify(),
         CapacityRecoveryDisposition::ContinueOriginalWork
@@ -344,7 +362,7 @@ fn first_message_outcome_survives_repeated_dry_runs_and_restart() {
             f.agent = serde_json::from_slice(&serde_json::to_vec(&f.agent).unwrap()).unwrap();
         }
         assert_eq!(f.agent.conversation.first_message, Some(first));
-        assert_eq!(f.agent.work.step, AgentWorkStep::None);
+        assert!(f.agent.work.is_settled());
     }
 }
 

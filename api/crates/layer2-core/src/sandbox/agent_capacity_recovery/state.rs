@@ -118,7 +118,7 @@ impl OriginalOpenReceipt {
             .then_some(receipt)
     }
 
-    pub(super) fn matches(&self, agent_id: &AgentId, conversation_id: &str) -> bool {
+    pub(in crate::sandbox) fn matches(&self, agent_id: &AgentId, conversation_id: &str) -> bool {
         if !valid_sha256(&self.request_sha256) || seconds_from_rfc3339(&self.completed_at).is_none()
         {
             return false;

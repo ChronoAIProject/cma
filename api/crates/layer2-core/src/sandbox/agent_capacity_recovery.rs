@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::AGENT_LOG_CAPACITY_FAILURE;
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, RuntimeBinding, Sandbox,
@@ -106,7 +107,7 @@ impl CapacityRecoveryPlan {
         let mut next = self.source.clone();
         next.revision = next.revision.checked_add(1).ok_or(D::InvalidState)?;
         next.work.next_fence = next.work.next_fence.checked_add(1).ok_or(D::InvalidState)?;
-        next.work.lease = None;
+        next.hydrate_operation_lease(None);
         next.updated_at = self.admitted_at.clone();
         // Do not schedule PublishConnection or DispatchFirstMessage here.
         // S4's atomic admission carries separate non-ready recovery work.
@@ -185,9 +186,8 @@ impl CapacityRecoveryContext<'_> {
             || agent.operation_lease().is_some_and(|lease| {
                 matches!(
                     lease.op_kind,
-                    super::lifecycle::MajorOpKind::StopAgent
-                        | super::lifecycle::MajorOpKind::DeleteAgent
-                ) || lease.phase == super::lifecycle::OpExecPhase::FencingRollback
+                    MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+                ) || lease.phase == OpExecPhase::FencingRollback
             })
             || matches!(
                 sandbox.status,
@@ -206,20 +206,21 @@ impl CapacityRecoveryContext<'_> {
         {
             return D::CleanupOnly;
         }
+        let lease = agent.operation_lease();
         let failed = agent.status == AgentStatus::Failed
             && agent
                 .failure
                 .as_ref()
-                .is_some_and(|f| f.class == AGENT_LOG_CAPACITY_FAILURE)
-            && agent.work.step == AgentWorkStep::None;
+                .is_some_and(|failure| failure.class == AGENT_LOG_CAPACITY_FAILURE)
+            && lease.is_none_or(|lease| lease.op_kind == MajorOpKind::StartAgent);
         let pending = agent.failure.is_none()
+            && lease.is_some_and(|lease| lease.op_kind == MajorOpKind::StartAgent)
             && matches!(
-                (agent.status, agent.work.step),
-                (AgentStatus::Starting, AgentWorkStep::PublishReady)
-                    | (
-                        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval,
-                        AgentWorkStep::PublishConnection
-                    )
+                agent.status,
+                AgentStatus::Starting
+                    | AgentStatus::Ready
+                    | AgentStatus::Working
+                    | AgentStatus::WaitingApproval
             );
         if !failed && !pending {
             return D::NotCapacityFailure;
@@ -270,18 +271,25 @@ impl CapacityRecoveryContext<'_> {
         {
             return D::ParentNotReady;
         }
-        // Invalid leases are corruption, never evidence that authority expired.
-        if let Some(lease) = &agent.work.lease {
-            if lease.holder.trim().is_empty()
-                || lease.fence == 0
-                || lease.fence >= agent.work.next_fence
+        if let Some(lease) = lease {
+            if lease.owner_member.trim().is_empty()
+                || lease.op_id.trim().is_empty()
+                || lease.originating_fence() == 0
+                || lease.originating_fence() > lease.op_fence
+                || lease.deadline_at_ms <= 0
+                || lease.lease_until_ms < 0
+                || lease.op_fence != agent.operation_fence()
             {
                 return D::InvalidState;
             }
-            match seconds_from_rfc3339(&lease.expires_at) {
-                None => return D::InvalidState,
-                Some(expires) if now < expires => return D::LeaseActive,
-                Some(_) => {}
+            let Some(now_ms) = now
+                .checked_mul(1_000)
+                .and_then(|milliseconds| i64::try_from(milliseconds).ok())
+            else {
+                return D::InvalidState;
+            };
+            if now_ms < lease.lease_until_ms {
+                return D::LeaseActive;
             }
         }
         // A parent lease is settled by its owner, even when its time has passed.

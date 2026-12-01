@@ -3,6 +3,7 @@ use super::{
     corrupt, receipt_belongs_to_agent, validate_receipt, Agent, AgentControlStoreError,
     AgentStatus, ControlReceipt, ControlRequest, ControlSnapshot, Document,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentRestartAcceptance, AgentStopReceipt};
 use layer2_core::sandbox::AgentStopReason;
 use layer2_core::seconds_from_rfc3339;
@@ -222,8 +223,35 @@ pub(super) fn validate_predecessor(
             &stop.operation_id
         }
     };
+    if restart_revision == agent.revision {
+        if let Some(evidence) = &predecessor.stop_evidence {
+            use crate::store::agent_control_transaction::restart::ACTIVE_RESTART_FIELD;
+
+            let accepted: AgentRestartAcceptance = row
+                .get(ACTIVE_RESTART_FIELD)
+                .cloned()
+                .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok())
+                .ok_or_else(invalid)?;
+            let lease: ActiveOpLease = row
+                .get("op_lease")
+                .cloned()
+                .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok())
+                .ok_or_else(invalid)?;
+            if agent.status != AgentStatus::Restarting
+                || accepted.worktree_id != agent.worktree_id
+                || !matches_acceptance(row, &accepted)
+                || lease.op_kind != MajorOpKind::RestartAgent
+                || lease.op_id != accepted.operation_id
+                || lease.op_fence < lease.originating_fence()
+                || lease.originating_fence() <= evidence.originating_fence
+            {
+                return Err(invalid());
+            }
+        } else if agent.status != AgentStatus::Starting {
+            return Err(invalid());
+        }
+    }
     if restart_revision > agent.revision
-        || (restart_revision == agent.revision && agent.status != AgentStatus::Starting)
         || agent.conversation.conversation_id.as_ref() != Some(&predecessor.conversation_id)
         || predecessor.conversation_id.trim().is_empty()
         || predecessor.provision_generation == 0
