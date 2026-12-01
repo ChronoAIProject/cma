@@ -97,7 +97,7 @@ mod tests {
     use super::*;
     use crate::sandbox::lifecycle::ActiveOpLease;
     use crate::sandbox::lifecycle_test_support::{agent, sandbox};
-    use crate::sandbox::{AgentStopReason, SandboxHome, SandboxNativePool};
+    use crate::sandbox::{AgentCleanupDebt, AgentStopReason, SandboxHome, SandboxNativePool};
     use layer3_adapter::agent_sandbox::*;
     use layer3_adapter::{
         HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
@@ -293,14 +293,10 @@ mod tests {
         ));
 
         let mut external_debt = child.clone();
-        external_debt.work.cleanup_debt.push(
-            serde_json::from_value(serde_json::json!({
-                "step": "dispatch_first_message",
-                "operation_id": "first",
-                "request_sha256": "c".repeat(64),
-            }))
-            .unwrap(),
-        );
+        external_debt.work.cleanup_debt.push(AgentCleanupDebt::open(
+            "unresolved-open".into(),
+            "c".repeat(64),
+        ));
         assert!(!missing_runtime_restart_teardown_is_eligible(
             &external_debt,
             &parent,
