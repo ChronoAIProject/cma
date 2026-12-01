@@ -1,7 +1,7 @@
 //! Contract-4 workspace effects run inside the supervisor's admitted operation
 //! and persistent-home writer guards. Publication rechecks the durable permit.
-use std::collections::BTreeSet;
-use std::fs::OpenOptions;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::AgentSlot;
 
-use super::Supervisor;
+use super::{agent::receipts::SlotBinding, Supervisor};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit};
 use crate::mutation_store::ProcessFilter;
@@ -109,29 +109,70 @@ impl Supervisor {
     ) -> Result<BTreeSet<AgentSlot>> {
         let requested = requested_slots(&request.agent_slots)?;
         let workspace = self.config.home.join(&request.name);
-        let live = self.agents.read().await;
-        for (slot, process) in live.iter() {
-            let owns = presence != Presence::Successor
-                && Path::new(&process.launch.cwd).starts_with(&workspace);
-            if owns != requested.contains(slot) {
+        let known = self.workspace_slot_bindings(request)?;
+        for (slot, owns) in &known {
+            if *owns != requested.contains(slot) {
                 return Err(lineage_error());
             }
         }
+        let live = self.agents.read().await;
+        for (slot, process) in live.iter() {
+            let in_workspace = Path::new(&process.launch.cwd).starts_with(&workspace);
+            match known.get(slot).copied() {
+                Some(true) if in_workspace && requested.contains(slot) => {}
+                Some(false)
+                    if !requested.contains(slot)
+                        && (!in_workspace || presence == Presence::Successor) => {}
+                None if !in_workspace && !requested.contains(slot) => {}
+                _ => return Err(lineage_error()),
+            }
+        }
         drop(live);
-        // Historical unresolved writers are never inferred to belong to an
-        // absent slot. The ledger admission and A5's strict stop validate
-        // current scope, and the post-stop inventory check closes the guard.
-        if self
-            .mutations
-            .active(ProcessFilter::Workspace(
-                workspace.to_string_lossy().into_owned(),
-            ))
-            .await?
-            && requested.is_empty()
+        // The historical projection has no canonical Workspace ID. Destructive
+        // admission must hold unresolved legacy rows rather than guess lineage.
+        if presence != Presence::Successor
+            && self
+                .mutations
+                .active(ProcessFilter::Workspace(
+                    workspace.to_string_lossy().into_owned(),
+                ))
+                .await?
         {
             return Err(unconfirmed());
         }
         Ok(requested)
+    }
+
+    fn workspace_slot_bindings(
+        &self,
+        request: &RemoveWorkspacePayload,
+    ) -> Result<BTreeMap<AgentSlot, bool>> {
+        let root = self.config.home.join(".cma/agents");
+        if !crate::agent_home::existing_parents_are_directories(&self.config.home, &root)? {
+            return Ok(BTreeMap::new());
+        }
+        let mut slots = BTreeMap::new();
+        let entries = fs::read_dir(&root).map_err(inventory_io)?;
+        for entry in entries {
+            let entry = entry.map_err(inventory_io)?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| lineage_error())?;
+            crate::paths::safe_component(&name, "workspace slot inventory")?;
+            if !entry.file_type().map_err(inventory_io)?.is_dir() {
+                return Err(lineage_error());
+            }
+            let slot = AgentSlot::new(name);
+            if let Some(binding) = SlotBinding::read(&self.config, &slot)? {
+                let owns = binding.workspace == request.workspace_id;
+                if owns && binding.worktree.workspace != request.name {
+                    return Err(lineage_error());
+                }
+                slots.insert(slot, owns);
+            }
+        }
+        Ok(slots)
     }
 
     /// Start one worker for this durable home. A weak reference lets runtime
@@ -215,4 +256,8 @@ fn unconfirmed() -> RuntimeError {
         "workspace_child_finality_unconfirmed",
         "workspace removal requires all owned child processes to be joined",
     )
+}
+
+fn inventory_io(error: std::io::Error) -> RuntimeError {
+    RuntimeError::unavailable("workspace_child_inventory_unavailable", error.to_string())
 }
