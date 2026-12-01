@@ -75,6 +75,7 @@ mod b3_mongo_contracts {
         active_successor: Option<u64>,
         suspended_generation: std::sync::Mutex<Option<u64>>,
         failed_reopen_slot: Option<AgentId>,
+        reopen_runtime: Option<layer3_adapter::RuntimeStatus>,
     }
 
     #[async_trait::async_trait]
@@ -139,6 +140,16 @@ mod b3_mongo_contracts {
                     agents: outcomes,
                 },
             ))
+        }
+
+        async fn runtime_status(
+            &self,
+            _: &RuntimeHandle,
+        ) -> layer3_adapter::Result<layer3_adapter::RuntimeStatus> {
+            Ok(self
+                .reopen_runtime
+                .clone()
+                .expect("fixture receiver status"))
         }
 
         async fn prepare_runtime_transition(
@@ -825,6 +836,7 @@ mod b3_mongo_contracts {
         .unwrap();
         let adapter = Arc::new(RetainedRuntimeObservation {
             failed_reopen_slot: Some(bad.clone()),
+            reopen_runtime: Some(observed.clone()),
             ..Default::default()
         });
         let worker = retained_worker(store.clone(), adapter).await;
