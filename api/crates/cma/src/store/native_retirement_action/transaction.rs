@@ -437,11 +437,9 @@ impl HistoricalObligations {
         {
             home.validate(&sandbox.id).map_err(child_error)?;
             native.extend(original_native_runtime_id(home));
-            if self.covers("legacy_home", home) {
-                continue;
-            }
+            let prior_home = self.covers("legacy_home", home);
             let targets = original_home_targets(home).map_err(child_error)?;
-            if targets.is_empty() {
+            if targets.is_empty() && !prior_home {
                 return Err(invalid());
             }
             for target in targets {
@@ -451,10 +449,11 @@ impl HistoricalObligations {
                             && operation_id == Some(&reservation.operation_id)
                     });
                 }
-                if !self
-                    .homes
-                    .iter()
-                    .any(|payload| retirement_home_payload_covers(payload, &target))
+                if !prior_home
+                    && !self
+                        .homes
+                        .iter()
+                        .any(|payload| retirement_home_payload_covers(payload, &target))
                     && !unpaid.contains(&target)
                 {
                     unpaid.push(target);

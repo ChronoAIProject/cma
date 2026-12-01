@@ -12,7 +12,7 @@ pub(super) async fn exercise_distinct_home_finality() {
     use layer2_core::sandbox_shard_id;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 
-    const NOW: i64 = 1_800_000_000_000;
+    use mongodb::bson::doc;
     let client = mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
@@ -62,19 +62,29 @@ pub(super) async fn exercise_distinct_home_finality() {
             superseded_at: sandbox.created_at.clone(),
         });
     store.create_sandbox(sandbox.clone()).await.unwrap();
+    let server_time = || async {
+        database
+            .run_command(doc! { "hello": 1 })
+            .await
+            .unwrap()
+            .get_datetime("localTime")
+            .unwrap()
+            .timestamp_millis()
+    };
+    let admitted_at = server_time().await;
     let request = RetireRequest {
         sandbox_id: &sandbox.id,
         owner: &sandbox.owner,
         op_id: "fixture-retire",
         member: "fixture-member",
-        now_ms: NOW,
+        now_ms: admitted_at,
     };
     let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap() else {
         panic!("expected a seal for two distinct original homes");
     };
     let writer = store.outbox_debts();
     let mut due = writer
-        .due_in(&[sandbox_shard_id(sandbox.id.as_str())], NOW, 10)
+        .due_in(&[sandbox_shard_id(sandbox.id.as_str())], admitted_at, 10)
         .await
         .unwrap();
     assert_eq!(due.len(), 1);
@@ -93,8 +103,14 @@ pub(super) async fn exercise_distinct_home_finality() {
             observed: None,
         })
         .collect();
+    let claimed_at = server_time().await;
     let ClaimOutcome::Claimed(claim) = writer
-        .claim_in(&candidate, "fixture-worker", NOW, NOW + 60_000)
+        .claim_in(
+            &candidate,
+            "fixture-worker",
+            claimed_at,
+            claimed_at + 60_000,
+        )
         .await
         .unwrap()
     else {
@@ -112,24 +128,28 @@ pub(super) async fn exercise_distinct_home_finality() {
             AttemptResult::HomeGroupSettled {
                 finality: finality[..1].to_vec()
             },
-            NOW
+            claimed_at
         )
         .await
         .is_err());
     assert_eq!(
         store
-            .publish_retirement(&target, NOW, Duration::from_secs(60))
+            .publish_retirement(&target, claimed_at, Duration::from_secs(60))
             .await
             .unwrap(),
         RetirementPublication::Pending
     );
     writer
-        .finish_claim(&claim, AttemptResult::HomeGroupSettled { finality }, NOW)
+        .finish_claim(
+            &claim,
+            AttemptResult::HomeGroupSettled { finality },
+            claimed_at,
+        )
         .await
         .unwrap();
     assert!(matches!(
         store
-            .publish_retirement(&target, NOW, Duration::from_secs(60))
+            .publish_retirement(&target, claimed_at, Duration::from_secs(60))
             .await
             .unwrap(),
         RetirementPublication::Retired { .. }
