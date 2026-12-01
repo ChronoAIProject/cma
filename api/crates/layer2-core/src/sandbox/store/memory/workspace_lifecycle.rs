@@ -121,31 +121,17 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         id: &WorkspaceId,
         caller: &crate::Caller,
         operation_id: &str,
-        now: String,
+        _now: String,
     ) -> Result<Workspace, SandboxStoreError> {
-        let mut state = self.lock();
-        let mut workspace = state
+        let state = self.lock();
+        let workspace = state
             .workspaces
             .get(id)
-            .cloned()
             .ok_or(SandboxStoreError::NotFound)?;
-        let parent = state
-            .sandboxes
-            .get(&workspace.sandbox_id)
-            .ok_or(SandboxStoreError::NotFound)?;
-        workspace.admit_prepare_recovery(
-            parent,
-            caller,
-            operation_id,
-            state.agents.values().any(|agent| agent.workspace_id == *id),
-            state
-                .worktrees
-                .values()
-                .any(|worktree| worktree.workspace_id == *id),
-            now,
-        )?;
-        state.workspaces.insert(id.clone(), workspace.clone());
-        Ok(workspace)
+        workspace
+            .prepare_recovery_replay(caller, operation_id)?
+            .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
+        Ok(workspace.clone())
     }
 
     async fn begin_workspace_removal(

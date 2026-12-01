@@ -17,7 +17,7 @@ fn failed(parent: &Sandbox) -> Workspace {
 }
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn mongo_prepare_recovery_atomic_replay_auth_and_original_data_retention() {
+async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_writes() {
     let (client, name, store) = database("prepare_recovery").await;
     let parent = sandbox(
         "sbx_recover",
@@ -37,50 +37,68 @@ async fn mongo_prepare_recovery_atomic_replay_auth_and_original_data_retention()
         SubjectId("foreign".into()),
         Authorization::new([Capability::UseOwnSandboxes]),
     );
-    assert!(matches!(
+    let operator = Caller::new(
+        SubjectId("operator".into()),
+        Authorization::new([Capability::ControlAnySandbox]),
+    );
+    assert_eq!(
         store
-            .begin_workspace_prepare_recovery(&original.id, &foreign, "foreign", NOW.into())
+            .begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into())
             .await,
-        Err(SandboxStoreError::NotFound)
-    ));
+        Err(SandboxStoreError::WorkspaceRecoveryConflict)
+    );
+    assert_eq!(
+        store.get_workspace(&original.id).await.unwrap(),
+        Some(original.clone())
+    );
+
+    let mut historical = original.clone();
+    historical
+        .admit_prepare_recovery(&parent, &owner, "first", false, false, NOW.into())
+        .unwrap();
+    store
+        .save_workspace(original.revision, historical.clone())
+        .await
+        .unwrap();
+    let read_document = || async {
+        store
+            .workspaces
+            .find_one(doc! {"_id": original.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let before = read_document().await;
     let (one, two) = tokio::join!(
         store.begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into()),
         store.begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into())
     );
-    let recovered = one.unwrap();
-    assert_eq!(recovered, two.unwrap());
-    assert_eq!(recovered.profile, original.profile);
-    assert_eq!(recovered.path, original.path);
-    assert_eq!(recovered.source, original.source);
-    assert_eq!(recovered.id, original.id);
+    assert_eq!(one.unwrap(), historical);
+    assert_eq!(two.unwrap(), historical);
+    for (actor, key) in [(&owner, "new"), (&operator, "first")] {
+        assert_eq!(
+            store
+                .begin_workspace_prepare_recovery(&original.id, actor, key, NOW.into())
+                .await,
+            Err(SandboxStoreError::WorkspaceRecoveryConflict)
+        );
+    }
     assert_eq!(
-        store.get_sandbox(&parent.id).await.unwrap().unwrap(),
-        parent
-    );
-    assert_eq!(
-        recovered
-            .work
-            .prepare_recovery
-            .as_ref()
-            .unwrap()
-            .attempts
-            .len(),
-        1
-    );
-    assert!(matches!(
         store
-            .begin_workspace_prepare_recovery(&original.id, &owner, "new", NOW.into())
+            .begin_workspace_prepare_recovery(&original.id, &foreign, "first", NOW.into())
             .await,
-        Err(SandboxStoreError::WorkspaceRecoveryConflict)
-    ));
+        Err(SandboxStoreError::NotFound)
+    );
     let restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert_eq!(
         restarted
             .begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into())
             .await
             .unwrap(),
-        recovered
+        historical
     );
+    assert_eq!(read_document().await, before);
+    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
     client.database(&name).drop().await.unwrap();
 }
 #[tokio::test]
