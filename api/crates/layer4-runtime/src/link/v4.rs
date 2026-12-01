@@ -20,9 +20,8 @@ use crate::{
 };
 
 use super::{
-    conversation::ownership_header,
     credential_identity,
-    ownership::{invalid_target, MutationTarget as Target},
+    ownership::{invalid_target, MutationOwner, MutationTarget as Target},
     respond, runtime_failure, IdentifiedPayload,
 };
 
@@ -406,12 +405,8 @@ where
 {
     let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
     supervisor.verify_mutation_runtime(&provenance.runtime)?;
-    let owner = ownership_header(&headers)?;
     let target = target.resolve(&supervisor, provenance)?;
-    if target.slot.is_none() && (owner.is_some() || provenance.workspace_id.is_some()) {
-        return Err(invalid_target());
-    }
-    let slot = target.slot;
+    let owner = MutationOwner::from_headers(&headers, provenance, target.slot)?;
     let mutation = Mutation {
         scope: target.scope,
         action,
@@ -441,12 +436,9 @@ where
     // Accepted work retains its permit on HTTP cancellation. The next attempt
     // must revalidate the receiver and current fence before reading its result.
     let result = tokio::spawn(async move {
-        let session = match slot {
-            Some(slot) => Some(supervisor.manager_ownership.session(&slot, owner).await?),
-            None => None,
-        };
+        let session = owner.session(&supervisor).await?;
         let payload = request.request;
-        let session = session.as_ref();
+        let session = Some(&session);
         match checks {
             Some(checks) => {
                 supervisor
