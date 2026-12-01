@@ -13,6 +13,14 @@ const row = {
   outcome: { status: 'succeeded' },
 };
 const recorded = '2026-01-02T03:04:05.123Z';
+const coverage = {
+  status: 'unknown',
+  scope: 'request_audit',
+  retention_days: 30,
+  policy_retained_from: recorded,
+  effective_retention_verified: false,
+  gaps: ['legacy_unknown', 'retention_boundary'],
+};
 
 it.each(['summary', 'full'] as const)(
   'Activity %s page preserves recorded time, server order and old rows',
@@ -40,6 +48,14 @@ it.each(['summary', 'full'] as const)(
       ? admin.listActivitySummary(options)
       : admin.listActivity(options));
     expect(page).toEqual({ items, next: 'opaque-next' });
+    t.answer({ items, next: null, coverage });
+    expect(await (view === 'summary' ? admin.listActivitySummary() : admin.listActivity())).toEqual(
+      {
+        items,
+        next: null,
+        coverage,
+      },
+    );
     expect(Object.fromEntries(new URL(t.calls[0]!.url).searchParams)).toEqual({
       ...(view === 'summary' ? { view } : {}),
       actor: options.actor,
@@ -86,6 +102,8 @@ describe('Activity summary contract', () => {
       expect(() => admin.listActivitySummary({ limit })).toThrow(ValidationError);
     expect(t.calls).toHaveLength(0);
     t.answer({ items: [{ ...row, outcome: { status: 'unknown' } }], next: null });
+    await expect(admin.listActivitySummary()).rejects.toBeInstanceOf(ProtocolError);
+    t.answer({ items: [row], next: null, coverage: { ...coverage, retention_days: 0 } });
     await expect(admin.listActivitySummary()).rejects.toBeInstanceOf(ProtocolError);
   });
 
