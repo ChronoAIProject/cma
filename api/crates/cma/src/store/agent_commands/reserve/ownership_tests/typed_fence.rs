@@ -329,6 +329,113 @@ async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
     assert!(ready.conversation.active_turn.is_none());
     f.cleanup().await;
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn pause_turn_settlement_preserves_the_other_command() {
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentStatus};
+
+    let f = Fixture::new().await;
+    let (agent_id, Request::Targeted(intent)) = Request::prepare(&f.store, Kind::Targeted).await
+    else {
+        unreachable!();
+    };
+    let control = f.store.reserve_targeted_control(*intent).await.unwrap();
+    let other = f
+        .store
+        .get_command(&control.binding.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let previous = f.store.get_agent(&agent_id).await.unwrap().unwrap();
+    let cutoff = AgentLogEntry {
+        agent_id: agent_id.clone(),
+        seq: previous.conversation.last_seq + 1,
+        appended_at: layer2_core::now_rfc3339(),
+        kind: AgentLogKind::TurnInterrupted {
+            turn_sequence: control.binding.turn_sequence,
+        },
+    };
+    let pause = ActiveOpLease::successor(
+        None,
+        "pause-contract".into(),
+        MajorOpKind::PauseSandbox,
+        "member".into(),
+        10,
+    )
+    .unwrap();
+    let mut paused = previous.clone();
+    paused
+        .transition(AgentStatus::Paused, cutoff.appended_at.clone(), None)
+        .unwrap();
+    paused.conversation.active_turn = None;
+    paused.conversation.operation = None;
+    paused.conversation.last_seq = cutoff.seq;
+    let mut fields = crate::store::agents::agent_replacement_fields(&paused).unwrap();
+    fields.insert("last_seq", i64::try_from(cutoff.seq).unwrap());
+    let lease = mongodb::bson::serialize_to_document(&pause).unwrap();
+    let mut tx = f.store.client.start_session().await.unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    for (collection, id, mutation) in [
+        (
+            &f.store.sandboxes,
+            previous.sandbox_id.as_str(),
+            doc! {"$set": {"status": "pausing"}},
+        ),
+        (&f.store.agents, agent_id.as_str(), doc! {"$set": fields}),
+    ] {
+        assert_eq!(
+            preempt_with_fence(collection, &mut tx, id, lease.clone(), mutation)
+                .await
+                .unwrap(),
+            PreemptionOutcome::Applied {
+                fence: pause.op_fence
+            },
+        );
+    }
+    assert!(matches!(
+        f.store
+            .settle_pause_turn(&mut tx, &pause, &previous, pause.op_fence, &cutoff)
+            .await,
+        Err(crate::store::agent_commands::ApplyError::Domain(
+            CommandLedgerError::Conflict
+        )),
+    ));
+    f.store
+        .agent_log
+        .insert_one(crate::store::agent_log::log_document(&cutoff).unwrap())
+        .session(&mut tx)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        f.store
+            .settle_pause_turn(&mut tx, &pause, &previous, pause.op_fence, &cutoff)
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        commit_transaction(&mut tx).await,
+        CommitOutcome::Committed
+    ));
+    let source = f
+        .store
+        .get_command(&control.binding.response_command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source.status, AgentResponseStatus::Cancelled);
+    assert_eq!(
+        f.store
+            .get_command(&control.binding.command_id)
+            .await
+            .unwrap(),
+        Some(other)
+    );
+    f.cleanup().await;
+}
+
 async fn composed_pair_targeted_and_queue_admissions_retry_leaf_abort_case(kind: Kind) {
     exercise(kind, 1, &["TransientTransactionError"], false).await;
 }

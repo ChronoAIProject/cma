@@ -389,6 +389,7 @@ pub(super) async fn exercise_startup_release() {
     agent.capabilities = RuntimeCapabilities::new([
         RuntimeCapability::Conversation,
         RuntimeCapability::Interrupt,
+        RuntimeCapability::Usage,
     ]);
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
@@ -444,6 +445,16 @@ pub(super) async fn exercise_startup_release() {
         code: CommandFailureCode::RuntimeUnavailable,
         at: agent.updated_at.clone(),
     };
+    let mut failed_agent = agent.clone();
+    failed_agent
+        .transition(AgentStatus::Failed, failure.at.clone(), None)
+        .unwrap();
+    let mut fields = crate::store::agents::agent_replacement_fields(&failed_agent).unwrap();
+    fields.insert(
+        "startup_command",
+        mongodb::bson::serialize_to_bson(&command.receipt).unwrap(),
+    );
+    fields.insert("startup_command_hold", &hold);
     assert_eq!(
         transition_with_fence(
             &store.agents,
@@ -451,11 +462,7 @@ pub(super) async fn exercise_startup_release() {
             agent.id.as_str(),
             first.op_fence,
             "starting",
-            doc! {"$set": {
-                "status": "failed",
-                "startup_command": mongodb::bson::serialize_to_bson(&command.receipt).unwrap(),
-                "startup_command_hold": &hold,
-            }},
+            doc! {"$set": fields},
         )
         .await
         .unwrap(),
