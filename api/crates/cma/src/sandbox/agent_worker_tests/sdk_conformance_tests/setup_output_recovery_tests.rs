@@ -4,7 +4,6 @@ use layer2_core::sandbox::agent_io::{
     AgentCommand, AgentCommandService, AgentCommandStore, AgentResponseStatus, CommandSubmission,
     CommandSubmissionSource,
 };
-use layer2_core::sandbox::FirstMessagePurpose;
 use layer3_adapter::{
     PromptIdentity, RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate,
 };
@@ -12,6 +11,7 @@ use std::sync::atomic::AtomicU8;
 use tokio::sync::Notify;
 
 use super::super::active_recovery_tests::recorder;
+use super::super::first_message_cases::memory_ready_first_message;
 
 const SETUP: &str = "Report Workspace readiness";
 const APPEND: &str = "Reply to the owner";
@@ -24,32 +24,9 @@ async fn setup_output_conflict_releases_original_queued_append() {
 }
 
 async fn exercise_setup_output_conflict() {
-    let mut h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    h.now = SystemTime::now();
-    let mut agent = h
-        .admit_with_first_message("setup-recovery", vec![], Some(SETUP))
-        .await;
-    let revision = agent.revision;
-    agent.conversation.first_message.as_mut().unwrap().purpose = Some(FirstMessagePurpose::Setup);
-    agent.revision += 1;
-    h.store.save_agent(revision, agent.clone()).await.unwrap();
-    for _ in 0..5 {
-        h.run(&agent.id, SystemTime::now()).await;
-    }
-    let now = SystemTime::now();
-    let claimed = h
-        .store
-        .claim_agent_work(
-            &agent.id,
-            "agent-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(30)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(claimed.work.step, AgentWorkStep::DispatchFirstMessage);
-    let target = Harness::target(&claimed);
+    let (h, agent, original, fence) = memory_ready_first_message(SETUP).await;
+    let setup_id = original.envelope.command_id.clone();
+    let target = Harness::target(&agent);
     let store = Arc::new(recorder::Store {
         inner: h.store.clone(),
         cursor: 1,
@@ -87,8 +64,8 @@ async fn exercise_setup_output_conflict() {
             agent.id.clone(),
             target.conversation_id.clone(),
             target.runtime_generation,
-            claimed.work.lease.as_ref().unwrap().fence,
-            claimed.capabilities.clone(),
+            fence,
+            agent.capabilities.clone(),
             input,
             updates,
             DurableAgentUpdateRecorder::new(store.clone()),
@@ -99,10 +76,10 @@ async fn exercise_setup_output_conflict() {
     send.send(event).await.unwrap();
     store.entered.notified().await;
 
+    let first_worker = command_worker_for_startup(&h, "setup-command").await;
     let dispatch = tokio::spawn({
-        let worker = h.worker.clone();
-        let claimed = claimed.clone();
-        async move { worker.dispatch_first_message(claimed, now).await }
+        let setup_id = setup_id.clone();
+        async move { first_worker.run_scheduled(&setup_id).await }
     });
     setup_written.notified().await;
     let working = h.stored(&agent.id).await;
@@ -145,28 +122,41 @@ async fn exercise_setup_output_conflict() {
     send.closed().await;
     assert!(stale_acknowledgements.recv().await.is_none());
     assert!(!h.registry.target_is_attached(&target));
+    let bound = h.store.get_command(&setup_id).await.unwrap().unwrap();
+    assert_eq!(bound.receipt, original);
     assert_eq!(
-        h.stored(&agent.id).await.work.step,
-        AgentWorkStep::DispatchFirstMessage
+        bound.work.dispatch.as_ref().unwrap().turn_sequence,
+        setup_turn
     );
+
     release_writer.notify_one();
     dispatch.await.unwrap().unwrap();
     let recovering = h.stored(&agent.id).await;
-    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
-    assert!(recovering.work.lease.is_none());
     assert_eq!(recovering.conversation.active_turn, Some(setup_turn));
 
-    h.run(&agent.id, SystemTime::now()).await;
+    // Reconnect the same conversation. The new writer can receive the owner
+    // append only after recovered output settles the original setup turn.
+    let input = ConversationInputSender::spawn(1, |_| async { Ok(()) });
+    let (replayed, updates) = mpsc::channel(2);
+    let replacement = h
+        .registry
+        .attach(
+            agent.id.clone(),
+            target.conversation_id.clone(),
+            target.runtime_generation,
+            fence + 1,
+            agent.capabilities.clone(),
+            input,
+            updates,
+            h.updates.clone(),
+        )
+        .unwrap();
+    h.registry.publish_and_activate(&replacement).unwrap();
     let recovered = h.stored(&agent.id).await;
     assert_eq!(Harness::target(&recovered), target);
-    assert!(h.registry.resolve(&target).is_some());
     assert_eq!(recovered.conversation.active_turn, Some(setup_turn));
     let (event, mut ack) = output(&target, 1, None);
-    let slot = AgentSlot(agent.id.to_string());
-    h.backend
-        .send_agent_update(&h.runtime, &slot, event)
-        .await
-        .unwrap();
+    replayed.send(event).await.unwrap();
     assert_eq!(ack.recv().await.unwrap().cursor, 1);
     let terminal = ConversationUpdate::TurnEndedForPrompt {
         prompt_id: PromptIdentity::new(
@@ -177,20 +167,12 @@ async fn exercise_setup_output_conflict() {
         response: layer3_adapter::PromptResponse::new(layer3_adapter::TurnStopReason::EndTurn),
     };
     let (event, mut ack) = output(&target, 2, Some(terminal));
-    h.backend
-        .send_agent_update(&h.runtime, &slot, event)
-        .await
-        .unwrap();
+    replayed.send(event).await.unwrap();
     assert_eq!(ack.recv().await.unwrap().cursor, 2);
-    assert_eq!(
-        h.stored(&agent.id)
-            .await
-            .conversation
-            .first_message
-            .unwrap()
-            .state,
-        FirstMessageDelivery::Completed
-    );
+    command_worker.run_scheduled(&setup_id).await.unwrap();
+    let completed = h.store.get_command(&setup_id).await.unwrap().unwrap();
+    assert_eq!(completed.receipt, original);
+    assert_eq!(completed.status, AgentResponseStatus::Completed);
     for _ in 0..2 {
         command_worker.run_scheduled(&command_id).await.unwrap();
     }

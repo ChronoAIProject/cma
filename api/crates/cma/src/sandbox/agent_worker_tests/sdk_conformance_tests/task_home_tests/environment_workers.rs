@@ -45,7 +45,8 @@ pub(super) async fn drive_environment(
             .map(|lease| lease.expires_at.as_str());
         *phase = format!(
             "Sandbox {:?}, due {}, lease {lease:?}",
-            sandbox.work.step, sandbox.work.ready_at
+            sandbox.operation_lease().map(|lease| lease.op_kind),
+            sandbox.work.ready_at
         );
         if let Some(refusal) = refusal {
             // Preserve the typed refusal if a protected commit needs replay.
