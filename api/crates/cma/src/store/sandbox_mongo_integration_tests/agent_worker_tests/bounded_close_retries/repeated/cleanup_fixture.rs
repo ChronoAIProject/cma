@@ -47,13 +47,12 @@ pub(super) async fn position(f: &mut Fixture, step: AgentWorkStep) {
         to: AgentStatus::Stopped,
     });
     f.store.commit_agent_work(stopped.clone()).await.unwrap();
-    f.store
-        .schedule_agent_delete(AgentDeleteRequest {
-            target: AgentControlTarget::from(&stopped.agent),
-            requested_at: MINUTE.into(),
-        })
-        .await
-        .unwrap();
+    let mut pending_delete = stopped.agent;
+    pending_delete
+        .work
+        .schedule(AgentWorkStep::EnsureProcessClosed, MINUTE.into());
+    pending_delete.revision += 1;
+    replace_agent_fixture(&f.store, &pending_delete).await;
     f.agent = claim(&f.store, &f.agent.id, MINUTE).await;
     if step == AgentWorkStep::EnsureProcessClosed {
         return;

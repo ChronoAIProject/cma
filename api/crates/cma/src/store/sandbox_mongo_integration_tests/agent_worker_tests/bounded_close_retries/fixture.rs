@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use mongodb::event::cmap::CmapEvent;
 use mongodb::event::command::CommandEvent;
 
@@ -116,7 +117,11 @@ impl Fixture {
             store.agent_log.insert_many(rows).await.unwrap();
         }
         agent.conversation.last_seq = history;
-        agent.work.settle(NOW.into());
+        // Seed the retained close position that the bounded publication reader audits.
+        agent.requested_stop_reason = Some(AgentStopReason::Owner);
+        agent
+            .work
+            .schedule(AgentWorkStep::CloseProcess, MINUTE.into());
         agent.revision += 1;
         let mut fields = agent_replacement_fields(&agent).unwrap();
         fields.insert("last_seq", history as i64);
@@ -128,16 +133,6 @@ impl Fixture {
             )
             .await
             .unwrap();
-        store
-            .schedule_agent_stop(AgentStopRequest {
-                target: AgentControlTarget::from(&agent),
-                reason: AgentStopReason::Owner,
-                requested_at: MINUTE.into(),
-            })
-            .await
-            .unwrap();
-        let fenced = claim_interaction_fence(&store, &agent.id).await;
-        store.commit_agent_work(advance(&fenced)).await.unwrap();
         let store = store
             .prepare_bounded_admission(std::slice::from_ref(&agent.id))
             .await
@@ -199,11 +194,50 @@ impl Fixture {
 }
 
 pub(super) async fn claim(store: &MongoSandboxStore, id: &AgentId, at: &str) -> Agent {
-    store
-        .claim_agent_work(id, "worker", at.into(), "2026-09-05T00:10:00Z".into())
+    let expires_at = "2026-09-05T00:10:00Z";
+    let agent = store
+        .claim_agent_work(id, "worker", at.into(), expires_at.into())
         .await
         .unwrap()
-        .unwrap()
+        .unwrap();
+    let claim = agent.work.lease.as_ref().unwrap();
+    let (kind, name) = match (agent.status, agent.requested_stop_reason.as_ref()) {
+        (status, Some(AgentStopReason::Owner)) if status.is_live() => {
+            (MajorOpKind::StopAgent, "stop")
+        }
+        (AgentStatus::Stopped | AgentStatus::Failed, None) => (MajorOpKind::DeleteAgent, "delete"),
+        _ => panic!("fixture claim must own Stop or Delete"),
+    };
+    let to_ms = |timestamp| {
+        i64::try_from(layer2_core::seconds_from_rfc3339(timestamp).unwrap()).unwrap() * 1_000
+    };
+    let mut operation = ActiveOpLease::successor(
+        None,
+        format!("retained-cleanup:{id}:{name}"),
+        kind,
+        claim.holder.clone(),
+        to_ms(at),
+    )
+    .unwrap();
+    operation.op_fence = claim.fence;
+    operation.lease_until_ms = to_ms(&claim.expires_at);
+    let updated = store
+        .agents
+        .update_one(
+            doc! {
+                "_id": id.as_str(),
+                "revision": i64::try_from(agent.revision).unwrap(),
+                "work_lease_holder": &claim.holder,
+                "work_lease_fence": i64::try_from(claim.fence).unwrap(),
+            },
+            doc! {"$set": {
+                "op_lease": cma_am_mongo_primitives::record_bson(&operation).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+    agent
 }
 
 pub(super) fn retry(agent: &Agent) -> AgentWorkMutation {
@@ -248,23 +282,4 @@ pub(super) async fn repeated_retry(
         .unwrap()
         .expect("retry fixture must retain the exact history tail");
     layer2_core::sandbox::store::AgentRepeatedFailure { mutation, marker }
-}
-
-fn advance(agent: &Agent) -> AgentWorkMutation {
-    let mut mutation = retry(agent);
-    mutation.agent = agent.clone();
-    mutation
-        .agent
-        .work
-        .advance(
-            "worker",
-            mutation.fence,
-            AgentWorkStep::CloseProcess,
-            MINUTE.into(),
-        )
-        .unwrap();
-    mutation.agent.revision += 1;
-    mutation.agent.updated_at = MINUTE.into();
-    mutation.agent_logs.clear();
-    mutation
 }

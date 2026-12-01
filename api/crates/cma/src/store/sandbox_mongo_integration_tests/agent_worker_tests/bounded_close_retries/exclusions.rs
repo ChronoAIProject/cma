@@ -4,11 +4,20 @@ use layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
-    let f = Fixture::new(500).await;
+    let mut f = Fixture::new(500).await;
+    let before_retry = f.row().await;
     let failed = retry(&f.agent);
     assert_eq!(failed.agent.status, f.agent.status);
     assert_eq!(failed.agent.work.step, AgentWorkStep::CloseProcess);
     let publication = repeated_retry(&f.store, failed.clone()).await;
+    // A full retry audit enables the bounded proof on this same snapshot.
+    f.store = f.store.with_bounded_close_retries(false);
+    f.store
+        .commit_agent_work_repeated_failure(publication.clone(), None)
+        .await
+        .unwrap();
+    f.reset(before_retry).await;
+    f.store = f.store.with_bounded_close_retries(true);
     let before = f.complete_reads.load(Ordering::SeqCst);
     let bounded = scans::isolated_test(reads::isolated_test(async {
         f.store
