@@ -2,13 +2,13 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
-use layer3_adapter::{InstallReceipt, InstallRequest, RestoreBootstrapReceipt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::command::{validate_commands, CommandLimits};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
+use crate::install::{InheritedInstallProof, InstallCompletion, InstallIntent};
 use crate::paths::path_is_directory;
 
 pub(crate) const RECORD_VERSION: u8 = 2;
@@ -25,18 +25,18 @@ pub(crate) enum InstallRecord {
     Started {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
+        request: InstallIntent,
     },
     Completed {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
-        receipt: InstallReceipt,
+        request: InstallIntent,
+        receipt: InstallCompletion,
     },
     Failed {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
+        request: InstallIntent,
         code: String,
         detail: String,
         retryable: bool,
@@ -44,12 +44,12 @@ pub(crate) enum InstallRecord {
     Indeterminate {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
+        request: InstallIntent,
     },
     Inherited {
         version: u8,
         sandbox_id: String,
-        receipt: RestoreBootstrapReceipt,
+        receipt: InheritedInstallProof,
     },
 }
 
@@ -57,12 +57,12 @@ pub(crate) enum InstallRecord {
 pub(crate) enum RecoveryState {
     Absent,
     Completed,
-    Inherited(RestoreBootstrapReceipt),
+    Inherited(InheritedInstallProof),
     Terminal,
 }
 
 impl InstallRecord {
-    pub(crate) fn started(config: &RuntimeConfig, request: &InstallRequest) -> Self {
+    pub(crate) fn started(config: &RuntimeConfig, request: &InstallIntent) -> Self {
         Self::Started {
             version: RECORD_VERSION,
             sandbox_id: config.sandbox_id.clone(),
@@ -72,8 +72,8 @@ impl InstallRecord {
 
     pub(crate) fn completed(
         config: &RuntimeConfig,
-        request: &InstallRequest,
-        receipt: InstallReceipt,
+        request: &InstallIntent,
+        receipt: InstallCompletion,
     ) -> Self {
         Self::Completed {
             version: RECORD_VERSION,
@@ -85,7 +85,7 @@ impl InstallRecord {
 
     pub(crate) fn failed(
         config: &RuntimeConfig,
-        request: &InstallRequest,
+        request: &InstallIntent,
         error: &RuntimeError,
     ) -> Self {
         Self::Failed {
@@ -98,7 +98,7 @@ impl InstallRecord {
         }
     }
 
-    pub(crate) fn indeterminate(config: &RuntimeConfig, request: &InstallRequest) -> Self {
+    pub(crate) fn indeterminate(config: &RuntimeConfig, request: &InstallIntent) -> Self {
         Self::Indeterminate {
             version: RECORD_VERSION,
             sandbox_id: config.sandbox_id.clone(),
@@ -107,7 +107,7 @@ impl InstallRecord {
     }
 
     #[cfg(test)]
-    pub(crate) fn inherited(config: &RuntimeConfig, receipt: RestoreBootstrapReceipt) -> Self {
+    pub(crate) fn inherited(config: &RuntimeConfig, receipt: InheritedInstallProof) -> Self {
         Self::Inherited {
             version: RECORD_VERSION,
             sandbox_id: config.sandbox_id.clone(),
@@ -115,7 +115,7 @@ impl InstallRecord {
         }
     }
 
-    pub(crate) fn install_request(&self) -> Option<&InstallRequest> {
+    pub(crate) fn install_request(&self) -> Option<&InstallIntent> {
         match self {
             Self::Started { request, .. }
             | Self::Completed { request, .. }
@@ -160,7 +160,7 @@ impl InstallRecord {
     }
 }
 
-pub(crate) fn validate_request(request: &InstallRequest) -> Result<()> {
+pub(crate) fn validate_request(request: &InstallIntent) -> Result<()> {
     if request.operation_id.trim().is_empty()
         || request.operation_id.len() > 256
         || request.operation_id.chars().any(char::is_control)

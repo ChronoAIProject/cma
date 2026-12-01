@@ -82,7 +82,7 @@ async fn v1_completed_install_without_binding_refuses_real_startup() {
     let supervisor = fixture.start().await.unwrap();
     // Seed the completed historical record through the same durable installer
     // used by bootstrap. The remainder of this test exercises real startup.
-    let request = layer3_adapter::InstallRequest::new("restore-preflight-install", vec![]);
+    let request = crate::install::InstallIntent::new("restore-preflight-install", vec![]);
     let receipt = crate::install::run(&fixture.config, &request)
         .await
         .unwrap();

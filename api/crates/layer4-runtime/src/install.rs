@@ -1,9 +1,100 @@
-use layer3_adapter::{wire::v4::CommandPlan, InstallReceipt, InstallRequest};
+use layer3_adapter::{wire::v4::CommandPlan, CommandReceipt};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::command::{run_shell_commands, CommandLimits};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::install_state::{self, InstallRecord, RecoveryState};
+
+/// Execution identity stored in the durable installation record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InstallIntent {
+    pub(crate) operation_id: String,
+    pub(crate) request_sha256: String,
+    #[serde(default)]
+    pub(crate) commands: Vec<String>,
+    #[serde(rename = "timeout_s")]
+    pub(crate) timeout_seconds: u64,
+    #[serde(rename = "total_timeout_s")]
+    pub(crate) total_timeout_seconds: u64,
+    #[serde(rename = "output_limit")]
+    pub(crate) output_limit_bytes: u32,
+}
+
+impl InstallIntent {
+    pub(crate) fn from_plan(operation_id: impl Into<String>, plan: CommandPlan) -> Self {
+        let mut intent = Self {
+            operation_id: operation_id.into(),
+            request_sha256: String::new(),
+            commands: plan.commands,
+            timeout_seconds: plan.timeout_seconds,
+            total_timeout_seconds: plan.total_timeout_seconds,
+            output_limit_bytes: plan.output_limit_bytes,
+        };
+        intent.request_sha256 = intent.computed_sha256();
+        intent
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new(operation_id: impl Into<String>, commands: Vec<String>) -> Self {
+        Self::from_plan(
+            operation_id,
+            CommandPlan {
+                commands,
+                timeout_seconds: layer3_adapter::DEFAULT_COMMAND_TIMEOUT_SECONDS,
+                total_timeout_seconds: layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS,
+                output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+            },
+        )
+    }
+
+    fn computed_sha256(&self) -> String {
+        let mut digest = Sha256::new();
+        digest.update(b"chrono.install.request.v2\0");
+        digest.update(self.timeout_seconds.to_be_bytes());
+        digest.update(self.total_timeout_seconds.to_be_bytes());
+        digest.update(self.output_limit_bytes.to_be_bytes());
+        digest.update(
+            u32::try_from(self.commands.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
+        for command in &self.commands {
+            digest.update(
+                u32::try_from(command.len())
+                    .unwrap_or(u32::MAX)
+                    .to_be_bytes(),
+            );
+            digest.update(command.as_bytes());
+        }
+        crate::command::hex(&digest.finalize())
+    }
+
+    pub(crate) fn has_valid_sha256(&self) -> bool {
+        self.request_sha256 == self.computed_sha256()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InstallCompletion {
+    pub(crate) operation_id: String,
+    pub(crate) request_sha256: String,
+    #[serde(default)]
+    pub(crate) commands: Vec<CommandReceipt>,
+}
+
+/// Historical installation proof retained in previously published home records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InheritedInstallProof {
+    pub(crate) operation_id: String,
+    pub(crate) request_sha256: String,
+    pub(crate) restore_request_sha256: String,
+    pub(crate) installation_inherited: bool,
+}
 
 pub(crate) fn recover(config: &RuntimeConfig) -> Result<RecoveryState> {
     install_state::recover(config)
@@ -13,21 +104,15 @@ pub(crate) async fn run_bootstrap(
     config: &RuntimeConfig,
     operation: &str,
     plan: CommandPlan,
-) -> Result<InstallReceipt> {
-    let request = InstallRequest::with_timeouts(
-        operation,
-        plan.commands,
-        plan.timeout_seconds,
-        plan.total_timeout_seconds,
-        plan.output_limit_bytes,
-    );
+) -> Result<InstallCompletion> {
+    let request = InstallIntent::from_plan(operation, plan);
     run(config, &request).await
 }
 
 pub(crate) async fn run(
     config: &RuntimeConfig,
-    request: &InstallRequest,
-) -> Result<InstallReceipt> {
+    request: &InstallIntent,
+) -> Result<InstallCompletion> {
     install_state::validate_request(request)?;
     let config = config.clone();
     let request = request.clone();
@@ -41,7 +126,7 @@ pub(crate) async fn run(
         })?
 }
 
-async fn run_owned(config: &RuntimeConfig, request: &InstallRequest) -> Result<InstallReceipt> {
+async fn run_owned(config: &RuntimeConfig, request: &InstallIntent) -> Result<InstallCompletion> {
     if let Some(record) = install_state::load(config)? {
         return replay(request, record);
     }
@@ -65,7 +150,7 @@ async fn run_owned(config: &RuntimeConfig, request: &InstallRequest) -> Result<I
     )?;
     let outcome = run_shell_commands(&request.commands, &config.home, &config.install_env, limits)
         .await
-        .map(|commands| InstallReceipt {
+        .map(|commands| InstallCompletion {
             operation_id: request.operation_id.clone(),
             request_sha256: request.request_sha256.clone(),
             commands,
@@ -79,7 +164,7 @@ async fn run_owned(config: &RuntimeConfig, request: &InstallRequest) -> Result<I
     outcome
 }
 
-fn replay(request: &InstallRequest, record: InstallRecord) -> Result<InstallReceipt> {
+fn replay(request: &InstallIntent, record: InstallRecord) -> Result<InstallCompletion> {
     if record.install_request() != Some(request) {
         return Err(RuntimeError::rejected(
             if matches!(record, InstallRecord::Inherited { .. }) {
