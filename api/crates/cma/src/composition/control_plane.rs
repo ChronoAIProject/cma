@@ -427,7 +427,15 @@ impl ControlPlaneComposition {
             provenance_backfill,
             usage,
             usage_metrics,
-        } = usage::background(config, &stores, adapters.runtime_capacity).await?;
+        } = usage::background_with_member(
+            config,
+            &stores,
+            adapters.runtime_capacity,
+            agent_manager
+                .as_ref()
+                .map(|manager| manager.coordinator.instance_id.as_str()),
+        )
+        .await?;
         let resource_routes = resource_routes.merge(usage_metrics.router());
         let tool_routes = agent_access.tool_routes.merge(provider_tool_routes);
         let tool_routes = routes::tools(tool_routes, &auth, config)?;
