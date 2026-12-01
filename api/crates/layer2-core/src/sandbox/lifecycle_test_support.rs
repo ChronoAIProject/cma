@@ -1,7 +1,4 @@
-use layer3_adapter::{
-    CheckpointReceipt, ConversationSnapshot, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
-    WriterState,
-};
+use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
 use sha2::{Digest, Sha256};
 
 use crate::ids::{
@@ -173,28 +170,4 @@ pub(super) fn checkpoint(epoch: u64, sealed_at: &str) -> SandboxCheckpointRef {
         sealed_at,
     )
     .unwrap()
-}
-
-pub(super) fn retained_launch_home(id: &SandboxId) -> SandboxHome {
-    let mut home = SandboxHome::reserve(
-        id,
-        HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "fixture-storage".into(),
-            capacity_gib: 8,
-            template_name: "fixture-template".into(),
-            template_generation: "fixture-seed".into(),
-        },
-    )
-    .unwrap();
-    home.request.scope = Some(HomeVolumeScope::from_authority("fixture", &["launch"]).unwrap());
-    home.bind(HomeVolumeReceipt {
-        native_authority: None,
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "fixture-home".into(),
-        storage_generation: "fixture-home-generation".into(),
-    })
-    .unwrap();
-    home
 }

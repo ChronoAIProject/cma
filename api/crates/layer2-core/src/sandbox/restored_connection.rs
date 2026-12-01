@@ -1,6 +1,6 @@
 //! Authority to reconnect restored conversations before final Sandbox activation.
 
-use super::lifecycle::MajorOpKind;
+use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::{Agent, AgentStatus, Sandbox, SandboxStatus};
 
 impl Sandbox {
@@ -8,10 +8,11 @@ impl Sandbox {
     pub fn restored_connection_is_ready(&self, agent: &Agent) -> bool {
         self.status == SandboxStatus::Active
             && self.operation_lease().is_some_and(|lease| {
-                matches!(
-                    lease.op_kind,
-                    MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-                )
+                lease.phase == OpExecPhase::Executing
+                    && matches!(
+                        lease.op_kind,
+                        MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+                    )
             })
             && self.id == agent.sandbox_id
             && self.owner == agent.owner
@@ -79,5 +80,9 @@ mod tests {
             }
             assert!(!sandbox.restored_connection_is_ready(&foreign), "{invalid}");
         }
+        let mut rollback = sandbox.operation_lease().unwrap().clone();
+        rollback.phase = OpExecPhase::FencingRollback;
+        sandbox.hydrate_operation_lease(Some(rollback));
+        assert!(!sandbox.restored_connection_is_ready(&agent));
     }
 }
