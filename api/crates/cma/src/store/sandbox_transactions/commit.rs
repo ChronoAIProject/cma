@@ -274,7 +274,9 @@ impl MongoSandboxStore {
                     let _ = session.abort_guarded().await;
                     return Err(error.into());
                 }
-                Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                Err(ApplyError::Driver(error))
+                    if crate::store::native_retirement_action::retryable_body_error(&error) =>
+                {
                     let _ = session.abort_guarded().await;
                     last_transient = Some(error.to_string());
                     continue;
