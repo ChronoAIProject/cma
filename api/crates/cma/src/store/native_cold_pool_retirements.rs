@@ -76,41 +76,64 @@ impl MongoColdPoolRetirements {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn claim_sweep(&self) -> Result<Option<SweepLease>, StoreError> {
-        let owner = uuid::Uuid::new_v4().to_string();
+        self.claim_sweep_for("fixture-member").await
+    }
+
+    pub(crate) async fn claim_sweep_for(
+        &self,
+        member_instance_id: &str,
+    ) -> Result<Option<SweepLease>, StoreError> {
+        if member_instance_id.is_empty() {
+            return Err(malformed());
+        }
+        let id = doc! {"deployment": &self.deployment, "leader": true};
+        // Create the singleton without an expiry predicate so the later
+        // update can use server time and return a row only to the winner.
+        match self
+            .rows
+            .update_one(
+                doc! {"_id": &id},
+                doc! {"$setOnInsert": {"document_schema_version": VERSION, "generation": 0_i64}},
+            )
+            .upsert(true)
+            .await
+        {
+            Ok(_) => {}
+            Err(error) if is_duplicate_key(&error) => {}
+            Err(_) => return Err(unavailable("initialize cold pool sweep")),
+        }
         let row = self
             .rows
             .find_one_and_update(
-                doc! {"_id": {"deployment": &self.deployment, "leader": true}},
-                vec![doc! {"$replaceWith": {"$cond": [
-                    {"$and":[
-                        {"$lte":[{"$ifNull":["$lease_until", DateTime::from_millis(0)]},"$$NOW"]},
-                        {"$lte":[{"$ifNull":["$due_at", DateTime::from_millis(0)]},"$$NOW"]},
-                    ]},
-                    {"$mergeObjects":["$$ROOT", {
-                        "document_schema_version":{"$ifNull":["$document_schema_version",VERSION]},
-                        "lease_owner":{"$literal":&owner},
-                        "generation":{"$add":[{"$ifNull":["$generation",0_i64]},1_i64]},
-                        "lease_started_at":"$$NOW",
-                        "lease_until":{"$add":["$$NOW",LEASE_MS]},
-                        "due_at":{"$add":["$$NOW",SWEEP_INTERVAL_MS]},
-                    }]},
-                    "$$ROOT",
-                ]}}],
+                doc! {
+                "_id": &id,
+                "document_schema_version": VERSION,
+                "$expr": {"$and": [
+                    {"$in": [{"$type": "$generation"}, ["int", "long"]]},
+                    {"$gte": ["$generation", 0_i64]},
+                    {"$lt": ["$generation", i64::MAX]},
+                    {"$lte":[{"$ifNull":["$lease_until", DateTime::from_millis(0)]},"$$NOW"]},
+                    {"$lte":[{"$ifNull":["$due_at", DateTime::from_millis(0)]},"$$NOW"]},
+                ]}},
+                vec![doc! {"$set": {
+                    "lease_owner":{"$literal":member_instance_id},
+                    "generation":{"$add":["$generation",1_i64]},
+                    "lease_started_at":"$$NOW",
+                    "lease_until":{"$add":["$$NOW",LEASE_MS]},
+                    "due_at":{"$add":["$$NOW",SWEEP_INTERVAL_MS]},
+                }}],
             )
-            .upsert(true)
             .return_document(ReturnDocument::After)
-            .await;
-        let row = match row {
-            Ok(Some(row)) => row,
-            Err(error) if is_duplicate_key(&error) => return Ok(None),
-            _ => return Err(unavailable("claim cold pool sweep")),
-        };
+            .await
+            .map_err(|_| unavailable("claim cold pool sweep"))?;
+        let Some(row) = row else { return Ok(None) };
         let lease: SweepLease = bson::deserialize_from_document(row).map_err(|_| malformed())?;
         if lease.document_schema_version != VERSION || lease.generation < 1 {
             return Err(malformed());
         }
-        Ok((lease.lease_owner == owner).then_some(lease))
+        Ok(Some(lease))
     }
 
     pub(crate) async fn current(&self, lease: &SweepLease) -> Result<bool, StoreError> {
