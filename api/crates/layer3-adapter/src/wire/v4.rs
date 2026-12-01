@@ -167,6 +167,27 @@ pub struct InitializeWorkspaceReceipt {
     pub setup_commands: Vec<CommandReceipt>,
 }
 
+/// The InitializeWorkspace response body for a settled staging discard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InitializeWorkspaceFailureEvidence {
+    pub rt_op_id: String,
+    pub workspace_id: String,
+    pub name: String,
+    pub authority_fence: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "code")]
+pub enum InitializeWorkspaceFailureResponse {
+    #[serde(rename = "workspace_initialize_discarded")]
+    Discarded(InitializeWorkspaceFailureEvidence),
+}
+
+pub const INITIALIZE_WORKSPACE_DISCARDED_STATUS: http::StatusCode =
+    http::StatusCode::UNPROCESSABLE_ENTITY;
+
 pub type RemoveWorkspaceRequest = FencedRequest<RemoveWorkspacePayload>;
 pub type RemoveWorkspaceResponse = FencedReceipt<RemoveWorkspaceReceipt>;
 
@@ -374,6 +395,8 @@ pub struct PrepareAgentResourcesReceipt {
     pub rt_op_id: String,
     pub resources: PreparedAgentResources,
     pub conversation_id: ConversationId,
+    /// The output stream of the confirmed conversation on this runtime.
+    pub output_stream_id: uuid::Uuid,
 }
 
 pub type RestartAgentRequest = FencedRequest<RestartAgentPayload>;
