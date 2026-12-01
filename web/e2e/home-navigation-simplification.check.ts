@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { navigation, noEffects, taskAdmission } from './resource-lifecycle.fixture';
+import { expectReadableText } from './themeContrast';
 
 test('LOCAL the last live environment scrolls fully into view in a short sidebar', async ({
   page,
@@ -357,6 +358,32 @@ for (const width of [1440, 390, 320]) {
       await capture(page, info, 'home-environments', dark);
       await sidebar.getByRole('button', { name: 'Tasks', exact: true }).click();
       await expect(page).toHaveURL(`${baseURL}/agent-manager`);
+      noEffects(boundary);
+    });
+  }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL task-group labels meet AA contrast at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const boundary = new LocalStartup();
+      await install(page, baseURL!, boundary, theme === 'dark');
+      await page.goto('/agent-manager');
+      await navigation(page, true);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      const headings = page
+        .getByRole('tree', { name: 'Personal Agents' })
+        .locator('.task-group__heading');
+      await expect(headings.first()).toBeVisible();
+      for (const heading of await headings.all()) {
+        // The parent group supplies the accessible name, but its visible label still needs contrast.
+        await expectReadableText(heading, { includeAriaHidden: true });
+      }
       noEffects(boundary);
     });
   }

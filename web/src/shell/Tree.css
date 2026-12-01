@@ -356,7 +356,7 @@
 .task-group__heading {
   margin: 8px 8px 4px;
   font: var(--dsw-alias-workspace-group-font);
-  color: var(--dsw-alias-workspace-weak);
+  color: var(--dsw-alias-label-secondary);
 }
 .agent-navigation .tree-row[data-layout='line'] {
   height: var(--dsw-alias-workspace-row-height);
