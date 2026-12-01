@@ -8,6 +8,43 @@ use layer2_core::sandbox::{
 use super::native_create::ColdCreateReceipt;
 
 impl ColdCreateReceipt {
+    /// Project the validated Phase B receipt into the successor aggregate that
+    /// the numbered in-memory terminal writer publishes atomically with its
+    /// Workspace children.
+    #[cfg(test)]
+    pub(crate) fn active_parent(
+        &self,
+        ctx: &super::fenced_timeout::OperationContext,
+        at: &str,
+    ) -> Result<layer2_core::sandbox::Sandbox, SandboxStoreError> {
+        if self.parent.status != SandboxStatus::Provisioning
+            || self.parent.id != ctx.sandbox_id
+            || self.parent.in_flight_operation() != Some(&ctx.lease)
+            || self.credential.generation != 1
+            || self.bootstrap.authority_fence != ctx.lease.op_fence
+            || self.bootstrap.receipt.rt_op_id
+                != ctx.keys().supervisor_operation_key("bootstrap").as_str()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let mut active = self.parent.clone();
+        active.credential.current = Some(self.credential.clone());
+        active.credential.delivered = true;
+        active.credential.key_generation = 1;
+        active.work.settle(at.to_owned());
+        active.status = SandboxStatus::Active;
+        active.revision = active
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        active.updated_at = at.to_owned();
+        active.failure = None;
+        active
+            .validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(active)
+    }
+
     /// The completed Bootstrap supplies the exact directory and repository
     /// identity. The caller supplies the Workspace profile pinned at admission.
     pub(crate) fn ready_workspace(&self, at: &str) -> Result<Workspace, SandboxStoreError> {

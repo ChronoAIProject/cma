@@ -301,6 +301,8 @@ impl MongoSandboxStore {
             || agent.profile != completed.lineage.agent_profile
             || !matches!(&agent.origin, AgentOrigin::Lifecycle { operation_id }
                 if operation_id == &completed.lineage.ownership_operation)
+            || agent.requested_stop_reason.is_some()
+            || agent.conversation.conversation_id.is_some()
             || agent.work.warm_conversation_id.as_deref() != Some(conversation)
             || member.conversation_id.as_deref() != Some(conversation)
             || workspace.resolved_commit.as_ref() != Some(&provider.resources.base_commit)
