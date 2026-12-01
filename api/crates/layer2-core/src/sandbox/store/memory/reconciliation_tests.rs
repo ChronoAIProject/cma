@@ -193,7 +193,7 @@ async fn active_loss_fences_every_agent_and_preserves_checkpoint_lineage_and_own
         live.conversation.conversation_id
     );
     assert_eq!(parked.conversation.active_turn, None);
-    assert_eq!(parked.work.step, AgentWorkStep::None);
+    assert!(parked.work.is_settled());
     assert_eq!(parked.work.lease, None);
     assert!(!parked.work.owns("old-worker", 1));
     let operation = parked.conversation.operation.as_ref().unwrap();
@@ -284,7 +284,7 @@ async fn recovery_preserves_unattempted_first_message_on_a_checkpoint_covered_ag
         parked.conversation.first_message,
         live.conversation.first_message
     );
-    assert_eq!(parked.work.step, AgentWorkStep::None);
+    assert!(parked.work.is_settled());
 }
 
 #[tokio::test]
@@ -352,13 +352,11 @@ async fn covered_queued_first_message_reopen_requires_exact_fresh_dispatch_work(
         }],
         agent_scope: SandboxLifecycleAgentScope::AllLive,
         appended_at: NOW.into(),
-        events: vec![
-            SandboxEventKind::AgentStatusChanged {
-                agent_id: live.id.clone(),
-                from: AgentStatus::Paused,
-                to: AgentStatus::Ready,
-            },
-        ],
+        events: vec![SandboxEventKind::AgentStatusChanged {
+            agent_id: live.id.clone(),
+            from: AgentStatus::Paused,
+            to: AgentStatus::Ready,
+        }],
     };
     assert_eq!(
         store.commit_sandbox_lifecycle(mutation.clone()).await,
@@ -488,7 +486,7 @@ async fn lost_runtime_never_reopens_an_agent_with_prior_owner_stop_intent() {
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
     assert_eq!(stopped.requested_stop_reason, None);
-    assert_eq!(stopped.work.step, AgentWorkStep::None);
+    assert!(stopped.work.is_settled());
 }
 
 #[tokio::test]
@@ -1064,7 +1062,7 @@ async fn unmatched_agent_keeps_never_attempted_owner_input_readable_without_sche
     let stopped = store.get_agent(&live.id).await.unwrap().unwrap();
     let logs = store.agent_log(&live.id, 0, 100).await.unwrap();
     assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert_eq!(stopped.work.step, AgentWorkStep::None);
+    assert!(stopped.work.is_settled());
     assert_eq!(
         stopped.conversation.queued_messages,
         live.conversation.queued_messages

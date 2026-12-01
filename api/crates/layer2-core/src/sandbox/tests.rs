@@ -485,7 +485,7 @@ fn agent_control_model_schedules_delete_without_publishing_deleted() {
     stopped.status = AgentStatus::Stopped;
     stopped.stopped_at = Some(NOW.into());
     stopped.stop_reason = Some(AgentStopReason::Owner);
-    stopped.work.schedule(AgentWorkStep::None, NOW.into());
+    stopped.work.settle(NOW.into());
     let original_revision = stopped.revision;
     stopped
         .request_delete("2026-09-05T00:01:00Z".into())

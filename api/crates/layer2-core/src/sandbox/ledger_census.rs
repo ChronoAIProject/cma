@@ -1,7 +1,7 @@
 //! Recovery planning observations, never authority to retry, retire or erase.
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind};
+use super::lifecycle::MajorOpKind;
 use super::{Agent, AgentStatus, Sandbox, SandboxModelError, SandboxStatus, Workspace, Worktree};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,7 +44,6 @@ impl Agent {
         parent: &Sandbox,
         workspace: &Workspace,
         worktree: &Worktree,
-        operation_lease: Option<&ActiveOpLease>,
     ) -> Result<LedgerCensusAssessment, SandboxModelError> {
         parent.validate()?;
         self.validate_conversation()?;
@@ -94,6 +93,7 @@ impl Agent {
             || !self.conversation.queued_messages.is_empty()
             || self.conversation.first_message.is_some()
             || self.conversation.operation.is_some();
+        let operation_lease = self.operation_lease();
         let scheduled_operation = operation_lease.map(|lease| lease.op_kind).filter(|kind| {
             matches!(
                 (self.status, *kind),

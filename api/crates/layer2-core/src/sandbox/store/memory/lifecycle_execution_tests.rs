@@ -11,7 +11,6 @@ use crate::sandbox::store::{
 use crate::sandbox::{
     AgentLogKind, AgentStatus, SandboxCheckpointConversation, SandboxCheckpointRef,
     SandboxEventKind, SandboxLifecycleOperation, SandboxPausePhase, SandboxWorkState,
-    SandboxWorkStep,
 };
 
 const LATER: &str = "2026-09-05T00:31:00Z";

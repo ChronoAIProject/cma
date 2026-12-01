@@ -120,7 +120,7 @@ pub(super) fn agent(id: &str, conversation_id: &str, seq: u64) -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, IDLE_AT.into()),
+        work: AgentWorkState::settled(IDLE_AT.into()),
         failure: None,
         title: Some("Private title".into()),
         created_at: "2026-09-05T00:00:00Z".into(),

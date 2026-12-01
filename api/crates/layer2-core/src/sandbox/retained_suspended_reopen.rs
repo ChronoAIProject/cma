@@ -54,8 +54,7 @@ impl RetainedReopenSnapshot {
                 || agent.owner != parent.owner
                 || agent.sandbox_id != parent.id
                 || agent.failure.is_some()
-                || agent.work.lease.is_some()
-                || !agent.work.cleanup_debt.is_empty()
+                || !agent.work.is_settled()
                 || agent.requested_stop_reason.is_some()
                 || agent
                     .work
