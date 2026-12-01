@@ -13,8 +13,9 @@ use crate::mutation_ledger::{
 use super::{invalid, validate, Auxiliary, Context, Ledger, Result, SourceRow, BYTES, ROWS};
 
 impl Ledger {
-    /// Corroborate absence with the last admitted child effect under the
-    /// Workspace barrier that this removal just closed.
+    /// Corroborate absence with the last completed child effect under the
+    /// Workspace closure this permit owns. Started and indeterminate effects
+    /// with surviving uncertainty disqualify the receipt.
     pub(crate) async fn workspace_slot_absent(
         &self,
         permit: &MutationPermit,
@@ -41,6 +42,11 @@ impl Ledger {
                  JOIN mutation_scopes AS child ON child.scope = r.scope
                  JOIN mutation_scopes AS parent ON parent.scope = ?
                  WHERE r.scope = ? AND r.admission_rank = child.admissions
+                   AND r.terminal_rank = child.completions
+                   AND NOT EXISTS (
+                       SELECT 1 FROM mutation_receipts AS pending
+                       WHERE pending.scope = r.scope AND pending.state IN (1,4)
+                   )
                    AND parent.blocked = 1 AND r.workspace_barrier = parent.barrier - 1
                    AND r.sandbox_barrier = ? AND r.action = 'purge_agent_slot'
                    AND r.generation = zeroblob(8) AND r.boot_id IS NULL AND r.state = 2",

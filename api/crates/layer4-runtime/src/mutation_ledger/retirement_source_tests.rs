@@ -109,6 +109,228 @@ async fn workspace_slot_absence_requires_the_latest_exact_purge_after_reopen() {
     ledger.close().await.unwrap();
 }
 
+async fn admit_started(ledger: &Ledger, fence: u64, mutation: Mutation) -> MutationPermit {
+    let permit = ledger
+        .admit_mutation(fence, mutation)
+        .await
+        .unwrap()
+        .unwrap();
+    ledger.begin_mutation(&permit).await.unwrap().unwrap();
+    permit
+}
+
+async fn complete_effect(ledger: &Ledger, permit: &MutationPermit, receipt: serde_json::Value) {
+    ledger
+        .finish_mutation(permit, MutationOutcome::Completed { receipt })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+async fn purge_child(ledger: &Ledger, slot: &str, fence: u64) {
+    use crate::mutation_ledger::{ring_tests::mutation, MutationLifetime};
+    let purge = Mutation {
+        lifetime: MutationLifetime::Home,
+        ..mutation(
+            MutationScope::AgentSlot {
+                workspace: "workspace".into(),
+                slot: slot.into(),
+            },
+            fence,
+            "purge_agent_slot",
+        )
+    };
+    let receipt = PurgeAgentSlotReceipt {
+        rt_op_id: purge.rt_op_id.clone(),
+        slot: layer3_adapter::AgentSlot::new(slot),
+    };
+    let permit = admit_started(ledger, fence, purge).await;
+    complete_effect(ledger, &permit, serde_json::to_value(receipt).unwrap()).await;
+}
+
+fn remove_workspace(fence: u64) -> Mutation {
+    use crate::mutation_ledger::{ring_tests::mutation, Descendants, MutationLifetime};
+    Mutation {
+        lifetime: MutationLifetime::Home,
+        descendants: Descendants::Invalidate,
+        ..mutation(
+            MutationScope::Workspace {
+                workspace: "workspace".into(),
+            },
+            fence,
+            "remove_workspace",
+        )
+    }
+}
+
+#[tokio::test]
+async fn workspace_slot_absence_checks_unsettled_and_out_of_order_child_effects() {
+    use crate::mutation_ledger::ring_tests::mutation;
+
+    let fixture = Fixture::new();
+    let ledger = fixture.open(true).await;
+    for slot in ["resolved", "late", "started", "indeterminate"] {
+        let prior = mutation(
+            MutationScope::AgentSlot {
+                workspace: "workspace".into(),
+                slot: slot.into(),
+            },
+            1,
+            "open_agent_complete",
+        );
+        let permit = admit_started(&ledger, 1, prior.clone()).await;
+        match slot {
+            "resolved" => {
+                complete_effect(&ledger, &permit, serde_json::json!({"effect": "open"})).await
+            }
+            "indeterminate" => ledger
+                .finish_mutation(
+                    &permit,
+                    MutationOutcome::Indeterminate {
+                        code: "interrupted".into(),
+                        detail: "fixture".into(),
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap(),
+            _ => {}
+        }
+        purge_child(&ledger, slot, 2).await;
+        if slot == "late" {
+            let takeover = admit_started(&ledger, 3, prior).await;
+            complete_effect(&ledger, &takeover, serde_json::json!({"effect": "open"})).await;
+        }
+    }
+    ledger.close().await.unwrap();
+    let ledger = fixture.open(false).await;
+    let permit = admit_started(&ledger, 4, remove_workspace(4)).await;
+    for (slot, absent) in [
+        ("resolved", true),
+        ("late", false),
+        ("started", false),
+        ("indeterminate", false),
+    ] {
+        assert_eq!(
+            ledger
+                .workspace_slot_absent(&permit, "workspace", slot)
+                .await
+                .unwrap()
+                .unwrap(),
+            absent,
+            "{slot}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn workspace_slot_absence_requires_the_removal_that_closed_the_current_barrier() {
+    use crate::mutation_ledger::{ring_tests::mutation, Descendants};
+
+    let fixture = Fixture::new();
+    let ledger = fixture.open(true).await;
+    purge_child(&ledger, "slot", 1).await;
+    let earlier = remove_workspace(2);
+    let earlier_permit = admit_started(&ledger, 2, earlier.clone()).await;
+    assert!(ledger
+        .workspace_slot_absent(&earlier_permit, "workspace", "slot")
+        .await
+        .unwrap()
+        .unwrap());
+
+    let reactivate = Mutation {
+        descendants: Descendants::ActivateOnSuccess,
+        ..mutation(
+            MutationScope::Workspace {
+                workspace: "workspace".into(),
+            },
+            3,
+            "initialize_workspace",
+        )
+    };
+    let activation = admit_started(&ledger, 3, reactivate).await;
+    complete_effect(
+        &ledger,
+        &activation,
+        serde_json::json!({"effect": "initialize"}),
+    )
+    .await;
+    purge_child(&ledger, "slot", 4).await;
+    let current = remove_workspace(5);
+    admit_started(&ledger, 5, current.clone()).await;
+    ledger.close().await.unwrap();
+
+    let ledger = fixture.open(false).await;
+    assert_eq!(
+        ledger.admit_mutation(6, earlier).await.unwrap_err().code,
+        "runtime_mutation_parent_superseded"
+    );
+    let takeover = admit_started(&ledger, 6, current).await;
+    assert!(ledger
+        .workspace_slot_absent(&takeover, "workspace", "slot")
+        .await
+        .unwrap()
+        .unwrap());
+}
+
+#[tokio::test]
+async fn bootstrap_and_batch_reexecute_only_with_a_new_boot_and_higher_fence() {
+    use crate::mutation_ledger::{ring_tests::mutation, MutationEntry, MutationLifetime};
+    use layer3_adapter::wire::v4::MutationRefusal;
+
+    let fixture = Fixture::new();
+    let ledger = fixture.open(true).await;
+    let mut previous = Vec::new();
+    for (fence, action) in [(1, "bootstrap"), (2, "restore_and_reopen_batch")] {
+        let effect = mutation(MutationScope::Sandbox, fence, action);
+        let permit = admit_started(&ledger, fence, effect.clone()).await;
+        complete_effect(&ledger, &permit, serde_json::json!({"boot": "previous"})).await;
+        previous.push((effect, permit));
+    }
+    ledger.close().await.unwrap();
+
+    let ledger = fixture.open(false).await;
+    let mut bootstrap = previous[0].0.clone();
+    bootstrap.lifetime = MutationLifetime::Runtime {
+        boot_id: "b".repeat(32),
+    };
+    assert_eq!(
+        ledger
+            .admit_mutation(2, bootstrap.clone())
+            .await
+            .unwrap_err()
+            .code,
+        "runtime_mutation_runtime_changed"
+    );
+    for (fence, (mut effect, old)) in (3..).zip(previous) {
+        effect.lifetime = MutationLifetime::Runtime {
+            boot_id: "b".repeat(32),
+        };
+        let permit = ledger
+            .admit_mutation(fence, effect.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            ledger.begin_mutation(&permit).await.unwrap().unwrap(),
+            MutationEntry::New
+        ));
+        assert_eq!(
+            ledger.begin_mutation(&old).await.unwrap().unwrap_err(),
+            MutationRefusal::StaleFence {
+                current_fence: fence
+            }
+        );
+        let receipt = serde_json::json!({"boot": "successor"});
+        complete_effect(&ledger, &permit, receipt.clone()).await;
+        let replay = ledger.admit_mutation(fence, effect).await.unwrap().unwrap();
+        assert!(matches!(
+            ledger.begin_mutation(&replay).await.unwrap().unwrap(),
+            MutationEntry::Settled(MutationOutcome::Completed { receipt: observed }) if observed == receipt
+        ));
+    }
+}
+
 async fn capture(ledger: &Ledger) -> (Context, Vec<SourceRow>) {
     let mut context = None;
     let mut cursor = None;

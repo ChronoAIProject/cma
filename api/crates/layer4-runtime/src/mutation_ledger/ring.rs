@@ -218,7 +218,7 @@ impl Ledger {
         self.storage
             .call(move |db| {
                 let tx = db.transaction().map_err(|_| storage_error())?;
-                match check_fence(&tx, &permit.scope, permit.fence)? {
+                match fence::check_fence(&tx, &permit.scope, permit.fence)? {
                     Err(refusal) => return Ok(Err(refusal)),
                     Ok(current) if current != permit.fence => return Err(invalid()),
                     Ok(_) => {}
@@ -236,6 +236,12 @@ impl Ledger {
                 if permit.mutation.scope.parent_barriers(&tx)? != permit.parents {
                     return Err(fence::parent_superseded());
                 }
+                fence::verify_workspace_closure(
+                    &tx,
+                    &permit.mutation,
+                    &permit.scope,
+                    permit.admission_rank,
+                )?;
                 let value = work(&tx, &permit)?;
                 tx.commit().map_err(|_| storage_error())?;
                 Ok(Ok(value))
@@ -277,7 +283,7 @@ fn admit(
     {
         return Err(invalid());
     }
-    let current = match check_fence(db, &scope, accepted)? {
+    let current = match fence::check_fence(db, &scope, accepted)? {
         Err(refusal) => return Ok(Err(refusal)),
         Ok(current) => current,
     };
@@ -309,8 +315,23 @@ fn admit(
             return Err(fence::parent_superseded());
         }
         if stored.generation != binding || stored.boot_id.as_deref() != boot_id {
-            return Err(generation_changed());
+            if accepted <= current
+                || !fence::allow_receiver_reexecution(
+                    &mutation,
+                    (&stored.generation, stored.boot_id.as_deref()),
+                    (&binding, boot_id),
+                )
+            {
+                return Err(generation_changed());
+            }
+            db.execute(
+                "UPDATE mutation_receipts SET generation=?,boot_id=?,state=0,terminal_rank=NULL,
+                 outcome=NULL WHERE scope=? AND operation=?",
+                params![binding.as_slice(), boot_id, scope, mutation.rt_op_id],
+            )
+            .map_err(|_| storage_error())?;
         }
+        fence::verify_workspace_closure(db, &mutation, &scope, stored.rank)?;
         stored.rank
     } else {
         let watermark: Option<Vec<u8>> = db
@@ -370,28 +391,6 @@ fn admit(
         admission_rank,
     };
     Ok(Ok((permit, new)))
-}
-
-fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced<u64> {
-    let current: Option<Vec<u8>> = db
-        .query_row(
-            "SELECT current_fence FROM mutation_scopes WHERE scope=?",
-            [scope],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|_| storage_error())?;
-    let current = current
-        .as_deref()
-        .map(fence::decode)
-        .transpose()?
-        .unwrap_or(0);
-    if accepted < current {
-        return Ok(Err(MutationRefusal::StaleFence {
-            current_fence: current,
-        }));
-    }
-    Ok(Ok(current))
 }
 
 fn identity(db: &Connection, id: &str) -> Result<Option<StoredIdentity>> {
