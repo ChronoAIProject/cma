@@ -241,11 +241,32 @@ async fn mongo_notification_preserves_uncertain_and_confirmed_admission_after_li
 async fn mongo_notification_ordinary_rotation_remains_retryable() {
     let (client, name, store, record) = notifying_fixture().await;
     let lease = record.lease.as_ref().unwrap();
-    let active = current_sandbox(&store, &record).await;
-    let mut rotating = active.clone();
+    let mut rotating = current_sandbox(&store, &record).await;
+    let runtime = rotating.runtime.clone().unwrap();
+    let at = layer2_core::now_rfc3339();
+    rotating
+        .revise_live_service_access(
+            &record.requester.owner,
+            record.approved_services().unwrap(),
+            at.clone(),
+        )
+        .unwrap();
+    assert!(rotating.needs_service_access_credential());
+    assert!(rotating.credential.pending.is_none());
+    put_sandbox(&store, &rotating).await;
+    assert_eq!(
+        store.prepare_access_notification(lease).await,
+        Err(AgentAccessError::Conflict)
+    );
+    assert_eq!(
+        store.read_access_request(&record.id).await.unwrap(),
+        Some(record.clone())
+    );
     let mut pending = rotating.credential.current.clone().unwrap();
     pending.generation = rotating.credential.next_generation().unwrap();
     pending.provider_key_id = "provider-rotation".into();
+    pending.grant_fingerprint =
+        layer2_core::profiles::content_digest(&rotating.credential.effective_reaches()).unwrap();
     rotating.credential.key_generation = pending.generation;
     rotating.credential.pending = Some(pending.clone());
     rotating.revision += 1;
@@ -258,12 +279,11 @@ async fn mongo_notification_ordinary_rotation_remains_retryable() {
         store.read_access_request(&record.id).await.unwrap(),
         Some(record.clone())
     );
-    let former = rotating.credential.current.replace(pending).unwrap();
-    rotating.credential.pending = None;
     rotating
-        .credential
-        .queue_revoke(former.provider_key_id, rotating.updated_at.clone());
-    rotating.revision += 1;
+        .complete_live_credential_delivery(&runtime, &pending, at)
+        .unwrap();
+    assert!(!rotating.needs_service_access_credential());
+    assert!(!rotating.credential.revoke_debt.is_empty());
     put_sandbox(&store, &rotating).await;
     assert_eq!(
         store.prepare_access_notification(lease).await,

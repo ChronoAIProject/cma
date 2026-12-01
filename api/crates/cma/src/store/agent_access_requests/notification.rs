@@ -201,6 +201,7 @@ fn select_unadmitted(
     if sandbox.status != SandboxStatus::Active
         || sandbox.runtime.is_none()
         || !sandbox.credential.delivered
+        || sandbox.needs_service_access_credential()
         || sandbox.credential.pending.is_some()
         || !sandbox.credential.revoke_debt.is_empty()
     {
