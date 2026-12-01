@@ -105,7 +105,6 @@ impl MongoSandboxStore {
         active.credential.delivered = true;
         active.credential.key_generation = 1;
         settle_create_work(&mut active, at);
-        // The numbered create's terminal write publishes a single successor.
         active.status = SandboxStatus::Active;
         active.revision = active
             .revision
