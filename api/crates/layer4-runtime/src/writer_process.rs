@@ -1,9 +1,11 @@
 #[cfg(any(target_os = "linux", test))]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(target_os = "linux")]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(all(test, target_os = "linux"))]
+use std::time::Instant;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 const TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(target_os = "linux")]
 const POLL: Duration = Duration::from_millis(10);
@@ -22,7 +24,7 @@ pub(super) struct ProcessRecord {
 #[path = "slot_process_group.rs"]
 pub(crate) mod slot_process_group;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn quiesce(
     roots: &BTreeSet<i32>,
     supervisor: Option<i32>,
@@ -71,7 +73,7 @@ pub(super) fn quiesce(
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
 fn writer_states(
     table: &BTreeMap<i32, ProcessRecord>,
     roots: &BTreeSet<i32>,
@@ -282,12 +284,12 @@ fn number<'a, T: std::str::FromStr>(
         .ok_or_else(|| format!("process {pid} has no {name}"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn quiet(state: char) -> bool {
     matches!(state, 'T' | 't' | 'Z' | 'X')
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn signal(pid: i32, signal: i32, operation: &str) -> Result<bool, String> {
     if unsafe { libc::kill(pid, signal) } == 0 {
         return Ok(true);
@@ -299,7 +301,7 @@ fn signal(pid: i32, signal: i32, operation: &str) -> Result<bool, String> {
     Err(format!("{operation} writer process {pid}: {error}"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn resume(members: &[i32]) -> Result<(), String> {
     for pid in members {
         signal(*pid, libc::SIGCONT, "resume")?;
@@ -324,22 +326,22 @@ pub(super) fn resume(members: &[i32]) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(test, not(target_os = "linux")))]
 pub(super) fn resume(_members: &[i32]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn resume_best_effort(members: &[i32]) {
     for pid in members {
         let _ = signal(*pid, libc::SIGCONT, "resume");
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(test, not(target_os = "linux")))]
 pub(super) fn resume_best_effort(_members: &[i32]) {}
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn resume_best_effort_set(members: &BTreeSet<i32>) {
     resume_best_effort(&members.iter().copied().collect::<Vec<_>>());
 }
