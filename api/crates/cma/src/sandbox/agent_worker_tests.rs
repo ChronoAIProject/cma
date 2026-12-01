@@ -1152,6 +1152,17 @@ mod lifecycle_mongo {
         let ready = harness.stored(&admitted.id).await;
         assert_eq!(ready.status, AgentStatus::Ready);
         assert_eq!(ready.conversation.runtime_generation, Some(1));
+        let ready_row = agents
+            .find_one(doc! {"_id": admitted.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let witness = ready_row.get_document("startup_ready_receipt").unwrap();
+        assert_eq!(
+            witness.get_str("open_request_sha256").unwrap(),
+            pinned_digest.as_str()
+        );
+        assert!(!ready_row.contains_key("startup_open_payload"));
         let replay = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert_eq!(replay.agents, first.agents);
         assert_eq!(replay.worktrees, first.worktrees);
