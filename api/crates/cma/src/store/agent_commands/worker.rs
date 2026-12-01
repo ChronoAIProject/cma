@@ -119,8 +119,15 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
                 .map_err(|_| CommandLedgerError::Corrupt)?;
             last = Some(id.to_owned());
             match super::records::read(&document) {
-                Ok(command) => items.push(command),
-                Err(CommandLedgerError::Corrupt) => {
+                Ok(command)
+                    if super::reconcile_park::stop_response_recheck(&document).is_none()
+                        || super::targeted_control::valid_cancel_for_recheck(
+                            &document, &command,
+                        ) =>
+                {
+                    items.push(command)
+                }
+                Ok(_) | Err(CommandLedgerError::Corrupt) => {
                     super::reconcile_park::malformed(self, &document).await?
                 }
                 Err(error) => return Err(error),

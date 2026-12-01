@@ -1,6 +1,10 @@
 //! Reconciliation disposition is metadata on the existing command, independent
 //! of its public status and of command admission, claims and dispatch.
 pub(crate) mod recovery;
+#[cfg(test)]
+pub(in crate::store) use recovery::{
+    assert_stale_predecessor_park_is_fenced, publish_fixture_review_park,
+};
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::AgentId;
@@ -15,6 +19,7 @@ use super::{ApplyError, MongoSandboxStore};
 
 pub(in crate::store) const FIELD: &str = "command_reconciliation_block_v1";
 const STOP_RESPONSE_FAILURE_CHECKED: &str = "stop_response_failure_checked";
+const STOP_RESPONSE_RECHECK: &str = "stop_response_recheck_reason";
 const RETRY_MINUTES: i32 = 1;
 
 #[derive(Clone, Copy, Debug)]
@@ -80,10 +85,10 @@ impl Reason {
     }
 }
 
-const STOP_RESPONSE_TARGET_LOSS: [&str; 3] = [
-    Reason::StopResponseRuntimeReplaced.code(),
-    Reason::StopResponseTurnChanged.code(),
-    Reason::StopResponseSourceSettled.code(),
+const STOP_RESPONSE_TARGET_LOSS: [Reason; 3] = [
+    Reason::StopResponseRuntimeReplaced,
+    Reason::StopResponseTurnChanged,
+    Reason::StopResponseSourceSettled,
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -138,7 +143,16 @@ pub(super) fn active() -> Document {
 }
 
 pub(super) fn blocked(row: &Document) -> bool {
-    row.get_document(FIELD).is_ok_and(|marker| {
+    current_marker(row).is_some_and(|marker| {
+        marker.get_bool("parked").ok() == Some(true)
+            || marker
+                .get_datetime("retry_after")
+                .is_ok_and(|at| *at > mongodb::bson::DateTime::now())
+    })
+}
+
+fn current_marker(row: &Document) -> Option<&Document> {
+    row.get_document(FIELD).ok().filter(|marker| {
         marker.get_i32("version").ok() == Some(1)
             && marker.get("command_revision") == Some(row.get("revision").unwrap_or(&Bson::Null))
             && marker.get("operation_sequence").is_none_or(|sequence| {
@@ -147,30 +161,41 @@ pub(super) fn blocked(row: &Document) -> bool {
                     .and_then(|dispatch| dispatch.get("operation_sequence"))
                     == Some(sequence)
             })
-            && (marker.get_bool("parked").ok() == Some(true)
-                || marker
-                    .get_datetime("retry_after")
-                    .is_ok_and(|at| *at > mongodb::bson::DateTime::now()))
     })
 }
 
-pub(super) fn stop_response_needs_failure_check(row: &Document) -> bool {
-    row.get_document("turn_cancel").is_ok()
-        && blocked(row)
-        && row.get_document(FIELD).is_ok_and(|marker| {
-            marker.get_bool("parked").ok() == Some(true)
-                && marker
-                    .get_str("reason")
-                    .is_ok_and(|reason| STOP_RESPONSE_TARGET_LOSS.contains(&reason))
-                && marker.get_bool(STOP_RESPONSE_FAILURE_CHECKED).ok() != Some(true)
-        })
+fn unchecked_target_loss(marker: &Document) -> Option<Reason> {
+    let reason = marker.get_str("reason").ok()?;
+    if marker.get_bool("parked").ok() != Some(true)
+        || marker.get_bool(STOP_RESPONSE_FAILURE_CHECKED).ok() == Some(true)
+    {
+        return None;
+    }
+    STOP_RESPONSE_TARGET_LOSS
+        .into_iter()
+        .find(|kind| kind.code() == reason)
+}
+
+pub(super) fn unchecked_predecessor_park(row: &Document) -> bool {
+    current_marker(row)
+        .and_then(unchecked_target_loss)
+        .is_some()
+}
+
+pub(super) fn stop_response_recheck(row: &Document) -> Option<Reason> {
+    let marker = current_marker(row)?;
+    unchecked_target_loss(marker).or_else(|| {
+        let original = marker.get_str(STOP_RESPONSE_RECHECK).ok()?;
+        STOP_RESPONSE_TARGET_LOSS
+            .into_iter()
+            .find(|kind| kind.code() == original)
+    })
 }
 
 pub(super) fn blocks_discovery() -> Document {
     doc! {"$and": [active(), {"$not": [{"$and": [
-        {"$eq": [{"$type": "$turn_cancel"}, "object"]},
         {"$eq": [format!("${FIELD}.parked"), true]},
-        {"$in": [format!("${FIELD}.reason"), STOP_RESPONSE_TARGET_LOSS]},
+        {"$in": [format!("${FIELD}.reason"), STOP_RESPONSE_TARGET_LOSS.map(Reason::code)]},
         {"$ne": [{"$ifNull": [format!("${FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"), false]}, true]},
     ]}]}]}
 }
@@ -224,6 +249,8 @@ fn marker(
     }
     if block.reason.stop_response_target_loss() {
         marker.insert(STOP_RESPONSE_FAILURE_CHECKED, true);
+    } else if let Some(original) = stop_response_recheck(row) {
+        marker.insert(STOP_RESPONSE_RECHECK, original.code());
     }
     marker
 }
@@ -258,9 +285,8 @@ fn dispatch(row: &Document) -> Result<&Document, CommandLedgerError> {
 }
 
 fn command_filter(row: &Document) -> Result<Document, CommandLedgerError> {
-    // A failed recheck may replace only the predecessor park it inspected.
-    if stop_response_needs_failure_check(row) {
-        return exact(row);
+    if stop_response_recheck(row).is_some() {
+        return exact_disposition_filter(row);
     }
     let dispatch = dispatch(row)?;
     Ok(doc! {
@@ -272,6 +298,14 @@ fn command_filter(row: &Document) -> Result<Document, CommandLedgerError> {
             {"$not": [active()]},
         ]},
     })
+}
+
+fn exact_disposition_filter(row: &Document) -> Result<Document, CommandLedgerError> {
+    let filter = exact(row)?;
+    if unchecked_predecessor_park(row) {
+        return Ok(filter);
+    }
+    Ok(doc! {"$and": [filter, {"$expr": {"$not": [active()]}}]})
 }
 
 async fn fence_dependency(
@@ -372,64 +406,6 @@ pub(super) async fn block(
     Ok(block)
 }
 
-#[cfg(test)]
-pub(in crate::store) async fn assert_stale_predecessor_park_is_fenced(
-    store: &MongoSandboxStore,
-    predecessor: &Document,
-) {
-    use crate::store::sandbox_mongo::start_transaction;
-
-    let mut session = store.client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    assert!(matches!(
-        block(
-            store,
-            predecessor,
-            Reason::MissingEvidence,
-            None,
-            None,
-            &mut session
-        )
-        .await,
-        Err(ApplyError::Domain(CommandLedgerError::Conflict))
-    ));
-    session.abort_transaction().await.unwrap();
-}
-
-#[cfg(test)]
-pub(in crate::store) async fn publish_fixture_review_park(
-    store: &MongoSandboxStore,
-    id: &layer2_core::ids::AgentCommandId,
-) {
-    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-
-    let mut session = store.client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    let row = store
-        .agent_commands
-        .find_one(doc! {"_id": id.as_str(), "status": "in_progress"})
-        .session(&mut session)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!requires_review(&row));
-    // Commit the real marker while the fixture keeps its source log readable.
-    block(
-        store,
-        &row,
-        Reason::InvalidEvidence,
-        None,
-        None,
-        &mut session,
-    )
-    .await
-    .unwrap();
-    assert!(matches!(
-        commit_transaction(&mut session).await,
-        CommitOutcome::Committed
-    ));
-}
-
 pub(super) async fn malformed(
     store: &MongoSandboxStore,
     row: &Document,
@@ -439,11 +415,21 @@ pub(super) async fn malformed(
         crate::telemetry::command_reconcile::Outcome::UnsupportedEnvelope.record();
         return Ok(());
     }
-    let block = Block::new(Reason::MalformedEnvelope);
-    let filter = doc! {"$and": [exact(row)?, doc! {"$expr": {"$not": [active()]}}]};
+    let reason = if stop_response_recheck(row).is_some() {
+        Reason::InvalidEvidence
+    } else {
+        Reason::MalformedEnvelope
+    };
+    let block = Block::new(reason);
+    let sequence = dispatch(row)
+        .ok()
+        .and_then(|dispatch| dispatch.get("operation_sequence"));
     let changed = store
         .agent_commands
-        .update_one(filter, update(block, marker(block, row, None, None)))
+        .update_one(
+            exact_disposition_filter(row)?,
+            update(block, marker(block, row, None, sequence)),
+        )
         .await
         .map_err(|_| CommandLedgerError::Unavailable)?;
     if changed.modified_count == 1 {

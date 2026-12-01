@@ -17,7 +17,8 @@ mod fixture;
 mod pair;
 #[path = "typed_fence/scenarios.rs"]
 mod scenarios;
-use fixture::{assert_attempts, Fixture};
+use fixture::Fixture;
+use pair::assert_attempts;
 use scenarios::{Kind, Outcome, Request};
 
 async fn exercise(kind: Kind, failures: usize, labels: &[&str], stale: bool) {
@@ -447,4 +448,29 @@ async fn discovered(store: &MongoSandboxStore, command: &AdmittedAgentCommand) -
         .any(|candidate| {
             candidate.receipt.envelope.command_id == command.receipt.envelope.command_id
         })
+}
+
+async fn retry_after_missing_lane(store: &MongoSandboxStore, command: &AdmittedAgentCommand) {
+    use crate::store::agent_commands::reconcile_park::FIELD;
+
+    let id = &command.receipt.envelope.command_id;
+    let lane = store
+        .agent_command_orders
+        .find_one_and_delete(doc! {
+            "_id": command.receipt.envelope.agent_id.as_str()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.reconcile_command(id).await.unwrap(), *command);
+    assert!(!discovered(store, command).await);
+    store.agent_command_orders.insert_one(lane).await.unwrap();
+    let previous = store.agent_commands.find_one_and_update(
+        doc! {"_id": id.as_str()},
+        doc! {"$set": {format!("{FIELD}.retry_after"): mongodb::bson::DateTime::from_millis(0)}},
+    ).await.unwrap().unwrap();
+    let marker = previous.get_document(FIELD).unwrap();
+    assert_eq!(marker.get_str("reason").unwrap(), "missing_lane");
+    assert!(!marker.get_bool("parked").unwrap());
+    assert!(discovered(store, command).await);
 }

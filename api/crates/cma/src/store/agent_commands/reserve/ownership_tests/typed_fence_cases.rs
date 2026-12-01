@@ -419,53 +419,73 @@ async fn targeted_interrupt_recovers_failures_from_predecessor_parks() {
 async fn targeted_interrupt_preserves_uncertain_predecessor_park() {
     use crate::store::agent_commands::reconcile_park::FIELD;
 
-    let f = Fixture::new().await;
-    let (prior, control) = pair::acknowledge_targeted_interrupt(&f.store).await;
-    pair::finish_naturally(&f.store, &prior, false, None).await;
-    let id = &control.binding.command_id;
-    let pending = f.store.get_command(id).await.unwrap().unwrap();
-    let marker = seed_predecessor_park(&f.store, &pending, "stop_response_turn_changed").await;
-    assert!(discovered(&f.store, &pending).await);
-    let source_filter = doc! {"_id": control.binding.response_command_id.as_str()};
-    let lane_filter = doc! {"_id": prior.id.as_str()};
-    let budget_filter =
-        doc! {"_id": crate::store::budget::turn_key(&prior, control.binding.turn_sequence)};
-    let snapshot = async || {
-        [
-            f.store
-                .agent_commands
-                .find_one(source_filter.clone())
-                .await
-                .unwrap(),
-            f.store
-                .agent_command_orders
-                .find_one(lane_filter.clone())
-                .await
-                .unwrap(),
-            f.store
-                .model_budget
-                .find_one(budget_filter.clone())
-                .await
-                .unwrap(),
-        ]
-    };
-    let before = snapshot().await;
-    assert_eq!(f.store.reconcile_command(id).await.unwrap(), pending);
-    assert!(!discovered(&f.store, &pending).await);
-    assert_eq!(f.store.reconcile_command(id).await.unwrap(), pending);
-    assert_eq!(snapshot().await, before);
-    let row = f
-        .store
-        .agent_commands
-        .find_one(doc! {"_id": id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    let mut saved = row.get_document(FIELD).unwrap().clone();
-    assert_eq!(
-        saved.remove("stop_response_failure_checked"),
-        Some(true.into())
-    );
-    assert_eq!(saved, marker);
-    f.cleanup().await;
+    for deferred in [false, true] {
+        let f = Fixture::new().await;
+        let (prior, control) = if deferred {
+            pair::dispatch_targeted_interrupt(&f.store).await
+        } else {
+            pair::acknowledge_targeted_interrupt(&f.store).await
+        };
+        let reason = if deferred {
+            pair::replace_runtime_generation(&f.store, &prior).await;
+            "stop_response_runtime_replaced"
+        } else {
+            pair::finish_naturally(&f.store, &prior, false, None).await;
+            "stop_response_turn_changed"
+        };
+        let id = &control.binding.command_id;
+        let pending = f.store.get_command(id).await.unwrap().unwrap();
+        let marker = seed_predecessor_park(&f.store, &pending, reason).await;
+        if deferred {
+            retry_after_missing_lane(&f.store, &pending).await;
+        }
+        assert!(discovered(&f.store, &pending).await);
+        let source_filter = doc! {"_id": control.binding.response_command_id.as_str()};
+        let lane_filter = doc! {"_id": prior.id.as_str()};
+        let budget_filter =
+            doc! {"_id": crate::store::budget::turn_key(&prior, control.binding.turn_sequence)};
+        let snapshot = async || {
+            [
+                f.store
+                    .agent_commands
+                    .find_one(source_filter.clone())
+                    .await
+                    .unwrap(),
+                f.store
+                    .agent_command_orders
+                    .find_one(lane_filter.clone())
+                    .await
+                    .unwrap(),
+                f.store
+                    .model_budget
+                    .find_one(budget_filter.clone())
+                    .await
+                    .unwrap(),
+            ]
+        };
+        let before = snapshot().await;
+        assert_eq!(f.store.reconcile_command(id).await.unwrap(), pending);
+        assert!(!discovered(&f.store, &pending).await);
+        assert_eq!(f.store.reconcile_command(id).await.unwrap(), pending);
+        assert_eq!(snapshot().await, before);
+        let row = f
+            .store
+            .agent_commands
+            .find_one(doc! {"_id": id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let mut saved = row.get_document(FIELD).unwrap().clone();
+        assert_eq!(
+            saved.remove("stop_response_failure_checked"),
+            Some(true.into())
+        );
+        if deferred {
+            assert_eq!(saved.get_str("reason").unwrap(), reason);
+            assert_eq!(saved.get_bool("parked").unwrap(), true);
+        } else {
+            assert_eq!(saved, marker);
+        }
+        f.cleanup().await;
+    }
 }

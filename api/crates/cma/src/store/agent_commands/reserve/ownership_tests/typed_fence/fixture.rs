@@ -2,6 +2,7 @@
 //! Each retry retains the original request revision and resource lineage.
 use crate::store::{agent_ownership::MongoAgentOwnership, sandbox_mongo::MongoSandboxStore};
 use layer2_core::agent_ownership::{Authority, Member, OwnershipCoordinator, PROTOCOL_VERSION};
+use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
 use layer2_core::AgentId;
 use mongodb::{
     bson::{doc, Document},
@@ -227,28 +228,18 @@ impl Fixture {
     pub async fn cleanup(&self) {
         self.admin.database(&self.name).drop().await.unwrap();
     }
-}
-pub(in crate::store) fn assert_attempts(commands: &[Document], expected: usize) {
-    let starts: Vec<_> = commands
-        .iter()
-        .filter(|c| matches!(c.get_bool("startTransaction"), Ok(true)))
-        .collect();
-    assert_eq!(
-        starts.len(),
-        expected,
-        "must retry only known-aborted snapshots within the budget"
-    );
-    for (index, c) in starts.iter().enumerate() {
-        for prior in &starts[..index] {
-            assert!(
-                c.get_document("lsid").unwrap() != prior.get_document("lsid").unwrap()
-                    || c.get_i64("txnNumber").unwrap() != prior.get_i64("txnNumber").unwrap(),
-                "must use a fresh transaction"
-            );
-        }
+
+    pub async fn release_park(&self, id: &str) {
+        use crate::store::agent_commands::reconcile_park::recovery;
+        let db = self.admin.database(&self.name);
+        let inspection = recovery::run(&self.admin, &db, id, None).await.unwrap();
+        let token = inspection["retry_token"].as_str().unwrap();
+        let result = recovery::run(&self.admin, &db, id, Some(token))
+            .await
+            .unwrap();
+        assert_eq!(result["requeued"], true);
     }
 }
-
 fn is_admission_fence(command: &Document) -> bool {
     command.get_str("update").ok() == Some("agents")
         && command.get_array("updates").is_ok_and(|updates| {
@@ -261,13 +252,12 @@ fn is_admission_fence(command: &Document) -> bool {
             })
         })
 }
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
 async fn targeted_interrupt_persists_recheck_disposition() {
-    use super::{discovered, pair, seed_predecessor_park};
+    use super::{discovered, pair, retry_after_missing_lane, seed_predecessor_park};
     use crate::store::agent_commands::reconcile_park::{
-        assert_stale_predecessor_park_is_fenced, recovery, Reason, FIELD,
+        assert_stale_predecessor_park_is_fenced, Reason, FIELD,
     };
     use layer2_core::sandbox::{
         agent_io::{
@@ -297,6 +287,9 @@ async fn targeted_interrupt_persists_recheck_disposition() {
         let filter = doc! {"_id": id.as_str()};
         let pending = store.get_command(id).await.unwrap().unwrap();
         let old = seed_predecessor_park(store, &pending, "stop_response_turn_changed").await;
+        if matches!(reason, Reason::InvalidFold) {
+            retry_after_missing_lane(store, &pending).await;
+        }
         let dispatch = pending.work.dispatch.as_ref().unwrap();
         let lane_filter = doc! {"_id": prior.id.as_str()};
         let source_filter = doc! {"_id": control.binding.response_command_id.as_str()};
@@ -420,15 +413,7 @@ async fn targeted_interrupt_persists_recheck_disposition() {
             _ => unreachable!(),
         }
         if reason.parked() {
-            let database = f.admin.database(&f.name);
-            let inspection = recovery::run(&f.admin, &database, id.as_str(), None)
-                .await
-                .unwrap();
-            let token = inspection["retry_token"].as_str().unwrap();
-            let retry = recovery::run(&f.admin, &database, id.as_str(), Some(token))
-                .await
-                .unwrap();
-            assert_eq!(retry["requeued"], true);
+            f.release_park(id.as_str()).await;
         } else {
             store
                 .agent_commands
@@ -453,4 +438,63 @@ async fn targeted_interrupt_persists_recheck_disposition() {
         assert!(!discovered(store, &pending).await);
         f.cleanup().await;
     }
+}
+
+pub(super) async fn assert_corrupt_predecessor_is_parked(
+    f: &Fixture,
+    pending: &AdmittedAgentCommand,
+    original: &Document,
+    fields: Document,
+) {
+    use super::{discovered, seed_predecessor_park};
+    use crate::store::agent_commands::reconcile_park::{
+        assert_stale_predecessor_park_is_fenced, FIELD,
+    };
+    use layer2_core::sandbox::agent_io::{
+        AgentCommandStore, AgentCommandWorkerStore, CommandLedgerError,
+    };
+    let store = &f.store;
+    let id = &pending.receipt.envelope.command_id;
+    let filter = doc! {"_id": id.as_str()};
+    let read = async || {
+        store
+            .agent_commands
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let patch = async |fields| {
+        store
+            .agent_commands
+            .update_one(filter.clone(), doc! {"$set": fields})
+            .await
+            .unwrap()
+    };
+    seed_predecessor_park(store, pending, "stop_response_turn_changed").await;
+    patch(fields).await;
+    let bad = read().await;
+    assert_eq!(
+        store.get_command(id).await,
+        Err(CommandLedgerError::Corrupt)
+    );
+    assert!(!discovered(store, pending).await);
+    let classified = read().await;
+    let mut expected = bad.clone();
+    expected.insert(FIELD, &classified[FIELD]);
+    assert_eq!(classified, expected);
+    assert!(!discovered(store, pending).await);
+    assert_stale_predecessor_park_is_fenced(store, &bad).await;
+    assert_eq!(read().await, classified);
+    let marker = classified.get_document(FIELD).unwrap();
+    assert_eq!(marker.get_str("reason").unwrap(), "invalid_evidence");
+    assert_eq!(
+        store.reconcile_command(id).await,
+        Err(CommandLedgerError::Corrupt)
+    );
+    patch(doc! {"status": &original["status"], "turn_cancel": &original["turn_cancel"]}).await;
+    f.release_park(id.as_str()).await;
+    assert!(discovered(store, pending).await);
+    assert_eq!(store.reconcile_command(id).await.unwrap(), *pending);
+    assert!(!discovered(store, pending).await);
 }

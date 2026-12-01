@@ -116,11 +116,14 @@ pub(super) async fn apply_observed(
     let mut command = records::read(&document)?;
     let cancel =
         targeted_control::checked_cancel(store, &document, &command, Some(&mut *session)).await?;
-    let recheck_target_loss =
-        cancel.is_some() && reconcile_park::stop_response_needs_failure_check(&document);
+    let recheck_target_loss = reconcile_park::stop_response_recheck(&document);
+    if recheck_target_loss.is_some() && cancel.is_none() {
+        return Err(CommandLedgerError::Corrupt.into());
+    }
     if command.work.dispatch.is_none()
         || command.status.is_terminal()
-        || (reconcile_park::blocked(&document) && !recheck_target_loss)
+        || (reconcile_park::blocked(&document)
+            && !reconcile_park::unchecked_predecessor_park(&document))
     {
         return Ok((command, Outcome::Unchanged));
     }
@@ -150,7 +153,10 @@ pub(super) async fn apply_observed(
     }
     let agent = match read_agent(&agent_row).map_err(domain_error) {
         Ok(agent) => agent,
-        Err(CommandLedgerError::Corrupt) => {
+        Err(error)
+            if error == CommandLedgerError::Corrupt
+                || (cancel.is_some() && error == CommandLedgerError::Conflict) =>
+        {
             let block = reconcile_park::block(
                 store,
                 &document,
@@ -280,7 +286,7 @@ pub(super) async fn apply_observed(
         Err(CommandLedgerError::Corrupt) => {
             let reason = if source_deferred {
                 Reason::ContinuationFold
-            } else if legacy && !recheck_target_loss {
+            } else if legacy && recheck_target_loss.is_none() {
                 Reason::EvidenceRead
             } else {
                 Reason::InvalidFold
@@ -298,26 +304,30 @@ pub(super) async fn apply_observed(
         }
         result => result?,
     };
-    if recheck_target_loss {
-        let definitive_failure = command.status == AgentResponseStatus::Failed
-            && command
-                .work
-                .observation
-                .as_ref()
-                .is_some_and(|observation| {
-                    matches!(
-                        observation.delivery,
-                        AgentOperationDelivery::PreWriteFailed
-                            | AgentOperationDelivery::RuntimeLost
-                    )
-                });
-        if !definitive_failure {
+    let definitive_failure = command.status == AgentResponseStatus::Failed
+        && command
+            .work
+            .observation
+            .as_ref()
+            .is_some_and(|observation| {
+                matches!(
+                    observation.delivery,
+                    AgentOperationDelivery::PreWriteFailed | AgentOperationDelivery::RuntimeLost
+                )
+            });
+    if let Some(original) = recheck_target_loss.filter(|_| !definitive_failure) {
+        let outcome = if reconcile_park::unchecked_predecessor_park(&document) {
             reconcile_park::confirm_stop_response_failure_checked(store, &document, session)
                 .await?;
-            return Ok((records::read(&document)?, Outcome::Unchanged));
-        }
+            Outcome::Unchanged
+        } else {
+            Outcome::Blocked(
+                reconcile_park::block(store, &document, original, None, None, session).await?,
+            )
+        };
+        return Ok((records::read(&document)?, outcome));
     }
-    if command.status != AgentResponseStatus::Failed {
+    if cancel.is_some() && !definitive_failure {
         let parked = targeted_control::park_lost_cancel(
             store,
             &document,

@@ -248,6 +248,7 @@ pub(super) async fn exercise_invalid_cancel_authority() {
         .await
         .unwrap()
         .unwrap();
+    let pending = f.store.get_command(id).await.unwrap().unwrap();
     let mut wrong_generation = original.get_document("turn_cancel").unwrap().clone();
     wrong_generation.insert("runtime_generation", 2_i64);
     for bad in [
@@ -278,6 +279,17 @@ pub(super) async fn exercise_invalid_cancel_authority() {
                 .unwrap(),
             saved
         );
+    }
+    for fields in [
+        doc! {"turn_cancel.runtime_generation": 2_i64},
+        doc! {"status": "running"},
+    ] {
+        f.store
+            .agent_commands
+            .replace_one(filter.clone(), &original)
+            .await
+            .unwrap();
+        super::fixture::assert_corrupt_predecessor_is_parked(&f, &pending, &original, fields).await;
     }
     f.cleanup().await;
 }
@@ -340,6 +352,21 @@ pub(super) async fn finish_naturally(
         .unwrap();
 }
 
+pub(super) async fn replace_runtime_generation(store: &MongoSandboxStore, prior: &Agent) {
+    let mut replacement = prior.clone();
+    replacement.revision += 1;
+    replacement.conversation.runtime_generation = Some(2);
+    replacement.conversation.operation = None;
+    store
+        .agents
+        .replace_one(
+            doc! {"_id": prior.id.as_str()},
+            crate::store::agents::agent_document(&replacement).unwrap(),
+        )
+        .await
+        .unwrap();
+}
+
 pub(super) async fn exercise_lost_interrupt_target() {
     use crate::store::agent_commands::reconcile_park::FIELD;
 
@@ -381,18 +408,7 @@ pub(super) async fn exercise_lost_interrupt_target() {
                 "stop_response_turn_changed"
             }
             Target::Replaced => {
-                let mut replacement = prior.clone();
-                replacement.revision += 1;
-                replacement.conversation.runtime_generation = Some(2);
-                replacement.conversation.operation = None;
-                f.store
-                    .agents
-                    .replace_one(
-                        agent_filter.clone(),
-                        crate::store::agents::agent_document(&replacement).unwrap(),
-                    )
-                    .await
-                    .unwrap();
+                replace_runtime_generation(&f.store, &prior).await;
                 "stop_response_runtime_replaced"
             }
             Target::SettledSource => {
@@ -448,5 +464,26 @@ pub(super) async fn exercise_lost_interrupt_target() {
         );
         assert_eq!(snapshot().await, before);
         f.cleanup().await;
+    }
+}
+
+pub(super) fn assert_attempts(commands: &[Document], expected: usize) {
+    let starts: Vec<_> = commands
+        .iter()
+        .filter(|c| matches!(c.get_bool("startTransaction"), Ok(true)))
+        .collect();
+    assert_eq!(
+        starts.len(),
+        expected,
+        "must retry only known-aborted snapshots within the budget"
+    );
+    for (index, c) in starts.iter().enumerate() {
+        for prior in &starts[..index] {
+            assert!(
+                c.get_document("lsid").unwrap() != prior.get_document("lsid").unwrap()
+                    || c.get_i64("txnNumber").unwrap() != prior.get_i64("txnNumber").unwrap(),
+                "must use a fresh transaction"
+            );
+        }
     }
 }

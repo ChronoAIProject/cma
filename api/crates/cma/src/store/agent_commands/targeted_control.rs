@@ -41,6 +41,14 @@ fn read_turn_cancel<'a>(
     Ok(Some((binding, authority)))
 }
 
+pub(super) fn valid_cancel_for_recheck(row: &Document, control: &AdmittedAgentCommand) -> bool {
+    read_turn_cancel(row, control).is_ok_and(|cancel| {
+        cancel.is_some_and(|(binding, authority)| {
+            saved_outcome(row, control, &binding, &authority).is_ok()
+        })
+    })
+}
+
 pub(super) async fn checked_cancel<'a>(
     store: &MongoSandboxStore,
     row: &'a Document,
