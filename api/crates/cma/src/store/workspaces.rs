@@ -20,8 +20,6 @@ use super::sandbox_mongo::{
 #[cfg(test)]
 mod mongo_integration_tests;
 
-pub(super) const WORKSPACE_INITIALIZATION_DISCARDED: &str = "workspace_initialize_discarded";
-
 // The existing unique index and capacity query both use the top-level
 // removed_at projection. Keep the Failed record and its lifecycle history.
 fn reservation_release(workspace: &Workspace) -> Bson {
@@ -30,7 +28,7 @@ fn reservation_release(workspace: &Workspace) -> Bson {
             && workspace
                 .failed
                 .as_ref()
-                .is_some_and(|failure| failure.class == WORKSPACE_INITIALIZATION_DISCARDED))
+                .is_some_and(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS))
         .then_some(&workspace.work.ready_at)
     });
     nullable(release)

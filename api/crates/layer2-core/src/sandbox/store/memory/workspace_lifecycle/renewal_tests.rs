@@ -1,7 +1,7 @@
 use super::*;
 use crate::profiles::WorkspaceProfileRef;
 use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
-use crate::sandbox::store::workspace_worker::tests::workspace;
+use crate::sandbox::store::workspace_worker::tests::{bind_home, workspace};
 use crate::WorkspaceProfileId;
 
 #[tokio::test]
@@ -152,4 +152,104 @@ async fn workspace_renewal_expires_with_the_operation_and_fences_successors() {
         renew(&successor, 16).await.unwrap().unwrap().expires_at,
         at(21)
     );
+}
+
+#[tokio::test]
+async fn prepare_recovery_refuses_an_older_discard_at_the_same_timestamp() {
+    use crate::{Authorization, Caller, Capability};
+    use std::time::{Duration, SystemTime};
+
+    let store = InMemorySandboxStore::default();
+    let mut parent = sandbox();
+    bind_home(&mut parent);
+    parent.revision = 1;
+    let binding = parent.runtime.as_mut().unwrap();
+    binding.boot_id = Some("a".repeat(32));
+    binding.provision_generation = Some(1);
+    store.create_sandbox(parent.clone()).await.unwrap();
+
+    let mut original = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_same_timestamp".into()),
+            revision: 1,
+        },
+    );
+    original.origin = WorkspaceOrigin::Manual;
+    original.profile.digest = crate::profiles::content_digest(&original.profile.content).unwrap();
+    original.work.execution = Some(Default::default());
+    store.create_workspace(original.clone()).await.unwrap();
+    let now = SystemTime::now();
+    let at = crate::rfc3339_at(now);
+    let claimed = store
+        .claim_workspace_work(
+            &original.id,
+            "member",
+            at.clone(),
+            crate::rfc3339_at(now + Duration::from_secs(10)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (old_lease, _) = store.workspace_operation(&claimed).await.unwrap();
+    store
+        .pin_workspace_effect_target(&claimed, &old_lease, &parent, &[])
+        .await
+        .unwrap();
+    let discarded = store
+        .publish_workspace_initialization_discard(&claimed, &parent, &old_lease, &at)
+        .await
+        .unwrap();
+
+    let caller = Caller::new(
+        parent.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let second = store
+        .begin_workspace_prepare_recovery(&original.id, &caller, "second", at.clone())
+        .await
+        .unwrap();
+    let new_lease = store.lock().workspace_effects[&original.id].lease.clone();
+    assert_ne!(new_lease.op_id, old_lease.op_id);
+    assert_eq!(new_lease.op_fence, old_lease.op_fence + 1);
+
+    let mut unconfirmed = second.clone();
+    unconfirmed.work.reset_schedule(at.clone());
+    unconfirmed.settle_prepare_recovery(&new_lease.op_id, discarded.failed.as_ref());
+    unconfirmed
+        .transition(WorkspaceStatus::Failed, at.clone(), discarded.failed)
+        .unwrap();
+    assert_eq!(unconfirmed.work.ready_at, discarded.work.ready_at);
+    store
+        .save_workspace(second.revision, unconfirmed.clone())
+        .await
+        .unwrap();
+
+    for stale in [
+        None,
+        Some((old_lease.op_id.clone(), old_lease.op_fence)),
+        Some((old_lease.op_id.clone(), new_lease.op_fence)),
+        Some((new_lease.op_id.clone(), old_lease.op_fence)),
+    ] {
+        store
+            .lock()
+            .workspace_effects
+            .get_mut(&original.id)
+            .unwrap()
+            .discarded_initialization = stale;
+        assert_eq!(
+            store
+                .begin_workspace_prepare_recovery(&original.id, &caller, "third", at.clone())
+                .await,
+            Err(SandboxStoreError::WorkspaceRecoveryConflict),
+        );
+        assert_eq!(
+            store.get_workspace(&original.id).await.unwrap(),
+            Some(unconfirmed.clone())
+        );
+        assert_eq!(
+            store.lock().workspace_effects[&original.id].lease,
+            new_lease
+        );
+    }
 }

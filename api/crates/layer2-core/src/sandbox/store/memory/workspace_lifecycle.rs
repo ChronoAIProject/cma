@@ -193,6 +193,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             .resolved_commit
             .clone()
             .ok_or(SandboxStoreError::Conflict)?;
+        next.settle_prepare_recovery(&lease.op_id, None);
         finish_memory_effect(
             &mut state,
             next,
@@ -214,17 +215,21 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
         let mut state = self.lock();
-        authorize_memory_publication(&state, claimed, parent, lease, workspace_clock_ms()?)?;
+        let mut settled_effect =
+            authorize_memory_publication(&state, claimed, parent, lease, workspace_clock_ms()?)?
+                .clone();
         if lease.op_kind != MajorOpKind::CreateWorkspace {
             return Err(SandboxStoreError::Conflict);
         }
         let failure = TypedFailure {
-            class: "workspace_initialize_discarded".into(),
+            class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
             detail: "runtime confirmed Workspace initialization was discarded".into(),
         };
-        finish_memory_effect(
+        let mut next = claimed.clone();
+        next.settle_prepare_recovery(&lease.op_id, Some(&failure));
+        let workspace = finish_memory_effect(
             &mut state,
-            claimed.clone(),
+            next,
             WorkspaceStatus::Failed,
             Some(failure.clone()),
             at,
@@ -232,7 +237,12 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
                 workspace_id: claimed.id.clone(),
                 failure,
             },
-        )
+        )?;
+        settled_effect.discarded_initialization = Some((lease.op_id.clone(), lease.op_fence));
+        state
+            .workspace_effects
+            .insert(claimed.id.clone(), settled_effect);
+        Ok(workspace)
     }
 
     async fn publish_workspace_removal(

@@ -8,8 +8,7 @@ use crate::store::workspace_admission::commit::{
 use crate::store::workspace_admission::lock_sandbox;
 use crate::store::workspace_worker_store::cascade::stage_child_controls;
 
-use crate::store::workspaces::{read_workspace, workspace_replacement_fields};
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use crate::store::workspaces::read_workspace;
 use layer2_core::ids::{SubjectId, WorkspaceId};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Workspace, WorkspaceStatus};
@@ -169,47 +168,20 @@ pub(in crate::store) async fn prepare_removal(
         )
         .await;
     }
-    workspace
-        .transition(WorkspaceStatus::Removing, now.to_string(), None)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    workspace.work.reset_schedule(now.to_string());
-    let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(now)
-        .map_err(|_| {
-            ApplyError::Domain(SandboxStoreError::InvalidTransaction(
-                "invalid Workspace removal admission time",
-            ))
-        })?
-        .timestamp_millis();
-    let mut lease = ActiveOpLease::successor(
-        previous.as_ref(),
-        format!("workspace:{id}:remove:{}", workspace.revision),
-        MajorOpKind::RemoveWorkspace,
-        "workspace-admission".into(),
-        admitted_at,
-    )
-    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    lease.lease_until_ms = admitted_at;
-    let mut fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
-    fields.insert("workspace_removal_victims", children.identities());
-    match preempt_with_fence(
-        &store.workspaces,
+    let lease = crate::store::workspace_admission::commit::stage_workspace_removal(
+        store,
         session,
-        id.as_str(),
-        mongodb::bson::serialize_to_document(&lease)
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?,
-        doc! {"$set": fields, "$unset": {"workspace_effect_target": "", "workspace_operation_claim": ""}},
+        &mut workspace,
+        &document,
+        previous.as_ref(),
+        &children,
+        now,
+    )
+    .await?;
+    finish_or_stage_paused(
+        store, session, workspace, lease, parent, paused_fence, children, now,
     )
     .await
-    .map_err(tombstone_guard_error)?
-    {
-        PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {
-            finish_or_stage_paused(
-                store, session, workspace, lease, parent, paused_fence, children, now,
-            )
-            .await
-        }
-        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-    }
 }
 
 async fn finish_or_stage_paused(

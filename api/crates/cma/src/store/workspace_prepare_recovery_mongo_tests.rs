@@ -15,6 +15,64 @@ fn failed(parent: &Sandbox) -> Workspace {
     value.work.execution = Some(Default::default());
     value
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_prepare_recovery_refuses_unknown_or_unwitnessed_failure() {
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database("prepare_recovery_unknown").await;
+    let parent = sandbox(
+        "sbx_unknown",
+        "owner",
+        "unknown",
+        SandboxStatus::Active,
+        "fixture",
+    );
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let mut workspace = failed(&parent);
+    workspace.failed.as_mut().unwrap().class = "workspace_prepare_outcome_unknown".into();
+    store.create_workspace(workspace.clone()).await.unwrap();
+    let actor = Caller::new(
+        workspace.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let filter = doc! {"_id": workspace.id.as_str()};
+    for class in [
+        "workspace_prepare_outcome_unknown",
+        Workspace::INITIALIZATION_DISCARDED_CLASS,
+    ] {
+        let revision = workspace.revision;
+        workspace.revision += 1;
+        workspace.failed.as_mut().unwrap().class = class.into();
+        store
+            .save_workspace(revision, workspace.clone())
+            .await
+            .unwrap();
+        let before = store
+            .workspaces
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            store
+                .begin_workspace_prepare_recovery(&workspace.id, &actor, "retry", NOW.into())
+                .await,
+            Err(SandboxStoreError::WorkspaceRecoveryConflict)
+        );
+        assert_eq!(
+            store
+                .workspaces
+                .find_one(filter.clone())
+                .await
+                .unwrap()
+                .unwrap(),
+            before
+        );
+    }
+    client.database(&name).drop().await.unwrap();
+}
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_writes() {
@@ -43,25 +101,6 @@ async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_write
         SubjectId("operator".into()),
         Authorization::new([Capability::ControlAnySandbox]),
     );
-    assert_eq!(
-        store
-            .begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into())
-            .await,
-        Err(SandboxStoreError::WorkspaceRecoveryConflict)
-    );
-    assert_eq!(
-        store.get_workspace(&original.id).await.unwrap(),
-        Some(original.clone())
-    );
-
-    let mut historical = original.clone();
-    historical
-        .admit_prepare_recovery(&parent, &owner, "first", false, false, NOW.into())
-        .unwrap();
-    store
-        .save_workspace(original.revision, historical.clone())
-        .await
-        .unwrap();
     let read_document = || async {
         store
             .workspaces
@@ -70,13 +109,34 @@ async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_write
             .unwrap()
             .unwrap()
     };
-    let before = read_document().await;
     let (one, two) = tokio::join!(
         store.begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into()),
-        store.begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into())
+        store.begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into()),
     );
-    assert_eq!(one.unwrap(), historical);
-    assert_eq!(two.unwrap(), historical);
+    let admitted = one.unwrap();
+    assert_eq!(two.unwrap(), admitted);
+    assert_eq!(admitted.status, WorkspaceStatus::Preparing);
+    assert_eq!(admitted.revision, original.revision + 1);
+    assert_eq!(
+        admitted
+            .work
+            .prepare_recovery
+            .as_ref()
+            .unwrap()
+            .attempts
+            .len(),
+        1
+    );
+    let before = read_document().await;
+    let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+        mongodb::bson::deserialize_from_document(before.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    assert_eq!(
+        lease.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::CreateWorkspace
+    );
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(lease.op_id, "first");
     for (actor, key) in [(&owner, "new"), (&operator, "first")] {
         assert_eq!(
             store
@@ -97,7 +157,7 @@ async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_write
             .begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into())
             .await
             .unwrap(),
-        historical
+        admitted
     );
     assert_eq!(read_document().await, before);
     assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
@@ -135,6 +195,157 @@ async fn mongo_prepare_recovery_refuses_any_historical_agent_and_preserves_faile
         store.get_workspace(&original.id).await.unwrap().unwrap(),
         original
     );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_prepare_recovery_admits_a_successor_only_after_confirmed_discard() {
+    use crate::sandbox::binding_lifecycle_test_support::WorkspaceWorker;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+    use layer2_core::sandbox::store::WorkspaceWorkerStore;
+    use layer2_core::sandbox::SandboxCredentialAuthority;
+    use mongodb::bson::doc;
+    use std::time::{Duration, SystemTime};
+
+    let (client, name, store) = database("prepare_recovery_fence").await;
+    let mut parent = sandbox(
+        "sbx_discard",
+        "owner",
+        "discard",
+        SandboxStatus::Active,
+        "fixture",
+    );
+    retain_test_home(&mut parent);
+    parent.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+    parent.credential.key_generation = 1;
+    parent.credential.delivered = true;
+    parent.credential.current = Some(SandboxCredentialAuthority {
+        generation: 1,
+        provider_key_id: "fixture-id".into(),
+        provider_state_version: 1,
+        issued_at: NOW.into(),
+        expires_at: "2027-01-01T00:00:00Z".into(),
+        grant_fingerprint: "a".repeat(64),
+    });
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store.sandboxes.update_one(
+        doc! {"_id": parent.id.as_str()},
+        doc! {"$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()))}},
+    ).await.unwrap();
+    let original = failed(&parent);
+    store.create_workspace(original.clone()).await.unwrap();
+    let actor = Caller::new(
+        original.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let now = SystemTime::now();
+    let at = layer2_core::rfc3339_at(now);
+    store
+        .begin_workspace_prepare_recovery(&original.id, &actor, "first", at.clone())
+        .await
+        .unwrap();
+    let claim = store
+        .claim_workspace_work(
+            &original.id,
+            "fixture-member",
+            at.clone(),
+            layer2_core::rfc3339_at(now + Duration::from_secs(30)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (lease, _) = store.workspace_operation(&claim).await.unwrap();
+    store
+        .pin_workspace_effect_target(&claim, &lease, &parent, &[])
+        .await
+        .unwrap();
+    let id = doc! {"_id": original.id.as_str()};
+    store
+        .workspaces
+        .update_one(
+            id.clone(),
+            doc! {"$set": {
+                "op_lease.deadline_at_ms": 1_i64,
+                "workspace_operation_claim.deadline_at_ms": 1_i64,
+            }},
+        )
+        .await
+        .unwrap();
+    let (expired, _) = store.workspace_operation(&claim).await.unwrap();
+    store
+        .fence_expired_workspace_effect(&claim, &expired)
+        .await
+        .unwrap();
+    let (rollback, _) = store.workspace_operation(&claim).await.unwrap();
+    assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
+    let pending = store
+        .workspaces
+        .find_one(id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .begin_workspace_prepare_recovery(&original.id, &actor, "second", at.clone())
+            .await,
+        Err(SandboxStoreError::WorkspaceRecoveryConflict),
+    );
+    assert_eq!(
+        store
+            .workspaces
+            .find_one(id.clone())
+            .await
+            .unwrap()
+            .unwrap(),
+        pending
+    );
+
+    let discarded = store
+        .publish_workspace_initialization_discard(&claim, &parent, &rollback, &at)
+        .await
+        .unwrap();
+    assert_eq!(discarded.status, WorkspaceStatus::Failed);
+    let settled = store
+        .workspaces
+        .find_one(id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!settled.contains_key("op_lease"));
+    let recovered = store
+        .begin_workspace_prepare_recovery(&original.id, &actor, "second", at)
+        .await
+        .unwrap();
+    assert_eq!(recovered.status, WorkspaceStatus::Preparing);
+    assert_eq!(recovered.revision, discarded.revision + 1);
+    let row = store.workspaces.find_one(id).await.unwrap().unwrap();
+    let successor: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    assert_eq!(successor.op_kind, rollback.op_kind);
+    assert_eq!(successor.op_fence, rollback.op_fence + 1);
+    assert_eq!(successor.op_id, "second");
+
+    let store = std::sync::Arc::new(store);
+    let (worker, requests) = WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &parent);
+    assert!(worker
+        .run_one(&original.id, SystemTime::now())
+        .await
+        .unwrap());
+    let expected_key = successor
+        .effect_keys(original.id.as_str())
+        .supervisor_operation_key("initialize-workspace")
+        .to_string();
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].request.rt_op_id, expected_key);
+        assert!(requests[0].authority_fence > successor.op_fence);
+    }
+    let pending = store.get_workspace(&original.id).await.unwrap().unwrap();
+    assert_eq!(pending.status, WorkspaceStatus::Preparing);
+    assert_eq!(pending.work.attempts, 1);
     client.database(&name).drop().await.unwrap();
 }
 

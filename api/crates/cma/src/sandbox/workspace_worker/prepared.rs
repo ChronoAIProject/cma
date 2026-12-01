@@ -9,7 +9,9 @@ impl WorkspaceWorker {
         workspace: &Workspace,
         now: SystemTime,
     ) -> Result<bool, SandboxStoreError> {
-        if workspace.origin != (WorkspaceOrigin::SandboxProfile { index: 0 }) {
+        if workspace.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
+            || workspace.work.prepare_recovery.is_some()
+        {
             return Ok(false);
         }
         let Some(sandbox) = self

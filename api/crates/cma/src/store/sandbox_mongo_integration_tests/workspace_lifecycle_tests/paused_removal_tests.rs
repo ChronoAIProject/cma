@@ -228,27 +228,50 @@ async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_pa
             parent.lifecycle.checkpoint_epoch_high_water = 1;
             store.create_sandbox(parent.clone()).await.unwrap();
         } else {
-            parent.runtime = Some(RuntimeBinding {
-                boot_id: None,
-                runtime_id: "rt_pausing".into(),
-                runtime_version: "img:v1".into(),
-                provision_generation: Some(1),
-                bound_at: NOW.into(),
-            });
-            parent.lifecycle.runtime_generation_high_water = 1;
-            retain_test_home(&mut parent);
+            use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+            use crate::store::sandbox_controls::atomic_pause_revive::{
+                RetainedPause, RetainedPauseCause,
+            };
+            use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+            use crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox;
+            use crate::store::sandbox_transactions::ApplyError;
+            use layer2_core::sandbox::lifecycle::MajorOpKind;
+
+            parent = retained_sandbox(parent.id.as_str());
+            parent.name = format!("refuse-{suffix}");
             store.create_sandbox(parent.clone()).await.unwrap();
-            let rev = parent.revision;
-            let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
-                parent.operation_lease(),
-                "removal-pause".into(),
-                layer2_core::sandbox::lifecycle::MajorOpKind::PauseSandbox,
-                "fixture".into(),
-                (layer2_core::seconds_from_rfc3339(NOW).unwrap() * 1_000) as i64,
-            )
-            .unwrap();
-            parent.begin_pause(NOW.into(), None, lease).unwrap();
-            store.save_sandbox(rev, parent.clone()).await.unwrap();
+            let mut session = store.client.start_session().await.unwrap();
+            let scope = TransactionScope::start(&mut session).await.unwrap();
+            let (session, pausing, lease) = match store
+                .stage_retained_pause_with_agents(
+                    scope,
+                    &parent,
+                    RetainedPause {
+                        operation_id: "removal-pause",
+                        owner_member: "fixture-member",
+                        owner_epoch: 1,
+                        at: NOW,
+                        cause: RetainedPauseCause::Manual,
+                        notice: None,
+                    },
+                )
+                .await
+            {
+                Ok(staged) => staged,
+                Err(ApplyError::Domain(error)) => {
+                    panic!("Pause fixture admission refused: {error}")
+                }
+                Err(ApplyError::Driver(error)) => panic!("Pause fixture admission failed: {error}"),
+            };
+            assert!(matches!(
+                commit_transaction(session).await,
+                CommitOutcome::Committed
+            ));
+            parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+            assert_eq!(parent, pausing);
+            assert_eq!(parent.status, SandboxStatus::Pausing);
+            assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+            assert_eq!(parent.operation_lease(), Some(&lease));
         }
 
         let target = ready_workspace(&parent, &format!("wks_target_{suffix}"), "alpha");

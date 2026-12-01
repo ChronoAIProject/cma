@@ -24,7 +24,15 @@ impl WorkspaceEffectState {
         at: i64,
     ) -> Result<Self, SandboxStoreError> {
         let operation = match kind {
-            MajorOpKind::CreateWorkspace => format!("workspace:{}:create", workspace.id),
+            MajorOpKind::CreateWorkspace => workspace
+                .work
+                .prepare_recovery
+                .as_ref()
+                .and_then(|recovery| recovery.attempts.last())
+                .map_or_else(
+                    || format!("workspace:{}:create", workspace.id),
+                    |attempt| attempt.operation_id.clone(),
+                ),
             MajorOpKind::RemoveWorkspace => {
                 format!("workspace:{}:remove:{}", workspace.id, workspace.revision)
             }
@@ -42,11 +50,20 @@ impl WorkspaceEffectState {
         Ok(Self {
             originating_fence: lease.op_fence,
             lease,
+            discarded_initialization: None,
             target: None,
             agents: Vec::new(),
             worktrees: Vec::new(),
             directory_removal: None,
         })
+    }
+
+    pub(super) fn initialization_discarded(&self) -> bool {
+        self.lease.op_kind == MajorOpKind::CreateWorkspace
+            && self
+                .discarded_initialization
+                .as_ref()
+                .is_some_and(|(id, fence)| id == &self.lease.op_id && *fence == self.lease.op_fence)
     }
 }
 

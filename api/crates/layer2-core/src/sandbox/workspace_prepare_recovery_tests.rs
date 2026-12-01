@@ -65,22 +65,22 @@ async fn seed_historical_recovery(
 async fn prepare_recovery_preserves_original_identity_and_replays_concurrent_requests() {
     let (store, service, original, parent) = fixture().await;
     let owner = caller("consumer");
-    assert_eq!(
-        service.recover_prepare(&owner, &original.id, "first").await,
-        Err(WorkspaceServiceError::RecoveryConflict)
-    );
-    assert_eq!(
-        store.get_workspace(&original.id).await.unwrap(),
-        Some(original.clone())
-    );
-    let historical = seed_historical_recovery(&store, &original, &parent, &owner, "first").await;
+    let wake = Arc::new(tokio::sync::Notify::new());
+    service.attach_prepare_recovery_wake(wake.clone());
     let (one, two) = tokio::join!(
         service.recover_prepare(&owner, &original.id, "first"),
         service.recover_prepare(&owner, &original.id, "first")
     );
     let recovered = one.unwrap();
     assert_eq!(recovered, two.unwrap());
-    assert_eq!(recovered, historical);
+    assert_eq!(
+        store.get_workspace(&original.id).await.unwrap(),
+        Some(recovered.clone())
+    );
+    assert_eq!(recovered.revision, original.revision + 1);
+    tokio::time::timeout(std::time::Duration::from_secs(1), wake.notified())
+        .await
+        .unwrap();
     assert_eq!(recovered.id, original.id);
     assert_eq!(recovered.profile, original.profile);
     assert_eq!(recovered.source, original.source);
@@ -270,13 +270,13 @@ async fn prepare_recovery_replays_audited_admin_and_refuses_other_actors() {
 }
 
 #[tokio::test]
-async fn prepare_recovery_replays_each_retained_attempt_and_refuses_fresh_work() {
+async fn prepare_recovery_replays_each_attempt_and_readmits_after_confirmed_failure() {
     let (store, service, original, parent) = fixture().await;
     let owner = caller("consumer");
     let mut failed = seed_historical_recovery(&store, &original, &parent, &owner, "first").await;
     let revision = failed.revision;
     let failure = TypedFailure {
-        class: "retry_failed".into(),
+        class: "prepare_failed".into(),
         detail: "terminal".into(),
     };
     failed.work.prepare_recovery.as_mut().unwrap().attempts[0].failed = Some(failure.clone());
@@ -295,17 +295,12 @@ async fn prepare_recovery_replays_each_retained_attempt_and_refuses_fresh_work()
             .unwrap(),
         failed
     );
-    assert_eq!(
-        service
-            .recover_prepare(&owner, &original.id, "second")
-            .await,
-        Err(WorkspaceServiceError::RecoveryConflict)
-    );
-    assert_eq!(
-        store.get_workspace(&original.id).await.unwrap(),
-        Some(failed.clone())
-    );
-    let second = seed_historical_recovery(&store, &failed, &parent, &owner, "second").await;
+    let second = service
+        .recover_prepare(&owner, &original.id, "second")
+        .await
+        .unwrap();
+    assert_eq!(second.status, WorkspaceStatus::Preparing);
+    assert_eq!(second.revision, failed.revision + 1);
     assert_eq!(
         service
             .recover_prepare(&owner, &original.id, "second")
@@ -318,6 +313,10 @@ async fn prepare_recovery_replays_each_retained_attempt_and_refuses_fresh_work()
     assert!(attempts[0].failed.is_some());
     assert!(attempts[1].failed.is_none());
     assert_eq!(attempts[1].original_failure, failed.failed.unwrap());
+    assert_eq!(
+        service.recover_prepare(&owner, &original.id, "third").await,
+        Err(WorkspaceServiceError::RecoveryConflict)
+    );
     assert_eq!(
         service
             .recover_prepare(&owner, &original.id, "first")
