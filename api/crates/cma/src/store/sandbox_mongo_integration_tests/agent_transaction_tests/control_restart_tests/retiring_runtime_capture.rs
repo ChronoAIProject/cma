@@ -10,13 +10,6 @@ use crate::sandbox::{
 use crate::store::outbox_debts::{
     AttemptError, AttemptResult, ClaimOutcome, DebtCandidate, DebtPayload, WriteDisposition,
 };
-use crate::store::{
-    agent_control_receipt::RESTART_PREDECESSOR_FIELD,
-    agent_control_transaction::{
-        restart::ACTIVE_RESTART_FIELD, restart_cancel::TEARDOWN, restart_dispatch::DISPATCH_FIELD,
-        restart_teardown::FINISHED,
-    },
-};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{AgentRestartAcceptance, AgentRestartDispatch};
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
@@ -26,6 +19,7 @@ pub(super) async fn exercise_restart_seal(
     segmented: bool,
     original_present: bool,
     missing_binding: bool,
+    from_paused: bool,
 ) {
     let (client, name) = database("retire_restart_seal").await;
     crate::store::MongoOperationStore::open_for_test(&client, &name)
@@ -53,11 +47,29 @@ pub(super) async fn exercise_restart_seal(
 
     let now = SystemTime::now();
     let (request, accepted, dispatch) = arm_restart(&store, &stopped, &source, &parent, now).await;
-    if missing_binding {
+    if missing_binding || from_paused {
         let previous = parent.revision;
-        parent.runtime = None;
+        let retained = parent.runtime.take().unwrap();
+        if from_paused {
+            parent.status = SandboxStatus::Paused;
+            parent.lifecycle.suspended_runtime = Some(Box::new(retained));
+            parent.lifecycle.home_recovery =
+                Some(Box::new(layer2_core::sandbox::SandboxHomeRecovery {
+                    home_identity: home.identity().unwrap(),
+                    source_generation: 1,
+                    resume_pause: None,
+                }));
+        }
         parent.revision += 1;
-        store.save_sandbox(previous, parent.clone()).await.unwrap();
+        let installed = store.sandboxes.update_one(
+            doc! {"_id": parent.id.as_str(), "revision": i64::try_from(previous).unwrap()},
+            doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap()},
+        ).await.unwrap();
+        assert_eq!(installed.modified_count, 1);
+        assert_eq!(
+            store.get_agent(&stopped.id).await.unwrap(),
+            Some(dispatch.claimed.clone())
+        );
     }
     let history = store.agent_log(&stopped.id, 0, 50).await.unwrap();
     let now_ms = DateTime::now().timestamp_millis();
@@ -80,6 +92,10 @@ pub(super) async fn exercise_restart_seal(
     let sealed_parent = peer.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(sealed_parent.status, SandboxStatus::Retiring);
     assert_eq!(sealed_parent.runtime, parent.runtime);
+    assert_eq!(
+        sealed_parent.lifecycle.suspended_runtime,
+        parent.lifecycle.suspended_runtime
+    );
     assert_eq!(sealed_parent.lifecycle.home, parent.lifecycle.home);
     let terminal = peer.get_agent(&stopped.id).await.unwrap().unwrap();
     assert_eq!(terminal.status, AgentStatus::Deleted);
@@ -343,63 +359,4 @@ pub(super) async fn arm_restart(
     dispatch.work = store.agent_restart_work(&armed).await.unwrap();
     dispatch.claimed = armed;
     (request, accepted, dispatch)
-}
-
-pub(super) async fn seed_dispatched_teardown(
-    store: &MongoSandboxStore,
-    stopped: &Agent,
-    source: &AgentRestartSource,
-    now: SystemTime,
-) -> (
-    Sandbox,
-    Agent,
-    AgentRestartRequest,
-    AgentRestartAcceptance,
-    AgentRestartDispatch,
-) {
-    let mut retiring = store
-        .get_sandbox(&stopped.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let (restart, accepted, dispatch) = arm_restart(store, stopped, source, &retiring, now).await;
-    let armed = &dispatch.claimed;
-    let revision = retiring.revision;
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
-    store
-        .save_sandbox(revision, retiring.clone())
-        .await
-        .unwrap();
-    let scheduled = store
-        .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(armed),
-            reason: AgentStopReason::SandboxRetired,
-            requested_at: rfc3339_at(now),
-        })
-        .await
-        .unwrap()
-        .into_agent();
-    assert_eq!(
-        (scheduled.status, scheduled.work.step),
-        (AgentStatus::Starting, AgentWorkStep::RestartTeardown)
-    );
-    (retiring, scheduled, restart, accepted, dispatch)
-}
-
-pub(super) async fn assert_sidecars_present(store: &MongoSandboxStore, id: &AgentId) {
-    let row = store
-        .agents
-        .find_one(doc! {"_id": id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!row.contains_key(FINISHED));
-    for key in [
-        ACTIVE_RESTART_FIELD,
-        DISPATCH_FIELD,
-        TEARDOWN,
-        RESTART_PREDECESSOR_FIELD,
-    ] {
-        assert!(row.contains_key(key), "sidecar {key} must remain intact");
-    }
 }

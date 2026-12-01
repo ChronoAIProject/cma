@@ -14,10 +14,10 @@ use mongodb::bson::DateTime;
 async fn retirement_finishes_dispatched_restart_teardown_after_runtime_disappears() {
     for segmented in [false, true] {
         for original_present in [false, true] {
-            exercise_restart_seal(segmented, original_present, false).await;
+            exercise_restart_seal(segmented, original_present, false, false).await;
         }
     }
-    exercise_restart_seal(false, false, true).await;
+    exercise_restart_seal(false, false, true, false).await;
 }
 
 #[tokio::test]
