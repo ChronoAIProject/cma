@@ -113,6 +113,41 @@ for (const width of [390, 1600]) {
         expect(fixture.boundary.errors).toEqual([]);
         expect(fixture.boundary.unexpected).toEqual([]);
       });
+
+      test('LOCAL pasted rich-text link destinations survive save and reload', async ({
+        page,
+        baseURL,
+      }) => {
+        const fixture = new LocalDocuments();
+        fixture.markdown = '';
+        await fixture.route(page, baseURL!);
+        await page.goto('/artifacts/' + documentId);
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        const content = page.getByRole('textbox', { name: 'Document content', exact: true });
+        const target = 'https://example.test/manual)v2/page';
+        const control = 'https://example.test/manual-v2/page';
+        const assertLinks = async () => {
+          await expect(content.getByRole('link', { name: 'Manual', exact: true })).toHaveAttribute(
+            'href',
+            target,
+          );
+          await expect(content.getByRole('link', { name: 'Control', exact: true })).toHaveAttribute(
+            'href',
+            control,
+          );
+          await expect(content).toHaveText('Manual and Control');
+        };
+        await paste(
+          content,
+          'text/html',
+          `<p><a href="${target}"><strong>Manual</strong></a> and <a href="${control}">Control</a></p>`,
+        );
+        await assertLinks();
+        await saveAndReopen(page, content, fixture);
+        await assertLinks();
+        expect(fixture.boundary.errors).toEqual([]);
+        expect(fixture.boundary.unexpected).toEqual([]);
+      });
     });
   }
 }
