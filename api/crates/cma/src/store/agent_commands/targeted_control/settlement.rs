@@ -1,8 +1,8 @@
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandLedgerError};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, SandboxStatus};
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus};
 use mongodb::{
     bson::{doc, Document},
     ClientSession,
