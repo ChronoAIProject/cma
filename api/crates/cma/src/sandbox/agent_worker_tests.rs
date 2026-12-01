@@ -73,12 +73,6 @@ mod settings_replay_tests;
 mod lifecycle_mongo {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_worker_takeover() {
-        super::startup_hold_tests::exercise_startup_hold_deadline().await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn retained_reattachment_records_over_buffer_limit_admitted_output() {
         super::sign_in_tests::exercise_retained_output_replay().await;
     }

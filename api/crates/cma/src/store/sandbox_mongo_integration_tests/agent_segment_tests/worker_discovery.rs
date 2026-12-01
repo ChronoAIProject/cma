@@ -3,7 +3,8 @@ use super::retained_assessment::{fixture, ready_source};
 use super::*;
 
 pub(super) async fn finish_legacy_connection(store: &MongoSandboxStore, agent: Agent) -> Agent {
-    assert_eq!(agent.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(agent.status, AgentStatus::Ready);
+    assert!(agent.work.is_due(NOW));
     let mut claimed = store
         .claim_agent_work(&agent.id, "worker", NOW.into(), MINUTE.into())
         .await
@@ -13,11 +14,15 @@ pub(super) async fn finish_legacy_connection(store: &MongoSandboxStore, agent: A
     let fence = claimed.work.lease.as_ref().unwrap().fence;
     claimed
         .work
-        .advance("worker", fence, AgentWorkStep::None, NOW.into())
+        .advance(
+            "worker",
+            fence,
+            AgentWorkState::settled(NOW.into()).step,
+            NOW.into(),
+        )
         .unwrap();
     claimed.updated_at = NOW.into();
     claimed.revision = expected_agent_revision + 1;
-    claimed.conversation.last_seq += 1;
     store
         .commit_agent_work(AgentWorkMutation {
             expected_agent_revision,
@@ -27,9 +32,7 @@ pub(super) async fn finish_legacy_connection(store: &MongoSandboxStore, agent: A
             worktree: None,
             appended_at: NOW.into(),
             sandbox_event: None,
-            agent_logs: vec![AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::PublishConnection,
-            }],
+            agent_logs: vec![],
         })
         .await
         .unwrap();
@@ -96,11 +99,13 @@ async fn live_discovery_pages_legacy_and_adopted_agents_without_rewriting_them()
         // publication is still pending. A completed legacy connection is idle.
         if candidate.agent_id == adopted.id {
             assert!(!candidate.recovery_eligible);
-            assert_eq!(candidate.work_step, AgentWorkStep::PublishConnection);
+            assert_eq!(candidate.revision, adopted.revision);
+            assert_eq!(candidate.sandbox_id, adopted.sandbox_id);
         } else {
             assert_eq!(candidate.agent_id, legacy.id);
             assert!(candidate.recovery_eligible);
-            assert_eq!(candidate.work_step, AgentWorkStep::None);
+            assert_eq!(candidate.revision, legacy.revision);
+            assert_eq!(candidate.sandbox_id, legacy.sandbox_id);
         }
         assert_eq!(candidate.runtime_generation, 1);
         seen.push(candidate.agent_id.clone());
