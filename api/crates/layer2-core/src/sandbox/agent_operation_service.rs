@@ -1,4 +1,3 @@
-use super::lifecycle::MajorOpKind;
 use std::sync::Arc;
 
 use crate::{AgentId, Caller, RuntimeCapability};
@@ -241,18 +240,8 @@ impl AgentOperationService {
         let queues = match sandbox.status {
             SandboxStatus::Paused => true,
             SandboxStatus::Active => false,
-            status @ (SandboxStatus::Pausing
-            | SandboxStatus::Reviving
-            | SandboxStatus::Rotating) => {
-                let expected = match status {
-                    SandboxStatus::Pausing => MajorOpKind::PauseSandbox,
-                    SandboxStatus::Reviving => MajorOpKind::ReviveSandbox,
-                    _ => MajorOpKind::UpdateSandboxImage,
-                };
-                if sandbox
-                    .operation_lease()
-                    .is_none_or(|lease| lease.op_kind != expected)
-                {
+            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating => {
+                if sandbox.in_flight_operation().is_none() {
                     return Err(AgentOperationError::Corrupt(
                         "sandbox status and admitted operation disagree".into(),
                     ));
