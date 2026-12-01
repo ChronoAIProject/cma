@@ -1,3 +1,7 @@
+use super::super::reopen_deadline_tests::{
+    assert_create_rollback_debts, cancel_pause_after_takeover, debt_inventory,
+    disable_commit_failpoint, lose_commit_acknowledgement,
+};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
@@ -88,7 +92,10 @@ async fn admit_terminal_fixture(store: &MongoSandboxStore, parent: &Sandbox) -> 
     ctx
 }
 
-async fn expire_fixture_custody(store: &MongoSandboxStore, ctx: &OperationContext) {
+pub(in crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests) async fn expire_fixture_custody(
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+) {
     let result = store
         .sandboxes
         .update_one(
@@ -104,7 +111,9 @@ async fn expire_fixture_custody(store: &MongoSandboxStore, ctx: &OperationContex
     assert_eq!(result.matched_count, 1);
 }
 
-fn quiescence_proof(ctx: &OperationContext) -> QuiescenceProof {
+pub(in crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests) fn quiescence_proof(
+    ctx: &OperationContext,
+) -> QuiescenceProof {
     let authority = QuiescenceAuthority {
         action_key: ctx.quiescence_key().to_string(),
         runtime_generation: ctx.runtime_generation,
@@ -297,17 +306,8 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         let debts = client
             .database(&name)
             .collection::<Document>("outbox_debts");
-        let pending_home = doc! {
-            "sandbox_id": parent.id.as_str(),
-            "op_id": &ctx.lease.op_id,
-            "op_fence": i64::try_from(ctx.lease.originating_fence()).unwrap(),
-            "kind": "home_storage_release",
-            "status": "pending",
-        };
-        assert_eq!(
-            debts.count_documents(pending_home.clone()).await.unwrap(),
-            0
-        );
+        let debts_before = debt_inventory(&debts, &ctx).await;
+        assert_create_rollback_debts(&debts_before, &ctx, &observed, false);
         let at = &foreign_event.appended_at;
         let rollback = |store: &MongoSandboxStore, ctx: &OperationContext, cause| {
             let store = store.clone();
@@ -328,6 +328,7 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
             rollback(&store, &stale, cause).await.unwrap(),
             Confirmed::StaleFence
         );
+        assert_eq!(debt_inventory(&debts, &ctx).await, debts_before);
 
         store.sandbox_events.insert_one(&raw_event).await.unwrap();
         assert_eq!(
@@ -354,10 +355,7 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
             store.usage(&parent.id).await.unwrap(),
             Some(accounting_before)
         );
-        assert_eq!(
-            debts.count_documents(pending_home.clone()).await.unwrap(),
-            0
-        );
+        assert_eq!(debt_inventory(&debts, &ctx).await, debts_before);
         assert_eq!(
             store.sandbox_events(&parent.id, 0, 200).await.unwrap(),
             events_before
@@ -380,23 +378,14 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
             1
         );
 
-        if ambiguous {
-            admin
-                .run_command(doc! {
-                    "configureFailPoint": "failCommand", "mode": {"times":5_i32},
-                    "data": {"failCommands":["commitTransaction"], "appName":&app_name,
-                        "writeConcernError":{"code":50_i32,"codeName":"MaxTimeMSExpired",
-                        "errmsg":"injected ambiguous terminal commit"}},
-                })
-                .await
-                .unwrap();
-        }
+        let failpoint = if ambiguous {
+            Some(lose_commit_acknowledgement(&admin, &app_name).await)
+        } else {
+            None
+        };
         let outcome = rollback(&store, &ctx, cause).await;
-        if ambiguous {
-            admin
-                .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
-                .await
-                .unwrap();
+        if let Some(before) = failpoint {
+            assert!(disable_commit_failpoint(&admin).await > before);
         }
         assert_eq!(
             outcome.unwrap(),
@@ -412,11 +401,14 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         let events = fresh.sandbox_events(&parent.id, 0, 200).await.unwrap();
         assert!(events.starts_with(&events_before));
         assert_eq!(events.len(), events_before.len() + 1);
+        let failure = TypedFailure {
+            class: "sandbox_create_refused".into(),
+            detail: "Sandbox creation did not complete".into(),
+        };
+        assert_eq!(persisted.failure.as_ref(), Some(&failure));
         assert_eq!(
             events.last().unwrap().kind,
-            SandboxEventKind::Failed {
-                failure: persisted.failure.clone().unwrap(),
-            }
+            SandboxEventKind::Failed { failure }
         );
         assert_eq!(persisted.status, SandboxStatus::Failed);
         assert_eq!(persisted.revision, observed.revision + 1);
@@ -444,9 +436,17 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         assert_eq!(accounting.source_seq, events.last().unwrap().seq);
         assert!(!accounting.current_allocation().running);
         assert_eq!(accounting.current_allocation().disk_gib, 4);
+        let debts_after = debt_inventory(&debts, &ctx).await;
+        assert_create_rollback_debts(&debts_after, &ctx, &observed, true);
+        let owner_after = fresh
+            .sandbox_admissions
+            .find_one(owner_filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            debts.count_documents(pending_home.clone()).await.unwrap(),
-            1
+            owner_after.get_i64("fence").unwrap(),
+            owner_before.unwrap().get_i64("fence").unwrap() + 1
         );
         assert_eq!(
             rollback(&fresh, &ctx, cause).await.unwrap(),
@@ -463,7 +463,15 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
             Some(row)
         );
         assert_eq!(fresh.usage(&parent.id).await.unwrap(), Some(accounting));
-        assert_eq!(debts.count_documents(pending_home).await.unwrap(), 1);
+        assert_eq!(debt_inventory(&debts, &ctx).await, debts_after);
+        assert_eq!(
+            fresh
+                .sandbox_admissions
+                .find_one(owner_filter)
+                .await
+                .unwrap(),
+            Some(owner_after)
+        );
         assert_eq!(
             fresh.sandbox_events(&parent.id, 0, 200).await.unwrap(),
             events
@@ -471,4 +479,5 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         assert_public_terminal(&router(fresh), &persisted).await;
         client.database(&name).drop().await.unwrap();
     }
+    cancel_pause_after_takeover(&uri).await;
 }
