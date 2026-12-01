@@ -97,13 +97,10 @@ async fn capacity_settlement_refuses_corrupt_history_and_stale_authority() {
                     .await
                     .unwrap()
                     .unwrap();
-                tail.kind = AgentLogKind::WorkStepFailed {
-                    step: AgentWorkStep::EnsureProcessClosed,
-                    failure: TypedFailure {
-                        class: "agent_log_capacity".into(),
-                        detail: "different marker".into(),
-                    },
+                let AgentLogKind::LifecycleCapacityExhausted { failure } = &mut tail.kind else {
+                    panic!("the retained tail must be the canonical capacity marker");
                 };
+                failure.detail = "different marker".into();
                 f.store
                     .agent_log
                     .replace_one(

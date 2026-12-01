@@ -66,8 +66,7 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
     worktree.revision += 1;
     replace_worktree_fixture(store, &worktree).await;
     agent.status = AgentStatus::Failed;
-    agent.work.step = AgentWorkStep::None;
-    agent.work.lease = None;
+    agent.work.settle(NOW.into());
     agent.failure = Some(TypedFailure {
         class: "agent_log_capacity_exceeded".into(),
         detail: "fixture".into(),
@@ -78,8 +77,7 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
         .append_agent_log(
             &agent.id,
             NOW.into(),
-            AgentLogKind::WorkStepFailed {
-                step: AgentWorkStep::PublishConnection,
+            AgentLogKind::LifecycleCapacityExhausted {
                 failure: agent.failure.clone().unwrap(),
             },
         )
