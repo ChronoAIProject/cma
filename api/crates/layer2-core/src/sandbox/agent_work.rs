@@ -150,8 +150,25 @@ impl AgentCleanupDebt {
         }
     }
 
+    pub fn worktree(operation_id: String, request_sha256: String) -> Self {
+        Self {
+            step: AgentWorkStep::AddWorktree,
+            operation_id,
+            request_sha256,
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.step == AgentWorkStep::OpenConversation
+    }
+
+    pub fn is_retirement_local(&self) -> bool {
+        matches!(
+            self.step,
+            AgentWorkStep::AddWorktree
+                | AgentWorkStep::MaterializeHome
+                | AgentWorkStep::OpenConversation
+        )
     }
 }
 
@@ -229,6 +246,24 @@ impl AgentWorkState {
     pub fn settle(&mut self, ready_at: String) {
         self.schedule(AgentWorkStep::None, ready_at);
         self.op_lease = None;
+    }
+
+    pub(super) fn retire_runtime_effects(&mut self, retained_home: bool) {
+        self.original_open = None;
+        if retained_home {
+            self.receipts.retain(|receipt| {
+                !matches!(
+                    receipt.step,
+                    AgentWorkStep::OpenConversation
+                        | AgentWorkStep::PublishReady
+                        | AgentWorkStep::PublishConnection
+                )
+            });
+            self.cleanup_debt.retain(|debt| !debt.is_open());
+        } else {
+            self.receipts.clear();
+            self.cleanup_debt.clear();
+        }
     }
 
     pub fn validate_resolved_skills(

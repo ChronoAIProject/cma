@@ -218,12 +218,7 @@ pub(super) fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillI
 
 pub fn idle(agent: &Agent) -> bool {
     agent.status == AgentStatus::Ready
-        && agent.work.step == AgentWorkStep::None
-        && !agent
-            .work
-            .live_skills
-            .iter()
-            .any(|s| s.status == AgentSkillInstallStatus::Pending)
+        && agent.work.is_settled()
         && agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()
         && agent
@@ -471,9 +466,7 @@ pub fn validate_install_work(
                 return Err(Error::Conflict);
             }
             *expected.work.live_skills.last_mut().expect("present") = new.clone();
-            expected
-                .work
-                .schedule(AgentWorkStep::None, mutation.appended_at.clone());
+            expected.work.settle(mutation.appended_at.clone());
         }
         _ => return Err(Error::Conflict),
     }
