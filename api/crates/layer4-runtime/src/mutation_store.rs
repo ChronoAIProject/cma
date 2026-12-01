@@ -1,7 +1,7 @@
 //! Async supervisor interface. Format selection happens once before serving.
 mod ticket;
 pub(crate) use crate::mutation_ledger::ProcessFilter;
-pub(crate) use ticket::{finish, Ticket};
+pub(crate) use ticket::Ticket;
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
