@@ -174,7 +174,6 @@ pub(in crate::store) fn filter(store: &MongoSandboxStore) -> Vec<Document> {
         equal.push(doc! {"$eq": [normalized(&format!("$record.{field}")), Bson::Null]});
     }
     for field in [
-        "operation",
         "checkpoint_capture",
         "runtime_update",
         "runtime_provision",
@@ -227,7 +226,7 @@ pub(in crate::store) fn filter(store: &MongoSandboxStore) -> Vec<Document> {
             {"$project": {"_id": 1, "owner": 1, "revision": 1, "document_schema_version": 1,
                 "record.id": 1, "record.owner": 1, "record.revision": 1, "record.status": 1,
                 "record.work.authority_protocol": 1, "record.work.prepared_installation_digest": 1,
-                "record.runtime": 1, "record.lifecycle.operation": 1, "record.lifecycle.checkpoint_capture": 1,
+                "record.runtime": 1, "record.lifecycle.checkpoint_capture": 1,
                     "record.lifecycle.runtime_update": 1, "record.lifecycle.runtime_provision": 1,
                     "record.lifecycle.suspended_runtime": 1, "record.lifecycle.home_recovery": 1,
                     "record.lifecycle.unpublished_recovery": 1, "record.lifecycle.retirement_archive": 1,

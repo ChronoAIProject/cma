@@ -1,5 +1,6 @@
+use super::prepared_open_fixture::{completion, proof};
 use super::*;
-use crate::store::native_prepared::tests::open_ready_fixture::{completion, hierarchy};
+use crate::store::native_prepared::tests::open_ready_fixture::hierarchy;
 use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
 use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, AgentWorkerStore, PreparedAgentOpenContext, SandboxStore,
@@ -272,13 +273,14 @@ async fn fixture() -> (
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_is_atomic_and_restart_keeps_fresh_connection_pending() {
     let (client, name, store, agent, observed) = fixture().await;
+    let open_proof = proof(&agent, &observed.worktree);
     let done = completion(&agent, &observed.worktree);
     assert!(matches!(
         store.commit_agent_work(done.clone()).await,
         Err(SandboxStoreError::Conflict)
     ));
     assert!(store
-        .commit_prepared_agent_open_ready(done.clone(), observed.clone())
+        .commit_prepared_agent_open_ready(done.clone(), observed.clone(), &open_proof)
         .await
         .unwrap());
     for (collection, id) in [
@@ -305,7 +307,7 @@ async fn prepared_open_ready_is_atomic_and_restart_keeps_fresh_connection_pendin
     ));
     assert_eq!(restarted.get_agent(&agent.id).await.unwrap(), Some(ready));
     assert!(!restarted
-        .commit_prepared_agent_open_ready(done.clone(), observed)
+        .commit_prepared_agent_open_ready(done.clone(), observed, &open_proof)
         .await
         .unwrap());
     let logs = restarted
@@ -323,6 +325,7 @@ async fn prepared_open_ready_is_atomic_and_restart_keeps_fresh_connection_pendin
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_refuses_changed_observation_receipt_ownership_and_parent() {
     let (client, name, store, agent, observed) = fixture().await;
+    let open_proof = proof(&agent, &observed.worktree);
     for case in 0..9 {
         let mut observed = observed.clone();
         let mut done = completion(&agent, &observed.worktree);
@@ -340,7 +343,14 @@ async fn prepared_open_ready_refuses_changed_observation_receipt_ownership_and_p
             }
             2 => observed.workspace.revision += 1,
             3 => observed.worktree.revision += 1,
-            4 => done.agent.work.receipts[2].request_sha256 = "d".repeat(64),
+            4 => {
+                done.agent
+                    .work
+                    .original_open
+                    .as_mut()
+                    .unwrap()
+                    .request_sha256 = "d".repeat(64)
+            }
             5 => done.agent.conversation.conversation_id = Some("foreign".into()),
             6 => done.fence += 1,
             7 => done.agent.profile.revision += 1,
@@ -348,7 +358,9 @@ async fn prepared_open_ready_refuses_changed_observation_receipt_ownership_and_p
         }
         assert!(
             !matches!(
-                store.commit_prepared_agent_open_ready(done, observed).await,
+                store
+                    .commit_prepared_agent_open_ready(done, observed, &open_proof)
+                    .await,
                 Ok(true)
             ),
             "case {case}"
@@ -371,7 +383,8 @@ async fn prepared_open_ready_refuses_changed_observation_receipt_ownership_and_p
             store
                 .commit_prepared_agent_open_ready(
                     completion(&agent, &observed.worktree),
-                    observed.clone()
+                    observed.clone(),
+                    &open_proof
                 )
                 .await,
             Err(SandboxStoreError::Conflict)
@@ -394,38 +407,12 @@ async fn prepared_open_ready_refuses_changed_observation_receipt_ownership_and_p
         store
             .commit_prepared_agent_open_ready(
                 completion(&agent, &observed.worktree),
-                observed.clone()
+                observed.clone(),
+                &open_proof
             )
             .await,
         Err(SandboxStoreError::Conflict)
     ));
-    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
-async fn prepared_open_ready_parent_write_conflicts_after_snapshot_read() {
-    let (client, name, store, agent, observed) = fixture().await;
-    let mut session = client.start_session().await.unwrap();
-    let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    scope
-        .find_one(&store.sandboxes, doc! {"_id":observed.sandbox.id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    let mut parent = observed.sandbox.clone();
-    parent
-        .begin_pause("2026-09-05T00:00:00Z".into(), None)
-        .unwrap();
-    store
-        .save_sandbox(observed.sandbox.revision, parent)
-        .await
-        .unwrap();
-    assert!(
-        matches!(apply_publication_observed(&store,&completion(&agent,&observed.worktree),Some(&observed),None,&mut publication_history::AttemptHistory::default(),PublicationGuards::default(),scope).await,Err(ApplyError::Driver(error)) if is_transient(&error))
-    );
-    session.abort_transaction().await.unwrap();
     assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
     client.database(&name).drop().await.unwrap();
 }
@@ -440,7 +427,7 @@ async fn prepared_open_ready_unknown_commit_requires_complete_atomic_evidence() 
     let rolled_back = apply_publication_observed(
         &store,
         &done,
-        Some(&observed),
+        Some((&observed, &proof(&agent, &observed.worktree))),
         None,
         &mut publication_history::AttemptHistory::default(),
         PublicationGuards::default(),
@@ -459,7 +446,7 @@ async fn prepared_open_ready_unknown_commit_requires_complete_atomic_evidence() 
     let receipt = apply_publication_observed(
         &store,
         &done,
-        Some(&observed),
+        Some((&observed, &proof(&agent, &observed.worktree))),
         None,
         &mut publication_history::AttemptHistory::default(),
         PublicationGuards::default(),

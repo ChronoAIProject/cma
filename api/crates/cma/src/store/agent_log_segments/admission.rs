@@ -4,9 +4,7 @@ use super::transaction_scope::TransactionScope;
 use crate::store::{
     agent_admission::{
         attribution, classify_agent_insert, classify_aggregate_insert, classify_log_insert,
-        initial_integrity::initial_integrity,
-        next_workspace,
-        parent_fences::{advance_sandbox, advance_workspace},
+        initial_integrity::initial_integrity, next_workspace, parent_fences::advance_workspace,
         trigger_protocol, ApplyError,
     },
     agent_admission_records::{replay_in_transaction, AdmissionReceipt, CreatedReceipt},
@@ -24,8 +22,10 @@ use layer2_core::sandbox::{
 use mongodb::bson::doc;
 pub(in crate::store) mod first_message;
 mod history;
+mod parent;
 pub(in crate::store) mod replay;
 mod reuse;
+use parent::advance_parent_for_child;
 use reuse::reuse_profile_agent;
 
 #[cfg(test)]
@@ -274,22 +274,15 @@ pub(in crate::store) async fn apply_catalogue(
     }
     let integrity = initial_integrity(&creation).map_err(ApplyError::Domain)?;
     let next_workspace = next_workspace(&workspace)?;
-    let mut next_sandbox = sandbox.clone();
-    next_sandbox
-        .revision
-        .checked_add(1)
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     let cause = match admission.origin {
         AgentOrigin::Manual
         | AgentOrigin::Lifecycle { .. }
         | AgentOrigin::WorkspaceProfile { .. } => SandboxReviveCause::AgentCreation,
         AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
     };
-    let revival = admission
-        .record_parent_admission(&mut next_sandbox, &workspace, cause, None)
-        .map_err(ApplyError::Domain)?;
     advance_workspace(store, &workspace, &next_workspace, scope.session()).await?;
-    advance_sandbox(store, &sandbox, &next_sandbox, scope.session()).await?;
+    let (next_sandbox, revival) =
+        advance_parent_for_child(store, admission, &sandbox, &workspace, cause, scope).await?;
 
     store
         .worktrees

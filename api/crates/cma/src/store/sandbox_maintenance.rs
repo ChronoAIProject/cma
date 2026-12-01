@@ -33,7 +33,7 @@ pub(crate) mod retained_transition;
 mod retry;
 mod reviewed_retirement;
 pub(super) mod runtime_activity;
-mod transaction;
+pub(in crate::store) mod transaction;
 
 #[async_trait::async_trait]
 impl SandboxMaintenanceStore for MongoSandboxStore {

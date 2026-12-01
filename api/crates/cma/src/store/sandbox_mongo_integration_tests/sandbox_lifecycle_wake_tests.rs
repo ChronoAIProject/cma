@@ -3,6 +3,9 @@ use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::admission_wake_test_support::CommitGate;
 use cma_am_auth::AuthStore;
 use futures_util::FutureExt;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::{SandboxLifecycleCommand, SandboxLifecycleCommandResult};
+use layer2_core::sandbox::SandboxReviveCause;
 use std::time::{Duration, SystemTime};
 
 const RETIRE_AT_MS: i64 = 1_800_000_000_000;
@@ -253,47 +256,56 @@ async fn retirement_seal_wakes_after_confirming_an_ambiguous_commit() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn lifecycle_admission_wake_follows_committed_pause_and_resume_only() {
-    for action in ["pause", "revive"] {
+    for kind in [MajorOpKind::PauseSandbox, MajorOpKind::ReviveSandbox] {
         let gate = Arc::new(CommitGate::default());
         let client = gate.client().await;
         let database = format!("cma_lifecycle_wake_{}", uuid::Uuid::new_v4().simple());
         let store = MongoSandboxStore::open(&client, &database).await.unwrap();
+        store.install_sandbox_admission_routing_fixture().unwrap();
         let wake = store.sandbox_admitted.clone();
-        let mut original = sandbox(&format!("sbx_wake_{action}"));
-        if action == "revive" {
-            original.status = SandboxStatus::Paused;
-            original.runtime = None;
-            original.work = SandboxWorkState::settled(NOW.into());
-            original.lifecycle.checkpoints.latest = Some(checkpoint(7));
-        }
-        store.create_sandbox(original.clone()).await.unwrap();
-        assert!(wake.notified().now_or_never().is_none());
-        assert!(store
-            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+        let original = if kind == MajorOpKind::ReviveSandbox {
+            store.seed_retained_paused_sandbox("sbx_wake_revive").await
+        } else {
+            super::active_pause_fixture(&store, "wake").await.0
+        };
+        let command = if kind == MajorOpKind::ReviveSandbox {
+            SandboxLifecycleCommand::revive(
                 original.id.clone(),
-                SubjectId::new("wrong-owner"),
+                original.owner.clone(),
+                MINUTE.into(),
+                SandboxReviveCause::ExplicitRequest,
+            )
+        } else {
+            SandboxLifecycleCommand::pause(
+                original.id.clone(),
+                original.owner.clone(),
                 MINUTE.into(),
                 None,
-            ))
-            .await
-            .is_err());
+            )
+        };
+        let foreign = SandboxLifecycleCommand::pause(
+            original.id.clone(),
+            SubjectId::new("wrong-owner"),
+            MINUTE.into(),
+            None,
+        );
+        assert!(wake.notified().now_or_never().is_none());
+        assert!(matches!(
+            store
+                .commit_retained_lifecycle_command(&original, &foreign)
+                .await,
+            Err(SandboxStoreError::NotFound)
+        ));
         assert!(wake.notified().now_or_never().is_none());
         let writer = store.clone();
         let input = original.clone();
         gate.arm();
         let task = tokio::spawn(async move {
-            let command = if action == "pause" {
-                SandboxLifecycleCommand::pause(input.id, input.owner, MINUTE.into(), None)
-            } else {
-                SandboxLifecycleCommand::revive(
-                    input.id,
-                    input.owner,
-                    MINUTE.into(),
-                    SandboxReviveCause::ExplicitRequest,
-                )
-            };
             assert!(matches!(
-                writer.schedule_sandbox_lifecycle(command).await.unwrap(),
+                writer
+                    .commit_retained_lifecycle_command(&input, &command)
+                    .await
+                    .unwrap(),
                 SandboxLifecycleCommandResult::Accepted(_)
             ));
         });
@@ -304,22 +316,28 @@ async fn lifecycle_admission_wake_follows_committed_pause_and_resume_only() {
         let before = store.get_sandbox(&original.id).await.unwrap().unwrap();
         gate.release();
         task.await.unwrap();
-        assert!(!premature, "{action} cannot wake before durable commit");
+        assert!(!premature, "{kind:?} cannot wake before durable commit");
         assert_eq!(before, original);
-        assert!(wake.notified().now_or_never().is_some(), "{action}");
+        assert!(wake.notified().now_or_never().is_some(), "{kind:?}");
         assert!(wake.notified().now_or_never().is_none());
         let next = store.get_sandbox(&original.id).await.unwrap().unwrap();
         assert_ne!(next.status, original.status);
-        assert!(next.work.is_due(MINUTE));
-        assert!(store
-            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-                original.id,
-                SubjectId::new("wrong-owner"),
-                MINUTE.into(),
-                None,
-            ))
-            .await
-            .is_err());
+        let lease = next.in_flight_operation().unwrap();
+        assert_eq!(lease.op_kind, kind);
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        original.validate_operation_successor(lease, kind).unwrap();
+        assert_eq!(
+            lease.op_fence,
+            original
+                .operation_lease()
+                .map_or(1, |prior| prior.op_fence + 1)
+        );
+        assert!(matches!(
+            store
+                .commit_retained_lifecycle_command(&next, &foreign)
+                .await,
+            Err(SandboxStoreError::NotFound)
+        ));
         assert!(wake.notified().now_or_never().is_none());
         client.database(&database).drop().await.unwrap();
         client.shutdown().await;

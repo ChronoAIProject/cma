@@ -5,19 +5,27 @@ use async_trait::async_trait;
 use crate::ids::{SandboxId, SubjectId};
 use crate::seconds_from_rfc3339;
 
-use super::{
-    InMemorySandboxStore, SandboxStore, SandboxStoreError, SandboxTransaction,
-    SandboxTransactionStore,
-};
+use super::{SandboxStore, SandboxStoreError, SandboxTransactionStore};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus};
 
 const COMMAND_CAS_ATTEMPTS: usize = 16;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxLifecyclePauseCause {
+    Manual,
+    PrepaidFunding,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SandboxLifecycleCommandKind {
-    Pause { notice: Option<String> },
-    Revive { cause: SandboxReviveCause },
+    Pause {
+        notice: Option<String>,
+        cause: SandboxLifecyclePauseCause,
+    },
+    Revive {
+        cause: SandboxReviveCause,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +55,30 @@ impl SandboxLifecycleCommand {
             sandbox_id,
             owner,
             requested_at,
-            kind: SandboxLifecycleCommandKind::Pause { notice },
+            kind: SandboxLifecycleCommandKind::Pause {
+                notice,
+                cause: SandboxLifecyclePauseCause::Manual,
+            },
+        }
+    }
+
+    /// A prepaid funding decision applies only to the revision it evaluated.
+    pub fn pause_for_prepaid_funding(
+        sandbox_id: SandboxId,
+        owner: SubjectId,
+        requested_at: String,
+        notice: Option<String>,
+        expected_revision: u64,
+    ) -> Self {
+        Self {
+            expected_revision: Some(expected_revision),
+            sandbox_id,
+            owner,
+            requested_at,
+            kind: SandboxLifecycleCommandKind::Pause {
+                notice,
+                cause: SandboxLifecyclePauseCause::PrepaidFunding,
+            },
         }
     }
 
@@ -96,7 +127,7 @@ pub trait SandboxLifecycleCommandStore: Send + Sync {
 }
 
 #[async_trait]
-impl SandboxLifecycleCommandStore for InMemorySandboxStore {
+impl<T: SandboxStore + SandboxTransactionStore + ?Sized> SandboxLifecycleCommandStore for T {
     async fn schedule_sandbox_lifecycle(
         &self,
         command: SandboxLifecycleCommand,
@@ -108,54 +139,20 @@ impl SandboxLifecycleCommandStore for InMemorySandboxStore {
                 .await?
                 .filter(|sandbox| sandbox.owner == command.owner)
                 .ok_or(SandboxStoreError::NotFound)?;
-            let lease = match (&command.kind, current.status) {
-                (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => {
-                    Some(memory_lifecycle_lease(
-                        &current,
-                        MajorOpKind::PauseSandbox,
-                        &command.requested_at,
-                    )?)
-                }
-                (SandboxLifecycleCommandKind::Revive { .. }, SandboxStatus::Paused) => {
-                    Some(memory_lifecycle_lease(
-                        &current,
-                        MajorOpKind::ReviveSandbox,
-                        &command.requested_at,
-                    )?)
-                }
-                _ => None,
-            };
+            if command
+                .expected_revision
+                .is_some_and(|revision| revision != current.revision)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
             current.validate().map_err(|error| {
                 SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
             })?;
-            let application = apply_sandbox_lifecycle_command(current, &command, lease)?;
-            let SandboxLifecycleCommandApplication::Commit {
-                expected_revision,
-                sandbox,
-                event,
-            } = application
-            else {
-                return Ok(application.result());
-            };
             match self
-                .commit(SandboxTransaction::SaveSandboxAndAppend {
-                    command_revival: None,
-                    released_runtime: None,
-                    expected_revision,
-                    sandbox: Box::new(sandbox.clone()),
-                    event_at: command.requested_at.clone(),
-                    event,
-                })
+                .commit_sandbox_lifecycle_command(&current, &command)
                 .await
             {
-                Ok(()) => {
-                    return Ok(SandboxLifecycleCommandResult::Accepted(
-                        SandboxLifecycleCommandOutcome {
-                            sandbox,
-                            disposition: SandboxLifecycleCommandDisposition::Scheduled,
-                        },
-                    ));
-                }
+                Ok(result) => return Ok(result),
                 Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => {
                     tokio::task::yield_now().await;
                 }
@@ -209,7 +206,7 @@ pub fn apply_sandbox_lifecycle_command(
         .validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     match &command.kind {
-        SandboxLifecycleCommandKind::Pause { notice } => {
+        SandboxLifecycleCommandKind::Pause { notice, .. } => {
             apply_pause(current, command, notice, lease)
         }
         SandboxLifecycleCommandKind::Revive { cause } => {
@@ -377,6 +374,18 @@ fn accepted(
 }
 
 fn validate_command(command: &SandboxLifecycleCommand) -> Result<(), SandboxStoreError> {
+    if matches!(
+        command.kind,
+        SandboxLifecycleCommandKind::Pause {
+            cause: SandboxLifecyclePauseCause::PrepaidFunding,
+            ..
+        }
+    ) && command.expected_revision.is_none()
+    {
+        return Err(SandboxStoreError::InvalidTransaction(
+            "prepaid funding pause requires an expected revision",
+        ));
+    }
     if command.sandbox_id.as_str().trim().is_empty()
         || command.owner.as_str().trim().is_empty()
         || seconds_from_rfc3339(&command.requested_at).is_none()
@@ -405,6 +414,14 @@ pub(super) fn memory_lifecycle_lease(
         .ok_or(SandboxStoreError::InvalidTransaction(
             "invalid operation time",
         ))?;
+    memory_lifecycle_lease_at(sandbox, kind, now_ms)
+}
+
+pub(super) fn memory_lifecycle_lease_at(
+    sandbox: &Sandbox,
+    kind: MajorOpKind,
+    now_ms: i64,
+) -> Result<ActiveOpLease, SandboxStoreError> {
     ActiveOpLease::successor(
         sandbox.operation_lease(),
         format!("{}:revision:{}", sandbox.id, sandbox.revision),
