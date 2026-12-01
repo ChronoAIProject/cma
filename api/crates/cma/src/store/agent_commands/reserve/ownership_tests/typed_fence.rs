@@ -17,7 +17,8 @@ mod fixture;
 mod pair;
 #[path = "typed_fence/scenarios.rs"]
 mod scenarios;
-use fixture::{assert_attempts, Fixture};
+use fixture::Fixture;
+use pair::assert_attempts;
 use scenarios::{Kind, Outcome, Request};
 
 async fn exercise(kind: Kind, failures: usize, labels: &[&str], stale: bool) {
@@ -206,8 +207,57 @@ async fn ordinary_admission_retries_leaf_abort_after_successful_root_fence() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
 async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
-    scenarios::targeted_interrupt_settlement_requires_the_persisted_cutoff().await;
+    scenarios::targeted_interrupt_settlement_requires_the_persisted_cutoff(false).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_repairs_premature_success_only_with_the_cutoff() {
+    scenarios::targeted_interrupt_settlement_requires_the_persisted_cutoff(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_parks_when_its_target_is_lost() {
+    pair::exercise_lost_interrupt_target().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_refuses_invalid_cancel_authority() {
+    pair::exercise_invalid_cancel_authority().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_retains_delivery_failure_after_turn_ends() {
+    use layer2_core::sandbox::AgentOperationDelivery;
+    for (delivery, expected) in [
+        (
+            AgentOperationDelivery::PreWriteFailed,
+            CommandFailureCode::RuntimeUnavailable,
+        ),
+        (
+            AgentOperationDelivery::RuntimeLost,
+            CommandFailureCode::RuntimeLost,
+        ),
+    ] {
+        let f = Fixture::new().await;
+        let (prior, control) = pair::dispatch_targeted_interrupt(&f.store).await;
+        pair::finish_naturally(&f.store, &prior, false, Some(delivery)).await;
+        let id = &control.binding.command_id;
+        let applied = f.store.reconcile_command(id).await.unwrap();
+        assert_eq!(applied.status, AgentResponseStatus::Failed);
+        assert_eq!(applied.work.failure.as_ref().unwrap().code, expected);
+        assert_eq!(f.store.reconcile_command(id).await.unwrap(), applied);
+        assert_eq!(
+            f.store.get_command_for_read(id).await.unwrap(),
+            Some((applied, false))
+        );
+        f.cleanup().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
 async fn pause_turn_settlement_preserves_the_other_command() {
@@ -255,3 +305,185 @@ async fn snapshot(store: &MongoSandboxStore) -> Vec<Vec<Document>> {
 
 #[path = "typed_fence_cases.rs"]
 mod cases;
+
+async fn persist_predecessor_success(
+    store: &MongoSandboxStore,
+    id: &layer2_core::ids::AgentCommandId,
+) {
+    let filter = doc! {"_id": id.as_str()};
+    let original = store
+        .agent_commands
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    // The historical reconciliation path reproduces the predecessor's write
+    // from actual transport delivery evidence, without a cutoff event.
+    store
+        .agent_commands
+        .update_one(filter.clone(), doc! {"$unset": {"turn_cancel": ""}})
+        .await
+        .unwrap();
+    let premature = store.reconcile_command(id).await.unwrap();
+    assert_eq!(premature.status, AgentResponseStatus::Completed);
+    assert_eq!(
+        store.get_command(id).await.unwrap(),
+        Some(premature.clone())
+    );
+    store
+        .agent_commands
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"turn_cancel": original.get("turn_cancel").unwrap()}},
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            store.get_command(id).await,
+            Err(CommandLedgerError::Corrupt)
+        );
+        assert_eq!(
+            store.get_command_for_read(id).await,
+            Err(CommandLedgerError::Corrupt)
+        );
+        assert_eq!(
+            store.reconcile_command(id).await,
+            Err(CommandLedgerError::Corrupt)
+        );
+        assert_eq!(
+            store
+                .read_control_receipt(&premature.scope(), &premature.key_sha256)
+                .await,
+            Err(CommandLedgerError::Corrupt)
+        );
+    }
+    assert!(!store
+        .agent_commands
+        .find_one(filter)
+        .await
+        .unwrap()
+        .unwrap()
+        .contains_key("turn_cancel_outcome"));
+}
+
+async fn assert_settlement_replay_requires_interrupted_source<'a>(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    publication: impl Fn()
+        -> crate::store::agent_commands::targeted_control::TurnInterruptPublication<'a>,
+    source_filter: Document,
+) {
+    use crate::store::agent_commands::ApplyError;
+
+    let source = store
+        .agent_commands
+        .find_one(source_filter.clone())
+        .session(&mut *tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source.get_str("status").unwrap(), "interrupted");
+    store
+        .agent_commands
+        .update_one(
+            source_filter.clone(),
+            doc! {"$set": {"status": "cancelled", "record.status": "cancelled"}},
+        )
+        .session(&mut *tx)
+        .await
+        .unwrap();
+    let result = store.settle_targeted_interrupt(tx, publication()).await;
+    assert!(
+        matches!(result, Err(ApplyError::Domain(CommandLedgerError::Corrupt))),
+        "{result:?}"
+    );
+    store
+        .agent_commands
+        .replace_one(source_filter, source)
+        .session(&mut *tx)
+        .await
+        .unwrap();
+    store
+        .settle_targeted_interrupt(tx, publication())
+        .await
+        .unwrap();
+}
+
+async fn seed_predecessor_park(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    reason: &str,
+) -> Document {
+    use crate::store::agent_commands::reconcile_park::FIELD;
+
+    let marker = doc! {
+        "version": 1_i32,
+        "id": "10000000-0000-4000-8000-000000000000",
+        "parked": true,
+        "reason": reason,
+        "retry_after": mongodb::bson::Bson::Null,
+        "command_revision": i64::try_from(command.revision).unwrap(),
+        "operation_sequence": i64::try_from(command.work.dispatch.as_ref().unwrap().operation_sequence).unwrap(),
+    };
+    let updated = store
+        .agent_commands
+        .update_one(
+            doc! {"_id": command.receipt.envelope.command_id.as_str()},
+            doc! {"$set": {FIELD: &marker}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+    marker
+}
+
+async fn discovered(store: &MongoSandboxStore, command: &AdmittedAgentCommand) -> bool {
+    store
+        .command_work_page(&PageRequest::new(20, None).unwrap())
+        .await
+        .unwrap()
+        .items
+        .iter()
+        .any(|candidate| {
+            candidate.receipt.envelope.command_id == command.receipt.envelope.command_id
+        })
+}
+
+async fn retry_after_missing_lane(store: &MongoSandboxStore, command: &AdmittedAgentCommand) {
+    use crate::store::agent_commands::reconcile_park::FIELD;
+
+    let id = &command.receipt.envelope.command_id;
+    let lane = store
+        .agent_command_orders
+        .find_one_and_delete(doc! {
+            "_id": command.receipt.envelope.agent_id.as_str()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.reconcile_command(id).await.unwrap(), *command);
+    assert!(!discovered(store, command).await);
+    store.agent_command_orders.insert_one(lane).await.unwrap();
+    let previous = store.agent_commands.find_one_and_update(
+        doc! {"_id": id.as_str()},
+        doc! {"$set": {format!("{FIELD}.retry_after"): mongodb::bson::DateTime::from_millis(0)}},
+    ).await.unwrap().unwrap();
+    let marker = previous.get_document(FIELD).unwrap();
+    assert_eq!(marker.get_str("reason").unwrap(), "missing_lane");
+    assert!(!marker.get_bool("parked").unwrap());
+    assert!(discovered(store, command).await);
+}
+
+fn is_admission_fence(command: &Document) -> bool {
+    command.get_str("update").ok() == Some("agents")
+        && command.get_array("updates").is_ok_and(|updates| {
+            updates.iter().any(|update| {
+                update
+                    .as_document()
+                    .and_then(|row| row.get_document("u").ok())
+                    .and_then(|change| change.get_document("$inc").ok())
+                    .is_some_and(|fields| fields.contains_key("agent_command_admission_fence"))
+            })
+        })
+}

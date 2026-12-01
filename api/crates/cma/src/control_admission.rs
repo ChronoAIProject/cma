@@ -8,8 +8,6 @@ mod http;
 mod policy;
 pub(crate) use budget::{ResourceBudget, StagePermit};
 pub(crate) use http::{enforce, Admitted};
-#[cfg(test)]
-pub(crate) use policy::SharedControlRate;
 pub(crate) use policy::{LifecycleAdmissionPolicy, Policy};
 
 #[cfg(test)]
