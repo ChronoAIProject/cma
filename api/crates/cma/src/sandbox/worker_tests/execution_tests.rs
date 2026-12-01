@@ -4,12 +4,12 @@ use crate::sandbox::workspace_worker::{
 };
 use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore, WorkspaceStore};
 use layer2_core::sandbox::{
-    CreateWorkspace, ProvisioningExecution, WorkspaceService, WorkspaceWorkStep,
+    CreateWorkspace, ProvisioningExecution, WorkspaceService, WorkspaceStatus,
 };
+use layer3_adapter::RuntimeObservation;
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::ResponseFrame;
-use layer3_adapter::RuntimeObservation;
 
 #[derive(Clone)]
 struct LoseMutationReply {
@@ -154,8 +154,9 @@ async fn pending_bootstrap_replays_the_persisted_policy_after_deployment_changes
                 expected_revision: current.revision,
                 sandbox: Box::new(changed),
                 event_at: rfc3339_at(now),
-                event: SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::Activate
+                event: SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Provisioning,
+                    to: SandboxStatus::Active,
                 }
             })
             .await,
@@ -207,8 +208,10 @@ async fn workspace_clone_and_setup_replay_the_first_persisted_policy() {
         .await
         .unwrap();
     let requests = harness.backend.workspace_recovery_requests();
-    let [(first_handle, HostedMutation::InitializeWorkspace(first)), (retry_handle, HostedMutation::InitializeWorkspace(retry))] =
-        requests.as_slice()
+    let [
+        (first_handle, HostedMutation::InitializeWorkspace(first)),
+        (retry_handle, HostedMutation::InitializeWorkspace(retry)),
+    ] = requests.as_slice()
     else {
         panic!("expected a Workspace initialization and its replay");
     };
@@ -225,7 +228,9 @@ async fn workspace_clone_and_setup_replay_the_first_persisted_policy() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(current.work.step, WorkspaceWorkStep::None);
+    assert_eq!(current.status, WorkspaceStatus::Ready);
+    assert!(current.work.lease.is_none());
+    assert_eq!(current.work.execution, Some(custom_execution()));
     let mut changed = current.clone();
     changed.revision += 1;
     changed.work.execution = Some(ProvisioningExecution::default());

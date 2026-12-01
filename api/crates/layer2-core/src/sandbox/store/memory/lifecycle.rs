@@ -228,18 +228,26 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         let Some(current) = state.sandboxes.get_mut(&claimed.id) else {
             return Ok(None);
         };
-        if current.work.step != claimed.work.step
+        fn operation_fence(
+            sandbox: &Sandbox,
+        ) -> Option<(
+            &str,
+            crate::sandbox::lifecycle::MajorOpKind,
+            u64,
+            crate::sandbox::lifecycle::OpExecPhase,
+        )> {
+            sandbox.operation_lease().map(|lease| {
+                (
+                    lease.op_id.as_str(),
+                    lease.op_kind,
+                    lease.op_fence,
+                    lease.phase,
+                )
+            })
+        }
+        if current.status != claimed.status
             || current.owner != claimed.owner
-            || current
-                .lifecycle
-                .operation
-                .as_ref()
-                .map(|value| &value.authority().operation_id)
-                != claimed
-                    .lifecycle
-                    .operation
-                    .as_ref()
-                    .map(|value| &value.authority().operation_id)
+            || operation_fence(current) != operation_fence(claimed)
             || current.retirement_archive_pending()
             || current.lifecycle.checkpoint_capture.is_some()
         {

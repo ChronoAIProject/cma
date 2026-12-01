@@ -7,17 +7,17 @@ use crate::sandbox::worker::{
 use futures_util::TryStreamExt;
 use layer2_core::ids::{SandboxId, SubjectId};
 use layer2_core::sandbox::store::{
-    valid_admission_fingerprint, Page, PageRequest, SandboxAdmissionName, SandboxAdmissionReplay,
-    SandboxStore, SandboxStoreError, MAX_PAGE_SIZE,
+    MAX_PAGE_SIZE, Page, PageRequest, SandboxAdmissionName, SandboxAdmissionReplay, SandboxStore,
+    SandboxStoreError, valid_admission_fingerprint,
 };
 use layer2_core::sandbox::{Sandbox, SandboxOrigin};
-use mongodb::bson::{self, doc, Bson, Document};
+use mongodb::bson::{self, Bson, Document, doc};
 use mongodb::options::{IndexOptions, ReadConcern};
 use mongodb::{ClientSession, Collection, IndexModel};
 
 use super::sandbox_mongo::{
-    i64_field_matches, is_duplicate_key, nullable, record_bson, signed, string_field_matches,
-    wait_for_reconciliation, MongoSandboxStore,
+    MongoSandboxStore, i64_field_matches, is_duplicate_key, nullable, record_bson, signed,
+    string_field_matches, wait_for_reconciliation,
 };
 use super::work_schema::{
     add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches,
@@ -337,6 +337,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     }
     let mut sandbox: Sandbox =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
+    hydrate_sandbox_operation(&mut sandbox, document)?;
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
     })?;
@@ -378,7 +379,6 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     crate::store::legacy_finalization::validate_document(document, &sandbox).map_err(|_| {
         SandboxStoreError::Corrupt("Channel retirement finalization is inconsistent".into())
     })?;
-    hydrate_sandbox_operation(&mut sandbox, document)?;
     Ok(sandbox)
 }
 
