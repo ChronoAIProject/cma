@@ -1,5 +1,5 @@
 //! Recover an authenticated retained connection under the routed Agent owner.
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use layer2_core::agent_ownership::{
     execution_authority, AgentPlacementTarget, ScopedCandidate, WorkScope,
