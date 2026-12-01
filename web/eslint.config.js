@@ -2,9 +2,11 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
+import { noWireEnumInUi } from './scripts/no-wire-enum-in-ui.mjs';
 
-const focusRecovery = {
+const uiContracts = {
   rules: {
+    'no-wire-enum-in-ui': noWireEnumInUi,
     'no-local-focus-recovery': {
       meta: {
         type: 'problem',
@@ -78,7 +80,21 @@ export default tseslint.config(
       'src/agent/files/FileExplorerControls.tsx',
       'src/agent/files/FileToolbar.tsx',
     ],
-    plugins: { 'ui-contracts': focusRecovery },
+    plugins: { 'ui-contracts': uiContracts },
     rules: { 'ui-contracts/no-local-focus-recovery': 'error' },
+  },
+  {
+    files: [
+      'src/agent/StreamEntry.tsx',
+      'src/operator/SandboxDetail.tsx',
+      'src/operator/AutoPauseControls.tsx',
+      'src/profiles/AgentProfileEditor.tsx',
+      'src/profiles/marketplace/RevisionContents.tsx',
+      'src/trigger-publisher/InlineTarget*.tsx',
+      'src/usage/metrics/MetricSummary.tsx',
+    ],
+    languageOptions: { parserOptions: { projectService: true } },
+    plugins: { 'ui-contracts': uiContracts },
+    rules: { 'ui-contracts/no-wire-enum-in-ui': 'error' },
   },
 );

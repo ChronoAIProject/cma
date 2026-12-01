@@ -4,12 +4,9 @@ import type { TriggerContent, TriggerInlineTarget } from '@cma/client';
 import { Presence } from '../ui/Presence';
 import { Input } from '../ui/Input';
 import { inlineResultSentence } from './model';
-import {
-  inlineEffortChoices,
-  inlinePermissionChoices,
-  unknownEffortLabel,
-  unknownPermissionLabel,
-} from './inlineTargetLabels';
+import { EFFORT_STOPS } from '../agent/settingsChoices';
+import { PERMISSION_CHOICES } from '../agent/permissionModes';
+import { unknownEffortLabel, unknownPermissionLabel } from '../vocabulary/agentSettings';
 
 export function InlineTargetStep({
   value,
@@ -82,7 +79,7 @@ export function InlineTargetStep({
           disabled={disabled}
           onChange={(reasoning_effort) => updateAgent({ reasoning_effort })}
           label="Reasoning effort"
-          options={inlineEffortChoices}
+          options={EFFORT_STOPS}
           unknownValueLabel={unknownEffortLabel}
         />
       </div>
@@ -94,7 +91,7 @@ export function InlineTargetStep({
           disabled={disabled}
           onChange={(permission_mode) => updateAgent({ permission_mode })}
           label="Permission level"
-          options={inlinePermissionChoices}
+          options={PERMISSION_CHOICES}
           unknownValueLabel={unknownPermissionLabel}
         />
       </div>
