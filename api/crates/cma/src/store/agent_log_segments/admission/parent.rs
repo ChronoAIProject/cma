@@ -13,14 +13,14 @@ pub(super) async fn advance_parent_for_child(
     workspace: &Workspace,
     cause: SandboxReviveCause,
     scope: &mut TransactionScope<'_>,
-) -> Result<Option<SandboxEventKind>, ApplyError> {
+) -> Result<(Sandbox, Option<SandboxEventKind>), ApplyError> {
     if current.status != SandboxStatus::Paused {
         let mut next = current.clone();
         let event = admission
             .record_parent_admission(&mut next, workspace, cause, None)
             .map_err(ApplyError::Domain)?;
         advance_sandbox(store, current, &next, scope.session()).await?;
-        return Ok(event);
+        return Ok((next, event));
     }
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
     let bucket = layer2_core::sandbox_shard_id(current.id.as_str());
@@ -51,7 +51,7 @@ pub(super) async fn advance_parent_for_child(
         "agent-child-revive",
         &key,
     );
-    store
+    let (next, _) = store
         .admit_same_image_revive(
             scope.session(),
             current,
@@ -73,8 +73,11 @@ pub(super) async fn advance_parent_for_child(
                 ApplyError::Driver(error)
             }
         })?;
-    Ok(Some(SandboxEventKind::StatusChanged {
-        from: SandboxStatus::Paused,
-        to: SandboxStatus::Reviving,
-    }))
+    Ok((
+        next,
+        Some(SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Paused,
+            to: SandboxStatus::Reviving,
+        }),
+    ))
 }

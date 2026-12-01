@@ -281,7 +281,7 @@ pub(in crate::store) async fn apply_catalogue(
         AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
     };
     advance_workspace(store, &workspace, &next_workspace, scope.session()).await?;
-    let revival =
+    let (next_sandbox, revival) =
         advance_parent_for_child(store, admission, &sandbox, &workspace, cause, scope).await?;
 
     store

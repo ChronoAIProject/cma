@@ -17,7 +17,7 @@ use layer2_core::sandbox::{
         AgentStartupClaim, AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError,
         AgentWorkerStore, SandboxStoreError,
     },
-    Agent, AgentStatus, WorktreeStatus,
+    Agent, AgentStatus,
 };
 use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document};
