@@ -7,6 +7,7 @@ require_relative 'ci-track-security-validation'
 require_relative 'ci-track-build-validation'
 require_relative 'ci-track-mongo-harness'
 require_relative 'ci-track-pr-validation'
+require_relative 'ci-track-pr-image-validation'
 
 def require_check(value, message)
   raise message unless value
@@ -261,6 +262,7 @@ def validate(documents, actions)
   select_workflow = documents.fetch('ci-track-selection')
   require_check(select_workflow.fetch('jobs').fetch('changes') == jobs.fetch('changes').reject { |key, _| key == 'if' },
     'pull requests and post-merge CI must use identical selection')
+  check_pr_image_output(select_workflow)
   two_am = documents.fetch('ci-two-am')
   two_am_permissions = {'contents' => 'read', 'actions' => 'read'}
   require_check(two_am['permissions'] == two_am_permissions &&

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { DocumentsClient, DocumentView } from '../api/documents';
+import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { DocumentPage } from './DocumentPage';
 import { DocumentSaveNotice } from './DocumentSaveNotice';
 import { documentDraft, retainDocumentDraft } from './drafts';
@@ -104,7 +104,10 @@ it.each([false, true])(
       );
     }
     fireEvent.click(screen.getByRole('button', { name: 'Retry same save' }));
-    expect(screen.getByRole('button', { name: 'Retry same save' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retry same save' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Retry same save' }));
     act(() => callbacks.save());
     expect(update).toHaveBeenCalledTimes(2);
@@ -139,6 +142,38 @@ it.each([false, true])(
     mounted.unmount();
   },
 );
+
+it('keeps the original save and keyboard focus through a timeout and confirmed retry', async () => {
+  let finish!: (value: DocumentView) => void;
+  const update = vi
+    .fn<DocumentsClient['update']>()
+    .mockRejectedValueOnce(new DocumentError('Timed out', 408))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  mount(client(update));
+  const title = await screen.findByRole('textbox', { name: 'Document title' });
+  setText('Document title', 'First draft');
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const retry = await screen.findByRole('button', { name: 'Retry same save' });
+  setText('Document title', 'Newer draft');
+  retry.focus();
+  fireEvent.click(retry);
+  expect(retry).toHaveFocus();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(retry);
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(update.mock.calls[1]?.[1]).toEqual(update.mock.calls[0]?.[1]);
+  expect(update.mock.calls[1]?.[2].idempotencyKey).toBe(update.mock.calls[0]?.[2].idempotencyKey);
+  await act(async () => finish({ ...document, title: 'First draft', revision: 4 }));
+  expect(retry).not.toBeInTheDocument();
+  expect(title).toHaveFocus();
+  expect(title).toHaveValue('Newer draft');
+  expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+});
 
 it('retries the valid original snapshot even when the newer draft is incomplete', async () => {
   const update = vi

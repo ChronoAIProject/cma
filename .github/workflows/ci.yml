@@ -40,6 +40,7 @@ jobs:
       eg_packages: "${{ steps.select.outputs.eg_packages }}"
       test_tracks: "${{ steps.select.outputs.test_tracks }}"
       deployables: "${{ steps.select.outputs.deployables }}"
+      pr_image_candidate: "${{ steps.select.outputs.pr_image_candidate }}"
     steps:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"

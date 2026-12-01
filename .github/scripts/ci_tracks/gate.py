@@ -16,9 +16,10 @@ EXPECTED = {
     "web": {"web", "web-images"},
 }
 RUNTIME = {"runtime-images", "omarchy"}
+PRODUCT_IMAGES = RUNTIME | {"am-images", "eg-images", "web-images"}
 
 
-def evaluate(track, needs, *, full=False, split=False):
+def evaluate(track, needs, *, full=False, split=False, image_skip_enabled=False):
     expected = EXPECTED[track]
     if split and track == "eg":
         expected = expected - RUNTIME
@@ -38,7 +39,16 @@ def evaluate(track, needs, *, full=False, split=False):
         raise ValueError("inconsistent test track outputs")
     if full and not all(tracks.values()):
         raise ValueError("full CI event requires every product track")
-    deployables(json.loads(outputs.get("deployables", "null")))
+    images = deployables(json.loads(outputs.get("deployables", "null")))
+    image_candidate = outputs.get("pr_image_candidate")
+    if split and image_candidate not in ("none", "mongo-validation-only"):
+        raise ValueError("invalid PR image candidate")
+    if split and image_candidate == "mongo-validation-only" and (
+        full or images or outputs.get("two_am_features") != "false"
+        or not any(tracks[product] for product in ("am", "eg", "web"))
+    ):
+        raise ValueError("PR image candidate conflicts with required coverage")
+    skip_images = split and image_skip_enabled and image_candidate == "mongo-validation-only"
     for rust_track in ("am", "eg"):
         packages = json.loads(outputs.get(rust_track + "_packages", "null"))
         if not isinstance(packages, list) or any(not isinstance(name, str) for name in packages) or packages != sorted(set(packages)):
@@ -61,7 +71,7 @@ def evaluate(track, needs, *, full=False, split=False):
         if split:
             shared = {"rust-test-build": tracks["am"] or tracks["eg"] or approval_contract == "true"}
             if track == "eg":
-                shared["eg-images"] = tracks["eg"] or fixture == "true"
+                shared["eg-images"] = fixture == "true" or (tracks["eg"] and not skip_images)
             for job, required in shared.items():
                 if needs[job].get("result") != ("success" if required else "skipped"):
                     raise ValueError(f"shared PR job {job} did not reach its expected state")
@@ -84,6 +94,8 @@ def evaluate(track, needs, *, full=False, split=False):
         required = expected if selected == "true" else set()
         if track == "am" and tracks["eg"]:
             required = required | RUNTIME
+        if skip_images:
+            required = required - PRODUCT_IMAGES
         failed = {
             job: needs[job].get("result", "missing")
             for job in expected
@@ -110,11 +122,18 @@ def evaluate(track, needs, *, full=False, split=False):
 def main():
     try:
         event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-        full = full_ci_required(event, os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REPOSITORY'])
+        event_name, repository = os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REPOSITORY']
+        full = full_ci_required(event, event_name, repository)
         if sys.argv[2:] not in ([], ["--split"]):
             raise ValueError("invalid gate options")
+        image_skip_enabled = (
+            os.environ.get("PR_IMAGE_SKIP_ENABLED") == "true" and not full
+            and event_name == "pull_request"
+            and event['pull_request']['head']['repo']['full_name'] == repository
+        )
         result = evaluate(sys.argv[1], json.loads(os.environ["NEEDS"]), full=full,
-                          split=sys.argv[2:] == ["--split"])
+                          split=sys.argv[2:] == ["--split"],
+                          image_skip_enabled=image_skip_enabled)
     except (IndexError, KeyError, OSError, TypeError, ValueError) as error:
         print(f"::error::Track gate failed: {error}")
         return 1
