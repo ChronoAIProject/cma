@@ -4,6 +4,7 @@ use crate::store::agent_log_segments::read_format;
 use crate::store::agents::read_agent;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, ready_agent};
 use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::active_pause_fixture;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentLogStore, SandboxEventStore, SandboxLifecycleCommandStore, SandboxStore,
 };
@@ -26,7 +27,7 @@ impl MongoSandboxStore {
 fn lifecycle_command_receipt_requires_an_exact_bson_string() {
     let receipt = LifecycleCommandReceipt {
         event: SandboxEvent {
-            sandbox_id: layer2_core::SandboxId::new("sbx_fixture"),
+            sandbox_id: layer2_core::SandboxId::generate(),
             seq: 1,
             appended_at: "2026-09-05T00:01:00Z".into(),
             kind: SandboxEventKind::StatusChanged {
