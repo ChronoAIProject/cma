@@ -1,5 +1,5 @@
 use super::*;
-use crate::Registry;
+use crate::{CaptureBinding, Registry};
 use layer2_core::qualification::{
     ControlCheckpoint, ControlContext, ControlOperation, ControlSchedule, QualificationCheckpoint,
     QualificationScope, ScheduleEffect,
@@ -230,7 +230,17 @@ async fn qualification_witness_validates_expiry_and_disconnect_cleanup() {
     let registry = Registry::default();
     let request = ControlContext::from_digests([2; 32], [3; 32]);
     let lifetime = Duration::from_secs(1);
-    let mut arm = registry.arm(request, lifetime).unwrap();
+    let checkpoint = QualificationCheckpoint::Control(ControlOperation::Stop);
+    let plan_digest = Digest([4; 32]);
+    let binding = CaptureBinding {
+        scope: QualificationScope::new(CANDIDATE, CANDIDATE, request, checkpoint).unwrap(),
+        checkpoint,
+        plan_digest,
+        owner_digest: None,
+    };
+    let mut arm = registry
+        .arm_control(request, lifetime, None, Some(binding))
+        .unwrap();
     let schedule = ControlSchedule {
         agent_revision: 7,
         effect: ScheduleEffect::Scheduled,
@@ -243,7 +253,7 @@ async fn qualification_witness_validates_expiry_and_disconnect_cleanup() {
                 .await
         }
     });
-    let arrival = arm.reached().await.unwrap();
+    let mut arrival = arm.reached().await.unwrap();
     assert_eq!(arrival.schedule, schedule);
     assert!(!handler.is_finished());
     // The private transport owns the arm and drops it on disconnect.
@@ -257,24 +267,32 @@ async fn qualification_witness_validates_expiry_and_disconnect_cleanup() {
 
     let ctx = context(Source::QualificationHook);
     let at = stamp(35);
-    let scope = QualificationScope::new(
-        CANDIDATE,
-        CANDIDATE,
-        request,
-        QualificationCheckpoint::Control(ControlOperation::Stop),
-    )
-    .unwrap();
-    let observed = arrival.qualification_observation(&scope).unwrap();
-    let bytes = normalize_hook_observation(&ctx, &observed, &at).unwrap();
+    let observed = arrival.qualification_observation().unwrap().clone();
+    arrival.schedule.agent_revision = 99;
+    assert_eq!(arrival.qualification_observation(), Some(&observed));
+    let bytes = normalize_private_observation(&ctx, &observed, &at).unwrap();
     let expected = expected(ctx, WitnessKind::StopSchedule, None, &bytes);
-    let input = || WitnessInput::Hook {
+    let input = || WitnessInput::PrivateObserver {
         observation: &observed,
+        plan_digest,
         observed_at: &at,
     };
     assert!(matches!(
         validate_witness(&expected, input(), ns(79)),
         WitnessValidation::Complete(_)
     ));
+    assert_eq!(
+        validate_witness(
+            &expected,
+            WitnessInput::PrivateObserver {
+                observation: &observed,
+                plan_digest: Digest([7; 32]),
+                observed_at: &at,
+            },
+            ns(79)
+        ),
+        WitnessValidation::Contradictory(WitnessError::PlanMismatch)
+    );
     assert_eq!(
         validate_witness(&expected, input(), ns(80)),
         WitnessValidation::Unavailable(UnavailableReason::Expired)

@@ -6,7 +6,7 @@ mod types;
 
 pub use receipt::{
     FaultKind, FaultObservation, FaultStatus, HandoffResult, Observation, ObservationReceipt,
-    OwnershipFailure, RenewalResult, WitnessKind,
+    OwnershipFailure, RenewalResult, SelectedObservation, WitnessKind,
 };
 pub use types::{
     Artifact, Authority, Digest, Lane, ScalarError, Source, Stamp, TimestampNs, WitnessContext,
@@ -51,6 +51,12 @@ pub enum WitnessInput<'a> {
         observation: &'a QualificationObservation,
         observed_at: &'a Stamp,
     },
+    /// Capture from the private socket with the plan digest pinned independently.
+    PrivateObserver {
+        observation: &'a SelectedObservation,
+        plan_digest: Digest,
+        observed_at: &'a Stamp,
+    },
     /// Complete sanitized extract from a trusted operator intake. The caller
     /// records the original signed material separately.
     OperatorReceipt(&'a [u8]),
@@ -91,6 +97,8 @@ pub enum WitnessError {
     KindMismatch,
     #[error("qualification receipt digest differs")]
     ArtifactMismatch,
+    #[error("qualification private plan differs")]
+    PlanMismatch,
     #[error("qualification event occurs outside the observation window")]
     InvalidTime,
 }
@@ -121,6 +129,19 @@ pub fn normalize_hook_observation(
 ) -> Result<Vec<u8>, WitnessError> {
     let receipt = ObservationReceipt::from_hook(context, observation, observed_at)?;
     hook_bytes(&receipt)
+}
+
+/// Serialize the exact private observation and the authenticated capture metadata.
+pub fn normalize_private_observation(
+    context: &WitnessContext,
+    observation: &SelectedObservation,
+    observed_at: &Stamp,
+) -> Result<Vec<u8>, WitnessError> {
+    let receipt = observation.receipt(context, observed_at)?;
+    if !receipt.structurally_valid() {
+        return Err(WitnessError::MalformedReceipt);
+    }
+    serde_json::to_vec(&(observation, receipt)).map_err(|_| WitnessError::MalformedReceipt)
 }
 
 fn hook_bytes(receipt: &ObservationReceipt) -> Result<Vec<u8>, WitnessError> {
@@ -155,6 +176,18 @@ fn validate(
             let receipt =
                 ObservationReceipt::from_hook(&expected.context, observation, observed_at)?;
             let bytes = hook_bytes(&receipt)?;
+            (receipt, Digest(Sha256::digest(bytes).into()))
+        }
+        WitnessInput::PrivateObserver {
+            observation,
+            plan_digest,
+            observed_at,
+        } => {
+            if observation.plan_digest() != plan_digest {
+                return Err(WitnessError::PlanMismatch);
+            }
+            let receipt = observation.receipt(&expected.context, observed_at)?;
+            let bytes = normalize_private_observation(&expected.context, observation, observed_at)?;
             (receipt, Digest(Sha256::digest(bytes).into()))
         }
         WitnessInput::OperatorReceipt(bytes) => {

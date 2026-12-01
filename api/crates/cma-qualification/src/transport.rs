@@ -1,10 +1,12 @@
 //! A private Unix socket for one pinned qualification plan per process.
 
-use super::{Registry, RevokeCase, MAX_LIFETIME};
+use super::{CaptureBinding, Digest, Registry, RevokeCase, SelectedObservation, MAX_LIFETIME};
 mod session;
 use layer2_core::{
     agent_ownership::{OwnershipCoordinator, OwnershipStore},
-    qualification::ControlContext,
+    qualification::{
+        ControlContext, ControlOperation, QualificationCheckpoint, QualificationScope,
+    },
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -37,6 +39,8 @@ struct PlanDocument {
     #[serde(default)]
     mode: Mode,
     invalid_agent_digest: Option<[u8; 32]>,
+    observation: Option<Selection>,
+    owner_digest: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -47,6 +51,16 @@ enum Mode {
     ControlWithOwner,
     Renewal,
     ReceiverRevoke,
+    Handoff,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Selection {
+    Stop,
+    Delete,
+    Renewal,
+    Handoff,
 }
 
 #[derive(Clone)]
@@ -55,6 +69,7 @@ pub struct Plan {
     context: ControlContext,
     lifetime: Duration,
     mode: Mode,
+    capture: Option<CaptureBinding>,
     used: Arc<AtomicBool>,
     invalid_agent_digest: Option<[u8; 32]>,
     revoke_used: Arc<[AtomicBool; 2]>,
@@ -102,11 +117,39 @@ impl Plan {
             (mode, None) if mode != Mode::ReceiverRevoke => {}
             _ => return Err(refusal("qualification revoke Agent selectors refused")),
         }
+        let digest = Sha256::digest(bytes).into();
+        let context = ControlContext::from_digests(plan.request_digest, plan.agent_digest);
+        let checkpoint = match (plan.mode, plan.observation, plan.owner_digest) {
+            (Mode::Control, Some(Selection::Stop), None)
+            | (Mode::ControlWithOwner, Some(Selection::Stop), Some(_)) => {
+                Some(QualificationCheckpoint::Control(ControlOperation::Stop))
+            }
+            (Mode::Control, Some(Selection::Delete), None)
+            | (Mode::ControlWithOwner, Some(Selection::Delete), Some(_)) => {
+                Some(QualificationCheckpoint::Control(ControlOperation::Delete))
+            }
+            (Mode::Renewal, Some(Selection::Renewal), Some(owner_digest)) => {
+                Some(QualificationCheckpoint::Renewal { owner_digest })
+            }
+            (Mode::Handoff, Some(Selection::Handoff), Some(owner_digest)) => {
+                Some(QualificationCheckpoint::Handoff { owner_digest })
+            }
+            (mode, None, None) if mode != Mode::Handoff => None,
+            _ => return Err(refusal("qualification observation selector refused")),
+        };
+        let capture = checkpoint.map(|checkpoint| CaptureBinding {
+            scope: QualificationScope::new(&plan.build, build, context, checkpoint)
+                .expect("verified plan build"),
+            plan_digest: Digest(digest),
+            checkpoint,
+            owner_digest: plan.owner_digest,
+        });
         Ok(Self {
-            digest: Sha256::digest(bytes).into(),
-            context: ControlContext::from_digests(plan.request_digest, plan.agent_digest),
+            digest,
+            context,
             lifetime,
             mode: plan.mode,
+            capture,
             used: Arc::new(AtomicBool::new(false)),
             invalid_agent_digest: plan.invalid_agent_digest,
             revoke_used: Arc::default(),
@@ -262,11 +305,12 @@ enum Action {
     InspectRevoke,
     Arm,
     Wait,
+    Observe,
     CancelOwner,
     Release,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum Reply {
     Armed,
@@ -287,6 +331,10 @@ enum Reply {
     ConfirmedReceiver {
         receiver_digest: [u8; 32],
     },
+    Observation {
+        observation: Box<SelectedObservation>,
+    },
+    ObservationUnavailable,
     Refused,
 }
 
@@ -300,8 +348,11 @@ async fn read_request(stream: &mut UnixStream) -> io::Result<Request> {
     serde_json::from_slice(&bytes).map_err(|_| refusal("qualification command schema refused"))
 }
 
-async fn write_reply(stream: &mut UnixStream, reply: Reply) -> io::Result<()> {
-    let bytes = serde_json::to_vec(&reply).map_err(io::Error::other)?;
+async fn write_reply(stream: &mut UnixStream, reply: &Reply) -> io::Result<()> {
+    let bytes = serde_json::to_vec(reply).map_err(io::Error::other)?;
+    if bytes.len() > MAX_FRAME {
+        return Err(refusal("qualification reply exceeds its bound"));
+    }
     stream.write_u32(bytes.len() as u32).await?;
     stream.write_all(&bytes).await
 }

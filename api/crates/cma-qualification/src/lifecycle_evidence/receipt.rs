@@ -203,6 +203,65 @@ pub struct ObservationReceipt {
     pub observation: Observation,
 }
 
+/// A sanitized result reached under a specific private, build-checked plan.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectedObservation {
+    candidate_sha: String,
+    plan_digest: Digest,
+    request_digest: Digest,
+    resource_digest: Digest,
+    authority: Option<Authority>,
+    observation: Observation,
+}
+
+impl SelectedObservation {
+    pub(crate) fn capture(plan_digest: Digest, observation: &QualificationObservation) -> Self {
+        let (authority, outcome) = hook_outcome(observation);
+        Self {
+            candidate_sha: observation.candidate_sha().to_owned(),
+            plan_digest,
+            request_digest: Digest(observation.context().digest()),
+            resource_digest: Digest(observation.context().agent_digest()),
+            authority,
+            observation: outcome,
+        }
+    }
+
+    pub fn plan_digest(&self) -> Digest {
+        self.plan_digest
+    }
+
+    pub(super) fn receipt(
+        &self,
+        context: &WitnessContext,
+        at: &Stamp,
+    ) -> Result<ObservationReceipt, WitnessError> {
+        if context.source != Source::QualificationHook {
+            return Err(WitnessError::SourceMismatch);
+        }
+        if self.candidate_sha != context.scope.candidate_sha {
+            return Err(WitnessError::CandidateMismatch);
+        }
+        if self.request_digest != context.scope.request_digest
+            || self.resource_digest != context.scope.resource_digest
+            || context.scope.lineage_digest.is_some()
+            || context.scope.effect_digest.is_some()
+        {
+            return Err(WitnessError::ScopeMismatch);
+        }
+        if matches!(self.observation, Observation::OperatorFault { .. }) {
+            return Err(WitnessError::KindMismatch);
+        }
+        Ok(ObservationReceipt {
+            context: context.clone(),
+            observed_at: at.clone(),
+            authority: self.authority,
+            observation: self.observation.clone(),
+        })
+    }
+}
+
 impl ObservationReceipt {
     /// Attach a sealed hook observation to independently recorded source metadata.
     pub(super) fn from_hook(
@@ -227,61 +286,11 @@ impl ObservationReceipt {
         if context.scope.lineage_digest.is_some() || context.scope.effect_digest.is_some() {
             return Err(WitnessError::ScopeMismatch);
         }
-        let (authority, observation) = match observation.outcome() {
-            QualificationOutcome::Control {
-                operation,
-                schedule,
-                owner,
-            } => {
-                let agent_revision = schedule.agent_revision;
-                let scheduled = schedule.effect == ScheduleEffect::Scheduled;
-                let observation = match operation {
-                    ControlOperation::Stop => Observation::StopSchedule {
-                        agent_revision,
-                        scheduled,
-                    },
-                    ControlOperation::Delete => Observation::DeleteSchedule {
-                        agent_revision,
-                        scheduled,
-                    },
-                };
-                (owner, observation)
-            }
-            QualificationOutcome::Renewal { owner, result } => (
-                Some(owner),
-                Observation::Renewal {
-                    result: match result {
-                        Ok(expires_at_ms) => RenewalResult::Committed { expires_at_ms },
-                        Err(reason) => RenewalResult::Refused {
-                            reason: reason.into(),
-                        },
-                    },
-                },
-            ),
-            QualificationOutcome::Handoff { owner, result } => (
-                Some(owner),
-                Observation::Handoff {
-                    result: match result {
-                        Ok(Settlement::Released) => HandoffResult::Released,
-                        Ok(Settlement::Superseded { newer_epoch }) => {
-                            HandoffResult::Superseded { newer_epoch }
-                        }
-                        Err(reason) => HandoffResult::Refused {
-                            reason: reason.into(),
-                        },
-                    },
-                },
-            ),
-        };
+        let (authority, observation) = hook_outcome(observation);
         Ok(Self {
             context: context.clone(),
             observed_at: at.clone(),
-            authority: authority.map(|OwnerObservation { digest, epoch }| Authority {
-                owner_digest: Digest(digest),
-                epoch,
-                operation_fence: None,
-                runtime_generation: None,
-            }),
+            authority,
             observation,
         })
     }
@@ -293,4 +302,60 @@ impl ObservationReceipt {
             && self.authority.is_none_or(Authority::valid)
             && self.observation.valid(self.authority)
     }
+}
+
+fn hook_outcome(observation: &QualificationObservation) -> (Option<Authority>, Observation) {
+    let (owner, outcome) = match observation.outcome() {
+        QualificationOutcome::Control {
+            operation,
+            schedule,
+            owner,
+        } => {
+            let agent_revision = schedule.agent_revision;
+            let scheduled = schedule.effect == ScheduleEffect::Scheduled;
+            let observation = match operation {
+                ControlOperation::Stop => Observation::StopSchedule {
+                    agent_revision,
+                    scheduled,
+                },
+                ControlOperation::Delete => Observation::DeleteSchedule {
+                    agent_revision,
+                    scheduled,
+                },
+            };
+            (owner, observation)
+        }
+        QualificationOutcome::Renewal { owner, result } => (
+            Some(owner),
+            Observation::Renewal {
+                result: match result {
+                    Ok(expires_at_ms) => RenewalResult::Committed { expires_at_ms },
+                    Err(reason) => RenewalResult::Refused {
+                        reason: reason.into(),
+                    },
+                },
+            },
+        ),
+        QualificationOutcome::Handoff { owner, result } => (
+            Some(owner),
+            Observation::Handoff {
+                result: match result {
+                    Ok(Settlement::Released) => HandoffResult::Released,
+                    Ok(Settlement::Superseded { newer_epoch }) => {
+                        HandoffResult::Superseded { newer_epoch }
+                    }
+                    Err(reason) => HandoffResult::Refused {
+                        reason: reason.into(),
+                    },
+                },
+            },
+        ),
+    };
+    let authority = owner.map(|OwnerObservation { digest, epoch }| Authority {
+        owner_digest: Digest(digest),
+        epoch,
+        operation_fence: None,
+        runtime_generation: None,
+    });
+    (authority, outcome)
 }
