@@ -1,9 +1,15 @@
-import type { AgentStatus, SandboxSummary } from '../api/types';
+import type { AgentStatus, SandboxStatus, SandboxSummary } from '../api/types';
 import { sandboxChildrenAvailable } from '../sandbox/lifecycle';
 
 export interface AgentDeletionPermissions {
   readonly stopAgent: boolean;
   readonly deleteAgent: boolean;
+}
+
+export function pausedAgentDeletionGuidance(status: SandboxStatus): string | undefined {
+  if (status === 'pausing')
+    return 'Wait for the Sandbox to finish pausing. Resume it before deleting this Agent and its Worktree.';
+  if (status === 'paused') return 'Resume the Sandbox before deleting this Agent and its Worktree.';
 }
 
 export function agentDeletionReason(
@@ -15,7 +21,10 @@ export function agentDeletionReason(
 ): string | undefined {
   if (!permissions.deleteAgent) return 'Your account cannot delete this Agent.';
   if (!sandboxChildrenAvailable(sandbox))
-    return 'Open the parent environment to review its availability before deleting this Agent.';
+    return sandbox.lifecycle?.operation?.purpose === 'revive'
+      ? 'Wait for the Sandbox to finish resuming.'
+      : (pausedAgentDeletionGuidance(sandbox.status) ??
+          'Open the parent environment to review its availability before deleting this Agent.');
   if (sandbox.lifecycle?.checkpoint !== undefined) return 'Wait for the Sandbox to finish saving.';
   if (!stopBeforeDelete && (status === 'stopped' || status === 'failed')) return undefined;
   if (status === 'deleted') return 'This Agent has been deleted.';

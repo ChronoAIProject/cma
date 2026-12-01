@@ -54,7 +54,7 @@ export const TASK_GUIDES: Record<HelpTopic, TaskGuide> = {
       {
         title: 'Delete a task in a paused Sandbox',
         state: `A stopped or failed Agent can be deleted after its Sandbox returns to ${statusLabel('active')}.`,
-        action: `From the task menu, choose Open Sandbox to resume. Choose Resume if the Sandbox offers it. Wait until its status is ${statusLabel('active')}, then return to the task and choose Delete.`,
+        action: `If the Sandbox is Pausing, wait for the pause to finish. From the task menu, choose Open Sandbox to resume. Choose Resume if the Sandbox offers it. Wait until its status is ${statusLabel('active')}, then return to the task and choose Delete.`,
         completion:
           'Task deletion removes this Agent and its Worktree. The separate Delete action on the Sandbox removes the environment and all its Workspaces and Agents after its own confirmation.',
       },
