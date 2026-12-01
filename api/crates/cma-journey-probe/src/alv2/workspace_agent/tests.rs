@@ -322,3 +322,5 @@ fn each_workspace_and_agent_replay_requires_independent_trials() {
         }
     }
 }
+
+mod authority_cases;

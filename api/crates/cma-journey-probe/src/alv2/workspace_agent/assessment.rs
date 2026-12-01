@@ -1,4 +1,5 @@
 use super::{
+    authority,
     catalog::{rules, Mark},
     predicates::{observe, require, Check, Rejection},
 };
@@ -64,22 +65,48 @@ impl Evidence<'_> {
         Ok(upper)
     }
 
+    pub(super) fn interval(
+        &self,
+        key: &'static str,
+        start: &'static str,
+        end: &'static str,
+    ) -> Result<u128, Rejection> {
+        let measure = observe(self.result.sample.measurements.get(key), key)?;
+        require(
+            &measure.start == self.event(start)? && &measure.end == self.event(end)?,
+            key,
+        )?;
+        self.ns(key)
+    }
+
     pub(super) fn record(
         &self,
         role: SubjectRole,
         domain: Domain,
         stage: Stage,
     ) -> Option<&Reconcile> {
+        let subject = self.subject(role).ok()?;
+        self.record_for(subject, domain, stage)
+    }
+
+    pub(super) fn subject(&self, role: SubjectRole) -> Result<&Subject, Rejection> {
         let mut subjects = self
             .result
             .sample
             .subjects
             .iter()
             .filter(|subject| subject.role == role);
-        let subject = subjects.next()?;
-        if subjects.next().is_some() {
-            return None;
-        }
+        let subject = observe(subjects.next(), "subject_identity")?;
+        require(subjects.next().is_none(), "subject_identity")?;
+        Ok(subject)
+    }
+
+    pub(super) fn record_for(
+        &self,
+        subject: &Subject,
+        domain: Domain,
+        stage: Stage,
+    ) -> Option<&Reconcile> {
         self.result.reconciliation.iter().find(|record| {
             record.subject_ref == subject.subject_ref
                 && record.authority == domain
@@ -116,24 +143,10 @@ pub(crate) fn assess(
             _ => Rejection::Missing("case_execution"),
         }];
     }
-    let extra = match case.variant.as_str() {
-        "workspace_setup_failure"
-        | "agent_start_failure"
-        | "agent_start_timeout"
-        | "starting_delete"
-        | "starting_parent_retire"
-        | "turn_revive_timeout"
-        | "restart_timeout" => &[
-            (Domain::M, Stage::Terminal),
-            (Domain::R, Stage::Terminal),
-            (Domain::K, Stage::Terminal),
-        ][..],
-        _ => &[],
-    };
-    let mut checks = vec![verdict(
-        reconcile::scope_complete(sample, &result.reconciliation, extra).verdict,
-        "five_authority_reconciliation",
-    )];
+    let mut checks = vec![
+        authority::coverage(&evidence, case),
+        authority::unaffected(&evidence, case),
+    ];
     for kind in rule.spec.expected_fault_kinds {
         checks.push(
             observe(
@@ -149,7 +162,19 @@ pub(crate) fn assess(
             .map(|_| ()),
         );
     }
-    if let Some(latency) = rule.latency {
+    let latency = rule.latency.or_else(|| {
+        (case.class == CaseClass::Realism)
+            .then(|| {
+                rules().iter().find(|rule| {
+                    rule.spec.row == case.row_id
+                        && rule.spec.variant == case.variant.as_str()
+                        && rule.spec.class == CaseClass::Sla
+                })
+            })
+            .flatten()
+            .and_then(|rule| rule.latency)
+    });
+    if let Some(latency) = latency {
         checks.push(latency_check(
             &evidence,
             "e2e",
@@ -157,6 +182,9 @@ pub(crate) fn assess(
             latency.end,
             latency.cap_ms,
         ));
+    }
+    if case.class == CaseClass::Realism {
+        checks.push(authority::live_conversation(&evidence));
     }
     checks.push(super::row_checks::check(
         &evidence,

@@ -59,7 +59,7 @@ fn assess_group(
     let (terminal_state, durable_deadline) = match suffix {
         "workspace_create" | "agent_create" | "agent_restart" => ("ready", true),
         "workspace_delete_active" | "workspace_delete_paused" => ("removed", true),
-        "turn_admit" => ("admitted", false),
+        "turn_admit" => ("admitted", true),
         "turn_interrupt" => ("interrupted", true),
         "agent_stop" => ("stopped", true),
         "agent_delete" | "agent_delete_paused" => ("deleted", true),

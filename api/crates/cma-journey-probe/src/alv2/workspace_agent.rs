@@ -1,6 +1,7 @@
 //! Workspace, Agent creation, Turn and Agent control qualification.
 
 mod assessment;
+mod authority;
 mod catalog;
 mod predicates;
 mod replay;
@@ -42,17 +43,18 @@ pub(crate) async fn run(case: &PlanCase, context: &CaseContext<'_>) -> Result<Op
         .iter()
         .find(|fixture| fixture.fixture_id == case.fixture_id)
         .ok_or(Error::Invalid("workspace or Agent fixture"))?;
-    if case.class == CaseClass::Realism && fixture.model_mode != ModelMode::Live {
-        return Err(Error::Invalid("workspace or Agent realism fixture"));
-    }
     let result = context.observe()?;
-    if result
-        .sample
-        .subjects
-        .iter()
-        .any(|subject| subject.owner_ref != fixture.owner_ref)
-    {
+    if result.sample.subjects.iter().any(|subject| {
+        subject.role != super::types::SubjectRole::Control && subject.owner_ref != fixture.owner_ref
+    }) {
         return Err(Error::Invalid("workspace or Agent fixture owner"));
+    }
+    if case.class == CaseClass::Realism
+        && (fixture.model_mode != ModelMode::Live
+            || fixture.provider_ref.is_none()
+            || fixture.provider_ref != authority::live_provider_ref(&result))
+    {
+        return Err(Error::Invalid("workspace or Agent realism fixture"));
     }
     Ok(result)
 }
