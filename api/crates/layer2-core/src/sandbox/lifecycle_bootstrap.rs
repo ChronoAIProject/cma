@@ -1,8 +1,8 @@
 //! Lifecycle startup admission and snapshot retry eligibility. No runtime effect is authorized here.
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxOrigin, SandboxStatus,
-    Workspace, WorkspaceOrigin, WorkspaceStatus,
+    Agent, AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus, Workspace,
+    WorkspaceOrigin, WorkspaceStatus,
 };
 
 impl Sandbox {
@@ -14,10 +14,7 @@ impl Sandbox {
             if self.accepts_lifecycle_bootstrap(operation_id))
             && bootstrap_workspace(self, workspace)
             && workspace.status == WorkspaceStatus::Preparing
-            && matches!(
-                workspace.work.step,
-                super::WorkspaceWorkStep::Prepare | super::WorkspaceWorkStep::Setup
-            )
+            && workspace.work.prepare_recovery.is_none()
     }
 
     pub fn accepts_lifecycle_bootstrap(&self, operation_id: &str) -> bool {
@@ -30,8 +27,6 @@ impl Sandbox {
                 ) && lease.phase == OpExecPhase::Executing
                     && lease.op_id == format!("create:{}", self.id)
             })
-            && self.lifecycle.operation.is_none()
-            && self.lifecycle.checkpoint_capture.is_none()
             && self.lifecycle.suspended_runtime.is_none()
             && self.retired_at.is_none()
             && self.failure.is_none()
@@ -61,7 +56,6 @@ impl Agent {
         (self.owner == parent.owner
             && self.sandbox_id == parent.id
             && self.status == AgentStatus::Starting
-            && self.work.step == AgentWorkStep::WaitForWorkspace
             && self.requested_stop_reason.is_none()
             && self.has_no_runtime_effects()
             && parent.accepts_lifecycle_bootstrap(operation_id))
@@ -96,8 +90,6 @@ impl Agent {
             && bootstrap_workspace(parent, workspace)
             && workspace.status == WorkspaceStatus::Ready
             && parent.status == SandboxStatus::Active
-            && parent.lifecycle.operation.is_none()
-            && parent.lifecycle.checkpoint_capture.is_none()
             && parent.lifecycle.suspended_runtime.is_none()
             && parent.retired_at.is_none()
             && parent.failure.is_none()
@@ -109,14 +101,7 @@ impl Agent {
             && self.deleted_at.is_none()
             && self.conversation.active_turn.is_none()
             && self.conversation.operation.is_none()
-            && self.work.warm_conversation_id.is_some()
-            && matches!(
-                self.work.step,
-                AgentWorkStep::AddWorktree
-                    | AgentWorkStep::MaterializeHome
-                    | AgentWorkStep::OpenConversation
-                    | AgentWorkStep::PublishReady
-            ))
+            && self.work.warm_conversation_id.is_some())
         .then_some(operation_id)
     }
 

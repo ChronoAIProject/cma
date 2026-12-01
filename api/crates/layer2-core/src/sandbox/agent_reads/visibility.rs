@@ -30,10 +30,10 @@ impl AgentVisibleLogEntry {
             }
             _ => None,
         };
-        let mut kind = if personal {
-            Some(entry.kind)
-        } else {
-            shared_kind(entry.kind)
+        let mut kind = match entry.kind {
+            AgentLogKind::Historical { .. } | AgentLogKind::InitialPreparationFailed { .. } => None,
+            kind if personal => Some(kind),
+            kind => shared_kind(kind),
         };
         if let Some(AgentLogKind::TurnFailed { failure, .. }) = &mut kind {
             *failure = public_agent_turn_failure(failure);
@@ -55,8 +55,8 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | ConversationOpened { .. }
         | RuntimeGenerationRetired { .. }
         | SkillInstallationChanged { .. }
-        | WorkStepCompleted { .. }
-        | WorkStepFailed { .. }
+        | Historical { .. }
+        | InitialPreparationFailed { .. }
         | TurnMetadataSet { .. }
         | SignInRequired { .. }
         | FirstMessageChanged { .. }
@@ -122,6 +122,48 @@ pub(super) fn shared_transcript(transcript: &mut AgentTranscript) {
 #[cfg(test)]
 #[path = "retained_output_visibility_tests.rs"]
 mod retained_output_tests;
+
+#[cfg(test)]
+#[test]
+fn preparation_diagnostics_are_hidden_without_losing_the_cursor() {
+    use crate::sandbox::event::AgentPreparationStage;
+    use crate::sandbox::TypedFailure;
+
+    let failure = TypedFailure {
+        class: "preparation_failed".into(),
+        detail: "private preparation diagnostic".into(),
+    };
+    let stage = AgentPreparationStage::AddWorktree;
+    for kind in [
+        AgentLogKind::InitialPreparationFailed {
+            stage,
+            failure: failure.clone(),
+        },
+        AgentLogKind::Historical {
+            payload: serde_json::json!({
+                "type": "work_step_failed",
+                "step": "add_worktree",
+                "failure": failure,
+            }),
+            preparation_failure: Some((stage, failure.clone())),
+        },
+    ] {
+        let entry = AgentLogEntry {
+            agent_id: crate::AgentId("agent".into()),
+            seq: 8,
+            appended_at: "2026-11-19T00:00:00Z".into(),
+            kind,
+        };
+        for personal in [false, true] {
+            let visible = AgentVisibleLogEntry::from_entry(entry.clone(), personal);
+            assert_eq!(visible.seq, entry.seq);
+            assert_eq!(visible.appended_at, entry.appended_at);
+            assert!(visible.kind.is_none());
+            assert!(visible.deferred_failure_detail.is_none());
+            assert!(visible.retained_output.is_none());
+        }
+    }
+}
 
 #[cfg(test)]
 mod credit_failure_tests {

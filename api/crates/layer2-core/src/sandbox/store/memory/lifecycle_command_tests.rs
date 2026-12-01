@@ -287,19 +287,21 @@ async fn pause_hides_foreign_ownership_and_never_overwrites_other_work() {
 
 #[tokio::test]
 async fn credential_rotation_and_retirement_take_precedence_over_pause() {
-    for (index, status, step) in [
-        (
-            0,
-            SandboxStatus::CredentialRotating,
-            SandboxWorkStep::MintRotatedCredential,
-        ),
-        (1, SandboxStatus::Retiring, SandboxWorkStep::StopAgents),
-    ] {
+    for (index, status) in [SandboxStatus::Active, SandboxStatus::Retiring]
+        .into_iter()
+        .enumerate()
+    {
         let store = InMemorySandboxStore::default();
         let mut value = stored_sandbox();
         value.id.0 = format!("sbx_precedence_{index}");
         value.status = status;
-        value.work.schedule(step, NOW.into());
+        if status == SandboxStatus::Active {
+            let mut pending = value.credential.current.clone().unwrap();
+            pending.generation = value.credential.next_generation().unwrap();
+            pending.provider_key_id = "pending-credential".into();
+            value.credential.key_generation = pending.generation;
+            value.credential.pending = Some(pending);
+        }
         store.create_sandbox(value.clone()).await.unwrap();
 
         let result = store
