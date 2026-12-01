@@ -74,10 +74,7 @@ async fn spawn_cluster(
             capacity,
         )
         .unwrap();
-        assert!(relay
-            .public_access
-            .set(Arc::new(transport_auth::TransportPolicy))
-            .is_ok());
+        install_fixture_policy(&relay, layer2_core::SubjectId::new("synthetic-caller"));
         updates.install_live_source(relay.live_source());
         let router = relay.routes(
             Router::new()

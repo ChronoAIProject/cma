@@ -79,13 +79,6 @@ async fn route_request(
     }
     let class = capacity::class(request.uri().path(), request.method());
     let observer = class == capacity::Class::Observer;
-    let Ok(slot) = relay.acquire(class) else {
-        return peer_live_refusal(
-            diagnostic.as_ref(),
-            Refusal::ObserverSlotsExhausted,
-            capacity::refused(observer),
-        );
-    };
     // A draining receiver must authenticate the signed hop before reporting
     // handoff. Public ingress and unrelated coordinator failures still refuse.
     let write_handoff_route = relay.authentication.file_write_handoff_enabled()
@@ -153,6 +146,13 @@ async fn route_request(
         }
     } else {
         None
+    };
+    let Ok(slot) = relay.acquire(class) else {
+        return peer_live_refusal(
+            diagnostic.as_ref(),
+            Refusal::ObserverSlotsExhausted,
+            capacity::refused(observer),
+        );
     };
     let (destination, reports_handoff) = if let Some(file_identity::VerifiedOwner(destination)) =
         request

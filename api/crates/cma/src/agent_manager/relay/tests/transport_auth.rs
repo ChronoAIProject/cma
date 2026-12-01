@@ -4,7 +4,7 @@ use layer2_core::resource_access::{
     CallerContext, CredentialContext, CredentialSource, ResourceActor,
 };
 
-pub(super) struct TransportPolicy;
+pub(super) struct TransportPolicy(pub(super) layer2_core::SubjectId);
 #[async_trait::async_trait]
 impl public_access::PublicAuthorization for TransportPolicy {
     async fn authorize(
@@ -14,7 +14,7 @@ impl public_access::PublicAuthorization for TransportPolicy {
         Option<layer2_core::sandbox::agent_filesystem::FileWriteTarget>,
         public_access::PublicRefusal,
     > {
-        if request.context.caller.subject.as_str() == "synthetic-caller" {
+        if request.context.caller.subject == self.0 {
             Ok(None)
         } else {
             Err(StatusCode::UNAUTHORIZED.into())

@@ -38,6 +38,10 @@ pub(crate) enum WorkKind {
     Outbox = 3,
 }
 
+impl WorkKind {
+    const ALL: [Self; 4] = [Self::Sandbox, Self::Workspace, Self::Agent, Self::Outbox];
+}
+
 #[derive(Clone)]
 pub(crate) struct WakeAfterCommit {
     routing: DispatchRouting,
@@ -252,6 +256,10 @@ pub(super) async fn serve(State(relay): State<Arc<Relay>>, request: Request) -> 
     let Some(peer) = &wake.peer else {
         return StatusCode::SERVICE_UNAVAILABLE;
     };
+    if !relay.coordinator.is_ready() || peer.inbound.is_closed() {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+
     let Ok(_permit) = peer.inbound.try_acquire() else {
         record("receiver_full");
         return StatusCode::TOO_MANY_REQUESTS;
@@ -323,8 +331,8 @@ pub(super) async fn serve(State(relay): State<Arc<Relay>>, request: Request) -> 
     if proof.owner != recipient(owner) {
         return StatusCode::FORBIDDEN;
     }
-    for lane in &wake.lanes {
-        lane.notify_one();
+    for kind in WorkKind::ALL {
+        wake.lanes[kind as usize].notify_one();
     }
     record("accepted");
     StatusCode::NO_CONTENT
