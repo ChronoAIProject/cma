@@ -6,14 +6,6 @@ use crate::sandbox::IssuanceIdentity;
 use crate::store::outbox_debts::{CredentialTarget, DebtPayload};
 use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
 
-async fn start_teardown(f: &Fixture) {
-    let mut row = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-    let revision = row.revision;
-    row.work.step = SandboxWorkStep::TeardownRuntime;
-    row.revision += 1;
-    f.store.save_sandbox(revision, row).await.unwrap();
-}
-
 async fn set_issuance_marker(f: &Fixture, marker: Option<i64>) {
     let update = match marker {
         Some(value) => doc! {"$set":{"credential_issuance_fence":value}},
@@ -279,70 +271,6 @@ async fn retirement_receipt_releases_quota_and_survives_worker_replacement() {
         }
     );
     assert_eq!(f.peer.count(), mint_requests + 2);
-    f.cleanup().await;
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn retirement_settles_independent_queued_debt_before_teardown() {
-    let mut f = Fixture::new("retirement_queued_debt").await;
-    let (worker, _) = retirement_fixture::begin(&f).await;
-    start_teardown(&f).await;
-    f.custody
-        .queue_revocation(crate::sandbox::CredentialRevocation {
-            sandbox_id: f.claim.id.clone(),
-            owner: f.claim.owner.clone(),
-            provider_key_id: "queued-key".into(),
-        })
-        .await
-        .unwrap();
-    for fail in [true, false] {
-        let id = f.claim.id.clone();
-        let runner = worker.clone();
-        let running = tokio::spawn(async move { runner.run_one(&id, SystemTime::now()).await });
-        let request = f.peer.next().await;
-        assert_eq!(request.uri.path(), "/api/v1/api-keys/queued-key");
-        request.respond(if fail { 503 } else { 204 }, "");
-        running.await.unwrap().unwrap();
-        let mut row = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-        assert_eq!(
-            row.work.step,
-            if fail {
-                SandboxWorkStep::TeardownRuntime
-            } else {
-                SandboxWorkStep::MarkRetired
-            }
-        );
-        assert_eq!(
-            f.custody.revocations(&f.claim.id).await.unwrap().len(),
-            usize::from(fail)
-        );
-        if fail {
-            assert!(row.credential.revoke_debt.is_empty());
-            assert!(row.purge_after.is_none());
-            assert!(!worker
-                .run_one(&f.claim.id, SystemTime::now())
-                .await
-                .unwrap());
-            let revision = row.revision;
-            row.work.ready_at = at(-1);
-            row.revision += 1;
-            f.store.save_sandbox(revision, row).await.unwrap();
-        }
-    }
-    assert!(worker
-        .run_one(&f.claim.id, SystemTime::now())
-        .await
-        .unwrap());
-    assert_eq!(
-        f.store
-            .get_sandbox(&f.claim.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        SandboxStatus::Retired
-    );
     f.cleanup().await;
 }
 

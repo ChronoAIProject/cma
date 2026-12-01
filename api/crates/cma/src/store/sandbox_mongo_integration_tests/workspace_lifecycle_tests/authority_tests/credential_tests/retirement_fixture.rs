@@ -1,145 +1,18 @@
 use super::*;
+use crate::outbox::credential::{
+    CredentialFailure, CredentialRetirement, ExactKeyDisposition, ExactKeyReceipt,
+    ExactKeyRetirement,
+};
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
-use crate::sandbox::worker::{
-    LiveAgentStopper, ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker,
-    SandboxWorkerConfig, SandboxWorkerDependencies,
+use crate::sandbox::{CredentialRevocation, IssuanceIdentity};
+use crate::store::outbox_debts::{
+    AttemptError, AttemptResult, ClaimOutcome, CredentialTarget, DebtCandidate, DebtPayload,
+    WriteDisposition,
 };
-use crate::sandbox::LiveAgentRegistry;
-use layer2_core::profiles::store::InMemoryProfileStore;
-use layer2_core::sandbox::{
-    AgentOperationService, DurableAgentUpdateRecorder, FixedSandboxCredentialPrerequisite,
-    SandboxPolicy, SandboxService,
-};
-use layer3_adapter::{
-    codex::{CodexAdapter, CodexSandboxSpec},
-    RuntimeHandle,
-};
-
-struct EmptyChildren;
-#[async_trait::async_trait]
-impl LiveAgentStopper for EmptyChildren {
-    async fn stop_live_agents(
-        &self,
-        _: &Sandbox,
-        _: Option<&RuntimeHandle>,
-        _: &str,
-    ) -> Result<(), SandboxDependencyError> {
-        Ok(())
-    }
-}
-#[async_trait::async_trait]
-impl ProfileWorkspaceProvisioner for EmptyChildren {
-    async fn create_profile_workspace(
-        &self,
-        _: &Sandbox,
-        _: &RuntimeHandle,
-        _: &WorkspaceProfileRef,
-        _: u16,
-        _: &str,
-    ) -> Result<(), SandboxDependencyError> {
-        panic!("retirement must not prepare a workspace")
-    }
-}
-
-pub(super) struct ScanObserver {
-    inner: Arc<ManagedSandboxCredentials>,
-    pub scans: std::sync::atomic::AtomicUsize,
-}
-#[async_trait::async_trait]
-impl SandboxCredentialController for ScanObserver {
-    async fn issue(
-        &self,
-        _: &Sandbox,
-        _: u64,
-        _: SystemTime,
-    ) -> Result<CredentialMaterial, CredentialError> {
-        panic!("retirement must not mint")
-    }
-    async fn material(
-        &self,
-        id: &SandboxId,
-        generation: u64,
-    ) -> Result<Option<CredentialMaterial>, CredentialError> {
-        self.inner.material(id, generation).await
-    }
-    async fn custodied(&self, id: &SandboxId) -> Result<Vec<CredentialMaterial>, CredentialError> {
-        let rows = self.inner.custodied(id).await?;
-        assert!(rows.is_empty());
-        self.scans.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(rows)
-    }
-    async fn forget(&self, id: &SandboxId, generation: u64) -> Result<(), CredentialError> {
-        self.inner.forget(id, generation).await
-    }
-    async fn revoke(&self, sandbox: &Sandbox, id: &str) -> Result<(), CredentialError> {
-        self.inner.revoke(sandbox, id).await
-    }
-    async fn settle_revocations(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
-        self.inner.settle_revocations(sandbox).await
-    }
-}
-
-pub(super) async fn begin(f: &Fixture) -> (Arc<SandboxWorker>, Arc<ScanObserver>) {
-    begin_with_store(f, Arc::new(peer(&f.name).await)).await
-}
-
-pub(super) async fn begin_with_store(
-    f: &Fixture,
-    store: Arc<MongoSandboxStore>,
-) -> (Arc<SandboxWorker>, Arc<ScanObserver>) {
-    begin_with_policy(
-        f,
-        store,
-        SandboxPolicy {
-            retention_grace: Duration::ZERO,
-            ..SandboxPolicy::default()
-        },
-    )
-    .await
-}
-
-pub(super) async fn begin_with_policy(
-    f: &Fixture,
-    store: Arc<MongoSandboxStore>,
-    policy: SandboxPolicy,
-) -> (Arc<SandboxWorker>, Arc<ScanObserver>) {
-    let registry = Arc::new(LiveAgentRegistry::default());
-    let spec = CodexSandboxSpec::default();
-    let image = spec.deployment.image.uri.clone();
-    let (adapter, _) = CodexAdapter::in_memory(spec);
-    let credentials = Arc::new(ScanObserver {
-        inner: f.controller.clone(),
-        scans: Default::default(),
-    });
-    let worker = SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: store.clone(),
-            adapter: Arc::new(adapter),
-            credentials: credentials.clone(),
-            workspaces: Arc::new(EmptyChildren),
-            agents: Arc::new(EmptyChildren),
-            registry: registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store.clone(), registry),
-        },
-        SandboxWorkerConfig::new("retirement", "work-contract", image, policy.clone()),
-    );
-    let service = SandboxService::new(
-        store.clone(),
-        Arc::new(InMemoryProfileStore::default()),
-        policy,
-        Arc::new(FixedSandboxCredentialPrerequisite::Ready),
-    );
-    let owner = Caller::new(
-        f.claim.owner.clone(),
-        Authorization::new([Capability::DeleteOwnSandbox]),
-    );
-    let retiring = service.delete(&owner, &f.claim.id).await.unwrap();
-    assert_eq!(retiring.status, SandboxStatus::Retiring);
-    (worker, credentials)
-}
+use layer2_core::{DerivedOpKey, OutboxStatus};
+use sha2::{Digest, Sha256};
 
 pub(super) async fn retire_without_credential_debt(f: &Fixture) -> Sandbox {
     let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
@@ -197,4 +70,249 @@ pub(super) async fn lose_settlement_acknowledgement(f: &Fixture, app_name: &str)
         })
         .await
         .unwrap();
+}
+
+struct QueuedRevocation {
+    provider_key_id: String,
+    unavailable: bool,
+}
+
+#[async_trait::async_trait]
+impl ExactKeyRetirement for QueuedRevocation {
+    async fn revoke_with_receipt(
+        &self,
+        owner: &SubjectId,
+        provider_identity: &str,
+        key_id: &str,
+        _: &SecretValue,
+        effect_key: Option<&DerivedOpKey>,
+        is_current: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<ExactKeyReceipt, CredentialFailure> {
+        assert_eq!(key_id, self.provider_key_id);
+        assert!(effect_key.is_some() && is_current());
+        if self.unavailable {
+            return Err(CredentialFailure::Retry(AttemptError::Unavailable));
+        }
+        Ok(ExactKeyReceipt {
+            provider_identity: provider_identity.into(),
+            owner: owner.clone(),
+            key_id: key_id.into(),
+            receipt_id: "fixture-queued-key-revoked".into(),
+            revision: 1,
+            disposition: ExactKeyDisposition::Revoked,
+        })
+    }
+}
+
+async fn settle_queued_credential_targets(
+    f: &mut Fixture,
+    debt: &DebtCandidate,
+    mint: &CredentialTarget,
+    key: &CredentialTarget,
+    provider_key_id: &str,
+    unavailable: bool,
+) -> Result<AttemptResult, CredentialFailure> {
+    let name = provider_key_id.to_owned();
+    let issuer = f.issuer.clone();
+    let owner = debt.owner_id.clone();
+    let debt = debt.clone();
+    let targets = [mint.clone(), key.clone()];
+    let running = tokio::spawn(async move {
+        let exact = QueuedRevocation {
+            provider_key_id: name,
+            unavailable,
+        };
+        let retirement = CredentialRetirement {
+            issuer: &issuer,
+            grants: &Tokens,
+            exact_keys: Some(&exact),
+        };
+        let mut evidence = Vec::with_capacity(targets.len());
+        for target in targets {
+            let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&target).unwrap()));
+            evidence.push(
+                retirement
+                    .retire_credential(
+                        &owner,
+                        &target,
+                        debt.effect_key("revoke", &digest).as_ref(),
+                        &|| true,
+                    )
+                    .await?,
+            );
+        }
+        Ok(AttemptResult::Settled {
+            evidence_id: format!(
+                "{:x}",
+                Sha256::digest(serde_json::to_vec(&evidence).unwrap())
+            ),
+        })
+    });
+    let CredentialTarget::Mint {
+        mint_op_id,
+        request_digest,
+        ..
+    } = mint
+    else {
+        panic!("the queued key must retain the original mint receipt");
+    };
+    let request = f.peer.next().await;
+    assert_eq!(request.method, axum::http::Method::GET);
+    assert_eq!(
+        request.uri.path(),
+        format!("/api/v1/api-key-issuances/{mint_op_id}/retirement")
+    );
+    assert_eq!(
+        request.uri.query(),
+        Some(format!("request_sha256={request_digest}").as_str())
+    );
+    request.json(json!({
+        "operation_id": mint_op_id, "owner": f.claim.owner.as_str(),
+        "request_sha256": request_digest, "receipt_id": "fixture-queued-mint-revoked",
+        "revision": 1, "state": "revoked", "key_id": provider_key_id,
+    }));
+    running.await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn retirement_settles_independent_queued_debt_before_teardown() {
+    let mut f = Fixture::new("retirement_queued_debt").await;
+    let issuing = f.issue(1);
+    accepted(f.prepare().await);
+    let material = issuing.await.unwrap().unwrap().unwrap();
+    let provider_key_id = material.authority.provider_key_id;
+    let intent = f.custody.issuance(&f.claim).await.unwrap().unwrap();
+    let IssuanceIdentity::Prepared {
+        provider_identity,
+        request_digest,
+    } = intent.identity
+    else {
+        panic!("the queued key must have an exact original issuer");
+    };
+    f.custody
+        .queue_revocation(CredentialRevocation {
+            sandbox_id: f.claim.id.clone(),
+            owner: f.claim.owner.clone(),
+            provider_key_id: provider_key_id.clone(),
+        })
+        .await
+        .unwrap();
+
+    let owner = f.claim.owner.clone();
+    let sandbox_id = f.claim.id.clone();
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &sandbox_id,
+        owner: &owner,
+        op_id: "fixture-retire-queued-key",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(receipt) = f
+        .store
+        .seal_retirement_with_wake(&request, |_, _| {})
+        .await
+        .unwrap()
+    else {
+        panic!("retirement must seal the queued key");
+    };
+    let target = RetireTarget {
+        sandbox_id: &sandbox_id,
+        owner: &owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    let mint = CredentialTarget::Mint {
+        mint_op_id: intent.operation_id,
+        provider_identity: provider_identity.clone(),
+        request_digest,
+    };
+    let key = CredentialTarget::Key {
+        provider_identity,
+        provider_key_id: provider_key_id.clone(),
+    };
+    let shard = layer2_core::sandbox_shard_id(sandbox_id.as_str());
+    let sealed = f.store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
+    let mut original_debt_key = None;
+    for unavailable in [true, false] {
+        let store = peer(&f.name).await;
+        let outbox = store.outbox_debts();
+        let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+        let due = outbox.due_in(&[shard], now_ms, 10).await.unwrap();
+        let [debt] = due.as_slice() else {
+            panic!("the same grouped obligation must be discoverable");
+        };
+        assert_eq!(
+            debt.payload,
+            DebtPayload::Credentials(vec![mint.clone(), key.clone()])
+        );
+        assert_eq!(debt.attempts, u64::from(!unavailable));
+        let first = original_debt_key.get_or_insert_with(|| debt.debt_key.clone());
+        assert_eq!(*first, debt.debt_key);
+        let ClaimOutcome::Claimed(claim) = outbox
+            .claim_in(debt, "fixture-credential-settler", now_ms, now_ms + 60_000)
+            .await
+            .unwrap()
+        else {
+            panic!("the worker must hold the current debt claim");
+        };
+        let disposition = settle_queued_credential_targets(
+            &mut f,
+            debt,
+            &mint,
+            &key,
+            &provider_key_id,
+            unavailable,
+        )
+        .await;
+        let finished = mongodb::bson::DateTime::now().timestamp_millis();
+        let attempt = if unavailable {
+            assert_eq!(
+                disposition,
+                Err(CredentialFailure::Retry(AttemptError::Unavailable))
+            );
+            AttemptResult::Retry {
+                next_attempt_at_ms: finished + 1,
+                error: AttemptError::Unavailable,
+            }
+        } else {
+            disposition.unwrap()
+        };
+        let expected = if unavailable {
+            OutboxStatus::Pending
+        } else {
+            OutboxStatus::Settled
+        };
+        assert_eq!(
+            outbox
+                .finish_claim(&claim, attempt, finished)
+                .await
+                .unwrap(),
+            WriteDisposition::Applied(expected)
+        );
+        let terminal = store
+            .publish_retirement(&target, finished, Duration::ZERO)
+            .await
+            .unwrap();
+        if unavailable {
+            assert_eq!(terminal, RetirementPublication::Pending);
+            assert_eq!(
+                store.get_sandbox(&sandbox_id).await.unwrap().as_ref(),
+                Some(&sealed)
+            );
+            assert_eq!(f.custody.revocations(&sandbox_id).await.unwrap().len(), 1);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        } else {
+            assert!(matches!(terminal, RetirementPublication::Retired { .. }));
+            let retired = peer(&f.name)
+                .await
+                .get_sandbox(&sandbox_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(retired.status, SandboxStatus::Retired);
+        }
+    }
+    f.cleanup().await;
 }
