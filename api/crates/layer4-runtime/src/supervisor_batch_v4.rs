@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use layer3_adapter::wire::v4::{
-    AgentFault, AgentReopenOutcome, ReopenAgent, Reopened, RestartAgentPayload,
-    RestoreAndReopenBatchPayload, RestoreAndReopenBatchReceipt, RetainedDirectoryTombstone,
+    AgentFault, AgentReopenOutcome, ReopenAgent, Reopened, RestoreAndReopenBatchPayload,
+    RestoreAndReopenBatchReceipt, RetainedDirectoryTombstone,
 };
 
 use super::Supervisor;
@@ -18,7 +18,7 @@ impl Supervisor {
     pub(crate) async fn restore_and_reopen_batch_effect(
         &self,
         permit: &MutationPermit,
-        started: bool,
+        _started: bool,
         request: RestoreAndReopenBatchPayload,
     ) -> Fenced<RestoreAndReopenBatchReceipt> {
         let binding = self.require_bootstrap_binding()?;
@@ -71,7 +71,7 @@ impl Supervisor {
         let outcomes = futures_util::future::join_all(
             agents
                 .into_iter()
-                .map(|agent| self.reopen_batch_slot(permit, started, &rt_op_id, agent)),
+                .map(|agent| self.reopen_batch_slot(permit, &rt_op_id, agent)),
         )
         .await;
         let mut agents = Vec::with_capacity(outcomes.len());
@@ -90,29 +90,16 @@ impl Supervisor {
     async fn reopen_batch_slot(
         &self,
         permit: &MutationPermit,
-        started: bool,
         operation: &str,
         agent: ReopenAgent,
     ) -> Fenced<std::result::Result<Reopened, AgentFault>> {
         let agent_id = agent.agent_id.clone();
         let conversation_id = agent.conversation_id.clone();
-        match self
-            .restart_agent_effect(
-                permit,
-                started,
-                RestartAgentPayload {
-                    rt_op_id: operation.to_owned(),
-                    agent,
-                },
-            )
-            .await
-        {
-            Ok(Ok(receipt))
-                if receipt.rt_op_id == operation
-                    && receipt.reopened.agent_id == agent_id
-                    && receipt.reopened.conversation_id == conversation_id =>
+        match self.reopen_slot(permit, operation, agent).await {
+            Ok(Ok(reopened))
+                if reopened.agent_id == agent_id && reopened.conversation_id == conversation_id =>
             {
-                Ok(Ok(Ok(receipt.reopened)))
+                Ok(Ok(Ok(reopened)))
             }
             Ok(Ok(_)) => Err(RuntimeError::unavailable(
                 "retained_reopen_receipt_mismatch",
@@ -282,7 +269,10 @@ mod tests {
 while IFS= read -r request; do
     id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
     case "$request" in
-        *session/new*) result=$(printf '{"sessionId":"%s"}' "$1") ;;
+        *session/new*)
+            mkdir -p "$HOME/sessions" || exit 16
+            printf '{"payload":{"id":"%s"}}\n' "$1" > "$HOME/sessions/retained.jsonl" || exit 17
+            result=$(printf '{"sessionId":"%s"}' "$1") ;;
         *session/load*)
             if [ -d "$2/deleted-project" ]; then exit 13; fi
             case "$request" in *"\"sessionId\":\"$1\""*) ;; *) exit 14 ;; esac
@@ -325,7 +315,7 @@ done
         FencedRequest<RestoreAndReopenBatchPayload>,
     ) {
         let mut fixture = Fixture::new();
-        let original = fixture.start().await;
+        let original = fixture.start_before_sweeper().await;
         let install = fixture.request(&original, 1, bootstrap(11, vec![]));
         let initialized: BootstrapRuntimeResponse =
             receipt(&original, BOOTSTRAP_RUNTIME_PATH, &install).await;
@@ -393,7 +383,8 @@ done
         )
         .unwrap();
         fixture.config.generation += 1;
-        let successor = fixture.start().await;
+        // The test inspects the rename before the background sweeper reclaims it.
+        let successor = fixture.start_before_sweeper().await;
         let request = fixture.request(
             &successor,
             4,
