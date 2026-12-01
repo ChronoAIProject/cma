@@ -60,6 +60,12 @@ impl AgentAccessWorker {
             {
                 Some(status) => status,
                 None => {
+                    let Some(expected_fence) = record.progress.sandbox_operation_fence else {
+                        self.store
+                            .fail_access_request(lease, "agent_notification_authority_unproved")
+                            .await?;
+                        return Ok(());
+                    };
                     if matches!(
                         sandbox.status,
                         SandboxStatus::Pausing | SandboxStatus::Paused
@@ -81,11 +87,12 @@ impl AgentAccessWorker {
                         return Err(AgentAccessError::Conflict);
                     }
                     self.commands
-                        .admit(
+                        .admit_at_sandbox_fence(
                             context,
                             credential,
                             CommandSubmissionSource::Api,
                             submission,
+                            Some(expected_fence),
                         )
                         .await
                         .map_err(command_error)?
@@ -209,6 +216,7 @@ fn command_error(error: CommandAdmissionError) -> AgentAccessError {
             AgentAccessError::Forbidden
         }
         CommandAdmissionError::Ledger(CommandLedgerError::NotFound) => AgentAccessError::NotFound,
+        CommandAdmissionError::Ledger(CommandLedgerError::StaleClaim) => AgentAccessError::Conflict,
         CommandAdmissionError::Ledger(
             CommandLedgerError::Invalid
             | CommandLedgerError::IdempotencyConflict

@@ -4,6 +4,35 @@ use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxWorkState, SandboxWorkStep};
 use std::sync::Arc;
 
+#[test]
+fn sandbox_fence_observation_matches_command_reservation_bson() {
+    assert_eq!(sandbox_operation_fence(&doc! {}), Ok(0));
+    assert_eq!(
+        sandbox_operation_fence(&doc! {"op_lease": Bson::Null}),
+        Ok(0)
+    );
+    for fence in [Bson::Int32(7), Bson::Int64(7)] {
+        assert_eq!(
+            sandbox_operation_fence(&doc! {"op_lease": {"op_fence": fence}}),
+            Ok(7)
+        );
+    }
+    for lease in [
+        Bson::Boolean(false),
+        Bson::Document(doc! {}),
+        Bson::Document(doc! {"op_fence": 0_i32}),
+        Bson::Document(doc! {"op_fence": 0_i64}),
+        Bson::Document(doc! {"op_fence": -1_i64}),
+        Bson::Document(doc! {"op_fence": 7.0}),
+        Bson::Document(doc! {"op_fence": [7_i64]}),
+    ] {
+        assert_eq!(
+            sandbox_operation_fence(&doc! {"op_lease": lease}),
+            Err(AgentAccessError::Unavailable),
+        );
+    }
+}
+
 pub(in crate::store) async fn paused_fixture() -> (
     mongodb::Client,
     String,

@@ -1,5 +1,6 @@
 //! Retain historical rows while proving the retired hierarchy has no work.
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     binding::BindingConversationState, Agent, AgentOperationDelivery, AgentStatus, WorktreeStatus,
 };
@@ -12,8 +13,11 @@ impl MongoBindingCredentials {
     pub(super) async fn require_terminal_children(
         &self,
         binding: &ProviderBinding,
+        retired_sandbox: &Document,
         session: &mut ClientSession,
     ) -> Result<(), CoreError> {
+        let retirement = retired_sandbox.get("op_lease").and_then(retirement_lease);
+        let retirement_id = retirement.as_ref().map(|lease| lease.op_id.as_str());
         let mut ids = BTreeSet::new();
         let mut retained = Vec::new();
         let mut archives = BTreeMap::new();
@@ -116,7 +120,7 @@ impl MongoBindingCredentials {
                 || has_cleanup(&document)
                 || agent.owner != binding.owner
                 || agent.sandbox_id != binding.sandbox_id
-                || !settled_agent(&agent, &document)
+                || !settled_agent(&agent, &document, retirement_id)
             {
                 return Err(conflict());
             }
@@ -224,26 +228,58 @@ fn has_cleanup(document: &Document) -> bool {
         || document.contains_key("owned_workspace_cleanup_admission_v1")
 }
 
-fn settled_agent(agent: &Agent, document: &Document) -> bool {
-    // Owner Sandbox retirement stops Agents and retains their history; it does
-    // not delete Agents, Worktrees, or binding conversation aliases.
+fn settled_agent(agent: &Agent, document: &Document, retirement_id: Option<&str>) -> bool {
+    // Sandbox retirement seals the child and retains its independently
+    // advanced lease under the parent's operation ID.
+    let retired_with_parent = agent.status == AgentStatus::Deleted
+        && retirement_id.is_some_and(|id| {
+            document
+                .get("op_lease")
+                .and_then(retirement_lease)
+                .is_some_and(|lease| lease.op_id == id)
+        });
+    // Sandbox retirement retains the child records and binding aliases.
     matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted)
+        && (retired_with_parent || agent_operation_settled(document))
         && !has_retained_agent_work(document)
         && agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()
-        // Completed turns retain their successful delivery receipt after owner
-        // retirement. Validate the full record; unresolved or failed delivery
-        // must not authorize a replacement generation.
+        // Keep completed delivery evidence and the runtime-loss disposition
+        // written by the same Sandbox retirement that sealed this Agent.
         && agent.conversation.operation.as_ref().is_none_or(|operation| {
-            operation.state == AgentOperationDelivery::ExecutionObserved
-                && operation.validate().is_ok()
+            operation.validate().is_ok()
+                && (operation.state == AgentOperationDelivery::ExecutionObserved
+                    || retired_with_parent && operation.state == AgentOperationDelivery::RuntimeLost)
         })
         && agent.conversation.queued_messages.is_empty()
 }
 
+fn agent_operation_settled(document: &Document) -> bool {
+    match document.get("op_lease") {
+        None | Some(Bson::Null) => true,
+        Some(Bson::Document(lease)) if lease.len() == 1 => {
+            // Completed Agent operations retain the fence for the next claim.
+            match lease.get("op_fence") {
+                Some(Bson::Int64(fence)) => *fence > 0,
+                Some(Bson::Int32(fence)) => *fence > 0,
+                _ => false,
+            }
+        }
+        Some(_) => false,
+    }
+}
+
+fn retirement_lease(value: &Bson) -> Option<ActiveOpLease> {
+    let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(value.clone()).ok()?;
+    (lease.op_fence > 0
+        && !lease.op_id.is_empty()
+        && lease.op_kind == MajorOpKind::RetireSandbox
+        && lease.phase == OpExecPhase::Executing)
+        .then_some(lease)
+}
+
 fn has_retained_agent_work(document: &Document) -> bool {
     // Historical rows can still carry unsettled work under a settled status.
-    // Canonical leases can remain on a settled Agent to retain their fence.
     document
         .get("work_pending")
         .is_some_and(|value| value != &Bson::Boolean(false))

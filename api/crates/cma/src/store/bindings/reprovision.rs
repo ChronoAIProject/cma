@@ -196,7 +196,8 @@ impl MongoBindingCredentials {
                 return Err(conflict());
             }
         }
-        self.require_terminal_children(&binding, session).await?;
+        self.require_terminal_children(&binding, &sandbox_row, session)
+            .await?;
         // This immutable receipt archives the original generation. Its unique
         // index prevents distinct events reserving the same lineage twice.
         self.store

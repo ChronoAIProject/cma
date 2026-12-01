@@ -124,21 +124,7 @@ async fn prepare(
             } else {
                 // A lost admission reply is pinned even when its turn ended.
                 // Unknown delivery never changes kind, target or key.
-                if terminal.is_some()
-                    && command.status.is_terminal()
-                    && !matches!(
-                        command_delivery(&command),
-                        Some(
-                            AgentOperationDelivery::WriteConfirmed
-                                | AgentOperationDelivery::ExecutionObserved
-                        )
-                    )
-                {
-                    record.phase = AgentAccessPhase::Failed;
-                    record.error = Some("agent_notification_not_delivered".into());
-                    record.lease = None;
-                }
-                record.progress.notification_command_id = Some(command.receipt.envelope.command_id);
+                retain_admitted(&mut record, command, terminal.is_some());
             }
         } else {
             if previous.notification_command_id.is_some() {
@@ -156,12 +142,15 @@ async fn prepare(
             .await?;
         }
     } else {
-        // Only the new hot workflow selects intent. Legacy paused workflows
-        // retain their existing Message key and are never silently reinterpreted.
-        if previous.notification_command_id.is_some() {
+        // Historical grants can have used the original Message key before
+        // intent was persisted. Recover that receipt before checking custody.
+        if let Some(command) = admitted(store, &record, session).await? {
+            retain_admitted(&mut record, command, terminal.is_some());
+        } else if previous.notification_command_id.is_some() {
             return Err(AgentAccessError::Invalid.into());
+        } else {
+            select_unadmitted(store, &mut record, agent, sandbox, None, None, session).await?;
         }
-        select_unadmitted(store, &mut record, agent, sandbox, None, None, session).await?;
     }
     if record.phase == AgentAccessPhase::Notifying && record.progress == previous {
         return Ok(record);
@@ -177,6 +166,23 @@ async fn prepare(
     record.updated_at = at.to_owned();
     replace_leased(store, lease, revision, &record, session).await?;
     Ok(record)
+}
+
+fn retain_admitted(record: &mut AgentAccessRecord, command: AdmittedAgentCommand, settling: bool) {
+    if settling
+        && command.status.is_terminal()
+        && !matches!(
+            command_delivery(&command),
+            Some(
+                AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved
+            )
+        )
+    {
+        record.phase = AgentAccessPhase::Failed;
+        record.error = Some("agent_notification_not_delivered".into());
+        record.lease = None;
+    }
+    record.progress.notification_command_id = Some(command.receipt.envelope.command_id);
 }
 
 async fn select_unadmitted(
@@ -198,7 +204,7 @@ async fn select_unadmitted(
             super::grant::read_sandbox_operation_fence(store, &sandbox.id, session).await?
                 != expected
         }
-        None => false,
+        None => true,
     };
     if captured_fence_changed
         || sandbox.lifecycle.next_authority != hot.lifecycle_next_authority
