@@ -15,8 +15,6 @@ use super::support::{
 };
 use super::AgentWorker;
 
-#[path = "cleanup_initial_open.rs"]
-mod initial_open;
 #[path = "cleanup_missing_runtime.rs"]
 mod missing_runtime;
 #[path = "cleanup_process.rs"]
@@ -39,11 +37,6 @@ impl AgentWorker {
         self.dependencies
             .registry
             .fence(&agent.id, agent.conversation.runtime_generation, fence);
-        if self.config.confirmed_open_close_enabled
-            && self.try_close_initial_open(&agent, fence, now).await?
-        {
-            return Ok(());
-        }
         self.progress(
             agent,
             AgentWorkStep::CloseProcess,
