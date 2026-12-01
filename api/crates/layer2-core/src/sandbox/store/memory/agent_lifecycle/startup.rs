@@ -16,6 +16,14 @@ pub(in crate::sandbox::store) use interruption::MemoryStartupInterruption;
 pub(in crate::sandbox::store::memory) use parents::current_hierarchy;
 use parents::same_parents;
 
+#[cfg(any(test, feature = "test-support"))]
+impl InMemorySandboxStore {
+    /// Inspect the stored StartAgent lease before its parents become claimable.
+    pub fn startup_lease_for_test(&self, id: &AgentId) -> Option<ActiveOpLease> {
+        self.lock().agent_startup.get(id)?.lease.clone()
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::sandbox::store) struct MemoryAgentStartup {
     pub lease: Option<ActiveOpLease>,
