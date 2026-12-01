@@ -91,7 +91,7 @@ impl Fixture {
             source: WorkspaceSource::Empty,
             resolved_commit: Some("a".repeat(40)),
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::settled(NOW.into()),
+            work: WorkspaceWorkState::new(NOW.into()),
             next_worktree_number: 2,
             created_at: agent.created_at.clone(),
             ready_at: Some(NOW.into()),
@@ -483,7 +483,9 @@ fn transition_and_parent_work_are_never_superseded_by_capacity_recovery() {
         assert_eq!(f.classify(), CapacityRecoveryDisposition::ParentNotReady);
     }
     let mut f = Fixture::new();
-    f.workspace.work = WorkspaceWorkState::pending(NOW.into());
+    f.workspace.status = WorkspaceStatus::Preparing;
+    f.workspace.resolved_commit = None;
+    f.workspace.ready_at = None;
     assert_eq!(f.classify(), CapacityRecoveryDisposition::ParentNotReady);
 }
 
