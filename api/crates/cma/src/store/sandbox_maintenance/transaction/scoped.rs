@@ -129,12 +129,12 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         ),
         _ => None,
     };
+    let capture_segments = matches!(request, MaintenanceRequest::Inactivity(_))
+        && sandbox_uses_segments(store, request.sandbox_id()).await?;
     let mut scope = TransactionScope::start(session)
         .await
         .map_err(ApplyError::Driver)?;
-    let sources = if matches!(request, MaintenanceRequest::Inactivity(_))
-        && sandbox_uses_segments(store, request.sandbox_id()).await?
-    {
+    let sources = if capture_segments {
         Some(CapturedActivities::capture(store, request.sandbox_id(), &mut scope).await?)
     } else {
         None

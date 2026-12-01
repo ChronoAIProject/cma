@@ -86,6 +86,11 @@ impl MongoSandboxStore {
         revive: &OperationContext,
     ) -> OperationContext {
         use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+        let admitted_at_ms = self
+            .sandbox_phases("active")
+            .server_time_ms()
+            .await
+            .unwrap();
         let mut session = self.client.start_session().await.unwrap();
         let scope = TransactionScope::start(&mut session).await.unwrap();
         let (session, rotating, lease) = self
@@ -94,6 +99,7 @@ impl MongoSandboxStore {
                 expected,
                 &revive.lease.owner_member,
                 revive.owner_epoch,
+                admitted_at_ms,
             )
             .await
             .unwrap_or_else(|error| match error {
