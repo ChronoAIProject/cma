@@ -1,6 +1,7 @@
 //! Assert attribution at production caller boundaries, including rejected publications.
 use super::*;
 use crate::store::agent_log_telemetry::{isolated_test, snapshot, ScanCaller};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry;
 
 #[tokio::test]
@@ -21,26 +22,26 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
         .unwrap();
     isolated_test(async {
         let fenced = claim_interaction_fence(&store, &agent.id).await;
+        let stop = fenced.operation_lease().unwrap();
+        assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
+        let caller = ScanCaller::WorkerPublication(stop.op_kind);
         store
             .commit_agent_work(advance(&fenced, AgentWorkStep::CloseProcess, MINUTE))
             .await
             .unwrap();
-        // Use the performed step, not the proposed next step.
+        let after_fence = snapshot(caller, true);
+        assert_eq!(after_fence[0], 1);
         assert_eq!(
             snapshot(
-                ScanCaller::WorkerPublication(AgentWorkStep::FenceInteraction),
+                ScanCaller::WorkerPublication(MajorOpKind::RestartAgent),
                 true
             )[0],
-            1
-        );
-        assert_eq!(
-            snapshot(
-                ScanCaller::WorkerPublication(AgentWorkStep::CloseProcess),
-                true
-            )[0],
-            0
+            0,
         );
         let current = claim(&store, &agent.id, MINUTE).await;
+        let current_stop = current.operation_lease().unwrap();
+        assert_eq!(current_stop.op_id, stop.op_id);
+        assert_eq!(current_stop.op_kind, stop.op_kind);
         let tail = store
             .agent_log_entry(&current.id, current.conversation.last_seq)
             .await
@@ -67,19 +68,12 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
             store.commit_agent_work(ordinary).await,
             Err(SandboxStoreError::AgentLogCapacityExceeded)
         );
-        assert_eq!(
-            &snapshot(
-                ScanCaller::WorkerPublication(AgentWorkStep::CloseProcess),
-                true
-            )[..2],
-            &[1, 10_001]
-        );
+        let after_close = snapshot(caller, true);
+        assert_eq!(after_close[0] - after_fence[0], 1);
+        assert_eq!(after_close[1] - after_fence[1], 10_001);
         store.commit_agent_work(retry.clone()).await.unwrap();
         assert_eq!(
-            &snapshot(
-                ScanCaller::CapacitySettlement(AgentWorkStep::CloseProcess),
-                true
-            )[..2],
+            &snapshot(ScanCaller::CapacitySettlement(current_stop.op_kind), true)[..2],
             &[1, 10_001]
         );
         let receipt = crate::store::agent_worker_transaction::PublicationReceipt {
@@ -220,6 +214,8 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
     .unwrap();
     store.commit_agent_work(first_retry).await.unwrap();
     let current = claim(&store, &agent.id, TWO_MINUTES).await;
+    let operation = current.operation_lease().unwrap().op_kind;
+    assert_eq!(operation, MajorOpKind::StopAgent);
     let tail = store
         .agent_log_entry(&current.id, current.conversation.last_seq)
         .await
@@ -255,10 +251,7 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
     isolated_test(async {
         assert!(store.commit_agent_work(retry).await.is_err());
         assert_eq!(
-            snapshot(
-                ScanCaller::CapacitySettlement(AgentWorkStep::CloseProcess),
-                false
-            )[0],
+            snapshot(ScanCaller::CapacitySettlement(operation), false)[0],
             1
         );
     })
