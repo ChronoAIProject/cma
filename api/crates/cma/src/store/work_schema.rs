@@ -753,10 +753,12 @@ pub(crate) mod credential_maintenance {
     }
 
     async fn commit(session: &mut ClientSession) -> Result<(), SandboxStoreError> {
-        use sandbox_mongo::CommitOutcome::*;
+        use sandbox_mongo::CommitOutcome;
         match sandbox_mongo::commit_transaction(session).await {
-            Committed => Ok(()),
-            Retry(error) | Failed(error) | Unknown(error) => Err(unavailable(error)),
+            CommitOutcome::Committed => Ok(()),
+            CommitOutcome::Retry(error)
+            | CommitOutcome::Failed(error)
+            | CommitOutcome::Unknown(error) => Err(unavailable(error)),
         }
     }
 }
