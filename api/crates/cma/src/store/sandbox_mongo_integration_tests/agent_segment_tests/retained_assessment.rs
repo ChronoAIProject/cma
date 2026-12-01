@@ -10,7 +10,45 @@ pub(super) async fn fixture(suffix: &str) -> (Client, String, MongoSandboxStore,
     segments::schema::migrate(&db).await.unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = ready_source(&store, suffix).await;
-    let mut session = client.start_session().await.unwrap();
+    let agent = adopt(&store, &agent, AgentLogKind::ConversationGap { frames: 1 }).await;
+    (client, name, store, agent)
+}
+
+pub(super) async fn adopted_starting_fixture(
+    suffix: &str,
+) -> (Client, String, MongoSandboxStore, Agent) {
+    let (client, name) = database(suffix).await;
+    let db = client.database(&name);
+    segments::schema::migrate(&db).await.unwrap();
+    crate::store::migrations::agent_log_source_keys::prepare_for_test(&db).await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let mut parent = crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox(
+        "sbx_segment_startup",
+    );
+    parent.lifecycle.home = Some(Box::new(
+        crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(&parent.id),
+    ));
+    let runtime = parent.runtime.as_mut().unwrap();
+    runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+    runtime.boot_id = Some("c".repeat(32));
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let workspace = ready_workspace(&parent, "wks_segment_startup", "segment-startup");
+    let admission = agent_admission(&workspace, "segment-startup", "segment_startup");
+    store.create_workspace(workspace).await.unwrap();
+    let created = created_agent(store.admit_agent(admission).await.unwrap());
+    let agent = adopt(
+        &store,
+        &created.agent,
+        AgentLogKind::AvailableCommandsSet { commands: vec![] },
+    )
+    .await;
+    assert_eq!(agent.status, AgentStatus::Starting);
+    (client, name, store, agent)
+}
+
+async fn adopt(store: &MongoSandboxStore, agent: &Agent, kind: AgentLogKind) -> Agent {
+    let db = store.client.database(&store.agents.namespace().db);
+    let mut session = store.client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     gate::replace(
         &db,
@@ -29,7 +67,6 @@ pub(super) async fn fixture(suffix: &str) -> (Client, String, MongoSandboxStore,
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
     ));
-    let kind = AgentLogKind::ConversationGap { frames: 1 };
     let identity = AgentLogPublicationIdentity {
         key: "retained-assessment-adoption".into(),
         appended_at: NOW.into(),
@@ -51,7 +88,7 @@ pub(super) async fn fixture(suffix: &str) -> (Client, String, MongoSandboxStore,
         .unwrap()
         .unwrap();
     assert_eq!(row.get_i64("document_schema_version").unwrap(), 2);
-    (client, name, store, agent)
+    agent
 }
 
 // The general worker fixture starts at its open event. Adoption additionally
