@@ -11,11 +11,21 @@ use layer2_core::sandbox::{
     WorkspaceStatus, WorkspaceWorkState,
 };
 
-#[tokio::test]
-async fn paused_create_survives_each_revive_restart_and_starts_after_checkpoint_agents() {
+#[test]
+fn paused_create_survives_each_revive_restart_and_starts_after_checkpoint_agents() {
     // This scenario retains several complete generations across its awaits.
-    // Keep the test's aggregate future off the small default test-thread stack.
-    Box::pin(paused_create_scenario()).await;
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(paused_create_scenario());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 async fn paused_create_scenario() {

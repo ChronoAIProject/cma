@@ -55,9 +55,12 @@ async fn native_resume_binds_the_single_fully_validated_recovery_status() {
         Some(admitted.clone())
     );
     assert_eq!(runtime.batch_calls.load(Ordering::SeqCst), 0);
+    // Revive admission gives this previously unfenced child its initial lease.
+    let mut admitted_agent = agent.clone();
+    admitted_agent.hydrate_operation_lease(Some(lease.clone()));
     assert_eq!(
         store.get_agent(&agent.id).await.unwrap(),
-        Some(agent.clone())
+        Some(admitted_agent)
     );
 
     let now = store
@@ -82,7 +85,8 @@ async fn native_resume_binds_the_single_fully_validated_recovery_status() {
         .await
         .unwrap();
     assert_eq!(runtime.batch_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(runtime.status_reads.load(Ordering::SeqCst), 1);
+    // The second observation confirms that the same receiver applied the batch.
+    assert_eq!(runtime.status_reads.load(Ordering::SeqCst), 2);
     assert_eq!(
         store.get_sandbox(&admitted.id).await.unwrap(),
         Some(admitted.clone())
@@ -232,7 +236,9 @@ impl SandboxAdapter for ReviveRuntime {
     async fn runtime_status(&self, _: &RuntimeHandle) -> layer3_adapter::Result<RuntimeStatus> {
         assert!(self.resumed.load(Ordering::SeqCst));
         self.status_reads.fetch_add(1, Ordering::SeqCst);
-        Ok(self.status.clone())
+        let mut status = self.status.clone();
+        status.credential_ready = self.batch_calls.load(Ordering::SeqCst) != 0;
+        Ok(status)
     }
 
     async fn restore_and_reopen_batch(

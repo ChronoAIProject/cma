@@ -15,6 +15,22 @@ enum PublicationConflict {
     Owner,
 }
 
+fn run_revive_publication_conflict(conflict: PublicationConflict) {
+    // The two concurrent branches retain full runtime and Agent snapshots.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(verify_revive_publication_conflict(conflict));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
     use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
 
@@ -86,7 +102,13 @@ async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
                         assert!(updated.conversation.last_seq > agent.conversation.last_seq);
                     }
                     PublicationConflict::Parent => {
-                        let changed = store
+                        let operator = store
+                            .as_ref()
+                            .clone()
+                            .enable_agent_ownership("retirement-fixture".into())
+                            .await
+                            .unwrap();
+                        let changed = operator
                             .admit_operator_retirement(&reviving, &at)
                             .await
                             .unwrap();
@@ -163,10 +185,10 @@ async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
     client.database(&database).drop().await.unwrap();
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn restored_metadata_conflict_refuses_stale_batch_without_duplicate_effects() {
-    verify_revive_publication_conflict(PublicationConflict::Metadata).await;
+fn restored_metadata_conflict_refuses_stale_batch_without_duplicate_effects() {
+    run_revive_publication_conflict(PublicationConflict::Metadata);
 }
 
 pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
@@ -282,16 +304,16 @@ pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
     client.database(&database).drop().await.unwrap();
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn revive_publication_conflict_never_reschedules_a_changed_parent() {
-    verify_revive_publication_conflict(PublicationConflict::Parent).await;
+fn revive_publication_conflict_never_reschedules_a_changed_parent() {
+    run_revive_publication_conflict(PublicationConflict::Parent);
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn revive_publication_conflict_never_releases_a_replacement_workers_lease() {
-    verify_revive_publication_conflict(PublicationConflict::Owner).await;
+fn revive_publication_conflict_never_releases_a_replacement_workers_lease() {
+    run_revive_publication_conflict(PublicationConflict::Owner);
 }
 
 pub(super) async fn verify_c1b_paused_update_replay() {
