@@ -13,7 +13,7 @@ use super::{lane_records, ApplyError};
 
 pub(super) const ADMITTED: &str = "admitted";
 pub(super) const PENDING_STARTUP: &str = "pending_startup";
-const INTERRUPTED: &str = "interrupted";
+pub(super) const INTERRUPTED: &str = "interrupted";
 const RUNNING: &str = "running";
 const LEGACY_RUNNING: &str = "in_progress";
 const WAITING_ACTION: &str = "waiting_action";
@@ -28,6 +28,10 @@ pub(super) const UNFINISHED: [&str; 6] = [
 
 pub(super) fn dispatched_status_filter() -> Document {
     doc! { "$in": [RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
+}
+
+pub(super) fn work_scan_status_filter() -> Document {
+    doc! { "$in": ["queued", RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
 }
 
 pub(super) fn claimable_status_filter() -> Document {
@@ -242,6 +246,31 @@ pub struct CommandCutoff<'a> {
 
 pub struct Interrupted;
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CommandSettlementCounts {
+    pub admitted: u64,
+    pub pending_startup: u64,
+    pub queued: u64,
+    pub running: u64,
+}
+
+impl CommandSettlementCounts {
+    pub fn total(&self) -> u64 {
+        self.admitted + self.pending_startup + self.queued + self.running
+    }
+
+    fn count(&mut self, row: &Document) -> Result<(), CommandLedgerError> {
+        match row.get_str("status") {
+            Ok(ADMITTED) => self.admitted += 1,
+            Ok(PENDING_STARTUP) => self.pending_startup += 1,
+            Ok("queued") => self.queued += 1,
+            Ok(RUNNING | LEGACY_RUNNING | WAITING_ACTION) => self.running += 1,
+            _ => return Err(CommandLedgerError::Corrupt),
+        }
+        Ok(())
+    }
+}
+
 impl MongoSandboxStore {
     /// Settle this Agent's outstanding commands in the caller's transaction.
     /// The caller owns the lifecycle and output writes and commits the session.
@@ -251,8 +280,23 @@ impl MongoSandboxStore {
         tx: &mut ClientSession,
         target: CommandSettlementTarget<'_>,
         cutoff: CommandCutoff<'_>,
-        _: Interrupted,
+        outcome: Interrupted,
     ) -> Result<u64, ApplyError> {
+        Ok(self
+            .settle_unfinished_by_status(tx, target, cutoff, outcome)
+            .await?
+            .total())
+    }
+
+    /// Report the prior status of each command staged for interruption.
+    /// The caller must confirm the transaction before publishing the counts.
+    pub async fn settle_unfinished_by_status(
+        &self,
+        tx: &mut ClientSession,
+        target: CommandSettlementTarget<'_>,
+        cutoff: CommandCutoff<'_>,
+        _: Interrupted,
+    ) -> Result<CommandSettlementCounts, ApplyError> {
         let agent = target.previous_agent;
         if layer2_core::seconds_from_rfc3339(cutoff.at).is_none()
             || cutoff.event_cursor < agent.conversation.last_seq
@@ -292,6 +336,7 @@ impl MongoSandboxStore {
             .session(&mut *tx)
             .await?;
         let mut commands = Vec::new();
+        let mut counts = CommandSettlementCounts::default();
         while let Some(row) = rows.next(&mut *tx).await {
             let row = row?;
             let command = read(&row)?;
@@ -304,6 +349,7 @@ impl MongoSandboxStore {
             {
                 return Err(CommandLedgerError::Conflict.into());
             }
+            counts.count(&row)?;
             commands.push(command);
         }
         if !commands.is_empty() {
@@ -361,7 +407,7 @@ impl MongoSandboxStore {
             commands = commands.len(),
             "Staged unfinished command settlement"
         );
-        Ok(commands.len() as u64)
+        Ok(counts)
     }
 }
 
