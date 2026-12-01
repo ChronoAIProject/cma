@@ -57,46 +57,56 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let lease: ActiveOpLease =
-            decode_field(&row, "op_lease")?.ok_or(SandboxStoreError::Conflict)?;
-        let Some(dispatch): Option<PinnedRestartDispatch> =
-            decode_field(&row, PINNED_RESTART_DISPATCH)?
-        else {
-            return Ok(None);
-        };
-        let accepted: AgentRestartAcceptance =
-            decode_field(&row, ACTIVE_RESTART_FIELD)?.ok_or(SandboxStoreError::Conflict)?;
-        let source = accepted
-            .source
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let runtime = &dispatch.provenance.runtime;
-        if lease.op_kind != MajorOpKind::RestartAgent
-            || lease.phase != OpExecPhase::Executing
-            || accepted.operation_id != lease.op_id
-            || accepted.agent_id != agent.id
-            || accepted.worktree_id != agent.worktree_id
-            || Some(accepted.next_incarnation) != agent.conversation.runtime_generation
-            || crate::store::agents::read_agent(&row)? != *agent
-            || dispatch.write_fence != lease.op_fence
-            || !dispatch.matches(agent, &lease)
-            || dispatch.attachment != *successor
-            || runtime.sandbox_id != source.stop.runtime.sandbox_id.as_str()
-            || runtime.generation != source.stop.runtime.generation
-            || runtime.home_identity != source.stop.runtime.home_identity
-            || runtime.boot_id != source.stop.runtime.boot_id
-        {
-            return Ok(None);
-        }
-        Ok(
-            decode_field::<RestartRelayPredecessor>(&row, ACTIVE_RESTART_RELAY_PREDECESSOR)?
-                .filter(|predecessor| {
-                    predecessor.effect_id != successor.operation_id
-                        && predecessor.conversation_id == source.conversation_id
-                        && predecessor.boot_id == runtime.boot_id
-                }),
-        )
+        read_relay_predecessor(&row, agent, successor)
     }
+}
+
+fn read_relay_predecessor(
+    row: &Document,
+    agent: &Agent,
+    successor: &AgentOpenRequest,
+) -> Result<Option<RestartRelayPredecessor>, SandboxStoreError> {
+    let lease: ActiveOpLease = decode_field(row, "op_lease")?.ok_or(SandboxStoreError::Conflict)?;
+    let Some(dispatch): Option<PinnedRestartDispatch> = decode_field(row, PINNED_RESTART_DISPATCH)?
+    else {
+        return Ok(None);
+    };
+    let accepted: AgentRestartAcceptance =
+        decode_field(row, ACTIVE_RESTART_FIELD)?.ok_or(SandboxStoreError::Conflict)?;
+    let source = accepted
+        .source
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let runtime = &dispatch.provenance.runtime;
+    if lease.op_kind != MajorOpKind::RestartAgent
+        || lease.phase != OpExecPhase::Executing
+        || accepted.operation_id != lease.op_id
+        || accepted.agent_id != agent.id
+        || accepted.worktree_id != agent.worktree_id
+        || Some(accepted.next_incarnation) != agent.conversation.runtime_generation
+        || source.stop.agent_id != agent.id
+        || source.stop.workspace_id != agent.workspace_id
+        || successor.resume_conversation.as_deref() != Some(source.conversation_id.as_str())
+        || crate::store::agents::read_agent(row)? != *agent
+        || dispatch.write_fence != lease.op_fence
+        || !dispatch.matches(agent, &lease)
+        || dispatch.attachment != *successor
+        || runtime.sandbox_id != source.stop.runtime.sandbox_id.as_str()
+        || runtime.generation != source.stop.runtime.generation
+        || runtime.home_identity != source.stop.runtime.home_identity
+        || runtime.boot_id != source.stop.runtime.boot_id
+    {
+        return Ok(None);
+    }
+    Ok(
+        decode_field::<RestartRelayPredecessor>(row, ACTIVE_RESTART_RELAY_PREDECESSOR)?.filter(
+            |predecessor| {
+                predecessor.effect_id != successor.operation_id
+                    && predecessor.conversation_id == source.conversation_id
+                    && predecessor.boot_id == runtime.boot_id
+            },
+        ),
+    )
 }
 
 fn decode_field<T: DeserializeOwned>(
@@ -223,172 +233,4 @@ pub(super) fn relay_predecessor(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::agent_log_segments::mongo_tests::fixtures;
-    use layer2_core::sandbox::{store::AgentStopReceipt, WorktreeStatus};
-    use layer3_adapter::wire::v4::{
-        AgentProcessPlan, ReopenAgent, Reopened, RestartAgentPayload, RestartAgentReceipt,
-        RestartAgentResponse, RuntimeIdentity,
-    };
-    use layer3_adapter::{AgentSlot, RuntimeOptions};
-
-    #[test]
-    fn relay_predecessor_prefers_the_last_completed_restart_and_requires_its_boot() {
-        let agent = fixtures::agent();
-        let worktree = Worktree {
-            id: agent.worktree_id.clone(),
-            agent_id: Some(agent.id.clone()),
-            workspace_id: agent.workspace_id.clone(),
-            sandbox_id: agent.sandbox_id.clone(),
-            owner: agent.owner.clone(),
-            name: "wt-1".into(),
-            path: "/home/cma/project/.worktrees/wt-1".into(),
-            branch: "cma/wt-1".into(),
-            base_commit: "f".repeat(40),
-            status: WorktreeStatus::Ready,
-            revision: 4,
-        };
-        let runtime = AgentRuntimeLineage {
-            sandbox_id: agent.sandbox_id.clone(),
-            generation: 3,
-            home_identity: "a".repeat(43),
-            boot_id: "b".repeat(32),
-        };
-        let source = AgentRestartSource {
-            conversation_id: "retained-conversation".into(),
-            stop: AgentStopReceipt {
-                agent_id: agent.id.clone(),
-                workspace_id: agent.workspace_id.clone(),
-                runtime: runtime.clone(),
-                operation_id: "current-stop".into(),
-                originating_fence: 22,
-                completed_at: agent.updated_at.clone(),
-            },
-            worktree_revision: worktree.revision,
-            workspace_revision: 1,
-            sandbox_revision: 1,
-        };
-        let startup_provenance = MutationProvenance {
-            originating_fence: 3,
-            runtime: RuntimeIdentity {
-                sandbox_id: runtime.sandbox_id.to_string(),
-                generation: runtime.generation,
-                home_identity: runtime.home_identity.clone(),
-                boot_id: runtime.boot_id.clone(),
-            },
-            workspace_id: Some(agent.workspace_id.to_string()),
-        };
-        let startup_key = DeterministicKeyTree::new(agent.id.as_str(), "startup", 3)
-            .supervisor_operation_key("open_agent_complete")
-            .to_string();
-        let startup_proof = AgentStartupReady {
-            agent_id: agent.id.clone(),
-            effect_key: startup_key.clone(),
-            open_request_sha256: "4".repeat(64),
-            authority_fence: 4,
-            runtime_generation: 3,
-            conversation_id: source.conversation_id.clone(),
-            worktree_path: worktree.path.clone(),
-            worktree_branch: worktree.branch.clone(),
-            worktree_base_commit: worktree.base_commit.clone(),
-        };
-        let mut row = doc! {"startup_ready_receipt": {
-            "operation_id": "startup",
-            "originating_fence": 3_i64,
-            "agent_created_at": &agent.created_at,
-            "open_request_sha256": &startup_proof.open_request_sha256,
-            "proof": mongodb::bson::serialize_to_bson(&startup_proof).unwrap(),
-            "open_provenance": mongodb::bson::serialize_to_bson(&startup_provenance).unwrap(),
-        }};
-        let predecessor = || RestartRelayPredecessor {
-            effect_id: startup_key.clone(),
-            request_sha256: startup_proof.open_request_sha256.clone(),
-            conversation_id: source.conversation_id.clone(),
-            boot_id: runtime.boot_id.clone(),
-        };
-        assert_eq!(
-            relay_predecessor(&row, &agent, &worktree, &source).unwrap(),
-            Some(predecessor())
-        );
-
-        let operation_id = "previous-restart";
-        let effect = DeterministicKeyTree::new(agent.id.as_str(), operation_id, 18)
-            .supervisor_operation_key("restart_agent")
-            .to_string();
-        let slot = AgentSlot::new(agent.id.as_str());
-        let conversation_id = layer3_adapter::ConversationId::new(source.conversation_id.clone());
-        let payload = RestartAgentPayload {
-            rt_op_id: effect.clone(),
-            agent: ReopenAgent {
-                agent_id: slot.clone(),
-                conversation_id: conversation_id.clone(),
-                cwd: worktree.path.clone(),
-                home: "/home/cma/.cma/agents/fixture/home".into(),
-                launch: AgentProcessPlan {
-                    program: "fixture".into(),
-                    args: Vec::new(),
-                    env: Default::default(),
-                },
-            },
-        };
-        let dispatch = PinnedRestartDispatch {
-            operation_id: operation_id.into(),
-            write_fence: 19,
-            payload_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
-            payload,
-            provenance: MutationProvenance {
-                originating_fence: 18,
-                ..startup_provenance
-            },
-            attachment: AgentOpenRequest::new(
-                effect.clone(),
-                RuntimeOptions {
-                    slot: slot.clone(),
-                    ..RuntimeOptions::default()
-                },
-                Some(source.conversation_id.clone()),
-            ),
-            stream_id: None,
-        };
-        let response = RestartAgentResponse {
-            authority_fence: 19,
-            receipt: RestartAgentReceipt {
-                rt_op_id: effect.clone(),
-                reopened: Reopened {
-                    agent_id: slot,
-                    conversation_id,
-                },
-            },
-        };
-        let finality = DurableAgentControlReceipt::restart(&dispatch.request(), response).unwrap();
-        row.insert(
-            SETTLED_RESTART_DISPATCH,
-            mongodb::bson::serialize_to_bson(&dispatch).unwrap(),
-        );
-        row.insert(
-            "agent_restart_finality",
-            mongodb::bson::serialize_to_bson(&finality).unwrap(),
-        );
-        assert_eq!(
-            relay_predecessor(&row, &agent, &worktree, &source).unwrap(),
-            Some(RestartRelayPredecessor {
-                effect_id: effect,
-                request_sha256: dispatch.attachment.request_sha256,
-                ..predecessor()
-            })
-        );
-
-        row.get_document_mut("agent_restart_finality")
-            .unwrap()
-            .get_document_mut("provenance")
-            .unwrap()
-            .get_document_mut("runtime")
-            .unwrap()
-            .insert("boot_id", "c".repeat(32));
-        assert_eq!(
-            relay_predecessor(&row, &agent, &worktree, &source).unwrap(),
-            None
-        );
-    }
-}
+mod tests;

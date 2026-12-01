@@ -56,6 +56,7 @@ impl PinnedRestartDispatch {
                     .supervisor_operation_key("restart_agent")
                     .as_str()
             && self.attachment.operation_id == self.payload.rt_op_id
+            && self.attachment.options.slot == self.payload.agent.agent_id
             && self.attachment.resume_conversation.as_deref() == Some(conversation_id)
             && self.attachment.has_valid_sha256()
             && self.stream_id.is_none_or(|id| !id.is_nil())
@@ -78,6 +79,8 @@ impl MongoSandboxStore {
         if lease.op_kind != MajorOpKind::RestartAgent
             || lease.phase != OpExecPhase::Executing
             || request.authority_fence != lease.op_fence
+            || request.request.agent.agent_id.as_str() != agent.id.as_str()
+            || attachment.options.slot != request.request.agent.agent_id
         {
             return Err(SandboxStoreError::Conflict);
         }
