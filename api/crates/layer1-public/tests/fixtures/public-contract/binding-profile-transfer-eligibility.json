@@ -1,0 +1,286 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "binding-profile-eligibility-allowed",
+      "operation": "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility",
+      "scenario": "binding_profile_eligibility_reserved",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cmaeg/bindings/binding-source/conversations/conversation-contract/profile-transfer-eligibility",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "destination_binding_id": "binding-successor",
+          "expected_agent_id": "agt_original",
+          "expected_generation": 1,
+          "expected_incarnation": 0,
+          "owner": "owner",
+          "organization": false
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "cache-control": "no-store"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
+    },
+    {
+      "id": "binding-profile-eligibility-anonymous",
+      "operation": "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility",
+      "scenario": "binding_profile_eligibility_anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cmaeg/bindings/binding-source/conversations/conversation-contract/profile-transfer-eligibility",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "destination_binding_id": "binding-successor",
+          "expected_agent_id": "agt_original",
+          "expected_generation": 1,
+          "expected_incarnation": 0,
+          "owner": "owner",
+          "organization": false
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "binding-profile-eligibility-forbidden",
+      "operation": "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility",
+      "scenario": "binding_profile_eligibility_forbidden",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cmaeg/bindings/binding-source/conversations/conversation-contract/profile-transfer-eligibility",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "destination_binding_id": "binding-successor",
+          "expected_agent_id": "agt_original",
+          "expected_generation": 1,
+          "expected_incarnation": 0,
+          "owner": "owner",
+          "organization": false
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "forbidden",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "binding-profile-eligibility-invalid",
+      "operation": "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility",
+      "scenario": "binding_profile_eligibility_invalid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cmaeg/bindings/binding-source/conversations/conversation-contract/profile-transfer-eligibility",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "destination_binding_id": "binding-successor",
+          "expected_agent_id": "agt_original",
+          "expected_generation": 0,
+          "expected_incarnation": 0,
+          "owner": "owner",
+          "organization": false
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_binding",
+          "title": "invalid_binding",
+          "status": 400,
+          "detail": "invalid binding request: invalid profile transfer",
+          "code": "invalid_binding"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "binding-profile-eligibility-foreign",
+      "operation": "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility",
+      "scenario": "binding_profile_eligibility_foreign",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cmaeg/bindings/binding-source/conversations/conversation-contract/profile-transfer-eligibility",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "destination_binding_id": "binding-successor",
+          "expected_agent_id": "agt_original",
+          "expected_generation": 1,
+          "expected_incarnation": 0,
+          "owner": "owner",
+          "organization": false
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/binding_not_found",
+          "title": "binding_not_found",
+          "status": 404,
+          "detail": "binding not found",
+          "code": "binding_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "binding-profile-eligibility-absent",
+      "operation": "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility",
+      "scenario": "binding_profile_eligibility_reserved",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cmaeg/bindings/binding-absent/conversations/conversation-contract/profile-transfer-eligibility",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "destination_binding_id": "binding-successor",
+          "expected_agent_id": "agt_original",
+          "expected_generation": 1,
+          "expected_incarnation": 0,
+          "owner": "owner",
+          "organization": false
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/binding_not_found",
+          "title": "binding_not_found",
+          "status": 404,
+          "detail": "binding not found",
+          "code": "binding_not_found"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "binding-profile-eligibility-destination-exists",
+      "operation": "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility",
+      "scenario": "binding_profile_eligibility_conflict",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cmaeg/bindings/binding-source/conversations/conversation-contract/profile-transfer-eligibility",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "destination_binding_id": "binding-successor",
+          "expected_agent_id": "agt_original",
+          "expected_generation": 1,
+          "expected_incarnation": 0,
+          "owner": "owner",
+          "organization": false
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/partition_reset_destination_exists",
+          "title": "partition_reset_destination_exists",
+          "status": 409,
+          "detail": "partition_reset_destination_exists",
+          "code": "partition_reset_destination_exists"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "binding-profile-eligibility-unavailable",
+      "operation": "POST /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-transfer-eligibility",
+      "scenario": "binding_profile_eligibility_unavailable",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/cmaeg/bindings/binding-source/conversations/conversation-contract/profile-transfer-eligibility",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "destination_binding_id": "binding-successor",
+          "expected_agent_id": "agt_original",
+          "expected_generation": 1,
+          "expected_incarnation": 0,
+          "owner": "owner",
+          "organization": false
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/binding_unavailable",
+          "title": "binding_unavailable",
+          "status": 503,
+          "detail": "Binding service is unavailable.",
+          "code": "binding_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}
