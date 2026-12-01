@@ -179,6 +179,15 @@ fn worker_with_adapter(
     adapter: Arc<dyn SandboxAdapter>,
     holder: &str,
 ) -> Arc<SandboxWorker> {
+    worker_with_image(harness, adapter, holder, runtime_image())
+}
+
+pub(super) fn worker_with_image(
+    harness: &Harness,
+    adapter: Arc<dyn SandboxAdapter>,
+    holder: &str,
+    runtime_image: String,
+) -> Arc<SandboxWorker> {
     SandboxWorker::new(
         SandboxWorkerDependencies {
             store: harness.store.clone(),
@@ -187,14 +196,11 @@ fn worker_with_adapter(
             workspaces: Arc::new(WorkspaceRecorder {
                 actions: harness.actions.clone(),
             }),
-            agents: Arc::new(AgentStopRecorder {
-                actions: harness.actions.clone(),
-            }),
             registry: harness.registry.clone(),
             updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
             operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
         },
-        SandboxWorkerConfig::new(holder, "test", runtime_image(), harness.policy.clone())
+        SandboxWorkerConfig::new(holder, "test", runtime_image, harness.policy.clone())
             .with_home_policy(Some(home_policy())),
     )
 }
