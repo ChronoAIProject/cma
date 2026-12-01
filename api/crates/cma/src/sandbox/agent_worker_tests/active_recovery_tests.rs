@@ -424,7 +424,7 @@ async fn active_recovery_keeps_pending_record_through_handoff_and_commit_retry()
     for (chunks, cursor, fault) in [(64, 1, 1), (600, 1, 2), (600, 601, 3)] {
         let (mut h, original, backend, journal, server) =
             fixture(chunks, true, Legacy, false).await;
-        let gate = recorder::install(&mut h, backend.clone(), cursor, fault);
+        let gate = recorder::install(&mut h, cursor, fault);
         let run = start_recovery(&h, &original, recovery_fence(&original)).await;
         tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
             .await
@@ -502,7 +502,7 @@ async fn active_recovery_open_timeout_retries_original_unacknowledged_turn() {
 async fn active_recovery_cancellation_and_fence_leave_output_for_the_successor() {
     for cancel in [true, false] {
         let (mut h, original, backend, journal, server) = fixture(600, true, Legacy, false).await;
-        let gate = recorder::install(&mut h, backend.clone(), 1, 1);
+        let gate = recorder::install(&mut h, 1, 1);
         let run = start_recovery(&h, &original, recovery_fence(&original)).await;
         tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
             .await
