@@ -12,7 +12,7 @@ use layer3_adapter::wire::v4::{
 mod settlement_fixture;
 mod settlement_tests;
 
-fn workspace_worker(harness: &Harness) -> Arc<WorkspaceWorker> {
+fn workspace_worker<S: FixtureStore>(harness: &Harness<S>) -> Arc<WorkspaceWorker> {
     WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
             store: harness.store.clone(),
