@@ -405,6 +405,7 @@ async fn bootstrap_refresh_preserves_explicit_revision_and_refuses_stop_or_polic
         (Progress::Parent, true),
         (Progress::Stop, false),
         (Progress::Policy, false),
+        (Progress::ChangedCreation, false),
     ] {
         let (store, authority, agent) = bootstrap_fixture().await;
         let (service, authority) = service(&store, authority, progress);
@@ -437,7 +438,7 @@ async fn bootstrap_refresh_preserves_explicit_revision_and_refuses_stop_or_polic
         }
         assert_eq!(
             authority.calls.load(Ordering::SeqCst),
-            if matches!(progress, Progress::Stop) {
+            if matches!(progress, Progress::Stop | Progress::ChangedCreation) {
                 2
             } else {
                 1
@@ -450,35 +451,6 @@ async fn bootstrap_refresh_preserves_explicit_revision_and_refuses_stop_or_polic
             .items
             .is_empty());
     }
-}
-
-#[tokio::test]
-async fn bootstrap_refresh_cannot_bind_input_to_a_different_creation() {
-    let (store, authority, agent) = bootstrap_fixture().await;
-    let original_log = store.agent_log(&agent.id, 0, 20).await.unwrap();
-    let (service, authority) = service(&store, authority, Progress::ChangedCreation);
-
-    let result = service
-        .admit(
-            &context("owner"),
-            "selected-credential",
-            CommandSubmissionSource::UserInterface,
-            submission("original-creation"),
-        )
-        .await;
-
-    assert!(result.is_err());
-    assert_eq!(authority.calls.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        store.agent_log(&agent.id, 0, 20).await.unwrap(),
-        original_log
-    );
-    assert!(store
-        .command_work_page(&PageRequest::default())
-        .await
-        .unwrap()
-        .items
-        .is_empty());
 }
 
 #[tokio::test]
