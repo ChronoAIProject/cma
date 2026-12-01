@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use tokio::time::Instant;
 
 #[path = "native_create_retry_tests.rs"]
@@ -29,9 +30,16 @@ async fn pending_assignment_provisions_in_one_attempt_without_another_allocation
     let (result, ()) = tokio::join!(worker.run_one(&created.id, start_time(&created)), assign);
     assert!(result.unwrap());
     let provisioned = harness.stored(&created.id).await;
-    assert!(provisioned.runtime.is_some());
+    assert_eq!(provisioned.status, SandboxStatus::Provisioning);
+    let operation = provisioned.operation_lease().unwrap();
+    assert_eq!(operation.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(operation.phase, OpExecPhase::Executing);
+    let binding = provisioned.runtime.as_ref().unwrap();
+    assert_eq!(binding.provision_generation, Some(1));
+    assert!(binding.boot_id.is_some());
+    assert_eq!(provisioned.credential.key_generation, 0);
+    assert!(!provisioned.credential.delivered);
     assert_eq!(provisioned.work.attempts, 0);
-    assert_eq!(provisioned.work.step, SandboxWorkStep::RunInstall);
     let home = provisioned.lifecycle.home.unwrap();
     let claim = home.native_pool.as_ref().unwrap().claim.as_ref().unwrap();
     assert_eq!(claim.uid, "claim-uid");
@@ -56,9 +64,15 @@ async fn sustained_pending_assignment_is_bounded_and_retries_the_persisted_claim
     assert!(worker.run_one(&created.id, now).await.unwrap());
     assert_eq!(started.elapsed(), Duration::from_secs(5));
     let pending = harness.stored(&created.id).await;
+    assert_eq!(pending.status, SandboxStatus::Provisioning);
     assert!(pending.runtime.is_none());
     assert_eq!(pending.work.attempts, 1);
-    assert_eq!(pending.work.step, SandboxWorkStep::ProvisionRuntime);
+    let operation = pending.operation_lease().unwrap();
+    let admitted = created.operation_lease().unwrap();
+    assert_eq!(operation.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(operation.phase, OpExecPhase::Executing);
+    assert_eq!(operation.op_id, admitted.op_id);
+    assert_eq!(operation.originating_fence(), admitted.originating_fence());
     let home = pending.lifecycle.home.as_ref().unwrap();
     let original = home.native_pool.as_ref().unwrap().claim.clone().unwrap();
     assert!(original.sandbox_name.is_none());
