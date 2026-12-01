@@ -158,16 +158,7 @@ pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
 }
 
 pub(super) fn idle_fixture_sandbox(sandbox: &mut layer2_core::sandbox::Sandbox) {
-    // Start with the shared, unclaimed Sandbox work metadata.
-    sandbox.work = crate::store::sandbox_operator_mongo_integration_tests::sandbox(
-        sandbox.id.as_str(),
-        sandbox.owner.as_str(),
-        &sandbox.name,
-        layer2_core::sandbox::SandboxStatus::Active,
-        "fixture-image",
-    )
-    .work;
-    sandbox.work.ready_at = NOW.into();
+    sandbox.work = layer2_core::sandbox::SandboxWorkState::settled(NOW.into());
 }
 
 pub(super) fn retain_workspace_fixture_runtime(sandbox: &mut layer2_core::sandbox::Sandbox) {
