@@ -1,5 +1,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
+use std::os::unix::fs::MetadataExt as _;
 fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
     let base = std::env::temp_dir().join(format!("cma-live-skill-{}", uuid::Uuid::new_v4()));
     let config = RuntimeConfig::for_test(base);
@@ -39,6 +40,75 @@ fn cleanup(config: &RuntimeConfig) {
     std::fs::remove_dir_all(&config.state_root).unwrap();
 }
 
+pub(crate) async fn held_archive(
+    config: &mut RuntimeConfig,
+    skill: &layer3_adapter::AgentSkill,
+) -> (
+    std::sync::Arc<tokio::sync::Notify>,
+    std::sync::Arc<tokio::sync::Notify>,
+    tokio::task::JoinHandle<()>,
+) {
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+    let archive = config
+        .state_root
+        .join("warm-skills")
+        .join(&skill.archive_sha256);
+    let bytes = std::fs::read(&archive).unwrap();
+    std::fs::remove_file(archive).unwrap();
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let handler = {
+        let entered = entered.clone();
+        let release = release.clone();
+        move || {
+            let (entered, release, bytes) = (entered.clone(), release.clone(), bytes.clone());
+            async move {
+                entered.notify_one();
+                release.notified().await;
+                bytes
+            }
+        }
+    };
+    let app = axum::Router::new().fallback(axum::routing::get(handler));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    config.nyxid_url = Some(format!("http://{}", listener.local_addr().unwrap()));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (entered, release, server)
+}
+
+#[tokio::test]
+async fn plain_install_refuses_stage_replaced_during_fetch() {
+    let (mut config, request) = fixture();
+    let parent = root(&config, &request).unwrap();
+    let stage = parent.join(format!(".cma-skill-{}", request.request_sha256));
+    let detached = parent.join("original-stage");
+    let (entered, release, server) = held_archive(&mut config, &request.skill).await;
+    let client = reqwest::Client::new();
+    let swap = async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), entered.notified())
+            .await
+            .unwrap();
+        std::fs::rename(&stage, &detached).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+        std::fs::write(stage.join("keep"), b"replacement").unwrap();
+        release.notify_one();
+    };
+    let (result, ()) = tokio::join!(install(&config, &client, &request), swap);
+    assert!(result.unwrap_err().retryable);
+    assert!(!parent.join(&request.skill.id).exists());
+    assert_eq!(std::fs::read_dir(&stage).unwrap().count(), 1);
+    assert_eq!(std::fs::read(stage.join("keep")).unwrap(), b"replacement");
+    release.notify_one();
+    assert!(install(&config, &client, &request)
+        .await
+        .unwrap()
+        .matches(&request));
+    assert_eq!(std::fs::read_dir(&stage).unwrap().count(), 1);
+    server.abort();
+    cleanup(&config);
+}
+
 #[tokio::test]
 async fn plain_install_reclaims_its_reservation_and_preserves_replacements() {
     let (config, mut request) = fixture();
@@ -71,12 +141,12 @@ async fn plain_install_reclaims_its_reservation_and_preserves_replacements() {
         assert!(!evidence.exists());
         assert!(!parent.join(format!("{prefix}-1")).exists());
     }
-    let interrupted = Stage::reserve(&evidence, &parent, &prefix).unwrap();
+    let interrupted = Stage::reserve(&config, &evidence, &parent, &prefix).unwrap();
     std::fs::write(interrupted.path.join("partial"), b"discard").unwrap();
     let receipt = install(&config, &client, &request).await.unwrap();
     assert!(!interrupted.path.exists());
 
-    let lost_reply = Stage::reserve(&evidence, &parent, &prefix).unwrap();
+    let lost_reply = Stage::reserve(&config, &evidence, &parent, &prefix).unwrap();
     std::fs::rename(&lost_reply.path, parent.join("moved-stage")).unwrap();
     std::fs::create_dir(&lost_reply.path).unwrap();
     std::fs::write(lost_reply.path.join("owner"), b"replacement").unwrap();
@@ -86,6 +156,62 @@ async fn plain_install_reclaims_its_reservation_and_preserves_replacements() {
         b"replacement"
     );
     assert_eq!(std::fs::read(foreign.join("owner")).unwrap(), b"retain");
+    cleanup(&config);
+}
+
+#[tokio::test]
+async fn skill_stage_recovers_each_interrupted_reservation() {
+    let (config, request) = fixture();
+    let parent = root(&config, &request).unwrap();
+    let evidence = Stage::evidence(&config, &request);
+    let allocation = evidence.with_extension("allocate");
+    let prefix = format!(".cma-skill-{}", request.request_sha256);
+    let foreign = parent.join(&prefix);
+    std::fs::create_dir(&foreign).unwrap();
+    std::fs::write(foreign.join("keep"), b"unrelated").unwrap();
+    let staging = config.home.join(".cma/skill-staging");
+    std::fs::create_dir(&staging).unwrap();
+    let pending = staging.join(evidence.file_stem().unwrap());
+    let metadata = std::fs::metadata(&staging).unwrap();
+    let intent = format!("{}:{}", metadata.dev(), metadata.ino());
+    for attempt in 0..40 {
+        std::fs::write(&allocation, &intent).unwrap();
+        if attempt % 3 != 0 {
+            std::fs::create_dir(&pending).unwrap();
+        }
+        if attempt % 3 == 2 {
+            let metadata = std::fs::metadata(&pending).unwrap();
+            std::fs::write(
+                &evidence,
+                serde_json::to_vec(&serde_json::json!({
+                    "attempt": 1, "device": metadata.dev(), "inode": metadata.ino(),
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            Stage::read(&config, &evidence, &parent, &prefix)
+                .unwrap()
+                .unwrap()
+                .clean(&evidence)
+                .unwrap();
+        }
+        let stage = Stage::reserve(&config, &evidence, &parent, &prefix).unwrap();
+        assert_eq!(stage.path, parent.join(format!("{prefix}-1")));
+        stage.clean(&evidence).unwrap();
+        assert!(std::fs::read_dir(&staging).unwrap().next().is_none());
+    }
+    for partial in [b"".as_slice(), br#"{"attempt":1,"dev"#] {
+        std::fs::write(&evidence, partial).unwrap();
+        assert!(Stage::read(&config, &evidence, &parent, &prefix)
+            .unwrap()
+            .is_none());
+        assert!(!evidence.exists());
+    }
+    let receipt = install(&config, &reqwest::Client::new(), &request)
+        .await
+        .unwrap();
+    assert!(receipt.matches(&request));
+    assert_eq!(std::fs::read(foreign.join("keep")).unwrap(), b"unrelated");
     cleanup(&config);
 }
 

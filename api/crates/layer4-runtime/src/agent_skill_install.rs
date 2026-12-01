@@ -6,14 +6,16 @@ use crate::{
 };
 use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use std::{
-    io::{Read as _, Write as _},
+    io::Write as _,
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
 };
 
 #[cfg(test)]
 #[path = "agent_skill_install_tests.rs"]
-mod tests;
+pub(crate) mod tests;
+
+pub(crate) use crate::agent_skill_upgrade::preparation::Stage;
 
 pub(crate) const MARKER: &str = ".cma-install-receipt.json";
 
@@ -151,16 +153,16 @@ pub(crate) async fn install_guarded(
     let prefix = format!(".cma-skill-{}", request.request_sha256);
     let evidence = Stage::evidence(config, request);
     if let Some(receipt) = recover(config, request)? {
-        if let Ok(Some(stage)) = Stage::read(&evidence, &parent, &prefix) {
+        if let Ok(Some(stage)) = Stage::read(config, &evidence, &parent, &prefix) {
             let _ = stage.clean(&evidence);
         }
         return Ok(receipt);
     }
-    if let Some(stage) = Stage::read(&evidence, &parent, &prefix)? {
+    if let Some(stage) = Stage::read(config, &evidence, &parent, &prefix)? {
         stage.clean(&evidence)?;
     }
     let target = parent.join(&request.skill.id);
-    let reservation = Stage::reserve(&evidence, &parent, &prefix)?;
+    let reservation = Stage::reserve(config, &evidence, &parent, &prefix)?;
     let result = prepare_and_publish(config, client, request, check, &reservation, &target).await;
     if let Err(error) = reservation.clean(&evidence) {
         tracing::warn!(code = %error.code, "skill stage cleanup refused");
@@ -176,152 +178,61 @@ async fn prepare_and_publish(
     reservation: &Stage,
     target: &Path,
 ) -> Result<AgentSkillInstallReceipt> {
-    let staging = reservation.path.join("candidate");
-    crate::skills::install_prepared(config, client, &request.skill, &staging).await?;
-    check()?;
-    reservation.require_current()?;
+    let candidate = crate::agent_skill_upgrade::install_staged_archive(
+        config,
+        client,
+        &request.skill,
+        reservation,
+        "candidate",
+        check,
+    )
+    .await?;
     // The archive cannot supply or overwrite our publication proof.
     let receipt = AgentSkillInstallReceipt::from_request(request);
-    let mut marker = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(staging.join(MARKER))
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                rejected("archive contains a reserved installation receipt")
-            } else {
-                io_error(error)
-            }
-        })?;
-    marker
-        .write_all(&serde_json::to_vec(&receipt).expect("serializable receipt"))
-        .map_err(io_error)?;
-    marker.sync_all().map_err(io_error)?;
-    crate::fs_durability::sync_tree(&staging).map_err(io_error)?;
+    write_receipt(&candidate, &receipt)?;
     root(config, request)?;
     check()?;
     reservation.require_current()?;
-    rename_new(&staging, target).map_err(io_error)?;
-    crate::fs_durability::sync_parent(target).map_err(io_error)?;
+    reservation.publish("candidate", &candidate, target)?;
     Ok(receipt)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-struct StageIdentity {
-    attempt: usize,
-    device: u64,
-    inode: u64,
-}
-
-pub(crate) struct Stage {
-    pub(crate) path: PathBuf,
-    identity: StageIdentity,
-}
-
-impl Stage {
-    const ATTEMPTS: usize = 32;
-
-    pub(crate) fn evidence(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> PathBuf {
-        config
-            .state_root
-            .join(format!("skill-stage-{}.json", request.request_sha256))
-    }
-
-    pub(crate) fn read(evidence: &Path, parent: &Path, prefix: &str) -> Result<Option<Self>> {
-        let file = match std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(evidence)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io_error(error)),
-        };
-        let metadata = file.metadata().map_err(io_error)?;
-        if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > 1024 {
-            return Err(rejected("invalid skill stage reservation"));
-        }
-        let identity: StageIdentity = serde_json::from_reader(file.take(1024))
-            .map_err(|_| rejected("invalid skill stage reservation"))?;
-        if identity.attempt >= Self::ATTEMPTS {
-            return Err(rejected("invalid skill stage attempt"));
-        }
-        let name = crate::agent_attachment::staging_names(prefix.to_owned())
-            .nth(identity.attempt)
-            .expect("bounded attempt");
-        Ok(Some(Self {
-            path: parent.join(name),
-            identity,
-        }))
-    }
-
-    pub(crate) fn reserve(evidence: &Path, parent: &Path, prefix: &str) -> Result<Self> {
-        for (attempt, name) in crate::agent_attachment::staging_names(prefix.to_owned())
-            .take(Self::ATTEMPTS)
-            .enumerate()
-        {
-            let path = parent.join(name);
-            match crate::fs_durability::create_dir(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(io_error(error)),
-            }
-            let metadata = std::fs::symlink_metadata(&path).map_err(io_error)?;
-            if !metadata.is_dir() {
-                return Err(rejected("skill stage changed during reservation"));
-            }
-            let identity = StageIdentity {
-                attempt,
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            };
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(evidence)
-                .map_err(io_error)?;
-            serde_json::to_writer(&mut file, &identity)
-                .map_err(std::io::Error::other)
-                .map_err(io_error)?;
-            file.sync_all().map_err(io_error)?;
-            crate::fs_durability::sync_parent(evidence).map_err(io_error)?;
-            return Ok(Self { path, identity });
-        }
-        Err(rejected("no vacant skill stage"))
-    }
-
-    fn current(&self, metadata: &std::fs::Metadata) -> bool {
-        metadata.is_dir()
-            && metadata.dev() == self.identity.device
-            && metadata.ino() == self.identity.inode
-    }
-
-    pub(crate) fn require_current(&self) -> Result<()> {
-        if std::fs::symlink_metadata(&self.path).is_ok_and(|metadata| self.current(&metadata)) {
-            Ok(())
+pub(crate) fn write_receipt(
+    directory: &std::fs::File,
+    receipt: &AgentSkillInstallReceipt,
+) -> Result<()> {
+    let mut marker = crate::agent_attachment::open_at(
+        directory,
+        MARKER,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+        0o600,
+    )
+    .map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            rejected("archive contains a reserved installation receipt")
         } else {
-            Err(rejected("skill stage no longer belongs to the operation"))
+            io_error(error)
         }
-    }
-
-    pub(crate) fn clean(&self, evidence: &Path) -> Result<()> {
-        match std::fs::symlink_metadata(&self.path) {
-            Ok(metadata) if self.current(&metadata) => {
-                crate::fs_durability::remove_dir_all(&self.path).map_err(io_error)?;
-            }
-            Ok(_) => return Err(rejected("skill stage no longer belongs to the operation")),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(io_error(error)),
-        }
-        crate::fs_durability::remove_file(evidence).map_err(io_error)
-    }
+    })?;
+    marker
+        .write_all(&serde_json::to_vec(receipt).expect("serializable receipt"))
+        .map_err(io_error)?;
+    marker.sync_all().map_err(io_error)?;
+    directory.sync_all().map_err(io_error)
 }
 
 // Publish atomically and refuse even an empty existing directory. A check followed
 // by ordinary rename would silently overwrite a concurrent owner-created entry.
 pub(crate) fn rename_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+    rename_new_at(libc::AT_FDCWD, source, libc::AT_FDCWD, destination)
+}
+
+pub(crate) fn rename_new_at(
+    source_fd: i32,
+    source: &Path,
+    destination_fd: i32,
+    destination: &Path,
+) -> std::io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let source = CString::new(source.as_os_str().as_bytes())?;
     let destination = CString::new(destination.as_os_str().as_bytes())?;
@@ -331,16 +242,23 @@ pub(crate) fn rename_new(source: &Path, destination: &Path) -> std::io::Result<(
         // same atomic no-replace syscall using libc's architecture-specific ID.
         libc::syscall(
             libc::SYS_renameat2,
-            libc::AT_FDCWD,
+            source_fd,
             source.as_ptr(),
-            libc::AT_FDCWD,
+            destination_fd,
             destination.as_ptr(),
             libc::RENAME_NOREPLACE,
         )
     };
     #[cfg(target_os = "macos")]
-    let result =
-        unsafe { libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL) };
+    let result = unsafe {
+        libc::renameatx_np(
+            source_fd,
+            source.as_ptr(),
+            destination_fd,
+            destination.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let result = -1;
     if result == 0 {
@@ -349,9 +267,39 @@ pub(crate) fn rename_new(source: &Path, destination: &Path) -> std::io::Result<(
         Err(std::io::Error::last_os_error())
     }
 }
-fn rejected(detail: &str) -> RuntimeError {
+pub(super) fn rejected(detail: &str) -> RuntimeError {
     RuntimeError::rejected("agent_skill_install_conflict", detail)
 }
+
+/// Publish a complete record in the private runtime state directory. A crash
+/// can leave a pending file, which the same operation rewrites on retry.
+pub(crate) fn publish_record(path: &Path, bytes: &[u8]) -> Result<()> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| rejected("invalid skill evidence name"))?;
+    let pending = path.with_file_name(format!(".{name}.pending"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&pending)
+        .map_err(io_error)?;
+    let metadata = file.metadata().map_err(io_error)?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(rejected(
+            "skill evidence pending entry is not a private regular file",
+        ));
+    }
+    file.set_len(0).map_err(io_error)?;
+    file.write_all(bytes).map_err(io_error)?;
+    file.sync_all().map_err(io_error)?;
+    rename_new(&pending, path).map_err(io_error)?;
+    crate::fs_durability::sync_parent(path).map_err(io_error)
+}
+
 pub(crate) fn io_error(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable(
         "agent_skill_install_unavailable",

@@ -4,6 +4,103 @@ use crate::{
     mutation_store::{Begin, Store},
 };
 
+#[tokio::test]
+async fn upgrade_preparation_recovers_interrupted_attempt_records() {
+    for partial_len in [0, 16, 64] {
+        let (config, request) = fixture(false).await;
+        let evidence = proof_path(&config, &request).unwrap();
+        let attempt = evidence.with_extension("attempt-1");
+        std::fs::write(&attempt, &request.request_sha256.as_bytes()[..partial_len]).unwrap();
+        let receipt = install(&config, &reqwest::Client::new(), &request)
+            .await
+            .unwrap();
+        assert!(receipt.matches(&request));
+        assert_eq!(
+            std::fs::read(&attempt).unwrap(),
+            request.request_sha256.as_bytes()
+        );
+        assert_eq!(
+            evidence.with_extension("attempt-2").exists(),
+            partial_len == 64
+        );
+        cleanup(&config);
+    }
+}
+
+#[tokio::test]
+async fn upgrade_refuses_stage_replaced_during_fetch() {
+    let (mut config, request) = fixture(false).await;
+    let parent = root(&config, &request).unwrap();
+    let stage = staging(&parent, &request);
+    let detached = stage.with_file_name("original-stage");
+    let (entered, release, server) =
+        crate::agent_skill_install::tests::held_archive(&mut config, &request.skill).await;
+    let client = reqwest::Client::new();
+    let swap = async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), entered.notified())
+            .await
+            .unwrap();
+        std::fs::rename(&stage, &detached).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+        std::fs::write(stage.join("keep"), b"replacement").unwrap();
+        release.notify_one();
+    };
+    let (result, ()) = tokio::join!(install(&config, &client, &request), swap);
+    assert!(result.unwrap_err().retryable);
+    assert_eq!(
+        std::fs::read(parent.join("research/SKILL.md")).unwrap(),
+        b"# Research 1.0\n"
+    );
+    assert_eq!(std::fs::read_dir(&stage).unwrap().count(), 1);
+    assert_eq!(std::fs::read(stage.join("keep")).unwrap(), b"replacement");
+    release.notify_one();
+    assert!(install(&config, &client, &request)
+        .await
+        .unwrap()
+        .matches(&request));
+    assert_eq!(
+        std::fs::read(parent.join("research/SKILL.md")).unwrap(),
+        b"# Research 1.1\n"
+    );
+    assert_eq!(std::fs::read_dir(&stage).unwrap().count(), 1);
+    server.abort();
+    cleanup(&config);
+}
+
+#[tokio::test]
+async fn upgrade_replay_preserves_replaced_comparison_tree_even_with_identical_bytes() {
+    let (config, request) = fixture(false).await;
+    let parent = root(&config, &request).unwrap();
+    let stage = staging(&parent, &request);
+    FAULTS
+        .lock()
+        .unwrap()
+        .insert(config.state_root.clone(), "exchanged");
+    let client = reqwest::Client::new();
+    assert_eq!(
+        install(&config, &client, &request).await.unwrap_err().code,
+        "injected_crash"
+    );
+    let comparison = stage.join("previous");
+    let detached = stage.with_file_name("original-comparison");
+    std::fs::rename(&comparison, &detached).unwrap();
+    std::fs::create_dir_all(comparison.join("scripts")).unwrap();
+    for name in ["SKILL.md", "scripts/helper.py"] {
+        std::fs::copy(detached.join(name), comparison.join(name)).unwrap();
+    }
+    let receipt = install(&config, &client, &request).await.unwrap();
+    assert!(receipt.matches(&request));
+    assert_eq!(
+        std::fs::read(&comparison.join("SKILL.md")).unwrap(),
+        b"# Research 1.0\n"
+    );
+    assert_eq!(
+        std::fs::read(comparison.join("scripts/helper.py")).unwrap(),
+        b"value = 42\n"
+    );
+    cleanup(&config);
+}
+
 async fn retry_started_upgrade(
     store: &Store,
     operation: &Operation,
