@@ -29,6 +29,7 @@ pub(super) mod restart_ready;
 #[cfg(test)]
 pub(crate) use pending_adoption::test_hooks as adoption_probe;
 mod persistence;
+use persistence::{binds_workspace, numbered_publication, publishes_stop};
 mod rebuild_parents;
 use persistence::{advance_agent, advance_worktree};
 pub(super) mod prepared_replay;
@@ -479,30 +480,4 @@ async fn apply_publication_observed(
         retirement_woken,
         sign_in_sandbox,
     })
-}
-
-fn numbered_publication(current: &Agent, mutation: &AgentWorkMutation, kind: MajorOpKind) -> bool {
-    use layer2_core::sandbox::lifecycle::OpExecPhase;
-    current.operation_lease().is_some_and(|lease| {
-        lease.op_kind == kind
-            && lease.phase == OpExecPhase::Executing
-            && lease.op_fence == current.operation_fence()
-            && lease.op_fence == mutation.fence
-            && lease.owner_member == mutation.holder
-    })
-}
-
-fn publishes_stop(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    current.status == AgentStatus::Stopping
-        && mutation.agent.status == AgentStatus::Stopped
-        && numbered_publication(current, mutation, MajorOpKind::StopAgent)
-}
-
-fn binds_workspace(current: &Agent, tree: &Worktree, mutation: &AgentWorkMutation) -> bool {
-    current.status == AgentStatus::Starting
-        && numbered_publication(current, mutation, MajorOpKind::StartAgent)
-        && tree.base_commit.is_empty()
-        && mutation.worktree.as_ref().is_some_and(|next| {
-            next.expected_revision == tree.revision && !next.worktree.base_commit.is_empty()
-        })
 }
