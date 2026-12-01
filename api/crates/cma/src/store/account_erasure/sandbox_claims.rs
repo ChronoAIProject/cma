@@ -317,7 +317,7 @@ mod tests {
 
         let db = database().await;
         let subject = SubjectId::new("acct:missing-evidence");
-        let id = SandboxId::new("sbx_missing_evidence");
+        let id = SandboxId("sbx_missing_evidence".into());
         sandbox(&db, subject.as_str(), id.as_str()).await;
         let mut lease = ActiveOpLease::successor(
             None,
