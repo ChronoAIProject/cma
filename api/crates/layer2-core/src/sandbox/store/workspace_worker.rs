@@ -469,6 +469,7 @@ mod tests {
         bind_home(&mut parent);
         parent.status = SandboxStatus::Paused;
         parent.runtime = None;
+        parent.revision = 1;
         let original = workspace(
             &parent,
             WorkspaceProfileRef {
