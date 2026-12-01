@@ -1,4 +1,6 @@
+use super::lifecycle::MajorOpKind;
 use super::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
+use super::lifecycle_tests::lease;
 use super::store::{
     validate_lifecycle_mutation, SandboxLifecycleAgentScope, SandboxLifecycleMutation,
     SandboxMutationGuard,
@@ -37,7 +39,7 @@ fn retained_home_pause_skips_checkpoint_capture_and_keeps_pv_recovery_authority(
     value.runtime.as_mut().unwrap().provision_generation = Some(1);
     value.validate().unwrap();
 
-    value.begin_pause(NOW.into(), None).unwrap();
+    seed_pause(&mut value, None);
     assert!(value.retained_home_recovery().is_some());
     claim(&mut value);
     value
@@ -66,9 +68,7 @@ fn retained_home_pause_skips_checkpoint_capture_and_keeps_pv_recovery_authority(
 #[test]
 fn pause_transitions_publish_one_revision_and_release_each_claim() {
     let mut value = sandbox();
-    value
-        .begin_pause(NOW.into(), Some("Sandbox paused.".into()))
-        .unwrap();
+    seed_pause(&mut value, Some("Sandbox paused.".into()));
     claim(&mut value);
     assert_eq!(value.next_lifecycle_checkpoint_epoch().unwrap(), 1);
 
@@ -87,6 +87,7 @@ fn pause_transitions_publish_one_revision_and_release_each_claim() {
         .complete_lifecycle_agent_pause(HOLDER, fence(&value), LATER.into())
         .unwrap();
     assert_phase(&value, SandboxPausePhase::TeardownRuntime);
+    assert!(value.runtime.is_some());
     assert_published(&value, revision);
 
     claim(&mut value);
@@ -105,7 +106,7 @@ fn pause_transitions_publish_one_revision_and_release_each_claim() {
         .unwrap();
     assert_eq!(value.status, SandboxStatus::Paused);
     assert!(value.lifecycle.operation.is_none());
-    assert_eq!(value.work.step, SandboxWorkStep::None);
+    assert!(value.in_flight_operation().is_none());
     assert_published(&value, revision);
 }
 
@@ -113,9 +114,7 @@ fn pause_transitions_publish_one_revision_and_release_each_claim() {
 fn revive_runs_only_the_restore_phases_and_clears_the_pause_notice() {
     let mut value = paused();
     value.lifecycle.paused_notice = Some("Sandbox paused.".into());
-    value
-        .begin_revive(SandboxReviveCause::AgentMessage, NOW.into())
-        .unwrap();
+    seed_revive(&mut value, SandboxReviveCause::AgentMessage);
 
     claim(&mut value);
     let pinned = value.lifecycle.checkpoints.latest.clone().unwrap();
@@ -123,6 +122,7 @@ fn revive_runs_only_the_restore_phases_and_clears_the_pause_notice() {
         .complete_lifecycle_checkpoint_verification(&pinned, HOLDER, fence(&value), LATER.into())
         .unwrap();
     assert_revive_phase(&value, SandboxRevivePhase::RuntimeProvisioning);
+    assert!(value.runtime.is_none());
 
     claim_and_complete(&mut value, |value, fence| {
         value
@@ -134,6 +134,7 @@ fn revive_runs_only_the_restore_phases_and_clears_the_pause_notice() {
         .bind_lifecycle_runtime(runtime("image-v1"), HOLDER, fence(&value), LATER.into())
         .unwrap();
     assert_revive_phase(&value, SandboxRevivePhase::CredentialDelivery);
+    assert_eq!(value.runtime, Some(runtime("image-v1")));
 
     claim_and_complete(&mut value, |value, fence| {
         value.complete_lifecycle_credential_delivery(HOLDER, fence, LATER.into())
@@ -164,7 +165,7 @@ fn revive_runs_only_the_restore_phases_and_clears_the_pause_notice() {
     assert_eq!(value.status, SandboxStatus::Active);
     assert!(value.lifecycle.operation.is_none());
     assert!(value.lifecycle.paused_notice.is_none());
-    assert_eq!(value.work.step, SandboxWorkStep::WaitForCredentialRotation);
+    assert!(value.in_flight_operation().is_none());
     assert!(value.runtime.is_some());
     value.validate().unwrap();
 }
@@ -175,8 +176,18 @@ fn image_rotation_requires_the_target_runtime_and_accounts_once_at_publication()
     let agents = [agent("agt_a", "conversation-a", 4)];
     let identity = SandboxRotationIdentity::capture(&value, &agents).unwrap();
     value
-        .begin_image_rotation("image-v2".into(), identity, NOW.into())
+        .lifecycle
+        .start_image_rotation(&value.id, NOW.into(), "image-v2".into(), identity)
         .unwrap();
+    value
+        .transition(SandboxStatus::Rotating, NOW.into(), None)
+        .unwrap();
+    value.hydrate_operation_lease(Some(lease(
+        None,
+        "phase-rotation",
+        MajorOpKind::UpdateSandboxImage,
+        NOW,
+    )));
     advance_rotation_to_provisioning(&mut value);
 
     claim_and_complete(&mut value, |value, fence| {
@@ -207,7 +218,7 @@ fn image_rotation_requires_the_target_runtime_and_accounts_once_at_publication()
 #[test]
 fn wrong_phase_stale_fence_and_revision_overflow_are_atomic() {
     let mut value = sandbox();
-    value.begin_pause(NOW.into(), None).unwrap();
+    seed_pause(&mut value, None);
     claim(&mut value);
     let original = value.clone();
 
@@ -231,7 +242,7 @@ fn wrong_phase_stale_fence_and_revision_overflow_are_atomic() {
 #[test]
 fn lifecycle_retry_keeps_the_exact_phase_and_increments_attempts() {
     let mut value = sandbox();
-    value.begin_pause(NOW.into(), None).unwrap();
+    seed_pause(&mut value, None);
     claim(&mut value);
     let operation = value.lifecycle.operation.clone();
     let revision = value.revision;
@@ -242,7 +253,7 @@ fn lifecycle_retry_keeps_the_exact_phase_and_increments_attempts() {
         .unwrap();
 
     assert_eq!(value.lifecycle.operation, operation);
-    assert_eq!(value.work.step, SandboxWorkStep::RunLifecycleOperation);
+    assert_eq!(value.status, SandboxStatus::Pausing);
     assert_eq!(value.work.attempts, 1);
     assert_eq!(value.work.ready_at, LEASE_END);
     assert_published(&value, revision);
@@ -256,10 +267,7 @@ fn lifecycle_retry_keeps_the_exact_phase_and_increments_attempts() {
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: LATER.into(),
-        events: vec![SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RunLifecycleOperation,
-            failure: failure.clone(),
-        }],
+        events: Vec::new(),
     };
     validate_lifecycle_mutation(&before, &[], &mutation).unwrap();
     mutation.events = vec![SandboxEventKind::Failed { failure }];
@@ -270,9 +278,7 @@ fn lifecycle_retry_keeps_the_exact_phase_and_increments_attempts() {
 fn lifecycle_failure_uses_the_phase_class_and_retains_both_checkpoints() {
     let mut value = paused();
     value.lifecycle.checkpoints.previous = Some(checkpoint(6, "2026-09-05T00:20:00Z"));
-    value
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
-        .unwrap();
+    seed_revive(&mut value, SandboxReviveCause::ExplicitRequest);
     claim(&mut value);
     let expected_history = value.lifecycle.checkpoints.clone();
     let before = value.clone();
@@ -290,7 +296,7 @@ fn lifecycle_failure_uses_the_phase_class_and_retains_both_checkpoints() {
     assert_eq!(value.status, SandboxStatus::Failed);
     assert_eq!(value.lifecycle.checkpoints, expected_history);
     assert!(value.lifecycle.operation.is_none());
-    assert_eq!(value.work.step, SandboxWorkStep::None);
+    assert!(value.in_flight_operation().is_none());
     let terminal = SandboxEventKind::Failed {
         failure: failure.clone(),
     };
@@ -306,9 +312,9 @@ fn lifecycle_failure_uses_the_phase_class_and_retains_both_checkpoints() {
     for events in [
         vec![],
         vec![terminal.clone(), terminal],
-        vec![SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RunLifecycleOperation,
-            failure,
+        vec![SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Reviving,
+            to: SandboxStatus::Failed,
         }],
         vec![SandboxEventKind::Failed {
             failure: TypedFailure {
@@ -325,8 +331,7 @@ fn lifecycle_failure_uses_the_phase_class_and_retains_both_checkpoints() {
 #[test]
 fn opportunistic_checkpoint_preserves_active_work_and_rejects_epoch_gaps() {
     let mut value = sandbox();
-    value.work =
-        SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, LEASE_END.into());
+    value.work = SandboxWorkState::settled(LEASE_END.into());
     let original = value.clone();
 
     assert!(value
@@ -339,6 +344,38 @@ fn opportunistic_checkpoint_preserves_active_work_and_rejects_epoch_gaps() {
     assert_eq!(value.lifecycle.checkpoints.latest.unwrap().epoch, 1);
     assert_eq!(value.work, original.work);
     assert_eq!(value.revision, original.revision + 1);
+}
+
+pub(super) fn seed_pause(value: &mut Sandbox, notice: Option<String>) {
+    value
+        .lifecycle
+        .start_pause(&value.id, NOW.into(), notice)
+        .unwrap();
+    value
+        .transition(SandboxStatus::Pausing, NOW.into(), None)
+        .unwrap();
+    value.hydrate_operation_lease(Some(lease(
+        None,
+        "phase-pause",
+        MajorOpKind::PauseSandbox,
+        NOW,
+    )));
+}
+
+pub(super) fn seed_revive(value: &mut Sandbox, cause: SandboxReviveCause) {
+    value
+        .lifecycle
+        .start_revive(&value.id, NOW.into(), cause)
+        .unwrap();
+    value
+        .transition(SandboxStatus::Reviving, NOW.into(), None)
+        .unwrap();
+    value.hydrate_operation_lease(Some(lease(
+        None,
+        "phase-revive",
+        MajorOpKind::ReviveSandbox,
+        NOW,
+    )));
 }
 
 fn paused() -> Sandbox {

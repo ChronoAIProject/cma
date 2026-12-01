@@ -98,13 +98,11 @@ async fn lifecycle_recapture_atomically_fences_already_paused_rows_without_dupli
             agents: Vec::new(),
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: MINUTE.into(),
-            events: vec![SandboxEventKind::WorkStepFailed {
-                step: SandboxWorkStep::RunLifecycleOperation,
-                failure: TypedFailure {
-                    class: "retryable_transient".into(),
-                    detail: "writers resumed before teardown".into(),
-                },
-            }],
+            events: vec![SandboxEventKind::Historical(serde_json::json!({
+                "type": "work_step_failed",
+                "step": {"kind": "run_lifecycle_operation"},
+                "failure": {"class": "retryable_transient", "detail": "writers resumed before teardown"},
+            }))],
         })
         .await
         .unwrap();
@@ -209,7 +207,7 @@ pub(in crate::store) async fn claimed_pause_fixture_at(
         bound_at: NOW.into(),
     });
     value.lifecycle.runtime_generation_high_water = 1;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    value.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(value.clone()).await.unwrap();
     let agents = vec![
         lifecycle_agent(&value, &format!("agt_{suffix}_a"), "conversation-a"),
@@ -246,7 +244,7 @@ fn lifecycle_agent(sandbox: &Sandbox, id: &str, conversation_id: &str) -> Agent 
     agent.conversation.conversation_id = Some(conversation_id.into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 0;
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    agent.work = AgentWorkState::settled(NOW.into());
     agent.ready_at = Some(NOW.into());
     agent
 }
@@ -324,12 +322,7 @@ pub(in crate::store) fn checkpoint_mutation_at(
     *checkpoint_epoch = Some(checkpoint.epoch);
     let lease = claimed.work.lease.as_ref().unwrap();
     next.work
-        .advance(
-            &lease.holder,
-            lease.fence,
-            SandboxWorkStep::RunLifecycleOperation,
-            at.into(),
-        )
+        .advance(&lease.holder, lease.fence, claimed.work.step, at.into())
         .unwrap();
     next.revision += 1;
     next.updated_at = at.into();
@@ -360,12 +353,7 @@ pub(super) fn pause_agents_mutation(
     let lease = claimed.work.lease.as_ref().unwrap();
     next_sandbox
         .work
-        .advance(
-            &lease.holder,
-            lease.fence,
-            SandboxWorkStep::RunLifecycleOperation,
-            MINUTE.into(),
-        )
+        .advance(&lease.holder, lease.fence, claimed.work.step, MINUTE.into())
         .unwrap();
     next_sandbox.revision += 1;
     next_sandbox.updated_at = MINUTE.into();
@@ -402,9 +390,10 @@ pub(super) fn pause_agents_mutation(
             }
         })
         .collect();
-    events.push(SandboxEventKind::WorkStepCompleted {
-        step: SandboxWorkStep::RunLifecycleOperation,
-    });
+    events.push(SandboxEventKind::Historical(serde_json::json!({
+        "type": "work_step_completed",
+        "step": {"kind": "run_lifecycle_operation"},
+    })));
     SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(claimed),
         sandbox: next_sandbox,

@@ -26,13 +26,12 @@ use layer2_core::sandbox::store::{
     WorkspaceAdmissionStore, WorkspaceStore, WorkspaceWorkerStore, WorktreeStore, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
-    AgentWorkReceipt, AgentWorkState, AgentWorkStep, ConversationState, CreateWorkspace, Sandbox,
+    Agent, AgentEffect, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
+    AgentWorkReceipt, AgentWorkState, ConversationState, CreateWorkspace, Sandbox,
     SandboxCredentialAuthority, SandboxCredentialState, SandboxEvent, SandboxEventKind,
     SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
-    SandboxWorkStep, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceService,
-    WorkspaceServiceError, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
-    Worktree, WorktreeStatus,
+    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceService, WorkspaceServiceError,
+    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, Worktree, WorktreeStatus,
 };
 use layer2_core::{Authorization, Caller, Capability};
 use mongodb::bson::{doc, Bson, Document};

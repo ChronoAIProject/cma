@@ -145,12 +145,13 @@ pub(super) async fn startup_ready_proof(
     use layer3_adapter::wire::v4::{
         AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
     };
+    assert_ne!(claim.workspace.name, claim.workspace.id.as_str());
     let payload = OpenAgentCompletePayload {
         rt_op_id: effect_key.to_string(),
         resources: AgentResourcePlan {
             agent_id: layer3_adapter::AgentSlot(claim.agent.id.to_string()),
             worktree: WorktreeTarget {
-                workspace: claim.workspace.id.to_string(),
+                workspace: claim.workspace.name.clone(),
                 name: claim.worktree.name.clone(),
             },
             base: claim.workspace.resolved_commit.clone().unwrap(),
@@ -164,9 +165,18 @@ pub(super) async fn startup_ready_proof(
             env: Default::default(),
         },
     };
-    store.agents.update_one(doc! {"_id": claim.agent.id.as_str()},
-        doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap()}})
-        .await.unwrap();
+    let provenance = super::super::startup_open::startup_open_provenance(claim).unwrap();
+    store
+        .agents
+        .update_one(
+            doc! {"_id": claim.agent.id.as_str()},
+            doc! {"$set": {
+                "startup_open_payload": record_bson(&payload).unwrap(),
+                "startup_open_provenance": record_bson(&provenance).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
     layer2_core::sandbox::store::AgentStartupReady {
         agent_id: claim.agent.id.clone(),
         effect_key: effect_key.to_string(),

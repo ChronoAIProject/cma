@@ -260,7 +260,9 @@ impl SandboxMaintenanceStore for Store {
 
 pub(in crate::sandbox::reconciliation::sweep) fn sandbox(index: usize) -> Sandbox {
     let now = "2026-09-05T00:00:00Z".to_string();
-    Sandbox {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(&now).unwrap()).unwrap() * 1000;
+    let mut sandbox = Sandbox {
         id: SandboxId(format!("sbx_{index:03}")),
         owner: SubjectId::new("owner"),
         name: format!("fixture-{index}"),
@@ -299,7 +301,7 @@ pub(in crate::sandbox::reconciliation::sweep) fn sandbox(index: usize) -> Sandbo
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, now.clone()),
+        work: SandboxWorkState::settled(now.clone()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 1,
@@ -311,7 +313,15 @@ pub(in crate::sandbox::reconciliation::sweep) fn sandbox(index: usize) -> Sandbo
         retired_at: None,
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        format!("create:{}", sandbox.id),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-worker".into(),
+        now_ms,
+    ));
+    sandbox
 }
 
 pub(super) async fn setup(count: usize, delay: Duration) -> (Arc<Store>, SandboxReconciler) {

@@ -294,17 +294,16 @@ async fn prepared_open_ready_is_atomic_and_restart_keeps_fresh_connection_pendin
     let restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
     let ready = restarted.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(ready, done.agent);
-    assert_eq!(ready.work.step, AgentWorkStep::PublishConnection);
-    let request = AgentConnectionRecoveryCandidate::from_agent(&ready)
-        .unwrap()
-        .restart_request(done.appended_at.clone());
-    assert_eq!(
+    let candidate = AgentConnectionRecoveryCandidate::from_agent(&ready).unwrap();
+    assert!(candidate.recovery_eligible);
+    assert!(matches!(
         restarted
-            .schedule_agent_connection_recovery(request)
+            .admit_connection_retry(&candidate, std::time::SystemTime::now())
             .await
             .unwrap(),
-        layer2_core::sandbox::store::AgentConnectionRecoveryOutcome::AlreadyScheduled
-    );
+        crate::store::agent_failure_pacing::ConnectionRetryAdmission::Due(_)
+    ));
+    assert_eq!(restarted.get_agent(&agent.id).await.unwrap(), Some(ready));
     assert!(!restarted
         .commit_prepared_agent_open_ready(done.clone(), observed)
         .await

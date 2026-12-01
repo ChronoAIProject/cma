@@ -5,9 +5,8 @@ use layer2_core::profiles::{
     SandboxProfileContent, SandboxProfileSnapshot, ThinkingEffort,
 };
 use layer2_core::sandbox::{
-    AgentOrigin, AgentWorkState, AgentWorkStep, ConversationState, FirstMessageDelivery,
-    FirstMessageRecord, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
-    SandboxWorkState, SandboxWorkStep,
+    AgentOrigin, AgentWorkState, ConversationState, FirstMessageDelivery, FirstMessageRecord,
+    SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxWorkState,
 };
 use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SandboxProfileId, SubjectId,
@@ -57,7 +56,7 @@ fn active_sandbox() -> Sandbox {
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 8,
@@ -110,7 +109,7 @@ fn ready_agent(sandbox: &Sandbox) -> Agent {
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

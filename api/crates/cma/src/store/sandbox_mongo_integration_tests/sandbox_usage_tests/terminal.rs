@@ -184,7 +184,7 @@ async fn terminal_failure_stops_compute_retains_disk_and_does_not_release_quota(
     let expected = parent.revision;
     parent.runtime = None;
     parent.lifecycle.home.as_mut().unwrap().released = true;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, THREE_MINUTES.into());
+    parent.work = SandboxWorkState::settled(THREE_MINUTES.into());
     parent
         .transition(SandboxStatus::Retired, THREE_MINUTES.into(), None)
         .unwrap();

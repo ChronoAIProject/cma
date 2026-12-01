@@ -345,7 +345,8 @@ pub(super) async fn verify_create_rollback(
     }
 
     let read_parent = || database.collection::<Document>("sandboxes");
-    let debts = database.collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+    let debts =
+        database.collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
     let debt_filter = doc! {"sandbox_id": id.as_str()};
     assert_eq!(
         debts

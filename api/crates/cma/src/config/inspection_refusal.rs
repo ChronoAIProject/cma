@@ -1,7 +1,6 @@
 //! Operator-only control for qualifying bound runtime inspection in staging.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use layer2_core::sandbox::AgentWorkStep;
 use layer2_core::SandboxId;
 
 const SETTING: &str = "CHRONO_STAGING_AGENT_INSPECTION_REFUSAL";
@@ -61,18 +60,6 @@ impl InspectionRefusalControl {
             target,
             expires_at,
         })
-    }
-
-    pub(crate) fn expiry_for(
-        &self,
-        sandbox_id: &SandboxId,
-        step: AgentWorkStep,
-    ) -> Option<SystemTime> {
-        match step {
-            AgentWorkStep::CloseProcess => self.process_close_expiry(sandbox_id),
-            AgentWorkStep::PublishConnection => self.connection_publication_expiry(sandbox_id),
-            _ => None,
-        }
     }
 
     pub(crate) fn process_close_expiry(&self, sandbox_id: &SandboxId) -> Option<SystemTime> {

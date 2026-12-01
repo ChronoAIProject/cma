@@ -2,7 +2,7 @@ use super::*;
 use crate::sandbox::runtime_attachment::{
     recovery_runtime_request, reserved_recovery_runtime_request, retained_runtime_request,
 };
-use layer2_core::sandbox::{SandboxUnpublishedRecoveryVerifier, SandboxWorkStep, TypedFailure};
+use layer2_core::sandbox::{SandboxUnpublishedRecoveryVerifier, TypedFailure};
 
 #[tokio::test]
 async fn exact_reserved_request_retains_all_source_fields_and_original_generation() {
@@ -111,9 +111,7 @@ async fn observed_generation_without_a_reservation_never_grants_recovery_authori
         class: "provisioning_failed".into(),
         detail: "original startup failed".into(),
     });
-    sandbox
-        .work
-        .schedule(SandboxWorkStep::None, sandbox.updated_at.clone());
+    settle_fixture_sandbox_work(sandbox.updated_at.clone(), &mut sandbox);
     sandbox.validate().unwrap();
     snapshot.validate().unwrap();
     assert!(reserved_recovery_runtime_request(&snapshot, "test")

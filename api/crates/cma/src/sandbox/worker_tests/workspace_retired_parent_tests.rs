@@ -9,7 +9,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     CreateInlineWorkspace, InlineWorkspaceSource, ProvisioningExecution, TypedFailure, Workspace,
-    WorkspaceService, WorkspaceStatus, WorkspaceWorkStep,
+    WorkspaceService, WorkspaceStatus,
 };
 use layer2_core::WorkspaceId;
 use layer3_adapter::hosted::HostedBackend as _;
@@ -99,8 +99,7 @@ impl Fixture {
             parent.lifecycle.checkpoint_capture = None;
             parent.lifecycle.operation = None;
             parent.lifecycle.runtime_provision = None;
-            parent.work.step = SandboxWorkStep::None;
-            parent.work.lease = None;
+            parent.work.settle(rfc3339_at(self.now));
         })
         .await
     }
@@ -125,7 +124,7 @@ impl Fixture {
 
 fn assert_parent_retired_failure(workspace: &Workspace) {
     assert_eq!(workspace.status, WorkspaceStatus::Failed);
-    assert_eq!(workspace.work.step, WorkspaceWorkStep::None);
+    assert!(workspace.work_is_settled());
     assert!(workspace.work.lease.is_none());
     assert_eq!(
         workspace.failed,
@@ -138,22 +137,26 @@ fn assert_parent_retired_failure(workspace: &Workspace) {
 
 #[tokio::test]
 async fn preparing_workspace_on_retired_parent_fails_terminally_across_all_preparing_steps() {
-    for (step, pinned) in [
-        (WorkspaceWorkStep::Prepare, false),
-        (WorkspaceWorkStep::Prepare, true),
-        (WorkspaceWorkStep::Setup, true),
-        (WorkspaceWorkStep::RecoverPrepare, true),
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Preparation {
+        Initial,
+        ResolvedCommit,
+        Recovery,
+    }
+
+    for (preparation, pinned) in [
+        (Preparation::Initial, false),
+        (Preparation::Initial, true),
+        (Preparation::ResolvedCommit, true),
+        (Preparation::Recovery, true),
     ] {
         let f = Fixture::new().await;
         let mut workspace = f.create_preparing("retired-child", pinned).await;
-        match step {
-            WorkspaceWorkStep::Prepare => {}
-            WorkspaceWorkStep::Setup => {
+        match preparation {
+            Preparation::Initial => {}
+            Preparation::ResolvedCommit => {
                 let revision = workspace.revision;
                 workspace.record_resolved_commit("a".repeat(40)).unwrap();
-                workspace
-                    .work
-                    .schedule(WorkspaceWorkStep::Setup, rfc3339_at(f.now));
                 workspace.revision += 1;
                 f.harness
                     .store
@@ -161,11 +164,9 @@ async fn preparing_workspace_on_retired_parent_fails_terminally_across_all_prepa
                     .await
                     .unwrap();
             }
-            WorkspaceWorkStep::RecoverPrepare => {
+            Preparation::Recovery => {
                 let revision = workspace.revision;
-                workspace
-                    .work
-                    .schedule(WorkspaceWorkStep::None, rfc3339_at(f.now));
+                workspace.work.reset_schedule(rfc3339_at(f.now));
                 workspace
                     .transition(
                         WorkspaceStatus::Failed,
@@ -190,7 +191,6 @@ async fn preparing_workspace_on_retired_parent_fails_terminally_across_all_prepa
                     .await
                     .unwrap();
             }
-            _ => unreachable!(),
         }
         f.retire_parent().await;
 
@@ -199,7 +199,7 @@ async fn preparing_workspace_on_retired_parent_fails_terminally_across_all_prepa
 
         let settled = f.stored_workspace(&workspace.id).await;
         assert_parent_retired_failure(&settled);
-        if step == WorkspaceWorkStep::RecoverPrepare {
+        if preparation == Preparation::Recovery {
             assert_eq!(
                 settled
                     .work
@@ -349,7 +349,7 @@ async fn preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents() {
         let result = f.worker("retry-worker").run_one(&workspace.id, f.now).await;
         let stored = f.stored_workspace(&workspace.id).await;
         assert_eq!(stored.status, WorkspaceStatus::Preparing);
-        assert_eq!(stored.work.step, WorkspaceWorkStep::Prepare);
+        assert!(stored.is_initial_preparation());
         assert!(stored.failed.is_none());
         if expected_claim {
             assert!(result.unwrap());
@@ -386,7 +386,10 @@ async fn removing_workspace_stays_retryable_while_parent_is_retiring_and_complet
     assert!(worker.run_one(&workspace.id, f.now).await.unwrap());
     let still_removing = f.stored_workspace(&workspace.id).await;
     assert_eq!(still_removing.status, WorkspaceStatus::Removing);
-    assert_eq!(still_removing.work.step, WorkspaceWorkStep::Remove);
+    assert_eq!(
+        still_removing.operation_kind(),
+        Some(layer2_core::sandbox::lifecycle::MajorOpKind::RemoveWorkspace)
+    );
     assert_eq!(still_removing.work.attempts, 1);
     assert!(still_removing.failed.is_none());
 
@@ -395,7 +398,7 @@ async fn removing_workspace_stays_retryable_while_parent_is_retiring_and_complet
     assert!(worker.run_one(&workspace.id, retry_at).await.unwrap());
     let removed = f.stored_workspace(&workspace.id).await;
     assert_eq!(removed.status, WorkspaceStatus::Removed);
-    assert_eq!(removed.work.step, WorkspaceWorkStep::None);
+    assert!(removed.work_is_settled());
     assert!(removed.failed.is_none());
 }
 

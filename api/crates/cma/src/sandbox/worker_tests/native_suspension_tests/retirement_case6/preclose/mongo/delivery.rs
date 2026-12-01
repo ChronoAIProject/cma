@@ -279,7 +279,7 @@ async fn retirement_settles_all_sources_and_retries_only_remaining_exact_keys() 
         "fixture-earlier-key".into(),
         "fixture-pending-key".into(),
     ];
-    let prior_key = cma_service_migrations::lifecycle_v2::debt_key(
+    let prior_key = cma_service_migrations::atomic_lifecycle::debt_key(
         parent.id.as_str(),
         CompensationDebtKind::CredentialRevoke.as_str(),
         1,

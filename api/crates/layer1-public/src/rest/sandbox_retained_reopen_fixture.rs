@@ -39,7 +39,7 @@ pub(crate) async fn reopen_fixture(mode: &str) -> Fixture {
     let mut agent = stored_agent(&workspace, &tree, "agt_retained");
     agent.status = AgentStatus::Paused;
     agent.ready_at = Some(NOW.into());
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.settle(NOW.into());
     agent.conversation.conversation_id = Some("retained-original-conversation".into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 3;

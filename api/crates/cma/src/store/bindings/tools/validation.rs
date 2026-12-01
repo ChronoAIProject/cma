@@ -186,18 +186,20 @@ pub(super) fn identity(
 }
 
 fn worktree_may_open(agent: &Agent, tree: &layer2_core::sandbox::Worktree) -> bool {
-    use layer2_core::sandbox::{AgentStatus, AgentWorkStep, WorktreeStatus};
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::{AgentStatus, WorktreeStatus};
     match tree.status {
         WorktreeStatus::Ready => true,
         // Startup publishes the Worktree ready only after opening the Agent.
         // Recovery may reconnect that open before completing ready publication.
         WorktreeStatus::Creating => {
             agent.status == AgentStatus::Starting
-                && agent.work.lease.is_some()
-                && matches!(
-                    agent.work.step,
-                    AgentWorkStep::OpenConversation | AgentWorkStep::PublishReady
-                )
+                && !tree.base_commit.is_empty()
+                && agent.operation_lease().is_some_and(|lease| {
+                    lease.op_kind == MajorOpKind::StartAgent
+                        && lease.phase == OpExecPhase::Executing
+                        && lease.op_fence == agent.operation_fence()
+                })
         }
         _ => false,
     }

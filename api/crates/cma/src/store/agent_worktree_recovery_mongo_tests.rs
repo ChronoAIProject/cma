@@ -4,8 +4,7 @@ use layer2_core::sandbox::store::{
     AgentControlStore, AgentControlStoreError, AgentProvenanceStore,
 };
 use layer2_core::sandbox::{
-    Agent, AgentCleanupDebt, AgentStatus, AgentWorkStep, FirstMessageRecord, TypedFailure,
-    WorktreeStatus,
+    Agent, AgentCleanupDebt, AgentStatus, FirstMessageRecord, TypedFailure, WorktreeStatus,
 };
 use layer2_core::{Authorization, Caller, Capability};
 use layer3_adapter::WorktreeRequest;
@@ -41,12 +40,11 @@ async fn fail_retained(
         worktree.name.clone(),
         worktree.base_commit.clone(),
     );
-    agent.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::AddWorktree,
-        operation_id: request.operation_id,
-        request_sha256: request.request_sha256,
-    });
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.cleanup_debt.push(AgentCleanupDebt::worktree(
+        request.operation_id,
+        request.request_sha256,
+    ));
+    agent.work.settle(NOW.into());
     let revision = agent.revision;
     agent
         .fail(
@@ -216,7 +214,7 @@ async fn worktree_recovery_concurrent_replay_retains_history_provenance_and_fail
     );
     let mut deleted = next.clone();
     deleted.status = AgentStatus::Deleted;
-    deleted.work.schedule(AgentWorkStep::None, NOW.into());
+    deleted.work.settle(NOW.into());
     deleted.deleted_at = Some(NOW.into());
     deleted.revision += 1;
     store

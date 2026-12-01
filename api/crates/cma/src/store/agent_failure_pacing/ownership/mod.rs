@@ -6,7 +6,7 @@ use crate::store::{agents::read_agent, sandbox_mongo::MongoSandboxStore, sandbox
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{
     agent_ownership::OwnershipToken,
-    sandbox::{Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus},
+    sandbox::{Agent, Sandbox, SandboxStatus},
     AgentId,
 };
 use layer3_adapter::owner_protocol::{
@@ -196,12 +196,7 @@ impl Key {
 }
 
 fn eligible_agent(agent: &Agent) -> bool {
-    matches!(
-        agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && agent.work.step == AgentWorkStep::PublishConnection
-        && agent.requested_stop_reason.is_none()
-        && agent.deleted_at.is_none()
+    super::retained_recovery_eligible(agent) && agent.deleted_at.is_none()
 }
 
 fn eligible(agent: &Agent, parent: &Sandbox) -> bool {

@@ -26,7 +26,7 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
     agent.status = AgentStatus::Starting;
     agent.conversation.conversation_id = Some("original-native".into());
     agent.conversation.runtime_generation = Some(2);
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    agent.work = AgentWorkState::settled(NOW.into());
     agent.revision += 1;
 
     let lease = ActiveOpLease::successor(

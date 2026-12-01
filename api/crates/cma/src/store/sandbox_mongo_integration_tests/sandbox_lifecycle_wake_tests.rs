@@ -263,7 +263,7 @@ async fn lifecycle_admission_wake_follows_committed_pause_and_resume_only() {
         if action == "revive" {
             original.status = SandboxStatus::Paused;
             original.runtime = None;
-            original.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+            original.work = SandboxWorkState::settled(NOW.into());
             original.lifecycle.checkpoints.latest = Some(checkpoint(7));
         }
         store.create_sandbox(original.clone()).await.unwrap();

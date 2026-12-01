@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cma_service_migrations::lifecycle_v2::{outbox_debt_indexes, OUTBOX_DEBTS};
+use cma_service_migrations::atomic_lifecycle::{outbox_debt_indexes, OUTBOX_DEBTS};
 use layer2_core::{agent_ownership::WorkScope, sandbox_shard_id, SandboxId, SubjectId};
 use mongodb::{
     bson::{doc, Document},

@@ -180,7 +180,7 @@ impl Dependency {
 }
 
 pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String> {
-    use cma_service_migrations::{indexes, inspect, lifecycle_v2 as migration};
+    use cma_service_migrations::{atomic_lifecycle as migration, indexes, inspect};
 
     let manifest = migration::manifest(db).await?;
     let ledger = db.collection::<Document>(migration::LEDGER);
@@ -384,8 +384,8 @@ pub(super) mod profile {
             .collection::<Document>("system.profile")
             .find_one(doc! {
                 "appName": APP, "ts": {"$gte": launched, "$lte": first_response},
-                "command.find": cma_service_migrations::lifecycle_v2::LEDGER,
-                "command.filter._id": format!("completed:{}", cma_service_migrations::lifecycle_v2::MIGRATION_ID),
+                "command.find": cma_service_migrations::atomic_lifecycle::LEDGER,
+                "command.filter._id": format!("completed:{}", cma_service_migrations::atomic_lifecycle::MIGRATION_ID),
                 "nreturned": 1,
             })
             .await
