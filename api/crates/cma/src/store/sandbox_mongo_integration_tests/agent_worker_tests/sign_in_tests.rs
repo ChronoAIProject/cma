@@ -1,7 +1,7 @@
 use super::super::*;
 use crate::store::agent_worker_reconcile::reconcile_publication;
 use crate::store::agent_worker_transaction::PublicationReceipt;
-use layer2_core::sandbox::{AgentCleanupDebt, SandboxSignInState};
+use layer2_core::sandbox::{AgentCleanupDebt, AgentEffect, SandboxSignInState};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -20,14 +20,13 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     current
         .work
         .receipts
-        .retain(|receipt| receipt.step != AgentWorkStep::OpenConversation);
+        .retain(|receipt| receipt.effect != AgentEffect::OpenConversation);
     current.conversation.conversation_id = None;
     current.conversation.runtime_generation = None;
-    current.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: format!("agent:{}:open:v1", current.id),
-        request_sha256: "a".repeat(64),
-    });
+    current.work.cleanup_debt.push(AgentCleanupDebt::open(
+        format!("agent:{}:open:v1", current.id),
+        "a".repeat(64),
+    ));
     replace_agent_fixture(&store, &current).await;
     let mut next = current.clone();
     next.revision += 1;

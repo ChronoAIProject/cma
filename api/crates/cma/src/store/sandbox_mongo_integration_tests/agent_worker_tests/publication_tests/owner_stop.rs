@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -234,7 +235,7 @@ async fn check_owner_stop_fences(
         .work
         .schedule(AgentWorkStep::PublishStopped, NOW.into());
     stopping.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
+        effect: AgentEffect::CloseProcess,
         operation_id: format!("agent:{}:close:v1", agent.id),
         request_sha256: "a".repeat(64),
         completed_at: NOW.into(),

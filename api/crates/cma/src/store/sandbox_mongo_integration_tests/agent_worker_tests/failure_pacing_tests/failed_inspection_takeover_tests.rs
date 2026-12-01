@@ -1,5 +1,6 @@
 use super::*;
 use layer2_core::agent_ownership::OwnershipError;
+use layer2_core::sandbox::AgentEffect;
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
@@ -69,7 +70,7 @@ async fn observe_takeover(
         .work
         .receipts
         .iter_mut()
-        .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+        .find(|receipt| receipt.effect == AgentEffect::OpenConversation)
         .unwrap();
     assert_eq!(receipt.operation_id, open.operation_id);
     receipt.request_sha256 = open.request_sha256;
@@ -392,7 +393,7 @@ async fn observe_takeover(
                 .work
                 .receipts
                 .iter()
-                .filter(|receipt| receipt.step == step)
+                .filter(|receipt| receipt.effect == AgentEffect::CloseProcess)
                 .count(),
             1
         );
@@ -411,7 +412,7 @@ async fn observe_takeover(
                     .work
                     .receipts
                     .iter()
-                    .filter(|receipt| receipt.step == step)
+                    .filter(|receipt| receipt.effect == AgentEffect::CloseProcess)
                     .count(),
                 1
             );
