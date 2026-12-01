@@ -1,3 +1,4 @@
+use crate::install::InstallIntent;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -5,8 +6,8 @@ use std::time::Duration;
 use layer3_adapter::wire::{AgentRef, FencedRequest, ResponseFrame, WireOperation};
 use layer3_adapter::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot,
-    CredentialFrame, HomeFile, InstallRequest, RuntimeCredential, WorkspaceRemoveRequest,
-    WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource, WorktreeRef, WorktreeRequest,
+    CredentialFrame, HomeFile, RuntimeCredential, WorkspaceRemoveRequest, WorkspaceRequest,
+    WorkspaceSetupRequest, WorkspaceSource, WorktreeRef, WorktreeRequest,
 };
 
 use super::*;
@@ -98,6 +99,23 @@ async fn wait_for_contents(path: &Path, expected: &[u8]) {
     .expect("agent produced its complete fixture file");
 }
 
+fn bounded_install(
+    operation: &str,
+    commands: Vec<String>,
+    timeout_seconds: u64,
+    output_limit_bytes: u32,
+) -> InstallIntent {
+    InstallIntent::from_plan(
+        operation,
+        layer3_adapter::wire::v4::CommandPlan {
+            commands,
+            timeout_seconds,
+            total_timeout_seconds: layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS,
+            output_limit_bytes,
+        },
+    )
+}
+
 #[tokio::test]
 async fn credential_is_refused_until_install_completes() {
     let home = root("credential-order");
@@ -130,15 +148,13 @@ async fn install_and_credential_validate_workspace_journals_before_mutating() {
     let supervisor = supervisor(config.clone());
     corrupt_workspace_journal(&config);
 
-    let install = failure(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::new(
-                "install-blocked-by-journal",
-                vec!["touch must-not-run".into()],
-            )))
-            .await,
-    );
-    assert_eq!(install.operation, WireOperation::Install);
+    let install = supervisor
+        .prepare_installation_for_test(&InstallIntent::new(
+            "install-blocked-by-journal",
+            vec!["touch must-not-run".into()],
+        ))
+        .await
+        .unwrap_err();
     assert_eq!(install.code, "workspace_journal_corrupt");
     assert!(!home.join("must-not-run").exists());
 
@@ -152,7 +168,7 @@ async fn install_and_credential_validate_workspace_journals_before_mutating() {
 async fn an_identical_install_replay_returns_the_receipt_without_rerunning_commands() {
     let home = root("install-replay");
     let supervisor = supervisor(RuntimeConfig::for_test(home.clone()));
-    let request = InstallRequest::bounded(
+    let request = bounded_install(
         "install-replay",
         vec!["printf 'ran\\n' >> install-runs".into()],
         5,
@@ -160,11 +176,13 @@ async fn an_identical_install_replay_returns_the_receipt_without_rerunning_comma
     );
 
     let first = supervisor
-        .dispatch(RequestFrame::Install(request.clone()))
-        .await;
+        .prepare_installation_for_test(&request)
+        .await
+        .unwrap();
     let replay = supervisor
-        .dispatch(RequestFrame::Install(request.clone()))
-        .await;
+        .prepare_installation_for_test(&request)
+        .await
+        .unwrap();
     assert_eq!(replay, first);
     assert_eq!(
         std::fs::read_to_string(home.join("install-runs")).unwrap(),
@@ -176,20 +194,20 @@ async fn an_identical_install_replay_returns_the_receipt_without_rerunning_comma
         ResponseFrame::Credential(_)
     ));
     let credentialed_replay = supervisor
-        .dispatch(RequestFrame::Install(request.clone()))
-        .await;
+        .prepare_installation_for_test(&request)
+        .await
+        .unwrap();
     assert_eq!(credentialed_replay, first);
 
-    let mismatch = failure(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::bounded(
-                "install-replay",
-                vec!["touch must-not-run".into()],
-                5,
-                32 * 1024,
-            )))
-            .await,
-    );
+    let mismatch = supervisor
+        .prepare_installation_for_test(&bounded_install(
+            "install-replay",
+            vec!["touch must-not-run".into()],
+            5,
+            32 * 1024,
+        ))
+        .await
+        .unwrap_err();
     assert_eq!(mismatch.code, "install_replay_mismatch");
     assert!(!home.join("must-not-run").exists());
     cleanup(&home);
@@ -200,16 +218,13 @@ async fn recreated_supervisor_recovers_completed_install_before_credential_deliv
     let home = root("recreated-install");
     let config = RuntimeConfig::for_test(home.clone());
     let first = supervisor(config.clone());
-    let installed = first
-        .dispatch(RequestFrame::Install(InstallRequest::new(
+    first
+        .prepare_installation_for_test(&InstallIntent::new(
             "install-before-recreation",
             vec!["printf 'ran\\n' >> install-runs".into()],
-        )))
-        .await;
-    assert!(
-        matches!(installed, ResponseFrame::Install(_)),
-        "{installed:?}"
-    );
+        ))
+        .await
+        .unwrap();
     drop(first);
 
     let recreated = supervisor(config);
@@ -232,30 +247,23 @@ async fn post_start_install_corruption_fences_every_mutation() {
     let home = root("install-corrupt-after-start");
     let config = RuntimeConfig::for_test(home.clone());
     let supervisor = supervisor(config.clone());
-    let installed = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::new(
-            "install-before-corruption",
-            Vec::new(),
-        )))
-        .await;
-    assert!(
-        matches!(installed, ResponseFrame::Install(_)),
-        "{installed:?}"
-    );
+    supervisor
+        .prepare_installation_for_test(&InstallIntent::new("install-before-corruption", Vec::new()))
+        .await
+        .unwrap();
     assert!(matches!(
         supervisor.dispatch(credential("before-corruption")).await,
         ResponseFrame::Credential(_)
     ));
     corrupt_install_journal(&config);
 
-    let blocked_install = failure(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::new(
-                "install-after-corruption",
-                vec!["touch must-not-install".into()],
-            )))
-            .await,
-    );
+    let blocked_install = supervisor
+        .prepare_installation_for_test(&InstallIntent::new(
+            "install-after-corruption",
+            vec!["touch must-not-install".into()],
+        ))
+        .await
+        .unwrap_err();
     assert_eq!(blocked_install.code, "install_state_invalid");
     assert!(!home.join("must-not-install").exists());
 
@@ -302,18 +310,15 @@ if (exec 3<>/dev/tcp/127.0.0.1/{}) 2>/dev/null; then exit 12; fi
 touch install-complete"#,
         proxy_bind.port()
     );
-    let response = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::bounded(
+    supervisor
+        .prepare_installation_for_test(&bounded_install(
             "install-proxy",
             vec![command],
             5,
             32 * 1024,
-        )))
-        .await;
-    assert!(
-        matches!(response, ResponseFrame::Install(_)),
-        "{response:?}"
-    );
+        ))
+        .await
+        .unwrap();
     assert!(home.join("install-complete").is_file());
     assert!(tokio::net::TcpStream::connect(proxy_bind).await.is_err());
 
@@ -345,18 +350,15 @@ async fn complete_frame_sequence_uses_real_git_home_and_process() {
     let agent_home = config.agent_home("agent-1");
     let supervisor = supervisor(config);
 
-    let response = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::bounded(
+    supervisor
+        .prepare_installation_for_test(&bounded_install(
             "install-sequence",
             vec!["touch installed".into()],
             5,
             32 * 1024,
-        )))
-        .await;
-    assert!(
-        matches!(response, ResponseFrame::Install(_)),
-        "{response:?}"
-    );
+        ))
+        .await
+        .unwrap();
     assert!(matches!(
         supervisor.dispatch(credential("initial")).await,
         ResponseFrame::Credential(_)
