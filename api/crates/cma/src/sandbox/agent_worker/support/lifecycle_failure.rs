@@ -505,6 +505,7 @@ impl ScopedTimeout<'_> {
                         "op_lease.phase": "",
                         "op_lease.admitted_fence": "",
                         "startup_receiver_epoch": "",
+                        "startup_open_payload": "",
                     }
                 },
             )

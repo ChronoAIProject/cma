@@ -328,6 +328,13 @@ mod lifecycle_mongo {
         assert!(snapshot.agents.is_empty());
         assert!(snapshot.worktrees.is_empty());
         assert!(effects.0.lock().unwrap().is_empty());
+        let agent_row = database
+            .collection::<Document>("agents")
+            .find_one(doc! {"_id": admitted.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!agent_row.contains_key("startup_open_payload"));
         database.drop().await.unwrap();
     }
 
@@ -377,20 +384,29 @@ mod lifecycle_mongo {
         assert_eq!(first.agents.len(), 1);
         assert_eq!(first.worktrees.len(), 1);
         assert!(effects.0.lock().unwrap().is_empty());
+        // The receiver drops a reply only when it physically executes the
+        // effect. A replay of the admitted operation returns its saved receipt.
+        harness
+            .backend
+            .lose_next_lifecycle_response(&harness.runtime, key.as_str());
         tokio::time::timeout(Duration::from_secs(15), async {
-            while harness.stored(&admitted.id).await.status == AgentStatus::Starting {
+            loop {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 coordinator.maintain().await.unwrap();
-                worker
+                let outcome = worker
                     .run_scheduled_outcome_in(&candidates[0], SystemTime::now(), &attempt, &routing)
                     .await
                     .unwrap();
+                if outcome == ScheduleOutcome::Completed {
+                    break;
+                }
             }
         })
         .await
-        .expect("the same admitted open must eventually publish Ready");
+        .expect("the admitted open must become eligible for its retry");
         let ready = harness.stored(&admitted.id).await;
         assert_eq!(ready.status, AgentStatus::Ready);
+        assert_eq!(ready.conversation.runtime_generation, Some(1));
         let replay = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert_eq!(replay.agents, first.agents);
         assert_eq!(replay.worktrees, first.worktrees);
