@@ -307,7 +307,7 @@ impl AgentOperationClaim {
             effect_key: reply.receipt.rt_op_id,
             authority_fence: reply.authority_fence,
             runtime_generation: self.context.runtime_generation,
-            conversation_id: reply.receipt.conversation_id.0,
+            conversation_id: conversation_id.to_string(),
             worktree_path: reply.receipt.resources.worktree_path,
             worktree_branch: reply.receipt.resources.branch,
             worktree_base_commit: reply.receipt.resources.base_commit,

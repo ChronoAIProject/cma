@@ -91,7 +91,10 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
     assert_eq!(proof.effect_key, replay.receipt.rt_op_id);
     assert_eq!(proof.authority_fence, replay.authority_fence);
     assert_eq!(proof.runtime_generation, claim.context.runtime_generation);
-    assert_eq!(proof.conversation_id, replay.receipt.conversation_id.0);
+    assert_eq!(
+        proof.conversation_id.as_str(),
+        replay.receipt.conversation_id.0.as_ref()
+    );
     assert_eq!(proof.worktree_path, replay.receipt.resources.worktree_path);
     assert_eq!(proof.worktree_branch, replay.receipt.resources.branch);
     assert_eq!(
