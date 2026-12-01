@@ -437,8 +437,12 @@ async fn save_progress(
     }
 }
 
-fn retry(ctx: &OperationContext) -> PhaseBError {
-    PhaseBError::RetryAfter(Duration::from_millis(250 << ctx.attempt.min(3)))
+pub(super) fn retry(ctx: &OperationContext) -> PhaseBError {
+    PhaseBError::RetryAfter(create_retry_delay(ctx.attempt))
+}
+
+fn create_retry_delay(attempt: u32) -> Duration {
+    Duration::from_millis(250 << attempt.min(3))
 }
 
 pub(in crate::sandbox) fn provider_failure(
@@ -454,5 +458,17 @@ pub(in crate::sandbox) fn provider_failure(
         retry(ctx)
     } else {
         PhaseBError::Fatal
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_retry_delay_caps_at_two_seconds_across_takeover() {
+        for (attempt, millis) in [(0, 250), (1, 500), (2, 1_000), (3, 2_000), (4, 2_000)] {
+            assert_eq!(create_retry_delay(attempt), Duration::from_millis(millis));
+        }
     }
 }

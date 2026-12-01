@@ -10,7 +10,10 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{AdapterError, RuntimeCredential, RuntimeStatusRequest, WorkspaceSource};
 
 use super::fenced_timeout::{OperationContext, OperationResource, PhaseBError};
-use super::{native_create::provider_failure, SandboxWorker};
+use super::{
+    native_create::{provider_failure, retry},
+    SandboxWorker,
+};
 use crate::sandbox::credential::CredentialMaterial;
 use crate::store::MongoSandboxStore;
 
@@ -202,14 +205,13 @@ impl SandboxWorker {
         {
             return Err(PhaseBError::CustodyLost);
         }
-        let retry = || PhaseBError::RetryAfter(std::time::Duration::from_millis(250));
         let current = store
             .read_executing_create(ctx)
             .await
-            .map_err(|_| retry())?
+            .map_err(|_| retry(ctx))?
             .ok_or(PhaseBError::CustodyLost)?;
         if current.runtime.is_none() {
-            return Err(retry());
+            return Err(retry(ctx));
         }
         let authority = material.authority.clone();
         let response = self
