@@ -203,7 +203,7 @@ done
         completed.acknowledged_payload_sha256,
         Some(Sha256::digest(terminal).into())
     );
-    bridge.terminate().await.unwrap();
+    finish_shell_fixture(&bridge).await;
 }
 
 async fn issued() -> (Bridge, CapacityRecoveryRequest) {

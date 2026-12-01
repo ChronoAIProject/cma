@@ -269,7 +269,8 @@ fn reloading_cannot_erase_work_or_uncertainty() {
 
 #[cfg(unix)]
 mod hosted_stop {
-    use crate::bridge::{publish, tests::TestDirectory, Bridge, STALE_TURN_SEAL_FLAG};
+    use crate::bridge::tests::{finish_shell_fixture, TestDirectory};
+    use crate::bridge::{publish, Bridge, STALE_TURN_SEAL_FLAG};
     use crate::manager_ownership::ManagerOwnership;
     use axum::{
         body::{to_bytes, Body},
@@ -485,7 +486,7 @@ done
             result = runtime => panic!("runtime fixture stopped: {result:?}"),
             () = exchange => {}
         }
-        bridge.terminate().await.unwrap();
+        finish_shell_fixture(&bridge).await;
     }
 
     #[tokio::test]

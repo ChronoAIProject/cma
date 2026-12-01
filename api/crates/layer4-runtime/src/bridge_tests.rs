@@ -98,8 +98,16 @@ async fn separate_bridges_have_independent_streams() {
         second_output.recv().await.unwrap(),
         Outbound::Frame(b"two".to_vec())
     );
-    first.terminate().await.unwrap();
-    second.terminate().await.unwrap();
+    finish_shell_fixture(&first).await;
+    finish_shell_fixture(&second).await;
+}
+
+pub(in crate::bridge) async fn finish_shell_fixture(bridge: &Bridge) {
+    bridge.seal_slot_ingress().await;
+    tokio::time::timeout(Duration::from_secs(2), bridge.wait_reaped())
+        .await
+        .expect("fixture shell must exit on EOF")
+        .unwrap();
 }
 
 #[tokio::test]
