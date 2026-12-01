@@ -125,38 +125,17 @@ impl Supervisor {
             RequestFrame::PrepareWorkspace(_)
             | RequestFrame::WorkspaceSetup(_)
             | RequestFrame::RemoveWorkspace(_) => unreachable!("workspace requests detach first"),
-            RequestFrame::PrepareAgentResources(request) => {
-                self.prepare_agent_resources(request.authority_fence, request.request)
-                    .await
-            }
-            RequestFrame::AddWorktree(request) => {
-                self.add_worktree(request.authority_fence, request.request)
-                    .await
-            }
-            RequestFrame::RemoveWorktree(request) => {
-                self.remove_worktree(request.authority_fence, request.request)
-                    .await
-            }
-            RequestFrame::InstallAgentSkill(request) => {
-                self.install_agent_skill(request.authority_fence, request.request)
-                    .await
-            }
-            RequestFrame::MaterializeAgentHome(request) => {
-                self.materialize_agent_home(request.authority_fence, request.request)
-                    .await
-            }
-            RequestFrame::RemoveAgentHome(request) => {
-                self.remove_agent_home(request.authority_fence, request.request)
-                    .await
-            }
-            RequestFrame::OpenAgent(request) => {
-                self.open_agent(request.authority_fence, request.request)
-                    .await
-            }
-            RequestFrame::CloseAgent(request) => {
-                self.close_agent(request.authority_fence, request.request)
-                    .await
-            }
+            RequestFrame::PrepareAgentResources(_)
+            | RequestFrame::AddWorktree(_)
+            | RequestFrame::RemoveWorktree(_)
+            | RequestFrame::InstallAgentSkill(_)
+            | RequestFrame::MaterializeAgentHome(_)
+            | RequestFrame::RemoveAgentHome(_)
+            | RequestFrame::OpenAgent(_)
+            | RequestFrame::CloseAgent(_) => Err(RuntimeError::rejected(
+                "unknown_frame",
+                "use the fenced v4 lifecycle route",
+            )),
             RequestFrame::CaptureAgent(reference) => {
                 safe_component(reference.agent_id.as_str(), "agent id")?;
                 let home = self.config.agent_home(reference.agent_id.as_str());
