@@ -343,12 +343,7 @@ impl AgentOperationService {
             // A ready child can precede the parent's final active publication.
             // Skill stores only admit an active parent; do not spin on a
             // deterministic store refusal and misreport it as an operation lock.
-            if queues
-                || !matches!(
-                    parent.status,
-                    super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating
-                )
-            {
+            if queues || parent.status != super::SandboxStatus::Active {
                 return Err(AgentOperationError::StatusConflict {
                     status: current.status,
                 });
