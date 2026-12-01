@@ -511,7 +511,8 @@ mod public_replay_tests {
 
     #[tokio::test]
     async fn owner_events_fill_the_page_past_filtered_history_using_raw_sequences() {
-        let value = sandbox();
+        let mut value = sandbox();
+        value.revision = 1;
         let id = value.id.clone();
         let store = Arc::new(InMemorySandboxStore::default());
         store.create_sandbox(value.clone()).await.unwrap();
