@@ -1,5 +1,6 @@
 use super::*;
-use crate::sandbox::{AgentStatus, AgentWorkStep, FirstMessageDelivery};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::AgentStatus;
 
 pub(super) fn validate_checkpoint_agents(
     sandbox: &Sandbox,
@@ -15,6 +16,14 @@ pub(super) fn validate_checkpoint_agents(
             "stored checkpoint agent lineage is inconsistent".into(),
         ));
     }
+    if agents.iter().any(|agent| {
+        matches!(
+            agent.status,
+            AgentStatus::Stopping | AgentStatus::Restarting | AgentStatus::Deleting
+        )
+    }) {
+        return Err(SandboxStoreError::Conflict);
+    }
     let live = agents
         .iter()
         .filter(|agent| agent.status.is_live())
@@ -25,8 +34,7 @@ pub(super) fn validate_checkpoint_agents(
                     .operation
                     .as_ref()
                     .is_some_and(|operation| operation.blocks_dispatch())
-                || agent.work.step.is_pending()
-                || agent.work.lease.is_some()
+                || !agent.work.is_settled()
                 || agent.requested_stop_reason.is_some()
             {
                 return Err(SandboxStoreError::Conflict);
@@ -75,40 +83,19 @@ pub(super) fn validate_agent_change(
         .ok_or(SandboxStoreError::SequenceConflict)?;
     let status_transition = current.status == next.status
         || current.status.transition(next.status).ok() == Some(next.status);
-    let mut expected_work = current.work.clone();
-    if current.status == AgentStatus::Paused && next.status == AgentStatus::Ready {
-        let receipt = next
-            .work
-            .receipts
-            .iter()
-            .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
-            .filter(|receipt| receipt.completed_at == appended_at)
-            .ok_or(SandboxStoreError::Conflict)?;
-        super::super::agent_work_evidence_validation::validate_histories(
-            current,
-            next,
-            appended_at,
-        )?;
-        expected_work
-            .receipts
-            .retain(|receipt| receipt.step != AgentWorkStep::OpenConversation);
-        expected_work.receipts.push(receipt.clone());
-        if current
-            .conversation
-            .first_message
-            .as_ref()
-            .is_some_and(|message| message.state == FirstMessageDelivery::Queued)
-        {
-            expected_work.schedule(AgentWorkStep::DispatchFirstMessage, appended_at.into());
-        } else if current
-            .work
-            .live_skills
-            .last()
-            .is_some_and(|skill| skill.status == crate::sandbox::AgentSkillInstallStatus::Pending)
-        {
-            expected_work.schedule(AgentWorkStep::InstallSkill, appended_at.into());
-        }
+    if current.status == AgentStatus::Paused
+        && next.status == AgentStatus::Ready
+        && sandbox.in_flight_operation().is_none_or(|lease| {
+            !matches!(
+                lease.op_kind,
+                MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+            ) || lease.phase != OpExecPhase::Executing
+        })
+    {
+        return Err(SandboxStoreError::Conflict);
     }
+    // Reattachment preserves the receipt for the original Open. The parent
+    // writer commits the replacement attachment under its own runtime fence.
     if change.logs.len() > MAX_AGENT_LOG_BATCH_SIZE
         || actual_last_seq != current.conversation.last_seq
         || change.expected_revision != current.revision
@@ -119,9 +106,8 @@ pub(super) fn validate_agent_change(
         || !current.status.is_live()
         || !next.status.is_live()
         || !status_transition
-        || expected_work != next.work
-        || current.work.step.is_pending()
-        || current.work.lease.is_some()
+        || current.work != next.work
+        || !current.work.is_settled()
         || current.requested_stop_reason.is_some()
         || next.updated_at != appended_at
         || !agent_identity_fields_match(current, next)

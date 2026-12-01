@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
 fn fixture() -> SandboxHierarchyRecord {
@@ -31,7 +32,7 @@ fn fixture() -> SandboxHierarchyRecord {
     let mut agent = agent(&workspace, &worktree, "agent");
     agent.status = AgentStatus::Deleted;
     agent.deleted_at = Some(NOW.into());
-    agent.work.step = AgentWorkStep::None;
+    agent.work = AgentWorkState::settled(NOW.into());
     SandboxHierarchyRecord {
         sandbox: parent,
         workspaces: vec![workspace],
@@ -66,14 +67,14 @@ fn ledger_retirement_preserves_live_unknown_and_unsettled_resources() {
         match case {
             0 => value.agents[0].status = AgentStatus::Stopped,
             1 => value.agents[0].deleted_at = None,
-            2 => value.agents[0].work.step = AgentWorkStep::RemoveHome,
-            3 => {
-                value.agents[0].work.lease = Some(AgentWorkLease {
-                    holder: "fixture-worker".into(),
-                    fence: 1,
-                    expires_at: NOW.into(),
-                })
-            }
+            2 => value.agents[0].status = AgentStatus::Deleting,
+            3 => value.agents[0].hydrate_operation_lease(ActiveOpLease::successor(
+                None,
+                "fixture-delete".into(),
+                MajorOpKind::DeleteAgent,
+                "fixture-worker".into(),
+                i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+            )),
             4 => value.worktrees[0].status = WorktreeStatus::Ready,
             5 => value.worktrees[0].agent_id = None,
             6 => value.agents.clear(),
@@ -130,11 +131,10 @@ fn ledger_retirement_keeps_debt_pending_skill_turn_queue_and_cooldown() {
         let mut value = fixture();
         let agent = &mut value.agents[0];
         match case {
-            0 => agent.work.cleanup_debt.push(AgentCleanupDebt {
-                step: AgentWorkStep::RemoveHome,
-                operation_id: "fixture-removal".into(),
-                request_sha256: "a".repeat(64),
-            }),
+            0 => agent.work.cleanup_debt.push(AgentCleanupDebt::worktree(
+                "fixture-removal".into(),
+                "a".repeat(64),
+            )),
             1 => agent.work.live_skills.push(AgentSkillInstallation::new(
                 crate::profiles::SkillRef {
                     source: crate::profiles::SkillSource::Ornn,

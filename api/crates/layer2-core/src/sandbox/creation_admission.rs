@@ -9,10 +9,15 @@ impl WorkspaceAdmissionKind {
         match self {
             Self::Manual | Self::Trigger | Self::Lifecycle => sandbox.accepts_creation_admission(),
             Self::SandboxProfile => {
-                ((sandbox.status == SandboxStatus::Provisioning && sandbox.runtime.is_some())
-                    || matches!(&sandbox.origin, super::SandboxOrigin::Lifecycle { operation_id }
-                        if sandbox.accepts_lifecycle_bootstrap(operation_id)))
-                    && sandbox.lifecycle.checkpoint_capture.is_none()
+                if sandbox.lifecycle.checkpoint_capture.is_some() {
+                    return false;
+                }
+                match &sandbox.origin {
+                    super::SandboxOrigin::Lifecycle { operation_id } => {
+                        sandbox.accepts_lifecycle_bootstrap(operation_id)
+                    }
+                    _ => sandbox.status == SandboxStatus::Provisioning && sandbox.runtime.is_some(),
+                }
             }
         }
     }

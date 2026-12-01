@@ -135,7 +135,6 @@ fn complete_workspace_evidence_refuses_work_failure_and_foreign_authority() {
     use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
     use crate::sandbox::{
         WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkLease, WorkspaceWorkState,
-        WorkspaceWorkStep,
     };
     let mut held = snapshot();
     held.workspaces.push(Workspace {
@@ -182,7 +181,7 @@ fn complete_workspace_evidence_refuses_work_failure_and_foreign_authority() {
             }
             1 => {
                 workspace.status = WorkspaceStatus::Removing;
-                workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
+                workspace.work = WorkspaceWorkState::pending(NOW.into());
             }
             2 => {
                 workspace.work.next_fence = 2;
