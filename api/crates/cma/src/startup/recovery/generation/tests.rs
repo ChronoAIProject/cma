@@ -404,7 +404,7 @@ pub(in crate::startup::recovery) fn test_runtime_role(
     database: &str,
     omit_ledger: bool,
 ) -> mongodb::bson::Document {
-    use cma_service_migrations::lifecycle_v2 as migration;
+    use cma_service_migrations::atomic_lifecycle as migration;
 
     use mongodb::bson::Document;
 
