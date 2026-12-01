@@ -123,25 +123,25 @@ impl AgentWorkerStore for InMemorySandboxStore {
         renew: Option<&ActiveOpLease>,
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
         let mut state = self.lock();
-        let current = (|| {
+        Ok((|| {
             let now = startup::millis(std::time::SystemTime::now());
             if !startup::current_hierarchy(&state, claim) {
                 return None;
             }
             let startup = state.agent_startup.get_mut(&claim.agent.id)?;
+            let receiver_matches = startup.receiver_matches(claim);
             let lease = startup.lease.as_mut()?;
-            if !startup::lease_matches(lease, &claim.lease) || lease.lease_until_ms <= now {
+            if !receiver_matches
+                || !startup::lease_matches(lease, &claim.lease)
+                || lease.lease_until_ms <= now
+            {
                 return None;
             }
-            if let Some(renew) = renew {
-                if renew != lease {
-                    return None;
-                }
-                *lease = lease.renew(now)?;
+            if let Some(expected) = renew {
+                *lease = (expected == &*lease).then(|| lease.renew(now)).flatten()?;
             }
             Some(lease.clone())
-        })();
-        Ok(current)
+        })())
     }
 
     async fn publish_startup_ready(
