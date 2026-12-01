@@ -1,5 +1,8 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import type { SandboxLifecycle } from '../instances/lifecycle.js';
+import type { SandboxStatus } from '../instances/types.js';
 import { sandboxLifecycle, workspaceDetail } from '../../api/rest/hierarchy';
 import { Administration } from '../admin/index.js';
 import { object, text } from '../schema';
@@ -152,27 +155,29 @@ describe('Sandbox hierarchy resources', () => {
       agent_count: 0,
       workspaces: [],
     };
-    for (const [status, opKind, phase] of [
-      ['provisioning', 'claim_prepared_sandbox', 'executing'],
-      ['provisioning', 'provision_sandbox', 'executing'],
-      ['pausing', 'pause_sandbox', 'executing'],
-      ['reviving', 'revive_sandbox', 'fencing_rollback'],
-      ['rotating', 'update_sandbox_image', 'fencing_rollback'],
-      ['retiring', 'retire_sandbox', 'executing'],
-    ]) {
-      const lifecycle = {
-        pause: { allowed: false, reason: 'work_in_progress' },
-        revive: { allowed: false, reason: 'not_paused' },
-        operation: { op_id: 'operation-one', op_kind: opKind, phase },
-      };
+    const observations = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../../api/crates/layer1-public/tests/fixtures/sandbox-lifecycle-observations.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ) as (Partial<SandboxLifecycle> & { status: SandboxStatus })[];
+    for (const { status, ...fields } of observations) {
+      const lifecycle = { pause: { allowed: false }, revive: { allowed: false }, ...fields };
       test.answer({ ...base, status, lifecycle });
       const observed = (await test.client.sandboxes.read(sandbox.id)).lifecycle;
       expect(observed).toEqual(lifecycle);
-      expect(sandboxLifecycle(observed)?.operation).toEqual({
-        opId: 'operation-one',
-        opKind,
-        phase,
-      });
+      const operation = fields.operation;
+      const view = sandboxLifecycle(observed);
+      expect(view?.operation).toEqual(
+        operation && {
+          opId: operation.op_id,
+          opKind: operation.op_kind,
+          phase: operation.phase,
+        },
+      );
     }
     test.answer(base);
     expect((await test.client.sandboxes.read(sandbox.id)).lifecycle).toBeUndefined();
@@ -261,10 +266,10 @@ describe('Sandbox hierarchy resources', () => {
           phase: 'fencing_rollback',
         },
         result: {
-          state: 'failed',
-          code: 'runtime_update_parked',
+          state: 'recoverable_pending',
+          code: 'runtime_update_stalled',
           operation_id: 'update-one',
-          continuing: false,
+          continuing: true,
           actions: ['observe'],
         },
       },
@@ -272,7 +277,7 @@ describe('Sandbox hierarchy resources', () => {
     const detail = await admin.readSandbox(sandbox.id);
     expect(sandboxLifecycle(detail.lifecycle)).toMatchObject({
       operation: { opId: 'update-one', opKind: 'update_sandbox_image', phase: 'fencing_rollback' },
-      result: { operationId: 'update-one', state: 'failed', continuing: false },
+      result: { operationId: 'update-one', state: 'recoverable_pending', continuing: true },
     });
   });
 

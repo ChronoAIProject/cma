@@ -17,8 +17,9 @@ pub use workspace_source::WorkspaceSourceView;
 mod lifecycle;
 pub use lifecycle::{
     SandboxBackgroundSaveView, SandboxCheckpointView, SandboxInterruptionView,
-    SandboxLifecycleEligibilityView, SandboxLifecycleOperationView, SandboxLifecycleResultView,
-    SandboxLifecycleView,
+    SandboxLifecycleBlockerView, SandboxLifecycleEligibilityView,
+    SandboxLifecycleOperationKindView, SandboxLifecycleOperationPhaseView,
+    SandboxLifecycleOperationView, SandboxLifecycleResultView, SandboxLifecycleView,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

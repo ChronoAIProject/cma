@@ -1,5 +1,3 @@
-use std::time::{Duration, UNIX_EPOCH};
-
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxCheckpointCapturePhase, SandboxLifecycleBlocker};
 use serde::Serialize;
@@ -9,15 +7,34 @@ use utoipa::ToSchema;
 pub struct SandboxLifecycleEligibilityView {
     pub allowed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<String>)]
-    pub reason: Option<SandboxLifecycleBlocker>,
+    pub reason: Option<SandboxLifecycleBlockerView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxLifecycleBlockerView {
+    NotActive,
+    NotPaused,
+    CheckpointInProgress,
+    WorkInProgress,
+}
+
+impl From<SandboxLifecycleBlocker> for SandboxLifecycleBlockerView {
+    fn from(value: SandboxLifecycleBlocker) -> Self {
+        match value {
+            SandboxLifecycleBlocker::NotActive => Self::NotActive,
+            SandboxLifecycleBlocker::NotPaused => Self::NotPaused,
+            SandboxLifecycleBlocker::CheckpointInProgress => Self::CheckpointInProgress,
+            SandboxLifecycleBlocker::WorkInProgress => Self::WorkInProgress,
+        }
+    }
 }
 
 impl From<Result<(), SandboxLifecycleBlocker>> for SandboxLifecycleEligibilityView {
     fn from(value: Result<(), SandboxLifecycleBlocker>) -> Self {
         Self {
             allowed: value.is_ok(),
-            reason: value.err(),
+            reason: value.err().map(Into::into),
         }
     }
 }
@@ -40,38 +57,50 @@ pub struct SandboxBackgroundSaveView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(tag = "purpose", rename_all = "snake_case")]
-pub enum SandboxLifecycleOperationView {
-    Pause {
-        #[schema(value_type = String)]
-        phase: OpExecPhase,
-        started_at: String,
-    },
-    Revive {
-        #[schema(value_type = String)]
-        phase: OpExecPhase,
-        started_at: String,
-    },
-    #[serde(rename = "image_rotation")]
-    UpdateImage {
-        #[schema(value_type = String)]
-        phase: OpExecPhase,
-        started_at: String,
-    },
+pub struct SandboxLifecycleOperationView {
+    pub op_id: String,
+    pub op_kind: SandboxLifecycleOperationKindView,
+    pub phase: SandboxLifecycleOperationPhaseView,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxLifecycleOperationKindView {
+    ClaimPreparedSandbox,
+    ProvisionSandbox,
+    PauseSandbox,
+    ReviveSandbox,
+    UpdateSandboxImage,
+    RetireSandbox,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxLifecycleOperationPhaseView {
+    Executing,
+    FencingRollback,
 }
 
 impl SandboxLifecycleOperationView {
     fn from_lease(lease: &ActiveOpLease) -> Option<Self> {
-        let phase = lease.phase;
-        let budget_ms = i64::try_from(lease.op_kind.hard_deadline().as_millis()).ok()?;
-        let admitted_ms = u64::try_from(lease.deadline_at_ms.checked_sub(budget_ms)?).ok()?;
-        let started_at =
-            layer2_core::rfc3339_at(UNIX_EPOCH.checked_add(Duration::from_millis(admitted_ms))?);
-        Some(match lease.op_kind {
-            MajorOpKind::PauseSandbox => Self::Pause { phase, started_at },
-            MajorOpKind::ReviveSandbox => Self::Revive { phase, started_at },
-            MajorOpKind::UpdateSandboxImage => Self::UpdateImage { phase, started_at },
+        use SandboxLifecycleOperationKindView as Kind;
+        use SandboxLifecycleOperationPhaseView as Phase;
+        let op_kind = match lease.op_kind {
+            MajorOpKind::ClaimPreparedSandbox => Kind::ClaimPreparedSandbox,
+            MajorOpKind::ProvisionSandbox => Kind::ProvisionSandbox,
+            MajorOpKind::PauseSandbox => Kind::PauseSandbox,
+            MajorOpKind::ReviveSandbox => Kind::ReviveSandbox,
+            MajorOpKind::UpdateSandboxImage => Kind::UpdateSandboxImage,
+            MajorOpKind::RetireSandbox => Kind::RetireSandbox,
             _ => return None,
+        };
+        Some(Self {
+            op_id: lease.op_id.clone(),
+            op_kind,
+            phase: match lease.phase {
+                OpExecPhase::Executing => Phase::Executing,
+                OpExecPhase::FencingRollback => Phase::FencingRollback,
+            },
         })
     }
 }

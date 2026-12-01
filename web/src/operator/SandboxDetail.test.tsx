@@ -109,12 +109,9 @@ describe('SandboxDetail Always on control', () => {
 });
 
 describe('SandboxDetail lifecycle status presentation', () => {
-  it.each([
-    ['update_sandbox_image', 'rotating'],
-    ['revive_sandbox', 'reviving'],
-  ] as const)(
-    'shows Runtime update needs attention for parked %s instead of raw status',
-    async (opKind, status) => {
+  it.each(['active', 'paused'] as const)(
+    'shows Runtime update needs attention after rollback to %s',
+    async (status) => {
       const client = operatorClient();
       const parked: AdminSandboxDetail = {
         ...detail,
@@ -122,11 +119,10 @@ describe('SandboxDetail lifecycle status presentation', () => {
         lifecycle: {
           pause: { allowed: false },
           revive: { allowed: false },
-          operation: { op_id: 'current', op_kind: opKind, phase: 'executing' },
           result: {
             state: 'failed',
             code: 'runtime_update_parked',
-            operation_id: 'current',
+            operation_id: 'settled-update',
             started_at: now,
             continuing: false,
             actions: ['observe'],

@@ -199,12 +199,12 @@ async fn response(router: &Router, request: Request<Body>) -> (StatusCode, Heade
     (status, headers, body)
 }
 
-async fn json_response(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
+pub(super) async fn json_response(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
     let (status, _, body) = response(router, request).await;
     (status, serde_json::from_slice(&body).unwrap())
 }
 
-fn authenticated(
+pub(super) fn authenticated(
     method: Method,
     path: &str,
     body: Option<Value>,
@@ -315,7 +315,12 @@ fn sandbox_content(max_workspaces: u8) -> SandboxProfileContent {
     }
 }
 
-fn stored_sandbox(id: &str, owner: &str, status: SandboxStatus, max_workspaces: u8) -> Sandbox {
+pub(super) fn stored_sandbox(
+    id: &str,
+    owner: &str,
+    status: SandboxStatus,
+    max_workspaces: u8,
+) -> Sandbox {
     Sandbox {
         id: SandboxId(id.into()),
         owner: SubjectId::new(owner),
@@ -474,7 +479,7 @@ fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str) -> Agent {
     agent
 }
 
-fn failed_runtime_update_sandbox(id: &str, status: SandboxStatus) -> Sandbox {
+pub(super) fn failed_runtime_update_sandbox(id: &str, status: SandboxStatus) -> Sandbox {
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
     use layer2_core::sandbox::{
         SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, TypedFailure,
