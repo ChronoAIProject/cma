@@ -6,9 +6,7 @@ async fn fixture() -> (
     RuntimeHandle,
     OpenAgentCompleteResponse,
 ) {
-    let backend = CorruptingBackend::default();
-    let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
-    let (handle, receiver) = provision(&adapter).await;
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
     adapter
         .bootstrap_runtime(&handle, &bootstrap_request(&receiver))
         .await

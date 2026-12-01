@@ -197,22 +197,27 @@ fn envelope<T>(
     )
 }
 
-async fn provision(adapter: &CodexAdapter) -> (RuntimeHandle, RuntimeIdentity) {
-    let handle = adapter
+async fn corrupting_fixture() -> (
+    CorruptingBackend,
+    CodexAdapter,
+    RuntimeHandle,
+    RuntimeIdentity,
+) {
+    let (_, inner, handle, receiver) = super::memory::lifecycle_tests::fixture().await;
+    let backend = CorruptingBackend {
+        inner,
+        ..Default::default()
+    };
+    let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
+    let adopted = adapter
         .provision(&SandboxSpec {
-            sandbox_id: "sandbox-receipt-validation".into(),
+            sandbox_id: receiver.sandbox_id.clone(),
             ..SandboxSpec::default()
         })
         .await
         .unwrap();
-    let status = adapter.runtime_status(&handle).await.unwrap();
-    let receiver = RuntimeIdentity {
-        sandbox_id: status.sandbox_id,
-        generation: status.generation,
-        home_identity: status.home_identity,
-        boot_id: status.boot_id,
-    };
-    (handle, receiver)
+    assert_eq!(adopted, handle);
+    (backend, adapter, handle, receiver)
 }
 
 fn bootstrap_request(receiver: &RuntimeIdentity) -> BootstrapRuntimeRequest {
@@ -256,7 +261,7 @@ pub(super) fn open_request(receiver: &RuntimeIdentity) -> OpenAgentCompleteReque
     )
 }
 
-fn attachment(receipt: &OpenAgentCompleteReceipt) -> AgentOpenRequest {
+pub(super) fn attachment(receipt: &OpenAgentCompleteReceipt) -> AgentOpenRequest {
     AgentOpenRequest::new(
         receipt.rt_op_id.clone(),
         RuntimeOptions {
@@ -271,9 +276,7 @@ fn attachment(receipt: &OpenAgentCompleteReceipt) -> AgentOpenRequest {
 
 #[tokio::test]
 async fn hosted_adapter_rejects_semantically_corrupt_runtime_receipts() {
-    let backend = CorruptingBackend::default();
-    let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
-    let (handle, receiver) = provision(&adapter).await;
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
     let bootstrap = bootstrap_request(&receiver);
 
     *backend.next.lock().unwrap() = Some(Corruption::WorkspacePath);
@@ -286,7 +289,7 @@ async fn hosted_adapter_rejects_semantically_corrupt_runtime_receipts() {
     let initialize = envelope(
         &receiver,
         1,
-        Some("secondary-id"),
+        None,
         InitializeWorkspacePayload {
             rt_op_id: operation_id("initialize"),
             workspace: workspace("secondary-id", "secondary"),
@@ -365,7 +368,7 @@ async fn hosted_adapter_rejects_semantically_corrupt_runtime_receipts() {
     let remove = envelope(
         &receiver,
         1,
-        Some("secondary-id"),
+        None,
         RemoveWorkspacePayload {
             rt_op_id: operation_id("remove"),
             workspace_id: "secondary-id".into(),
@@ -380,9 +383,7 @@ async fn hosted_adapter_rejects_semantically_corrupt_runtime_receipts() {
 
 #[tokio::test]
 async fn higher_fence_retries_recover_lost_mutation_responses_without_duplicate_effects() {
-    let backend = CorruptingBackend::default();
-    let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
-    let (handle, receiver) = provision(&adapter).await;
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
     adapter
         .bootstrap_runtime(&handle, &bootstrap_request(&receiver))
         .await
@@ -413,9 +414,7 @@ async fn higher_fence_retries_recover_lost_mutation_responses_without_duplicate_
 
 #[tokio::test]
 async fn corrupt_outer_fences_are_rejected_and_higher_retries_do_not_repeat_effects() {
-    let backend = CorruptingBackend::default();
-    let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
-    let (handle, receiver) = provision(&adapter).await;
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
     adapter
         .bootstrap_runtime(&handle, &bootstrap_request(&receiver))
         .await

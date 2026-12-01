@@ -1,8 +1,16 @@
 use crate::wire::{ResponseFrame, WireFailure, WireOperation};
 use crate::AdapterError;
 
-pub(super) fn response_operation(response: &ResponseFrame) -> WireOperation {
-    match response {
+struct ReceivedControlOperation(Option<WireOperation>);
+
+impl PartialEq<WireOperation> for ReceivedControlOperation {
+    fn eq(&self, expected: &WireOperation) -> bool {
+        self.0.as_ref() == Some(expected)
+    }
+}
+
+pub(super) fn response_operation(response: &ResponseFrame) -> impl PartialEq<WireOperation> {
+    let operation = match response {
         ResponseFrame::Browser(_) => WireOperation::Browser,
         ResponseFrame::BrowserControl(_) => WireOperation::BrowserControl,
         ResponseFrame::UploadAgentAttachment(_) => WireOperation::UploadAgentAttachment,
@@ -16,7 +24,11 @@ pub(super) fn response_operation(response: &ResponseFrame) -> WireOperation {
         ResponseFrame::ToolProxyStatus(_) => WireOperation::ToolProxyStatus,
         ResponseFrame::Resources(_) => WireOperation::Resources,
         ResponseFrame::Failure(failure) => failure.operation,
-    }
+        // Reject legacy responses while A1 removes their wire declarations.
+        #[allow(unreachable_patterns)]
+        _ => return ReceivedControlOperation(None),
+    };
+    ReceivedControlOperation(Some(operation))
 }
 
 pub(super) fn failure_error(failure: WireFailure) -> AdapterError {
@@ -105,6 +117,8 @@ pub(super) const fn operation_name(operation: WireOperation) -> &'static str {
         WireOperation::RuntimeStatus => "runtime status",
         WireOperation::ToolProxyStatus => "runtime tool endpoint status",
         WireOperation::Resources => "resources",
+        #[allow(unreachable_patterns)]
+        _ => "unsupported runtime control",
     }
 }
 
