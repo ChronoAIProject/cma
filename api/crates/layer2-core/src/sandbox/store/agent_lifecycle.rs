@@ -146,7 +146,7 @@ pub use publication::{
 #[derive(Clone)]
 pub(super) struct MemoryAgentStartup {
     pub lease: ActiveOpLease,
-    pub first_command: Option<(FirstMessageRecord, AdmittedAgentCommand)>,
+    pub first_command: Option<(String, FirstMessageRecord, AdmittedAgentCommand)>,
     pub publication: Option<AgentStartupReady>,
 }
 
@@ -203,7 +203,6 @@ pub trait AgentWorkerStore: Send + Sync {
             "scoped startup discovery is unsupported",
         ))
     }
-
     async fn claim_in(
         &self,
         _scope: &WorkScope<'_>,
@@ -213,7 +212,6 @@ pub trait AgentWorkerStore: Send + Sync {
     ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
         Err(SandboxStoreError::InvalidTransaction("scoped startup claim is unsupported").into())
     }
-
     async fn startup_custody(
         &self,
         _claim: &AgentStartupClaim,
@@ -221,7 +219,6 @@ pub trait AgentWorkerStore: Send + Sync {
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction("startup custody"))
     }
-
     /// Publish a verified startup and release its original command atomically.
     async fn publish_startup_ready(
         &self,
