@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use sha2::{Digest, Sha256};
 
 use super::super::deployment::provider_request_identity;
-use super::{InMemoryHostedBackend, MemoryRuntime};
+use super::{HostedMutation, InMemoryHostedBackend, MemoryRuntime, WorkspaceRecoveryRequests};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4::{
     BootstrapRuntimeRequest, InstallSkillRequest, PreparedAgentResources, PublishedWorkspace,
@@ -191,6 +191,22 @@ impl InMemoryHostedBackend {
         self.install_skill_requests
             .get()
             .map(|requests| requests.0.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
+    /// Record subsequent restore and workspace initialization requests in backend entry order.
+    /// Restore requests contain credentials and should only be recorded in tests.
+    #[doc(hidden)]
+    pub fn record_workspace_recovery_requests(&self) {
+        self.workspace_recovery_requests
+            .get_or_init(WorkspaceRecoveryRequests::default);
+    }
+
+    #[doc(hidden)]
+    pub fn workspace_recovery_requests(&self) -> Vec<(RuntimeHandle, HostedMutation)> {
+        self.workspace_recovery_requests
+            .get()
+            .map(|requests| requests.lock().unwrap().clone())
             .unwrap_or_default()
     }
 

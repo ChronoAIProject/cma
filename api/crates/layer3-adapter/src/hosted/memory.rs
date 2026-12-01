@@ -73,6 +73,8 @@ struct MemoryRuntime {
     purged_slots: BTreeSet<AgentSlot>,
 }
 
+type WorkspaceRecoveryRequests = StdMutex<Vec<(RuntimeHandle, HostedMutation)>>;
+
 /// Deterministic hosted backend with no filesystem or network effects.
 #[derive(Clone, Default)]
 pub struct InMemoryHostedBackend {
@@ -82,6 +84,7 @@ pub struct InMemoryHostedBackend {
     requests: Arc<Mutex<Vec<(RuntimeHandle, RequestFrame)>>>,
     credential_requests: Arc<OnceLock<CredentialRequests>>,
     install_skill_requests: Arc<OnceLock<InstallSkillRequests>>,
+    workspace_recovery_requests: Arc<OnceLock<WorkspaceRecoveryRequests>>,
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,
     lost_lifecycle_responses: Arc<OnceLock<LostLifecycleResponses>>,
@@ -289,6 +292,12 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::InitializeWorkspaceRequest,
     ) -> crate::Result<lifecycle::InitializeWorkspaceResponse> {
+        if let Some(requests) = self.workspace_recovery_requests.get() {
+            requests.lock().unwrap().push((
+                handle.clone(),
+                HostedMutation::InitializeWorkspace(request.clone()),
+            ));
+        }
         self.mutate(
             handle,
             MutationScope::Workspace(request.request.workspace.workspace_id.clone()),
@@ -363,6 +372,12 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::RestoreAndReopenBatchRequest,
     ) -> crate::Result<lifecycle::RestoreAndReopenBatchResponse> {
+        if let Some(requests) = self.workspace_recovery_requests.get() {
+            requests.lock().unwrap().push((
+                handle.clone(),
+                HostedMutation::RestoreAndReopen(request.clone()),
+            ));
+        }
         self.mutate(
             handle,
             MutationScope::Runtime,
