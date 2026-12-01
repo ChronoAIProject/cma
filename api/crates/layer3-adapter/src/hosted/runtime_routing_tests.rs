@@ -56,16 +56,6 @@ impl HostedBackend for RecoveryBackend {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         unreachable!("inspection cannot use the supervisor control API")
     }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        unreachable!("inspection cannot open an agent")
-    }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
         unreachable!("inspection cannot delete a runtime")
     }
