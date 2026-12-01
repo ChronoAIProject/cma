@@ -450,6 +450,7 @@ pub(super) async fn apply(
             session,
             &aggregate,
             &current,
+            sandbox,
             &mut fields,
         )
         .await?;

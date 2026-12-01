@@ -1,7 +1,8 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{ProviderObjectVersion, QuiescenceTarget};
-use layer2_core::profiles::{content_digest, WorkspaceProfileSnapshot};
-use layer2_core::sandbox::{Sandbox, SandboxOrigin, WorkspaceOrigin};
+use crate::store::sandboxes::{read_admitted_workspace_profile, valid_admitted_workspace_profile};
+use layer2_core::profiles::WorkspaceProfileSnapshot;
+use layer2_core::sandbox::Sandbox;
 use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use mongodb::bson::{self, Bson, Document};
 
@@ -24,77 +25,171 @@ pub(super) fn launch_repair_epoch(
     previous.checked_add(1).ok_or(SandboxStoreError::Conflict)
 }
 
-#[derive(serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+const LAUNCH_WORKSPACE_LINEAGE: &str = "op_create_workspace_lineage";
+const LAUNCH_ADDITIONAL_WORKSPACES: &str = "op_create_additional_workspaces";
+
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct LaunchWorkspacePin {
     id: WorkspaceId,
     profile: WorkspaceProfileSnapshot,
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceAdmissionLineage {
+    op_id: String,
+    originating_fence: u64,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct AdditionalLaunchWorkspace {
+    index: u16,
+    id: WorkspaceId,
+    profile: WorkspaceProfileSnapshot,
+}
+
+fn workspace_conflict() -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Conflict)
+}
+
+fn workspace_corrupt(error: impl std::fmt::Display) -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+}
+
+fn workspace_id(keys: &DeterministicKeyTree, action: &str) -> WorkspaceId {
+    WorkspaceId(format!("wks_{}", keys.supervisor_operation_key(action)))
+}
+
 pub(super) async fn qualify_launch_workspace(
     store: &MongoSandboxStore,
     session: &mut mongodb::ClientSession,
     row: &Document,
-    sandbox: &Sandbox,
+    current: &Sandbox,
+    next: &Sandbox,
     fields: &mut Document,
 ) -> Result<(), ApplyError> {
-    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    let SandboxOrigin::Trigger { launch_id } = &sandbox.origin else {
-        return Err(conflict());
+    let predecessor = current.operation_lease();
+    let successor = next.operation_lease().ok_or_else(workspace_conflict)?;
+    let lineage: WorkspaceAdmissionLineage = match row.get(LAUNCH_WORKSPACE_LINEAGE) {
+        Some(stored) if predecessor.is_some() => {
+            bson::deserialize_from_bson(stored.clone()).map_err(workspace_corrupt)?
+        }
+        Some(_) => return Err(workspace_conflict()),
+        None => match predecessor {
+            Some(lease) => WorkspaceAdmissionLineage {
+                op_id: lease.op_id.clone(),
+                originating_fence: lease.originating_fence(),
+            },
+            None => WorkspaceAdmissionLineage {
+                op_id: format!("create:{}", current.id),
+                originating_fence: 1,
+            },
+        },
     };
-    let pinned: Option<LaunchWorkspacePin> = row
-        .get(LAUNCH_WORKSPACE_PIN)
-        .map(|value| bson::deserialize_from_bson(value.clone()))
+    if lineage.op_id.is_empty()
+        || lineage.originating_fence == 0
+        || predecessor.is_some_and(|lease| lineage.originating_fence > lease.originating_fence())
+    {
+        return Err(workspace_conflict());
+    }
+    let original = DeterministicKeyTree::new(
+        current.id.as_str(),
+        &lineage.op_id,
+        lineage.originating_fence,
+    );
+    let default_id = workspace_id(&original, "default-workspace");
+    let references = &current.profile.content.workspace_profiles;
+    let pin: LaunchWorkspacePin = match row.get(LAUNCH_WORKSPACE_PIN) {
+        Some(stored) => bson::deserialize_from_bson(stored.clone()).map_err(workspace_corrupt)?,
+        None if predecessor.is_some() => LaunchWorkspacePin {
+            id: default_id.clone(),
+            profile: read_admitted_workspace_profile(
+                store,
+                &mut *session,
+                references.first().ok_or_else(workspace_conflict)?,
+            )
+            .await?,
+        },
+        None => return Err(workspace_conflict()),
+    };
+    if pin.id != default_id || !valid_admitted_workspace_profile(&pin.profile, references.first()) {
+        return Err(workspace_conflict());
+    }
+
+    let prior: Option<Vec<AdditionalLaunchWorkspace>> = row
+        .get(LAUNCH_ADDITIONAL_WORKSPACES)
+        .map(|stored| bson::deserialize_from_bson(stored.clone()))
         .transpose()
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let retained = store
+        .map_err(workspace_corrupt)?;
+    let later = references.iter().skip(1);
+    if prior
+        .as_ref()
+        .is_some_and(|items| items.len() != later.len())
+    {
+        return Err(workspace_conflict());
+    }
+    let prior_keys = predecessor
+        .map(|lease| lease.effect_keys(current.id.as_str()))
+        .unwrap_or_else(|| original.clone());
+    let keys = successor.effect_keys(current.id.as_str());
+    let mut reservations = Vec::with_capacity(later.len());
+    for (offset, reference) in later.enumerate() {
+        let index = u16::try_from(offset + 1).map_err(workspace_corrupt)?;
+        let action = format!("profile-workspace-{index}");
+        let profile = if let Some(saved) = prior.as_ref().and_then(|items| items.get(offset)) {
+            if saved.index != index || saved.id != workspace_id(&prior_keys, &action) {
+                return Err(workspace_conflict());
+            }
+            saved.profile.clone()
+        } else {
+            read_admitted_workspace_profile(store, &mut *session, reference).await?
+        };
+        if !valid_admitted_workspace_profile(&profile, Some(reference)) {
+            return Err(workspace_conflict());
+        }
+        reservations.push(AdditionalLaunchWorkspace {
+            index,
+            id: workspace_id(&keys, &action),
+            profile,
+        });
+    }
+
+    // Phase C inserts these rows. An existing row at a reserved ID or profile
+    // index would prevent that publication, regardless of the Launch's separate Workspace.
+    let mut reserved_ids = vec![pin.id.as_str().to_owned()];
+    for item in &reservations {
+        let action = format!("profile-workspace-{}", item.index);
+        reserved_ids.push(item.id.as_str().to_owned());
+        reserved_ids.push(workspace_id(&prior_keys, &action).0);
+        reserved_ids.push(workspace_id(&original, &action).0);
+    }
+    let reserved_indices = reservations
+        .iter()
+        .map(|item| i32::from(item.index))
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    if store
         .workspaces
-        .find_one(doc! {
-            "sandbox_id": sandbox.id.as_str(),
-            "origin_type": "trigger",
-            "origin_launch_id": launch_id,
-        })
+        .find_one(doc! { "$or": [
+            { "_id": { "$in": reserved_ids } },
+            { "sandbox_id": current.id.as_str(), "origin_type": "sandbox_profile",
+              "origin_index": { "$in": reserved_indices } },
+        ] })
+        .projection(doc! { "_id": 1 })
         .session(session)
         .await
         .map_err(ApplyError::Driver)?
-        .as_ref()
-        .map(read_workspace)
-        .transpose()
-        .map_err(ApplyError::Domain)?;
-    let retained = retained
-        .map(|workspace| {
-            if workspace.owner != sandbox.owner
-                || workspace.sandbox_id != sandbox.id
-                || workspace.removed_at.is_some()
-                || !matches!(&workspace.origin, WorkspaceOrigin::Trigger { launch_id: id } if id == launch_id)
-            {
-                return Err(conflict());
-            }
-            Ok(LaunchWorkspacePin { id: workspace.id, profile: workspace.profile })
-        })
-        .transpose()?;
-    let pin = match (pinned, retained) {
-        (Some(pin), Some(retained)) if pin != retained => return Err(conflict()),
-        (Some(pin), _) | (None, Some(pin)) => pin,
-        (None, None) => return Err(conflict()),
-    };
-    if !pin
-        .id
-        .as_str()
-        .strip_prefix("wks_")
-        .is_some_and(|id| !id.is_empty())
-        || pin.profile.id.as_str().is_empty()
-        || pin.profile.revision == 0
-        || pin.profile.content.validate().is_err()
-        || content_digest(&pin.profile.content).ok().as_ref() != Some(&pin.profile.digest)
+        .is_some()
     {
-        return Err(conflict());
+        return Err(workspace_conflict());
     }
-    fields.insert(
-        LAUNCH_WORKSPACE_PIN,
-        bson::serialize_to_document(&pin)
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?,
-    );
+    fields.extend(doc! {
+        LAUNCH_WORKSPACE_PIN: bson::serialize_to_document(&pin).map_err(workspace_corrupt)?,
+        LAUNCH_WORKSPACE_LINEAGE: bson::serialize_to_document(&lineage).map_err(workspace_corrupt)?,
+        LAUNCH_ADDITIONAL_WORKSPACES: bson::serialize_to_bson(&reservations).map_err(workspace_corrupt)?,
+    });
     Ok(())
 }
 
