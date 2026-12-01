@@ -313,8 +313,8 @@ jobs:
         env:
           CMA_ASYNC_STATUS_EVIDENCE_DIR: "${{ runner.temp }}/cma-async-status"
         run: |
-          node node_modules/playwright/cli.js test --config e2e/async-status.config.ts --list
-          node node_modules/playwright/cli.js test --config e2e/async-status.config.ts
+          node ../.github/scripts/async-status-browser-ci.mjs --list
+          node ../.github/scripts/async-status-browser-ci.mjs
       -
         name: "Async status failure evidence"
         if: "failure() && steps.async_status.outcome == 'failure'"

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { asyncStatusBrowserContract } from "./async-status-browser-ci.mjs";
+import { runBrowserScenarios } from "./browser-contract-scenarios.mjs";
 import { jobRunning } from "./ci-web-jobs.mjs";
 
 const workflow = readFileSync(
@@ -16,6 +20,7 @@ const suites = [
     evidence: "CMA_ASYNC_STATUS_EVIDENCE_DIR",
     directory: "cma-async-status",
     files: ["async-status"],
+    command: "node ../.github/scripts/async-status-browser-ci.mjs",
   },
   {
     name: "Local Artifacts and Settings focus contracts",
@@ -60,7 +65,7 @@ const suites = [
 ];
 
 function invocation(suite) {
-  return `node node_modules/playwright/cli.js test --config e2e/${suite.config}.config.ts`;
+  return suite.command ?? `node node_modules/playwright/cli.js test --config e2e/${suite.config}.config.ts`;
 }
 
 function verify(workflow, config, suite) {
@@ -107,6 +112,16 @@ function verify(workflow, config, suite) {
     [...selection.matchAll(/'([^']+)'/g)].map((match) => match[1]),
     suite.files.map((file) => `${file}.check.ts`),
   );
+  if (suite.id === "async_status") {
+    assert.doesNotMatch(
+      config,
+      /\b(?:testIgnore|grep|grepInvert|shard|testList|testListInvert|repeatEach)\b|\.\.\./,
+      "AsyncStatus config cannot add discovery filters or spreads",
+    );
+    assert.equal([...config.matchAll(/\btestMatch['"]?\s*:/g)].length, 1);
+    assert.equal([...config.matchAll(/\bprojects['"]?\s*:/g)].length, 1);
+    requireLiteral(config, "testDir", "'.'");
+  }
   for (const contract of [
     /projects: browserProjects\(\)/,
     /workers: 1/,
@@ -172,6 +187,54 @@ for (const suite of suites) {
       assert.throws(() => verify(workflow, config.replace(from, to), suite));
   });
 }
+
+test("async status discovery rejects a config that filters the Consumer cases", () => {
+  const suite = suites.find(({ id }) => id === "async_status");
+  const config = readFileSync(
+    new URL("../../web/e2e/async-status.config.ts", import.meta.url),
+    "utf8",
+  );
+  assert.throws(
+    () =>
+      verify(
+        workflow,
+        config.replace("  testDir:", "  grepInvert: /Consumer skill picker/,\n  testDir:"),
+        suite,
+      ),
+    /discovery filters/,
+  );
+});
+
+test("AsyncStatus requires every discovered scenario to execute successfully", (t) => {
+  const web = fileURLToPath(new URL("../../web/", import.meta.url));
+  const directory = mkdtempSync(join(web, ".async-status-discovery-"));
+  t.after(() => rmSync(directory, { recursive: true }));
+  const config = join(directory, "playwright.config.ts");
+  const spec = join(directory, asyncStatusBrowserContract.file);
+  const contract = { ...asyncStatusBrowserContract, config };
+  const baseConfig = `export default {
+      testDir: '.',
+      testMatch: ${JSON.stringify(contract.file)},
+      projects: [{ name: 'chromium' }],
+      outputDir: './results',
+      workers: 1,
+    };`;
+  const register = (title, body = "") => `test(${JSON.stringify(title)}, async () => {${body}});`;
+  const otherCases = contract.titles.slice(1).map((title) => register(title)).join("\n");
+  const source = 'import { test } from "@playwright/test";\n';
+  writeFileSync(spec, source + register(contract.titles[0]) + "\n" + otherCases);
+  writeFileSync(
+    config,
+    baseConfig.replace("workers: 1,", "workers: 1,\n      grepInvert: /Consumer skill picker/,"),
+  );
+  assert.throws(() => runBrowserScenarios(contract, true), /complete scenario matrix/);
+  writeFileSync(config, baseConfig);
+  writeFileSync(spec, source + `void ${JSON.stringify(contract.titles[0])};\n` + otherCases);
+  assert.throws(() => runBrowserScenarios(contract, true), /complete scenario matrix/);
+  writeFileSync(spec, source + register(contract.titles[0], "test.skip();") + "\n" + otherCases);
+  runBrowserScenarios(contract, true);
+  assert.throws(() => runBrowserScenarios(contract, false), /Expected to run.*Consumer skill picker/);
+});
 
 const documentConfig = readFileSync(
   new URL("../../web/e2e/documents.config.ts", import.meta.url),
