@@ -357,6 +357,24 @@ pub enum SandboxEventKind {
     },
 }
 
+impl SandboxEventKind {
+    /// Whether an event belongs to the owner-facing lifecycle replay.
+    pub fn is_public_replay_event(&self) -> bool {
+        let retired_status =
+            |status: SandboxStatus| matches!(status.name(), "installing" | "credential_rotating");
+        match self {
+            Self::WorkStepCompleted { .. }
+            | Self::WorkStepFailed { .. }
+            | Self::CheckpointSealed { .. } => false,
+            Self::StatusChanged { from, to } => !retired_status(*from) && !retired_status(*to),
+            Self::RuntimeRecoveryAdmitted {
+                previous_status, ..
+            } => !retired_status(*previous_status),
+            _ => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxEvent {
@@ -389,6 +407,24 @@ mod tests {
             json!({"type": "checkpoint_sealed", "object_reference": "historical-checkpoint"}),
         ] {
             let kind: SandboxEventKind = serde_json::from_value(document.clone()).unwrap();
+            assert!(!kind.is_public_replay_event());
+            assert_eq!(serde_json::to_value(kind).unwrap(), document);
+        }
+        for document in [
+            json!({"type": "status_changed", "from": "provisioning", "to": "active"}),
+            json!({
+                "type": "failed",
+                "failure": {"class": "runtime_unavailable", "detail": "runtime did not respond"}
+            }),
+            json!({
+                "type": "home_restored",
+                "restore_id": "restore-1",
+                "backup_id": "backup-1",
+                "restored_to": "home"
+            }),
+        ] {
+            let kind: SandboxEventKind = serde_json::from_value(document.clone()).unwrap();
+            assert!(kind.is_public_replay_event());
             assert_eq!(serde_json::to_value(kind).unwrap(), document);
         }
     }
