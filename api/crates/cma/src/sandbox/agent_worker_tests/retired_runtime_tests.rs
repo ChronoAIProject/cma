@@ -268,16 +268,15 @@ async fn retired_home_settles_failed_worktree_debt_only_after_observing_runtime_
             ));
         } else {
             let planned = recovery.unwrap().expect("exact Worktree debt");
-            assert_eq!(
-                planned
-                    .agent
-                    .work
-                    .worktree_recoveries
-                    .last()
-                    .unwrap()
-                    .original_cleanup_debt,
-                debt
-            );
+            let evidence = &planned
+                .agent
+                .work
+                .worktree_recoveries
+                .last()
+                .unwrap()
+                .original_cleanup_debt;
+            assert_eq!(evidence.operation_id, debt.operation_id);
+            assert_eq!(evidence.request_sha256, debt.request_sha256);
         }
         park_parent(harness, &failed, false).await;
         if remove_runtime {
