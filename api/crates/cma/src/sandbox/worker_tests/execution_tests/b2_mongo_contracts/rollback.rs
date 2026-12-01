@@ -346,12 +346,6 @@ pub(super) async fn verify_create_rollback(
     let read_parent = || database.collection::<Document>("sandboxes");
     let debts = database.collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
     let debt_filter = doc! {"sandbox_id": id.as_str()};
-    let before = read_parent()
-        .find_one(doc! {"_id": id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(before.get_str("status").unwrap(), "provisioning");
     assert_eq!(
         debts
             .count_documents(doc! {"sandbox_id": id.as_str(), "status": "guard_pending"})

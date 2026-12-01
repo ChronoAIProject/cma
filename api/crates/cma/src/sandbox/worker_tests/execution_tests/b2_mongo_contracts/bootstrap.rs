@@ -264,7 +264,7 @@ pub(super) async fn stage_binding(
     sandbox.profile.digest =
         layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
     sandbox.credential.source = binding.credential_source();
-    sandbox.credential.reaches = sandbox.profile.content.nyxid_services.clone();
+    sandbox.credential.reaches = sandbox.profile.content.service_scopes.clone();
     custody
         .insert(ManagedSandboxCredentials::binding_material(&binding, &key).unwrap())
         .await
