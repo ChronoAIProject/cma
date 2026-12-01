@@ -5,7 +5,10 @@ use crate::store::{
     },
     released_runtimes::MongoReleasedRuntimes,
 };
-use layer2_core::released_runtime::{ReleasedLane, ReleasedLaneRecord};
+use layer2_core::{
+    agent_ownership::{Member, OwnershipStore, DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION},
+    released_runtime::{ReleasedLane, ReleasedLaneRecord},
+};
 use layer3_adapter::agent_sandbox::{
     ColdPoolHold, NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup,
     NativePoolConfiguration, NativePoolSpec, NativePoolStatus,
@@ -15,6 +18,25 @@ use mongodb::{
     Database,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+const SWEEP_MEMBER: &str = "fixture-member";
+
+async fn register_sweep_member(database: &Database) {
+    crate::store::agent_ownership::MongoAgentOwnership::open(database.client(), database.name())
+        .await
+        .unwrap()
+        .register(Member {
+            instance_id: SWEEP_MEMBER.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture-member:8080".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: DEFAULT_MAX_OWNED_AGENTS,
+        })
+        .await
+        .unwrap();
+}
 
 struct Provider {
     database: Database,
@@ -272,8 +294,9 @@ async fn cold_retirement_sweep_counts_both_missing_lanes_without_double_counting
             .without_time()
             .with_writer(move || writer.clone())
             .finish();
+        register_sweep_member(&db).await;
         worker
-            .sweep(&adapter)
+            .sweep(&adapter, SWEEP_MEMBER)
             .with_subscriber(subscriber)
             .await
             .unwrap();
@@ -325,6 +348,7 @@ async fn cold_retirement_fixed_pin_startup_advances_discovery_with_mutations_aut
     .await
     .unwrap();
     assert!(stores.runtime_pointer.is_none());
+    register_sweep_member(&db).await;
     let admission = Arc::new(
         MongoNativePoolAdmission::for_sandbox_store(
             &stores.sandbox_model,
@@ -411,7 +435,7 @@ async fn cold_retirement_fixed_pin_startup_advances_discovery_with_mutations_aut
     assert!(!config.features.fixed_pin_cold_pool_discovery);
     assert!(compose(&config)
         .warm_pools
-        .spawn_cold_pool_discovery(signal.clone())
+        .spawn_cold_pool_discovery(SWEEP_MEMBER.into(), signal.clone())
         .is_none());
 
     let enabled = [
@@ -424,7 +448,7 @@ async fn cold_retirement_fixed_pin_startup_advances_discovery_with_mutations_aut
     assert!(runtime.pointer.is_none());
     let worker = runtime
         .warm_pools
-        .spawn_cold_pool_discovery(signal)
+        .spawn_cold_pool_discovery(SWEEP_MEMBER.into(), signal)
         .unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {

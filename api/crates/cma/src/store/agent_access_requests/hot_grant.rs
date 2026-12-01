@@ -6,6 +6,7 @@ use crate::store::sandbox_events::{
 use crate::store::sandbox_mongo::{signed, unsigned};
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
+use mongodb::bson::{Bson, Document};
 
 impl MongoSandboxStore {
     pub(crate) async fn grant_live_access_request_services(
@@ -49,9 +50,9 @@ async fn apply_at(
         .session(&mut *session)
         .await?
         .ok_or(AgentAccessError::NotFound)?;
-    let current = read_sandbox(&value).map_err(|_| AgentAccessError::Unavailable)?;
+    let (current, operation_fence) = read_grant_sandbox(&value)?;
     if record.phase == AgentAccessPhase::Updating {
-        validate_replay(&record, &current)?;
+        validate_replay(&record, &current, operation_fence)?;
         fence(store, &snapshot, session).await?;
         return Ok(record);
     }
@@ -159,12 +160,44 @@ async fn apply_at(
         lifecycle_next_authority: current.lifecycle.next_authority,
     });
     record.progress.grant_generation_floor = Some(floor);
+    record.progress.sandbox_operation_fence = Some(operation_fence);
     record.updated_at = at;
     replace_leased(store, lease, revision, &record, session).await?;
     Ok(record)
 }
 
-fn validate_replay(record: &AgentAccessRecord, sandbox: &Sandbox) -> Result<(), AgentAccessError> {
+fn read_grant_sandbox(value: &Document) -> Result<(Sandbox, u64), AgentAccessError> {
+    if let Some(lease) = value
+        .get_document("op_lease")
+        .ok()
+        .filter(|lease| lease.len() == 1)
+    {
+        // A settled row can retain only the counter. Keep it as fence
+        // evidence without hydrating it as an executing lease.
+        let fence = match lease.get("op_fence") {
+            Some(Bson::Int32(fence)) => i64::from(*fence),
+            Some(Bson::Int64(fence)) => *fence,
+            _ => return Err(AgentAccessError::Unavailable),
+        };
+        let fence = u64::try_from(fence)
+            .ok()
+            .filter(|fence| *fence > 0)
+            .ok_or(AgentAccessError::Unavailable)?;
+        let mut aggregate = value.clone();
+        aggregate.remove("op_lease");
+        let sandbox = read_sandbox(&aggregate).map_err(|_| AgentAccessError::Unavailable)?;
+        return Ok((sandbox, fence));
+    }
+    let sandbox = read_sandbox(value).map_err(|_| AgentAccessError::Unavailable)?;
+    let fence = sandbox.operation_lease().map_or(0, |lease| lease.op_fence);
+    Ok((sandbox, fence))
+}
+
+fn validate_replay(
+    record: &AgentAccessRecord,
+    sandbox: &Sandbox,
+    operation_fence: u64,
+) -> Result<(), AgentAccessError> {
     let binding = record
         .progress
         .hot_update
@@ -177,6 +210,10 @@ fn validate_replay(record: &AgentAccessRecord, sandbox: &Sandbox) -> Result<(), 
         .ok_or(AgentAccessError::Conflict)?;
     if sandbox.runtime.as_ref() != Some(&binding.runtime)
         || sandbox.lifecycle.next_authority != binding.lifecycle_next_authority
+        || record
+            .progress
+            .sandbox_operation_fence
+            .is_some_and(|expected| expected != operation_fence)
         || scope.revision
             != record
                 .expected_scope_revision

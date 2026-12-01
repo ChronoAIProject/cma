@@ -37,6 +37,29 @@ mod create_authority_tests {
     }
 
     #[test]
+    fn prepared_workspace_rejects_a_foreign_operation_at_the_same_fence() {
+        let ctx = cold_create();
+        let expected = ctx.keys().supervisor_operation_key("prepared-workspace");
+        let mut lease = ActiveOpLease::successor(
+            None,
+            expected.to_string(),
+            MajorOpKind::CreateWorkspace,
+            "fixture-member".into(),
+            0,
+        )
+        .unwrap();
+        assert!(super::matches_prepared_workspace(&ctx, &lease));
+        lease.op_id = "foreign-workspace-operation".into();
+        assert!(!super::matches_prepared_workspace(&ctx, &lease));
+        lease.op_id = expected.to_string();
+        lease.phase = OpExecPhase::FencingRollback;
+        assert!(!super::matches_prepared_workspace(&ctx, &lease));
+        lease.phase = OpExecPhase::Executing;
+        let taken_over = lease.take_over("fixture-successor".into(), 6_000).unwrap();
+        assert!(!super::matches_prepared_workspace(&ctx, &taken_over));
+    }
+
+    #[test]
     fn create_dispatch_and_slot_release_keep_the_original_fence() {
         let original = cold_create();
         let dispatch = cold_allocation_dispatch(&original).unwrap();
@@ -325,4 +348,72 @@ pub(in crate::store) fn cold_allocation_dispatch(
         "runtime_generation": signed(ctx.runtime_generation, "runtime_generation")
             .map_err(SandboxStoreError::Corrupt)?,
     })
+}
+
+/// Recover the actual timestamp of the committed result so B1 can compare
+/// the same mutation and companion receipt when the caller retries.
+pub(in crate::store) async fn create_publication_at(
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+    proposed: &str,
+) -> Result<String, SandboxStoreError> {
+    let fence = signed(ctx.lease.op_fence, "op_fence").map_err(SandboxStoreError::Corrupt)?;
+    let row = store
+        .sandboxes
+        .find_one(doc! {
+            "_id": ctx.sandbox_id.as_str(),
+            "op_lease.op_id": &ctx.lease.op_id,
+            "op_lease.op_fence": fence,
+            "op_terminal_result.op_fence": fence,
+        })
+        .projection(doc! {CREATE_PUBLICATION_AT: 1})
+        .read_concern(mongodb::options::ReadConcern::majority())
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let Some(row) = row else {
+        return Ok(proposed.to_owned());
+    };
+    row.get_str(CREATE_PUBLICATION_AT)
+        .map(str::to_owned)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+pub(in crate::store) fn settle_create_work(sandbox: &mut Sandbox, at: &str) {
+    let mut settled = layer2_core::sandbox::SandboxWorkState::settled(at.to_owned());
+    settled.execution = sandbox.work.execution;
+    settled.authority_protocol = sandbox.work.authority_protocol;
+    settled.prepared_installation_digest = sandbox.work.prepared_installation_digest.take();
+    settled.next_fence = sandbox.work.next_fence;
+    sandbox.work = settled;
+}
+
+pub(in crate::store) fn matches_prepared_workspace(
+    ctx: &OperationContext,
+    lease: &ActiveOpLease,
+) -> bool {
+    lease.op_id
+        == ctx
+            .keys()
+            .supervisor_operation_key("prepared-workspace")
+            .as_str()
+        && lease.op_kind == MajorOpKind::CreateWorkspace
+        && lease.op_fence == 1
+        && lease.originating_fence() == 1
+        && lease.phase == OpExecPhase::Executing
+}
+
+pub(in crate::store) fn matches_prepared_agent(
+    agent: &layer2_core::sandbox::Agent,
+    lease: &ActiveOpLease,
+) -> bool {
+    lease.op_id
+        == crate::store::agents::startup_operation_id(
+            &agent.origin,
+            &agent.owner,
+            &agent.creation_key,
+        )
+        && lease.op_kind == MajorOpKind::StartAgent
+        && lease.op_fence == 1
+        && lease.originating_fence() == 1
+        && lease.phase == OpExecPhase::Executing
 }

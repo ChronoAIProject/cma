@@ -140,19 +140,28 @@ async fn retirement_uses_the_sandbox_transition_and_never_stops_an_agent_directl
 
 #[tokio::test]
 async fn any_nonterminal_sandbox_can_enter_retirement() {
-    for status in [
-        SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
-        SandboxStatus::Active,
-        SandboxStatus::Pausing,
-        SandboxStatus::Paused,
-        SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
-        SandboxStatus::Rotating,
-        SandboxStatus::Failed,
+    for (status, step) in [
+        (SandboxStatus::Provisioning, None),
+        (
+            SandboxStatus::Provisioning,
+            Some(SandboxWorkStep::MintInitialCredential),
+        ),
+        (SandboxStatus::Active, None),
+        (SandboxStatus::Pausing, None),
+        (SandboxStatus::Paused, None),
+        (SandboxStatus::Reviving, None),
+        (
+            SandboxStatus::Active,
+            Some(SandboxWorkStep::MintRotatedCredential),
+        ),
+        (SandboxStatus::Rotating, None),
+        (SandboxStatus::Failed, None),
     ] {
         let fixture = fixture();
         let mut value = sandbox("sbx_any", "owner-a", status, "v2");
+        if let Some(step) = step {
+            value.work.schedule(step, NOW.into());
+        }
         if status == SandboxStatus::Failed {
             value.failure = Some(super::super::super::TypedFailure {
                 class: "terminal_validation".into(),

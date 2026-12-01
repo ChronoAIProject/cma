@@ -157,82 +157,6 @@ impl SandboxAdapter for Files {
     async fn provision(&self, _spec: &SandboxSpec) -> Result<RuntimeHandle> {
         panic!("file fixture cannot execute runtime mutations")
     }
-    async fn run_install(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &InstallRequest,
-    ) -> Result<InstallReceipt> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn deliver_credential(
-        &self,
-        _handle: &RuntimeHandle,
-        _frame: CredentialFrame,
-    ) -> Result<()> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn prepare_workspace(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceRequest,
-    ) -> Result<WorkspaceReceipt> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn run_workspace_setup(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceSetupRequest,
-    ) -> Result<SetupReceipt> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn remove_workspace(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &WorkspaceRemoveRequest,
-    ) -> Result<()> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn add_worktree(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &WorktreeRequest,
-    ) -> Result<WorktreeReceipt> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn remove_worktree(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &WorktreeRef,
-    ) -> Result<()> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn materialize_agent_home(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentHomeRequest,
-    ) -> Result<()> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn remove_agent_home(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentHomeRemoveRequest,
-    ) -> Result<()> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn open_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentOpenRequest,
-        _updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<ConversationChannel> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
     async fn reconnect_agent(
         &self,
         _handle: &RuntimeHandle,
@@ -241,31 +165,6 @@ impl SandboxAdapter for Files {
         _conversation_id: &str,
         _updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn close_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &AgentCloseRequest,
-    ) -> Result<()> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn capture_agent(
-        &self,
-        _handle: &RuntimeHandle,
-        _agent: &AgentSlot,
-    ) -> Result<ConversationSnapshot> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn checkpoint(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &CheckpointRequest,
-    ) -> Result<CheckpointReceipt> {
-        panic!("file fixture cannot execute runtime mutations")
-    }
-    async fn restore(&self, _handle: &RuntimeHandle, _request: &RestoreRequest) -> Result<()> {
         panic!("file fixture cannot execute runtime mutations")
     }
     async fn resources(&self, _handle: &RuntimeHandle) -> Result<ResourceReading> {

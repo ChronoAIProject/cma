@@ -1,6 +1,8 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_scheduler::AgentScheduler;
 use layer2_core::agent_ownership::{Membership, OwnershipError, OwnershipLease, OwnershipToken};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{AgentStopRequest, MAX_PAGE_SIZE};
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
@@ -187,7 +189,9 @@ async fn a_fresh_stop_bypasses_background_backoff_and_retries_at_the_control_cap
         .await
         .unwrap();
     let stopping = h.stored(&pending.id).await;
-    assert_eq!(stopping.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(stopping.status, AgentStatus::Stopping);
+    let stop = stopping.operation_lease().expect("admitted Stop lease");
+    assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
     assert_eq!(
         worker.run_scheduled(&pending.id, h.now).await,
         Err(SandboxStoreError::Conflict)
@@ -263,7 +267,12 @@ async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_cont
 
     let (shutdown, signal) = tokio::sync::watch::channel(false);
     let started = Instant::now();
-    let scheduler = AgentScheduler::new(worker, Arc::new(tokio::sync::Notify::new())).spawn(signal);
+    let scheduler = AgentScheduler::new(
+        worker,
+        Arc::new(tokio::sync::Notify::new()),
+        DispatchRouting::fixture(),
+    )
+    .spawn(signal);
     for _ in 0..200 {
         if h.stored(&healthy.id).await.status == AgentStatus::Ready
             && ownership.attempts.lock().unwrap().len() > usize::from(MAX_PAGE_SIZE) * 2

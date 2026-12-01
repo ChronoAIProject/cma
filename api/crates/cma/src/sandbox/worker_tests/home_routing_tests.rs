@@ -1,5 +1,7 @@
 use super::*;
-use layer3_adapter::hosted::{HostedBackend, RuntimeBackends, RuntimeRoutingStore};
+use layer3_adapter::hosted::{
+    HostedBackend, HostedMutation, HostedMutationReceipt, RuntimeBackends, RuntimeRoutingStore,
+};
 use layer3_adapter::RoutedHomeVolumes;
 
 #[derive(Default)]
@@ -220,18 +222,18 @@ impl HostedBackend for NativeMemory {
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.0.teardown(&Self::original(handle)).await
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
-        _: &RuntimeHandle,
-        _: layer3_adapter::wire::FencedRequest<layer3_adapter::AgentLaunch>,
-        _: Option<String>,
-        _: layer3_adapter::hosted::HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
-    ) -> layer3_adapter::Result<(
-        layer3_adapter::ConversationChannel,
-        layer3_adapter::wire::FencedReceipt<layer3_adapter::wire::AgentOpenReceipt>,
-    )> {
-        panic!("fixture creates no agents")
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        assert!(
+            !matches!(request, HostedMutation::OpenComplete(_)),
+            "fixture creates no agents"
+        );
+        self.0
+            .exchange_mutation(&Self::original(handle), request)
+            .await
     }
 }
 

@@ -3,7 +3,7 @@ use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentStatus, AgentWorkState,
     AgentWorkStep, ResolvedAgentSkill, SandboxModelError,
 };
-use crate::profiles::SkillRef;
+use crate::profiles::{AgentProvider, SkillRef};
 use crate::{now_rfc3339, AgentId, Caller};
 use serde::{Deserialize, Serialize};
 
@@ -18,10 +18,20 @@ pub enum AgentSkillInstallStatus {
     Installed,
     Failed,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentSkillAdmissionOrigin {
+    pub operation_id: String,
+    pub originating_fence: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSkillInstallation {
     pub reference: SkillRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AgentSkillAdmissionOrigin>,
     /// Safe preparation retries, retained even when lifecycle work changes step.
     #[serde(default, skip_serializing_if = "zero_retries")]
     pub preparation_retries: u32,
@@ -38,6 +48,7 @@ impl AgentSkillInstallation {
     pub fn new(reference: SkillRef) -> Self {
         Self {
             reference,
+            origin: None,
             preparation_retries: 0,
             previous: None,
             status: AgentSkillInstallStatus::Pending,
@@ -48,6 +59,9 @@ impl AgentSkillInstallation {
 }
 fn zero_retries(value: &u32) -> bool {
     *value == 0
+}
+fn skill_operation_id(index: usize) -> String {
+    format!("install-skill:{}", index + 1)
 }
 fn preparation_retry(old: &AgentSkillInstallation, new: &AgentSkillInstallation) -> bool {
     if old.previous.is_none()
@@ -68,7 +82,7 @@ fn valid_reference(reference: &SkillRef) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        && !matches!(id, "nyxid" | "ornn-agent-manual-cli")
+        && !AgentProvider::reserved_skill_ids().any(|reserved| reserved == id)
         && reference.version.as_ref().is_some_and(|v| {
             !v.is_empty()
                 && !v.starts_with('@')
@@ -86,6 +100,10 @@ pub(super) fn validate_installations(
         && work.live_skills.iter().enumerate().all(|(index, item)| {
             let previous = effective_before(work, &item.reference.id, index);
             valid_reference(&item.reference)
+                && item.origin.as_ref().is_none_or(|origin| {
+                    origin.operation_id == skill_operation_id(index)
+                        && (1..=work.next_fence).contains(&origin.originating_fence)
+                })
                 && item.preparation_retries
                     < layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS
                 && (item.previous.is_some() || item.preparation_retries == 0)
@@ -186,22 +204,21 @@ pub fn capacity(agent: &Agent) -> (bool, bool) {
     )
 }
 
-fn intent(agent: &Agent, reference: SkillRef) -> AgentSkillInstallation {
+pub(super) fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillInstallation {
     let previous = effective(&agent.work, &reference.id).cloned();
     AgentSkillInstallation {
         previous,
+        origin: Some(AgentSkillAdmissionOrigin {
+            operation_id: skill_operation_id(agent.work.live_skills.len()),
+            originating_fence: agent.work.next_fence,
+        }),
         ..AgentSkillInstallation::new(reference)
     }
 }
 
 pub fn idle(agent: &Agent) -> bool {
     agent.status == AgentStatus::Ready
-        && agent.work.step == AgentWorkStep::None
-        && !agent
-            .work
-            .live_skills
-            .iter()
-            .any(|s| s.status == AgentSkillInstallStatus::Pending)
+        && agent.work.is_settled()
         && agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()
         && agent
@@ -229,7 +246,7 @@ pub fn is_install_admission(current: &Agent, next: &Agent) -> bool {
     };
     if !idle(current)
         || !valid_reference(&item.reference)
-        || *item != intent(current, item.reference.clone())
+        || *item != admitted_intent(current, item.reference.clone())
         || next.work.live_skills.len() != current.work.live_skills.len() + 1
         || !next.work.live_skills.starts_with(&current.work.live_skills)
         || validate_installations(&next.work, &next.profile.content.skills).is_err()
@@ -343,12 +360,7 @@ impl AgentOperationService {
             // A ready child can precede the parent's final active publication.
             // Skill stores only admit an active parent; do not spin on a
             // deterministic store refusal and misreport it as an operation lock.
-            if queues
-                || !matches!(
-                    parent.status,
-                    super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating
-                )
-            {
+            if queues || parent.status != super::SandboxStatus::Active {
                 return Err(AgentOperationError::StatusConflict {
                     status: current.status,
                 });
@@ -357,7 +369,7 @@ impl AgentOperationService {
             let mut next = current.clone();
             next.work
                 .live_skills
-                .push(intent(&current, reference.clone()));
+                .push(admitted_intent(&current, reference.clone()));
             next.work.schedule(AgentWorkStep::InstallSkill, at.clone());
             let logs = vec![AgentLogKind::SkillInstallationChanged {
                 skill_id: reference.id.as_str().into(),
@@ -403,6 +415,7 @@ pub fn validate_install_work(
     if old.status != AgentSkillInstallStatus::Pending
         || old.reference != new.reference
         || old.previous != new.previous
+        || old.origin != new.origin
         || current.work.live_skills.len() != next.work.live_skills.len()
         || current.work.live_skills[..current.work.live_skills.len() - 1]
             != next.work.live_skills[..next.work.live_skills.len() - 1]
@@ -453,9 +466,7 @@ pub fn validate_install_work(
                 return Err(Error::Conflict);
             }
             *expected.work.live_skills.last_mut().expect("present") = new.clone();
-            expected
-                .work
-                .schedule(AgentWorkStep::None, mutation.appended_at.clone());
+            expected.work.settle(mutation.appended_at.clone());
         }
         _ => return Err(Error::Conflict),
     }

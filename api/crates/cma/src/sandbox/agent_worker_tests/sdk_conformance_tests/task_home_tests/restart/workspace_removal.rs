@@ -15,6 +15,152 @@ use layer3_adapter::{ContentChunk, SessionUpdate};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
+async fn owner_stop_publication_requires_exact_live_custody() {
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use mongodb::bson::{doc, serialize_to_bson, Document};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!(
+        "cma_stop_predicate_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let store = Arc::new(
+        MongoSandboxStore::open(&client, database.name())
+            .await
+            .unwrap(),
+    );
+    use crate::store::agent_access_fixtures::{admission, sandbox, workspace};
+    let parent = sandbox("stop-predicate");
+    let workspace = workspace(&parent, "stop-predicate");
+    let mut current = admission(&workspace, "stop-predicate")
+        .materialize(&workspace)
+        .unwrap()
+        .agent;
+    current.status = AgentStatus::Ready;
+    current.conversation.conversation_id = Some("retained-conversation".into());
+    let now = SystemTime::now();
+    let at = rfc3339_at(now);
+    current
+        .request_stop(AgentStopReason::Owner, at.clone())
+        .unwrap();
+    let mut terminal = current.clone();
+    terminal
+        .transition(
+            AgentStatus::Stopped,
+            at.clone(),
+            Some(AgentStopReason::Owner),
+        )
+        .unwrap();
+    let revision = i64::try_from(current.revision).unwrap();
+    let fields = doc! {
+        "status": "stopped", "revision": i64::try_from(terminal.revision).unwrap(),
+        "record": serialize_to_bson(&terminal).unwrap(),
+    };
+    let now_ms = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        None,
+        "fixture-stop".into(),
+        MajorOpKind::StopAgent,
+        "first-member".into(),
+        now_ms + 60_000,
+    )
+    .unwrap();
+    let renewed = lease.renew(now_ms + 61_000).unwrap();
+    let successor = renewed
+        .take_over("next-member".into(), now_ms + 62_000)
+        .unwrap();
+    let mut expired = lease.clone();
+    expired.deadline_at_ms = now_ms - 1;
+    let takeover_fence = i64::try_from(successor.originating_fence()).unwrap();
+    let agents = database.collection::<Document>("agents");
+    let key = doc! {"_id": current.id.as_str()};
+    let rejected = [
+        doc! {"op_lease.lease_until_ms": "invalid"},
+        doc! {"op_lease.deadline_at_ms": mongodb::bson::DateTime::now()},
+        doc! {"op_lease.deadline_at_ms": lease.deadline_at_ms + 1},
+        doc! {"op_lease.lease_until_ms": now_ms - 1},
+        doc! {"status": ["stopping"]},
+        doc! {"revision": [revision]},
+        doc! {"owner": [current.owner.as_str()]},
+        doc! {"op_lease.owner_member": [lease.owner_member.as_str()]},
+        doc! {"op_lease.phase": ["executing"]},
+    ]
+    .into_iter()
+    .map(|alteration| (&lease, &lease, alteration, TransitionOutcome::Superseded));
+    let remaining = [
+        (&expired, &expired, doc! {}, TransitionOutcome::Superseded),
+        (
+            &successor,
+            &successor,
+            doc! {"op_lease.admitted_fence": [takeover_fence]},
+            TransitionOutcome::Superseded,
+        ),
+        (&renewed, &lease, doc! {}, TransitionOutcome::Applied),
+        (&successor, &lease, doc! {}, TransitionOutcome::StaleFence),
+        (&successor, &successor, doc! {}, TransitionOutcome::Applied),
+    ];
+    for (stored, claim, alteration, expected) in rejected.chain(remaining) {
+        let acknowledgement = synthetic_stop_acknowledgement(&current, claim);
+        agents.replace_one(key.clone(), doc! {
+            "_id": current.id.as_str(), "owner": current.owner.as_str(),
+            "workspace_id": current.workspace_id.as_str(), "worktree_id": current.worktree_id.as_str(),
+            "sandbox_id": current.sandbox_id.as_str(), "revision": revision, "status": "stopping",
+            "op_lease": serialize_to_bson(stored).unwrap(),
+        }).upsert(true).await.unwrap();
+        if !alteration.is_empty() {
+            agents
+                .update_one(key.clone(), doc! {"$set": alteration})
+                .await
+                .unwrap();
+        }
+        let before = agents.find_one(key.clone()).await.unwrap().unwrap();
+        let mut session = client.start_session().await.unwrap();
+        crate::store::start_transaction(&mut session).await.unwrap();
+        let result = store
+            .publish_owner_stop_with_acknowledgement(
+                &mut session,
+                &current,
+                claim,
+                &acknowledgement,
+                at.clone(),
+                fields.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result, expected);
+        assert!(matches!(
+            crate::store::commit_transaction(&mut session).await,
+            crate::store::CommitOutcome::Committed
+        ));
+        let after = agents.find_one(key.clone()).await.unwrap().unwrap();
+        if expected == TransitionOutcome::Applied {
+            assert_eq!(after.get_str("status").unwrap(), "stopped");
+            assert_eq!(
+                store
+                    .read_owner_stop_acknowledgement(&terminal)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .stop
+                    .operation_id,
+                lease.op_id
+            );
+        } else {
+            assert_eq!(after, before);
+        }
+    }
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn workspace_removal_settles_active_turn_and_preserves_single_terminal_event_on_replay() {
     for segmented in [false, true] {
         Box::pin(exercise_workspace_removal(segmented)).await;
@@ -53,22 +199,19 @@ async fn exercise_workspace_removal(segmented: bool) {
         .await
         .unwrap();
 
-    let close_proofs = Arc::new(AtomicUsize::new(0));
-    let restart_supported = Arc::new(AtomicBool::new(true));
+    let runtime_boundary = Arc::new(RuntimeBoundary {
+        backend: harness.backend.clone(),
+        prompts: Arc::default(),
+        lose_prompt_response: false,
+        stop_receipts: Arc::default(),
+        restart_attempts: AtomicUsize::default(),
+        restart_supported: Arc::new(AtomicBool::new(true)),
+        replay_restart_history: false,
+        touch_sandbox_on_restart: None,
+        restarted_sessions: Arc::default(),
+    });
     let adapter = Arc::new(skill_home::with_bound_home(
-        CodexAdapter::new(
-            Arc::new(RuntimeBoundary {
-                backend: harness.backend.clone(),
-                prompts: Arc::new(Mutex::new(Vec::new())),
-                lose_prompt_response: false,
-                close_proofs: Some(close_proofs.clone()),
-                restart_supported: restart_supported.clone(),
-                close_refusal: Arc::new(Mutex::new(None)),
-                replay_restart_history: false,
-                touch_sandbox_on_restart: None,
-            }),
-            CodexSandboxSpec::default(),
-        ),
+        CodexAdapter::new(runtime_boundary.clone(), CodexSandboxSpec::default()),
         sandbox.lifecycle.home.as_deref().unwrap(),
     ));
     harness.adapter = adapter.clone();
@@ -185,22 +328,26 @@ async fn exercise_workspace_removal(segmented: bool) {
     let stopped = harness.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.conversation.active_turn, None);
-    assert_eq!(close_proofs.load(Ordering::SeqCst), 1);
+    runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
     budget.assert_settled_once(&store).await;
 
     // AdmitRestart must stay strictly Ready-only while the Workspace is Removing.
     let restart = AgentRestartService::new(
         store.clone(),
         Arc::new(RestartObservation {
-            adapter: adapter.clone(),
-            deployment_id: DEPLOYMENT_ID.into(),
+            store: store.clone(),
         }),
     );
     assert_eq!(
         restart.restart(&caller, &agent.id, "reject-removing").await,
         Err(AgentServiceError::ControlConflict)
     );
-    assert_eq!(close_proofs.load(Ordering::SeqCst), 1);
+    runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
+    assert!(runtime_boundary
+        .restarted_sessions
+        .lock()
+        .unwrap()
+        .is_empty());
 
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -223,7 +370,7 @@ async fn exercise_workspace_removal(segmented: bool) {
 
     let deleted = harness.stored(&agent.id).await;
     assert_eq!(deleted.status, AgentStatus::Deleted);
-    assert_eq!(deleted.work.step, AgentWorkStep::None);
+    assert!(deleted.work.is_settled());
     assert_eq!(deleted.conversation.active_turn, None);
     assert_eq!(
         store

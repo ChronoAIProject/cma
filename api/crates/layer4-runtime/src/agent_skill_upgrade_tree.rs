@@ -1,13 +1,22 @@
 //! Compare paths, entry types and bytes; remount policy and umask are not content identity.
-use super::{conflict, io, MARKER};
-use crate::{agent_filesystem::io as fd, config::RuntimeConfig, failure::Result};
-use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
+use super::{
+    conflict, io,
+    preparation::{DirectoryIdentity, Stage},
+    MARKER,
+};
+use crate::{
+    agent_filesystem::io as fd,
+    agent_skill_install::{io_error, rejected, rename_new_at},
+    config::RuntimeConfig,
+    failure::Result,
+};
+use layer3_adapter::{AgentSkill, AgentSkillInstallReceipt};
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::BTreeMap,
     ffi::CString,
     fs::{File, OpenOptions},
-    io::Read as _,
+    io::{self as std_io, Read as _},
     os::{
         fd::AsRawFd as _,
         unix::fs::{MetadataExt as _, OpenOptionsExt as _},
@@ -66,12 +75,12 @@ impl Tree {
     }
 }
 pub(super) fn prove_previous(
-    expected: &Path,
-    target: &Path,
+    expected: &File,
+    target: &File,
     receipt: Option<&AgentSkillInstallReceipt>,
-) -> Result<Tree> {
-    let expected = snapshot(expected, None)?;
-    let mut actual = snapshot(target, receipt)?;
+) -> Result<(Tree, String)> {
+    let expected = snapshot_open(expected, None)?;
+    let mut actual = snapshot_open(target, receipt)?;
     if expected
         .entries
         .iter()
@@ -85,22 +94,117 @@ pub(super) fn prove_previous(
     // Additional regular content (including runtime caches) is retained in the
     // exchanged old tree outside discovery, never deleted or copied into the new version.
     actual.has_extra = actual.entries.len() != expected.entries.len();
-    Ok(actual)
+    Ok((actual, expected.digest()))
 }
-pub(super) fn digest(path: &Path, receipt: Option<&AgentSkillInstallReceipt>) -> Result<String> {
-    Ok(snapshot(path, receipt)?.digest())
+
+pub(super) fn digest_open(
+    directory: &File,
+    receipt: Option<&AgentSkillInstallReceipt>,
+) -> Result<String> {
+    Ok(snapshot_open(directory, receipt)?.digest())
 }
-fn snapshot(path: &Path, receipt: Option<&AgentSkillInstallReceipt>) -> Result<Tree> {
-    let directory = directory(path)?;
+
+fn snapshot_open(directory: &File, receipt: Option<&AgentSkillInstallReceipt>) -> Result<Tree> {
     let mut tree = BTreeMap::new();
     let mut entries = 0usize;
     let mut bytes = 0u64;
-    walk(&directory, "", receipt, &mut tree, &mut entries, &mut bytes)?;
+    walk(directory, "", receipt, &mut tree, &mut entries, &mut bytes)?;
     Ok(Tree {
         entries: tree,
         bytes,
         has_extra: false,
     })
+}
+
+pub(crate) async fn install_staged_archive(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    skill: &AgentSkill,
+    reservation: &Stage,
+    entry: &str,
+    check: &(impl Fn() -> Result<()> + Sync),
+) -> Result<File> {
+    let staged = reservation.open()?;
+    let private = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(&config.state_root)
+        .map_err(io)?;
+    // The shared extractor uses paths. Receive the archive in private runtime
+    // state outside the Agent Home, then transfer it through held descriptors.
+    let scratch_name = reservation.extraction_name();
+    let scratch_path = config.state_root.join(&scratch_name);
+    let scratch = create_directory(&private, &scratch_name)?;
+    let result = async {
+        crate::skills::install_prepared(config, client, skill, &scratch_path.join("archive"))
+            .await?;
+        check()?;
+        reservation.require_current()?;
+        let archive = child_directory(&scratch, "archive")?;
+        match rename_new_at(
+            scratch.as_raw_fd(),
+            Path::new("archive"),
+            staged.as_raw_fd(),
+            Path::new(entry),
+        ) {
+            Ok(()) => {}
+            Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
+                let destination = create_directory(&staged, entry)?;
+                copy_archive(&archive, &destination)?;
+            }
+            Err(error) => return Err(io(error)),
+        }
+        staged.sync_all().map_err(io)?;
+        child_directory(&staged, entry)
+    }
+    .await;
+    if let Err(error) = remove_tree(&private, &scratch_name, &scratch, 0) {
+        tracing::warn!(code = %error.code, "private skill extraction cleanup failed");
+    }
+    result
+}
+
+fn create_directory(parent: &File, name: &str) -> Result<File> {
+    let component = CString::new(name)
+        .map_err(std_io::Error::other)
+        .map_err(io)?;
+    // SAFETY: the pathname is a single component beneath the held parent.
+    if unsafe { libc::mkdirat(parent.as_raw_fd(), component.as_ptr(), 0o700) } != 0 {
+        return Err(io(std_io::Error::last_os_error()));
+    }
+    child_directory(parent, name)
+}
+
+fn copy_archive(source: &File, destination: &File) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    for name in fd::names(source)? {
+        if let Some(subdirectory) = open_entry(source, &name)? {
+            copy_archive(&subdirectory, &create_directory(destination, &name)?)?;
+        } else {
+            let mut input = fd::open_at(source, &name, libc::O_RDONLY, 0)?;
+            let metadata = input.metadata().map_err(io)?;
+            if !metadata.is_file() || metadata.nlink() != 1 {
+                return Err(conflict(
+                    "private skill archive contains an unexpected entry",
+                ));
+            }
+            let mut output = fd::open_at(
+                destination,
+                &name,
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+                0o600,
+            )?;
+            std_io::copy(&mut input, &mut output).map_err(io)?;
+            output
+                .set_permissions(std::fs::Permissions::from_mode(metadata.mode() & 0o777))
+                .map_err(io)?;
+            output.sync_all().map_err(io)?;
+        }
+    }
+    destination
+        .set_permissions(source.metadata().map_err(io)?.permissions())
+        .map_err(io)?;
+    destination.sync_all().map_err(io)
 }
 fn walk(
     directory: &File,
@@ -207,33 +311,53 @@ fn walk(
     Ok(())
 }
 
+pub(super) fn child_directory(parent: &File, name: &str) -> Result<File> {
+    fd::open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)
+}
+
 pub(super) fn exchange(
-    config: &RuntimeConfig,
-    request: &AgentSkillInstallRequest,
-    stage: &Path,
+    parent: &File,
+    staged: &File,
+    target: &str,
+    installed: &File,
+    candidate: &File,
 ) -> Result<()> {
-    let parent = directory(&crate::agent_skill_install::root(config, request)?)?;
-    let staged = directory(stage)?;
-    let source = CString::new("new").expect("literal");
-    let target =
-        CString::new(request.skill.id.as_str()).map_err(|_| conflict("invalid skill id"))?;
+    for (directory, name, expected) in [(staged, "new", candidate), (parent, target, installed)] {
+        if DirectoryIdentity::from_file(&child_directory(directory, name)?)?
+            != DirectoryIdentity::from_file(expected)?
+        {
+            return Err(conflict("skill exchange entry changed"));
+        }
+    }
+    let target = CString::new(target).map_err(|_| conflict("invalid skill id"))?;
+    exchange_entries(staged, c"new", parent, &target).map_err(io)
+}
+
+pub(crate) fn exchange_entries(
+    source_parent: &File,
+    source: &std::ffi::CStr,
+    target_parent: &File,
+    target: &std::ffi::CStr,
+) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
+    // SAFETY: the caller supplies two live directory descriptors and names.
     let result = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
-            staged.as_raw_fd(),
+            source_parent.as_raw_fd(),
             source.as_ptr(),
-            parent.as_raw_fd(),
+            target_parent.as_raw_fd(),
             target.as_ptr(),
             libc::RENAME_EXCHANGE,
         )
     };
     #[cfg(target_os = "macos")]
+    // SAFETY: the caller supplies two live directory descriptors and names.
     let result = unsafe {
         libc::renameatx_np(
-            staged.as_raw_fd(),
+            source_parent.as_raw_fd(),
             source.as_ptr(),
-            parent.as_raw_fd(),
+            target_parent.as_raw_fd(),
             target.as_ptr(),
             libc::RENAME_SWAP,
         )
@@ -241,7 +365,98 @@ pub(super) fn exchange(
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let result = -1;
     if result != 0 {
-        return Err(io(std::io::Error::last_os_error()));
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+pub(super) fn open_entry(parent: &File, name: &str) -> Result<Option<File>> {
+    match fd::stat(parent, name) {
+        Ok(stat) if stat.st_mode & libc::S_IFMT == libc::S_IFDIR => {
+            fd::open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0).map(Some)
+        }
+        Ok(_) => Ok(None),
+        Err(error) if error.code == "file_not_found" => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn isolate(
+    from: &File,
+    name: &str,
+    to: &File,
+    isolated: &str,
+    expected: DirectoryIdentity,
+) -> Result<()> {
+    let Some(directory) = open_entry(from, name)? else {
+        return Ok(());
+    };
+    if DirectoryIdentity::from_file(&directory)? != expected {
+        return Ok(());
+    }
+    let rename = |from: &File, source: &str, to: &File, destination: &str| {
+        rename_new_at(
+            from.as_raw_fd(),
+            Path::new(source),
+            to.as_raw_fd(),
+            Path::new(destination),
+        )
+        .map_err(io_error)
+    };
+    rename(from, name, to, isolated)?;
+    let observed = open_entry(to, isolated)?;
+    if observed
+        .as_ref()
+        .map(DirectoryIdentity::from_file)
+        .transpose()?
+        != Some(expected)
+    {
+        rename(to, isolated, from, name)?;
+        return Err(rejected("skill cleanup entry changed before isolation"));
+    }
+    from.sync_all().map_err(io_error)?;
+    to.sync_all().map_err(io_error)
+}
+
+pub(super) fn reclaim(parent: &File, name: &str, expected: DirectoryIdentity) -> Result<()> {
+    if let Some(directory) = open_entry(parent, name)? {
+        if DirectoryIdentity::from_file(&directory)? != expected {
+            return Err(rejected("skill cleanup isolation is occupied"));
+        }
+        remove_tree(parent, name, &directory, 0)?;
+    }
+    Ok(())
+}
+
+pub(super) fn remove_tree(parent: &File, name: &str, directory: &File, depth: usize) -> Result<()> {
+    if depth >= 128 {
+        return Err(rejected("skill cleanup exceeded directory depth"));
+    }
+    let Some(named) = open_entry(parent, name)? else {
+        return Err(rejected("isolated skill directory disappeared"));
+    };
+    if DirectoryIdentity::from_file(&named)? != DirectoryIdentity::from_file(directory)? {
+        return Err(rejected("isolated skill directory changed"));
+    }
+    for child in fd::names(&named)? {
+        if let Some(subdirectory) = open_entry(&named, &child)? {
+            remove_tree(&named, &child, &subdirectory, depth + 1)?;
+        } else {
+            unlink(&named, &child, 0)?;
+        }
+    }
+    unlink(parent, name, libc::AT_REMOVEDIR)?;
+    parent.sync_all().map_err(io_error)
+}
+
+pub(super) fn unlink(parent: &File, name: &str, flags: i32) -> Result<()> {
+    let name = std::ffi::CString::new(name)
+        .map_err(std_io::Error::other)
+        .map_err(io_error)?;
+    // SAFETY: unlinkat addresses one entry under the retained descriptor and never follows links.
+    if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) } == 0 {
+        Ok(())
+    } else {
+        Err(io_error(std_io::Error::last_os_error()))
+    }
 }

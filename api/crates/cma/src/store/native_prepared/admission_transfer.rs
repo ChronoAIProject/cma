@@ -1,11 +1,13 @@
 //! Transfers the prepared hierarchy and first command in the parent admission.
 use super::{corrupt, domain, AdmissionError, MongoSandboxStore, OperationContext};
 use crate::store::native_prepared;
+use crate::store::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::AgentAdmission;
 use layer2_core::sandbox::{
-    AgentOrigin, FirstMessagePurpose, FirstMessageRecord, Sandbox, SandboxStoreError, Workspace,
-    WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    AgentOrigin, FirstMessagePurpose, FirstMessageRecord, Sandbox, SandboxEventKind,
+    SandboxStoreError, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState,
 };
 use mongodb::{bson::doc, ClientSession};
 
@@ -49,7 +51,7 @@ impl MongoSandboxStore {
             source: WorkspaceSource::Empty,
             resolved_commit: prepared.resolved_commit.clone(),
             status: WorkspaceStatus::Preparing,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::None, at.into()),
+            work: WorkspaceWorkState::settled(at.into()),
             next_worktree_number: 1,
             created_at: at.into(),
             ready_at: None,
@@ -125,10 +127,7 @@ impl MongoSandboxStore {
         let mut creation = admission.materialize(&ready_view).map_err(domain)?;
         creation.agent.work.resolved_skills = original_agent.skills.clone();
         creation.agent.work.warm_conversation_id = original_agent.conversation_id.clone();
-        creation
-            .agent
-            .work
-            .schedule(layer2_core::sandbox::AgentWorkStep::None, at.into());
+        creation.agent.work.settle(at.into());
         workspace.next_worktree_number = 2;
         let mut workspace_row =
             crate::store::workspaces::workspace_document(&workspace).map_err(domain)?;
@@ -277,5 +276,224 @@ impl MongoSandboxStore {
             return Err(domain(SandboxStoreError::Conflict));
         }
         Ok(())
+    }
+}
+
+const ADDITIONAL_WORKSPACES: &str = "op_create_additional_workspaces";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdditionalWorkspace {
+    index: u16,
+    id: layer2_core::WorkspaceId,
+    profile: layer2_core::profiles::WorkspaceProfileSnapshot,
+}
+
+pub(super) async fn pin_additional_workspaces(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    admission: &layer2_core::sandbox::store::SandboxAdmission,
+    ctx: &OperationContext,
+    parent: &mut mongodb::bson::Document,
+) -> Result<(), AdmissionError> {
+    let references = &admission.sandbox.profile.content.workspace_profiles;
+    if references.len() <= 1 {
+        return Ok(());
+    }
+    let database = store.client.database(&store.sandboxes.namespace().db);
+    let revisions = database.collection::<mongodb::bson::Document>(
+        crate::store::sandbox_mongo::WORKSPACE_PROFILE_REVISIONS,
+    );
+    let mut workspaces = Vec::with_capacity(references.len() - 1);
+    for (index, reference) in references.iter().enumerate().skip(1) {
+        let row = revisions
+            .find_one(doc! {
+                "profile_id": reference.id.as_str(), "revision": i64::from(reference.revision),
+            })
+            .session(&mut *session)
+            .await
+            .map_err(AdmissionError::Driver)?
+            .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
+        let revision = crate::store::workspace_profiles::read_revision(&row).map_err(corrupt)?;
+        if revision.profile_id != reference.id || revision.revision != reference.revision {
+            return Err(domain(SandboxStoreError::Conflict));
+        }
+        revision.content.validate().map_err(corrupt)?;
+        let key = ctx
+            .keys()
+            .supervisor_operation_key(&format!("profile-workspace-{index}"));
+        workspaces.push(AdditionalWorkspace {
+            index: u16::try_from(index).map_err(corrupt)?,
+            id: layer2_core::WorkspaceId(format!("wks_{key}")),
+            profile: layer2_core::profiles::WorkspaceProfileSnapshot::from(&revision),
+        });
+    }
+    parent.insert(
+        ADDITIONAL_WORKSPACES,
+        mongodb::bson::serialize_to_bson(&workspaces).map_err(corrupt)?,
+    );
+    Ok(())
+}
+
+impl AdditionalWorkspace {
+    fn pending(self, parent: &Sandbox, at: &str) -> Result<Workspace, SandboxStoreError> {
+        use layer2_core::profiles::WorkspaceLocation;
+        let invalid = |error: &dyn std::fmt::Display| SandboxStoreError::Corrupt(error.to_string());
+        let name = self
+            .profile
+            .content
+            .workspace_name()
+            .map_err(|error| invalid(&error))?;
+        let source = match &self.profile.content.location {
+            WorkspaceLocation::Directory { .. } => WorkspaceSource::Empty,
+            WorkspaceLocation::GitRepository { url, reference } => WorkspaceSource::GitRepository {
+                url: url.clone(),
+                reference: reference.clone(),
+            },
+            WorkspaceLocation::RepositorySnapshot { url, reference, .. } => {
+                WorkspaceSource::RepositorySnapshot {
+                    url: url.clone(),
+                    reference: reference.clone(),
+                    source_commit: None,
+                }
+            }
+            WorkspaceLocation::PublicRepositorySnapshot { .. } => {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "public repository source requires the default Workspace",
+                ))
+            }
+        };
+        let mut work = WorkspaceWorkState::pending(at.to_owned());
+        work.execution = parent.work.execution;
+        let workspace = Workspace {
+            id: self.id,
+            sandbox_id: parent.id.clone(),
+            owner: parent.owner.clone(),
+            origin: WorkspaceOrigin::SandboxProfile { index: self.index },
+            profile: self.profile,
+            path: format!("/home/cma/{name}"),
+            name,
+            source,
+            resolved_commit: None,
+            status: WorkspaceStatus::Preparing,
+            work,
+            next_worktree_number: 1,
+            created_at: at.to_owned(),
+            ready_at: None,
+            failed: None,
+            removed_at: None,
+            revision: 1,
+        };
+        workspace
+            .validate_for_admission(parent, layer2_core::sandbox::SandboxStatus::Provisioning)
+            .map_err(|error| invalid(&error))?;
+        Ok(workspace)
+    }
+}
+
+/// Publish discoverable numbered Workspace operations with the Active parent.
+/// This hands preparation to the Workspace worker under the original profile order.
+pub(crate) async fn publish_additional_workspaces(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    stored: &mongodb::bson::Document,
+    parent: &Sandbox,
+    ctx: &OperationContext,
+    at: &str,
+) -> Result<
+    Vec<layer2_core::sandbox::SandboxEventKind>,
+    crate::store::sandbox_transactions::ApplyError,
+> {
+    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+    let workspaces: Vec<AdditionalWorkspace> = stored
+        .get(ADDITIONAL_WORKSPACES)
+        .cloned()
+        .map(mongodb::bson::deserialize_from_bson)
+        .transpose()
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?
+        .unwrap_or_default();
+    let references = parent.profile.content.workspace_profiles.iter().skip(1);
+    if references.len() != workspaces.len() {
+        return Err(conflict());
+    }
+    let mut events = Vec::with_capacity(workspaces.len());
+    for (offset, (reservation, reference)) in workspaces.into_iter().zip(references).enumerate() {
+        let index = offset + 1;
+        let key = ctx
+            .keys()
+            .supervisor_operation_key(&format!("profile-workspace-{index}"));
+        if usize::from(reservation.index) != index
+            || reservation.id.as_str() != format!("wks_{key}")
+            || reservation.profile.id != reference.id
+            || reservation.profile.revision != reference.revision
+        {
+            return Err(conflict());
+        }
+        let workspace = reservation
+            .pending(parent, at)
+            .map_err(ApplyError::Domain)?;
+        let mut row =
+            crate::store::workspaces::workspace_document(&workspace).map_err(ApplyError::Domain)?;
+        let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(at)
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?
+            .timestamp_millis();
+        let mut lease = ActiveOpLease::successor(
+            None,
+            format!("workspace:{}:create", workspace.id),
+            MajorOpKind::CreateWorkspace,
+            "workspace-admission".into(),
+            admitted_at,
+        )
+        .ok_or_else(conflict)?;
+        // The Workspace worker claims this operation after the parent commits.
+        lease.lease_until_ms = admitted_at;
+        row.insert(
+            "op_lease",
+            mongodb::bson::serialize_to_document(&lease).map_err(|error| {
+                ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+            })?,
+        );
+        store
+            .workspaces
+            .insert_one(row)
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        events.push(SandboxEventKind::WorkspaceCreated {
+            workspace_id: workspace.id,
+        });
+    }
+    Ok(events)
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn publish_cold_workspace(
+        &self,
+        session: &mut ClientSession,
+        stored: &mongodb::bson::Document,
+        workspace: &Workspace,
+    ) -> Result<Vec<SandboxEventKind>, ApplyError> {
+        super::require_cold_workspace_pin(stored, workspace).map_err(ApplyError::Domain)?;
+        let resolved_commit = workspace
+            .resolved_commit
+            .clone()
+            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+        self.workspaces
+            .insert_one(
+                crate::store::workspaces::workspace_document(workspace)
+                    .map_err(ApplyError::Domain)?,
+            )
+            .session(session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        Ok(vec![
+            SandboxEventKind::WorkspaceCreated {
+                workspace_id: workspace.id.clone(),
+            },
+            SandboxEventKind::WorkspaceReady {
+                workspace_id: workspace.id.clone(),
+                resolved_commit,
+            },
+        ])
     }
 }

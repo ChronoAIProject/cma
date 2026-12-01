@@ -115,7 +115,7 @@ pub(super) async fn verify(client: &Client, database: &str) {
 
     // Advance the real child and verify replay metadata survives normal writes.
     recovered.status = SandboxStatus::Active;
-    recovered.work = SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into());
+    recovered.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     recovered.credential.sign_in = SandboxSignInState::Complete;
     recovered.revision += 1;
     reopened.save_sandbox(1, recovered.clone()).await.unwrap();

@@ -24,14 +24,14 @@ pub(super) fn spawn_writer(
     stdin: impl AsyncWrite + Unpin + Send + 'static,
     input: mpsc::Receiver<BridgeInput>,
 ) {
-    spawn_writer_with_diagnostics(stdin, input, None);
+    drop(spawn_writer_with_diagnostics(stdin, input, None));
 }
 
 pub(super) fn spawn_writer_with_diagnostics(
     mut stdin: impl AsyncWrite + Unpin + Send + 'static,
     mut input: mpsc::Receiver<BridgeInput>,
     open_diagnostics: Option<Arc<OpenDiagnostics>>,
-) {
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         while let Some(input) = input.recv().await {
             let permit = match input.authority {
@@ -80,5 +80,5 @@ pub(super) fn spawn_writer_with_diagnostics(
                 break;
             }
         }
-    });
+    })
 }

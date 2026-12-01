@@ -12,7 +12,7 @@ async fn idle_connection_fixture(
 ) -> Agent {
     let mut agent = ready_conversation_fixture(store, suffix).await;
     let expected = agent.revision;
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.settle(NOW.into());
     agent.status = status;
     agent.conversation.active_turn =
         matches!(status, AgentStatus::Working | AgentStatus::WaitingApproval)

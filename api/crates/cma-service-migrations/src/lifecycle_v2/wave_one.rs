@@ -1,5 +1,8 @@
 //! Compatibility with the immutable Wave 1 cutover receipt.
 
+#[path = "owner_index.rs"]
+pub(super) mod owner_index;
+
 use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, Bson, DateTime, Document},

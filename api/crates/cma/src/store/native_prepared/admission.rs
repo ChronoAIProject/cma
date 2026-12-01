@@ -45,6 +45,7 @@ pub(super) fn require_cold_workspace_pin(
 
 #[path = "admission_transfer.rs"]
 mod transfer;
+pub(super) use transfer::publish_additional_workspaces;
 
 impl MongoSandboxStore {
     /// Capture the initial Workspace while the caller still owns admission, its
@@ -123,6 +124,7 @@ impl MongoSandboxStore {
                 profile: WorkspaceProfileSnapshot::from(&revision),
             }
         };
+        transfer::pin_additional_workspaces(self, tx, admission, ctx, parent).await?;
         seed.profile
             .content
             .validate()

@@ -32,7 +32,7 @@ fn active_sandbox() -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: Vec::new(),
+                service_scopes: Vec::new(),
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
@@ -225,4 +225,14 @@ fn inspect_target_defers_ordinary_appends_while_first_message_is_unsettled() {
     agent.conversation.first_message.as_mut().unwrap().state = FirstMessageDelivery::Queued;
     sandbox.status = SandboxStatus::Paused;
     assert_eq!(inspect_lineage_target(&agent, &sandbox, &append), Ok(()));
+
+    // Retirement supersedes the same admitted append, including a retry that
+    // previously qualified for revival.
+    sandbox.status = SandboxStatus::Retiring;
+    assert_eq!(
+        inspect_lineage_target(&agent, &sandbox, &append),
+        Err(CommandReadiness::Reject(
+            CommandFailureCode::AgentUnavailable
+        ))
+    );
 }

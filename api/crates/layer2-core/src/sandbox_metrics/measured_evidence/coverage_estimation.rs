@@ -15,7 +15,7 @@ pub(super) fn continuously_allocated(
         .filter(|span| span.from_ms < to && from < span.to_ms)
     {
         let allocation = &span.event.allocation;
-        let eligible = if candidate.interval.metric.is_pvc() {
+        let eligible = if candidate.interval.metric.is_volume() {
             allocation.disk_gib > 0
         } else {
             allocation.running

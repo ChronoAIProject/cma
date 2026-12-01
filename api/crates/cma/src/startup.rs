@@ -9,6 +9,7 @@ use std::{
     future::{Future, IntoFuture},
     net::SocketAddr,
     pin::Pin,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -72,6 +73,13 @@ async fn serve_inner(
         config.features.runtime_image_origin_enabled,
     );
     let recorder = telemetry::install()?;
+    let started_at = telemetry::timestamp() - startup_started.elapsed().as_secs_f64();
+    metrics::gauge!("cma_startup_process_timestamp_seconds").set(started_at);
+    tracing::info!(
+        process_id = std::process::id(),
+        started_at,
+        "Agent Manager startup entered"
+    );
     let task_cohorts = telemetry::task_cohort::Cache::default();
     let _metrics_server =
         telemetry::server::Server::start(config.metrics_bind, recorder, task_cohorts.clone())
@@ -86,34 +94,45 @@ async fn serve_inner(
     .await
 }
 
-async fn warm_pools(
-    composition: &ControlPlaneComposition,
-    admission: Option<&Admission>,
+async fn start_pool_recovery(
+    pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
+    pools: Option<Arc<NativeWarmPools>>,
+    admission: &Admission,
     shutdown: &mut ShutdownCoordinator,
-) -> Result<(watch::Sender<bool>, WarmPoolStartup), String> {
-    let (writer_ready, booting) = watch::channel(false);
-    if let Some(controller) = &composition.runtime_pointer {
+) -> Result<(), String> {
+    #[cfg(test)]
+    hold_pool_recovery_for_test().await?;
+    if admission.is_draining() {
+        return Ok(());
+    }
+    if let Some(controller) = pointer {
+        let (writer_ready, booting) = watch::channel(false);
         controller.register_boot().await?;
         shutdown.push(
             "runtime_pointer_heartbeat",
             controller.spawn_heartbeat(booting, shutdown.subscribe()),
         );
+        if admission.is_draining() {
+            return Ok(());
+        }
         if !controller.following_configured() {
             controller
                 .set_following(false)
                 .await
                 .map_err(|error| error.to_string())?;
         }
+        let outcome = pointer_pool_startup(&controller, Some(admission)).await?;
+        if !matches!(outcome, WarmPoolStartup::Stopping) && !admission.is_draining() {
+            writer_ready.send_replace(true);
+            shutdown.push(
+                "runtime_pointer_reconciliation",
+                controller.spawn(shutdown.subscribe()),
+            );
+        }
+    } else if let Some(pools) = pools {
+        fixed_pool_startup(&pools, Some(admission)).await?;
     }
-    if admission.is_some_and(Admission::is_draining) {
-        crate::warm_pools::telemetry::startup("stopped");
-        return Ok((writer_ready, WarmPoolStartup::Stopping));
-    }
-    let result = match &composition.runtime_pointer {
-        Some(controller) => pointer_pool_startup(controller, admission).await,
-        None => fixed_pool_startup(&composition.native_warm_pools, admission).await,
-    };
-    result.map(|result| (writer_ready, result))
+    Ok(())
 }
 
 pub(crate) async fn pointer_pool_startup(
@@ -192,20 +211,6 @@ async fn bind(address: SocketAddr) -> Result<TcpListener, String> {
         .map_err(|error| format!("cannot bind {address}: {error}"))
 }
 
-async fn initialize_sandboxes(
-    composition: &ControlPlaneComposition,
-    admission: Option<&Admission>,
-) -> Result<(), String> {
-    observe(
-        "sandbox_initialization",
-        composition
-            .sandbox_lifecycle
-            .initialize(|| admission.is_some_and(Admission::is_draining)),
-        |_| None,
-    )
-    .await
-}
-
 fn listening(config: &Config) {
     tracing::info!(
         target: "cma",
@@ -223,36 +228,8 @@ fn serving_entry(startup_started: Instant) {
         timing_basis = "serve_entry", outcome = "ok", "API startup serving entry");
 }
 
-async fn activate_and_start_workers(
-    composition: ControlPlaneComposition,
-    shutdown: &mut ShutdownCoordinator,
-    admission: Option<&Admission>,
-    writer_ready: watch::Sender<bool>,
-) -> Result<(), String> {
-    let workers = Phase::new("worker_start");
-    if let Some(manager) = &composition.agent_manager {
-        if let Err(error) = manager.activate().await {
-            workers.finish("error", None);
-            return Err(error);
-        }
-    }
-    if admission.is_some_and(Admission::is_draining) {
-        workers.finish("stopped", None);
-        return Ok(());
-    }
-    writer_ready.send_replace(true);
-    if let Some(controller) = composition.runtime_pointer.clone() {
-        shutdown.push(
-            "runtime_pointer_reconciliation",
-            controller.spawn(shutdown.subscribe()),
-        );
-    }
-    start_workers(composition, shutdown);
-    workers.finish("ok", None);
-    Ok(())
-}
-
-fn start_workers(composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {
+fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {
+    composition.start_lifecycle_generation(shutdown);
     composition::activity::spawn(composition.activity_worker, shutdown);
     shutdown.push(
         "read_telemetry",
@@ -306,10 +283,12 @@ fn start_workers(composition: ControlPlaneComposition, shutdown: &mut ShutdownCo
             .clone()
             .spawn_observations(shutdown.subscribe()),
     );
-    if let Some(discovery) = composition
-        .native_warm_pools
-        .spawn_cold_pool_discovery(shutdown.subscribe())
-    {
+    if let Some(discovery) = composition.agent_manager.as_ref().and_then(|manager| {
+        composition.native_warm_pools.spawn_cold_pool_discovery(
+            manager.coordinator.instance_id.clone(),
+            shutdown.subscribe(),
+        )
+    }) {
         shutdown.push("native_cold_pool_retirements", discovery);
     }
     shutdown.push(
@@ -387,4 +366,134 @@ async fn finish(
             "{count} background worker or lifecycle shutdowns did not complete"
         )),
     }
+}
+
+#[cfg(test)]
+async fn verify_fixture_shard_membership(mut command: tokio::process::Command, replicas: &str) {
+    command
+        .env("CMA_E1_PROCESS_CHILD", "shard-membership")
+        .env("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", replicas);
+    let output = tokio::time::timeout(Duration::from_secs(35), command.output())
+        .await
+        .expect("shard membership check exceeded its deadline")
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "shard membership with replicas={replicas}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(test)]
+async fn run_fixture_process() {
+    if std::env::var("CMA_E1_PROCESS_CHILD").as_deref() != Ok("shard-membership") {
+        serve().await.unwrap();
+        return;
+    }
+    let StartupConfig::Execution(config) = StartupConfig::from_env().unwrap() else {
+        panic!("fixture requires the execution composition");
+    };
+    let StartupComposition::Execution(composition) = StartupComposition::build(
+        &config,
+        #[cfg(feature = "qualification-hooks")]
+        None,
+    )
+    .await
+    .unwrap() else {
+        panic!("fixture requires the execution generation");
+    };
+    let manager = composition.agent_manager.clone();
+    let router = composition.shard_router.clone();
+    let initial = router
+        .snapshot(tokio::time::Instant::now())
+        .map(|view| view.valid_until());
+    assert_eq!(initial.is_some(), manager.is_none());
+    if let Some(manager) = &manager {
+        manager.activate().await.unwrap();
+    }
+    let mut shutdown = ShutdownCoordinator::new();
+    start_workers(*composition, &mut shutdown);
+    if let Some(initial_deadline) = initial {
+        tokio::time::sleep_until(initial_deadline).await;
+        assert!(router.snapshot(tokio::time::Instant::now()).is_some());
+    } else {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while router.snapshot(tokio::time::Instant::now()).is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the generation must publish distributed placement");
+    }
+    recovery::withdraw_fixture_placement(router.clone());
+    assert!(router.snapshot(tokio::time::Instant::now()).is_none());
+    assert_eq!(shutdown.drain().await, 0);
+    assert!(router.snapshot(tokio::time::Instant::now()).is_none());
+}
+
+#[cfg(test)]
+async fn verify_schema_retry(
+    db: &mongodb::Database,
+    bind: &str,
+    client: reqwest::Client,
+    fault: mongodb::bson::Document,
+    launch: impl FnOnce() -> tokio::process::Child,
+) {
+    use mongodb::bson::doc;
+    use reqwest::StatusCode;
+
+    let admin = db.client().database("admin");
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": fault,
+        })
+        .await
+        .unwrap();
+    let entered = armed
+        .get_i64("count")
+        .or_else(|_| armed.get_i32("count").map(i64::from))
+        .unwrap();
+    let mut process = launch();
+    admin.run_command(doc! {"waitForFailPoint": "failCommand", "timesEntered": entered + 1, "maxTimeMS": 8_000})
+        .await.expect("the lifecycle ledger read must reach MongoDB");
+    let ready = |path| client.get(format!("http://{bind}{path}")).send();
+    for path in ["/ready", "/readyz"] {
+        assert_eq!(
+            ready(path).await.unwrap().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            assert!(
+                process.try_wait().unwrap().is_none(),
+                "schema timeout terminated the process"
+            );
+            if ready("/readyz").await.unwrap().status() == StatusCode::OK {
+                assert_eq!(ready("/ready").await.unwrap().status(), StatusCode::OK);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a new generation must publish readiness after the delayed schema read");
+    process.kill().await.unwrap();
+}
+
+#[cfg(test)]
+async fn hold_pool_recovery_for_test() -> Result<(), String> {
+    use tokio::io::AsyncReadExt as _;
+
+    let Some(peer) = std::env::var_os("CMA_E1_TEST_POOL_BARRIER") else {
+        return Ok(());
+    };
+    let address = peer.to_str().unwrap().parse::<SocketAddr>().unwrap();
+    assert!(address.ip().is_loopback());
+    let mut socket = tokio::net::TcpStream::connect(address)
+        .await
+        .map_err(|e| e.to_string())?;
+    socket.read_u8().await.map_err(|e| e.to_string())?;
+    Ok(())
 }

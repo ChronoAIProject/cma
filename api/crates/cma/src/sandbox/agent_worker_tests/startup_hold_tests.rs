@@ -1,4 +1,4 @@
-use super::ledger_hold_tests::{due, prepare, preserved, worker, CASES};
+use super::ledger_hold_tests::{due, prepare, preserved, worker, ReceiverEffect, CASES};
 use super::*;
 use crate::sandbox::agent_worker::WorkerFailure;
 use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
@@ -65,10 +65,12 @@ async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_work
 async fn startup_hold_keeps_larger_bases_and_optional_policy_delays() {
     use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryFailure};
 
-    for step in [
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::PublishConnection,
-    ] {
+    // Keep the policy checks at both receiver boundaries while the worker
+    // selects its retry budget from the admitted Agent's lifecycle status.
+    for (step, _, _) in CASES
+        .into_iter()
+        .filter(|(_, effect, _)| matches!(effect, ReceiverEffect::Stop | ReceiverEffect::Attach))
+    {
         for enabled in [false, true] {
             for base in [1, 60, 600] {
                 let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
@@ -106,7 +108,7 @@ async fn startup_hold_keeps_larger_bases_and_optional_policy_delays() {
                     let expected = if enabled {
                         floor.max(
                             work_retry_policy(
-                                crate::sandbox::work_retry::agent_class(step),
+                                crate::sandbox::work_retry::agent_class(claimed.status),
                                 WorkRetryFailure::Transient,
                                 attempt,
                                 Duration::from_secs(base),

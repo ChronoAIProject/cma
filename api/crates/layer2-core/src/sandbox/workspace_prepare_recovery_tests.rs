@@ -159,20 +159,18 @@ async fn prepare_recovery_preserves_repository_snapshot_request_and_refuses_chan
     completed
         .work
         .schedule(WorkspaceWorkStep::Setup, NOW.into());
-    let receipt_request =
-        layer3_adapter::WorkspacePrepareRecoveryRequest::new("snapshot", request.clone(), None);
     completed.work.prepare_recovery.as_mut().unwrap().attempts[0].completion =
         Some(WorkspacePrepareRecoveryCompletion {
             prepared: layer3_adapter::WorkspaceReceipt {
-                operation_id: receipt_request.operation_id.clone(),
-                request_sha256: receipt_request.request_sha256.clone(),
+                operation_id: "snapshot".into(),
+                request_sha256: "a".repeat(64),
                 workspace_id: original.id.to_string(),
                 name: original.name.clone(),
                 path: original.path.clone(),
                 resolved_commit: "c".repeat(40),
                 source_commit: Some("b".repeat(40)),
             },
-            preserved_path: receipt_request.preserved_path(),
+            preserved_path: "/home/cma/recovery-original".into(),
             original_journal_sha256: "d".repeat(64),
         });
     completed.validate_prepare_recovery_binding().unwrap();

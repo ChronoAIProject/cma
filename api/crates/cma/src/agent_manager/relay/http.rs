@@ -30,10 +30,13 @@ pub(super) async fn route(
 
 async fn route_request(
     relay: Arc<Relay>,
-    request: Request,
+    mut request: Request,
     next: Next,
     settings: bool,
 ) -> Response {
+    if let Some(ingress::RefusedBody(observer)) = request.extensions().get() {
+        return capacity::refused(*observer);
+    }
     if relay.observation.get().is_some() && observation::eligible(&request) {
         return observation::route(&relay, request, next).await;
     }
@@ -61,6 +64,20 @@ async fn route_request(
         // An enabled ingress can reach a replica with this rollout still disabled.
         return StatusCode::FORBIDDEN.into_response();
     }
+    // Stop admits durable work locally and keeps its control permit through the reply.
+    if !private && proof.is_none() && capacity::local_stop(request.uri().path(), request.method()) {
+        if request
+            .extensions()
+            .get::<layer1_public::AuthenticatedSubject>()
+            .is_none()
+        {
+            return next.run(request).await;
+        }
+        let Ok(permit) = relay.acquire(capacity::Class::Control) else {
+            return capacity::refused(false);
+        };
+        return retain(next.run(request).await, permit);
+    }
     // Route operations whose publication or runtime effects require execution-owner authority.
     if !private
         && proof.is_none()
@@ -79,13 +96,6 @@ async fn route_request(
     }
     let class = capacity::class(request.uri().path(), request.method());
     let observer = class == capacity::Class::Observer;
-    let Ok(slot) = relay.acquire(class) else {
-        return peer_live_refusal(
-            diagnostic.as_ref(),
-            Refusal::ObserverSlotsExhausted,
-            capacity::refused(observer),
-        );
-    };
     // A draining receiver must authenticate the signed hop before reporting
     // handoff. Public ingress and unrelated coordinator failures still refuse.
     let write_handoff_route = relay.authentication.file_write_handoff_enabled()
@@ -105,12 +115,8 @@ async fn route_request(
             body_limit = exact.min(body_limit as u64) as usize;
         }
     }
-    let Ok(_body_budget) = relay
-        .body_budget
-        .clone()
-        .try_acquire_many_owned(body_limit as u32)
-    else {
-        metrics::counter!("cma_relay_refusals_total", "class" => "ordinary", "reason" => "body_budget").increment(1);
+    let Ok(_body_budget) = ingress::take_body_budget(&relay, &mut request, body_limit) else {
+        metrics::counter!("cma_relay_refusals_total", "class" => class.label(), "reason" => "body_budget").increment(1);
         return peer_live_refusal(
             diagnostic.as_ref(),
             Refusal::BodyBudgetExhausted,
@@ -154,10 +160,36 @@ async fn route_request(
     } else {
         None
     };
+    let file_owner = request
+        .extensions_mut()
+        .remove::<file_identity::VerifiedOwner>();
+    let peer = match (file_owner.is_some(), proof) {
+        (false, Some(raw)) => match relay
+            .verify_peer(&request, &bytes, &id, diagnostic.as_mut())
+            .await
+        {
+            Ok(verified) => Some((raw, verified)),
+            Err(refusal) => return refusal,
+        },
+        (false, None) if private => {
+            return peer_live_forbidden(diagnostic.as_ref(), Refusal::PeerProofMissing);
+        }
+        _ => None,
+    };
+    let Ok(slot) = relay.acquire(class) else {
+        let response = capacity::refused(observer);
+        return if observer {
+            peer_live_refusal(
+                diagnostic.as_ref(),
+                Refusal::ObserverSlotsExhausted,
+                response,
+            )
+        } else {
+            response
+        };
+    };
     let (destination, reports_handoff) = if let Some(file_identity::VerifiedOwner(destination)) =
-        request
-            .extensions_mut()
-            .remove::<file_identity::VerifiedOwner>()
+        file_owner
     {
         if !relay.coordinator.is_ready()
             || !destination.authority.is_current()
@@ -173,28 +205,9 @@ async fn route_request(
         request.headers_mut().remove(PROOF);
         request.extensions_mut().insert(VerifiedPeer);
         (destination, true)
-    } else if let Some(raw) = proof {
-        let verified = match relay
-            .verify_peer(&request, &bytes, &id, diagnostic.as_mut())
-            .await
-        {
-            Ok(verified) => verified,
-            Err(refusal) => return refusal,
-        };
+    } else if let Some((raw, verified)) = peer {
         let reports_handoff = file_read && verified.reports_file_handoff();
         let reports_file_write = file_write && verified.reports_file_write_handoff();
-        let reopen_trace = private
-            && request
-                .uri()
-                .path()
-                .starts_with("/internal/agent-manager/v1/control/")
-            && request.uri().path().ends_with("/reopen")
-            && request.method() == axum::http::Method::POST;
-        let reopen_trace = reopen_trace
-            .then(|| layer1_public::rest::request_id_from_headers(request.headers()))
-            .flatten()
-            .and_then(|id| uuid::Uuid::parse_str(id).ok())
-            .map(|id| layer3_adapter::reopen_diagnostics::Trace::new(id, "owner"));
         if reports_file_write && relay.coordinator.is_draining() {
             return file_write::refusal(
                 &relay,
@@ -206,9 +219,6 @@ async fn route_request(
         if reports_handoff && relay.coordinator.is_draining() {
             return file_read::refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
         }
-        let owner_phase = reopen_trace
-            .as_ref()
-            .map(|trace| trace.phase("owner_destination"));
         let destination = if private
             && request
                 .uri()
@@ -223,13 +233,6 @@ async fn route_request(
             let peer_live_id = diagnostic.as_ref().and_then(RelayDiagnostic::peer_live_id);
             relay.destination_for_request(&id, peer_live_id).await
         };
-        if let Some(phase) = owner_phase {
-            phase.finish(if destination.is_ok() {
-                "ok"
-            } else {
-                "unavailable"
-            });
-        }
         let destination = match destination {
             Ok(value) => value,
             Err(
@@ -273,9 +276,6 @@ async fn route_request(
         }
         request.headers_mut().remove(PROOF);
         request.extensions_mut().insert(VerifiedPeer);
-        if let Some(trace) = reopen_trace {
-            request.extensions_mut().insert(trace);
-        }
         if is_cancellation {
             request
                 .extensions_mut()
@@ -283,9 +283,6 @@ async fn route_request(
         }
         (destination, reports_handoff)
     } else {
-        if private {
-            return peer_live_forbidden(diagnostic.as_ref(), Refusal::PeerProofMissing);
-        }
         match relay.destination(&id).await {
             Ok(value) => (value, false),
             Err(reason) if serves_without_owner(request.uri().path(), reason) => {

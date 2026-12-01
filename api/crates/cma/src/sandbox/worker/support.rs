@@ -11,13 +11,12 @@ use layer2_core::sandbox::{
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use layer3_adapter::RuntimeHandle;
 
-use super::{retirement_credentials::OwnerReauthorization, SandboxDependencyError, SandboxWorker};
+use super::{SandboxDependencyError, SandboxWorker};
+use crate::sandbox::credential::CredentialError;
 use crate::sandbox::funding::FundingError;
 mod adapter_failure;
-mod credential_failure;
 mod credential_policy;
 pub(super) use adapter_failure::adapter_failure;
-pub(super) use credential_failure::credential_failure;
 pub(super) use credential_policy::{
     credential_rotation_at, credential_valid_for_delivery, material_matches,
 };
@@ -30,7 +29,8 @@ impl SandboxWorker {
         now: SystemTime,
         event: SandboxEventKind,
     ) -> Result<(), SandboxStoreError> {
-        self.advance_at(sandbox, next, now, now, event).await
+        self.advance_at(sandbox, next, now, now, event).await?;
+        Ok(())
     }
 
     pub(super) async fn advance_at(
@@ -40,7 +40,7 @@ impl SandboxWorker {
         now: SystemTime,
         ready_at: SystemTime,
         event: SandboxEventKind,
-    ) -> Result<(), SandboxStoreError> {
+    ) -> Result<(), SandboxTransactionError> {
         let expected_revision = sandbox.revision;
         let fence = self.claimed_fence(&sandbox)?;
         sandbox
@@ -63,69 +63,15 @@ impl SandboxWorker {
         Ok(())
     }
 
-    pub(super) async fn advance_status(
-        &self,
-        sandbox: Sandbox,
-        status: SandboxStatus,
-        next: SandboxWorkStep,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        self.advance_status_at(sandbox, status, next, now, now)
-            .await
-    }
-
-    pub(super) async fn advance_status_at(
-        &self,
-        sandbox: Sandbox,
-        status: SandboxStatus,
-        next: SandboxWorkStep,
-        now: SystemTime,
-        ready_at: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        Ok(self
-            .advance_status_with_outcome(sandbox, status, next, now, ready_at)
-            .await?)
-    }
-
-    pub(super) async fn advance_status_with_outcome(
-        &self,
-        mut sandbox: Sandbox,
-        status: SandboxStatus,
-        next: SandboxWorkStep,
-        now: SystemTime,
-        ready_at: SystemTime,
-    ) -> Result<(), SandboxTransactionError> {
-        let expected_revision = sandbox.revision;
-        let previous = sandbox.status;
-        let fence = self.claimed_fence(&sandbox)?;
-        sandbox
-            .work
-            .advance(&self.config.holder, fence, next, rfc3339_at(ready_at))
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let event_at = rfc3339_at(now);
-        sandbox
-            .transition(status, event_at.clone(), None)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        commit_advance(
-            &self.dependencies.store,
-            expected_revision,
-            sandbox,
-            event_at,
-            SandboxEventKind::StatusChanged {
-                from: previous,
-                to: status,
-            },
-        )
-        .await
-        .map(|_| ())
-    }
-
     pub(super) async fn handle_failure(
         &self,
         mut sandbox: Sandbox,
         failure: WorkerFailure,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        if failure.is_stale_fence() {
+            return Err(SandboxStoreError::Conflict);
+        }
         if sandbox.status == SandboxStatus::Retiring || failure.retryable {
             return self.retry_failure(sandbox, failure, now).await;
         }
@@ -162,11 +108,8 @@ impl SandboxWorker {
         failure: WorkerFailure,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        let reauthorization = failure.reauthorization.as_deref().copied();
-        if let Some(OwnerReauthorization::Replace(authority)) = reauthorization {
-            return self
-                .replace_retirement_admission(sandbox, authority, now)
-                .await;
+        if failure.is_stale_fence() {
+            return Err(SandboxStoreError::Conflict);
         }
         let decision = self.retry_decision(&sandbox, &failure, self.config.retry_delay);
         let telemetry = self.retry_telemetry(&sandbox, &failure, decision, now);
@@ -175,57 +118,25 @@ impl SandboxWorker {
         let step = sandbox.work.step;
         let fence = self.claimed_fence(&sandbox)?;
         let event_at = rfc3339_at(now);
-        let exhausted = self.retirement_retry_exhausted(&sandbox, &failure).await?;
-        let recovery = super::retirement_credentials::park_reauthorization(
-            &mut sandbox,
-            reauthorization,
-            exhausted,
-            now,
-        );
-        if let Some(ready_at) = recovery {
-            sandbox
-                .work
-                .retry(&self.config.holder, fence, ready_at)
-                .map_err(|_| SandboxStoreError::Conflict)?;
-        } else if exhausted {
-            sandbox.work.retirement_credential_recovery = None;
-            sandbox
-                .work
-                .stop_retirement(&self.config.holder, fence)
-                .map_err(|_| SandboxStoreError::Conflict)?;
-        } else {
-            sandbox
-                .work
-                .retry(&self.config.holder, fence, rfc3339_at(now + decision.delay))
-                .map_err(|_| SandboxStoreError::Conflict)?;
-        }
+        sandbox
+            .work
+            .retry(&self.config.holder, fence, rfc3339_at(now + decision.delay))
+            .map_err(|_| SandboxStoreError::Conflict)?;
         sandbox.revision = expected_revision
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
         sandbox.updated_at = event_at.clone();
-        let typed = if exhausted && failure.credential_issuance_pending {
-            TypedFailure {
-                class: "credential_issuance_unresolved".into(),
-                detail: "Retirement requires authoritative settlement of the original credential issuance".into(),
-            }
-        } else {
-            failure.typed()
-        };
-        let outcome = commit_advance(
+        commit_advance(
             &self.dependencies.store,
             expected_revision,
             sandbox,
             event_at,
             SandboxEventKind::WorkStepFailed {
                 step,
-                failure: typed,
+                failure: failure.typed(),
             },
         )
         .await?;
-        if exhausted {
-            record_retirement_exhaustion(outcome);
-            return Ok(());
-        }
         super::retry::native_retry_published(native_retry);
         if let Some(telemetry) = telemetry {
             telemetry.published();
@@ -266,36 +177,11 @@ async fn commit_advance(
         .await
 }
 
-fn record_retirement_exhaustion(outcome: SandboxTransactionOutcome) {
-    if outcome == SandboxTransactionOutcome::Applied {
-        metrics::counter!("cma_sandbox_retirement_retry_exhausted_total").increment(1);
-    }
-}
-
-#[cfg(test)]
-mod retirement_metrics_tests;
-
 pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {
     sandbox
         .runtime
         .as_ref()
         .map(|binding| RuntimeHandle(binding.runtime_id.clone()))
-}
-
-pub(super) fn operation_id(sandbox: &Sandbox) -> String {
-    if sandbox.work.authority_protocol.is_some() {
-        // A new claimant continues the same effect. Runtime and credential
-        // generations distinguish later obligations without using lease fences.
-        return format!(
-            "sandbox-work-v1:{}:{:?}:{}:{}",
-            sandbox.id,
-            sandbox.work.step,
-            sandbox.lifecycle.runtime_generation_high_water,
-            sandbox.credential.key_generation
-        );
-    }
-    let fence = sandbox.work.lease.as_ref().map_or(0, |lease| lease.fence);
-    format!("{}:{:?}:{fence}", sandbox.id, sandbox.work.step)
 }
 
 pub(super) fn system_time(stamp: &str) -> Option<SystemTime> {
@@ -308,10 +194,8 @@ pub(super) struct WorkerFailure {
     detail: String,
     retryable: bool,
     retry_kind: WorkRetryFailure,
-    reauthorization: Option<Box<OwnerReauthorization>>,
     pub(super) native_claim_pending: bool,
     pub(super) startup_hold: bool,
-    pub(super) credential_issuance_pending: bool,
     pub(super) reopen_refusal: Option<Box<layer2_core::sandbox::store::ReopenRefusalFence>>,
 }
 
@@ -353,11 +237,9 @@ impl WorkerFailure {
         Self {
             class,
             detail: safe_detail(detail),
-            reauthorization: None,
             retryable,
             native_claim_pending: false,
             startup_hold: false,
-            credential_issuance_pending: false,
             reopen_refusal: None,
             retry_kind: if retryable {
                 WorkRetryFailure::Transient
@@ -369,6 +251,10 @@ impl WorkerFailure {
 
     pub(super) fn is_retryable(&self) -> bool {
         self.retryable
+    }
+
+    pub(super) fn is_stale_fence(&self) -> bool {
+        self.class == "stale_fence"
     }
 
     pub(super) fn detail(&self) -> &str {
@@ -383,7 +269,30 @@ impl WorkerFailure {
     }
 }
 
-pub(super) use super::install_failure::install_failure;
+pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
+    match error {
+        CredentialError::OwnerReauthorization { .. } => WorkerFailure::new(
+            "owner_reauthorization_required",
+            "verified owner reauthorization is required",
+            false,
+        ),
+        CredentialError::RetirementAuthorityReplaced(_) => {
+            WorkerFailure::waiting("retirement authority changed")
+        }
+        CredentialError::Uncertain => {
+            WorkerFailure::waiting("credential issuance is uncertain; reconciliation will retry")
+        }
+        CredentialError::ServiceNotGranted(service) => {
+            WorkerFailure::service_not_granted(service.as_str())
+        }
+        CredentialError::Unavailable(_) => {
+            WorkerFailure::retryable("credential dependency unavailable")
+        }
+        CredentialError::Security(_) => {
+            WorkerFailure::terminal_security("credential authority was refused")
+        }
+    }
+}
 
 pub(super) fn dependency_failure(error: SandboxDependencyError) -> WorkerFailure {
     match error {

@@ -104,10 +104,7 @@ async fn close_retry_capacity_and_metadata_only_settlement_keep_full_audits() {
         scans::isolated_test(async {
             f.store.commit_agent_work(mutation).await.unwrap();
             assert_eq!(
-                scans::snapshot(
-                    ScanCaller::CapacitySettlement(AgentWorkStep::CloseProcess),
-                    true
-                )[0],
+                scans::snapshot(ScanCaller::CapacitySettlement(MajorOpKind::StopAgent), true)[0],
                 1
             );
         })

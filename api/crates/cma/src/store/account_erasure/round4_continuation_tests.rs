@@ -13,11 +13,10 @@ use layer2_core::{
     sandbox::{
         store::{
             AgentAdmission, AgentAdmissionStore, SandboxStore, SandboxStoreError,
-            WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore, WorkspaceStore,
+            WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
         },
-        AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-        Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-        WorkspaceWorkStep,
+        AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, Workspace, WorkspaceOrigin,
+        WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
     },
     AgentId, RuntimeCapabilities, RuntimeCapability, WorkspaceId, WorktreeId,
 };
@@ -53,7 +52,7 @@ impl Fixture {
             .unwrap()
             .unwrap();
         let mut parent = crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox(
-            "sbx_round4_installing",
+            "sbx_round4_provisioning",
         );
         parent.owner = match ownership {
             Ownership::SurvivingPerson => SubjectId::new("visitor"),
@@ -61,10 +60,13 @@ impl Fixture {
             // namespace; the policy, rather than the string, proves ownership.
             Ownership::DeletingPerson | Ownership::Organization => seed.owner.clone(),
         };
-        parent.origin = SandboxOrigin::Manual;
+        parent.origin = SandboxOrigin::Lifecycle {
+            operation_id: "fixture-profile-bootstrap".into(),
+        };
         parent.profile = SandboxProfileSnapshot::from(&exact);
-        parent.status = SandboxStatus::Installing;
-        parent.work = SandboxWorkState::new(SandboxWorkStep::CreateProfileWorkspace(0), NOW.into());
+        tests::retain_workspace_fixture_runtime(&mut parent);
+        parent.status = SandboxStatus::Provisioning;
+        tests::idle_fixture_sandbox(&mut parent);
         parent.validate().unwrap();
         store.create_sandbox(parent.clone()).await.unwrap();
         if matches!(ownership, Ownership::Organization) {
@@ -119,7 +121,7 @@ impl Fixture {
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Preparing,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+            work: WorkspaceWorkState::pending(NOW.into()),
             next_worktree_number: 1,
             created_at: NOW.into(),
             ready_at: None,
@@ -135,27 +137,25 @@ impl Fixture {
                 binding: None,
                 workspace,
                 kind: WorkspaceAdmissionKind::SandboxProfile,
-                event_at: NOW.into(),
+                event_at: layer2_core::now_rfc3339(),
             })
             .await
             .map(|_| ())
     }
 
     async fn ready_workspace(&mut self) -> Workspace {
-        let mut workspace = self.workspace().await;
+        let workspace = self.workspace().await;
         self.admit_workspace(workspace.clone()).await.unwrap();
-        workspace.status = WorkspaceStatus::Ready;
-        workspace.resolved_commit = Some("a".repeat(40));
-        workspace.ready_at = Some(NOW.into());
-        workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
-        workspace.revision += 1;
-        self.store
-            .save_workspace(1, workspace.clone())
+        let workspace =
+            tests::publish_fixture_workspace_ready(&self.store, &self.parent, &workspace.id).await;
+        self.parent = self
+            .store
+            .get_sandbox(&self.parent.id)
             .await
+            .unwrap()
             .unwrap();
         let expected = self.parent.revision;
         self.parent.status = SandboxStatus::Active;
-        self.parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
         self.parent.revision += 1;
         self.store
             .save_sandbox(expected, self.parent.clone())

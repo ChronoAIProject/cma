@@ -183,7 +183,7 @@ async fn prepare_step_inner(
     }
 
     if record.state == WarmSandboxState::Ready {
-        if !ready::verify(adapter, record, &spec).await? {
+        if !ready::verify(adapter, record, &spec, authority).await? {
             next.state = WarmSandboxState::Retiring;
         }
         return Ok(next);

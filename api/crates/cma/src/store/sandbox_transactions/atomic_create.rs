@@ -25,6 +25,7 @@ use crate::store::sandbox_transactions::ApplyError;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
+pub(in crate::store) const CREATE_PUBLICATION_AT: &str = "op_create_publication_at";
 const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
 pub(in crate::store) const HOME_DISPATCH: &str = "op_create_home_dispatch";
 const INVALID_CREATE_AUTHORITY: &str = "invalid initial Sandbox create authority";
@@ -384,7 +385,10 @@ mod terminal;
 
 #[cfg(test)]
 pub(in crate::store) use progress::retirement_slot_release;
-pub(in crate::store) use progress::{cold_allocation_dispatch, cold_home_dispatch};
+pub(in crate::store) use progress::{
+    cold_allocation_dispatch, cold_home_dispatch, create_publication_at, matches_prepared_agent,
+    matches_prepared_workspace, settle_create_work,
+};
 
 #[cfg(test)]
 mod admission_context_tests {

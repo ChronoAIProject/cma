@@ -95,7 +95,7 @@ async fn invalid_http_material_preserves_installed_skill_until_explicit_retry_su
             entry.error.as_deref(),
             Some("skill_not_accessible_or_version_invalid")
         );
-        assert_eq!(failed.work.step, AgentWorkStep::None);
+        assert!(failed.work.is_settled());
         assert_eq!(peer.count(), 2, "one initial lookup and one failed upgrade");
         let failed_entry = entry.clone();
         operations

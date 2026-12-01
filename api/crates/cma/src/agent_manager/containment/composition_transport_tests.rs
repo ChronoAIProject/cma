@@ -7,11 +7,20 @@ use axum::{
     Json, Router,
 };
 use layer3_adapter::{
-    hosted::{HostedControlTransport, ProviderHostedControlTransport},
-    owner_protocol::{TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS},
+    hosted::{
+        HostedControlTransport, HostedMutation, HostedMutationReceipt,
+        ProviderHostedControlTransport,
+    },
+    owner_protocol::{OwnerChallenge, TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS},
     provider::SandboxClient,
-    wire::RequestFrame,
-    RuntimeHandle,
+    wire::{
+        v4::{
+            ControlRequest, ControlResponse, MutationProvenance, RuntimeIdentity, StopAgentPayload,
+            StopAgentReceipt,
+        },
+        FencedReceipt, FencedRequest,
+    },
+    AgentSlot, RuntimeHandle,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -20,6 +29,26 @@ struct ReceiverState {
     available: AtomicBool,
     attempts: AtomicUsize,
     acknowledged: AtomicUsize,
+    stopped: AtomicUsize,
+}
+
+async fn stop(
+    State(state): State<Arc<ReceiverState>>,
+    Json(request): Json<ControlRequest>,
+) -> Json<ControlResponse> {
+    let ControlRequest::StopAgent(request) = request else {
+        panic!("expected a contract-4 StopAgent request");
+    };
+    assert!(request.provenance.is_some());
+    state.stopped.fetch_add(1, Ordering::AcqRel);
+    Json(ControlResponse::StopAgent(FencedReceipt::new(
+        request.authority_fence,
+        StopAgentReceipt {
+            rt_op_id: request.request.rt_op_id,
+            slot: request.request.slot,
+            live_processes: 0,
+        },
+    )))
 }
 
 async fn revoke(
@@ -49,7 +78,7 @@ async fn runtime() -> (
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+    let transport = ProviderHostedControlTransport::for_retained_provider(SandboxClient::new(
         endpoint.clone(),
         "fixture",
     ))
@@ -63,11 +92,11 @@ async fn runtime() -> (
         .route(
             "/runtime/agents/{id}/manager-ownership/challenge",
             post(|| async {
-                Json(serde_json::json!({
-                    "protocol": OWNER_PROTOCOL_VERSION,
-                    "nonce": uuid::Uuid::new_v4(),
-                    "valid_for_ms": RECEIVER_LEASE_MS,
-                }))
+                Json(OwnerChallenge {
+                    protocol: OWNER_PROTOCOL_VERSION,
+                    nonce: uuid::Uuid::new_v4().to_string(),
+                    valid_for_ms: RECEIVER_LEASE_MS,
+                })
             }),
         )
         .route(
@@ -80,10 +109,7 @@ async fn runtime() -> (
             "/runtime/agents/{id}/manager-ownership/revoke",
             post(revoke),
         )
-        .route(
-            "/runtime/control",
-            post(|| async { axum::http::StatusCode::NO_CONTENT }),
-        )
+        .route("/runtime/control", post(stop))
         .with_state(state.clone());
     let serve = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
     (transport, state, serve)
@@ -97,20 +123,45 @@ async fn production_receiver_body_loss_keeps_both_housekeeping_modes_live() {
         manager.coordinator.activate().await.unwrap();
         let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
         let (transport, receiver, server) = runtime().await;
+        let handle = RuntimeHandle::new("fixture-runtime");
+        let sandbox_id = "fixture-sandbox";
+        transport.bind_runtime(&handle, sandbox_id).await.unwrap();
+        let fence = 7;
+        let payload = StopAgentPayload {
+            rt_op_id: "a".repeat(64),
+            slot: AgentSlot::new(id.as_str()),
+        };
+        let request = HostedMutation::Stop(FencedRequest::new_v4(
+            fence,
+            payload.clone(),
+            MutationProvenance {
+                originating_fence: fence,
+                runtime: RuntimeIdentity {
+                    sandbox_id: sandbox_id.into(),
+                    generation: 1,
+                    home_identity: "fixture-home".into(),
+                    boot_id: "a".repeat(32),
+                },
+                workspace_id: Some("fixture-workspace".into()),
+            },
+        ));
 
-        // The control response intentionally carries no application result.
-        // Challenge and confirmation have already registered the real revoker.
         old.run(async {
-            assert!(transport
-                .exchange(
-                    &RuntimeHandle::new("fixture-runtime"),
-                    RequestFrame::Resources
-                )
+            let receipt = transport
+                .exchange_mutation(&handle, &request)
                 .await
-                .is_err());
+                .unwrap();
+            let HostedMutationReceipt::Stop(receipt) = receipt else {
+                panic!("expected the StopAgent receipt");
+            };
+            assert_eq!(receipt.authority_fence, fence);
+            assert_eq!(receipt.receipt.rt_op_id, payload.rt_op_id);
+            assert_eq!(receipt.receipt.slot, payload.slot);
+            assert_eq!(receipt.receipt.live_processes, 0);
         })
         .await
         .unwrap();
+        assert_eq!(receiver.stopped.load(Ordering::Acquire), 1);
         manager.maintain_receivers(vec![old.clone()]).await.unwrap();
         if combined {
             manager.maintain_receivers(vec![]).await.unwrap();

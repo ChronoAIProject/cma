@@ -58,7 +58,7 @@ async fn concurrent_repair_is_one_atomic_event_and_exposes_due_mint_work() {
 
     let stored = store.get_sandbox(&failed.id).await.unwrap().unwrap();
     assert_eq!(stored.revision, failed.revision + 1);
-    assert_eq!(stored.status, SandboxStatus::Installing);
+    assert_eq!(stored.status, SandboxStatus::Provisioning);
     assert_eq!(stored.work.step, SandboxWorkStep::MintInitialCredential);
     assert_eq!(stored.runtime, failed.runtime);
     let events = store.sandbox_events(&failed.id, 0, 10).await.unwrap();
@@ -67,7 +67,7 @@ async fn concurrent_repair_is_one_atomic_event_and_exposes_due_mint_work() {
         events[1].kind,
         SandboxEventKind::StatusChanged {
             from: SandboxStatus::Failed,
-            to: SandboxStatus::Installing,
+            to: SandboxStatus::Provisioning,
         }
     );
     assert_eq!(
@@ -319,7 +319,7 @@ fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
     value.origin = SandboxOrigin::Trigger {
         launch_id: launch_id.into(),
     };
-    value.profile.content.nyxid_services = vec![ServiceId::new("github")];
+    value.profile.content.service_scopes = vec![ServiceId::new("github")];
     value.status = SandboxStatus::Provisioning;
     value.failure = None;
     value.runtime = None;

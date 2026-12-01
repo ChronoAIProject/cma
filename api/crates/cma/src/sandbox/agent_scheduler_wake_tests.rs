@@ -4,7 +4,8 @@ use super::*;
 async fn idle_discovery_preserves_admission_wake_and_falls_back_without_it() {
     for wake in [true, false] {
         let probe = Arc::new(Probe::default());
-        let scheduler = probe.scheduler(2).with_idle_discovery_pacing(true);
+        let mut scheduler = probe.scheduler(2);
+        scheduler.sweep_interval = SWEEP_INTERVAL;
         let admitted = scheduler.admitted.clone();
         let (shutdown, signal) = watch::channel(false);
         let scheduler = scheduler.spawn(signal);
@@ -14,15 +15,18 @@ async fn idle_discovery_preserves_admission_wake_and_falls_back_without_it() {
         if wake {
             admitted.notify_one();
         } else {
-            tokio::time::advance(Duration::from_secs(4)).await;
+            tokio::time::advance(SWEEP_INTERVAL - Duration::from_millis(1)).await;
             settle().await;
             assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
             assert_eq!(probe.calls(&id), 0);
-            tokio::time::advance(SWEEP_INTERVAL).await;
+            tokio::time::advance(Duration::from_millis(1)).await;
         }
         settle().await;
         assert_eq!(probe.calls(&id), 1);
-        assert_eq!(before.elapsed().as_secs(), if wake { 0 } else { 5 });
+        assert_eq!(
+            before.elapsed().as_secs(),
+            if wake { 0 } else { SWEEP_INTERVAL.as_secs() }
+        );
         shutdown.send(true).unwrap();
         scheduler.await.unwrap();
     }
@@ -309,6 +313,46 @@ async fn ownership_acquired_wakes_event_driven_reconciliation_without_thirty_sec
     settle().await;
 
     assert!(probe.reconciles.load(Ordering::SeqCst) > before);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn full_shared_background_budget_does_not_delay_admitted_agent_work() {
+    let probe = Arc::new(Probe::default());
+    let id = probe.put("agt_priority", Behavior::Complete);
+    let scheduler = probe.scheduler(1);
+    let release = Arc::new(Notify::new());
+    let mut holders = Vec::new();
+    for name in ["maintenance", "backfill"] {
+        let work = crate::background::BackgroundWork::new(
+            scheduler.budget.clone(),
+            name,
+            Duration::from_secs(60),
+            Duration::ZERO,
+        );
+        let release = release.clone();
+        holders.push(tokio::spawn(async move {
+            work.run(|| async {
+                release.notified().await;
+                Ok(())
+            })
+            .await
+        }));
+    }
+    settle().await;
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = scheduler.spawn(signal);
+    settle().await;
+    assert!(probe.completed.lock().unwrap().contains(&id));
+    assert_eq!(probe.reconciles.load(Ordering::SeqCst), 0);
+    release.notify_waiters();
+    for holder in holders {
+        holder.await.unwrap().unwrap();
+    }
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle().await;
+    assert!(probe.reconciles.load(Ordering::SeqCst) > 0);
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
 }

@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use crate::GithubRepositoryScope;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 pub const DEFAULT_HOME_DIRECTORY: &str = "/home/cma";
 pub const DEFAULT_SUPERVISOR_PROGRAM: &str = "/usr/local/bin/layer4-runtime";
@@ -136,6 +135,9 @@ pub struct RuntimeProvisionRequest {
     /// Verified, request-scoped descriptor for a canary's native home.
     #[serde(skip)]
     pub native_canary_image: Option<RuntimeImage>,
+    /// Logical name captured with the admitted direct native allocation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_allocation_key: Option<String>,
     pub generation: u64,
     pub spec: SandboxSpec,
     /// The release this operation was admitted against. It supplies the image
@@ -151,6 +153,7 @@ impl RuntimeProvisionRequest {
             spec,
             funded_until: None,
             native_canary_image: None,
+            native_allocation_key: None,
             released: None,
         }
     }
@@ -158,6 +161,11 @@ impl RuntimeProvisionRequest {
     /// Render new work from the release captured at its admission.
     pub fn with_released(mut self, released: crate::ReleasedRuntime) -> Self {
         self.released = Some(released);
+        self
+    }
+
+    pub fn with_native_allocation_key(mut self, key: String) -> Self {
+        self.native_allocation_key = Some(key);
         self
     }
 }
@@ -191,6 +199,27 @@ impl RuntimeAdoptionRequest {
     }
 }
 
+/// Physical transition authorized by a recorded lifecycle operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeTransitionAction {
+    Suspend,
+    Resume,
+}
+
+/// Original provider write preconditions. Persist this permit before dispatch
+/// and reuse its resource version on every attempt for this operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeTransitionPermit {
+    pub runtime: RuntimeHandle,
+    pub generation: u64,
+    pub controller_uid: String,
+    pub resource_version: String,
+    pub operation_id: String,
+    pub action: RuntimeTransitionAction,
+}
+
 /// Complete non-secret identity observed for one provider runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -213,105 +242,6 @@ pub struct RuntimeInspection {
     pub status: Option<crate::RuntimeStatus>,
 }
 
-/// One bounded sandbox-wide installation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct InstallRequest {
-    pub operation_id: String,
-    pub request_sha256: String,
-    #[serde(default)]
-    pub commands: Vec<String>,
-    #[serde(rename = "timeout_s")]
-    pub timeout_seconds: u64,
-    #[serde(rename = "total_timeout_s")]
-    pub total_timeout_seconds: u64,
-    #[serde(rename = "output_limit")]
-    pub output_limit_bytes: u32,
-}
-
-impl Default for InstallRequest {
-    fn default() -> Self {
-        Self::bounded(
-            String::new(),
-            Vec::new(),
-            DEFAULT_COMMAND_TIMEOUT_SECONDS,
-            DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-        )
-    }
-}
-
-impl InstallRequest {
-    pub fn new(operation_id: impl Into<String>, commands: Vec<String>) -> Self {
-        Self::bounded(
-            operation_id,
-            commands,
-            DEFAULT_COMMAND_TIMEOUT_SECONDS,
-            DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-        )
-    }
-
-    pub fn bounded(
-        operation_id: impl Into<String>,
-        commands: Vec<String>,
-        timeout_seconds: u64,
-        output_limit_bytes: u32,
-    ) -> Self {
-        Self::with_timeouts(
-            operation_id,
-            commands,
-            timeout_seconds,
-            DEFAULT_TOTAL_TIMEOUT_SECONDS,
-            output_limit_bytes,
-        )
-    }
-
-    pub fn with_timeouts(
-        operation_id: impl Into<String>,
-        commands: Vec<String>,
-        timeout_seconds: u64,
-        total_timeout_seconds: u64,
-        output_limit_bytes: u32,
-    ) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            commands,
-            timeout_seconds,
-            total_timeout_seconds,
-            output_limit_bytes,
-        };
-        request.request_sha256 = request.computed_sha256();
-        request
-    }
-
-    /// Digest the exact execution-affecting fields with a versioned encoding.
-    pub fn computed_sha256(&self) -> String {
-        let mut digest = Sha256::new();
-        digest.update(b"chrono.install.request.v2\0");
-        digest.update(self.timeout_seconds.to_be_bytes());
-        digest.update(self.total_timeout_seconds.to_be_bytes());
-        digest.update(self.output_limit_bytes.to_be_bytes());
-        digest.update(
-            u32::try_from(self.commands.len())
-                .unwrap_or(u32::MAX)
-                .to_be_bytes(),
-        );
-        for command in &self.commands {
-            digest.update(
-                u32::try_from(command.len())
-                    .unwrap_or(u32::MAX)
-                    .to_be_bytes(),
-            );
-            digest.update(command.as_bytes());
-        }
-        hex(&digest.finalize())
-    }
-
-    pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
-    }
-}
-
 /// Non-secret proof that one command completed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -320,26 +250,6 @@ pub struct CommandReceipt {
     pub exit_code: i32,
     pub stdout_sha256: String,
     pub stderr_sha256: String,
-}
-
-/// Proof that every requested install command completed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct InstallReceipt {
-    pub operation_id: String,
-    pub request_sha256: String,
-    #[serde(default)]
-    pub commands: Vec<CommandReceipt>,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    encoded
 }
 
 #[cfg(test)]
@@ -377,18 +287,6 @@ impl From<&str> for RuntimeCredential {
     fn from(value: &str) -> Self {
         Self::new(value)
     }
-}
-
-/// One correlated sandbox credential installation.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CredentialFrame {
-    pub operation_id: String,
-    pub value: RuntimeCredential,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custody_generation: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub github_route: Option<GithubCredentialRoute>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -439,17 +337,6 @@ fn valid_proxy_selector(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
-
-impl std::fmt::Debug for CredentialFrame {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("CredentialFrame")
-            .field("operation_id", &self.operation_id)
-            .field("value", &self.value)
-            .field("custody_generation", &self.custody_generation)
-            .finish()
-    }
 }
 
 /// Exact provider evidence from a terminated runtime incarnation, when available.

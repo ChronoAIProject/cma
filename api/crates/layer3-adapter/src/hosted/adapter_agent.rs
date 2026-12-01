@@ -1,214 +1,137 @@
-use std::path::Path;
-
-use tokio::sync::mpsc;
-
-use super::super::reply::valid_git_commit;
-use super::HostedAdapter;
-
-#[path = "adapter_agent_identity.rs"]
-mod identity;
-use crate::wire::{FencedRequest, RequestFrame, ResponseFrame};
-use crate::{
-    AdapterError, AgentCloseRequest, AgentHomeRemoveRequest, AgentHomeRequest, AgentOpenRequest,
-    AgentProcessAction, ConversationChannel, ConversationUpdate, RuntimeHandle, WorktreeReceipt,
-    WorktreeRef, WorktreeRequest,
+use super::exchange::require_mutation_receipt;
+use super::*;
+use crate::hosted::hosted_control_transport::with_mutation_home;
+use crate::wire::v4::{
+    InstallSkillRequest, InstallSkillResponse, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
+    PurgeAgentSlotRequest, PurgeAgentSlotResponse, RestartAgentRequest, RestartAgentResponse,
 };
-use identity::{validate_fence, validate_process_request, validate_request};
+use crate::ConversationId;
 
-pub(super) async fn add_worktree(
+pub(super) async fn open_complete(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
-    authority_fence: u64,
-    request: &WorktreeRequest,
-) -> crate::Result<WorktreeReceipt> {
-    validate_fence(authority_fence)?;
-    let state = adapter.known_state(handle).await?;
-    validate_request(
-        request,
-        format!("worktree:{}:{}:add:v1", request.workspace, request.name),
+    request: &OpenAgentCompleteRequest,
+) -> crate::Result<OpenAgentCompleteResponse> {
+    let state = adapter.verify_mutation_target(handle, request).await?;
+    let response = with_mutation_home(
+        handle,
+        &state.home_directory,
+        adapter.backend.open_agent_complete(handle, request),
+    )
+    .await?;
+    require_mutation_receipt(
+        request.authority_fence,
+        &request.request.rt_op_id,
+        response.authority_fence,
+        &response.receipt.rt_op_id,
     )?;
-    match adapter
-        .exchange(
-            handle,
-            RequestFrame::AddWorktree(FencedRequest::new(authority_fence, request.clone())),
-        )
-        .await?
-    {
-        ResponseFrame::AddWorktree(response)
-            if response.authority_fence == authority_fence
-                && response.receipt.operation_id == request.operation_id
-                && response.receipt.request_sha256 == request.request_sha256
-                && response.receipt.workspace == request.workspace
-                && response.receipt.name == request.name
-                && Path::new(&response.receipt.path)
-                    == Path::new(&state.home_directory)
-                        .join(&request.workspace)
-                        .join(".worktrees")
-                        .join(&request.name)
-                && response.receipt.branch == format!("cma/{}", request.name)
-                && valid_git_commit(&response.receipt.base_commit) =>
-        {
-            Ok(response.receipt)
-        }
-        ResponseFrame::AddWorktree(_) => Err(AdapterError::Rejected(
-            "runtime returned a receipt for another worktree addition".into(),
-        )),
-        _ => unreachable!("exchange verifies response operation"),
-    }
-}
-
-pub(super) async fn remove_worktree(
-    adapter: &HostedAdapter,
-    handle: &RuntimeHandle,
-    authority_fence: u64,
-    request: &WorktreeRef,
-) -> crate::Result<()> {
-    validate_fence(authority_fence)?;
-    adapter.known_state(handle).await?;
-    validate_request(
-        request,
-        format!("worktree:{}:{}:remove:v1", request.workspace, request.name),
+    super::agent_resources::validate_receipt(
+        &state.home_directory,
+        &request.request.resources,
+        &response.receipt.resources,
+        Some(&request.request.rt_op_id),
     )?;
-    match adapter
-        .exchange(
-            handle,
-            RequestFrame::RemoveWorktree(FencedRequest::new(authority_fence, request.clone())),
-        )
-        .await?
-    {
-        ResponseFrame::RemoveWorktree(response)
-            if response.authority_fence == authority_fence
-                && response.receipt.operation_id == request.operation_id
-                && response.receipt.request_sha256 == request.request_sha256
-                && response.receipt.workspace == request.workspace
-                && response.receipt.name == request.name =>
-        {
-            Ok(())
-        }
-        ResponseFrame::RemoveWorktree(_) => Err(AdapterError::Rejected(
-            "runtime returned a receipt for another worktree removal".into(),
-        )),
-        _ => unreachable!("exchange verifies response operation"),
-    }
-}
-
-pub(super) async fn materialize_home(
-    adapter: &HostedAdapter,
-    handle: &RuntimeHandle,
-    authority_fence: u64,
-    request: &AgentHomeRequest,
-) -> crate::Result<()> {
-    validate_fence(authority_fence)?;
-    adapter.validate_options(handle, &request.options).await?;
-    validate_request(
-        request,
-        format!("agent:{}:home:create:v1", request.options.slot.as_str()),
-    )?;
-    let plan = adapter.runtime.home_plan(request)?;
-    if plan.operation_id != request.operation_id
-        || plan.request_sha256 != request.request_sha256
-        || plan.agent_id != request.options.slot
-    {
+    if !valid_conversation(&response.receipt.conversation_id) {
         return Err(AdapterError::Rejected(
-            "agent home plan changed the requested operation or slot".into(),
+            "open returned an invalid conversation ID".into(),
         ));
     }
-    match adapter
-        .exchange(
-            handle,
-            RequestFrame::MaterializeAgentHome(FencedRequest::new(authority_fence, plan)),
-        )
-        .await?
-    {
-        ResponseFrame::MaterializeAgentHome(response)
-            if response.authority_fence == authority_fence
-                && response.receipt.operation_id == request.operation_id
-                && response.receipt.request_sha256 == request.request_sha256
-                && response.receipt.agent_id == request.options.slot
-                && Path::new(&response.receipt.path)
-                    == Path::new(&request.options.home_directory) =>
-        {
-            Ok(())
-        }
-        ResponseFrame::MaterializeAgentHome(_) => Err(AdapterError::Rejected(
-            "runtime returned a receipt for another agent home".into(),
-        )),
-        _ => unreachable!("exchange verifies response operation"),
+    Ok(response)
+}
+
+pub(super) async fn purge(
+    adapter: &HostedAdapter,
+    handle: &RuntimeHandle,
+    request: &PurgeAgentSlotRequest,
+) -> crate::Result<PurgeAgentSlotResponse> {
+    adapter.verify_mutation_target(handle, request).await?;
+    let response = adapter.backend.purge_agent_slot(handle, request).await?;
+    require_mutation_receipt(
+        request.authority_fence,
+        &request.request.rt_op_id,
+        response.authority_fence,
+        &response.receipt.rt_op_id,
+    )?;
+    if response.receipt.slot != request.request.slot {
+        return Err(AdapterError::Rejected(
+            "purge returned another agent slot".into(),
+        ));
     }
+    Ok(response)
+}
+
+pub(super) async fn restart(
+    adapter: &HostedAdapter,
+    handle: &RuntimeHandle,
+    request: &RestartAgentRequest,
+) -> crate::Result<RestartAgentResponse> {
+    adapter.verify_mutation_target(handle, request).await?;
+    let response = adapter.backend.restart_agent(handle, request).await?;
+    require_mutation_receipt(
+        request.authority_fence,
+        &request.request.rt_op_id,
+        response.authority_fence,
+        &response.receipt.rt_op_id,
+    )?;
+    let reopened = &response.receipt.reopened;
+    if reopened.agent_id != request.request.agent.agent_id
+        || reopened.conversation_id != request.request.agent.conversation_id
+        || !valid_conversation(&reopened.conversation_id)
+    {
+        return Err(AdapterError::Rejected(
+            "restart returned another agent conversation".into(),
+        ));
+    }
+    Ok(response)
+}
+
+pub(super) async fn stop(
+    adapter: &HostedAdapter,
+    handle: &RuntimeHandle,
+    request: &crate::wire::v4::StopAgentRequest,
+) -> crate::Result<crate::wire::v4::StopAgentResponse> {
+    adapter.verify_mutation_target(handle, request).await?;
+    let response = adapter.backend.stop_agent(handle, request).await?;
+    require_mutation_receipt(
+        request.authority_fence,
+        &request.request.rt_op_id,
+        response.authority_fence,
+        &response.receipt.rt_op_id,
+    )?;
+    if response.receipt.slot != request.request.slot || response.receipt.live_processes != 0 {
+        return Err(AdapterError::Rejected(
+            "stop did not prove the exact slot is empty".into(),
+        ));
+    }
+    Ok(response)
+}
+
+pub(super) fn valid_conversation(value: &ConversationId) -> bool {
+    let id: &str = value.0.as_ref();
+    !id.is_empty() && id.len() <= 512 && id.trim() == id && !id.chars().any(char::is_control)
 }
 
 pub(super) async fn install_skill(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
-    authority_fence: u64,
-    request: &crate::AgentSkillInstallRequest,
-) -> crate::Result<()> {
-    validate_fence(authority_fence)?;
-    adapter.known_state(handle).await?;
-    if !request.has_valid_sha256() || request.operation_id != request.expected_operation_id() {
-        return Err(AdapterError::Rejected(
-            "invalid skill installation identity".into(),
-        ));
-    }
-    if request.upgrade.is_some()
-        && !crate::SandboxAdapter::runtime_status(adapter, handle)
-            .await?
-            .agent_skill_upgrade
-    {
-        return Err(AdapterError::Unsupported(
-            "agent_skill_version_upgrade_unsupported".into(),
-        ));
-    }
-    match adapter
-        .exchange(
-            handle,
-            RequestFrame::InstallAgentSkill(FencedRequest::new(authority_fence, request.clone())),
-        )
-        .await?
-    {
-        ResponseFrame::InstallAgentSkill(response)
-            if response.authority_fence == authority_fence && response.receipt.matches(request) =>
-        {
-            Ok(())
-        }
-        _ => Err(AdapterError::Rejected(
-            "runtime returned an uncorrelated skill receipt".into(),
-        )),
-    }
-}
-
-pub(super) async fn remove_home(
-    adapter: &HostedAdapter,
-    handle: &RuntimeHandle,
-    authority_fence: u64,
-    request: &AgentHomeRemoveRequest,
-) -> crate::Result<()> {
-    validate_fence(authority_fence)?;
-    adapter.known_state(handle).await?;
-    validate_request(
-        request,
-        format!("agent:{}:home:remove:v1", request.agent_id.as_str()),
+    request: &InstallSkillRequest,
+) -> crate::Result<InstallSkillResponse> {
+    adapter.verify_mutation_target(handle, request).await?;
+    let response = adapter.backend.install_skill(handle, request).await?;
+    require_mutation_receipt(
+        request.authority_fence,
+        &request.request.rt_op_id,
+        response.authority_fence,
+        &response.receipt.rt_op_id,
     )?;
-    match adapter
-        .exchange(
-            handle,
-            RequestFrame::RemoveAgentHome(FencedRequest::new(authority_fence, request.clone())),
-        )
-        .await?
+    if response.receipt.installed
+        != crate::AgentSkillInstallReceipt::from_request(&request.request.install)
     {
-        ResponseFrame::RemoveAgentHome(response)
-            if response.authority_fence == authority_fence
-                && response.receipt.operation_id == request.operation_id
-                && response.receipt.request_sha256 == request.request_sha256
-                && response.receipt.agent_id == request.agent_id =>
-        {
-            Ok(())
-        }
-        ResponseFrame::RemoveAgentHome(_) => Err(AdapterError::Rejected(
-            "runtime returned a receipt for another agent home removal".into(),
-        )),
-        _ => unreachable!("exchange verifies response operation"),
+        return Err(AdapterError::Rejected(
+            "runtime returned another skill installation".into(),
+        ));
     }
+    Ok(response)
 }
 
 pub(super) async fn reconnect_agent(
@@ -223,52 +146,6 @@ pub(super) async fn reconnect_agent(
     ),
     updates: mpsc::Sender<ConversationUpdate>,
 ) -> crate::Result<ConversationChannel> {
-    let result = open_agent(
-        adapter,
-        handle,
-        authority_fence,
-        request,
-        Some((conversation_id, recovered_prompt.clone(), recovered_context)),
-        updates.clone(),
-    )
-    .await;
-    match result {
-        Err(AdapterError::OperationIdentityConflict(_))
-            if request.resume_conversation.is_none() && request.restart_runtime.is_none() =>
-        {
-            // Older restores included resume identity in the durable launch digest.
-            // Only an exact pre-effect refusal permits this one canonical replay.
-            let resumed = AgentOpenRequest::new(
-                request.operation_id.clone(),
-                request.options.clone(),
-                Some(conversation_id.to_owned()),
-            );
-            open_agent(
-                adapter,
-                handle,
-                authority_fence,
-                &resumed,
-                Some((conversation_id, recovered_prompt, recovered_context)),
-                updates,
-            )
-            .await
-        }
-        result => result,
-    }
-}
-
-pub(super) async fn open_agent(
-    adapter: &HostedAdapter,
-    handle: &RuntimeHandle,
-    authority_fence: u64,
-    request: &AgentOpenRequest,
-    held: Option<(&str, Option<crate::PromptIdentity>, Option<u64>)>,
-    updates: mpsc::Sender<ConversationUpdate>,
-) -> crate::Result<ConversationChannel> {
-    let (held_conversation, recovered_prompt, recovered_context) = match held {
-        Some((conversation, prompt, context)) => (Some(conversation), prompt, context),
-        None => (None, None, None),
-    };
     if recovered_context.is_some_and(|sequence| sequence == 0)
         || recovered_context.is_some() && recovered_prompt.is_some()
     {
@@ -276,42 +153,18 @@ pub(super) async fn open_agent(
             "invalid context recovery authority".into(),
         ));
     }
-    let retained_conversation = held_conversation.or(request.resume_conversation.as_deref());
-    if retained_conversation.is_some_and(|id| {
-        id.is_empty()
-            || id.len() > 512
-            || id.trim() != id
-            || id.chars().any(char::is_control)
-            || request
-                .resume_conversation
-                .as_deref()
-                .is_some_and(|resume| resume != id)
-    }) {
+    if !valid_conversation(&ConversationId::new(conversation_id))
+        || request
+            .resume_conversation
+            .as_deref()
+            .is_some_and(|id| id != conversation_id)
+        || authority_fence == 0
+    {
         return Err(AdapterError::Rejected(
-            "recorded conversation identity is invalid or conflicts with the open request".into(),
+            "invalid retained attachment authority".into(),
         ));
     }
     adapter.validate_options(handle, &request.options).await?;
-    validate_process_request(
-        request,
-        AgentProcessAction::Open,
-        request.options.slot.as_str(),
-    )?;
-    let restart = AgentProcessAction::Open
-        .incarnation(request.options.slot.as_str(), &request.operation_id)
-        .is_some_and(|incarnation| incarnation > 1);
-    if restart != request.restart_runtime.is_some() {
-        return Err(AdapterError::Rejected(
-            "invalid Agent restart runtime authority".into(),
-        ));
-    }
-    if restart && retained_conversation.is_none() {
-        return Err(AdapterError::Rejected(
-            "Agent restart requires a retained conversation".into(),
-        ));
-    }
-    validate_fence(authority_fence)?;
-    let launch = adapter.runtime.launch(request)?;
     let mut settings = adapter.runtime.open_settings(request)?;
     if settings.recovered_prompt.is_some() || settings.recovered_context_sequence.is_some() {
         return Err(AdapterError::Rejected(
@@ -381,44 +234,26 @@ pub(super) async fn open_agent(
             "agent runtime changed the requested credential ownership mode".into(),
         ));
     }
-    if launch.operation_id != request.operation_id
-        || launch.request_sha256 != request.request_sha256
-        || launch.agent_id != request.options.slot
-        || launch.cwd != request.options.working_directory
-        || launch.home != request.options.home_directory
-    {
-        return Err(AdapterError::Rejected(
-            "agent launch changed its operation, slot, working directory, or home".into(),
-        ));
-    }
     settings.context_refresh = crate::reopen_diagnostics::measure(
         "context_binding",
         adapter.bind_context_refresh(handle, request, &settings),
     )
     .await?;
-    let mut fenced = FencedRequest::new(authority_fence, launch);
-    fenced.restart_runtime.clone_from(&request.restart_runtime);
-    let (channel, receipt) = adapter
+    let channel = adapter
         .backend
-        .open_agent(
+        .attach_agent(
             handle,
-            fenced,
-            retained_conversation.map(str::to_owned),
+            &request.options.slot,
+            authority_fence,
+            conversation_id,
+            &request.options.working_directory,
             settings,
             updates,
         )
         .await?;
-    if receipt.authority_fence != authority_fence
-        || receipt.receipt.operation_id != request.operation_id
-        || receipt.receipt.request_sha256 != request.request_sha256
-        || receipt.receipt.agent_id != request.options.slot
-        || receipt.receipt.cwd != request.options.working_directory
-        || receipt.receipt.home != request.options.home_directory
-        || receipt.receipt.conversation_id != channel.conversation_id
-        || retained_conversation.is_some_and(|id| channel.conversation_id.as_deref() != Some(id))
-    {
+    if channel.conversation_id.as_deref() != Some(conversation_id) {
         return Err(AdapterError::Rejected(
-            "runtime returned a receipt for another agent open operation".into(),
+            "attachment returned another agent conversation".into(),
         ));
     }
     if let (Some(source), Some(binding)) = (&adapter.channel_tools, tool_binding) {
@@ -445,37 +280,165 @@ pub(super) async fn open_agent(
     Ok(channel)
 }
 
-pub(super) async fn close_agent(
-    adapter: &HostedAdapter,
-    handle: &RuntimeHandle,
-    authority_fence: u64,
-    request: &AgentCloseRequest,
-) -> crate::Result<()> {
-    validate_fence(authority_fence)?;
-    adapter.known_state(handle).await?;
-    validate_process_request(
-        request,
-        AgentProcessAction::Close,
-        request.agent_id.as_str(),
-    )?;
-    match adapter
-        .exchange(
-            handle,
-            RequestFrame::CloseAgent(FencedRequest::new(authority_fence, request.clone())),
-        )
-        .await?
-    {
-        ResponseFrame::CloseAgent(response)
-            if response.authority_fence == authority_fence
-                && response.receipt.operation_id == request.operation_id
-                && response.receipt.request_sha256 == request.request_sha256
-                && response.receipt.agent_id == request.agent_id =>
-        {
-            Ok(())
+#[cfg(test)]
+mod launch_admission_tests {
+    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture, open_request};
+    use crate::{AdapterError, SandboxAdapter};
+
+    #[tokio::test]
+    async fn v4_hosted_invalid_launch_does_not_displace_open_authority() {
+        let (adapter, backend, handle, receiver) = fixture().await;
+        adapter
+            .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "launch-preflight"))
+            .await
+            .unwrap();
+        let mut original = open_request(&receiver, "launch-preflight");
+        let before = backend.snapshot(&handle).await.unwrap();
+        for fault in ["invalid name", "HOME", "program"] {
+            let mut invalid = original.clone();
+            invalid.authority_fence = 8;
+            let launch = &mut invalid.request.launch;
+            if fault == "program" {
+                launch.program.clear();
+            } else {
+                launch.env.insert(fault.into(), "/wrong-home".into());
+            }
+            assert!(matches!(
+                adapter.open_agent_complete(&handle, &invalid).await,
+                Err(AdapterError::Rejected(_))
+            ));
+            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
         }
-        ResponseFrame::CloseAgent(_) => Err(AdapterError::Rejected(
-            "runtime returned a receipt for another agent close operation".into(),
-        )),
-        _ => unreachable!("exchange verifies response operation"),
+        original.authority_fence = 2;
+        adapter
+            .open_agent_complete(&handle, &original)
+            .await
+            .unwrap();
+        original.authority_fence = 1;
+        original.request.launch.program.clear();
+        assert_eq!(
+            adapter.open_agent_complete(&handle, &original).await,
+            Err(AdapterError::StaleFence { current_fence: 2 })
+        );
+    }
+}
+
+#[cfg(test)]
+mod open_replay_tests {
+    use crate::hosted::memory::lifecycle_tests::{
+        bootstrap_request, credential, envelope, fixture, open_request,
+    };
+    use crate::wire::v4::{
+        PrepareAgentResourcesPayload, ReopenAgent, RestartAgentPayload, StopAgentPayload,
+    };
+    use crate::{AdapterError, SandboxAdapter};
+
+    #[tokio::test]
+    async fn v4_hosted_open_replay_requires_its_original_live_writer() {
+        for replacement in ["stop", "restart", "prepare"] {
+            let (adapter, backend, handle, receiver) = fixture().await;
+            adapter
+                .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "open-replay"))
+                .await
+                .unwrap();
+            let mut request = open_request(&receiver, "writer");
+            backend.lose_next_lifecycle_response(&handle, &request.request.rt_op_id);
+            assert!(matches!(
+                adapter.open_agent_complete(&handle, &request).await,
+                Err(AdapterError::Unavailable(_))
+            ));
+            request.authority_fence = 2;
+            let opened = adapter
+                .open_agent_complete(&handle, &request)
+                .await
+                .unwrap();
+            assert_eq!(opened.authority_fence, 2);
+            let resource = opened.receipt.resources;
+            let slot = resource.agent_id.clone();
+            if replacement != "prepare" {
+                adapter
+                    .stop_agent(
+                        &handle,
+                        &envelope(
+                            &receiver,
+                            Some("workspace-id"),
+                            3,
+                            StopAgentPayload {
+                                rt_op_id: "d".repeat(64),
+                                slot: slot.clone(),
+                            },
+                        ),
+                    )
+                    .await
+                    .unwrap();
+            }
+            match replacement {
+                "restart" => {
+                    adapter
+                        .restart_agent(
+                            &handle,
+                            &envelope(
+                                &receiver,
+                                Some("workspace-id"),
+                                4,
+                                RestartAgentPayload {
+                                    rt_op_id: "e".repeat(64),
+                                    agent: ReopenAgent {
+                                        agent_id: slot.clone(),
+                                        conversation_id: opened.receipt.conversation_id,
+                                        launch: request.request.launch.clone(),
+                                        cwd: resource.worktree_path,
+                                        home: resource.home,
+                                    },
+                                },
+                            ),
+                        )
+                        .await
+                        .unwrap();
+                }
+                "prepare" => {
+                    adapter
+                        .prepare_agent_resources(
+                            &handle,
+                            &envelope(
+                                &receiver,
+                                Some("workspace-id"),
+                                4,
+                                PrepareAgentResourcesPayload {
+                                    rt_op_id: "f".repeat(64),
+                                    credential: credential(),
+                                    resources: request.request.resources.clone(),
+                                    conversation_id: opened.receipt.conversation_id,
+                                    launch: request.request.launch.clone(),
+                                },
+                            ),
+                        )
+                        .await
+                        .unwrap();
+                }
+                _ => {}
+            }
+            let before = backend.snapshot(&handle).await.unwrap();
+            request.authority_fence = 5;
+            assert!(matches!(
+                adapter.open_agent_complete(&handle, &request).await,
+                Err(AdapterError::Unavailable(_))
+            ));
+            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+            let lower_fence = envelope(
+                &receiver,
+                Some("workspace-id"),
+                4,
+                StopAgentPayload {
+                    rt_op_id: "c".repeat(64),
+                    slot,
+                },
+            );
+            assert!(matches!(
+                adapter.stop_agent(&handle, &lower_fence).await,
+                Err(AdapterError::StaleFence { current_fence: 5 })
+            ));
+            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+        }
     }
 }

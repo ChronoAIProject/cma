@@ -1,14 +1,23 @@
 use super::*;
 use crate::sandbox_usage_export::Receipt;
+use crate::store::{
+    sandbox_events::TransactionEventError,
+    sandbox_mongo::{
+        commit_transaction, is_transient, start_transaction, CommitOutcome, TRANSACTION_ATTEMPTS,
+    },
+    transaction_terminal::GuardedTerminal as _,
+};
 
 mod cursor_v1;
 use cursor_v1::StoredCursorV1;
 #[cfg(test)]
 pub(super) mod compatibility_tests;
 use futures_util::TryStreamExt;
+use layer2_core::operation_keys::DeterministicKeyTree;
 use mongodb::{
     bson::{Bson, DateTime},
     options::ReturnDocument,
+    ClientSession,
 };
 use serde::{Deserialize, Serialize};
 
@@ -157,7 +166,12 @@ impl CaptureStore {
             .as_ref()
             .map_or(Some(1), |v| v.generation.checked_add(1))
             .ok_or_else(corrupt)?;
-        let attempt_id = uuid::Uuid::new_v4().to_string();
+        let claim = DeterministicKeyTree::new(
+            &event.stream_id,
+            &event.event_id,
+            u64::try_from(generation).map_err(|_| corrupt())?,
+        );
+        let attempt_id = payload::billing_id(&claim, "delivery-claim", destination);
         let next = State {
             version: 1,
             destination: destination.into(),
@@ -223,22 +237,31 @@ impl CaptureStore {
                 (Status::Pending, Some(reason), None, seconds.clamp(1, 3600))
             }
             DeliveryOutcome::Hold(reason) => (Status::Held, Some(reason), None, 0),
-            DeliveryOutcome::ProducerForbidden => {
-                self.forbid_producer(&attempt.destination).await?;
-                (
-                    Status::ProducerForbidden,
-                    Some("producer_forbidden"),
-                    None,
-                    0,
-                )
-            }
+            DeliveryOutcome::ProducerForbidden => (
+                Status::ProducerForbidden,
+                Some("producer_forbidden"),
+                None,
+                0,
+            ),
         };
-        let updated = self.collection(OUTBOX).update_one(doc! {
+        let filter = doc! {
             "_id":&attempt.event.event_id,"digest":&attempt.event.digest,
             "delivery.version":1_i32,"delivery.destination":&attempt.destination,
             "delivery.attempt_id":&attempt.attempt_id,"delivery.generation":attempt.generation,
-            "delivery.status":"pending","$expr":{"$gt":["$delivery.lease_until","$$NOW"]}
-        },vec![doc! {"$set":{
+            "delivery.status":"pending","$expr":{"$and":[
+                {"$eq":[{"$type":"$_id"},"string"]},
+                {"$eq":[{"$type":"$digest"},"string"]},
+                {"$eq":[{"$type":"$delivery"},"object"]},
+                {"$in":[{"$type":"$delivery.version"},["int","long"]]},
+                {"$eq":[{"$type":"$delivery.destination"},"string"]},
+                {"$eq":[{"$type":"$delivery.attempt_id"},"string"]},
+                {"$in":[{"$type":"$delivery.generation"},["int","long"]]},
+                {"$eq":[{"$type":"$delivery.status"},"string"]},
+                {"$eq":[{"$type":"$delivery.lease_until"},"date"]},
+                {"$gt":["$delivery.lease_until","$$NOW"]},
+            ]}
+        };
+        let update = vec![doc! {"$set":{
             "delivery.status":{"$literal":mongodb::bson::serialize_to_bson(&status).map_err(|_| corrupt())?},
             "delivery.reason":{"$literal":mongodb::bson::serialize_to_bson(&reason).map_err(|_| corrupt())?},
             "delivery.receipt": if receipt.is_some() {
@@ -246,8 +269,81 @@ impl CaptureStore {
             } else { Bson::String("$delivery.receipt".into()) },
             "delivery.lease_until":"$$NOW",
             "delivery.due_at":{"$dateAdd":{"startDate":"$$NOW","unit":"second","amount":seconds as i64}}
-        }}]).await.map_err(unavailable)?;
+        }}];
+        if status == Status::ProducerForbidden {
+            return self.finish_forbidden(attempt, filter, update).await;
+        }
+        let updated = self
+            .collection(OUTBOX)
+            .update_one(filter, update)
+            .await
+            .map_err(unavailable)?;
         Ok(updated.matched_count == 1)
+    }
+
+    async fn finish_forbidden(
+        &self,
+        attempt: &DeliveryAttempt,
+        filter: Document,
+        update: Vec<Document>,
+    ) -> Result<bool, SandboxStoreError> {
+        use TransactionEventError::{Domain, Driver};
+        for retry in 0..TRANSACTION_ATTEMPTS {
+            retry_delay(retry).await;
+            let mut session = self.client.start_session().await.map_err(unavailable)?;
+            start_transaction(&mut session).await.map_err(unavailable)?;
+            match self
+                .finish_forbidden_in(&mut session, attempt, filter.clone(), update.clone())
+                .await
+            {
+                Ok(true) => {}
+                Ok(false) => {
+                    let _ = session.abort_guarded().await;
+                    return Ok(false);
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    match error {
+                        Driver(error) if is_transient(&error) => continue,
+                        Driver(error) => return Err(unavailable(error)),
+                        Domain(error) => return Err(error),
+                    }
+                }
+            }
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => {
+                    tracing::error!(
+                        "usage producer authority refused; delivery is durably stopped"
+                    );
+                    return Ok(true);
+                }
+                CommitOutcome::Retry(_) => continue,
+                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                    return Err(unavailable(error))
+                }
+            }
+        }
+        Err(SandboxStoreError::Conflict)
+    }
+
+    async fn finish_forbidden_in(
+        &self,
+        session: &mut ClientSession,
+        attempt: &DeliveryAttempt,
+        filter: Document,
+        update: Vec<Document>,
+    ) -> Result<bool, TransactionEventError> {
+        let updated = self
+            .collection(OUTBOX)
+            .update_one(filter, update)
+            .session(&mut *session)
+            .await
+            .map_err(TransactionEventError::Driver)?;
+        if updated.matched_count != 1 {
+            return Ok(false);
+        }
+        self.forbid_producer(&attempt.destination, session).await?;
+        Ok(true)
     }
 
     pub(crate) async fn event_digest(
@@ -263,6 +359,47 @@ impl CaptureStore {
         row.map(|row| FrozenUsageEvent::read(&row).map(|event| event.digest))
             .transpose()
     }
+}
+
+#[cfg(test)]
+pub(super) async fn exercise_expired_forbidden(capture: &CaptureStore, stream: &str) {
+    let destination = "a".repeat(64);
+    let claim = capture
+        .claim_delivery(stream, &destination)
+        .await
+        .unwrap()
+        .unwrap();
+    let rows = capture.collection(OUTBOX);
+    let event = doc! {"_id": &claim.event.event_id};
+    let expired = DateTime::from_millis(0);
+    rows.update_one(
+        event.clone(),
+        doc! {"$set": {"delivery.lease_until": expired, "delivery.due_at": expired}},
+    )
+    .await
+    .unwrap();
+    let successor = capture
+        .claim_delivery(stream, &destination)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(successor.generation > claim.generation);
+    let before = rows.find_one(event.clone()).await.unwrap().unwrap();
+    let producers = capture.collection(INVENTORY);
+    let producer = doc! {"_id": {"usage_transport_namespace": capture.namespace()}};
+    let producer_before = producers.find_one(producer.clone()).await.unwrap().unwrap();
+
+    assert!(!capture
+        .finish_delivery(&claim, DeliveryOutcome::ProducerForbidden)
+        .await
+        .unwrap());
+    assert_eq!(rows.find_one(event).await.unwrap().unwrap(), before);
+    assert_eq!(
+        producers.find_one(producer).await.unwrap().unwrap(),
+        producer_before
+    );
+    assert!(!capture.producer_blocked(&destination).await.unwrap());
+    super::producer::exercise_malformed_forbidden(capture, &successor).await;
 }
 
 fn state(row: &Document) -> Result<Option<State>, SandboxStoreError> {

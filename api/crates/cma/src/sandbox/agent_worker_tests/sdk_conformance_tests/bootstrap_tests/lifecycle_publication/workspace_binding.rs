@@ -9,11 +9,10 @@ async fn pending_initial_credential() -> (Fixture, Agent) {
     fixture.bootstrap.ready_workspace.work.authority_protocol = protocol;
     let waiting = fixture.bootstrap.admit(Some("queued prompt")).await;
     let h = &fixture.bootstrap.harness;
-    let mut installing = fixture.bootstrap.ready_parent.clone();
-    installing.status = SandboxStatus::Installing;
-    installing.work.step = SandboxWorkStep::DeliverInitialCredential;
-    installing.credential.pending = installing.credential.current.take();
-    installing.credential.delivered = false;
+    let mut booted = fixture.bootstrap.ready_parent.clone();
+    booted.status = SandboxStatus::Provisioning;
+    booted.credential.pending = booted.credential.current.take();
+    booted.credential.delivered = false;
     let sandbox_revision = h
         .store
         .get_sandbox(&waiting.sandbox_id)
@@ -21,9 +20,9 @@ async fn pending_initial_credential() -> (Fixture, Agent) {
         .unwrap()
         .unwrap()
         .revision;
-    installing.revision = sandbox_revision + 1;
+    booted.revision = sandbox_revision + 1;
     h.store
-        .save_sandbox(sandbox_revision, installing)
+        .save_sandbox(sandbox_revision, booted)
         .await
         .unwrap();
 
@@ -75,7 +74,9 @@ async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() 
         .unwrap()
         .unwrap();
     assert!(parent.credential.delivered);
-    assert_eq!(parent.status, SandboxStatus::Installing);
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
+    assert!(parent.credential.current.is_some());
+    assert!(parent.credential.pending.is_none());
     assert_eq!(
         h.store
             .get_workspace(&waiting.workspace_id)

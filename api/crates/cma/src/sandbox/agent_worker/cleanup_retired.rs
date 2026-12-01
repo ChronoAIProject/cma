@@ -1,8 +1,18 @@
-use super::super::support::bump_log_sequence;
-use super::*;
-use layer2_core::sandbox::store::validate_retired_initial_worktree_cleanup;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, Worktree};
-use layer2_core::{rfc3339_at, sandbox::store::AgentWorkMutation};
+use std::time::SystemTime;
+
+use super::super::{
+    support::{bump_log_sequence, claimed_fence, cleanup_failure, validate_lineage, WorkerFailure},
+    AgentWorker,
+};
+use layer2_core::rfc3339_at;
+use layer2_core::sandbox::{
+    store::{
+        retired_sandbox_cleanup_is_absent, validate_retired_initial_worktree_cleanup,
+        AgentWorkMutation, SandboxStoreError, VersionedWorktree,
+    },
+    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxEventKind, SandboxStatus,
+    Workspace, Worktree, WorktreeStatus,
+};
 
 pub(in crate::sandbox::agent_worker) enum CleanupPreflightError {
     Read(SandboxStoreError),

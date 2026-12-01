@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, fmt};
 use serde::{Deserialize, Serialize};
 
 use super::{FencedReceipt, FencedRequest};
+use crate::stale_turn::StaleTurnTarget;
 use crate::{
     AgentSkill, AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSlot, CommandReceipt,
     ConversationId, GithubCredentialRoute, HomeFile, HomeSymlink, RuntimeCredential,
@@ -16,6 +17,7 @@ use crate::{
 };
 
 pub const BOOTSTRAP_RUNTIME_PATH: &str = "/runtime/bootstrap";
+pub const BOOTSTRAP_PREPARED_RUNTIME_PATH: &str = "/runtime/bootstrap/prepared";
 pub const INITIALIZE_WORKSPACE_PATH: &str = "/runtime/workspaces/initialize";
 pub const REMOVE_WORKSPACE_PATH: &str = "/runtime/workspaces/remove";
 pub const OPEN_AGENT_COMPLETE_PATH: &str = "/runtime/agents/open-complete";
@@ -129,6 +131,26 @@ pub struct BootstrapRuntimeReceipt {
     pub install_commands: Vec<CommandReceipt>,
 }
 
+pub type BootstrapPreparedRuntimeRequest = FencedRequest<BootstrapPreparedRuntimePayload>;
+pub type BootstrapPreparedRuntimeResponse = FencedReceipt<BootstrapPreparedRuntimeReceipt>;
+
+/// Install an unowned native worker before its separate Workspace preparation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapPreparedRuntimePayload {
+    pub rt_op_id: String,
+    pub install: CommandPlan,
+}
+
+/// The durable installation proof that the prepared worker carries into adoption.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapPreparedRuntimeReceipt {
+    pub rt_op_id: String,
+    pub install_request_sha256: String,
+    pub install_commands: Vec<CommandReceipt>,
+}
+
 pub type InitializeWorkspaceRequest = FencedRequest<InitializeWorkspacePayload>;
 pub type InitializeWorkspaceResponse = FencedReceipt<InitializeWorkspaceReceipt>;
 
@@ -165,6 +187,27 @@ pub struct InitializeWorkspaceReceipt {
     pub workspace: PublishedWorkspace,
     pub setup_commands: Vec<CommandReceipt>,
 }
+
+/// The InitializeWorkspace response body for a settled staging discard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InitializeWorkspaceFailureEvidence {
+    pub rt_op_id: String,
+    pub workspace_id: String,
+    pub name: String,
+    pub authority_fence: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "code")]
+pub enum InitializeWorkspaceFailureResponse {
+    #[serde(rename = "workspace_initialize_discarded")]
+    Discarded(InitializeWorkspaceFailureEvidence),
+}
+
+pub const INITIALIZE_WORKSPACE_DISCARDED_STATUS: http::StatusCode =
+    http::StatusCode::UNPROCESSABLE_ENTITY;
 
 pub type RemoveWorkspaceRequest = FencedRequest<RemoveWorkspacePayload>;
 pub type RemoveWorkspaceResponse = FencedReceipt<RemoveWorkspaceReceipt>;
@@ -324,14 +367,23 @@ pub enum AgentReopenOutcome {
 pub type RestoreAndReopenBatchRequest = FencedRequest<RestoreAndReopenBatchPayload>;
 pub type RestoreAndReopenBatchResponse = FencedReceipt<RestoreAndReopenBatchReceipt>;
 
+/// Identifies the retired directory within its original retained home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetainedDirectoryTombstone {
+    pub home_identity: String,
+    pub incarnation_id: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestoreAndReopenBatchPayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,
-    /// Recorded directory paths for the supervisor to validate and remove
+    /// Retired directories for the supervisor to validate and remove
     /// before any agent is reopened.
-    pub pending_dir_tombstones: Vec<String>,
+    pub pending_dir_tombstones: Vec<RetainedDirectoryTombstone>,
     pub agents: Vec<ReopenAgent>,
 }
 
@@ -364,6 +416,8 @@ pub struct PrepareAgentResourcesReceipt {
     pub rt_op_id: String,
     pub resources: PreparedAgentResources,
     pub conversation_id: ConversationId,
+    /// The output stream of the confirmed conversation on this runtime.
+    pub output_stream_id: uuid::Uuid,
 }
 
 pub type RestartAgentRequest = FencedRequest<RestartAgentPayload>;
@@ -399,6 +453,14 @@ pub struct StopAgentReceipt {
     pub rt_op_id: String,
     pub slot: AgentSlot,
     pub live_processes: u32,
+}
+
+/// Submits a stop for an already accepted prompt using its admitted operation key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaleTurnStopRequest {
+    pub rt_op_id: String,
+    pub target: StaleTurnTarget,
 }
 
 pub type InstallSkillRequest = FencedRequest<InstallSkillPayload>;

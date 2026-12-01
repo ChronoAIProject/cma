@@ -181,7 +181,7 @@ async fn revocation_is_permanent_for_epoch_and_restart_preserves_watermark_witho
 }
 
 #[tokio::test(start_paused = true)]
-async fn legacy_default_is_unchanged_and_explicit_rollback_cannot_revive_previous_sessions() {
+async fn a_confirmed_epoch_cannot_downgrade_after_expiry_or_restart() {
     let fixture = Fixture::new();
     let registry = fixture.registry();
     let original = registry.session("agent", None).await.unwrap();
@@ -189,18 +189,36 @@ async fn legacy_default_is_unchanged_and_explicit_rollback_cannot_revive_previou
     assert!(!fixture.0.exists());
     confirm(&registry, owner(1)).await;
     assert!(original.permit().await.is_err());
-    assert!(registry.session("agent", None).await.is_err());
-    assert!(registry.reset_legacy(owner(1)).await.is_err());
     tokio::time::advance(Duration::from_millis(RECEIVER_LEASE_MS)).await;
-    registry.reset_legacy(owner(1)).await.unwrap();
-    assert!(registry
-        .session("agent", None)
-        .await
-        .unwrap()
-        .permit()
-        .await
-        .is_ok());
+    assert!(registry.session("agent", None).await.is_err());
+    assert!(registry.session("agent", Some(owner(1))).await.is_err());
+
+    let restarted = fixture.registry();
+    assert!(restarted.session("agent", None).await.is_err());
+    assert!(restarted.session("agent", Some(owner(1))).await.is_err());
+    confirm(&restarted, owner(2)).await;
+    assert!(restarted.session("agent", Some(owner(2))).await.is_ok());
     assert!(original.permit().await.is_err());
-    assert!(registry.challenge(owner(1)).await.is_err());
-    confirm(&registry, owner(2)).await;
+    assert!(restarted.challenge(owner(1)).await.is_err());
+}
+
+#[tokio::test]
+async fn stale_staging_and_a_historical_downgrade_cannot_replace_the_watermark() {
+    let fixture = Fixture::new();
+    let registry = fixture.registry();
+    confirm(&registry, owner(3)).await;
+    let path = registry.gate("agent").unwrap().path.clone();
+    let mut retired = persistence::load(&path, "agent").unwrap();
+    retired.required = false;
+    retired.retired = true;
+    std::fs::write(&path, serde_json::to_vec(&retired).unwrap()).unwrap();
+    let staging = path.with_extension("json.staging");
+    std::fs::write(&staging, b"interrupted write").unwrap();
+
+    let restarted = fixture.registry();
+    assert!(restarted.session("agent", None).await.is_err());
+    assert!(restarted.challenge(owner(3)).await.is_err());
+    confirm(&restarted, owner(4)).await;
+    assert!(!staging.exists());
+    assert!(fixture.registry().challenge(owner(3)).await.is_err());
 }

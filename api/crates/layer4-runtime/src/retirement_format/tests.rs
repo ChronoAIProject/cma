@@ -196,9 +196,10 @@ async fn active_store_and_home_binding_cannot_change_under_a_retirement_descript
 #[tokio::test]
 async fn frozen_installation_reader_refuses_before_changing_started_installation() {
     let fixture = Fixture::new();
-    let request = layer3_adapter::InstallRequest::new("retirement-reader-test", vec![]);
-    let record = crate::install_state::InstallRecord::started(&fixture.config, &request);
-    crate::install_state::write_initial(&fixture.config, &record).unwrap();
+    let record = crate::ledger_format::v1_reader::write_started_fixture(
+        &fixture.config,
+        "retirement-reader-test",
+    );
     let path = fixture
         .config
         .checkpoint_root
@@ -213,7 +214,9 @@ async fn frozen_installation_reader_refuses_before_changing_started_installation
     );
     assert_eq!(std::fs::read(&path).unwrap(), original);
     assert_eq!(
-        crate::install_state::inspect(&fixture.config).unwrap(),
+        crate::install_state::inspect(&fixture.config)
+            .unwrap()
+            .map(|retained| serde_json::to_value(retained).unwrap()),
         Some(record)
     );
 }

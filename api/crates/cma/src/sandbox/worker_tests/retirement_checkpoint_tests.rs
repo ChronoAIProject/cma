@@ -1,57 +1,163 @@
 use super::*;
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
+use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
-use layer2_core::sandbox::{AgentLogKind, AgentWorkStep};
+use layer2_core::sandbox::{AgentLogKind, AgentStatus, SandboxCheckpointRef};
+use layer3_adapter::{CheckpointReceipt, WriterState};
+use mongodb::bson::DateTime;
 
-#[tokio::test]
-async fn missing_retiring_runtime_settles_real_agents_without_archive_cleanup() {
-    use crate::sandbox::checkpoint_maintenance::SandboxCheckpointMaintenance;
-    use crate::sandbox::live_agent_stopper::DurableLiveAgentStopper;
-    use crate::sandbox::reconciliation::SandboxReconciler;
-    use layer2_core::sandbox::{AgentStatus, AgentStopReason, SANDBOX_CHECKPOINT_INTERVAL_SECONDS};
+pub(super) async fn retirement_across_restart_preserves_history_without_snapshot_cleanup(
+    database: mongodb::Database,
+    store: MongoSandboxStore,
+) {
+    let member = store
+        .seed_native_retirement_fixture("sbx_retained_checkpoint")
+        .await;
+    let mut parent = store
+        .get_sandbox(&member.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let checkpoint = SandboxCheckpointRef::seal(
+        &CheckpointReceipt {
+            epoch: 1,
+            object_reference: "fixture/retirement-checkpoint".into(),
+            sha256: "d".repeat(64),
+            writers: WriterState::Resumed,
+        },
+        &[],
+        parent.created_at.clone(),
+    )
+    .unwrap();
+    parent.lifecycle.checkpoints.publish(checkpoint).unwrap();
+    parent.revision += 1;
+    store
+        .save_sandbox(parent.revision - 1, parent.clone())
+        .await
+        .unwrap();
 
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(3600)).await;
-    let created = harness.create().await;
-    let started = start_time(&created);
-    let active = harness.drive_active(&created.id, started).await;
-    let now = started + Duration::from_secs(SANDBOX_CHECKPOINT_INTERVAL_SECONDS + 1);
-    let maintenance = SandboxCheckpointMaintenance::new(
-        harness.store.clone(),
-        harness.adapter.clone(),
-        "test".into(),
-        "capture".into(),
-    );
-    maintenance.run_once(now).await.unwrap();
-    maintenance.run_once(now).await.unwrap();
-    let published = harness.stored(&active.id).await;
-    assert!(published.lifecycle.checkpoints.latest.is_some());
-    assert!(published.lifecycle.checkpoint_capture.is_some());
-    // The checkpoint fixture advances its synthetic clock to make capture due;
-    // the Agent and retirement observation must use a real boundary.
-    let retirement_at = SystemTime::now();
-    let mut agent = lifecycle_queue_tests::ready_agent(&active, retirement_at);
-    agent.conversation.last_seq = 1;
-    harness.store.create_agent(agent.clone()).await.unwrap();
-    harness
-        .store
+    // This Sandbox's runtime binding names a synthetic, unreachable runtime.
+    let now = SystemTime::now();
+    let mut agent = lifecycle_queue_tests::ready_agent(&parent, now);
+    agent.conversation.runtime_generation = member.runtime.provision_generation;
+    store.create_agent(agent.clone()).await.unwrap();
+    let entry = store
         .append_agent_log(
             &agent.id,
-            rfc3339_at(retirement_at),
+            rfc3339_at(now),
             AgentLogKind::OwnerMessage {
                 content: "retained owner history".into(),
             },
         )
         .await
         .unwrap();
-    let history = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
-    // Retirement itself must use a real observation boundary so a provider
-    // absence read is never compared with a future durable timestamp.
-    let mut retiring = published.clone();
+    let seal_at = DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-retained-checkpoint",
+        member: "fixture-first-manager",
+        now_ms: seal_at,
+    };
+    let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap() else {
+        panic!("expected a fresh retirement seal");
+    };
+    let pending = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(pending.status, SandboxStatus::Retiring);
+    assert_eq!(pending.runtime, parent.runtime);
+    assert_eq!(pending.lifecycle.checkpoints, parent.lifecycle.checkpoints);
+    assert!(pending.purge_after.is_none());
+    let closed = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(closed.status, AgentStatus::Deleted);
+    assert_eq!(
+        closed.conversation.conversation_id,
+        agent.conversation.conversation_id
+    );
+    let history = store.agent_log(&agent.id, 0, 100).await.unwrap();
+    assert_eq!(history.first(), Some(&entry));
+    assert!(matches!(
+        history.last().unwrap().kind,
+        AgentLogKind::Deleted
+    ));
+    assert!(store.sandbox_events(&parent.id, 0, 100).await.unwrap().iter().any(|event| {
+        matches!(&event.kind, SandboxEventKind::AgentDeleted { agent_id } if agent_id == &agent.id)
+    }));
+
+    let restarted = MongoSandboxStore::open(database.client(), database.name())
+        .await
+        .unwrap();
+    let target = RetireTarget {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    let retention = Duration::from_secs(3_600);
+    assert_eq!(
+        restarted
+            .publish_retirement(&target, seal_at, retention)
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    assert_eq!(
+        restarted.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Replayed(receipt.clone())
+    );
+
+    let now_ms = DateTime::now().timestamp_millis();
+    settle_single_retirement_home(&restarted, &parent.id, now_ms).await;
+    let published = restarted
+        .publish_retirement(&target, now_ms, retention)
+        .await
+        .unwrap();
+    let expected = crate::sandbox::native_retire::retirement_time(now_ms, retention).unwrap();
+    assert_eq!(
+        published,
+        RetirementPublication::Retired {
+            purge_after: expected.clone()
+        }
+    );
+    assert_eq!(
+        restarted.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Retired {
+            receipt,
+            purge_after: expected.clone()
+        }
+    );
+    let retired = restarted.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(retired.status, SandboxStatus::Retired);
+    assert_eq!(retired.purge_after, Some(expected));
+    assert!(retired.runtime.is_none());
+    assert_eq!(retired.lifecycle.checkpoints, parent.lifecycle.checkpoints);
+    assert_eq!(restarted.get_agent(&agent.id).await.unwrap(), Some(closed));
+    assert_eq!(
+        restarted.agent_log(&agent.id, 0, 100).await.unwrap(),
+        history
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_runtime_observations_preserve_historical_retirement_authority() {
+    use crate::sandbox::reconciliation::SandboxReconciler;
+
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let created = harness.create().await;
+    let now = start_time(&created);
+    let active = harness.drive_active(&created.id, now).await;
+    let retirement_at = SystemTime::now();
+    let agent = lifecycle_queue_tests::ready_agent(&active, retirement_at);
+    harness.store.create_agent(agent.clone()).await.unwrap();
+    let mut retiring = active.clone();
     retiring
         .begin_retirement(rfc3339_at(retirement_at))
         .unwrap();
     harness
         .store
-        .save_sandbox(published.revision, retiring.clone())
+        .save_sandbox(active.revision, retiring.clone())
         .await
         .unwrap();
 
@@ -128,162 +234,46 @@ async fn missing_retiring_runtime_settles_real_agents_without_archive_cleanup() 
         harness.store.get_agent(&agent.id).await.unwrap(),
         Some(agent.clone())
     );
-
-    SandboxReconciler::new(
-        harness.store.clone(),
-        harness.adapter.clone(),
-        Arc::new(harness.policy.clone()),
-        "test".into(),
-    )
-    .initialize(retirement_at)
-    .await
-    .unwrap();
-    let reconciled = harness.stored(&active.id).await;
-    assert_eq!(reconciled.status, SandboxStatus::Retiring);
-    assert!(reconciled.runtime.is_none());
-    assert!(reconciled.lifecycle.checkpoint_capture.is_none());
-    assert_eq!(
-        reconciled.lifecycle.checkpoints,
-        published.lifecycle.checkpoints
-    );
-    let stopped = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert_eq!(stopped.stop_reason, Some(AgentStopReason::SandboxRetired));
-    assert_eq!(
-        stopped.conversation.conversation_id,
-        agent.conversation.conversation_id
-    );
-    let logs = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
-    assert_eq!(&logs[..history.len()], history.as_slice());
-
-    // Exercise the production stopper, not the harness's unconditional recorder.
-    let worker = SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
-            credentials: harness.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: harness.actions.clone(),
-            }),
-            agents: Arc::new(DurableLiveAgentStopper::new(
-                harness.store.clone(),
-                harness.registry.clone(),
-            )),
-            registry: harness.registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
-            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
-        },
-        SandboxWorkerConfig::new(
-            "retirement",
-            "test",
-            runtime_image(),
-            harness.policy.clone(),
-        ),
-    );
-    for _ in 0..3 {
-        worker.run_one(&active.id, now).await.unwrap();
-    }
-    let retrying = harness.stored(&active.id).await;
-    assert_eq!(retrying.status, SandboxStatus::Retiring);
-    assert_eq!(retrying.work.step, SandboxWorkStep::MarkRetired);
-    assert!(retrying.credential.current.is_none());
-    worker
-        .run_one(&active.id, now + Duration::from_secs(60))
-        .await
-        .unwrap();
-    let retired = harness.stored(&active.id).await;
-    assert_eq!(retired.status, SandboxStatus::Retired);
-    assert_eq!(retired.work.step, SandboxWorkStep::WaitForPurge);
-    assert_eq!(
-        harness.store.agent_log(&agent.id, 0, 100).await.unwrap(),
-        logs
-    );
-    assert!(harness
-        .adapter
-        .runtime_inventory()
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(!harness
-        .actions
-        .snapshot()
-        .iter()
-        .any(|action| action.as_str() == "purge-checkpoints"));
 }
 
-#[tokio::test]
-async fn retirement_across_restart_preserves_history_without_snapshot_cleanup() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(3600)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let agent = lifecycle_queue_tests::ready_agent(&active, now);
-    harness.store.create_agent(agent.clone()).await.unwrap();
-    harness
-        .store
-        .append_agent_log(
-            &agent.id,
-            rfc3339_at(now),
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None,
-            },
-        )
+pub(super) async fn settle_single_retirement_home(
+    store: &crate::store::MongoSandboxStore,
+    sandbox_id: &SandboxId,
+    now_ms: i64,
+) {
+    use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition};
+    use layer2_core::{sandbox_shard_id, OutboxStatus};
+
+    let writer = store.outbox_debts();
+    let candidates = writer
+        .due_in(&[sandbox_shard_id(sandbox_id.as_str())], now_ms, 10)
         .await
         .unwrap();
-    let history = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
-    harness
-        .service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
-        .await
-        .unwrap();
-    for _ in 0..3 {
-        harness.run(&active.id, now).await;
-    }
-    let retrying = harness.stored(&active.id).await;
-    assert_eq!(retrying.status, SandboxStatus::Retiring);
-    assert_eq!(retrying.work.step, SandboxWorkStep::MarkRetired);
-    assert!(retrying.runtime.is_none());
-    assert!(retrying.purge_after.is_none());
-    assert_eq!(
-        harness.store.agent_log(&agent.id, 0, 100).await.unwrap(),
-        history
-    );
-    assert!(harness.store.get_agent(&agent.id).await.unwrap().is_some());
-    assert!(harness
-        .store
-        .sandbox_events(&active.id, 0, 100)
+    let [home] = candidates.as_slice() else {
+        panic!("expected the Sandbox's original home debt");
+    };
+    let DebtPayload::Home(target) = &home.payload else {
+        panic!("expected the original confirmed home");
+    };
+    assert_eq!(target.home.sandbox_id, sandbox_id.as_str());
+    let ClaimOutcome::Claimed(claim) = writer
+        .claim_in(home, "fixture-retirement-worker", now_ms, now_ms + 60_000)
         .await
         .unwrap()
-        .iter()
-        .any(|event| matches!(
-            event.kind,
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::TeardownRuntime,
-            }
-        )));
-
-    let worker = harness.worker_with(
-        "retirement-restarted",
-        harness.credentials.clone(),
-        Duration::from_secs(60),
-    );
-    let retry_at = now + Duration::from_secs(10);
-    assert!(worker.run_one(&active.id, retry_at).await.unwrap());
-    let retired = harness.stored(&active.id).await;
-    assert_eq!(retired.status, SandboxStatus::Retired);
-    assert_eq!(retired.work.step, SandboxWorkStep::WaitForPurge);
+    else {
+        panic!("expected the home debt claim");
+    };
     assert_eq!(
-        retired.purge_after,
-        Some(rfc3339_at(retry_at + Duration::from_secs(3600)))
+        writer
+            .finish_claim(
+                &claim,
+                AttemptResult::Settled {
+                    evidence_id: "fixture-original-home-absence".into(),
+                },
+                now_ms,
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
     );
-    assert_eq!(
-        harness.store.agent_log(&agent.id, 0, 100).await.unwrap(),
-        history
-    );
-    assert!(harness.store.get_agent(&agent.id).await.unwrap().is_some());
-    assert!(!harness
-        .actions
-        .snapshot()
-        .iter()
-        .any(|action| action.as_str() == "purge-checkpoints"));
 }

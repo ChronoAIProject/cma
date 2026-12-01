@@ -26,7 +26,7 @@ test('LOCAL a starting Machine connects when ready without a page reload', async
   fixture.boundary.agent = {
     ...ready,
     status: 'starting',
-    sandbox: { ...ready.sandbox, status: 'installing' },
+    sandbox: { ...ready.sandbox, status: 'provisioning' },
   };
   try {
     await fixture.route(page, baseURL!);

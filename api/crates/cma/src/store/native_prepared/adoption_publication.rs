@@ -5,7 +5,10 @@ use super::{
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker::native_create::{ColdCreateReceipt, PreparedCreateReceipt};
 use crate::store::agent_admission::helper_error::HelperError;
-use crate::store::sandbox_admission::atomic_create::settle_create_guard;
+use crate::store::sandbox_admission::atomic_create::{
+    create_publication_at, matches_prepared_agent, matches_prepared_workspace, settle_create_guard,
+    settle_create_work, CREATE_PUBLICATION_AT,
+};
 use crate::store::sandbox_mongo::{
     commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
 };
@@ -15,8 +18,8 @@ use crate::store::MongoSandboxCredentialStore;
 use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxCredentialAuthority, SandboxEventKind,
-    SandboxStatus, SandboxStoreError, SandboxWorkStep, Workspace, WorkspaceStatus, WorktreeStatus,
+    AgentOrigin, AgentStatus, Sandbox, SandboxCredentialAuthority, SandboxEventKind, SandboxStatus,
+    SandboxStoreError, Workspace, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -38,6 +41,8 @@ impl MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
+        let committed_at = create_publication_at(self, ctx, at).await?;
+        let at = committed_at.as_str();
         let workspace = receipt.ready_workspace(at)?;
         self.commit_create_success(
             ctx,
@@ -67,13 +72,14 @@ impl MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
+        let committed_at = create_publication_at(self, ctx, at).await?;
         self.commit_create_success(
             ctx,
             custody,
             &receipt.parent,
             &receipt.credential,
             CreateSuccessLineage::Prepared(&receipt),
-            at,
+            &committed_at,
         )
         .await
     }
@@ -98,7 +104,7 @@ impl MongoSandboxStore {
         active.credential.current = Some(credential.clone());
         active.credential.delivered = true;
         active.credential.key_generation = 1;
-        active.work.schedule(SandboxWorkStep::None, at.to_owned());
+        settle_create_work(&mut active, at);
         // The numbered create's terminal write publishes a single successor.
         active.status = SandboxStatus::Active;
         active.revision = active
@@ -110,7 +116,8 @@ impl MongoSandboxStore {
         active
             .validate()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let fields = crate::store::sandboxes::sandbox_replacement_fields(&active)?;
+        let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&active)?;
+        fields.insert(CREATE_PUBLICATION_AT, at);
         let phases = self.sandbox_phases("provisioning");
         let write = phases.prepare_phase_c(ctx, doc! {"$set": fields}, lineage.receipt()?)?;
         let mut session = self.client.start_session().await.map_err(unavailable)?;
@@ -138,8 +145,21 @@ impl MongoSandboxStore {
             }
             let mut events = match lineage {
                 CreateSuccessLineage::Cold(workspace, _) => {
-                    self.publish_cold_workspace(&mut session, &stored, workspace)
-                        .await?
+                    let mut events = self
+                        .publish_cold_workspace(&mut session, &stored, workspace)
+                        .await?;
+                    events.extend(
+                        super::super::admission::publish_additional_workspaces(
+                            self,
+                            &mut session,
+                            &stored,
+                            parent,
+                            ctx,
+                            at,
+                        )
+                        .await?,
+                    );
+                    events
                 }
                 CreateSuccessLineage::Prepared(receipt) => {
                     self.publish_prepared_children(&mut session, ctx, receipt, at)
@@ -303,7 +323,17 @@ impl MongoSandboxStore {
                 .clone(),
         )
         .map_err(create_corrupt)?;
-        if lease.op_kind != MajorOpKind::StartAgent || lease.phase != OpExecPhase::Executing {
+        if !matches_prepared_agent(&agent, &lease) {
+            return Err(conflict());
+        }
+        let child = workspace_row
+            .get_document("op_lease")
+            .map_err(create_corrupt)?;
+        let child_lease: ActiveOpLease =
+            mongodb::bson::deserialize_from_document(child.clone()).map_err(create_corrupt)?;
+        if tree_row.get_document("op_lease").ok() != Some(child)
+            || !matches_prepared_workspace(ctx, &child_lease)
+        {
             return Err(conflict());
         }
         let startup = crate::store::agent_log_segments::admission::first_message::command_witness(
@@ -324,7 +354,7 @@ impl MongoSandboxStore {
         tree.branch.clone_from(&provider.resources.branch);
         agent.conversation.conversation_id = Some(conversation.to_owned());
         agent.conversation.runtime_generation = Some(ctx.runtime_generation);
-        agent.work.schedule(AgentWorkStep::None, at.to_owned());
+        agent.work.settle(at.to_owned());
         agent
             .transition(AgentStatus::Ready, at.to_owned(), None)
             .map_err(create_corrupt)?;
@@ -359,7 +389,7 @@ impl MongoSandboxStore {
             (
                 &self.workspaces,
                 &workspace_row,
-                ctx.lease.originating_fence(),
+                child_lease.op_fence,
                 "preparing",
                 crate::store::workspaces::workspace_replacement_fields(&workspace)
                     .map_err(ApplyError::Domain)?,
@@ -367,7 +397,7 @@ impl MongoSandboxStore {
             (
                 &self.worktrees,
                 &tree_row,
-                ctx.lease.originating_fence(),
+                child_lease.op_fence,
                 "creating",
                 crate::store::worktrees::worktree_replacement_fields(&tree)
                     .map_err(ApplyError::Domain)?,
@@ -426,37 +456,6 @@ impl MongoSandboxStore {
                 agent_id: agent.id,
                 from: AgentStatus::Starting,
                 to: AgentStatus::Ready,
-            },
-        ])
-    }
-
-    async fn publish_cold_workspace(
-        &self,
-        session: &mut ClientSession,
-        stored: &mongodb::bson::Document,
-        workspace: &Workspace,
-    ) -> Result<Vec<SandboxEventKind>, ApplyError> {
-        super::super::admission::require_cold_workspace_pin(stored, workspace)
-            .map_err(ApplyError::Domain)?;
-        let resolved_commit = workspace
-            .resolved_commit
-            .clone()
-            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-        self.workspaces
-            .insert_one(
-                crate::store::workspaces::workspace_document(workspace)
-                    .map_err(ApplyError::Domain)?,
-            )
-            .session(session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        Ok(vec![
-            SandboxEventKind::WorkspaceCreated {
-                workspace_id: workspace.id.clone(),
-            },
-            SandboxEventKind::WorkspaceReady {
-                workspace_id: workspace.id.clone(),
-                resolved_commit,
             },
         ])
     }

@@ -46,7 +46,7 @@ fn sandbox(limit: u8) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
@@ -352,7 +352,7 @@ async fn atomic_recheck_distinguishes_workspace_and_sandbox_readiness() {
     {
         let mut state = store.lock();
         state.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Ready;
-        state.sandboxes.get_mut(&sandbox(1).id).unwrap().status = SandboxStatus::Installing;
+        state.sandboxes.get_mut(&sandbox(1).id).unwrap().status = SandboxStatus::Provisioning;
     }
     assert_eq!(
         store.admit_agent(admission("sandbox-not-ready")).await,

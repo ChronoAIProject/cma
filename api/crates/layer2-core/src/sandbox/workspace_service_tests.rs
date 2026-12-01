@@ -266,7 +266,7 @@ fn sandbox(
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: Vec::new(),
+                service_scopes: Vec::new(),
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces,
@@ -706,7 +706,7 @@ async fn automatic_admission_never_prompts_and_concurrent_replays_record_once() 
     let store = Arc::new(InMemorySandboxStore::default());
     let parent = sandbox(
         "sbx_automatic",
-        SandboxStatus::Installing,
+        SandboxStatus::Provisioning,
         vec![reference.clone()],
         4,
     );
@@ -948,7 +948,7 @@ async fn caller_snapshot_cannot_authorize_a_different_durable_parent_slot() {
     let store = Arc::new(InMemorySandboxStore::default());
     let durable_parent = sandbox(
         "sbx_stale_parent",
-        SandboxStatus::Installing,
+        SandboxStatus::Provisioning,
         vec![durable],
         4,
     );
@@ -1001,7 +1001,7 @@ async fn durable_slot_change_rejects_an_obsolete_existing_replay() {
     let store = Arc::new(InMemorySandboxStore::default());
     let stale_parent = sandbox(
         "sbx_changed_parent",
-        SandboxStatus::Installing,
+        SandboxStatus::Provisioning,
         vec![obsolete.clone()],
         4,
     );
@@ -1098,7 +1098,7 @@ async fn qualified_public_source_profile_is_bound_to_its_original_lifecycle() {
             .unwrap();
     }
     original.revision += 1;
-    original.status = SandboxStatus::Installing;
+    original.status = SandboxStatus::Provisioning;
     original.work.step = SandboxWorkStep::RunInstall;
     store.save_sandbox(1, original.clone()).await.unwrap();
     other.revision += 1;

@@ -178,10 +178,11 @@ pub(in crate::store) async fn completed_installation_digest(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
 ) -> Result<Option<String>, SandboxStoreError> {
-    use layer2_core::sandbox::SandboxWorkStep;
     if sandbox.status != SandboxStatus::Provisioning
-        || sandbox.work.step != SandboxWorkStep::ProvisionRuntime
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.operation_lease().is_none_or(|lease| {
+            lease.op_kind != layer2_core::sandbox::lifecycle::MajorOpKind::ClaimPreparedSandbox
+                || lease.phase != layer2_core::sandbox::lifecycle::OpExecPhase::Executing
+        })
         || !matches!(sandbox.origin, SandboxOrigin::Lifecycle { .. })
         || !sandbox.credential.source.is_managed()
         || sandbox.credential.key_generation != 0
@@ -364,7 +365,6 @@ pub(super) fn workspace_completion(
         || workspace.path != proof.prepare.path
         || workspace.source != layer2_core::sandbox::WorkspaceSource::Empty
         || workspace.work.execution != Some(record.payload.plan.execution)
-        || workspace.work.step != layer2_core::sandbox::WorkspaceWorkStep::Prepare
         || workspace.status != WorkspaceStatus::Preparing
         || workspace.work.lease.is_none()
         || workspace

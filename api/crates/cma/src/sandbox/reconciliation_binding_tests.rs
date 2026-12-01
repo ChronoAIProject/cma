@@ -313,3 +313,135 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
     complete(&reconciler).await;
     assert_eq!(store.keys("get").len(), before_sweep3);
 }
+
+#[tokio::test(start_paused = true)]
+async fn native_claim_waits_for_exact_runtime_proof_before_reclamation() {
+    use super::home_inventory::{reconciler, ConfirmedLeader};
+    use crate::sandbox::reconciliation::homes::{HomeInventory, HomeInventoryStep, OrphanLease};
+    use crate::sandbox::reconciliation::startup::targets::inventory_fixture::Homes;
+    use std::sync::{Arc, Mutex};
+
+    use layer3_adapter::agent_sandbox::{
+        NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolPodPolicy,
+        NativePoolSpec,
+    };
+
+    let local = Homes::new("local", 2);
+    let native = Homes::new("native", 0);
+    let (_, reconciler) = reconciler(&local, &native).await;
+    let lease = OrphanLease {
+        member_instance_id: "fixture-manager".into(),
+        placement_revision: 1,
+        fence: 1,
+    };
+    let authority = ConfirmedLeader(Mutex::new(Some(lease.clone())));
+    let mut inventory = HomeInventory::new(lease, Default::default());
+    let home = local.rows[0].request.clone();
+    inventory.install_claims(vec![NativePoolClaim {
+        name: "fixture-claim".into(),
+        uid: "fixture-claim-uid".into(),
+        resource_version: "1".into(),
+        sandbox_name: Some("fixture-member".into()),
+        request: NativePoolClaimRequest {
+            pool: NativePoolBinding {
+                spec: NativePoolSpec {
+                    cold_canary: false,
+                    image: layer3_adapter::RuntimeImage {
+                        uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
+                        labels: Default::default(),
+                    },
+                    cpu_millis: 1_000,
+                    memory_mib: 1_024,
+                    home: home.policy.clone(),
+                },
+                pod_policy: NativePoolPodPolicy {
+                    runtime_class: None,
+                    service_account: "fixture".into(),
+                    image_pull_secrets: vec![],
+                    template_network_policy: None,
+                    fs_group_change_policy: None,
+                },
+                name: "fixture-pool".into(),
+                uid: "fixture-pool-uid".into(),
+                template_name: "fixture-template".into(),
+                template_uid: "fixture-template-uid".into(),
+                config_sha256: "a".repeat(64),
+            },
+            home,
+            runtime_generation: 1,
+        },
+    }]);
+    inventory.install_runtime_scan(Box::pin(async {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        Ok(Vec::new())
+    }));
+
+    let late = local.rows[0].request.sandbox_id.clone();
+    let adapter = Arc::clone(&reconciler.adapter);
+    let exact_id = late.clone();
+    inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+        Box::pin(async move {
+            assert_eq!(sandbox_id, exact_id);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            adapter
+                .provision(&SandboxSpec {
+                    sandbox_id: exact_id,
+                    ..Default::default()
+                })
+                .await?;
+            Ok(true)
+        })
+    }));
+    for _ in 0..12 {
+        assert_eq!(
+            inventory.advance(&reconciler, &authority).await.unwrap(),
+            HomeInventoryStep::Yielded
+        );
+        if inventory.has_runtime_proof() {
+            break;
+        }
+    }
+    assert!(inventory.has_runtime_proof());
+    // The in-memory adapter has no native claim owner. Entering the claim
+    // deletion path before checking runtime presence would fail this step.
+    assert_eq!(
+        inventory.advance(&reconciler, &authority).await.unwrap(),
+        HomeInventoryStep::Yielded
+    );
+
+    inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+        Box::pin(async move {
+            assert_eq!(sandbox_id, late);
+            Err(layer3_adapter::AdapterError::Unsupported(
+                "fixture partial read".into(),
+            ))
+        })
+    }));
+    assert_eq!(
+        inventory.advance(&reconciler, &authority).await.unwrap(),
+        HomeInventoryStep::Yielded
+    );
+    assert!(local.removed.lock().unwrap().is_empty());
+
+    let orphan = local.rows[1].request.sandbox_id.clone();
+    inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {
+        Box::pin(async move {
+            assert_eq!(sandbox_id, orphan);
+            Ok(false)
+        })
+    }));
+    for _ in 0..2 {
+        assert_eq!(
+            inventory.advance(&reconciler, &authority).await.unwrap(),
+            HomeInventoryStep::Yielded
+        );
+    }
+    assert_eq!(
+        inventory.advance(&reconciler, &authority).await.unwrap(),
+        HomeInventoryStep::Complete
+    );
+    assert_eq!(
+        *local.removed.lock().unwrap(),
+        [local.rows[1].request.volume_id.clone()]
+    );
+}
