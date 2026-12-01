@@ -104,6 +104,7 @@ struct StoredIdentity {
     boot_id: Option<String>,
     rank: i64,
     descendants: i64,
+    state: i64,
 }
 
 impl Ledger {
@@ -116,6 +117,7 @@ impl Ledger {
         let scope = mutation.scope.key()?;
         let generation = fence::encode(self.config.generation);
         let directory = self.directory.clone();
+        let require_reserve = move || crate::ledger_storage::reserve::require(&directory);
         let home = self.config.home.clone();
         self.storage
             .call(move |db| {
@@ -123,7 +125,7 @@ impl Ledger {
                 let tx = db.transaction().map_err(|_| storage_error())?;
                 let result = admit(
                     &tx,
-                    &directory,
+                    require_reserve,
                     &home,
                     generation,
                     scope,
@@ -218,7 +220,7 @@ impl Ledger {
         self.storage
             .call(move |db| {
                 let tx = db.transaction().map_err(|_| storage_error())?;
-                match check_fence(&tx, &permit.scope, permit.fence)? {
+                match fence::check_fence(&tx, &permit.scope, permit.fence)? {
                     Err(refusal) => return Ok(Err(refusal)),
                     Ok(current) if current != permit.fence => return Err(invalid()),
                     Ok(_) => {}
@@ -236,6 +238,12 @@ impl Ledger {
                 if permit.mutation.scope.parent_barriers(&tx)? != permit.parents {
                     return Err(fence::parent_superseded());
                 }
+                fence::verify_workspace_admission(
+                    &tx,
+                    &permit.mutation,
+                    &permit.scope,
+                    permit.admission_rank,
+                )?;
                 let value = work(&tx, &permit)?;
                 tx.commit().map_err(|_| storage_error())?;
                 Ok(Ok(value))
@@ -257,7 +265,7 @@ impl Ledger {
 
 fn admit(
     db: &Connection,
-    directory: &Path,
+    require_reserve: impl FnOnce() -> Result<()>,
     home: &Path,
     generation: [u8; 8],
     scope: String,
@@ -277,7 +285,7 @@ fn admit(
     {
         return Err(invalid());
     }
-    let current = match check_fence(db, &scope, accepted)? {
+    let current = match fence::check_fence(db, &scope, accepted)? {
         Err(refusal) => return Ok(Err(refusal)),
         Ok(current) => current,
     };
@@ -309,8 +317,25 @@ fn admit(
             return Err(fence::parent_superseded());
         }
         if stored.generation != binding || stored.boot_id.as_deref() != boot_id {
-            return Err(generation_changed());
+            if accepted <= current
+                || !fence::allow_receiver_reexecution(
+                    &mutation,
+                    (&stored.generation, stored.boot_id.as_deref()),
+                    (&binding, boot_id),
+                )
+            {
+                return Err(generation_changed());
+            }
+            fence::rebind_receiver(
+                db,
+                &scope,
+                &mutation.rt_op_id,
+                (&binding, boot_id),
+                stored.state,
+                require_reserve,
+            )?;
         }
+        fence::verify_workspace_admission(db, &mutation, &scope, stored.rank)?;
         stored.rank
     } else {
         let watermark: Option<Vec<u8>> = db
@@ -329,7 +354,7 @@ fn admit(
                 ));
             }
         }
-        crate::ledger_storage::reserve::require(directory)?;
+        require_reserve()?;
         0
     };
     let barrier = i64::from(new && mutation.descendants == Descendants::Invalidate);
@@ -372,36 +397,14 @@ fn admit(
     Ok(Ok((permit, new)))
 }
 
-fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced<u64> {
-    let current: Option<Vec<u8>> = db
-        .query_row(
-            "SELECT current_fence FROM mutation_scopes WHERE scope=?",
-            [scope],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|_| storage_error())?;
-    let current = current
-        .as_deref()
-        .map(fence::decode)
-        .transpose()?
-        .unwrap_or(0);
-    if accepted < current {
-        return Ok(Err(MutationRefusal::StaleFence {
-            current_fence: current,
-        }));
-    }
-    Ok(Ok(current))
-}
-
 fn identity(db: &Connection, id: &str) -> Result<Option<StoredIdentity>> {
     db.query_row(
-        "SELECT scope,action,origin,fingerprint,sandbox_barrier,workspace_barrier,generation,boot_id,admission_rank,descendants
+        "SELECT scope,action,origin,fingerprint,sandbox_barrier,workspace_barrier,generation,boot_id,admission_rank,descendants,state
          FROM mutation_receipts WHERE operation=?",
         [id],
         |row| Ok(StoredIdentity {
             scope: row.get(0)?, action: row.get(1)?, origin: row.get(2)?, fingerprint: row.get(3)?,
-            parents: [row.get(4)?, row.get(5)?], generation: row.get(6)?, boot_id: row.get(7)?, rank: row.get(8)?, descendants: row.get(9)?,
+            parents: [row.get(4)?, row.get(5)?], generation: row.get(6)?, boot_id: row.get(7)?, rank: row.get(8)?, descendants: row.get(9)?, state: row.get(10)?,
         }),
     ).optional().map_err(|_| storage_error())
 }
@@ -485,12 +488,8 @@ fn finish(
         )
         .map_err(|_| storage_error())?;
     }
-    let evicted = if let Some(rank) = rank {
-        db.execute(
-            "DELETE FROM mutation_receipts WHERE scope=? AND terminal_rank<=?",
-            params![permit.scope, rank - RECEIPTS_PER_SCOPE],
-        )
-        .map_err(|_| storage_error())?
+    let evicted = if rank.is_some() {
+        super::journal::evict_terminals(db, &permit.scope)?
     } else {
         0
     };

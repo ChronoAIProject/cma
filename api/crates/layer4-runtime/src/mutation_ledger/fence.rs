@@ -1,4 +1,5 @@
 use crate::failure::Result;
+use layer3_adapter::wire::v4::MutationRefusal;
 
 pub(super) fn encode(value: u64) -> [u8; 8] {
     value.to_be_bytes()
@@ -13,10 +14,10 @@ pub(super) fn decode(value: &[u8]) -> Result<u64> {
     Ok(fence)
 }
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-use super::{invalid, storage_error};
+use super::{invalid, storage_error, Fenced, Mutation};
 use crate::failure::RuntimeError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Descendants {
@@ -116,4 +117,95 @@ impl MutationLifetime {
             Self::Runtime { .. } => Err(invalid()),
         }
     }
+}
+
+pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced<u64> {
+    let current: Option<Vec<u8>> = db
+        .query_row(
+            "SELECT current_fence FROM mutation_scopes WHERE scope=?",
+            [scope],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|_| storage_error())?;
+    let current = current.as_deref().map(decode).transpose()?.unwrap_or(0);
+    if accepted < current {
+        return Ok(Err(MutationRefusal::StaleFence {
+            current_fence: current,
+        }));
+    }
+    Ok(Ok(current))
+}
+
+/// Opening or closing a Workspace subtree requires its latest admission.
+/// A retained earlier operation cannot publish over a newer barrier change.
+pub(super) fn verify_workspace_admission(
+    db: &Connection,
+    mutation: &Mutation,
+    scope: &str,
+    admission_rank: i64,
+) -> Result<()> {
+    if !matches!(mutation.scope, MutationScope::Workspace { .. })
+        || mutation.descendants == Descendants::Preserve
+    {
+        return Ok(());
+    }
+    let owns_closure = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM mutation_scopes WHERE scope=? AND admissions=?
+         AND (?=0 OR (blocked=1 AND barrier>0)))",
+            (
+                scope,
+                admission_rank,
+                mutation.descendants == Descendants::Invalidate,
+            ),
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(|_| storage_error())?;
+    if owns_closure {
+        Ok(())
+    } else {
+        Err(parent_superseded())
+    }
+}
+
+/// Bootstrap and batch restore reestablish runtime state on the currently
+/// verified receiver. Their original request remains bound to the same Home.
+pub(super) fn allow_receiver_reexecution(
+    mutation: &Mutation,
+    prior: (&[u8], Option<&str>),
+    next: (&[u8], Option<&str>),
+) -> bool {
+    matches!(mutation.scope, MutationScope::Sandbox)
+        && matches!(mutation.action, "bootstrap" | "restore_and_reopen_batch")
+        && prior.1.is_some()
+        && next.1.is_some()
+        && next.1 != prior.1
+        && next.0 >= prior.0
+}
+
+pub(super) fn rebind_receiver(
+    db: &Connection,
+    scope: &str,
+    operation: &str,
+    binding: (&[u8], Option<&str>),
+    state: i64,
+    require_reserve: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if state == 4 {
+        return Err(RuntimeError::rejected(
+            "runtime_mutation_outcome_unknown",
+            "resolve the earlier receiver's indeterminate effect before reexecution",
+        ));
+    }
+    require_reserve()?;
+    // A Started effect still needs reconciliation. Retained terminal receipts
+    // were specific to the earlier receiver and cannot be replayed on this one.
+    let state = i64::from(state == 1);
+    db.execute(
+        "UPDATE mutation_receipts SET generation=?,boot_id=?,state=?,terminal_rank=NULL,outcome=NULL
+         WHERE scope=? AND operation=?",
+        params![binding.0, binding.1, state, scope, operation],
+    ).map_err(|_| storage_error())?;
+    Ok(())
 }

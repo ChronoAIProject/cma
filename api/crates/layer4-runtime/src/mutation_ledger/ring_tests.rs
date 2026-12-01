@@ -60,6 +60,32 @@ async fn permit(ledger: &Ledger, fence: u64, mutation: Mutation) -> MutationPerm
         .unwrap()
 }
 
+pub(super) async fn admit_started(
+    ledger: &Ledger,
+    fence: u64,
+    mutation: Mutation,
+) -> MutationPermit {
+    let permit = ledger
+        .admit_mutation(fence, mutation)
+        .await
+        .unwrap()
+        .unwrap();
+    ledger.begin_mutation(&permit).await.unwrap().unwrap();
+    permit
+}
+
+pub(super) async fn complete_effect(
+    ledger: &Ledger,
+    permit: &MutationPermit,
+    receipt: serde_json::Value,
+) {
+    ledger
+        .finish_mutation(permit, MutationOutcome::Completed { receipt })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 async fn complete(ledger: &Ledger, scope: MutationScope, fence: u64, origin: u64) {
     let permit = permit(ledger, fence, mutation(scope, origin, "mutate")).await;
     assert!(matches!(
