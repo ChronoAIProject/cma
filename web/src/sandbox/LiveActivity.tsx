@@ -3,6 +3,16 @@ import type { ActivityEntry } from './activity';
 import { activityDisplayEntries } from './activity';
 import './LiveActivity.css';
 
+const localDateTime = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+  timeZoneName: 'short',
+});
+
 export function LiveActivity({
   entries,
   syncedAt,
@@ -39,7 +49,7 @@ export function LiveActivity({
         <strong>Live activity</strong>
         {syncedAt === undefined ? null : (
           <span>
-            Last synced: <time dateTime={syncedAt}>{new Date(syncedAt).toLocaleTimeString()}</time>
+            Last synced: <time dateTime={syncedAt}>{localDateTime.format(new Date(syncedAt))}</time>
           </span>
         )}
       </div>
@@ -65,9 +75,7 @@ export function LiveActivity({
           <ol>
             {displayed.map((entry) => (
               <li key={entry.id}>
-                <time dateTime={entry.at} title={new Date(entry.at).toLocaleString()}>
-                  {new Date(entry.at).toLocaleTimeString()}
-                </time>
+                <time dateTime={entry.at}>{localDateTime.format(new Date(entry.at))}</time>
                 <span>{entry.message}</span>
               </li>
             ))}
