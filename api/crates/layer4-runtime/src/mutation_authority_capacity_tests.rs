@@ -308,16 +308,17 @@ fn recovery_prune_failure_keeps_maximum_and_blocks_new_fence_until_sync() {
 #[test]
 fn recovery_hidden_identity_conflict_is_not_folded_away() {
     let config = config("recovery-fold-conflict");
-    for fence in 1..MAX_AUTHORITY_RECORDS as u64 {
-        seed(&config, fence, &add());
-    }
+    let original = add();
     let changed = Operation::add_worktree(&WorktreeRequest::new(
         "worktree:project:agent:add:v1",
         "project",
         "agent",
         "b".repeat(40),
     ));
-    seed(&config, 100, &changed);
+    for fence in 1..=MAX_AUTHORITY_RECORDS as u64 {
+        let operation = if fence == 100 { &changed } else { &original };
+        seed(&config, fence, operation);
+    }
     assert_eq!(
         admit(&config, u64::MAX, &remove()).unwrap_err().code,
         "mutation_authority_corrupt"

@@ -373,7 +373,7 @@ fn missing_mounted_home_is_never_recreated_as_an_empty_directory() {
 #[tokio::test]
 async fn durable_installation_recovers_while_credential_authority_remains_boot_local() {
     let fixture = Fixture::new();
-    let supervisor = fixture.supervisor();
+    let supervisor = fixture.start().await;
     let install = InstallIntent::new(
         "published-install",
         vec!["printf 'installed\n' >> install-count".into()],
@@ -381,9 +381,7 @@ async fn durable_installation_recovers_while_credential_authority_remains_boot_l
     crate::install::run(&fixture.config, &install)
         .await
         .unwrap();
-    drop(supervisor);
-
-    let restarted = fixture.start().await;
+    let restarted = restart_after_ledger_release(supervisor).await;
     let before = status(restarted.dispatch(fixture.status()).await);
     assert!(before.installation_ready);
     assert!(!before.credential_ready);
