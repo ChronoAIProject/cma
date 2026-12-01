@@ -7,7 +7,7 @@ use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 use layer2_core::sandbox::{
     RuntimeBinding, SandboxHome, SandboxHomeRestore, SandboxHomeRestoreEvidence,
     SandboxHomeRestoreEvidenceKind, SandboxReviveFailureClass, SandboxRuntimeUpdateRequest,
-    SandboxRuntimeUpdateState, TypedFailure,
+    SandboxRuntimeUpdateState, SandboxWorkLease, TypedFailure,
 };
 use layer3_adapter::{
     agent_sandbox::NativePoolCleanup, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
@@ -378,11 +378,19 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
     ));
 
     let mut leased = active_sandbox("ephemeral-leased");
-    leased.status = SandboxStatus::Reviving;
     leased.lifecycle.runtime_update = Some(runtime_update_state(
         old_image.clone(),
         Some(sample_failure()),
     ));
+    assert!(matches!(
+        owned_home(&leased, &target, &image).unwrap(),
+        Owned::Unrelated
+    ));
+    leased.work.lease = Some(SandboxWorkLease {
+        holder: "fixture-worker".into(),
+        fence: 1,
+        expires_at: "2099-01-01T00:00:00Z".into(),
+    });
     assert!(matches!(
         owned_home(&leased, &target, &image).unwrap(),
         Owned::Blocked

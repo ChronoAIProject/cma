@@ -295,6 +295,85 @@ async fn compatible_first_claim_preserves_its_legacy_dispatch_pin_after_worker_l
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn release_gate_blocks_unresolved_numbered_dispatches() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use mongodb::bson::{serialize_to_document, Document};
+
+    let (client, name, lanes) = lanes().await;
+    let database = client.database(&name);
+    let sandboxes = database.collection::<Document>("sandboxes");
+    let id = "dispatch-fixture";
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "fixture-provision".into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-owner".into(),
+        1_000,
+    )
+    .unwrap();
+    let untouched = doc! {"_id": id, "status": "provisioning", "record": {}};
+    let mut executing = untouched.clone();
+    executing.insert("op_lease", serialize_to_document(&lease).unwrap());
+    lease.phase = OpExecPhase::FencingRollback;
+    let mut rollback = executing.clone();
+    rollback.insert("op_lease", serialize_to_document(&lease).unwrap());
+    let mut pinned = executing.clone();
+    pinned.insert(
+        "initial_runtime_dispatch",
+        doc! {"generation": 1_i64, "image": image('a')},
+    );
+    let mut bound = executing.clone();
+    bound.insert(
+        "record",
+        doc! {"runtime": {"runtime_id": "fixture-runtime"}},
+    );
+    let mut native = executing.clone();
+    native.insert("record", doc! {"lifecycle": {"home": {"native_pool": {}}}});
+    let mut custom = executing.clone();
+    custom.insert(
+        "record",
+        doc! {"profile": {"content": {"runtime_image": image('b')}}},
+    );
+    let mut terminal = executing.clone();
+    terminal.insert("status", "failed");
+    let mut unrelated = untouched.clone();
+    lease.op_kind = MajorOpKind::ClaimPreparedSandbox;
+    lease.phase = OpExecPhase::Executing;
+    unrelated.insert("op_lease", serialize_to_document(&lease).unwrap());
+
+    for (label, row, blocks) in [
+        ("executing", executing, true),
+        ("fencing rollback", rollback, true),
+        ("pinned", pinned, false),
+        ("bound", bound, false),
+        ("native pool", native, false),
+        ("custom image", custom, false),
+        ("terminal", terminal, false),
+        ("no operation", untouched, false),
+        ("different operation", unrelated, false),
+    ] {
+        sandboxes
+            .replace_one(doc! {"_id": id}, row)
+            .upsert(true)
+            .await
+            .unwrap();
+        // Both controller paths use this read inside the release transaction.
+        let mut session = lanes.session().await.unwrap();
+        assert_eq!(
+            lanes
+                .unresolved_legacy_dispatches(&mut session)
+                .await
+                .unwrap(),
+            blocks,
+            "{label}"
+        );
+        session.abort_transaction().await.unwrap();
+    }
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_legacy_warm_runtime_binds_the_reserved_replacement_generation() {
     use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::RuntimeBinding;

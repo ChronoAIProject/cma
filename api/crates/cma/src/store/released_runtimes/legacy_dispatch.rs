@@ -127,14 +127,17 @@ impl MongoReleasedRuntimes {
     ) -> Result<bool, SandboxStoreError> {
         let sandboxes: Collection<mongodb::bson::Document> =
             majority_collection(&self.database, "sandboxes");
+        // Cutover drains the predecessor writers and converges pending dispatches
+        // before the release controller starts. Numbered custody remains active
+        // through rollback until the worker resolves the dispatched effect.
         let row = sandboxes
             .find_one(doc! {
                 "status": "provisioning",
-                "op_lease.op_kind": "provision_sandbox",
                 "record.profile.content.runtime_image": mongodb::bson::Bson::Null,
                 "record.lifecycle.home.native_pool": mongodb::bson::Bson::Null,
                 "record.runtime": mongodb::bson::Bson::Null,
                 DISPATCH: {"$exists":false},
+                "op_lease.op_kind": "provision_sandbox",
             })
             .projection(doc! {"_id": 1})
             .session(session)

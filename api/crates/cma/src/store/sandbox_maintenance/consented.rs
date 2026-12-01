@@ -79,17 +79,6 @@ enum Action {
 }
 
 impl MongoSandboxStore {
-    #[cfg(test)]
-    /// Seed historical paused workflows for recovery tests; new approvals update live.
-    /// A consented pause never interrupts active/queued Agent work and cannot
-    /// outlive the exact durable access-request lease that authorizes it.
-    pub(crate) async fn schedule_access_request_pause(
-        &self,
-        lease: &AgentAccessLease,
-    ) -> Result<SandboxMaintenanceOutcome, AgentAccessError> {
-        self.schedule_access_lifecycle(lease, Action::Pause).await
-    }
-
     /// Revival is admitted only for the exact completed pause of this request.
     pub(crate) async fn schedule_access_request_revival(
         &self,
@@ -197,11 +186,19 @@ async fn apply(
             access::Error::Driver(error) | access::Error::Discovery(error) => driver(error),
             access::Error::DiscoveryStopped => Error::Access(AgentAccessError::Unavailable),
         })?;
-    let document = store
+    let mut sandboxes = store
         .sandboxes
-        .find_one(doc! { "_id": record.requester.sandbox_id.as_str() })
+        .aggregate([
+            doc! { "$match": { "_id": record.requester.sandbox_id.as_str() } },
+            doc! { "$set": { "admission_clock": "$$NOW" } },
+        ])
         .session(&mut *session)
         .await
+        .map_err(driver)?;
+    let document = sandboxes
+        .next(session)
+        .await
+        .transpose()
         .map_err(driver)?
         .ok_or(AgentAccessError::NotFound)?;
     let current = read_sandbox(&document).map_err(domain)?;
@@ -215,33 +212,32 @@ async fn apply(
         },
         access,
     };
-    let (op_kind, active_status, settled_status, key_scope) = match action {
+    let (op_kind, active_status, settled_status, key_scope, recorded_operation) = match action {
         #[cfg(test)]
         Action::Pause => (
             MajorOpKind::PauseSandbox,
             SandboxStatus::Pausing,
             SandboxStatus::Paused,
             "consented-pause",
+            if record.phase == AgentAccessPhase::Pausing {
+                Some(
+                    record
+                        .progress
+                        .pause_operation_id
+                        .as_deref()
+                        .ok_or(AgentAccessError::Unavailable)?,
+                )
+            } else {
+                None
+            },
         ),
         Action::Revive => (
             MajorOpKind::ReviveSandbox,
             SandboxStatus::Reviving,
             SandboxStatus::Active,
             "consented-revive",
+            record.progress.revive_operation_id.as_deref(),
         ),
-    };
-    let recorded_operation = match action {
-        #[cfg(test)]
-        Action::Pause if record.phase == AgentAccessPhase::Pausing => Some(
-            record
-                .progress
-                .pause_operation_id
-                .as_deref()
-                .ok_or(AgentAccessError::Unavailable)?,
-        ),
-        Action::Revive => record.progress.revive_operation_id.as_deref(),
-        #[cfg(test)]
-        Action::Pause => None,
     };
     if let Some(operation) = recorded_operation {
         let matching = current.operation_lease().is_some_and(|active| {
@@ -299,17 +295,16 @@ async fn apply(
                 return Err(AgentAccessError::Invalid.into());
             }
             let activities = live_activities(store, &agents, session, &requested_at).await?;
-            let now = store
-                .sandbox_phases("active")
-                .server_time_ms()
-                .await
-                .map_err(domain)?;
             let result = apply_consented_quiet_pause(
                 &current,
                 &activities,
                 &record.requester.owner,
                 &requested_at,
                 || {
+                    let now = document
+                        .get_datetime("admission_clock")
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+                        .timestamp_millis();
                     layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
                         current.operation_lease(),
                         operation_id.clone(),
