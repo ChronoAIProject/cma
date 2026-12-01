@@ -1,10 +1,12 @@
 use super::*;
+use futures_util::TryStreamExt;
 
 #[derive(Debug, PartialEq)]
 pub(super) struct RetirementSnapshot {
     pub parent: mongodb::bson::Document,
     pub quota: Option<mongodb::bson::Document>,
     pub debts: Vec<mongodb::bson::Document>,
+    pub hierarchy: BTreeMap<&'static str, Vec<mongodb::bson::Document>>,
 }
 
 pub(super) async fn retirement_snapshot(
@@ -34,22 +36,40 @@ pub(super) async fn retirement_snapshot(
         .session(&mut session)
         .await
         .unwrap();
-    let mut cursor = database
-        .collection::<Document>("outbox_debts")
-        .find(doc! { "sandbox_id": sandbox.id.as_str() })
-        .sort(doc! { "_id": 1 })
-        .session(&mut session)
-        .await
-        .unwrap();
-    let mut debts = Vec::new();
-    while cursor.advance(&mut session).await.unwrap() {
-        debts.push(cursor.deserialize_current().unwrap());
+    let mut hierarchy: BTreeMap<&str, Vec<Document>> = BTreeMap::new();
+    for collection in [
+        "agents",
+        "workspaces",
+        "worktrees",
+        "agent_commands",
+        "outbox_debts",
+    ] {
+        let filter = if collection == "agent_commands" {
+            let agent_ids: Vec<_> = hierarchy["agents"]
+                .iter()
+                .map(|agent| agent.get_str("_id").unwrap())
+                .collect();
+            doc! { "agent_id": { "$in": agent_ids } }
+        } else {
+            doc! { "sandbox_id": sandbox.id.as_str() }
+        };
+        let mut cursor = database
+            .collection::<Document>(collection)
+            .find(filter)
+            .sort(doc! { "_id": 1 })
+            .session(&mut session)
+            .await
+            .unwrap();
+        let rows = cursor.stream(&mut session).try_collect().await.unwrap();
+        hierarchy.insert(collection, rows);
     }
+    let debts = hierarchy.remove("outbox_debts").unwrap();
     session.abort_transaction().await.unwrap();
     RetirementSnapshot {
         parent,
         quota,
         debts,
+        hierarchy,
     }
 }
 

@@ -3,6 +3,7 @@ use crate::sandbox::native_retire::{
     first_message_retirement_cases, RetireRequest, RetireTarget, RetirementOutcome,
     RetirementPublication,
 };
+use crate::sandbox::worker_tests::native_suspension_tests::retirement_tests::assert_seal_rollback;
 use crate::store::outbox_debts::{AttemptError, AttemptResult, ClaimOutcome, WriteDisposition};
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore, WorktreeStore};
@@ -124,6 +125,9 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
         member: "test-manager",
         now_ms,
     };
+    if matches!(boundary, Boundary::Starting) && first_message.is_none() {
+        assert_seal_rollback(&database, &store, &parent, &request).await;
+    }
     let result = store.seal_retirement(&request).await;
     let sandboxes = database.collection::<Document>("sandboxes");
     let filter = doc! { "_id": parent.id.as_str() };

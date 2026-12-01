@@ -69,6 +69,39 @@ pub(super) async fn failed_revive() -> (Fixture, Sandbox, layer2_core::sandbox::
     (fixture, failed, agent, now)
 }
 
+pub(super) async fn assert_seal_rollback(
+    database: &mongodb::Database,
+    store: &crate::store::MongoSandboxStore,
+    parent: &Sandbox,
+    request: &crate::sandbox::native_retire::RetireRequest<'_>,
+) {
+    use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
+    use mongodb::bson::doc;
+
+    let before = retirement_snapshot(database, parent).await;
+    // The seal field is written after the parent, children, commands and debts.
+    database
+        .run_command(doc! {
+            "collMod": "sandboxes",
+            "validator": { "retirement_seal": { "$exists": false } }
+        })
+        .await
+        .unwrap();
+    let error = store
+        .seal_retirement_with_wake(request, |_, _| panic!("aborted seal woke outbox"))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("Document failed validation"),
+        "{error}"
+    );
+    assert_eq!(retirement_snapshot(database, parent).await, before);
+    database
+        .run_command(doc! { "collMod": "sandboxes", "validator": {} })
+        .await
+        .unwrap();
+}
+
 #[cfg(test)]
 mod b5_mongo_contracts {
     use super::super::retirement_retry_tests::{confirmed_home, mongo};
@@ -278,14 +311,6 @@ mod b5_mongo_contracts {
         let capacity = store.owner_capacity(&parent.owner).await.unwrap();
         assert_eq!(capacity.counts, [(parent.status, 1)]);
         assert_eq!(capacity.retiring_released, 0);
-        // The production seal writes this field after the guarded parent write and debt inserts.
-        database
-            .run_command(doc! {
-                "collMod": "sandboxes",
-                "validator": { "retirement_seal": { "$exists": false } }
-            })
-            .await
-            .unwrap();
         let request = RetireRequest {
             sandbox_id: &parent.id,
             owner: &parent.owner,
@@ -293,19 +318,7 @@ mod b5_mongo_contracts {
             member: MEMBER,
             now_ms: NOW,
         };
-        let error = store
-            .seal_retirement_with_wake(&request, |_, _| panic!("aborted seal woke outbox"))
-            .await
-            .unwrap_err();
-        assert!(
-            error.to_string().contains("Document failed validation"),
-            "{error}"
-        );
-        assert_eq!(retirement_snapshot(&database, &parent).await, before);
-        database
-            .run_command(doc! { "collMod": "sandboxes", "validator": {} })
-            .await
-            .unwrap();
+        assert_seal_rollback(&database, &store, &parent, &request).await;
         let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap()
         else {
             panic!("expected a fresh retirement seal");
