@@ -61,6 +61,7 @@ unavailable_port!(HierarchyReadStore {
 });
 unavailable_port!(SandboxTransactionStore {
     fn commit(transaction: SandboxTransaction) -> ();
+    fn commit_sandbox_lifecycle_command(current: &Sandbox, command: &SandboxLifecycleCommand) -> SandboxLifecycleCommandResult;
 });
 unavailable_port!(SandboxAdmissionStore {
     fn sandbox_admission_replay(owner: &SubjectId, origin: &layer2_core::sandbox::SandboxOrigin) -> Option<SandboxAdmissionReplay>;
