@@ -149,8 +149,7 @@ impl Sandbox {
                     && request.completed_at.is_none()
                     && request.failure.is_some()
             });
-        (self.work.attempts > 0 || parked_update)
-            && (lease.phase == OpExecPhase::Executing || parked_update)
+        (parked_update || self.work.attempts > 0 && lease.phase == OpExecPhase::Executing)
             && matches!(
                 lease.op_kind,
                 MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage

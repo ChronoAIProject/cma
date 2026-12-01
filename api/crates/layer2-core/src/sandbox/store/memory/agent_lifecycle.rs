@@ -39,7 +39,9 @@ fn work_time_ms(now: &str) -> Result<i64, SandboxStoreError> {
     crate::seconds_from_rfc3339(now)
         .and_then(|seconds| i64::try_from(seconds).ok())
         .and_then(|seconds| seconds.checked_mul(1_000))
-        .ok_or_else(|| SandboxStoreError::InvalidTransaction("invalid Agent work time".into()))
+        .ok_or(SandboxStoreError::InvalidTransaction(
+            "invalid Agent work time",
+        ))
 }
 
 pub(super) fn verify_startup_replay(
@@ -373,7 +375,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let now_ms = work_time_ms(&now)?;
         if holder.trim().is_empty() || holder == "unclaimed" {
             return Err(SandboxStoreError::InvalidTransaction(
-                "invalid Agent work holder".into(),
+                "invalid Agent work holder",
             ));
         }
         let mut state = self.lock();
