@@ -3,11 +3,151 @@ use super::{
     *,
 };
 use crate::net::exchange::{HttpReply, TransportError};
+use crate::{
+    delivery::render::{lark::TextKind, LarkText, Renderer},
+    tools::Capabilities,
+};
 use cmaeg_core::channel::{LarkRegion, NativeLarkReply, Secret};
+use cmaeg_core::{
+    ids::RecordId,
+    message::OutboundMessage,
+    seal::native_lark_effect::{NativeLarkEffectAuthority, NativeLarkEffectTarget},
+};
 use futures_util::future::BoxFuture;
 use reqwest::{header::HeaderMap, Method, StatusCode, Url};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+
+#[tokio::test]
+async fn native_lark_and_feishu_send_clickable_links_with_exact_labels() {
+    let target = "https://example.test/a_b?x=1&y=2";
+    for region in [LarkRegion::Lark, LarkRegion::Feishu] {
+        for (source, label, prefix, suffix) in [
+            (target.to_owned(), target, "", ""),
+            (format!("[预订 _服务_]({target})"), "预订 服务", "", ""),
+            (
+                format!("查看（{target}），继续。"),
+                target,
+                "查看（",
+                "），继续。",
+            ),
+            (format!("See ({target})."), target, "See (", ")."),
+        ] {
+            let io =
+                fake(json!({"code":0,"data":{"message_id":"om_sent","chat_id":"oc_native_chat"}}));
+            let mut destination = reply();
+            destination.identity.region = region;
+            Client::production()
+                .unwrap()
+                .with_transport(io.clone())
+                .send_text(&Secret::new("fixture-token"), &destination, &source)
+                .await
+                .unwrap();
+            let calls = io.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            let wire = &calls[0].3;
+            assert_eq!(wire["msg_type"], "post", "{region:?}: {source}");
+            let content: Value = serde_json::from_str(wire["content"].as_str().unwrap()).unwrap();
+            let mut expected = Vec::new();
+            if !prefix.is_empty() {
+                expected.push(json!({"tag":"text","text":prefix}));
+            }
+            expected.push(json!({"tag":"a","text":label,"href":target}));
+            if !suffix.is_empty() {
+                expected.push(json!({"tag":"text","text":suffix}));
+            }
+            assert_eq!(
+                content["en_us"]["content"],
+                json!([expected]),
+                "{region:?}: {source}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn native_lark_posts_clean_decoded_link_labels_at_each_write() {
+    let token = Secret::new("fixture-token");
+    let target = "https://example.test/guide?lang=zh&rev=2";
+    let source = format!("[指南 😀 &#64;here &#x202e;&#127;步骤 @作者]({target})");
+    let message: OutboundMessage = serde_json::from_value(json!({"text":source})).unwrap();
+    let (parts, _) = LarkText.render(&message, &Capabilities::native_lark());
+    assert_eq!(parts.len(), 1);
+    let text = &parts[0].text;
+    let expected = json!({"en_us":{"content":[[
+        {"tag":"a","text":"指南 😀 @\u{200b}here 步骤 @\u{200b}作者","href":target}
+    ]]}});
+    for region in [LarkRegion::Lark, LarkRegion::Feishu] {
+        let mut reply = reply();
+        reply.identity.region = region;
+        let row = json!({
+            "message_id": "om_sent",
+            "chat_id": reply.chat_id,
+            "msg_type": "post",
+            "deleted": false,
+            "sender": {
+                "sender_type": "app",
+                "id_type": "app_id",
+                "id": reply.identity.app_id,
+                "tenant_key": reply.identity.tenant_key,
+            }
+        });
+        let io = fake(json!({"code":0,"data":row}));
+        Client::production()
+            .unwrap()
+            .with_transport(io.clone())
+            .send_text(&token, &reply, text)
+            .await
+            .unwrap();
+        assert_post(&io, Method::POST, &expected);
+
+        let mut thread_row = row.clone();
+        thread_row["thread_id"] = "omt_new".into();
+        thread_row["root_id"] = reply.message_id.clone().into();
+        thread_row["parent_id"] = reply.message_id.clone().into();
+        let io = fake(json!({"code":0,"data":thread_row}));
+        Client::production()
+            .unwrap()
+            .with_transport(io.clone())
+            .start_thread_text(&token, &reply, None, text)
+            .await
+            .unwrap();
+        assert_post(&io, Method::POST, &expected);
+        assert_eq!(io.calls.lock().unwrap()[0].3["reply_in_thread"], true);
+
+        let authority = NativeLarkEffectAuthority {
+            reply,
+            record_id: RecordId::new("record_fixture").unwrap(),
+            target: NativeLarkEffectTarget::Confirmed { editable: true },
+            original_sha256: "a".repeat(64),
+            authority_sha256: "b".repeat(64),
+            observed_at: 1,
+            expires_at: 2,
+        };
+        let mut edit_row = row;
+        edit_row["message_id"] = authority.reply.message_id.clone().into();
+        edit_row["body"] = json!({"content":expected.to_string()});
+        let io = fake(json!({"code":0,"data":edit_row}));
+        let edited = Client::production()
+            .unwrap()
+            .with_transport(io.clone())
+            .effect_edit(&token, &authority, text, TextKind::Post)
+            .await;
+        assert_post(&io, Method::PUT, &expected);
+        edited.unwrap();
+    }
+}
+
+fn assert_post(io: &Fake, method: Method, expected: &Value) {
+    let calls = io.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let (actual_method, _, _, wire) = &calls[0];
+    assert_eq!(*actual_method, method);
+    assert_eq!(wire["msg_type"], "post");
+    let content: Value = serde_json::from_str(wire["content"].as_str().unwrap()).unwrap();
+    assert_eq!(&content, expected);
+}
+
 struct Fake {
     calls: Mutex<Vec<(Method, Url, HeaderMap, Value)>>,
     bot: String,

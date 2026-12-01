@@ -23,6 +23,7 @@ pub struct ActivityRecorder {
     activity: Arc<ActivityService>,
     sink: Option<Arc<dyn queue::ActivitySink>>,
     policy: policy::RequestAuditPolicy,
+    runtime_policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
 }
 
 impl ActivityRecorder {
@@ -47,7 +48,17 @@ impl ActivityRecorder {
             activity,
             sink,
             policy: policy::RequestAuditPolicy::new(sampling),
+            runtime_policy: None,
         })
+    }
+    pub(crate) fn with_runtime_policy(
+        mut self: Arc<Self>,
+        policy: Arc<cma_runtime_policy::SnapshotCell>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure before sharing")
+            .runtime_policy = Some(policy);
+        self
     }
 }
 
@@ -60,6 +71,7 @@ pub(crate) struct PendingActivity {
     matched_route: Option<String>,
     path: String,
     actor: Option<SubjectId>,
+    sampling: bool,
 }
 
 impl PendingActivity {
@@ -89,7 +101,7 @@ impl PendingActivity {
         let mut activity =
             ActivityRecord::new(action, outcome(status)).on(ActivityTarget::Resource(self.path));
         activity.actor = self.actor;
-        if !self.recorder.policy.retain(
+        if !policy::RequestAuditPolicy::new(self.sampling).retain(
             &self.method,
             self.matched_route.as_deref(),
             status,
@@ -152,7 +164,17 @@ pub async fn record(
         .extensions()
         .get::<AuthenticatedSubject>()
         .map(|subject| subject.0.clone());
+    let sampling = recorder.runtime_policy.as_deref().map_or_else(
+        || recorder.policy.enabled(),
+        |policy| {
+            crate::runtime_policy::enabled(
+                policy,
+                cma_runtime_policy::RuntimeSwitchKey::ActivityReadSampling,
+            )
+        },
+    );
     let pending = PendingActivity {
+        sampling,
         recorder,
         method,
         matched_route,
