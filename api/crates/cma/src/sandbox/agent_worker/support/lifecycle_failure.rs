@@ -337,10 +337,7 @@ impl ScopedTimeout<'_> {
         }
         .await;
         if matches!(&result, Ok(Confirmed::Replayed(()))) {
-            // Snapshot proof must be backed by the majority commit of the
-            // read-only transaction before a subsequent effect can use it.
-            let commit = commit_with(&mut StartupCommit(&mut session)).await;
-            return confirm_startup_readback(commit, (self.scope_is_current)());
+            return self.confirm_observation(&mut session).await;
         }
         session
             .abort_transaction()
@@ -412,7 +409,7 @@ impl ScopedTimeout<'_> {
         };
         if let Some(existing) = row.get("startup_open_payload") {
             return if existing == &encoded {
-                Ok(Confirmed::Replayed(()))
+                self.confirm_observation(&mut session).await
             } else {
                 Err(SandboxStoreError::Conflict)
             };
@@ -426,6 +423,16 @@ impl ScopedTimeout<'_> {
             doc! {"op_lease.phase": "executing", "startup_open_payload": encoded},
         )
         .await
+    }
+
+    async fn confirm_observation(
+        &self,
+        session: &mut ClientSession,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        // An observed value confers authority only after the snapshot is
+        // committed with majority acknowledgement.
+        let commit = commit_with(&mut StartupCommit(session)).await;
+        confirm_startup_readback(commit, (self.scope_is_current)())
     }
 
     pub(super) async fn publish_failed(

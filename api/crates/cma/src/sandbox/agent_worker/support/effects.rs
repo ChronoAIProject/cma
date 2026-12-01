@@ -511,25 +511,12 @@ impl AgentOperationClaim {
                     &startup.agent.profile.content.system_prompt,
                     skills,
                 );
-                let payload = render_open_agent_plan(
+                render_open_agent_plan(
                     &home,
                     self.worktree.clone(),
                     expected.base_commit.clone(),
                     config,
-                )?;
-                match persistence
-                    .pin_open_payload(&self.context, &payload)
-                    .await
-                    .map_err(|error| match error {
-                        SandboxStoreError::Conflict => error.into(),
-                        // Unknown publication requires a fresh durable read
-                        // before this claim may retry or start rollback.
-                        error => AgentOpenError::Write(error),
-                    })? {
-                    Confirmed::Applied(()) | Confirmed::Replayed(()) => payload,
-                    Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
-                    Confirmed::Superseded => return Err(AgentOpenError::Superseded),
-                }
+                )?
             }
         };
         if payload.rt_op_id != key.as_str()
@@ -538,6 +525,19 @@ impl AgentOperationClaim {
             || payload.resources.base != expected.base_commit
         {
             return Err(PhaseBError::Fatal.into());
+        }
+        match persistence
+            .pin_open_payload(&self.context, &payload)
+            .await
+            .map_err(|error| match error {
+                SandboxStoreError::Conflict => error.into(),
+                // Unknown publication requires durable readback before this
+                // claim may retry or start rollback.
+                error => AgentOpenError::Write(error),
+            })? {
+            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+            Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
+            Confirmed::Superseded => return Err(AgentOpenError::Superseded),
         }
         let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
         let runtime = self.inspect_claimed_runtime(worker).await?;
