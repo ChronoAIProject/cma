@@ -42,9 +42,7 @@ pub(super) fn cancel_request(path: &str, intent: &Value) -> Request<Body> {
 }
 
 async fn exercise(route: Route) -> Vec<Value> {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let agent = harness.admit("public-runtime-cancellation", vec![]).await;
-    let agent = harness.drive_ready(&agent.id).await;
+    let (harness, agent) = ready_sdk_agent("public-runtime-cancellation").await;
     assert!(agent.capabilities.supports(RuntimeCapability::Interrupt));
     let probe = runtime_tests::RuntimeProbe::interruptible();
     let (router, worker) =
