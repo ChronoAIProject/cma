@@ -18,6 +18,8 @@ use layer3_adapter::{AgentOpenRequest, ConversationChannel, ConversationUpdate};
 #[cfg(test)]
 use tokio::sync::mpsc;
 
+#[cfg(test)]
+use super::startup_support::UPDATE_BUFFER;
 use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
 #[cfg(test)]
 use super::support::{
@@ -26,8 +28,6 @@ use super::support::{
 use super::{AgentWorker, ConnectionSweep};
 use crate::sandbox::live_agents::LiveAgentTarget;
 use crate::store::MongoSandboxStore;
-
-pub(super) const UPDATE_BUFFER: usize = 256;
 
 struct ScopedConnections {
     worker: Weak<AgentWorker>,

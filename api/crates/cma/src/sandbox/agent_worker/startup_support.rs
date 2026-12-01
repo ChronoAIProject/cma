@@ -5,10 +5,11 @@ use layer3_adapter::owner_protocol::TransportAuthority;
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction, WorktreeReceipt, WorktreeRequest};
 use tokio::sync::mpsc;
 
-use super::startup_open::UPDATE_BUFFER;
 use super::support::{runtime_options, AgentContext, WorkerFailure};
 use crate::sandbox::live_agents::{LiveAgentRegistryError, LiveAgentTarget};
 use crate::store::MongoSandboxStore;
+
+pub(super) const UPDATE_BUFFER: usize = 256;
 
 pub(super) fn live_target(agent: &Agent) -> Result<LiveAgentTarget, WorkerFailure> {
     match (
