@@ -109,6 +109,12 @@ async fn assert_before_slots(
 async fn observer_submissions_check_current_command_permission_before_capacity_and_custody() {
     let mut f = Fixture::semantic(100).await;
     agents(&mut f, false, false).await;
+    let retained_commands = f
+        .store
+        .agent_commands
+        .count_documents(doc! {})
+        .await
+        .unwrap();
     let target = ResourceTarget::Sandbox {
         sandbox_id: f.agent.sandbox_id.clone(),
     };
@@ -200,7 +206,8 @@ async fn observer_submissions_check_current_command_permission_before_capacity_a
             .count_documents(doc! {})
             .await
             .unwrap(),
-        0
+        retained_commands,
+        "the relay refusals must not add to the seeded command receipts"
     );
     drop(replicas);
     f.close().await;
