@@ -1,6 +1,6 @@
 //! Explicit recovery of a never-started Agent without touching indeterminate Git data.
-use layer3_adapter::WorktreeRequest;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::store::AgentControlStoreError;
 use super::{
@@ -50,13 +50,18 @@ impl WorktreeAddFailureEvidence {
     }
 
     fn matches(&self, worktree: &Worktree, workspace_name: &str) -> bool {
-        let request = WorktreeRequest::new(
-            format!("worktree:{workspace_name}:{}:add:v1", worktree.name),
-            workspace_name.to_owned(),
-            worktree.name.clone(),
-            worktree.base_commit.clone(),
-        );
-        self.operation_id == request.operation_id && self.request_sha256 == request.request_sha256
+        let operation_id = format!("worktree:{workspace_name}:{}:add:v1", worktree.name);
+        if self.operation_id != operation_id {
+            return false;
+        }
+        // The recorded add receipt used length-prefixed UTF-8 fields in this order.
+        let mut digest = Sha256::new();
+        digest.update(b"chrono.worktree.add.v1\0");
+        for field in [workspace_name, &worktree.name, &worktree.base_commit] {
+            digest.update(u32::try_from(field.len()).unwrap_or(u32::MAX).to_be_bytes());
+            digest.update(field.as_bytes());
+        }
+        self.request_sha256 == format!("{:x}", digest.finalize())
     }
 
     fn matches_recorded_worktree(&self, worktree: &Worktree) -> bool {
