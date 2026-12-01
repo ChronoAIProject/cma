@@ -7,6 +7,8 @@ use crate::store::{
         commit_transaction, is_transient, start_transaction, CommitOutcome, TRANSACTION_ATTEMPTS,
     },
 };
+use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 
 pub(super) struct Observation {
     store: MongoSandboxStore,
@@ -71,6 +73,19 @@ pub(super) async fn capture(
     let Some(key) = Key::capture(claimed, &row, &parent) else {
         return Ok(None);
     };
+    let operation: Option<ActiveOpLease> = row
+        .get("op_lease")
+        .filter(|value| !matches!(value, Bson::Null))
+        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
+        .transpose()
+        .map_err(|_| SandboxStoreError::Corrupt("invalid Agent operation lease".into()))?;
+    let (op_id, op_fence) = operation.as_ref().map_or(
+        // Historical observations still have the admitted Agent's immutable
+        // creation identity and the durable worker claim's fence.
+        (claimed.creation_fingerprint.as_str(), lease.fence),
+        |operation| (operation.op_id.as_str(), operation.op_fence),
+    );
+    let id = observation_id(&claimed.id, op_id, op_fence, claimed.revision);
     let Some(until) = now
         .timestamp_millis()
         .checked_add(HOLD_MS)
@@ -85,6 +100,7 @@ pub(super) async fn capture(
         "work_lease_holder",
         "work_lease_fence",
         "work_lease_expires_at",
+        "op_lease",
         FIELD,
     ] {
         exact(&mut filter, &row, field);
@@ -119,13 +135,30 @@ pub(super) async fn capture(
         filter,
         parent_filter,
         prior: row.get(FIELD).cloned(),
-        id: uuid::Uuid::new_v4().to_string(),
+        id,
         observed_at: now,
         until,
         lease_until,
         #[cfg(test)]
         gate: None,
     }))
+}
+
+fn observation_id(agent: &AgentId, op_id: &str, op_fence: u64, generation: u64) -> String {
+    DeterministicKeyTree::new(agent.as_str(), op_id, op_fence)
+        .supervisor_operation_key(&format!("ownership_failure_observation:{generation}"))
+        .to_string()
+}
+
+#[cfg(test)]
+#[test]
+fn observation_identity_tracks_the_persisted_operation_and_generation() {
+    let agent = AgentId("agent-observation".into());
+    let recorded = observation_id(&agent, "startup", 1, 2);
+    assert_eq!(recorded, observation_id(&agent, "startup", 1, 2));
+    assert_ne!(recorded, observation_id(&agent, "startup", 1, 3));
+    assert_ne!(recorded, observation_id(&agent, "startup", 2, 2));
+    assert_ne!(recorded, observation_id(&agent, "restart", 1, 2));
 }
 
 fn exact(filter: &mut Document, row: &Document, field: &str) {
