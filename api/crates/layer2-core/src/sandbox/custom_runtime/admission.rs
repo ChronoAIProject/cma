@@ -1,3 +1,5 @@
+#![cfg(any(test, feature = "test-support"))]
+
 use super::{invalid, SandboxCustomRuntimeMigration, SandboxCustomRuntimeState};
 use crate::sandbox::lifecycle::{
     admit, AdmissionDecision, AdmissionRequest, AdmissionState, SandboxStatus,
@@ -9,9 +11,8 @@ use crate::sandbox::{
 use crate::seconds_from_rfc3339;
 
 impl Sandbox {
-    /// `approved_target` comes from the operator service's qualified image
-    /// authority, never directly from the HTTP body. Activity/child/session
-    /// admission and this mutation must share the store's transaction and CAS.
+    /// Set up the historical custom-image request state in compatibility tests.
+    #[doc(hidden)]
     pub fn request_custom_runtime_migration(
         &mut self,
         request: SandboxCustomRuntimeMigration,
