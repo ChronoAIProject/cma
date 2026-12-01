@@ -16,6 +16,11 @@ impl MongoSandboxStore {
         let (sandbox, ctx) = store.seed_active_image_update_fixture(&image).await;
         let original = sandbox.runtime.as_ref().unwrap().clone();
         let (_, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+        assert!(store
+            .read_settled_image_update(&sandbox)
+            .await
+            .unwrap()
+            .is_none());
         let home_identity = sandbox
             .lifecycle
             .home
@@ -196,6 +201,14 @@ impl MongoSandboxStore {
             leg.generation
         );
         assert!(settled.get_bool("rollback").unwrap());
+        let qualified = store
+            .read_settled_image_update(&paused)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(qualified.operation_id, ctx.lease.op_id);
+        assert_eq!(qualified.write_fence, ctx.lease.op_fence);
+        assert_eq!(qualified.retry_target(), Some(image.as_str()));
         client.database(&name).drop().await.unwrap();
     }
 }

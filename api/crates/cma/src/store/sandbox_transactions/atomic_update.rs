@@ -23,6 +23,7 @@ mod publication;
 pub(crate) use publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
 mod recovery;
 mod terminal;
+pub(crate) use terminal::SettledImageUpdate;
 
 pub(in crate::store) struct PausedImageUpdate<'a> {
     pub(in crate::store) request_id: &'a str,
