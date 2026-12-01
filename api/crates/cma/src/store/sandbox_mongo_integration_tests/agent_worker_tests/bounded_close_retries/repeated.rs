@@ -16,6 +16,17 @@ async fn repeated_failure_scan_baseline() {
         for conflict in [false, true] {
             let mut f = Fixture::new(1_000).await;
             position(&mut f, step).await;
+            if step != AgentWorkStep::CloseProcess {
+                f.store
+                    .append_agent_log(
+                        &f.agent.id,
+                        MINUTE.into(),
+                        fixture::retained_failure(step.operation_name(), "runtime_unavailable"),
+                    )
+                    .await
+                    .unwrap();
+                f.agent = f.store.get_agent(&f.agent.id).await.unwrap().unwrap();
+            }
             let initial_head = f.agent.conversation.last_seq;
             let caller = ScanCaller::WorkerPublication(operation);
             f.store = f.store.with_bounded_close_retries(false);
@@ -36,11 +47,6 @@ async fn repeated_failure_scan_baseline() {
                     f.agent = claim(&f.store, &f.agent.id, &at).await;
                 }
                 let mut mutation = retry(&f.agent);
-                if let AgentLogKind::WorkStepFailed { step: logged, .. } =
-                    &mut mutation.agent_logs[0]
-                {
-                    *logged = step;
-                }
                 mutation.appended_at = at.clone();
                 mutation.agent.updated_at = at;
                 mutation.agent.work.ready_at = rfc3339_at(
@@ -54,12 +60,16 @@ async fn repeated_failure_scan_baseline() {
                     "data": { "failCommands": ["update"], "appName": &f.app, "errorCode": 112, "errorLabels": ["TransientTransactionError"] }
                 }).await.unwrap();
                 }
+                let publication = repeated_retry(&f.store, mutation).await;
                 let start_checkouts = f.checkouts.load(Ordering::SeqCst);
                 let start_commands = f.commands.load(Ordering::SeqCst);
                 let start_attempts = f.attempts.load(Ordering::SeqCst);
                 let start = Instant::now();
                 let scan = scans::isolated_test(async {
-                    f.store.commit_agent_work(mutation).await.unwrap();
+                    f.store
+                        .commit_agent_work_repeated_failure(publication, None)
+                        .await
+                        .unwrap();
                     scans::snapshot(caller, true)
                 })
                 .await;
@@ -76,14 +86,14 @@ async fn repeated_failure_scan_baseline() {
                 }
             }
             let saved = f.store.get_agent(&f.agent.id).await.unwrap().unwrap();
-            assert_eq!(saved.conversation.last_seq, initial_head + 5);
+            assert_eq!(saved.conversation.last_seq, initial_head);
             assert_eq!(saved.work.attempts, 5);
             assert_eq!(totals[0], if conflict { 8 } else { 4 });
             assert_eq!(attempts, if conflict { 8 } else { 4 });
             latencies.sort_unstable();
             let p50_us = latencies[1];
             let p95_us = latencies[3];
-            eprintln!("retry_baseline step={step:?} conflict={conflict} repeated_publications=4 commands={commands} attempts={attempts} inferred_attempts={} scans={} documents={} bytes={} checkouts={checkouts} elapsed_us={elapsed} p50_us={p50_us} p95_us={p95_us} added_lines=4 total_lines_including_first=5", totals[0], totals[0], totals[1], totals[2]);
+            eprintln!("retry_baseline step={step:?} conflict={conflict} repeated_publications=4 commands={commands} attempts={attempts} inferred_attempts={} scans={} documents={} bytes={} checkouts={checkouts} elapsed_us={elapsed} p50_us={p50_us} p95_us={p95_us} added_lines=0", totals[0], totals[0], totals[1], totals[2]);
             f.cleanup().await;
         }
     }

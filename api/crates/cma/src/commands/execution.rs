@@ -87,11 +87,6 @@ fn inspect_lineage_target(
             agent_status = ?agent.status, sandbox_status = ?sandbox.status,
             error_kind = "agent_not_ready", "Queued command is waiting for its Agent");
     }
-    // Publication is durable work driven by the recovery worker. A queued
-    // append can wait without taking another command claim or owner scope.
-    if command.awaits_connection_publication(agent, sandbox) {
-        return Err(CommandReadiness::WaitingForAttachment);
-    }
     // Ordinary appends behind a live turn or an unsettled first message need
     // neither an ownership claim nor revival. The driver will re-read durable
     // readiness after waiting or when publication/turn completion wakes it.

@@ -3,7 +3,10 @@
 use layer2_core::sandbox::store::{
     agent_cleanup_capacity_retry, AgentWorkMutation, AGENT_LOG_CAPACITY_FAILURE,
 };
-use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkStep, SandboxEventKind};
+use layer2_core::sandbox::{
+    lifecycle::MajorOpKind, Agent, AgentLogKind, AgentPreparationStage, AgentStatus, AgentWorkStep,
+    SandboxEventKind, TypedFailure,
+};
 
 use super::agent_log_integrity::AppendCapacity;
 
@@ -26,7 +29,11 @@ pub(super) fn publication_capacity(
         AppendCapacity::Delete
     } else if stop_evidence_matches(current, mutation)
         || startup_failure_evidence_matches(current, mutation)
-        || capacity_failure_evidence_matches(current, mutation)
+        || capacity_failure_evidence_matches(
+            current,
+            mutation,
+            current.operation_lease().map(|lease| lease.op_kind),
+        )
         || cleanup_completion_capacity(current, mutation) == Some(AppendCapacity::StopOrFailure)
     {
         AppendCapacity::StopOrFailure
@@ -38,6 +45,7 @@ pub(super) fn publication_capacity(
 pub(super) fn capacity_failure_evidence_matches(
     current: &Agent,
     mutation: &AgentWorkMutation,
+    operation: Option<MajorOpKind>,
 ) -> bool {
     let next = &mutation.agent;
     current.status.is_live()
@@ -45,11 +53,9 @@ pub(super) fn capacity_failure_evidence_matches(
         && next.status == AgentStatus::Failed
         && next.work.step == AgentWorkStep::None
         && next.updated_at == mutation.appended_at
-        && matches!(mutation.agent_logs.as_slice(),
-            [AgentLogKind::WorkStepFailed { step, failure }]
-                if *step == current.work.step
-                    && failure.class == AGENT_LOG_CAPACITY_FAILURE
-                    && Some(failure) == next.failure.as_ref())
+        && failure_matches(current, &mutation.agent_logs, operation).is_some_and(|failure| {
+            failure.class == AGENT_LOG_CAPACITY_FAILURE && Some(&failure) == next.failure.as_ref()
+        })
         && transition_event_matches(current, mutation, AgentStatus::Failed)
 }
 
@@ -83,8 +89,7 @@ fn cleanup_completion_capacity(
     if current.status != next.status
         || next.updated_at != mutation.appended_at
         || next.requested_stop_reason != current.requested_stop_reason
-        || !matches!(mutation.agent_logs.as_slice(),
-            [AgentLogKind::WorkStepCompleted { step }] if *step == current.work.step)
+        || !completed_step_matches(current, next, mutation)
     {
         return None;
     }
@@ -131,12 +136,54 @@ fn startup_failure_evidence_matches(current: &Agent, mutation: &AgentWorkMutatio
     current.status == AgentStatus::Starting
         && next.status == AgentStatus::Failed
         && next.updated_at == mutation.appended_at
-        && matches!(
-            mutation.agent_logs.as_slice(),
-            [AgentLogKind::WorkStepFailed { step, failure: logged }]
-                if *step == current.work.step && logged == failure
+        && failure_matches(
+            current,
+            &mutation.agent_logs,
+            current.operation_lease().map(|lease| lease.op_kind),
         )
+        .is_some_and(|logged| logged == *failure)
         && transition_event_matches(current, mutation, AgentStatus::Failed)
+}
+
+fn failure_matches(
+    current: &Agent,
+    logs: &[AgentLogKind],
+    operation: Option<MajorOpKind>,
+) -> Option<TypedFailure> {
+    match (operation, logs) {
+        (
+            Some(MajorOpKind::StartAgent),
+            [AgentLogKind::InitialPreparationFailed { stage, failure }],
+        ) if preparation_stage(current.work.step) == Some(*stage) => Some(failure.clone()),
+        (Some(MajorOpKind::Turn), [AgentLogKind::LifecycleCapacityExhausted { failure }]) => {
+            Some(failure.clone())
+        }
+        _ => None,
+    }
+}
+
+fn preparation_stage(step: AgentWorkStep) -> Option<AgentPreparationStage> {
+    Some(match step {
+        AgentWorkStep::WaitForWorkspace => AgentPreparationStage::WaitForWorkspace,
+        AgentWorkStep::AddWorktree => AgentPreparationStage::AddWorktree,
+        AgentWorkStep::MaterializeHome => AgentPreparationStage::MaterializeHome,
+        AgentWorkStep::InstallSkill => AgentPreparationStage::InstallSkill,
+        AgentWorkStep::OpenConversation => AgentPreparationStage::OpenConversation,
+        AgentWorkStep::PublishReady => AgentPreparationStage::PublishReady,
+        _ => return None,
+    })
+}
+
+fn completed_step_matches(current: &Agent, next: &Agent, mutation: &AgentWorkMutation) -> bool {
+    if !mutation.agent_logs.is_empty()
+        || !next.work.receipts.starts_with(&current.work.receipts)
+        || next.work.receipts.len() != current.work.receipts.len() + 1
+    {
+        return false;
+    }
+    next.work.receipts.last().is_some_and(|receipt| {
+        receipt.step == current.work.step && receipt.completed_at == mutation.appended_at
+    })
 }
 
 fn delete_evidence_matches(current: &Agent, mutation: &AgentWorkMutation) -> bool {

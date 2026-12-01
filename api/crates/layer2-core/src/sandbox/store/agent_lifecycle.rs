@@ -430,6 +430,7 @@ pub trait AgentWorkerStore: Send + Sync {
         &self,
         _owner: &crate::agent_ownership::OwnershipToken,
         _claimed: &Agent,
+        _lease: &ActiveOpLease,
         _binding: &crate::sandbox::RuntimeBinding,
         _failure: crate::agent_ownership::OwnershipFailure,
     ) -> Result<bool, SandboxStoreError> {
@@ -440,6 +441,7 @@ pub trait AgentWorkerStore: Send + Sync {
     async fn confirm_agent_inspection(
         &self,
         _claimed: &Agent,
+        _lease: &ActiveOpLease,
         _binding: &crate::sandbox::RuntimeBinding,
     ) -> Result<(), SandboxStoreError> {
         Ok(())

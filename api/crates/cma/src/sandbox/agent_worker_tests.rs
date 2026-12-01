@@ -57,7 +57,7 @@ mod cleanup_scheduling_tests;
 mod connection_contention_tests;
 mod connection_failure_tests;
 mod create_completion_tests;
-mod first_message_contention_tests;
+pub(in crate::sandbox) mod first_message_contention_tests;
 mod first_message_publication_tests;
 mod ledger_hold_tests;
 mod lifecycle_connection_tests;
@@ -71,6 +71,12 @@ mod sdk_conformance_tests;
 mod settings_replay_tests;
 
 mod lifecycle_mongo {
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retained_reattachment_records_over_buffer_limit_admitted_output() {
+        super::sign_in_tests::exercise_retained_output_replay().await;
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn settings_survive_reattachment_with_original_profile_and_open_receipt() {

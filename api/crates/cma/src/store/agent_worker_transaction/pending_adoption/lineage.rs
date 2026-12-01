@@ -93,21 +93,15 @@ impl Lineage {
             || current.conversation.runtime_generation
                 != mutation.agent.conversation.runtime_generation
             || current.work.receipts != mutation.agent.work.receipts
-            || !matches!(
-                (current.work.step, mutation.agent_logs.as_slice()),
-                (
-                    AgentWorkStep::PublishReady,
+            || !((current.work.step == AgentWorkStep::PublishReady
+                && matches!(
+                    mutation.agent_logs.as_slice(),
                     [
                         AgentLogKind::ConversationOpened { .. },
                         AgentLogKind::StatusChanged { .. }
                     ]
-                ) | (
-                    AgentWorkStep::PublishConnection,
-                    [AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::PublishConnection
-                    }]
-                )
-            )
+                ))
+                || is_connection_completion(current, mutation))
         {
             return Err(witness::unresolved());
         }

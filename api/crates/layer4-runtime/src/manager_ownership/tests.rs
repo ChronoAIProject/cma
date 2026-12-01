@@ -207,8 +207,8 @@ async fn stale_staging_and_a_historical_downgrade_cannot_replace_the_watermark()
     let fixture = Fixture::new();
     let registry = fixture.registry();
     confirm(&registry, owner(3)).await;
-    let path = registry.gate("agent").unwrap().path.clone();
-    let mut retired = persistence::load(&path, "agent").unwrap();
+    let path = registry.gate(Scope::Agent("agent")).unwrap().path.clone();
+    let mut retired = persistence::load(&path, Scope::Agent("agent")).unwrap();
     retired.required = false;
     retired.retired = true;
     std::fs::write(&path, serde_json::to_vec(&retired).unwrap()).unwrap();
@@ -221,4 +221,50 @@ async fn stale_staging_and_a_historical_downgrade_cannot_replace_the_watermark()
     confirm(&restarted, owner(4)).await;
     assert!(!staging.exists());
     assert!(fixture.registry().challenge(owner(3)).await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn sandbox_ownership_nonce_expires_and_same_epoch_cannot_change_member() {
+    let registry = Fixture::new();
+    let registry = registry.registry();
+    let owner = SandboxTransportOwner {
+        protocol: OWNER_PROTOCOL_VERSION,
+        runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+            sandbox_id: "test-sandbox".into(),
+            generation: 1,
+            home_identity: "a".repeat(43),
+            boot_id: "test-boot".into(),
+        },
+        instance_id: "member-one".into(),
+        epoch: 9,
+    };
+    let expired = registry.challenge_sandbox(owner.clone()).await.unwrap();
+    assert_eq!(expired.valid_for_ms, SANDBOX_RECEIVER_LEASE_MS);
+    tokio::time::advance(Duration::from_millis(expired.valid_for_ms)).await;
+    assert!(registry
+        .confirm_sandbox(SandboxOwnerConfirmation {
+            owner: owner.clone(),
+            nonce: expired.nonce,
+        })
+        .await
+        .is_err());
+    let active = registry.challenge_sandbox(owner.clone()).await.unwrap();
+    let confirmation = SandboxOwnerConfirmation {
+        owner: owner.clone(),
+        nonce: active.nonce,
+    };
+    assert_eq!(
+        registry
+            .confirm_sandbox(confirmation.clone())
+            .await
+            .unwrap()
+            .owner,
+        owner
+    );
+    assert!(registry.confirm_sandbox(confirmation).await.is_err());
+    let alternate = SandboxTransportOwner {
+        instance_id: "member-two".into(),
+        ..owner
+    };
+    assert!(registry.challenge_sandbox(alternate).await.is_err());
 }

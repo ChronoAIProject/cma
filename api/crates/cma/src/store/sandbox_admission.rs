@@ -9,12 +9,17 @@ use layer2_core::sandbox::store::{
     SandboxLimitClass, SandboxStoreError,
 };
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxOrigin};
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Bson, DateTime};
 
+use super::outbox_debts::{DebtWriter, WriterError};
 use super::sandbox_events::event_document;
 use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use super::sandbox_transactions::ApplyError as CreateApplyError;
 use super::sandboxes::{admitted_sandbox_document, read_sandbox_admission_replay};
+use atomic_create::{create_admission_context, insert_create_with_guard};
 
+#[path = "sandbox_transactions/atomic_create.rs"]
+pub(in crate::store) mod atomic_create;
 mod canary;
 mod catalogue;
 mod global;
@@ -24,6 +29,7 @@ mod retry;
 mod runtime_image_origin;
 
 const REPLAY_CANDIDATE_LIMIT: i64 = 2;
+
 pub(super) enum AdmissionError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
@@ -206,6 +212,17 @@ where
                 .unwrap_or(live_limit),
         );
     }
+    store
+        .outbox_debts()
+        .offset_quota_release(session, &admission.sandbox.owner)
+        .await
+        .map_err(|error| match error {
+            WriterError::Mongo(error) => AdmissionError::Driver(error),
+            WriterError::StaleFence | WriterError::Superseded => {
+                AdmissionError::Domain(SandboxStoreError::Conflict)
+            }
+            error => AdmissionError::Domain(SandboxStoreError::Corrupt(error.to_string())),
+        })?;
     let live = store
         .sandboxes
         .count_documents(super::sandboxes::capacity::charged_owner_slots(owner))
@@ -222,6 +239,8 @@ where
             usage,
         }));
     }
+    super::sandboxes::capacity::enforce_owner_physical_limit(store, owner, live_limit, session)
+        .await?;
     let ceilings = super::budget::require_open_protected(
         &store.budget_settings,
         &store.model_budget,
@@ -253,20 +272,8 @@ where
             ClaimOutcome::Busy if wait_for_prepared_lease => {
                 return Err(AdmissionError::PreparedLeaseBusy);
             }
-            outcome => {
-                super::warm_sandboxes::claim_ready(
-                    store,
-                    &mut sandbox,
-                    &admission.event_at,
-                    session,
-                )
-                .await?;
-                match outcome {
-                    ClaimOutcome::Busy => "miss_health_lease_timeout",
-                    ClaimOutcome::Miss(reason) => reason,
-                    ClaimOutcome::Claimed => unreachable!("claimed above"),
-                }
-            }
+            ClaimOutcome::Busy => "miss_health_lease_timeout",
+            ClaimOutcome::Miss(reason) => reason,
         }
     } else {
         "miss_bound_creation"
@@ -285,20 +292,41 @@ where
         appended_at: admission.event_at.clone(),
         kind: SandboxEventKind::Created,
     };
-    store
-        .sandboxes
-        .insert_one(
-            admitted_sandbox_document(
-                &sandbox,
-                1,
-                &admission.name,
-                &admission.admission_fingerprint,
+    let mut parent = admitted_sandbox_document(
+        &sandbox,
+        1,
+        &admission.name,
+        &admission.admission_fingerprint,
+    )
+    .map_err(AdmissionError::Domain)?;
+    let admitted_at = DateTime::now();
+    let ctx = create_admission_context(store, &sandbox, prepared_outcome == "hit", admitted_at)
+        .map_err(AdmissionError::Domain)?;
+    if prepared_outcome != "hit" {
+        store
+            .pin_cold_create_workspace(
+                session,
+                admission,
+                &ctx,
+                &protected.settings().defaults.workspace_profile,
+                &mut parent,
             )
-            .map_err(AdmissionError::Domain)?,
-        )
-        .session(&mut *session)
-        .await
-        .map_err(classify_insert)?;
+            .await?;
+    }
+    insert_create_with_guard(
+        store,
+        session,
+        &sandbox,
+        &ctx,
+        parent,
+        admitted_at.timestamp_millis(),
+    )
+    .await
+    .map_err(|error| match error {
+        CreateApplyError::Driver(error) => classify_insert(error),
+        CreateApplyError::Domain(error) => AdmissionError::Domain(error),
+    })?;
+    sandbox.hydrate_operation_lease(Some(ctx.lease.clone()));
     store
         .sandbox_events
         .insert_one(event_document(&event).map_err(AdmissionError::Domain)?)
@@ -329,6 +357,11 @@ where
         return Err(AdmissionError::Domain(SandboxStoreError::Unavailable(
             "Sandbox creation evidence fence is no longer held".into(),
         )));
+    }
+    if prepared_outcome == "hit" {
+        store
+            .stage_prepared_create_children(&sandbox, &ctx, &admission.event_at, session)
+            .await?;
     }
     Ok(AdmissionReceipt::Created {
         sandbox,

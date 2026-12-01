@@ -144,7 +144,7 @@ impl StartupControl {
     }
 }
 
-pub(super) mod scoped_startup {
+pub(in crate::sandbox) mod scoped_startup {
     use super::*;
     use crate::agent_manager::shard_router::DispatchRouting;
     use crate::sandbox::agent_worker::support::effects::{
@@ -217,6 +217,16 @@ pub(super) mod scoped_startup {
             panic!("startup qualification must preserve the original runtime session")
         }
 
+        async fn schedule_startup_hold(
+            &self,
+            _: &AgentStartupClaim,
+            _: &OperationContext,
+            _: i64,
+            _: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            panic!("startup qualification must complete without a runtime hold")
+        }
+
         async fn publish_failed_startup(
             &self,
             _: &AgentStartupClaim,
@@ -229,8 +239,8 @@ pub(super) mod scoped_startup {
         }
     }
 
-    pub(in crate::sandbox::agent_worker_tests) struct Fixture {
-        pub harness: Harness<MongoSandboxStore>,
+    pub(in crate::sandbox) struct Fixture {
+        pub(in crate::sandbox::agent_worker_tests) harness: Harness<MongoSandboxStore>,
         pub database: mongodb::Database,
         pub wake: tokio::sync::broadcast::Receiver<AgentId>,
         routing: DispatchRouting,
@@ -327,6 +337,71 @@ pub(super) mod scoped_startup {
                 .unwrap()
         }
 
+        pub async fn admit(&self, key: &str, first_message: Option<&str>) -> Agent {
+            self.harness
+                .admit_with_first_message(key, Vec::new(), first_message)
+                .await
+        }
+
+        pub async fn stored(&self, id: &AgentId) -> Agent {
+            self.harness.stored(id).await
+        }
+
+        pub fn pause_open_reply(
+            &self,
+            effect_key: &str,
+        ) -> (
+            tokio::sync::oneshot::Receiver<()>,
+            tokio::sync::oneshot::Sender<()>,
+        ) {
+            self.harness
+                .backend
+                .pause_open_agent_complete_reply(&self.harness.runtime, effect_key)
+        }
+
+        pub async fn runtime_snapshot(&self) -> layer3_adapter::hosted::InMemoryRuntimeSnapshot {
+            self.harness
+                .backend
+                .snapshot(&self.harness.runtime)
+                .await
+                .unwrap()
+        }
+
+        pub(in crate::sandbox) async fn runtime_status_calls(&self) -> usize {
+            self.harness
+                .backend
+                .requests()
+                .await
+                .iter()
+                .filter(|(handle, request)| {
+                    handle == &self.harness.runtime
+                        && matches!(
+                            request,
+                            layer3_adapter::wire::RequestFrame::RuntimeStatus(_)
+                        )
+                })
+                .count()
+        }
+
+        pub(in crate::sandbox) fn open_calls(&self) -> usize {
+            self.harness
+                .backend
+                .open_agent_complete_observations()
+                .len()
+        }
+
+        pub(in crate::sandbox) fn detach(&self, authority: &Authority) {
+            self.harness.registry.detach_owner(&authority.token);
+        }
+
+        pub(in crate::sandbox) fn is_attached(&self, target: &LiveAgentTarget) -> bool {
+            self.harness.registry.target_is_attached(target)
+        }
+
+        pub(in crate::sandbox) fn store(&self) -> &MongoSandboxStore {
+            self.harness.store.as_ref()
+        }
+
         pub async fn run_startup(&self, id: &AgentId) -> ScheduleOutcome {
             self.run_startup_if_due(id)
                 .await
@@ -410,18 +485,12 @@ async fn c3_first_prompt_commits_with_ready() {
         let mut fixture =
             scoped_startup::Fixture::new(Client::with_uri_str(&uri).await.unwrap()).await;
         super::first_message_cases::enable_startup_budget(&fixture.database).await;
-        let agent = fixture
-            .harness
-            .admit_with_first_message("atomic-ready", Vec::new(), first)
-            .await;
+        let agent = fixture.admit("atomic-ready", first).await;
         let lease = fixture.admitted_lease(&agent.id).await;
         let key = lease
             .effect_keys(agent.id.as_str())
             .supervisor_operation_key("open_agent_complete");
-        let (settled, release) = fixture
-            .harness
-            .backend
-            .pause_open_agent_complete_reply(&fixture.harness.runtime, key.as_str());
+        let (settled, release) = fixture.pause_open_reply(key.as_str());
         let before = fixture.command(&agent).await;
         let hold = startup_hold(&fixture, &agent).await;
         assert_eq!(hold.is_some(), first.is_some());
@@ -438,7 +507,7 @@ async fn c3_first_prompt_commits_with_ready() {
                 settled = settled => settled.expect("receiver must settle Open first"),
                 finished = &mut attempt => panic!("startup completed before Open reply release: {finished:?}"),
             }
-            let starting = fixture.harness.stored(&agent.id).await;
+            let starting = fixture.stored(&agent.id).await;
             assert_eq!(starting.status, AgentStatus::Starting);
             assert!(starting.conversation.conversation_id.is_none());
             let now = SystemTime::now();
@@ -456,14 +525,9 @@ async fn c3_first_prompt_commits_with_ready() {
             outcome,
             super::super::agent_worker::ScheduleOutcome::Completed
         ));
-        let ready = fixture.harness.stored(&agent.id).await;
+        let ready = fixture.stored(&agent.id).await;
         assert_eq!(ready.status, AgentStatus::Ready);
-        let snapshot = fixture
-            .harness
-            .backend
-            .snapshot(&fixture.harness.runtime)
-            .await
-            .unwrap();
+        let snapshot = fixture.runtime_snapshot().await;
         let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
         assert_eq!(snapshot.agents.len(), 1);
         let conversation = snapshot.agents[&slot].to_string();
@@ -500,6 +564,12 @@ async fn c3f_ready_commit_loss_does_not_resend_first_command() {
     super::first_message_publication_tests::unconfirmed_ready_stays_in_recovery().await;
     super::first_message_publication_tests::preempt_ready_replay().await;
     super::first_message_cases::crash_before_first_prompt_write_keeps_the_original_binding().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_worker_takeover() {
+    super::startup_hold_tests::startup_hold_retries_keep_starting_and_cleanup_work_pending_across_worker_takeover().await;
 }
 
 #[tokio::test]
