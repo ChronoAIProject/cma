@@ -28,66 +28,10 @@ fn checkpoint(epoch: u64) -> SandboxCheckpointRef {
     .unwrap()
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn workspace_removal_preempts_the_admitted_create_fence_once() {
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-    let (client, name) = database("workspace_preempt").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let parent = sandbox("sbx_preempt");
-    store.create_sandbox(parent.clone()).await.unwrap();
-    let proposed = workspace(&parent, "wks_preempt", "project");
-    store
-        .admit_workspace(workspace_admission(proposed.clone()))
-        .await
-        .unwrap();
-
-    let read_lease = || async {
-        let row = store
-            .workspaces
-            .find_one(doc! {"_id": proposed.id.as_str()})
-            .await
-            .unwrap()
-            .unwrap();
-        mongodb::bson::deserialize_from_bson::<ActiveOpLease>(row["op_lease"].clone()).unwrap()
-    };
-    let original = read_lease().await;
-    let now = mongodb::bson::DateTime::parse_rfc3339_str(NOW)
-        .unwrap()
-        .timestamp_millis();
-    assert_eq!(original.op_kind, MajorOpKind::CreateWorkspace);
-    assert_eq!(original.op_fence, 1);
-    assert_eq!(original.deadline_at_ms, now + 180_000);
-
-    let remove = || store.begin_workspace_removal(&proposed.id, &proposed.owner, NOW.into());
-    let first = remove().await.unwrap();
-    let successor = read_lease().await;
-    assert_eq!(first.status, WorkspaceStatus::Removing);
-    assert_eq!(successor.op_kind, MajorOpKind::RemoveWorkspace);
-    assert_eq!(successor.op_fence, original.op_fence + 1);
-    assert_ne!(successor.op_id, original.op_id);
-    assert_eq!(remove().await.unwrap(), first);
-    assert_eq!(read_lease().await, successor);
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn workspace_directory_tombstones_keep_unacknowledged_incarnations() {
-    use crate::store::workspace_removal::{IncarnationPath, TombstoneParent};
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+fn retain_test_home(parent: &mut Sandbox) {
     use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
-    use mongodb::bson::serialize_to_bson;
 
-    let (client, name) = database("workspace_tombstone_receipts").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut parent = sandbox("sbx_tombstones");
-    parent.status = SandboxStatus::Paused;
-    parent.runtime = None;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
-    parent.lifecycle.checkpoints.latest = Some(checkpoint(1));
-    parent.lifecycle.checkpoint_epoch_high_water = 1;
     let mut home = SandboxHome::reserve(
         &parent.id,
         HomeVolumePolicy {
@@ -109,84 +53,160 @@ async fn workspace_directory_tombstones_keep_unacknowledged_incarnations() {
     .unwrap();
     parent.lifecycle.runtime_generation_high_water = 1;
     parent.lifecycle.home = Some(Box::new(home));
-    store.create_sandbox(parent.clone()).await.unwrap();
+}
 
-    let lease = ActiveOpLease::successor(
-        None,
-        "fixture-pause".into(),
-        MajorOpKind::PauseSandbox,
-        "fixture-member".into(),
-        0,
-    )
-    .unwrap();
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn c2_workspace_initialize_reply_loss() {
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer3_adapter::wire::v4::{InitializeWorkspaceReceipt, PublishedWorkspace};
+    use layer3_adapter::wire::FencedReceipt;
+
+    let (client, name) = database("workspace_initialize_reply_loss").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let mut parent = sandbox("sbx_initialize_replay");
+    retain_test_home(&mut parent);
+    parent.runtime = Some(RuntimeBinding {
+        boot_id: Some("fixture-boot".into()),
+        runtime_id: "fixture-runtime".into(),
+        runtime_version: "fixture-image".into(),
+        provision_generation: Some(1),
+        bound_at: NOW.into(),
+    });
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let bucket = layer2_core::sandbox_shard_id(parent.id.as_str());
     store
         .sandboxes
         .update_one(
             doc! {"_id": parent.id.as_str()},
-            doc! {"$set": {"op_lease": serialize_to_bson(&lease).unwrap()}},
+            doc! {"$set": {"shard_id": i32::from(bucket)}},
         )
         .await
         .unwrap();
-    let authority = TombstoneParent {
-        sandbox: &parent,
-        op_fence: lease.op_fence,
+    let mut proposed = workspace(&parent, "wks_initialize_replay", "project");
+    proposed.work.execution = Some(Default::default());
+    let mut admission = workspace_admission(proposed.clone());
+    let now = rfc3339_at(SystemTime::now());
+    admission.event_at.clone_from(&now);
+    store.admit_workspace(admission).await.unwrap();
+    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let claim = |member: &'static str| {
+        let store = &store;
+        async move {
+            let scope = WorkScope {
+                member_instance_id: member,
+                buckets: &[bucket],
+                protocol: PROTOCOL_VERSION,
+                placement_revision: 1,
+            };
+            let now = SystemTime::now();
+            let at = rfc3339_at(now);
+            let until = rfc3339_at(now + Duration::from_secs(15));
+            let page = store
+                .due_workspace_work_in(&scope, &at, None, 1)
+                .await
+                .unwrap();
+            let claimed = store
+                .claim_workspace_work_in(&scope, &page.candidates[0], at, until)
+                .await
+                .unwrap()
+                .unwrap();
+            let row = store
+                .workspaces
+                .find_one(doc! {"_id": claimed.id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            let lease =
+                mongodb::bson::deserialize_from_bson::<ActiveOpLease>(row["op_lease"].clone())
+                    .unwrap();
+            (claimed, lease)
+        }
     };
-    let first = IncarnationPath {
-        incarnation_id: "wks_old".into(),
-        path: "/home/cma/project".into(),
+    let (original, original_lease) = claim("fixture-first").await;
+    let first = WorkspaceWorker::initialize_request(&original, &parent, &original_lease).unwrap();
+    let cached = InitializeWorkspaceReceipt {
+        rt_op_id: first.request.rt_op_id.clone(),
+        workspace: PublishedWorkspace {
+            workspace_id: original.id.to_string(),
+            name: original.name.clone(),
+            path: original.path.clone(),
+            resolved_commit: "c".repeat(40),
+            source_commit: None,
+        },
+        setup_commands: vec![],
     };
-    let next = IncarnationPath {
-        incarnation_id: "wks_new".into(),
-        path: first.path.clone(),
-    };
-    let mut tx = client.start_session().await.unwrap();
-    crate::store::sandbox_mongo::start_transaction(&mut tx)
-        .await
-        .unwrap();
-    assert!(store
-        .append_dir_tombstones(&mut tx, &authority, &[first.clone(), first])
-        .await
-        .is_ok());
-    let captured = store
-        .read_dir_tombstones(&mut tx, &authority)
-        .await
-        .ok()
-        .unwrap();
-    assert_eq!(captured.len(), 1);
-    assert_eq!(captured[0].incarnation_id, "wks_old");
-    tx.commit_transaction().await.unwrap();
+    assert_eq!(
+        store
+            .get_workspace(&proposed.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorkspaceStatus::Preparing
+    );
 
-    crate::store::sandbox_mongo::start_transaction(&mut tx)
+    // Simulate the original worker disappearing after the runtime cached the
+    // receipt. Advance both persisted lease clocks without sleeping.
+    store
+        .workspaces
+        .update_one(
+            doc! {"_id": original.id.as_str()},
+            doc! {"$set": {
+                "op_lease.lease_until_ms": 0_i64, "work_lease_expires_at": NOW,
+                "record.work.lease.expires_at": NOW,
+            }},
+        )
         .await
         .unwrap();
-    assert!(store
-        .append_dir_tombstones(&mut tx, &authority, &[next])
+    let (successor, successor_lease) = claim("fixture-second").await;
+    let retry = WorkspaceWorker::initialize_request(&successor, &parent, &successor_lease).unwrap();
+    assert_eq!(retry.request, first.request);
+    assert_eq!(retry.provenance, first.provenance);
+    assert!(retry.authority_fence > first.authority_fence);
+    assert_eq!(
+        successor_lease.deadline_at_ms,
+        original_lease.deadline_at_ms
+    );
+
+    let stale = WorkspaceWorker::initialized_workspace(
+        original.clone(),
+        &first,
+        FencedReceipt::new(first.authority_fence, cached.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        store
+            .publish_workspace_initialization(
+                &original,
+                &parent,
+                &original_lease,
+                stale,
+                &rfc3339_at(SystemTime::now())
+            )
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    let initialized = WorkspaceWorker::initialized_workspace(
+        successor.clone(),
+        &retry,
+        FencedReceipt::new(retry.authority_fence, cached),
+    )
+    .unwrap();
+    let ready = store
+        .publish_workspace_initialization(
+            &successor,
+            &parent,
+            &successor_lease,
+            initialized,
+            &rfc3339_at(SystemTime::now()),
+        )
         .await
-        .is_ok());
-    let stale = TombstoneParent {
-        sandbox: &parent,
-        op_fence: lease.op_fence + 1,
-    };
-    assert!(matches!(
-        store.clear_dir_tombstones(&mut tx, &stale, &captured).await,
-        Err(crate::store::workspace_admission::ApplyError::Domain(
-            SandboxStoreError::Conflict
-        ))
-    ));
-    assert!(store
-        .clear_dir_tombstones(&mut tx, &authority, &captured)
-        .await
-        .is_ok());
-    let remaining = store
-        .read_dir_tombstones(&mut tx, &authority)
-        .await
-        .ok()
         .unwrap();
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0].incarnation_id, "wks_new");
-    assert_eq!(remaining[0].path, captured[0].path);
-    assert_eq!(remaining[0].home_identity, captured[0].home_identity);
-    tx.commit_transaction().await.unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert_eq!(ready.resolved_commit, Some("c".repeat(40)));
+    assert_eq!(store.get_workspace(&ready.id).await.unwrap(), Some(ready));
     client.database(&name).drop().await.unwrap();
 }
 

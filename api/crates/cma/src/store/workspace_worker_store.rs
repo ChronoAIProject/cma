@@ -5,10 +5,11 @@ use layer2_core::agent_ownership::{
     DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::ids::WorkspaceId;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::Workspace;
+use layer2_core::sandbox::{Sandbox, Workspace};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReturnDocument;
 
@@ -29,6 +30,25 @@ type DueKey = (String, WorkspaceId);
 
 #[async_trait::async_trait]
 impl WorkspaceWorkerStore for MongoSandboxStore {
+    async fn publish_workspace_initialization(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        initialized: Workspace,
+        at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        super::work_publication::workspace::commit_initialization(
+            self,
+            claimed,
+            parent,
+            lease,
+            initialized,
+            at,
+        )
+        .await
+    }
+
     async fn due_workspace_work_in(
         &self,
         scope: &WorkScope<'_>,
@@ -384,10 +404,28 @@ impl MongoSandboxStore {
             .workspaces
             .find_one_and_update(filter, update)
             .return_document(ReturnDocument::After)
-            .session(session)
+            .session(&mut *session)
             .await
         {
-            Ok(row) => row.as_ref().map(read_workspace).transpose(),
+            Ok(Some(row)) => {
+                let claimed = read_workspace(&row)?;
+                use super::workspace_admission::ApplyError;
+                match super::work_publication::workspace::claim_operation(self, session, &claimed)
+                    .await
+                {
+                    Ok(applied) => Ok(applied.then_some(claimed)),
+                    Err(ApplyError::Domain(error)) => Err(error),
+                    Err(ApplyError::Driver(error) | ApplyError::Retry(error))
+                        if super::sandbox_mongo::is_transient(&error) =>
+                    {
+                        Ok(None)
+                    }
+                    Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => {
+                        Err(unavailable(error))
+                    }
+                }
+            }
+            Ok(None) => Ok(None),
             Err(error) if super::sandbox_mongo::is_transient(&error) => Ok(None),
             Err(error) => Err(unavailable(error)),
         }

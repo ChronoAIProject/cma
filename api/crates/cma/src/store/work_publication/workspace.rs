@@ -2,7 +2,8 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, preempt_with_fence, transition_with_fence, FenceCheck, GuardedWriteError,
+    PreemptionOutcome, TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
@@ -19,10 +20,117 @@ use crate::store::sandbox_mongo::{
 };
 use crate::store::workspace_admission::{lock_sandbox, ApplyError};
 
+/// Confirm or transfer the Op 2 lease in the transaction publishing worker custody.
+pub(in crate::store) async fn claim_operation(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    workspace: &Workspace,
+) -> Result<bool, ApplyError> {
+    let domain = ApplyError::Domain;
+    let holder = &workspace
+        .work
+        .lease
+        .as_ref()
+        .ok_or(domain(SandboxStoreError::Conflict))?
+        .holder;
+    let id = workspace.id.as_str();
+    let row = store
+        .workspaces
+        .find_one(doc! {"_id": id})
+        .projection(doc! {"op_lease": 1, "claim_time_ms": {"$toLong": "$$NOW"}})
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or(domain(SandboxStoreError::Conflict))?;
+    let Some(value) = row.get("op_lease") else {
+        // Older admitted Workspace rows have only the persisted work envelope.
+        return Ok(true);
+    };
+    let incumbent: ActiveOpLease = mongodb::bson::deserialize_from_bson(value.clone())
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let expected_kind = match workspace.status {
+        WorkspaceStatus::Preparing => MajorOpKind::CreateWorkspace,
+        WorkspaceStatus::Removing => MajorOpKind::RemoveWorkspace,
+        _ => return Ok(false),
+    };
+    if incumbent.op_kind != expected_kind {
+        return Ok(false);
+    }
+    let now = row
+        .get_i64("claim_time_ms")
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    if incumbent.lease_until_ms > now {
+        return Ok(incumbent.owner_member == *holder);
+    }
+    let takeover = if incumbent.owner_member == *holder {
+        incumbent.reacquire_expired(now)
+    } else {
+        incumbent.take_over(holder.clone(), now)
+    }
+    .ok_or(domain(SandboxStoreError::Conflict))?;
+    let new_lease = mongodb::bson::serialize_to_document(&takeover)
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    Ok(matches!(
+        preempt_with_fence(&store.workspaces, tx, id, new_lease, doc!{}).await.map_err(guard_error)?,
+        PreemptionOutcome::Applied { fence } if fence == takeover.op_fence
+    ))
+}
+
+pub(in crate::store) async fn commit_initialization(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+    parent: &Sandbox,
+    lease: &ActiveOpLease,
+    initialized: Workspace,
+    at: &str,
+) -> Result<Workspace, SandboxStoreError> {
+    let unavailable =
+        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    let mut tx = store.client.start_session().await.map_err(unavailable)?;
+    start_transaction(&mut tx).await.map_err(unavailable)?;
+    let initialized =
+        match publish_initialized(store, &mut tx, claimed, parent, lease, initialized, at).await {
+            Ok(initialized) => initialized,
+            Err(error) => {
+                let _ = tx.abort_guarded().await;
+                return Err(match error {
+                    ApplyError::Domain(error) => error,
+                    ApplyError::Driver(error) | ApplyError::Retry(error) => unavailable(error),
+                });
+            }
+        };
+    match commit_transaction(&mut tx).await {
+        CommitOutcome::Committed => Ok(initialized),
+        CommitOutcome::Unknown(error) => {
+            let authority = mongodb::bson::serialize_to_bson(lease)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            let row = store
+                .workspaces
+                .find_one(doc! {
+                    "_id": initialized.id.as_str(),
+                    "op_lease": authority,
+                    "status": "ready",
+                })
+                .read_concern(ReadConcern::majority())
+                .await
+                .map_err(unavailable)?;
+            let current = row
+                .as_ref()
+                .map(crate::store::workspaces::read_workspace)
+                .transpose()?;
+            if current.as_ref() == Some(&initialized) {
+                Ok(initialized)
+            } else {
+                Err(unavailable(error))
+            }
+        }
+        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
+    }
+}
+
 /// Publish the verified initialize receipt while the runtime and operation
 /// that supplied it still have custody of this Workspace.
-#[allow(dead_code, reason = "fenced initialize adapter handoff")]
-pub(in crate::store) async fn publish_initialized(
+async fn publish_initialized(
     store: &MongoSandboxStore,
     tx: &mut mongodb::ClientSession,
     claimed: &Workspace,
