@@ -76,7 +76,7 @@
   font-family: var(--ds-font-family-code);
 }
 .sign-in-landing .button--primary {
-  box-shadow: 4px 4px 0 var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-shadow-pixel-control);
 }
 .sign-in-landing .button:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
@@ -108,7 +108,7 @@
   place-items: center;
   min-height: 320px;
   border: 2px solid var(--dsw-alias-label-primary);
-  box-shadow: 8px 8px 0 var(--dsw-alias-brand-primary);
+  box-shadow: var(--dsw-shadow-pixel-frame);
   background-color: var(--dsw-alias-bg-layer-1);
   background-image:
     linear-gradient(var(--dsw-alias-border-l2) 1px, transparent 1px),
@@ -215,7 +215,7 @@
   }
   .sign-in-landing__brand {
     min-height: 224px;
-    box-shadow: 4px 4px 0 var(--dsw-alias-brand-primary);
+    box-shadow: var(--dsw-shadow-pixel-frame-compact);
   }
   .sign-in-landing__grid {
     grid-template-columns: 1fr;
