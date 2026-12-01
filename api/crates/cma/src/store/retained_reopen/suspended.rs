@@ -1,21 +1,23 @@
 //! One-time suspended recovery settlement and predecessor exclusion.
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::FenceCheck;
 use layer2_core::{
     sandbox::{
-        apply_suspended_reopen, store::SandboxRuntimeLossRequest, RetainedReopenReplay,
-        RetainedSuspendedReopenReceipt, RetainedSuspendedReopenRequest, Sandbox, SandboxEvent,
-        SandboxInterruptionCause, SandboxLifecycleOperation, SandboxReviveCause, SandboxStatus,
+        apply_suspended_reopen, lifecycle::MajorOpKind, store::SandboxRuntimeLossRequest,
+        RetainedReopenReplay, RetainedSuspendedReopenReceipt, RetainedSuspendedReopenRequest,
+        Sandbox, SandboxEvent, SandboxInterruptionCause, SandboxLifecycleOperation,
+        SandboxReviveCause, SandboxStatus,
     },
     seconds_from_rfc3339,
 };
-use mongodb::bson::Document;
+use mongodb::bson::{Bson, Document};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::store::{
     sandbox_events::{append_with_receipt, reconcile_event_with_snapshot_session},
-    sandbox_mongo::{record_bson, signed, DOCUMENT_SCHEMA_VERSION},
+    sandbox_mongo::{is_confirmed_body_retry, record_bson, signed, DOCUMENT_SCHEMA_VERSION},
     sandbox_reconciliation::settle_reopen_agents,
     sandboxes::{read_sandbox, sandbox_replacement_fields},
 };
@@ -139,6 +141,9 @@ pub(super) fn validate_receipt(
                     ) || authority.operation_id != accepted.operation_id
                         || authority.requested_at != accepted.accepted_at)
             })
+        || parent.operation_lease().is_some_and(|lease| {
+            lease.op_id == accepted.operation_id && lease.op_kind != MajorOpKind::ReviveSandbox
+        })
     {
         return Err(corrupt());
     }
@@ -200,7 +205,7 @@ pub(in crate::store) async fn admit_suspended(
                 let _ = session.abort_guarded().await;
                 return Ok(accepted);
             }
-            Err(ApplyError::Driver(error)) if is_transient(&error) => {
+            Err(ApplyError::Driver(error)) if is_confirmed_body_retry(&error) => {
                 let _ = session.abort_guarded().await;
                 continue;
             }
@@ -266,6 +271,20 @@ async fn apply(
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
+    if let Some(lease) = durable.operation_lease() {
+        let fence = scope
+            .check_lifecycle_fence(&store.sandboxes, durable.id.as_str(), lease.op_fence)
+            .await
+            .map_err(|error| match error {
+                cma_am_mongo_primitives::guarded::GuardedWriteError::Mongo(error) => {
+                    ApplyError::Driver(error)
+                }
+                error => ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())),
+            })?;
+        if fence != FenceCheck::Current {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+    }
     let (current, last_seq) = scope
         .retained_reopen_view(
             store,
@@ -307,6 +326,11 @@ async fn apply(
         "last_seq": number(last_seq)?,
         "channel_reuse_cleanup_execution": { "$exists": false },
         "channel_retirement_finalization": { "$exists": false },
+    };
+    match row.get("op_lease") {
+        Some(Bson::Null) => filter.insert("op_lease", doc! { "$type": "null" }),
+        Some(lease) => filter.insert("op_lease", lease.clone()),
+        None => filter.insert("op_lease", doc! { "$exists": false }),
     };
     let event_receipt = if repeat {
         Some(history::Receipt::Suspended(receipt.clone()).document(receipt.event_seq)?)
