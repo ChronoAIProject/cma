@@ -124,13 +124,14 @@ mod tests {
             .unwrap();
         let target = config.home.join("target");
         std::fs::create_dir_all(target.join(".git/info")).unwrap();
-        std::fs::write(target.join(".git/info/cma-workspace-id"), "target-id").unwrap();
+        std::fs::write(target.join(".git/info/cma-workspace-id"), "target_id").unwrap();
         let sibling_worktree = crate::worktree::expected_path(&config.home, "sibling", "writer");
         std::fs::create_dir_all(&sibling_worktree).unwrap();
         let sibling_sentinel = sibling_worktree.join("sentinel");
         std::fs::write(&sibling_sentinel, "sibling writer").unwrap();
 
-        let removal = WorkspaceRemoveRequest::new("historical-removal", "target-id", "target");
+        let removal =
+            WorkspaceRemoveRequest::new("workspace:target_id:remove:v1", "target_id", "target");
         let journal = || {
             workspace_journal::begin::<WorkspaceRemoveReceipt, _>(
                 &config.state_root,
@@ -185,16 +186,16 @@ mod tests {
                 }
             };
 
-        let unrelated = make_binding("sibling-id", "sibling", Some("sibling"));
+        let unrelated = make_binding("sibling_id", "sibling", Some("sibling"));
         let mut wrong_slot = unrelated.clone();
         wrong_slot.resources.as_mut().unwrap().agent_id = AgentSlot::new("other-writer");
         let mut wrong_home = unrelated.clone();
         wrong_home.resources.as_mut().unwrap().home =
             config.agent_home("other-writer").to_str().unwrap().into();
         for record in [
-            make_binding("sibling-id", "sibling", Some("target")),
-            make_binding("target-id", "target", Some("sibling")),
-            make_binding("sibling-id", "sibling", None),
+            make_binding("sibling_id", "sibling", Some("target")),
+            make_binding("target_id", "target", Some("sibling")),
+            make_binding("sibling_id", "sibling", None),
             wrong_slot,
             wrong_home,
         ] {
