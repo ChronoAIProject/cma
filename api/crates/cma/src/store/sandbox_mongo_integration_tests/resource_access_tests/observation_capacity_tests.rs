@@ -20,15 +20,16 @@ pub(super) async fn available(replicas: &[Server], expected: &[usize]) {
 
 #[tokio::test]
 #[ignore = "requires the disposable Mongo replica-set runner"]
-async fn observation_relay_admits_once_retains_bodies_and_preserves_control_reserve() {
+async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
     let mut f = Fixture::semantic(100).await;
     agents(&mut f, false, false).await;
     let replicas = servers_with_capacity(
         &f,
         true,
         crate::config::RelayCapacityConfig {
-            limit: 2,
-            control_reserve: 1,
+            observer_limit: 1,
+            ordinary_limit: 1,
+            ..Default::default()
         },
     )
     .await;
@@ -55,8 +56,8 @@ async fn observation_relay_admits_once_retains_bodies_and_preserves_control_rese
     };
     let local = request(owner).send().await.unwrap();
     assert_eq!(local.status(), reqwest::StatusCode::OK);
-    let mut expected = [2, 2];
-    expected[owner] = 1;
+    let mut expected = [1, 1];
+    expected[owner] = 0;
     available(&replicas, &expected).await;
 
     // The local hint subscription is immediately ready and consumes no second
@@ -84,6 +85,25 @@ async fn observation_relay_admits_once_retains_bodies_and_preserves_control_rese
         assert_eq!(body["code"], "relay_observer_capacity_exhausted");
     }
     available(&replicas, &expected).await;
+    let ordinary = |index: usize| {
+        client
+            .get(format!(
+                "{}/api/v1/agents/{}/files/observer-isolation",
+                replicas[index].address, f.agent.id
+            ))
+            .bearer_auth(format!("observer:{}", f.agent.owner))
+    };
+    let mut ordinary_bodies = Vec::new();
+    for index in [owner, peer] {
+        let response = ordinary(index).send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        ordinary_bodies.push(response);
+        let refused = ordinary(index).send().await.unwrap();
+        assert_eq!(refused.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+        let problem: serde_json::Value = refused.json().await.unwrap();
+        assert_eq!(problem["code"], "relay_capacity_exhausted");
+    }
+    available(&replicas, &expected).await;
     // Invalid control input must reach the unchanged validator even when all
     // observer capacity is occupied; observer pressure cannot refuse approval.
     for index in [owner, peer] {
@@ -99,13 +119,14 @@ async fn observation_relay_admits_once_retains_bodies_and_preserves_control_rese
             .unwrap()
             .contains("invalid_run_request"));
     }
+    drop(ordinary_bodies);
     drop(local);
-    available(&replicas, &[2, 2]).await;
+    available(&replicas, &[1, 1]).await;
     let remote = request(peer).send().await.unwrap();
     assert_eq!(remote.status(), reqwest::StatusCode::OK);
-    available(&replicas, &[1, 1]).await;
+    available(&replicas, &[0, 0]).await;
     drop(remote);
-    available(&replicas, &[2, 2]).await;
+    available(&replicas, &[1, 1]).await;
     assert_eq!(
         f.client
             .database(&f.name)
@@ -156,7 +177,7 @@ async fn observation_relay_unanswered_owner_has_three_second_admission_bound() {
     let body = response.text().await.unwrap();
     assert!(body.contains("agent_owner_unavailable"));
     assert!(!body.contains("RUN_ERROR"));
-    available(&replicas, &[256, 256]).await;
+    available(&replicas, &[384, 384]).await;
     drop(replicas);
     f.close().await;
 }

@@ -156,6 +156,7 @@ async fn start_servers(
         )
         .unwrap();
         updates.install_live_source(relay.live_source());
+        crate::agent_manager::relay::tests::install_fixture_policy(&relay, f.agent.owner.clone());
 
         let commands = AgentCommandService::new(
             source.clone(),
@@ -188,7 +189,17 @@ async fn start_servers(
                 .with_event_wake(false, Duration::from_secs(1)),
         );
         let agui = super::agui_budget_tests::app_with_reads(f, reads.clone(), updates.clone());
-        let mut events = v2.merge(agui);
+        let mut events = v2.merge(agui).route(
+            "/api/v1/agents/{agent}/files/observer-isolation",
+            axum::routing::get(|| async {
+                use futures_util::StreamExt as _;
+                let stream = futures_util::stream::once(async {
+                    Ok::<_, std::io::Error>("ordinary relay body")
+                })
+                .chain(futures_util::stream::pending());
+                axum::body::Body::from_stream(stream)
+            }),
+        );
         if let Some(PollBarrier::AgentEvents(start)) = idle_start.clone() {
             // The relay must send its admission record before the ingress can
             // return public headers. Gate only the inner event body.
@@ -313,8 +324,8 @@ pub(super) async fn budget_servers_with_observation(
         shared_observation,
         true,
         crate::config::RelayCapacityConfig {
-            limit: 100,
-            control_reserve: 0,
+            observer_limit: 100,
+            ..Default::default()
         },
         idle_start.map(PollBarrier::AgentEvents),
         None,

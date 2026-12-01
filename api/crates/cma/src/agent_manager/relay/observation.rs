@@ -204,13 +204,6 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     let snapshot_fallback = public_response_snapshot(&request);
     let control_fallback =
         request.headers().get(PROOF).is_none() && control::approval_reply(&request, &bytes);
-    let permit = match relay.acquire(capacity::Class::Observer) {
-        Ok(permit) => permit,
-        Err(_) if control_fallback => {
-            return control::durable(next, request).await;
-        }
-        Err(_) => return capacity::refused(true),
-    };
     let Some(context) = request.extensions().get::<CallerContext>() else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -252,6 +245,40 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         return trace::refuse(trace.as_ref(), Decision::IncarnationMissing, None, None);
     };
     let peer = request.headers().get(PROOF).cloned();
+    let verified_peer = if let Some(raw) = &peer {
+        if request.headers().get_all(PROOF).iter().count() != 1 {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let verified = raw.to_str().ok().and_then(|raw| {
+            relay
+                .authentication
+                .verify(
+                    raw,
+                    request.method(),
+                    request.uri(),
+                    ingress::headers(&request),
+                    &bytes,
+                )
+                .ok()
+        });
+        let Some(verified) = verified else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        if let Some(trace) = &mut trace {
+            trace.peer_verified = true;
+        }
+        Some(verified)
+    } else {
+        None
+    };
+    let class = if control::approval_reply(&request, &bytes) {
+        capacity::Class::Control
+    } else {
+        capacity::Class::Observer
+    };
+    let Ok(permit) = relay.acquire(class) else {
+        return capacity::refused(class == capacity::Class::Observer);
+    };
     let resolve = async {
         if peer.is_some() {
             observation.store.peer_destination(&id, created).await
@@ -284,28 +311,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             trace.reselected(&token);
         }
     }
-    if let Some(raw) = &peer {
-        if request.headers().get_all(PROOF).iter().count() != 1 {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        let verified = raw.to_str().ok().and_then(|raw| {
-            relay
-                .authentication
-                .verify(
-                    raw,
-                    request.method(),
-                    request.uri(),
-                    ingress::headers(&request),
-                    &bytes,
-                )
-                .ok()
-        });
-        let Some(verified) = verified else {
-            return StatusCode::FORBIDDEN.into_response();
-        };
-        if let Some(trace) = &mut trace {
-            trace.peer_verified = true;
-        }
+    if let Some(verified) = verified_peer {
         if verified.owner != token || token.instance_id != relay.coordinator.instance_id {
             return trace::refuse(
                 trace.as_ref(),

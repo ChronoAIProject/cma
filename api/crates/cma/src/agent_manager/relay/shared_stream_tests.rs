@@ -4,7 +4,7 @@ use super::super::super::*;
 use axum::{Extension, Router};
 use layer1_public::agent_v2::{router, AgentV2State};
 use layer2_core::{
-    agent_ownership::{candidates, OwnershipError, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION},
+    agent_ownership::{OwnershipError, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION},
     resource_access::*,
     sandbox::{agent_io::*, store::*, *},
     Authorization, Caller, Capability, SubjectId, WorkspaceProfileId,
@@ -26,18 +26,11 @@ mod sw04_cancel;
 use fixture::{seed, Replica};
 
 async fn acquire(replicas: &[Replica], id: &AgentId) -> (usize, Arc<Authority>) {
-    let membership = replicas
-        .last()
-        .unwrap()
-        .coordinator
-        .store
-        .membership()
-        .await
-        .unwrap();
-    let preferred = &candidates(id, &membership, None).unwrap()[0].instance_id;
+    let store = &replicas.last().unwrap().coordinator.store;
+    let preferred = super::super::super::tests::preferred_member(store.as_ref(), id).await;
     let index = replicas
         .iter()
-        .position(|r| &r.coordinator.instance_id == preferred)
+        .position(|r| r.coordinator.instance_id == preferred)
         .unwrap();
     let authority = replicas[index]
         .coordinator
@@ -207,7 +200,7 @@ impl SseReader {
 
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
-async fn independent_clients_follow_owner_and_reconnect_from_durable_cursor() {
+async fn shared_stream_reconnects_from_durable_cursor_after_confirmed_handoff() {
     for count in [2, 3] {
         let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
             .await
