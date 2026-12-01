@@ -402,14 +402,50 @@ pub(crate) async fn check_omitted_command(
     >,
 ) {
     use layer2_core::sandbox::store::SandboxStoreError;
+    let db = client.database(database);
+    let before = startup_rows(&db, claim).await;
     let mut invalid = claim.clone();
     invalid.first_command_hold = Some("different-claim".into());
     assert_eq!(publish(&invalid).await, Err(SandboxStoreError::Conflict));
-    assert_publication(client, database, claim, false).await;
+    assert_eq!(startup_rows(&db, claim).await, before);
     invalid.first_command = None;
     invalid.first_command_hold = None;
     assert_eq!(publish(&invalid).await, Err(SandboxStoreError::Conflict));
-    assert_publication(client, database, claim, false).await;
+    assert_eq!(startup_rows(&db, claim).await, before);
+}
+
+async fn startup_rows(db: &Database, claim: &AgentStartupClaim) -> Vec<Vec<Document>> {
+    use futures_util::TryStreamExt as _;
+
+    let agent = claim.agent.id.as_str();
+    let mut rows = Vec::new();
+    for (collection, filter) in [
+        ("agents", doc! {"_id": agent}),
+        ("worktrees", doc! {"_id": claim.worktree.id.as_str()}),
+        ("agent_log", doc! {"agent_id": agent}),
+        (
+            "sandbox_events",
+            doc! {"sandbox_id": claim.sandbox.id.as_str()},
+        ),
+        ("agent_commands", doc! {"agent_id": agent}),
+        (
+            "model_budget_reservations",
+            doc! {"_id": claim.first_command_hold.as_deref().unwrap()},
+        ),
+    ] {
+        let matched = db
+            .collection::<Document>(collection)
+            .find(filter)
+            .sort(doc! {"_id": 1})
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        rows.push(matched);
+    }
+    assert!(rows.iter().all(|collection| !collection.is_empty()));
+    rows
 }
 
 pub(crate) async fn check_replay_funding(
