@@ -7,7 +7,7 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::sandbox::lifecycle::{
     admit, AdmissionDecision, AdmissionRequest, AdmissionState, AgentStatus, SandboxStatus,
 };
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Bson};
 use mongodb::ClientSession;
 
 use super::super::agent_log_integrity::{
@@ -40,7 +40,24 @@ pub(in crate::store) async fn apply_with_cause(
     cause: layer2_core::admission::AdmissionCause,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
-    apply_reservation(store, request, cause, false, session).await
+    apply_reservation(store, request, cause, false, None, session).await
+}
+
+pub(super) async fn apply_at_sandbox_fence(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    expected_fence: u64,
+    session: &mut ClientSession,
+) -> Result<CommandReservationResult, ApplyError> {
+    apply_reservation(
+        store,
+        request,
+        layer2_core::admission::AdmissionCause::Fresh,
+        false,
+        Some(expected_fence),
+        session,
+    )
+    .await
 }
 
 impl MongoSandboxStore {
@@ -56,7 +73,7 @@ impl MongoSandboxStore {
         if !matches!(request.envelope.command, AgentCommand::Message { .. }) {
             return Err(CommandLedgerError::Invalid.into());
         }
-        apply_reservation(self, request, cause, true, tx).await
+        apply_reservation(self, request, cause, true, None, tx).await
     }
 }
 
@@ -65,6 +82,7 @@ async fn apply_reservation(
     request: &CommandReservation,
     cause: layer2_core::admission::AdmissionCause,
     pending_startup: bool,
+    sandbox_fence: Option<u64>,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
     store
@@ -139,6 +157,20 @@ async fn apply_reservation(
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
+    if let Some(expected) = sandbox_fence {
+        let current = match parent_row.get("op_lease") {
+            None | Some(Bson::Null) => 0,
+            Some(Bson::Document(lease)) => match lease.get("op_fence") {
+                Some(Bson::Int32(value)) if *value > 0 => *value as u64,
+                Some(Bson::Int64(value)) if *value > 0 => *value as u64,
+                _ => return Err(CommandLedgerError::Corrupt.into()),
+            },
+            _ => return Err(CommandLedgerError::Corrupt.into()),
+        };
+        if current != expected {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+    }
     let parent = read_sandbox(&parent_row).map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation(request, &agent, &parent)?;
     if matches!(request.envelope.command, AgentCommand::Message { .. }) {

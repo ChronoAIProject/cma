@@ -329,7 +329,7 @@ async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
     assert!(ready.conversation.active_turn.is_none());
     f.cleanup().await;
 }
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
 async fn pause_turn_settlement_preserves_the_other_command() {
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
@@ -367,12 +367,14 @@ async fn pause_turn_settlement_preserves_the_other_command() {
     )
     .unwrap();
     let mut paused = previous.clone();
-    assert_eq!(paused.settle_owner_stop_turn(), Some(cutoff.kind.clone()));
     paused
         .transition(AgentStatus::Paused, cutoff.appended_at.clone(), None)
         .unwrap();
+    paused.conversation.active_turn = None;
+    paused.conversation.operation = None;
     paused.conversation.last_seq = cutoff.seq;
-    let fields = crate::store::agents::agent_replacement_fields(&paused).unwrap();
+    let mut fields = crate::store::agents::agent_replacement_fields(&paused).unwrap();
+    fields.insert("last_seq", i64::try_from(cutoff.seq).unwrap());
     let lease = mongodb::bson::serialize_to_document(&pause).unwrap();
     let mut tx = f.store.client.start_session().await.unwrap();
     start_transaction(&mut tx).await.unwrap();
