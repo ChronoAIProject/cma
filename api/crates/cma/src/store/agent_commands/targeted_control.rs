@@ -29,7 +29,9 @@ fn read_turn_cancel<'a>(
     control: &AdmittedAgentCommand,
 ) -> Result<Option<(TargetedControlBinding, TurnCancelAuthority<'a>)>, CommandLedgerError> {
     if !row.contains_key("turn_cancel") {
-        return if row.contains_key("turn_cancel_outcome") {
+        return if row.contains_key("turn_cancel_outcome")
+            || reconcile_park::stop_response_recheck(row).is_some()
+        {
             Err(CommandLedgerError::Corrupt)
         } else {
             Ok(None)
@@ -41,12 +43,14 @@ fn read_turn_cancel<'a>(
     Ok(Some((binding, authority)))
 }
 
-pub(super) fn valid_cancel_for_recheck(row: &Document, control: &AdmittedAgentCommand) -> bool {
-    read_turn_cancel(row, control).is_ok_and(|cancel| {
-        cancel.is_some_and(|(binding, authority)| {
-            saved_outcome(row, control, &binding, &authority).is_ok()
-        })
-    })
+pub(super) fn validate_retained_cancel(
+    row: &Document,
+    control: &AdmittedAgentCommand,
+) -> Result<(), CommandLedgerError> {
+    if let Some((binding, authority)) = read_turn_cancel(row, control)? {
+        saved_outcome(row, control, &binding, &authority)?;
+    }
+    Ok(())
 }
 
 pub(super) async fn checked_cancel<'a>(

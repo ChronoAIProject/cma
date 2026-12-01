@@ -117,9 +117,6 @@ pub(super) async fn apply_observed(
     let cancel =
         targeted_control::checked_cancel(store, &document, &command, Some(&mut *session)).await?;
     let recheck_target_loss = reconcile_park::stop_response_recheck(&document);
-    if recheck_target_loss.is_some() && cancel.is_none() {
-        return Err(CommandLedgerError::Corrupt.into());
-    }
     if command.work.dispatch.is_none()
         || command.status.is_terminal()
         || (reconcile_park::blocked(&document)

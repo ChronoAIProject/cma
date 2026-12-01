@@ -184,12 +184,11 @@ pub(super) fn unchecked_predecessor_park(row: &Document) -> bool {
 
 pub(super) fn stop_response_recheck(row: &Document) -> Option<Reason> {
     let marker = current_marker(row)?;
-    unchecked_target_loss(marker).or_else(|| {
-        let original = marker.get_str(STOP_RESPONSE_RECHECK).ok()?;
-        STOP_RESPONSE_TARGET_LOSS
-            .into_iter()
-            .find(|kind| kind.code() == original)
-    })
+    let current = marker.get_str("reason").ok();
+    let original = marker.get_str(STOP_RESPONSE_RECHECK).ok();
+    STOP_RESPONSE_TARGET_LOSS
+        .into_iter()
+        .find(|kind| Some(kind.code()) == current || Some(kind.code()) == original)
 }
 
 pub(super) fn blocks_discovery() -> Document {

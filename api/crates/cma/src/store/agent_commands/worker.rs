@@ -121,9 +121,10 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
             match super::records::read(&document) {
                 Ok(command)
                     if super::reconcile_park::stop_response_recheck(&document).is_none()
-                        || super::targeted_control::valid_cancel_for_recheck(
+                        || super::targeted_control::validate_retained_cancel(
                             &document, &command,
-                        ) =>
+                        )
+                        .is_ok() =>
                 {
                     items.push(command)
                 }

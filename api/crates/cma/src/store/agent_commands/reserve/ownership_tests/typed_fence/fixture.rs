@@ -1,5 +1,6 @@
 //! App-scoped faults reach the public admission CAS in its real transaction.
 //! Each retry retains the original request revision and resource lineage.
+use super::is_admission_fence;
 use crate::store::{agent_ownership::MongoAgentOwnership, sandbox_mongo::MongoSandboxStore};
 use layer2_core::agent_ownership::{Authority, Member, OwnershipCoordinator, PROTOCOL_VERSION};
 use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
@@ -32,8 +33,8 @@ struct Trace {
 pub(in crate::store) struct Fixture {
     pub store: MongoSandboxStore,
     pub owners: Arc<MongoAgentOwnership>,
-    admin: Client,
-    name: String,
+    pub(super) admin: Client,
+    pub(super) name: String,
     trace: Arc<Mutex<Trace>>,
     notified: Arc<Notify>,
     resume: Arc<Notify>,
@@ -239,18 +240,6 @@ impl Fixture {
             .unwrap();
         assert_eq!(result["requeued"], true);
     }
-}
-fn is_admission_fence(command: &Document) -> bool {
-    command.get_str("update").ok() == Some("agents")
-        && command.get_array("updates").is_ok_and(|updates| {
-            updates.iter().any(|update| {
-                update
-                    .as_document()
-                    .and_then(|row| row.get_document("u").ok())
-                    .and_then(|change| change.get_document("$inc").ok())
-                    .is_some_and(|fields| fields.contains_key("agent_command_admission_fence"))
-            })
-        })
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
@@ -488,6 +477,13 @@ pub(super) async fn assert_corrupt_predecessor_is_parked(
     assert_eq!(read().await, classified);
     let marker = classified.get_document(FIELD).unwrap();
     assert_eq!(marker.get_str("reason").unwrap(), "invalid_evidence");
+    crate::store::agent_commands::reconcile_park::recovery::assert_park_refuses_release(
+        &f.admin,
+        &f.admin.database(&f.name),
+        id.as_str(),
+        marker,
+    )
+    .await;
     assert_eq!(
         store.reconcile_command(id).await,
         Err(CommandLedgerError::Corrupt)

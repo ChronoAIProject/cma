@@ -482,9 +482,12 @@ async fn targeted_interrupt_preserves_uncertain_predecessor_park() {
         );
         if deferred {
             assert_eq!(saved.get_str("reason").unwrap(), reason);
-            assert_eq!(saved.get_bool("parked").unwrap(), true);
+            assert!(saved.get_bool("parked").unwrap());
         } else {
             assert_eq!(saved, marker);
+            crate::store::agent_commands::reconcile_park::recovery::assert_park_retains_cancel_requirement(
+                &f.store, &f.admin, &f.admin.database(&f.name), &pending,
+            ).await;
         }
         f.cleanup().await;
     }

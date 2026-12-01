@@ -474,3 +474,16 @@ async fn retry_after_missing_lane(store: &MongoSandboxStore, command: &AdmittedA
     assert!(!marker.get_bool("parked").unwrap());
     assert!(discovered(store, command).await);
 }
+
+fn is_admission_fence(command: &Document) -> bool {
+    command.get_str("update").ok() == Some("agents")
+        && command.get_array("updates").is_ok_and(|updates| {
+            updates.iter().any(|update| {
+                update
+                    .as_document()
+                    .and_then(|row| row.get_document("u").ok())
+                    .and_then(|change| change.get_document("$inc").ok())
+                    .is_some_and(|fields| fields.contains_key("agent_command_admission_fence"))
+            })
+        })
+}
