@@ -1,11 +1,11 @@
 use super::*;
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::admission_wake_test_support::CommitGate;
+use cma_am_auth::AuthStore;
 use futures_util::FutureExt;
 use std::time::{Duration, SystemTime};
 
-use cma_am_auth::auth::service_authorization::RetirementWake;
-use cma_am_auth::{AuthStore, SignInSubject};
-use layer2_core::sandbox::RetirementCredentialRecovery;
+const RETIRE_AT_MS: i64 = 1_800_000_000_000;
 
 async fn retirement_owner(
     client: &Client,
@@ -32,198 +32,218 @@ async fn retirement_owner(
     (auth, owner)
 }
 
-async fn retiring_row(
-    store: &MongoSandboxStore,
-    id: &str,
-    owner: &str,
-    recovery: Option<RetirementCredentialRecovery>,
-    legacy_stop: bool,
-) -> Sandbox {
-    let mut original = sandbox(id);
-    original.owner = SubjectId::new(owner);
-    original.name = id.into();
-    original.status = SandboxStatus::Paused;
-    original.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
-    original.lifecycle.checkpoints.latest = Some(checkpoint(7));
-    store.create_sandbox(original.clone()).await.unwrap();
-    let mut retiring = original.clone();
-    retiring.begin_retirement(NOW.into()).unwrap();
-    retiring.work.ready_at = if legacy_stop {
-        "9999-12-31T23:59:59Z"
-    } else {
-        "2100-10-06T00:00:00Z"
-    }
-    .into();
-    retiring.work.retirement_credential_recovery = recovery;
-    let event = if legacy_stop {
-        SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::StopAgents,
-            failure: TypedFailure {
-                class: "terminal_security".into(),
-                detail: "credential authority was refused".into(),
-            },
-        }
-    } else {
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Paused,
-            to: SandboxStatus::Retiring,
-        }
-    };
-    store
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
-            command_revival: None,
-            released_runtime: None,
-            expected_revision: original.revision,
-            sandbox: Box::new(retiring.clone()),
-            event_at: NOW.into(),
-            event,
-        })
-        .await
-        .unwrap();
-    retiring
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn retirement_reauthorization_wakes_only_the_owners_parked_retirement() {
-    let (client, name) = database("retirement_wake").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (_, owner) = retirement_owner(&client, &name).await;
-    let recovery = RetirementCredentialRecovery {
-        newer_than_ms: 40,
-        expected_scope: [1; 32],
-        previous_token_generation: Some(5),
-        authorization_updated: false,
-        admitted: None,
-    };
-    let parked = retiring_row(
-        &store,
-        "sbx_retirement_wake_parked",
-        "owner",
-        Some(recovery),
-        false,
-    )
-    .await;
-    let other = retiring_row(
-        &store,
-        "sbx_retirement_wake_other",
-        "other",
-        Some(recovery),
-        false,
-    )
-    .await;
-    let ordinary = retiring_row(&store, "sbx_retirement_wake_ordinary", "owner", None, false).await;
-    assert!(store.sandbox_admitted.notified().now_or_never().is_none());
-    store.wake_retirement(&owner.subject).await.unwrap();
-    assert!(store
-        .retirement_wake_admitted
-        .notified()
-        .now_or_never()
-        .is_some());
-    assert_eq!(
-        store.get_sandbox(&parked.id).await.unwrap(),
-        Some(parked.clone())
-    );
-    let now = SystemTime::now();
-    assert_eq!(store.run_retirement_wake(now).await.unwrap(), 1);
-    let mut expected = parked.clone();
-    expected.revision += 1;
-    expected.work.ready_at = layer2_core::rfc3339_at(now);
-    expected
-        .work
-        .retirement_credential_recovery
-        .as_mut()
-        .unwrap()
-        .authorization_updated = true;
-    assert_eq!(store.get_sandbox(&parked.id).await.unwrap(), Some(expected));
-    assert_eq!(store.get_sandbox(&other.id).await.unwrap(), Some(other));
-    assert_eq!(
-        store.get_sandbox(&ordinary.id).await.unwrap(),
-        Some(ordinary)
-    );
-    assert!(store.sandbox_admitted.notified().now_or_never().is_some());
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn retirement_reauthorization_resumes_legacy_wake_after_worker_replacement() {
-    let (client, name) = database("retirement_resume").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (auth, owner) = retirement_owner(&client, &name).await;
-    let first = retiring_row(&store, "sbx_wake_legacy_first", "owner", None, true).await;
-    let later = retiring_row(&store, "sbx_wake_legacy_later", "owner", None, true).await;
-    let mut signed_in = owner.clone();
-    signed_in.revision += 1;
-    signed_in.token_generation += 1;
-    assert!(auth
-        .store_sign_in_with_retirement_wake(
-            SignInSubject::Current {
-                incarnation: &owner.incarnation,
-                revision: owner.revision
-            },
-            signed_in.clone(),
-        )
-        .await
-        .unwrap());
-    let now = SystemTime::now();
-    assert_eq!(store.run_retirement_wake_page(now, 1).await.unwrap(), 1);
-    let first_awake = store.get_sandbox(&first.id).await.unwrap().unwrap();
-    assert_eq!(first_awake.work.ready_at, layer2_core::rfc3339_at(now));
-    assert_eq!(
-        store.get_sandbox(&later.id).await.unwrap(),
-        Some(later.clone())
-    );
-    drop(store);
-
-    // Model a predecessor doing whole-document replacement from its old
-    // subject type, which cannot carry a wake field.
-    let subjects = client
-        .database(&name)
-        .collection::<Document>("auth_subjects");
-    let mut refreshed = subjects
-        .find_one(doc! { "_id": owner.subject.as_str() })
-        .await
-        .unwrap()
-        .unwrap();
-    refreshed.remove("retirement_wake");
-    refreshed.insert("revision", i64::try_from(signed_in.revision + 1).unwrap());
-    assert_eq!(subjects.replace_one(
-        doc! { "_id": owner.subject.as_str(), "revision": i64::try_from(signed_in.revision).unwrap() },
-        refreshed,
-    )
-        .await
-        .unwrap().modified_count, 1);
-    let current = auth.subject(&owner.subject).await.unwrap().unwrap();
-    assert_eq!(current.revision, signed_in.revision + 1);
-    assert_eq!(current.incarnation, signed_in.incarnation);
-    let replacement = MongoSandboxStore::open(&client, &name).await.unwrap();
-    assert_eq!(replacement.run_retirement_wake(now).await.unwrap(), 1);
-    let later_awake = replacement.get_sandbox(&later.id).await.unwrap().unwrap();
-    assert_eq!(later_awake.work.step, SandboxWorkStep::StopAgents);
-    assert_eq!(later_awake.work.ready_at, layer2_core::rfc3339_at(now));
-    assert!(
-        later_awake
-            .work
-            .retirement_credential_recovery
-            .unwrap()
-            .authorization_updated
-    );
-    assert_eq!(
-        replacement.get_sandbox(&first.id).await.unwrap(),
-        Some(first_awake)
-    );
-    assert_eq!(replacement.run_retirement_wake(now).await.unwrap(), 0);
-    client.database(&name).drop().await.unwrap();
-}
-
 #[path = "sandbox_retirement_wake_recovery_tests.rs"]
 mod recovery;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_seal_wakes_after_commit_and_replays_only_for_the_owner() {
+    let gate = Arc::new(CommitGate::default());
+    let client = gate.client().await;
+    let (_, name) = database("retirement_seal_wake").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let mut original = sandbox("sbx_retirement_seal_wake");
+    original.credential.current = None;
+    original.credential.delivered = false;
+    original.name = "seal-wake".into();
+    let mut same_owner = sandbox("sbx_retirement_later");
+    same_owner.name = "later".into();
+    let mut foreign = sandbox("sbx_retirement_foreign");
+    foreign.name = "foreign".into();
+    foreign.owner = SubjectId::new("foreign-owner");
+    for row in [&original, &same_owner, &foreign] {
+        store.create_sandbox(row.clone()).await.unwrap();
+    }
+    let events_before = store.sandbox_events(&original.id, 0, 20).await.unwrap();
+    let id = original.id.clone();
+    let owner = original.owner.clone();
+    let writer = store.clone();
+    let wake = store.sandbox_admitted.clone();
+    gate.arm();
+    let task = tokio::spawn(async move {
+        let request = RetireRequest {
+            sandbox_id: &id,
+            owner: &owner,
+            op_id: "fixture-seal-wake",
+            member: "fixture-sealer",
+            now_ms: RETIRE_AT_MS,
+        };
+        writer
+            .seal_retirement_with_wake(&request, |target, result| {
+                assert_eq!(target, &id);
+                assert!(matches!(result, RetirementOutcome::Sealed(_)));
+                writer.sandbox_admitted.notify_one();
+            })
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+        .await
+        .unwrap();
+    let early_wake = wake.notified().now_or_never().is_some();
+    let before = store.get_sandbox(&original.id).await.unwrap();
+    gate.release();
+    let RetirementOutcome::Sealed(receipt) = task.await.unwrap().unwrap() else {
+        panic!("first retirement must seal");
+    };
+    assert!(!early_wake);
+    assert_eq!(before, Some(original.clone()));
+    assert!(wake.notified().now_or_never().is_some());
+    assert!(wake.notified().now_or_never().is_none());
+
+    let replacement = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let sealed = replacement
+        .get_sandbox(&original.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sealed.status, SandboxStatus::Retiring);
+    assert_eq!(sealed.revision, original.revision + 1);
+    assert_eq!(sealed.lifecycle.home, original.lifecycle.home);
+    let events = replacement
+        .sandbox_events(&original.id, 0, 20)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), events_before.len() + 1);
+    assert!(events.starts_with(&events_before));
+    assert_eq!(
+        events.last().unwrap().kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Active,
+            to: SandboxStatus::Retiring,
+        }
+    );
+
+    let replay = RetireRequest {
+        sandbox_id: &original.id,
+        owner: &original.owner,
+        op_id: &receipt.op_id,
+        member: "fixture-successor",
+        now_ms: RETIRE_AT_MS + 1,
+    };
+    let refused = RetireRequest {
+        owner: &foreign.owner,
+        ..replay
+    };
+    assert!(matches!(
+        replacement
+            .seal_retirement_with_wake(&refused, |_, _| panic!("refused delete woke"))
+            .await,
+        Err(SandboxStoreError::NotFound)
+    ));
+    for _ in 0..3 {
+        assert_eq!(
+            replacement
+                .seal_retirement_with_wake(&replay, |id, _| {
+                    assert_eq!(id, &original.id);
+                    replacement.sandbox_admitted.notify_one();
+                })
+                .await
+                .unwrap(),
+            RetirementOutcome::Replayed(receipt.clone())
+        );
+    }
+    let wake = replacement.sandbox_admitted.clone();
+    assert!(wake.notified().now_or_never().is_some());
+    assert!(wake.notified().now_or_never().is_none());
+    assert_eq!(
+        replacement.get_sandbox(&original.id).await.unwrap(),
+        Some(sealed)
+    );
+    assert_eq!(
+        replacement
+            .sandbox_events(&original.id, 0, 20)
+            .await
+            .unwrap(),
+        events
+    );
+    for untouched in [same_owner, foreign] {
+        assert_eq!(
+            replacement.get_sandbox(&untouched.id).await.unwrap(),
+            Some(untouched)
+        );
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn retirement_seal_wakes_after_confirming_an_ambiguous_commit() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let (_, name) = database("retirement_seal_ack").await;
+    let admin = Client::with_uri_str(&uri).await.unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(name.clone());
+    let client = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let mut parent = sandbox("sbx_retirement_ack");
+    parent.credential.current = None;
+    parent.credential.delivered = false;
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let before = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    let request = RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-lose-seal-reply",
+        member: "fixture-sealer",
+        now_ms: RETIRE_AT_MS,
+    };
+    let admin = admin.database("admin");
+    admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 5_i32},
+            "data": {
+                "appName": &name, "failCommands": ["commitTransaction"],
+                "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                    "errmsg": "fixture hid the commit reply"},
+            },
+        })
+        .await
+        .unwrap();
+    let seal = store
+        .seal_retirement_with_wake(&request, |id, _| {
+            assert_eq!(id, &parent.id);
+            store.sandbox_admitted.notify_one();
+        })
+        .await;
+    admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    let RetirementOutcome::Sealed(receipt) = seal.unwrap() else {
+        panic!("the committed seal must be confirmed");
+    };
+    let wake = store.sandbox_admitted.clone();
+    assert!(wake.notified().now_or_never().is_some());
+    assert!(wake.notified().now_or_never().is_none());
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let row = peer
+        .sandboxes
+        .find_one(doc! {"_id": parent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_document("retirement_seal")
+            .unwrap()
+            .get_document("receipt")
+            .unwrap(),
+        &mongodb::bson::serialize_to_document(&receipt).unwrap()
+    );
+    let replay = peer
+        .seal_retirement_with_wake(&request, |_, _| {})
+        .await
+        .unwrap();
+    assert_eq!(replay, RetirementOutcome::Replayed(receipt));
+    let after = peer.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(after.starts_with(&before));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn lifecycle_admission_wake_follows_committed_pause_resume_and_delete_only() {
-    for action in ["pause", "revive", "delete"] {
+async fn lifecycle_admission_wake_follows_committed_pause_and_resume_only() {
+    for action in ["pause", "revive"] {
         let gate = Arc::new(CommitGate::default());
         let client = gate.client().await;
         let database = format!("cma_lifecycle_wake_{}", uuid::Uuid::new_v4().simple());
@@ -238,20 +258,13 @@ async fn lifecycle_admission_wake_follows_committed_pause_resume_and_delete_only
         }
         store.create_sandbox(original.clone()).await.unwrap();
         assert!(wake.notified().now_or_never().is_none());
-        let mut invalid = original.clone();
-        invalid.begin_retirement(MINUTE.into()).unwrap();
         assert!(store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: 999,
-                sandbox: Box::new(invalid),
-                event_at: MINUTE.into(),
-                event: SandboxEventKind::StatusChanged {
-                    from: original.status,
-                    to: SandboxStatus::Retiring,
-                },
-            })
+            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+                original.id.clone(),
+                SubjectId::new("wrong-owner"),
+                MINUTE.into(),
+                None,
+            ))
             .await
             .is_err());
         assert!(wake.notified().now_or_never().is_none());
@@ -259,39 +272,20 @@ async fn lifecycle_admission_wake_follows_committed_pause_resume_and_delete_only
         let input = original.clone();
         gate.arm();
         let task = tokio::spawn(async move {
-            if action == "delete" {
-                let mut next = input.clone();
-                next.begin_retirement(MINUTE.into()).unwrap();
-                writer
-                    .commit(SandboxTransaction::SaveSandboxAndAppend {
-                        command_revival: None,
-                        released_runtime: None,
-                        expected_revision: input.revision,
-                        sandbox: Box::new(next),
-                        event_at: MINUTE.into(),
-                        event: SandboxEventKind::StatusChanged {
-                            from: input.status,
-                            to: SandboxStatus::Retiring,
-                        },
-                    })
-                    .await
-                    .unwrap();
+            let command = if action == "pause" {
+                SandboxLifecycleCommand::pause(input.id, input.owner, MINUTE.into(), None)
             } else {
-                let command = if action == "pause" {
-                    SandboxLifecycleCommand::pause(input.id, input.owner, MINUTE.into(), None)
-                } else {
-                    SandboxLifecycleCommand::revive(
-                        input.id,
-                        input.owner,
-                        MINUTE.into(),
-                        SandboxReviveCause::ExplicitRequest,
-                    )
-                };
-                assert!(matches!(
-                    writer.schedule_sandbox_lifecycle(command).await.unwrap(),
-                    SandboxLifecycleCommandResult::Accepted(_)
-                ));
-            }
+                SandboxLifecycleCommand::revive(
+                    input.id,
+                    input.owner,
+                    MINUTE.into(),
+                    SandboxReviveCause::ExplicitRequest,
+                )
+            };
+            assert!(matches!(
+                writer.schedule_sandbox_lifecycle(command).await.unwrap(),
+                SandboxLifecycleCommandResult::Accepted(_)
+            ));
         });
         tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
             .await
