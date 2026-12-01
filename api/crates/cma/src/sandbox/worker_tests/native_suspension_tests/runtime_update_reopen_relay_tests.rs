@@ -1,303 +1,164 @@
-use super::*;
-use crate::agent_manager::relay::tests::{acquire_for_store, cluster_with_store, Instance};
-use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-use crate::store::MongoSandboxStore;
-use axum::{
-    body::{to_bytes, Body},
-    extract::Request,
-    http::StatusCode,
-    middleware::{from_fn, Next},
-    response::Response,
+use super::TARGET;
+use crate::sandbox::worker::lifecycle::reopen_owned::{
+    ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
 };
-use layer2_core::sandbox::store::{SandboxEventStore, WorktreeStore};
+use crate::sandbox::worker::SandboxWorker;
+use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+use layer2_core::sandbox::agent_io::AgentCommandStore;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::store::{AgentStore, SandboxStore};
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, AgentReopenOutcome, CredentialPlan, ReopenAgent, RuntimeIdentity,
+};
+use layer3_adapter::{
+    AdapterError, AgentSlot, ConversationId, ReleasedRuntimeSource, RuntimeCredential,
+    RuntimeHandle,
+};
 
 #[path = "runtime_update_reopen_release_race.rs"]
 mod release_race;
 use release_race::ReleaseRace;
 
-type ReopenResponses = Arc<Mutex<Vec<(StatusCode, Option<String>)>>>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Caller {
-    Enabled,
-    FlagOff,
-    DifferentRelease,
-    BeforeCursorRefusal,
-    DurableCurrent,
-    PromotedBeforeParking,
-    TerminalOwnerRefusal,
-    TransientOwnerFailure,
-}
-
+// The store test entry point still calls this helper. Runtime update now uses
+// one retained supervisor batch and publishes only under current custody.
 pub(crate) async fn exercise_runtime_update_reopen_http() {
-    for mode in [
-        Caller::FlagOff,
-        Caller::DifferentRelease,
-        Caller::BeforeCursorRefusal,
-        Caller::Enabled,
-        Caller::DurableCurrent,
-        Caller::PromotedBeforeParking,
-        Caller::TerminalOwnerRefusal,
-        Caller::TransientOwnerFailure,
-    ] {
-        exercise(mode).await;
-    }
-}
-
-async fn exercise(mode: Caller) {
-    let (fixture, mut parent, mut agent, now) = at_reopen(true, 0).await;
-    let (status, code, submitted, failure_detail) = match mode {
-        Caller::TerminalOwnerRefusal => {
-            fixture.backend.reject_reopen.store(true, Ordering::SeqCst);
-            (
-                StatusCode::CONFLICT,
-                Some("owner_reopen_rejected"),
-                &[][..],
-                Some("runtime rejected the lifecycle operation"),
-            )
-        }
-        Caller::TransientOwnerFailure => {
-            fixture
-                .backend
-                .fail_reopen_transiently
-                .store(true, Ordering::SeqCst);
-            (StatusCode::SERVICE_UNAVAILABLE, None, &[][..], None)
-        }
-        _ => {
-            *fixture.backend.reopen_output.cursors.lock().unwrap() = vec![2];
-            (
-                StatusCode::CONFLICT,
-                Some("owner_reopen_output_discontinuity"),
-                &[2][..],
-                matches!(mode, Caller::Enabled | Caller::DurableCurrent)
-                    .then_some("retained conversation output is discontinuous"),
-            )
-        }
-    };
-
     let (mongo, database_name, store) = database().await;
-    let race = if matches!(mode, Caller::DurableCurrent | Caller::PromotedBeforeParking) {
-        Some(Arc::new(ReleaseRace::new(&mongo, &database_name).await))
-    } else {
-        None
-    };
-    let store = match &race {
-        Some(race) => crate::store::open_pointer_fixture_sandbox_store(
-            &mongo.database(&database_name),
-            TARGET.into(),
-            race.source.clone(),
-        )
+    let at = layer2_core::now_rfc3339();
+    let (parent, previous, agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
+    let persisted_before = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let release = ReleaseRace::new(&mongo, &database_name).await;
+    assert_eq!(release.source.snapshot().agent, TARGET);
+
+    let now = store
+        .sandbox_phases("reviving")
+        .server_time_ms()
         .await
-        .unwrap(),
-        None => store,
+        .unwrap();
+    let lease = ActiveOpLease::successor(
+        Some(&previous),
+        "fixture-image-update".into(),
+        MajorOpKind::UpdateSandboxImage,
+        "fixture-member".into(),
+        now,
+    )
+    .unwrap();
+    let retained = parent.retained_runtime_binding().unwrap();
+    let handle = RuntimeHandle::new(retained.runtime_id.clone());
+    let runtime = RuntimeIdentity {
+        sandbox_id: parent.id.to_string(),
+        generation: parent.lifecycle.runtime_generation_high_water + 1,
+        home_identity: parent
+            .retained_home_recovery()
+            .unwrap()
+            .home_identity
+            .clone(),
+        boot_id: "b".repeat(32),
     };
-    let store = Arc::new(
+    let conversation = ConversationId::new(agent.conversation.conversation_id.clone().unwrap());
+    let authority = || ReopenAuthority {
+        lease: &lease,
+        originating_fence: lease.originating_fence(),
+        owner_epoch: 1,
+        runtime: runtime.clone(),
+        attempt: ReopenAttempt::UpdateTarget,
+        now_ms: now,
+    };
+    let batch = || {
+        RetainedReopenBatch::new(
+            authority(),
+            CredentialPlan {
+                value: RuntimeCredential::new(""),
+                custody_generation: None,
+                github_route: None,
+            },
+            tombstones.clone(),
+            vec![(
+                &agent,
+                ReopenAgent {
+                    agent_id: AgentSlot::new(agent.id.to_string()),
+                    conversation_id: conversation.clone(),
+                    cwd: "/home/fixture/work".into(),
+                    home: "/home/fixture/agent".into(),
+                    launch: AgentProcessPlan {
+                        program: "fixture-agent".into(),
+                        args: Vec::new(),
+                        env: Default::default(),
+                    },
+                },
+            )],
+        )
+        .unwrap()
+    };
+    let adapter = SandboxWorker::retained_reopen_fixture_runtime(runtime.clone(), true);
+    let request = batch();
+    let key = lease
+        .effect_keys(parent.id.as_str())
+        .supervisor_operation_key("update.target.restore_reopen_batch");
+    assert_eq!(request.request().request.rt_op_id, key.as_str());
+    let admitted = request.dispatch_identity(&handle).unwrap();
+    assert!(matches!(
+        request.send(&adapter, &handle, &admitted).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    release.promote_after_refusal().await;
+
+    // A lost reply replays the original payload. A changed released image does
+    // not replace the retained home, target generation or conversation pins.
+    let replay = || batch().send(&adapter, &handle, &admitted);
+    let receipt = replay().await.unwrap();
+    let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let accepted = receipt
+        .verify_publication(&authority(), &handle, std::slice::from_ref(&current))
+        .unwrap();
+    assert_eq!(accepted.acknowledged_tombstones(), tombstones);
+    let [(position, AgentReopenOutcome::Reopened(reopened))] = accepted.outcomes() else {
+        panic!("the original Agent must be the only accepted slot");
+    };
+    assert_eq!(position.last_seq, agent.conversation.last_seq);
+    assert_eq!(reopened.conversation_id, conversation);
+    let stream = uuid::Uuid::from_u128(1);
+    let attachment = accepted
+        .attachment_identity(&agent.id, Some(stream))
+        .unwrap();
+    assert_eq!(attachment.runtime, handle);
+    assert_eq!(attachment.boot_id, runtime.boot_id);
+    assert_eq!(attachment.stream_id, Some(stream));
+    assert_eq!(attachment.rt_op_id, key.as_str());
+
+    let mut moved_cursor = current.clone();
+    moved_cursor.conversation.last_seq += 1;
+    assert!(matches!(
+        replay()
+            .await
+            .unwrap()
+            .verify_publication(&authority(), &handle, &[moved_cursor]),
+        Err(AdapterError::Rejected(_))
+    ));
+    let successor = lease
+        .take_over("fixture-successor".into(), lease.lease_until_ms)
+        .unwrap();
+    let newer_authority = ReopenAuthority {
+        lease: &successor,
+        owner_epoch: 2,
+        now_ms: lease.lease_until_ms,
+        ..authority()
+    };
+    assert!(matches!(
+        replay().await.unwrap().verify_publication(&newer_authority, &handle, &[current]),
+        Err(AdapterError::StaleFence { current_fence }) if current_fence == successor.op_fence
+    ));
+    assert_eq!(adapter.executions(), 1);
+    assert_eq!(
+        store.get_sandbox(&parent.id).await.unwrap(),
+        Some(persisted_before)
+    );
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(
         store
-            .enable_agent_ownership("reopen-http-test".into())
+            .get_command(&command.receipt.envelope.command_id)
             .await
             .unwrap(),
+        Some(command)
     );
-    parent.revision = 1;
-    // The in-memory fixture advances its clock through each restore phase.
-    // Mongo gates acquisition on its own clock, so seed a due work row.
-    parent.work.ready_at = layer2_core::now_rfc3339();
-    store.create_sandbox(parent.clone()).await.unwrap();
-    let mut worktree = fixture
-        .harness
-        .store
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    worktree.revision = 1;
-    store.create_worktree(worktree).await.unwrap();
-    agent.revision = 1;
-    agent.conversation.last_seq = 0;
-    store.create_agent(agent.clone()).await.unwrap();
-
-    let responses = Arc::new(Mutex::new(Vec::new()));
-    let owners = store.agent_ownership.as_ref().unwrap();
-    let instances = cluster_with_store(2, owners.clone(), |router| {
-        let responses = responses.clone();
-        let race = race.clone();
-        router.layer(from_fn(move |request: Request, next: Next| {
-            observe_reopen_response(request, next, responses.clone(), mode, race.clone())
-        }))
-    })
-    .await;
-    let (owner, _) = acquire_for_store(owners.as_ref(), &instances, &agent.id).await;
-    let caller = 1 - owner;
-    let caller_image = if mode == Caller::DifferentRelease {
-        runtime_image()
-    } else {
-        TARGET.into()
-    };
-    let _owner = worker(
-        &fixture,
-        &instances[owner],
-        store.clone(),
-        TARGET,
-        true,
-        None,
-    );
-    let worker = worker(
-        &fixture,
-        &instances[caller],
-        store.clone(),
-        &caller_image,
-        !matches!(mode, Caller::FlagOff | Caller::BeforeCursorRefusal),
-        race.as_deref(),
-    );
-
-    let result = worker
-        .run_one(&parent.id, now + Duration::from_secs(6))
-        .await;
-    assert_eq!(
-        result,
-        Ok(true),
-        "{mode:?} responses={:?}",
-        responses.lock().unwrap()
-    );
-    let after = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    assert_eq!(
-        *responses.lock().unwrap(),
-        [(status, code.map(str::to_owned))],
-        "{mode:?}"
-    );
-    assert_eq!(
-        *fixture.backend.reopen_output.submitted.lock().unwrap(),
-        submitted
-    );
-    assert!(fixture
-        .backend
-        .reopen_output
-        .acknowledged
-        .lock()
-        .unwrap()
-        .is_empty());
-    assert!(store
-        .agent_message_checkpoint(&agent.id)
-        .await
-        .unwrap()
-        .is_none());
-    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
-    assert_eq!(after.lifecycle.operation, parent.lifecycle.operation);
-    assert_eq!(after.lifecycle.home, parent.lifecycle.home);
-    assert_eq!(after.runtime, parent.runtime);
-    assert!(after.work.lease.is_none());
-
-    let failure = after.runtime_update_request().unwrap().failure.as_ref();
-    let parked = failure_detail.is_some();
-    if let Some(detail) = failure_detail {
-        assert_eq!(after.work.step, SandboxWorkStep::None);
-        assert_eq!(failure.unwrap().detail, detail);
-        assert_eq!(failure.unwrap().class, "terminal_validation");
-    } else {
-        assert_eq!(
-            after.work.step,
-            SandboxWorkStep::RunLifecycleOperation,
-            "{mode:?}"
-        );
-        assert!(failure.is_none(), "{mode:?}");
-        if mode == Caller::TransientOwnerFailure {
-            assert!(after.work.ready_at > parent.work.ready_at);
-            assert!(after.work.attempts > parent.work.attempts);
-        }
-    }
-    if let Some(race) = race {
-        use layer3_adapter::ReleasedRuntimeSource;
-        let expected = if parked { TARGET } else { release_race::NEXT };
-        assert_eq!(race.source.snapshot().agent, expected);
-        let events = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| matches!(
-                    &event.kind,
-                    layer2_core::sandbox::SandboxEventKind::WorkStepFailed { failure, .. }
-                    if failure.class == "terminal_validation"
-                ))
-                .count(),
-            usize::from(parked),
-        );
-    }
-    drop(instances);
     mongo.database(&database_name).drop().await.unwrap();
-}
-
-fn worker(
-    fixture: &Fixture,
-    instance: &Instance,
-    store: Arc<MongoSandboxStore>,
-    released: &str,
-    enabled: bool,
-    race: Option<&ReleaseRace>,
-) -> Arc<SandboxWorker> {
-    let registry = Arc::new(LiveAgentRegistry::default());
-    registry.install_ownership(instance.coordinator.clone());
-    let mut config = SandboxWorkerConfig::new(
-        &instance.coordinator.instance_id,
-        "test",
-        released,
-        fixture.harness.policy.clone(),
-    );
-    config.reopen_output_refusal_enabled = enabled;
-    if let Some(race) = race {
-        config = config.with_released_runtime(race.source.clone());
-    }
-    let worker = SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: store.clone(),
-            adapter: fixture.adapter(TARGET),
-            credentials: fixture.harness.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: fixture.harness.actions.clone(),
-            }),
-            agents: Arc::new(AgentStopRecorder {
-                actions: fixture.harness.actions.clone(),
-            }),
-            registry: registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store.clone(), registry),
-        },
-        config,
-    );
-    instance.relay.install_reopen(worker.clone(), store);
-    worker
-}
-
-async fn observe_reopen_response(
-    request: Request,
-    next: Next,
-    responses: ReopenResponses,
-    mode: Caller,
-    race: Option<Arc<ReleaseRace>>,
-) -> Response {
-    let reopen = request.uri().path().ends_with("/reopen");
-    let response = next.run(request).await;
-    if !reopen {
-        return response;
-    }
-    if response.status() != StatusCode::CONFLICT {
-        responses.lock().unwrap().push((response.status(), None));
-        return response;
-    }
-    let (mut parts, body) = response.into_parts();
-    let bytes = to_bytes(body, 4096).await.unwrap();
-    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let code = problem["code"].as_str().unwrap();
-    responses
-        .lock()
-        .unwrap()
-        .push((parts.status, Some(code.to_owned())));
-    if mode == Caller::PromotedBeforeParking {
-        assert_eq!(code, "owner_reopen_output_discontinuity");
-        race.unwrap().promote_after_refusal().await;
-    }
-    // The #3265 caller recognizes precisely this one conflict code. Every
-    // other 409 yields the same unavailable result as a 503.
-    if mode == Caller::BeforeCursorRefusal && code != "owner_reopen_rejected" {
-        parts.status = StatusCode::SERVICE_UNAVAILABLE;
-    }
-    Response::from_parts(parts, Body::from(bytes))
 }
