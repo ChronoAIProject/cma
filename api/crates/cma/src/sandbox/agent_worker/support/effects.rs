@@ -387,23 +387,7 @@ impl AgentOperationClaim {
                     .await?;
                 let confirmed = match publication {
                     AgentStartupPublication::Committed => {
-                        let runtime_path = super::super::create_completion::runtime_path(
-                            &startup.agent,
-                            &startup.sandbox,
-                        );
-                        worker.schedule_completion_event(
-                            startup.agent.clone(),
-                            "ordinary",
-                            runtime_path,
-                            super::super::create_completion::CompletionTiming {
-                                admission_ms: None,
-                                admitted_desktop: None,
-                                admitted_machine_included: None,
-                                ready_at: SystemTime::now(),
-                                publish_ready_ms: publication_started.elapsed().as_millis() as u64,
-                                startup_phases: None,
-                            },
-                        );
+                        worker.startup_ready_committed(startup, publication_started);
                         Confirmed::Applied(())
                     }
                     AgentStartupPublication::Replayed => Confirmed::Replayed(()),

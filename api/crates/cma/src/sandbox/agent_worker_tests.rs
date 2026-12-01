@@ -321,7 +321,7 @@ impl<S: FixtureStore> Harness<S> {
                     "agent {id:?} did no work: status={:?} ready_at={:?} lease={:?} now={now:?} elapsed={:?} attempts={attempt}",
                     agent.status,
                     agent.work.ready_at,
-                    agent.work.lease,
+                    agent.operation_lease(),
                     started.elapsed()
                 );
             }
@@ -334,7 +334,7 @@ impl<S: FixtureStore> Harness<S> {
         self.run(id, self.now).await;
         let agent = self.stored(id).await;
         assert_eq!(agent.status, AgentStatus::Ready);
-        assert!(agent.work.is_settled());
+        assert!(agent.operation_lease().is_none());
         agent
     }
 

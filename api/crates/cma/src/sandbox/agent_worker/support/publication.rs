@@ -3,6 +3,7 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use layer2_core::agent_ownership::execution_authority;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{
     AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationLineage,
     AgentWorkPublicationParents, SandboxStoreError,
@@ -292,40 +293,50 @@ pub(in crate::sandbox::agent_worker) fn same_publication_claim(
     holder: &str,
     now: SystemTime,
 ) -> bool {
-    let Some(original_lease) = original.work.lease.as_ref() else {
+    let (Some(original_lease), Some(current_lease)) =
+        (original.operation_lease(), current.operation_lease())
+    else {
         return false;
     };
+    let Some(now_ms) = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+    else {
+        return false;
+    };
+    let mut normalized_lease = current_lease.clone();
+    normalized_lease.lease_until_ms = original_lease.lease_until_ms;
     let previous_preferences = &original.conversation.preferences;
     let preferences = &current.conversation.preferences;
     if current.requested_stop_reason.is_some()
         || current.deleted_at.is_some()
         || current.revision < original.revision
-        || (current.revision == original.revision && current != original)
         || current.conversation.last_seq < original.conversation.last_seq
         || preferences.revision < previous_preferences.revision
         || (preferences.title != previous_preferences.title
             && preferences.revision == previous_preferences.revision)
         || preferences.validate().is_err()
-        || current.work.lease.as_ref().is_none_or(|lease| {
-            lease.holder != holder
-                || lease.holder != original_lease.holder
-                || lease.fence == 0
-                || lease.fence != original_lease.fence
-                || lease.expires_at < original_lease.expires_at
-                || layer2_core::seconds_from_rfc3339(&lease.expires_at).is_none_or(|seconds| {
-                    now >= SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
-                })
-        })
+        || normalized_lease != *original_lease
+        || current_lease.owner_member != holder
+        || current_lease.op_fence == 0
+        || current_lease.phase != OpExecPhase::Executing
+        || current_lease.lease_until_ms < original_lease.lease_until_ms
+        || now_ms >= current_lease.lease_until_ms
+        || now_ms >= current_lease.deadline_at_ms
     {
         return false;
     }
     let mut normalized = current.clone();
+    normalized.hydrate_operation_lease(Some(normalized_lease));
+    if current.revision == original.revision {
+        return normalized == *original;
+    }
     normalized.revision = original.revision;
     normalized.updated_at = original.updated_at.clone();
     normalized.title = original.title.clone();
     normalized.conversation.last_seq = original.conversation.last_seq;
     normalized.conversation.preferences.title = previous_preferences.title.clone();
     normalized.conversation.preferences.revision = previous_preferences.revision;
-    normalized.work.lease = original.work.lease.clone();
     normalized == *original
 }
