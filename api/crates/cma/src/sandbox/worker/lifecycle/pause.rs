@@ -198,15 +198,7 @@ impl SandboxWorker {
             if !self.lifecycle_state_matches(&sandbox).await? {
                 return Err(SandboxStoreError::Conflict);
             }
-            let request = crate::sandbox::runtime_attachment::retained_runtime_request(
-                &sandbox,
-                sandbox.runtime.as_ref().expect("bound runtime"),
-                &self.config.deployment_id,
-            );
-            match request {
-                Ok(request) => self.dependencies.adapter.suspend_runtime(&request).await,
-                Err(error) => Err(error),
-            }
+            self.suspend_retained_sandbox(&sandbox).await
         } else {
             self.dependencies.adapter.teardown(&handle).await
         };

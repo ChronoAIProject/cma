@@ -15,6 +15,8 @@ mod checkpoint;
 mod checkpoint_retry;
 mod conversations;
 mod home_recovery;
+#[path = "../native_pause_revive.rs"]
+mod native_pause_revive;
 mod pause;
 mod publish_active;
 mod queue;
