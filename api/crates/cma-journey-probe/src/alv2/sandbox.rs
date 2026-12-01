@@ -4,7 +4,7 @@ mod catalog;
 mod retirement;
 mod transitions;
 
-pub use catalog::{cases, definitions, Case, Metric, Operation};
+pub use catalog::{cases, definitions, Case, Operation};
 pub use retirement::*;
 pub use transitions::*;
 

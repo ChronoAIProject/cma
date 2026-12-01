@@ -146,7 +146,7 @@ pub fn definitions() -> &'static [Case] {
     use FaultKind::*;
     use Operation::*;
 
-    &[
+    const DEFINITIONS: &[Case] = &[
         Case::sla(PAUSE_ROW, "pause_manual", ManualPause, PAUSE),
         Case::sla(PAUSE_ROW, "pause_idle", IdlePause, PAUSE),
         Case::fault(
@@ -262,5 +262,6 @@ pub fn definitions() -> &'static [Case] {
         Case::replay(RETIRE_ROW, "operation_replay_retire", Retire),
         Case::replay(RETIRE_ROW, "operation_replay_account_erasure", EraseAccount),
         Case::realism(RETIRE_ROW, "retire_active", Retire),
-    ]
+    ];
+    DEFINITIONS
 }
