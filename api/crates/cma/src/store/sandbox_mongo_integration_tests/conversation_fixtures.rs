@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 
 pub(super) fn conversation_agent_for_rules(id: &str) -> Agent {
     let mut agent = agent_for_worker(id, NOW);
@@ -164,4 +165,32 @@ pub(in crate::store) async fn ready_conversation_fixture(
         Some(proof.conversation_id.as_str())
     );
     ready
+}
+
+pub(super) fn ready_publication_claim(mut agent: Agent, conversation_id: &str) -> Agent {
+    agent.conversation.conversation_id = Some(conversation_id.into());
+    agent.conversation.runtime_generation = Some(1);
+    agent.work.receipts = [
+        (
+            AgentEffect::AddWorktree,
+            format!("worktree:{}:add:v1", agent.worktree_id),
+        ),
+        (
+            AgentEffect::MaterializeHome,
+            format!("agent:{}:home:create:v1", agent.id),
+        ),
+        (
+            AgentEffect::OpenConversation,
+            format!("agent:{}:open:v1", agent.id),
+        ),
+    ]
+    .into_iter()
+    .map(|(effect, operation_id)| AgentWorkReceipt {
+        effect,
+        operation_id,
+        request_sha256: "a".repeat(64),
+        completed_at: NOW.into(),
+    })
+    .collect();
+    agent
 }

@@ -1,7 +1,7 @@
 pub(in crate::store) use super::conversation_fixtures::ready_conversation_fixture;
+pub(super) use super::conversation_fixtures::ready_publication_claim;
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::AgentEffect;
 
 pub(super) fn operation_lease(id: &str, kind: MajorOpKind, at: &str) -> ActiveOpLease {
     let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(at)
@@ -435,34 +435,6 @@ pub(super) async fn claim_startup_fixture(
         .map_err(|error| error.store_error)
         .unwrap()
         .unwrap()
-}
-
-pub(super) fn ready_publication_claim(mut agent: Agent, conversation_id: &str) -> Agent {
-    agent.conversation.conversation_id = Some(conversation_id.into());
-    agent.conversation.runtime_generation = Some(1);
-    agent.work.receipts = [
-        (
-            AgentEffect::AddWorktree,
-            format!("worktree:{}:add:v1", agent.worktree_id),
-        ),
-        (
-            AgentEffect::MaterializeHome,
-            format!("agent:{}:home:create:v1", agent.id),
-        ),
-        (
-            AgentEffect::OpenConversation,
-            format!("agent:{}:open:v1", agent.id),
-        ),
-    ]
-    .into_iter()
-    .map(|(effect, operation_id)| AgentWorkReceipt {
-        effect,
-        operation_id,
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    })
-    .collect();
-    agent
 }
 
 pub(super) async fn replace_agent_fixture(store: &MongoSandboxStore, agent: &Agent) {
