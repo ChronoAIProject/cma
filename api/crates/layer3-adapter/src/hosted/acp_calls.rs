@@ -184,7 +184,10 @@ async fn first_retained_output_must_match_ready() {
         .lock()
         .await
         .set_acknowledged_prefix(Some(2));
-    assert_eq!(*fixture.bridge.output_progress().await.unwrap().borrow(), 2);
+    assert_eq!(
+        fixture.bridge.output_observation().await.unwrap().latest(),
+        2
+    );
     let (relay, capture) = UpdateRelay::capture_admitted(&fixture.policy).unwrap();
     let payload = serde_json::json!({
         "method": "session/update",
