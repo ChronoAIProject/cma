@@ -456,6 +456,7 @@ impl MongoSandboxStore {
                 request.owner_member,
             )
             .await?;
+        next.hydrate_operation_lease(Some(lease.clone()));
         self.stage_retained_operation(session, expected, &next, &lease, fields)
             .await?;
         Ok((next, lease))
@@ -598,7 +599,7 @@ impl MongoSandboxStore {
             else {
                 return Ok(Confirmed::Superseded);
             };
-            if read_sandbox(&row).map_err(ApplyError::Domain)? != *expected {
+            if !retained_snapshot_matches(&row, expected)? {
                 return Ok(Confirmed::Superseded);
             }
             if row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str()) {
@@ -1446,7 +1447,7 @@ impl MongoSandboxStore {
         else {
             return Ok(TransitionOutcome::Superseded);
         };
-        if read_sandbox(&row).map_err(ApplyError::Domain)? != *sandbox
+        if !retained_snapshot_matches(&row, sandbox)?
             || row
                 .get("owner_epoch")
                 .is_none_or(|value| !numeric_matches(value, epoch))
@@ -1699,6 +1700,7 @@ impl MongoSandboxStore {
                 request.owner_member,
             )
             .await?;
+        next.hydrate_operation_lease(Some(lease.clone()));
         self.stage_retained_operation(session, expected, &next, &lease, fields)
             .await?;
         self.fence_retained_agents_without_a_lease(session, &next, &lease)
@@ -2036,6 +2038,22 @@ fn numeric_matches(value: &Bson, expected: i64) -> bool {
         Bson::Int64(value) => *value == expected,
         _ => false,
     }
+}
+
+fn retained_snapshot_matches(row: &Document, expected: &Sandbox) -> Result<bool, ApplyError> {
+    let actual = read_sandbox(row).map_err(ApplyError::Domain)?;
+    let mut expected = expected.clone();
+    if let (Some(previous), Some(current)) = (
+        expected.operation_lease().cloned(),
+        actual.operation_lease(),
+    ) {
+        let mut renewed = previous.clone();
+        renewed.lease_until_ms = current.lease_until_ms;
+        if renewed == *current && previous.lease_until_ms <= current.lease_until_ms {
+            expected.hydrate_operation_lease(Some(renewed));
+        }
+    }
+    Ok(actual == expected)
 }
 
 fn retained_publication_filter(
