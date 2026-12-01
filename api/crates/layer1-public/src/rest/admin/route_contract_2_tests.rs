@@ -224,6 +224,7 @@ async fn activity_summary_is_explicit_preserves_full_records_and_refuses_bad_que
         assert_eq!(response.status(), StatusCode::OK);
         let body = response_json(response).await;
         assert_eq!(body["items"][0]["actor_name"], "Morgan Park");
+        assert!(body["items"][0].get("recorded_at").is_none());
         assert_eq!(body["items"][0].get("detail").is_none(), summary);
         if !summary {
             assert_eq!(

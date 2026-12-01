@@ -19,7 +19,7 @@ const ENTRY_CHANNEL_LABEL = 'Entry channel';
 const REQUEST_RESULT_LABEL = 'Request result';
 
 const COLUMNS = [
-  { header: 'Event time (SGT)' },
+  { header: 'Recorded time (SGT)' },
   { header: 'Actor' },
   { header: ENTRY_CHANNEL_LABEL },
   { header: 'Action' },
@@ -449,7 +449,22 @@ function ActivityRecords({
         {records.page?.items.map((row) => (
           <tr key={row.id}>
             <TableCell>
-              <Timestamp value={row.at} />
+              {row.recorded_at === undefined ? (
+                <>
+                  <div>Event time (SGT)</div>
+                  <Timestamp value={row.at} />
+                </>
+              ) : (
+                <>
+                  <Timestamp value={row.recorded_at} />
+                  {row.at !== row.recorded_at ? (
+                    <details>
+                      <summary>Event time (SGT)</summary>
+                      <Timestamp value={row.at} />
+                    </details>
+                  ) : null}
+                </>
+              )}
             </TableCell>
             <TableCell>{actorLabel(row)}</TableCell>
             <TableCell>{CHANNELS[row.channel ?? 'unknown']}</TableCell>
