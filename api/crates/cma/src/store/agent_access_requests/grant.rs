@@ -158,6 +158,25 @@ pub(super) fn retained_lifecycle_lease(
     }
 }
 
+pub(super) async fn read_sandbox_operation_fence(
+    store: &MongoSandboxStore,
+    sandbox_id: &layer2_core::SandboxId,
+    session: &mut ClientSession,
+) -> TxResult<u64> {
+    let row = store
+        .sandboxes
+        .find_one(doc! {"_id": sandbox_id.as_str()})
+        .projection(doc! {"op_lease": 1})
+        .session(&mut *session)
+        .await?
+        .ok_or(AgentAccessError::NotFound)?;
+    match retained_lifecycle_lease(&row)? {
+        None => Ok(0),
+        Some(lease) if lease.op_fence > 0 => Ok(lease.op_fence),
+        Some(_) => Err(AgentAccessError::Unavailable.into()),
+    }
+}
+
 pub(super) fn matches_completed_operation(
     lease: &ActiveOpLease,
     kind: MajorOpKind,

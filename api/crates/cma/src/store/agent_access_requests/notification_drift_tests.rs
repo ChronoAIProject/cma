@@ -1,8 +1,10 @@
 use super::*;
+use crate::store::sandbox_mongo::record_bson;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use layer2_core::sandbox::agent_io::{
     AgentResponseStatus, CommandClaim, CommandDispatch, CommandFailure,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStore;
 use layer2_core::sandbox::{SandboxWorkState, SandboxWorkStep};
 
@@ -33,6 +35,59 @@ async fn insert_command(store: &MongoSandboxStore, command: &AdmittedAgentComman
         .insert_one(crate::store::agent_commands::command_document(command).unwrap())
         .await
         .unwrap();
+}
+
+async fn capture_absent_operation_fence(store: &MongoSandboxStore, record: &mut AgentAccessRecord) {
+    record.progress.sandbox_operation_fence = Some(0);
+    store
+        .agent_access_requests
+        .replace_one(doc! {"_id": &record.id}, document(record).unwrap())
+        .await
+        .unwrap();
+}
+
+async fn install_new_operation_fence(store: &MongoSandboxStore, record: &AgentAccessRecord) {
+    let operation = ActiveOpLease::successor(
+        None,
+        "notification-new-operation".into(),
+        MajorOpKind::ReviveSandbox,
+        "notification-operation-holder".into(),
+        now_millis(),
+    )
+    .unwrap();
+    assert_eq!(operation.op_fence, 1);
+    let result = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": record.requester.sandbox_id.as_str()},
+            doc! {"$set": {"op_lease": record_bson(&operation).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.modified_count, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_notification_refuses_new_operation_fence_before_intent() {
+    let (client, name, store, mut record) = notifying_fixture().await;
+    capture_absent_operation_fence(&store, &mut record).await;
+    let sandbox = current_sandbox(&store, &record).await;
+    install_new_operation_fence(&store, &record).await;
+    assert_eq!(current_sandbox(&store, &record).await, sandbox);
+
+    let failed = store
+        .prepare_access_notification(record.lease.as_ref().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(failed.phase, AgentAccessPhase::Failed);
+    assert_eq!(failed.progress, record.progress);
+    assert!(failed.lease.is_none());
+    assert_eq!(
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
+        0
+    );
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -147,7 +202,8 @@ async fn mongo_notification_changed_runtime_after_intent_is_terminal_without_dis
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_prewrite_turn_retry_stops_after_lifecycle_changed() {
-    let (client, name, store, record) = notifying_fixture().await;
+    let (client, name, store, mut record) = notifying_fixture().await;
+    capture_absent_operation_fence(&store, &mut record).await;
     let lease = record.lease.as_ref().unwrap();
     set_turn(&store, &record, Some(17)).await;
     let selected = store.prepare_access_notification(lease).await.unwrap();
@@ -159,10 +215,7 @@ async fn mongo_notification_prewrite_turn_retry_stops_after_lifecycle_changed() 
     });
     insert_command(&store, &command).await;
     set_turn(&store, &record, None).await;
-    let mut sandbox = current_sandbox(&store, &record).await;
-    sandbox.lifecycle.next_authority += 1;
-    sandbox.revision += 1;
-    put_sandbox(&store, &sandbox).await;
+    install_new_operation_fence(&store, &record).await;
     let failed = store.prepare_access_notification(lease).await.unwrap();
     assert_eq!(failed.phase, AgentAccessPhase::Failed);
     assert_eq!(
@@ -188,7 +241,8 @@ async fn mongo_notification_preserves_uncertain_and_confirmed_admission_after_li
         AgentOperationDelivery::RecoveryRequired,
         AgentOperationDelivery::WriteConfirmed,
     ] {
-        let (client, name, store, record) = notifying_fixture().await;
+        let (client, name, store, mut record) = notifying_fixture().await;
+        capture_absent_operation_fence(&store, &mut record).await;
         let lease = record.lease.as_ref().unwrap();
         set_turn(&store, &record, Some(19)).await;
         let selected = store.prepare_access_notification(lease).await.unwrap();
@@ -209,10 +263,7 @@ async fn mongo_notification_preserves_uncertain_and_confirmed_admission_after_li
         });
         insert_command(&store, &command).await;
         set_turn(&store, &record, None).await;
-        let mut sandbox = current_sandbox(&store, &record).await;
-        sandbox.lifecycle.next_authority += 1;
-        sandbox.revision += 1;
-        put_sandbox(&store, &sandbox).await;
+        install_new_operation_fence(&store, &record).await;
         let recovered = store.prepare_access_notification(lease).await.unwrap();
         assert_eq!(recovered.phase, AgentAccessPhase::Notifying);
         assert_eq!(
