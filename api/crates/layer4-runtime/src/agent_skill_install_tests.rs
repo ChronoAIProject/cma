@@ -1,7 +1,10 @@
 use super::*;
 use sha2::{Digest, Sha256};
-fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
-    let base = std::env::temp_dir().join(format!("cma-live-skill-{}", uuid::Uuid::new_v4()));
+pub(crate) fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("cma-live-skill-{}", uuid::Uuid::new_v4()));
     let config = RuntimeConfig::for_test(base);
     let mut bytes = std::io::Cursor::new(Vec::new());
     {
@@ -34,7 +37,7 @@ fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
     std::fs::write(home.join("AGENTS.md"), "preserve instructions").unwrap();
     (config, request)
 }
-fn cleanup(config: &RuntimeConfig) {
+pub(crate) fn cleanup(config: &RuntimeConfig) {
     std::fs::remove_dir_all(&config.home).unwrap();
     std::fs::remove_dir_all(&config.state_root).unwrap();
 }
@@ -141,9 +144,12 @@ async fn plain_install_reclaims_its_reservation_and_preserves_replacements() {
         assert!(!parent.join(format!("{prefix}-1")).exists());
     }
     let interrupted = Stage::reserve(&config, &evidence, &parent, &prefix).unwrap();
-    std::fs::write(interrupted.path.join("partial"), b"discard").unwrap();
+    std::fs::write(interrupted.path.join("partial"), b"unrecorded").unwrap();
     let receipt = install(&config, &client, &request).await.unwrap();
-    assert!(!interrupted.path.exists());
+    assert_eq!(
+        std::fs::read(interrupted.path.join("partial")).unwrap(),
+        b"unrecorded"
+    );
 
     let lost_reply = Stage::reserve(&config, &evidence, &parent, &prefix).unwrap();
     std::fs::rename(&lost_reply.path, parent.join("moved-stage")).unwrap();
@@ -155,6 +161,134 @@ async fn plain_install_reclaims_its_reservation_and_preserves_replacements() {
         b"replacement"
     );
     assert_eq!(std::fs::read(foreign.join("owner")).unwrap(), b"retain");
+    cleanup(&config);
+}
+
+#[tokio::test]
+async fn stage_search_makes_bounded_durable_progress() {
+    use crate::agent_attachment::{staging_name, STAGING_PROBES};
+    let (config, request) = fixture();
+    let parent = root(&config, &request).unwrap();
+    let prefix = format!(".cma-skill-{}", request.request_sha256);
+    let evidence = Stage::evidence(&config, &request);
+    for attempt in 0..STAGING_PROBES {
+        std::fs::create_dir(parent.join(staging_name(&prefix, attempt))).unwrap();
+    }
+    let refused = Stage::reserve(&config, &evidence, &parent, &prefix)
+        .err()
+        .unwrap();
+    assert!(refused.retryable);
+    let stage = Stage::reserve(&config, &evidence, &parent, &prefix).unwrap();
+    assert_eq!(
+        stage.path,
+        parent.join(staging_name(&prefix, STAGING_PROBES))
+    );
+    stage.clean(&evidence).unwrap();
+    for attempt in 0..STAGING_PROBES {
+        assert!(parent.join(staging_name(&prefix, attempt)).is_dir());
+    }
+    assert!(!stage.path.exists());
+    cleanup(&config);
+}
+
+#[tokio::test]
+async fn plain_replay_requires_the_published_directory() {
+    let (config, request) = fixture();
+    let receipt = install(&config, &reqwest::Client::new(), &request)
+        .await
+        .unwrap();
+    let parent = root(&config, &request).unwrap();
+    let target = parent.join(&request.skill.id);
+    let marker = std::fs::read(target.join(MARKER)).unwrap();
+    let retained = parent.join("retained");
+    std::fs::rename(&target, &retained).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join(MARKER), marker).unwrap();
+    std::fs::write(target.join("owner-note"), b"keep").unwrap();
+    assert!(recover(&config, &request).is_err());
+    assert!(install(&config, &reqwest::Client::new(), &request)
+        .await
+        .is_err());
+    assert_eq!(std::fs::read(target.join("owner-note")).unwrap(), b"keep");
+    std::fs::rename(&target, parent.join("replacement")).unwrap();
+    std::fs::rename(&retained, &target).unwrap();
+    assert_eq!(recover(&config, &request).unwrap(), Some(receipt));
+    cleanup(&config);
+}
+
+#[tokio::test]
+async fn cleanup_preserves_unrecorded_scratch_and_candidate_entries() {
+    let (config, request) = fixture();
+    let parent = root(&config, &request).unwrap();
+    let prefix = format!(".cma-skill-{}", request.request_sha256);
+    let evidence = Stage::evidence(&config, &request);
+    let stage = Stage::reserve(&config, &evidence, &parent, &prefix).unwrap();
+    let scratch = config.state_root.join(stage.extraction_name());
+    let isolated = config
+        .state_root
+        .join(format!("{}-cleanup", stage.extraction_name()));
+    for foreign in [&scratch, &isolated] {
+        std::fs::create_dir(foreign).unwrap();
+        std::fs::write(foreign.join("keep"), b"foreign").unwrap();
+    }
+    assert!(crate::agent_skill_upgrade::install_staged_archive(
+        &config,
+        &reqwest::Client::new(),
+        &request.skill,
+        &stage,
+        "candidate",
+        &|| Ok(()),
+    )
+    .await
+    .is_err());
+    let candidate = stage.path.join("candidate");
+    std::fs::create_dir(&candidate).unwrap();
+    std::fs::write(candidate.join("keep"), b"foreign").unwrap();
+    stage.clean(&evidence).unwrap();
+    for preserved in [&scratch, &isolated, &candidate] {
+        assert_eq!(std::fs::read(preserved.join("keep")).unwrap(), b"foreign");
+    }
+    cleanup(&config);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn plain_install_publishes_archive_across_filesystems() {
+    let (mut config, request) = fixture();
+    let parent = root(&config, &request).unwrap();
+    let original = config.state_root.clone();
+    let other = std::path::Path::new("/dev/shm").join(original.file_name().unwrap());
+    if !std::path::Path::new("/dev/shm").is_dir()
+        || std::fs::metadata("/dev/shm").unwrap().dev() == std::fs::metadata(&parent).unwrap().dev()
+    {
+        cleanup(&config);
+        return;
+    }
+    let archive = std::fs::read(
+        original
+            .join("warm-skills")
+            .join(&request.skill.archive_sha256),
+    )
+    .unwrap();
+    std::fs::create_dir(&other).unwrap();
+    config.state_root = other;
+    crate::skills::cache_archive(
+        &config,
+        &layer3_adapter::SkillArchive {
+            sha256: request.skill.archive_sha256.clone(),
+            bytes: archive,
+        },
+    )
+    .unwrap();
+    let receipt = install(&config, &reqwest::Client::new(), &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(parent.join(&request.skill.id).join("SKILL.md")).unwrap(),
+        b"# Added skill\n"
+    );
+    assert_eq!(recover(&config, &request).unwrap(), Some(receipt));
+    std::fs::remove_dir_all(original).unwrap();
     cleanup(&config);
 }
 

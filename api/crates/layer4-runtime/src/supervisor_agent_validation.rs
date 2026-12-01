@@ -353,20 +353,21 @@ pub(super) fn publish_worktree(
     }
     identity.require(target)?;
     let path = canonical.to_str().ok_or_else(invalid_slot_record)?;
-    let (name, mut file) = crate::agent_attachment::staging_names("gitdir.cma-stage".into())
-        .find_map(|name| {
-            match crate::agent_attachment::open_at(
-                &directory,
-                &name,
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-                0o600,
-            ) {
-                Ok(file) => Some(Ok((name, file))),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
-                Err(error) => Some(Err(slot_record_io(error))),
-            }
-        })
-        .ok_or_else(invalid_slot_record)??;
+    let (name, mut file) =
+        crate::agent_attachment::staging_names(&directory, "gitdir.cma-stage".into())?
+            .find_map(|name| {
+                match crate::agent_attachment::open_at(
+                    &directory,
+                    &name,
+                    libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+                    0o600,
+                ) {
+                    Ok(file) => Some(Ok((name, file))),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(error) => Some(Err(slot_record_io(error))),
+                }
+            })
+            .ok_or_else(crate::agent_attachment::staging_exhausted)??;
     writeln!(file, "{path}").map_err(slot_record_io)?;
     file.sync_all().map_err(slot_record_io)?;
     let source = CString::new(name).map_err(|_| invalid_slot_record())?;
@@ -459,6 +460,22 @@ mod tests {
         std::fs::write(&foreign, b"preserved").unwrap();
         let abandoned = registration.join("gitdir.cma-stage");
         std::fs::hard_link(&foreign, &abandoned).unwrap();
+        use crate::agent_attachment::{staging_name, STAGING_PROBES};
+        for attempt in 1..2 * STAGING_PROBES {
+            std::fs::write(
+                registration.join(staging_name("gitdir.cma-stage", attempt)),
+                b"retained",
+            )
+            .unwrap();
+        }
+        let error = publish_worktree(config, &binding, &target).unwrap_err();
+        assert!(error.retryable);
+        assert_eq!(
+            std::fs::read_to_string(registration.join("gitdir"))
+                .unwrap()
+                .trim_end(),
+            stage.join(".git").to_str().unwrap()
+        );
         for _ in 0..2 {
             publish_worktree(config, &binding, &target).unwrap();
             assert_eq!(

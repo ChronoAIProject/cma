@@ -1,11 +1,9 @@
 //! Durable bounded preparation; terminal exhaustion prevents restart-side publication.
-use super::{
-    conflict, tree,
-    tree::{isolate, open_entry, reclaim, remove_tree, unlink},
-};
+use super::{conflict, tree, tree::open_entry};
 use crate::{
+    agent_attachment::{staging_name, STAGING_PROBES},
     agent_filesystem::io as fd,
-    agent_skill_install::{io_error, publish_record, rejected, rename_new_at},
+    agent_skill_install::{io_error, publish_record, rejected, rename_new_at, replace_record},
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
@@ -22,6 +20,11 @@ use std::{
     },
     path::{Path, PathBuf},
 };
+
+#[path = "agent_skill_upgrade_custody.rs"]
+mod custody;
+#[path = "agent_skill_upgrade_publication.rs"]
+mod publication;
 
 pub(super) fn refusal() -> RuntimeError {
     let reason = layer3_adapter::AgentSkillUpgradeRefusal::PreparationExhausted;
@@ -96,6 +99,8 @@ struct StageIdentity {
 
 pub(crate) struct Stage {
     pub(crate) path: PathBuf,
+    evidence: PathBuf,
+    home: PathBuf,
     identity: StageIdentity,
     pending: PathBuf,
     parent: File,
@@ -118,10 +123,10 @@ impl StageIdentity {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-pub(super) struct DirectoryIdentity(u64, u64);
+pub(crate) struct DirectoryIdentity(u64, u64);
 
 impl DirectoryIdentity {
-    pub(super) fn from_file(file: &File) -> Result<Self> {
+    pub(crate) fn from_file(file: &File) -> Result<Self> {
         let metadata = file.metadata().map_err(io_error)?;
         Ok(Self(metadata.dev(), metadata.ino()))
     }
@@ -132,6 +137,21 @@ impl Stage {
         config
             .state_root
             .join(format!("skill-stage-{}.json", request.request_sha256))
+    }
+
+    pub(crate) fn has_preparation(evidence: &Path) -> Result<bool> {
+        for name in [
+            evidence.to_owned(),
+            evidence.with_extension("allocate"),
+            evidence.with_extension("cursor"),
+        ] {
+            match fs::symlink_metadata(name) {
+                Ok(_) => return Ok(true),
+                Err(error) if error.kind() == std_io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_error(error)),
+            }
+        }
+        Ok(false)
     }
 
     fn stage_root(config: &RuntimeConfig, evidence: &Path) -> Result<PathBuf> {
@@ -182,12 +202,14 @@ impl Stage {
             }
             Err(_) => return Err(rejected("invalid skill stage reservation")),
         };
-        let name = stage_name(prefix, identity.attempt);
+        let name = staging_name(prefix, identity.attempt);
         let pending = Self::stage_root(config, evidence)?;
         let private = directory(pending.parent().expect("skill staging root"))?;
         validate_allocation(evidence, &private)?;
         Ok(Some(Self {
             path: parent.join(name),
+            evidence: evidence.to_owned(),
+            home: config.home.clone(),
             identity,
             pending,
             parent: directory(parent)?,
@@ -239,8 +261,13 @@ impl Stage {
         if !fd::names(&candidate)?.is_empty() {
             return Err(rejected("unpublished skill allocation is not empty"));
         }
-        for (attempt, name) in crate::agent_attachment::staging_names(prefix.to_owned()).enumerate()
-        {
+        let cursor = evidence.with_extension("cursor");
+        let first = read_cursor(&cursor)?;
+        let end = first
+            .checked_add(STAGING_PROBES)
+            .ok_or_else(|| rejected("skill stage index exhausted"))?;
+        for attempt in first..end {
+            let name = staging_name(prefix, attempt);
             match fd::stat(&destination, &name) {
                 Ok(_) => continue,
                 Err(error) if error.code == "file_not_found" => {}
@@ -261,6 +288,8 @@ impl Stage {
                     destination.sync_all().map_err(io_error)?;
                     let stage = Self {
                         path,
+                        evidence: evidence.to_owned(),
+                        home: config.home.clone(),
                         identity,
                         pending,
                         parent: destination,
@@ -275,7 +304,11 @@ impl Stage {
                 Err(error) => return Err(io_error(error)),
             }
         }
-        Err(rejected("no vacant skill stage"))
+        replace_record(&cursor, end.to_string().as_bytes())?;
+        Err(RuntimeError::unavailable(
+            "agent_skill_install_unavailable",
+            "skill stage names are occupied in the current search range",
+        ))
     }
 
     pub(crate) fn open(&self) -> Result<File> {
@@ -287,15 +320,21 @@ impl Stage {
     }
 
     pub(crate) fn require_current(&self) -> Result<()> {
-        let parent = directory(self.path.parent().expect("skill stage parent"))?;
-        if DirectoryIdentity::from_file(&parent)? != DirectoryIdentity::from_file(&self.parent)? {
-            return Err(stage_changed());
-        }
+        let parent = tree::directory(self.path.parent().expect("skill stage parent"))?;
+        self.require_parent(&parent)?;
         self.open().map(drop)
+    }
+
+    pub(crate) fn require_parent(&self, parent: &File) -> Result<()> {
+        tree::require_directory(parent, &self.parent).map_err(|_| stage_changed())
     }
 
     pub(crate) fn extraction_name(&self) -> String {
         self.cleanup_name("extract")
+    }
+
+    pub(crate) fn finish_search(evidence: &Path) -> Result<()> {
+        remove_record(&evidence.with_extension("cursor"))
     }
 
     pub(crate) fn publish(&self, entry: &str, expected: &File, target: &Path) -> Result<()> {
@@ -304,112 +343,20 @@ impl Stage {
             return Err(rejected("skill target escaped its stage parent"));
         }
         let directory = self.open()?;
-        let observed = fd::open_at(&directory, entry, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
-        if DirectoryIdentity::from_file(expected)? != DirectoryIdentity::from_file(&observed)? {
-            return Err(rejected("skill publication candidate changed"));
-        }
+        tree::require_child(&directory, entry, expected)?;
+        let target_name = path_name(target)?;
+        Self::record_publication(&self.evidence, &self.parent, expected, None)?;
         rename_new_at(
             directory.as_raw_fd(),
             Path::new(entry),
             self.parent.as_raw_fd(),
-            Path::new(path_name(target)?),
+            Path::new(target_name),
         )
         .map_err(io_error)?;
         directory.sync_all().map_err(io_error)?;
-        self.parent.sync_all().map_err(io_error)
-    }
-
-    pub(crate) fn clean(&self, evidence: &Path) -> Result<()> {
-        let private = &self.private;
-        let expected = DirectoryIdentity(self.identity.device, self.identity.inode);
-        let cleanup = self.cleanup_name("stage");
-        let pending = path_name(&self.pending)?;
-        let name = path_name(&self.path)?;
-        reclaim(private, &cleanup, expected)?;
-        for (parent, candidate) in [(&self.parent, name), (private, pending)] {
-            isolate(parent, candidate, private, &cleanup, expected)?;
-            reclaim(private, &cleanup, expected)?;
-        }
-        let state = directory(evidence.parent().expect("evidence parent"))?;
-        let extraction = self.extraction_name();
-        let isolated = format!("{extraction}-cleanup");
-        if let Some(scratch) = open_entry(&state, &extraction)? {
-            let identity = DirectoryIdentity::from_file(&scratch)?;
-            isolate(&state, &extraction, &state, &isolated, identity)?;
-        }
-        if let Some(scratch) = open_entry(&state, &isolated)? {
-            remove_tree(&state, &isolated, &scratch, 0)?;
-        }
-        remove_record(evidence)?;
-        remove_record(&evidence.with_extension("allocate"))
-    }
-
-    fn cleanup_name(&self, kind: &str) -> String {
-        format!(
-            "{}-{:x}-{:x}-{kind}",
-            self.pending
-                .file_name()
-                .expect("pending stage name")
-                .to_string_lossy(),
-            self.identity.device,
-            self.identity.inode
-        )
-    }
-
-    pub(super) fn clean_entry(
-        &self,
-        entry: &str,
-        expected: DirectoryIdentity,
-        matches_content: impl Fn(&File) -> bool,
-    ) -> Result<()> {
-        let stage = self.open()?;
-        let private = &self.private;
-        let isolated_name = self.cleanup_name(entry);
-        let observed = |parent: &File, name: &str| -> Result<Option<File>> {
-            let Some(directory) = open_entry(parent, name)? else {
-                return Ok(None);
-            };
-            if DirectoryIdentity::from_file(&directory)? == expected && matches_content(&directory)
-            {
-                Ok(Some(directory))
-            } else {
-                Ok(None)
-            }
-        };
-        if observed(&stage, entry)?.is_some() {
-            isolate(&stage, entry, private, &isolated_name, expected)?;
-        }
-        if let Some(isolated) = observed(private, &isolated_name)? {
-            remove_tree(private, &isolated_name, &isolated, 0)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn clean_empty(&self, evidence: &Path) -> Result<()> {
-        let cleanup = self.cleanup_name("settled");
-        let expected = DirectoryIdentity(self.identity.device, self.identity.inode);
-        if self
-            .open()
-            .is_ok_and(|directory| fd::names(&directory).is_ok_and(|entries| entries.is_empty()))
-        {
-            isolate(
-                &self.parent,
-                path_name(&self.path)?,
-                &self.private,
-                &cleanup,
-                expected,
-            )?;
-        }
-        if let Some(directory) = open_entry(&self.private, &cleanup)? {
-            if DirectoryIdentity::from_file(&directory)? != expected {
-                return Err(rejected("skill cleanup isolation is occupied"));
-            }
-            unlink(&self.private, &cleanup, libc::AT_REMOVEDIR)?;
-            self.private.sync_all().map_err(io_error)?;
-            remove_record(evidence)?;
-            remove_record(&evidence.with_extension("allocate"))?;
-        }
-        Ok(())
+        self.parent.sync_all().map_err(io_error)?;
+        self.require_current()?;
+        tree::require_child(&self.parent, target_name, expected)
     }
 }
 
@@ -452,11 +399,15 @@ fn remove_record(path: &Path) -> Result<()> {
     }
 }
 
-fn stage_name(prefix: &str, attempt: usize) -> String {
-    if attempt == 0 {
-        prefix.to_owned()
-    } else {
-        format!("{prefix}-{attempt}")
+fn read_cursor(path: &Path) -> Result<usize> {
+    let directory = tree::directory(path.parent().expect("evidence parent"))?;
+    match fd::read_regular(&directory, path_name(path)?, 32) {
+        Ok(bytes) => std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|index| index.parse().ok())
+            .ok_or_else(|| rejected("invalid skill stage search cursor")),
+        Err(error) if error.code == "file_not_found" => Ok(0),
+        Err(error) => Err(error),
     }
 }
 

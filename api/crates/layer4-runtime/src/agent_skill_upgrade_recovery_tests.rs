@@ -5,6 +5,33 @@ use crate::{
 };
 
 #[tokio::test]
+async fn active_upgrade_preparation_requires_exchange_evidence() {
+    let (config, request) = fixture(true).await;
+    let parent = root(&config, &request).unwrap();
+    let default_stage = staging(&parent, &request);
+    retention::prepare(&default_stage).unwrap();
+    let evidence = Stage::evidence(&config, &request);
+    let stage = Stage::reserve(
+        &config,
+        &evidence,
+        default_stage.parent().unwrap(),
+        &request.request_sha256,
+    )
+    .unwrap();
+    let target = tree::directory(&parent.join(&request.skill.id)).unwrap();
+    crate::agent_skill_install::write_receipt(
+        &target,
+        &AgentSkillInstallReceipt::from_request(&request),
+    )
+    .unwrap();
+    assert!(install(&config, &reqwest::Client::new(), &request)
+        .await
+        .is_err());
+    assert!(stage.path.is_dir() && evidence.is_file());
+    cleanup(&config);
+}
+
+#[tokio::test]
 async fn upgrade_preparation_recovers_interrupted_attempt_records() {
     for partial_len in [0, 16, 64] {
         let (config, request) = fixture(false).await;

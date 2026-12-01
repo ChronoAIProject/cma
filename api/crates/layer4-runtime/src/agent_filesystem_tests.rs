@@ -6,6 +6,40 @@ use std::os::unix::fs::{symlink, PermissionsExt as _};
 #[path = "agent_filesystem/file_mode_tests.rs"]
 mod file_mode;
 
+#[test]
+fn occupied_file_stages_retry_without_changing_destination() {
+    use crate::agent_attachment::{staging_name, STAGING_PROBES};
+    let fixture = Fixture::new();
+    let request = fixture.request("new-file", b"content", None);
+    let content_sha256 = digest(b"content");
+    let identity = serde_json::to_vec(&(
+        &request.boot_id,
+        &request.path,
+        &request.expected_sha256,
+        &content_sha256,
+    ))
+    .unwrap();
+    let prefix = format!(".cma-write-{}", digest(&identity));
+    for attempt in 0..2 * STAGING_PROBES {
+        std::fs::write(
+            fixture.0.home.join(staging_name(&prefix, attempt)),
+            b"retained",
+        )
+        .unwrap();
+    }
+    assert!(write(&fixture.0, request.clone()).unwrap_err().retryable);
+    assert!(!fixture.0.home.join("new-file").exists());
+    write(&fixture.0, request).unwrap();
+    assert_eq!(
+        std::fs::read(fixture.0.home.join("new-file")).unwrap(),
+        b"content"
+    );
+    assert_eq!(
+        std::fs::read(fixture.0.home.join(&prefix)).unwrap(),
+        b"retained"
+    );
+}
+
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn a_platform_without_verified_acl_inspection_refuses_to_replace() {
