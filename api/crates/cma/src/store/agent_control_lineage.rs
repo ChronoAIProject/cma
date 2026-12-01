@@ -34,6 +34,72 @@ pub(super) fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntim
             .is_some_and(|identity| identity == retained.home_identity)
 }
 
+/// Validate standalone Delete finality from the same snapshot as the Agent.
+pub(in crate::store) fn has_settled_agent_delete(
+    row: &mongodb::bson::Document,
+    agent: &Agent,
+) -> bool {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::AgentStatus;
+    use layer3_adapter::wire::v4::PurgeAgentSlotResponse;
+
+    if agent.status != AgentStatus::Deleted
+        || agent
+            .deleted_at
+            .as_deref()
+            .and_then(layer2_core::seconds_from_rfc3339)
+            .is_none()
+        || row.get_str("_id").ok() != Some(agent.id.as_str())
+        || row.get_str("owner").ok() != Some(agent.owner.as_str())
+        || row.get_str("sandbox_id").ok() != Some(agent.sandbox_id.as_str())
+        || row.get_str("workspace_id").ok() != Some(agent.workspace_id.as_str())
+        || row.get_str("worktree_id").ok() != Some(agent.worktree_id.as_str())
+    {
+        return false;
+    }
+    let Some(lease) = row.get_document("op_lease").ok().and_then(|lease| {
+        mongodb::bson::deserialize_from_document::<ActiveOpLease>(lease.clone()).ok()
+    }) else {
+        return false;
+    };
+    let (Ok(settled), Ok(proof)) = (
+        row.get_document("agent_settled_operation"),
+        row.get_document("agent_delete_finality"),
+    ) else {
+        return false;
+    };
+    let (Ok(fence), Ok(revision)) = (i64::try_from(lease.op_fence), i64::try_from(agent.revision))
+    else {
+        return false;
+    };
+    if lease.op_kind != MajorOpKind::DeleteAgent
+        || lease.phase != OpExecPhase::Executing
+        || lease.op_id.is_empty()
+        || lease.originating_fence() == 0
+        || lease.originating_fence() > lease.op_fence
+        || row.get_i64("revision").ok() != Some(revision)
+        || settled.get_str("operation_id").ok() != Some(lease.op_id.as_str())
+        || settled.get_i64("op_fence").ok() != Some(fence)
+        || settled.get_i64("observation_generation").ok() != Some(revision)
+    {
+        return false;
+    }
+    if proof.get_str("kind").ok() == Some("offline") {
+        return proof.len() == 2 && proof.get_i64("sandbox_fence").is_ok_and(|fence| fence > 0);
+    }
+    mongodb::bson::deserialize_from_document::<PurgeAgentSlotResponse>(proof.clone()).is_ok_and(
+        |reply| {
+            reply.authority_fence == lease.op_fence
+                && reply.receipt.slot.as_str() == agent.id.as_str()
+                && reply.receipt.rt_op_id
+                    == lease
+                        .effect_keys(agent.id.as_str())
+                        .supervisor_operation_key("purge_agent_slot")
+                        .as_str()
+        },
+    )
+}
+
 /// Recover the receiver's higher fence after C3 has cleared the startup lease.
 pub(super) fn settled_startup_authority(
     row: &mongodb::bson::Document,

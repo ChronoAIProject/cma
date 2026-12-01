@@ -133,6 +133,11 @@ pub(super) fn control_snapshot_matches(
             return false;
         };
         admission.revision = revision;
+        if current.status == AgentStatus::Deleted
+            && !delete::has_settled_agent_delete(&snapshot.row, current)
+        {
+            return false;
+        }
         return lease.op_id == operation.id()
             && lease.op_kind == kind
             && operation.was_recorded(&snapshot.receipts, &admission)

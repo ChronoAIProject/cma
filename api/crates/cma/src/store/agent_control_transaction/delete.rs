@@ -32,6 +32,8 @@ pub(crate) enum ChildDeleteFinality<'a> {
     },
 }
 
+pub(in crate::store) use super::super::agent_control_lineage::has_settled_agent_delete;
+
 pub(in crate::store) async fn paused_finality<'a>(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
@@ -143,7 +145,11 @@ impl MongoSandboxStore {
                     "agent_delete_finality": record_bson(response).map_err(SandboxStoreError::Corrupt)?,
                 }).read_concern(mongodb::options::ReadConcern::majority())
                     .await.map_err(unavailable_store)?;
-                if recorded.is_some() {
+                let valid = recorded.as_ref().is_some_and(|row| {
+                    super::super::agents::read_agent(row)
+                        .is_ok_and(|agent| has_settled_agent_delete(row, &agent))
+                });
+                if valid {
                     Ok(TransitionOutcome::Applied)
                 } else {
                     Err(SandboxStoreError::Unavailable(
