@@ -7,7 +7,7 @@ async fn routed_store(client: &Client, name: &str) -> MongoSandboxStore {
     use crate::store::default_profiles::DefaultProfileSpec;
     use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 
-    let mut profiles = crate::store::MongoProfileStore::open(client, name)
+    let profiles = crate::store::MongoProfileStore::open(client, name)
         .await
         .unwrap();
     profiles
