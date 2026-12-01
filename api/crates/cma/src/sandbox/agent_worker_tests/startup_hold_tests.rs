@@ -58,6 +58,7 @@ pub(super) async fn exercise_startup_hold_deadline() {
             .run(store.claim_in(&scope, &candidate, SystemTime::now(), None))
             .await
             .unwrap()
+            .map_err(|error| error.store_error)
             .unwrap()
     };
     let first = claim().await.unwrap();
