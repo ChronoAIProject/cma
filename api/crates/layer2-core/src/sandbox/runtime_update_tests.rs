@@ -1,5 +1,6 @@
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::lifecycle_test_support::{agent, NOW};
+use super::runtime_update_lifecycle_tests::successor;
 use super::runtime_update_test_support::native;
 use super::store::{
     apply_image_rotation, SandboxImageRotationRequest, SandboxMaintenanceApplication,
@@ -197,7 +198,10 @@ fn runtime_update_defers_busy_agent_and_admits_complete_idle_identity() {
         let mut busy = idle.clone();
         busy.status = status;
         assert_eq!(
-            apply_image_rotation(&sandbox, &[busy], &request).unwrap(),
+            apply_image_rotation(&sandbox, &[busy], &request, |_| {
+                panic!("busy Sandbox must not allocate an update lease")
+            })
+            .unwrap(),
             SandboxMaintenanceApplication::Complete(SandboxMaintenanceOutcome::NotEligible)
         );
     }
@@ -217,20 +221,23 @@ fn runtime_update_defers_busy_agent_and_admits_complete_idle_identity() {
     busy.status = AgentStatus::Stopping;
     claim(&mut busy, MajorOpKind::StopAgent);
     assert!(!runtime_update_agents_are_idle(&[busy]));
+    let agents = std::slice::from_ref(&idle);
+    let identity = SandboxRotationIdentity::capture(&sandbox, agents).unwrap();
+    let lease = successor(&sandbox, MajorOpKind::UpdateSandboxImage);
     let SandboxMaintenanceApplication::Persist { sandbox: next, .. } =
-        apply_image_rotation(&sandbox, std::slice::from_ref(&idle), &request).unwrap()
+        apply_image_rotation(&sandbox, agents, &request, |kind| {
+            assert_eq!(kind, MajorOpKind::UpdateSandboxImage);
+            Ok(lease.clone())
+        })
+        .unwrap()
     else {
         panic!("idle update not admitted");
     };
     assert_eq!(next.status, SandboxStatus::Rotating);
     assert_eq!(next.runtime, sandbox.runtime);
     assert_eq!(next.lifecycle.home, sandbox.lifecycle.home);
-    let SandboxLifecycleOperation::ImageRotation { identity, .. } =
-        next.lifecycle.operation.unwrap()
-    else {
-        panic!()
-    };
-    assert!(identity.preserved_by(&sandbox, &[idle]));
+    assert_eq!(next.in_flight_operation(), Some(&lease));
+    assert!(identity.preserved_by(&next, agents));
 }
 
 #[tokio::test]
@@ -481,17 +488,26 @@ fn recorded_managed_selection_enables_retained_update_without_rewriting_its_pin(
             expected_runtime_version: "image-v2".into(),
         };
         assert!(matches!(
-            apply_image_rotation(&sandbox, &[], &request).unwrap(),
+            apply_image_rotation(&sandbox, &[], &request, |_| {
+                panic!("a Sandbox without an admitted update must not allocate a lease")
+            })
+            .unwrap(),
             SandboxMaintenanceApplication::Complete(SandboxMaintenanceOutcome::NotEligible)
         ));
         assert!(sandbox
             .request_runtime_update("image-v2".into(), false, NOW.into())
             .unwrap());
+        let lease = successor(&sandbox, MajorOpKind::UpdateSandboxImage);
         let SandboxMaintenanceApplication::Persist { sandbox: next, .. } =
-            apply_image_rotation(&sandbox, &[], &request).unwrap()
+            apply_image_rotation(&sandbox, &[], &request, |kind| {
+                assert_eq!(kind, MajorOpKind::UpdateSandboxImage);
+                Ok(lease.clone())
+            })
+            .unwrap()
         else {
             panic!("idle managed Sandbox must admit its exact queued update");
         };
+        assert_eq!(next.in_flight_operation(), Some(&lease));
         assert_eq!(next.profile, profile);
         assert_eq!(next.lifecycle.home, home);
         assert_eq!(next.admitted_runtime_update_target(), Some("image-v2"));
