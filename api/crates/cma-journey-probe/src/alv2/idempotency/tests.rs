@@ -651,7 +651,7 @@ fn check_realism_turn(stream: LiveStream<'_>) {
         &Sha::new(ORIGINAL).unwrap(),
         &manifest.cases[0],
         fixture::id(SCOPE),
-        &fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(0), 0),
+        &fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(0), 1),
         Execution::Completed,
         fixture::id("observed"),
     )
@@ -667,7 +667,7 @@ fn check_realism_turn(stream: LiveStream<'_>) {
         original_request_sha256: None,
     });
     let event = |reference: EvidenceRef<'_>, source, nanos| {
-        let at = fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(nanos), 0);
+        let at = fixture::stamp("runner", "2026-01-01T00:00:00Z", Some(nanos), 1);
         Event {
             at,
             witness: SchemaWitness {
