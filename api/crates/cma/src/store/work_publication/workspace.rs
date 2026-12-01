@@ -17,6 +17,7 @@ use crate::store::sandbox_mongo::{
 use crate::store::workspace_admission::{
     commit::live_workspace_operation_claim, lock_sandbox, ApplyError,
 };
+use crate::store::workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE;
 
 mod save;
 pub(in crate::store) use save::save;
@@ -72,17 +73,25 @@ pub(in crate::store) async fn commit_effect(
     match commit_transaction(&mut tx).await {
         CommitOutcome::Committed => Ok(initialized),
         CommitOutcome::Unknown(error) => {
+            let lease_field = if initialized.status == WorkspaceStatus::Failed {
+                DISCARDED_INITIALIZATION_LEASE
+            } else {
+                "op_lease"
+            };
+            let mut filter = doc! {
+                "_id": initialized.id.as_str(),
+                "status": initialized.status.name(),
+            };
+            filter.insert(format!("{lease_field}.op_id"), &lease.op_id);
+            filter.insert(
+                format!("{lease_field}.op_fence"),
+                signed(lease.op_fence, "Workspace operation fence")
+                    .map_err(SandboxStoreError::Corrupt)?,
+            );
+            filter.insert(format!("{lease_field}.owner_member"), &lease.owner_member);
             let row = store
                 .workspaces
-                .find_one(doc! {
-                    "_id": initialized.id.as_str(),
-                    "op_lease.op_id": &lease.op_id,
-                    "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
-                        .map_err(SandboxStoreError::Corrupt)?,
-                    "op_lease.owner_member": &lease.owner_member,
-                    "status": mongodb::bson::serialize_to_bson(&initialized.status)
-                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-                })
+                .find_one(filter)
                 .read_concern(ReadConcern::majority())
                 .await
                 .map_err(unavailable)?;
@@ -265,23 +274,25 @@ async fn publish_effect(
         time_guards.push(doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]});
     }
     let work = crate::store::work_claim_authority::workspace_claim(claimed).map_err(domain)?;
+    let publication_filter = doc! {"$and": [work, {
+        "_id": id,
+        "status": from,
+        "op_lease.op_id": &lease.op_id,
+        "op_lease.op_kind": operation,
+        "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
+            .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
+        "op_lease.owner_member": &lease.owner_member,
+        "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
+            .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
+        "workspace_effect_target": target,
+        "op_lease.deadline_at_ms": lease.deadline_at_ms,
+        "channel_reuse_cleanup_execution": {"$exists": false},
+        "owned_workspace_cleanup_admission_v1": {"$exists": false},
+        "$expr": {"$and": time_guards},
+    }]};
     let row = store
         .workspaces
-        .find_one(doc! {"$and": [work, {
-            "_id": id,
-            "op_lease.op_id": &lease.op_id,
-            "op_lease.op_kind": operation,
-            "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
-                .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
-            "op_lease.owner_member": &lease.owner_member,
-            "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
-                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
-            "workspace_effect_target": target,
-            "op_lease.deadline_at_ms": lease.deadline_at_ms,
-            "channel_reuse_cleanup_execution": {"$exists": false},
-            "owned_workspace_cleanup_admission_v1": {"$exists": false},
-            "$expr": {"$and": time_guards},
-        }]})
+        .find_one(publication_filter.clone())
         .session(&mut *tx)
         .await
         .map_err(ApplyError::Driver)?
@@ -301,23 +312,40 @@ async fn publish_effect(
         }
     }
     initialized.work.reset_schedule(at.to_owned());
+    if lease.op_kind == MajorOpKind::CreateWorkspace {
+        initialized.settle_prepare_recovery(&lease.op_id, failure.as_ref());
+    }
     initialized
         .transition(terminal, at.to_owned(), failure.clone())
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let fields =
+    let mut fields =
         crate::store::workspaces::workspace_replacement_fields(&initialized).map_err(domain)?;
-    let outcome = transition_with_fence(
-        &store.workspaces,
-        tx,
-        id,
-        lease.op_fence,
-        from,
-        doc! {"$set":fields},
-    )
-    .await
-    .map_err(guard_error)?;
-    if outcome != TransitionOutcome::Applied {
-        return Err(domain(SandboxStoreError::Conflict));
+    if terminal == WorkspaceStatus::Failed {
+        let previous = row
+            .get_document("op_lease")
+            .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        fields.insert(DISCARDED_INITIALIZATION_LEASE, previous.clone());
+        let updated = store.workspaces.update_one(publication_filter, doc! {
+            "$set": fields,
+            "$unset": {"op_lease": "", "workspace_operation_claim": "", "workspace_effect_target": ""},
+        }).session(&mut *tx).await.map_err(ApplyError::Driver)?;
+        if updated.matched_count != 1 {
+            return Err(domain(SandboxStoreError::Conflict));
+        }
+    } else {
+        let outcome = transition_with_fence(
+            &store.workspaces,
+            tx,
+            id,
+            lease.op_fence,
+            from,
+            doc! {"$set":fields},
+        )
+        .await
+        .map_err(guard_error)?;
+        if outcome != TransitionOutcome::Applied {
+            return Err(domain(SandboxStoreError::Conflict));
+        }
     }
     let workspace_id = initialized.id.clone();
     let event = if terminal == WorkspaceStatus::Ready {

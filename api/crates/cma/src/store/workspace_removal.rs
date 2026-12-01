@@ -1,11 +1,10 @@
 //! Workspace removal admission under a Mongo transaction.
 
 use cma_am_mongo_primitives::guarded::{
-    check_fence, preempt_with_fence, transition_with_fence, FenceCheck, GuardedWriteError,
-    PreemptionOutcome, TransitionOutcome,
+    check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::ids::{SubjectId, WorkspaceId};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Bson, Document};
@@ -16,7 +15,7 @@ use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::read_sandbox;
 use super::workspace_admission::commit::RemovalChildren;
 use super::workspace_admission::{lock_sandbox, ApplyError};
-use super::workspaces::{read_workspace, workspace_replacement_fields};
+use super::workspaces::read_workspace;
 
 const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
 
@@ -397,52 +396,25 @@ pub(super) async fn apply_removal(
         )
         .await;
     }
-    workspace
-        .transition(WorkspaceStatus::Removing, now.to_string(), None)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    workspace.work.reset_schedule(now.to_string());
-    let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(now)
-        .map_err(|_| {
-            ApplyError::Domain(SandboxStoreError::InvalidTransaction(
-                "invalid Workspace removal admission time",
-            ))
-        })?
-        .timestamp_millis();
-    let mut lease = ActiveOpLease::successor(
-        previous.as_ref(),
-        format!("workspace:{id}:remove:{}", workspace.revision),
-        MajorOpKind::RemoveWorkspace,
-        "workspace-admission".into(),
-        admitted_at,
-    )
-    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    lease.lease_until_ms = admitted_at;
-    let mut fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
-    fields.insert("workspace_removal_victims", children.identities());
-    match preempt_with_fence(
-        &store.workspaces,
+    let lease = super::workspace_admission::commit::stage_workspace_removal(
+        store,
         session,
-        id.as_str(),
-        mongodb::bson::serialize_to_document(&lease)
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?,
-        doc! {"$set": fields, "$unset": {"workspace_effect_target": "", "workspace_operation_claim": ""}},
+        &mut workspace,
+        &document,
+        previous.as_ref(),
+        &children,
+        now,
     )
-    .await
-    .map_err(tombstone_guard_error)?
-    {
-        PreemptionOutcome::Applied { fence } if fence == lease.op_fence => match paused {
-            Some(parent) => {
-                settle_paused_workspace_removal(
-                    store, session, workspace, &lease, &parent, &children, now,
-                )
-                .await
-            }
-            None if retired => {
-                settle_workspace_removal(store, session, workspace, &lease, now).await
-            }
-            None => Ok(workspace),
-        },
-        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+    .await?;
+    match paused {
+        Some(parent) => {
+            settle_paused_workspace_removal(
+                store, session, workspace, &lease, &parent, &children, now,
+            )
+            .await
+        }
+        None if retired => settle_workspace_removal(store, session, workspace, &lease, now).await,
+        None => Ok(workspace),
     }
 }
 

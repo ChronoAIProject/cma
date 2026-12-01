@@ -24,7 +24,7 @@ use crate::{
     now_rfc3339, Caller, Capability, SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use support::{profile_error, require, require_launch, store_error, trust_error, workspace};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +104,7 @@ pub struct WorkspaceService {
     store: Arc<dyn WorkspaceServiceStore>,
     profiles: Arc<dyn WorkspaceProfileStore>,
     profile_uses: Arc<dyn ProfileUseRecorder>,
+    prepare_recovery_wake: Arc<OnceLock<Arc<tokio::sync::Notify>>>,
 }
 
 impl WorkspaceService {
@@ -130,6 +131,7 @@ impl WorkspaceService {
             store,
             profiles,
             profile_uses,
+            prepare_recovery_wake: Arc::default(),
         })
     }
 
@@ -142,7 +144,13 @@ impl WorkspaceService {
             store: self.store.clone(),
             profiles: self.profiles.clone(),
             profile_uses: self.profile_uses.clone(),
+            prepare_recovery_wake: self.prepare_recovery_wake.clone(),
         })
+    }
+
+    /// Mount the Workspace scheduler's admission wake before serving traffic.
+    pub fn attach_prepare_recovery_wake(&self, wake: Arc<tokio::sync::Notify>) {
+        self.prepare_recovery_wake.get_or_init(|| wake);
     }
 
     pub async fn create(

@@ -24,6 +24,9 @@ pub struct WorkspacePrepareRecoveryAttempt {
     pub failed: Option<TypedFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion: Option<WorkspacePrepareRecoveryCompletion>,
+    /// Source commit verified by the atomic initialization receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initialized_source_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observations: Option<Box<super::WorkspacePrepareObservations>>,
 }
@@ -109,17 +112,19 @@ impl Workspace {
             if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
             | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } = &self.source
             {
-                let completion = recovery
-                    .attempts
-                    .last()
-                    .and_then(|attempt| attempt.completion.as_ref());
-                let matches_completion = match completion {
-                    Some(completion) => {
-                        source_commit.is_some()
-                            && source_commit == &completion.prepared.source_commit
-                    }
-                    None => source_commit.is_none(),
-                };
+                let attempt = recovery.attempts.last();
+                let matches_completion =
+                    match attempt.and_then(|attempt| attempt.completion.as_ref()) {
+                        Some(completion) => {
+                            source_commit.is_some()
+                                && source_commit == &completion.prepared.source_commit
+                        }
+                        None => {
+                            source_commit.as_ref()
+                                == attempt
+                                    .and_then(|attempt| attempt.initialized_source_commit.as_ref())
+                        }
+                    };
                 if !matches_completion {
                     return Err(SandboxStoreError::WorkspaceRecoveryConflict);
                 }
@@ -133,6 +138,27 @@ impl Workspace {
             }
         }
         Ok(())
+    }
+
+    /// Settle the attempt with the result verified by its numbered operation.
+    pub fn settle_prepare_recovery(&mut self, operation_id: &str, failure: Option<&TypedFailure>) {
+        let Some(attempt) = self
+            .work
+            .prepare_recovery
+            .as_mut()
+            .and_then(|recovery| recovery.attempts.last_mut())
+            .filter(|attempt| attempt.operation_id == operation_id)
+        else {
+            return;
+        };
+        attempt.failed = failure.cloned();
+        if failure.is_none() {
+            if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
+            | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } = &self.source
+            {
+                attempt.initialized_source_commit = source_commit.clone();
+            }
+        }
     }
 
     /// Read a previously accepted recovery for this actor and operation.
@@ -195,6 +221,7 @@ impl Workspace {
             || self.ready_at.is_some()
             || self.resolved_commit.is_some()
             || self.removed_at.is_some()
+            || self.operation_lease().is_some()
             || self.work.lease.is_some()
             || self.next_worktree_number != 1
             || has_agents
@@ -268,10 +295,11 @@ impl Workspace {
         let mut recovery = match &self.work.prepare_recovery {
             Some(value) => {
                 if value.attempts.len() >= 64
-                    || value
-                        .attempts
-                        .last()
-                        .is_none_or(|a| a.failed.is_none() || a.completion.is_some())
+                    || value.attempts.last().is_none_or(|a| {
+                        a.failed.is_none()
+                            || a.completion.is_some()
+                            || a.initialized_source_commit.is_some()
+                    })
                 {
                     return Err(SandboxStoreError::WorkspaceRecoveryConflict);
                 }
@@ -294,6 +322,7 @@ impl Workspace {
             original_failure: failure,
             failed: None,
             completion: None,
+            initialized_source_commit: None,
             observations: None,
         });
         self.work.prepare_recovery = Some(Box::new(recovery));
