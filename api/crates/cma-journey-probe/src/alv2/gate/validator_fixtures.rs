@@ -391,7 +391,6 @@ fn f25_unstarted_or_missing_fault_does_not_count() {
 pub(super) fn empty_bundle(purpose: crate::alv2::types::Purpose) -> evidence::EvidenceBundle {
     let mut manifest = fixture::manifest();
     manifest.purpose = purpose;
-    manifest.cases.clear();
     evidence::EvidenceBundle {
         manifest,
         manifest_sha256: evidence::digest(b"fixture manifest"),
