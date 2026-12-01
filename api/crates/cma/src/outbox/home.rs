@@ -145,7 +145,7 @@ impl HomeRelease {
                 AttemptError::AuthorityMismatch,
             ));
         }
-        if !home.policy.is_native_vct() || home.policy.capacity_gib != 64 {
+        if !home.policy.is_native_vct() {
             return Err(proof_unavailable());
         }
         let identity = digest(&target)?;
