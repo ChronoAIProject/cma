@@ -13,7 +13,7 @@ use crate::store::{
     work_publication::FenceError,
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
-use layer2_core::sandbox::lifecycle_v2::MajorOpKind;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
     store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
     AgentCleanupDebt, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,

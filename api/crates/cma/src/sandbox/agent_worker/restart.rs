@@ -4,7 +4,7 @@ use super::{
     AgentWorker,
 };
 use crate::sandbox::worker::lifecycle::reopen_output;
-use layer2_core::sandbox::lifecycle_v2::MajorOpKind;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
     store::{
         owner_restart_ready, AgentReopenGuard, AgentRestartDispatch, AgentWorkPublication,

@@ -2,7 +2,7 @@ use super::*;
 use crate::store::{
     agent_control_lineage::{fence_restart_lineage, load_control_snapshot, LineageError},
     agent_control_transaction::{
-        live_restart_expression,
+        restart_live_lease_expression,
         restart::ACTIVE_RESTART_FIELD,
         restart_dispatch::{read_work, DISPATCH_FIELD},
     },
@@ -16,7 +16,7 @@ pub(in crate::store) const CONNECTION_FIELD: &str = "control_restart_connection_
 
 pub(super) fn fence_live_lease(filter: &mut Document, current: &Agent) {
     if current.work.step == AgentWorkStep::RestartConversation {
-        filter.insert("$expr", live_restart_expression());
+        filter.insert("$expr", restart_live_lease_expression());
     }
 }
 
