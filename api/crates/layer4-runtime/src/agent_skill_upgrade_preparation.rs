@@ -87,6 +87,11 @@ pub(super) fn exhausted(evidence: &Path, request: &AgentSkillInstallRequest) -> 
     Ok(used(evidence, request)?.0 == LIMIT)
 }
 
+pub(super) fn has_attempt(evidence: &Path, request: &AgentSkillInstallRequest) -> Result<bool> {
+    let (count, interrupted) = used(evidence, request)?;
+    Ok(count != 0 || interrupted.is_some())
+}
+
 /// Prepare the directory in the runtime's own namespace on the Home volume.
 /// The Agent-facing stage is published only after its inode has been recorded.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -144,6 +149,7 @@ impl Stage {
             evidence.to_owned(),
             evidence.with_extension("allocate"),
             evidence.with_extension("cursor"),
+            evidence.with_extension("started"),
         ] {
             match fs::symlink_metadata(name) {
                 Ok(_) => return Ok(true),
@@ -224,6 +230,14 @@ impl Stage {
         prefix: &str,
     ) -> Result<Self> {
         let pending = Self::stage_root(config, evidence)?;
+        let started = evidence.with_extension("started");
+        match fs::symlink_metadata(&started) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std_io::ErrorKind::NotFound => {
+                publish_record(&started, b"1")?;
+            }
+            Err(error) => return Err(io_error(error)),
+        }
         let allocation = evidence.with_extension("allocate");
         let private = directory(pending.parent().expect("skill staging root"))?;
         let destination = directory(parent)?;
@@ -334,7 +348,8 @@ impl Stage {
     }
 
     pub(crate) fn finish_search(evidence: &Path) -> Result<()> {
-        remove_record(&evidence.with_extension("cursor"))
+        remove_record(&evidence.with_extension("cursor"))?;
+        remove_record(&evidence.with_extension("started"))
     }
 
     pub(crate) fn publish(&self, entry: &str, expected: &File, target: &Path) -> Result<()> {

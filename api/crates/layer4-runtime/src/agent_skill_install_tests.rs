@@ -112,6 +112,47 @@ async fn plain_install_refuses_stage_replaced_during_fetch() {
 }
 
 #[tokio::test]
+async fn plain_install_refuses_a_foreign_marker_after_failed_preparation_cleanup() {
+    let (config, request) = fixture();
+    let parent = root(&config, &request).unwrap();
+    let evidence = Stage::evidence(&config, &request);
+    let stage = parent.join(format!(".cma-skill-{}", request.request_sha256));
+    let marker = stage.join("candidate").join(MARKER);
+    let client = reqwest::Client::new();
+    let check = || {
+        if marker.is_file() {
+            Err(RuntimeError::unavailable(
+                "injected_refusal",
+                "before publication",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    assert_eq!(
+        install_guarded(&config, &client, &request, &check)
+            .await
+            .unwrap_err()
+            .code,
+        "injected_refusal"
+    );
+    assert!(!stage.exists() && !evidence.exists());
+    assert!(evidence.with_extension("started").is_file());
+    assert!(!evidence.with_extension("publication").exists());
+
+    let target = parent.join(&request.skill.id);
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("SKILL.md"), b"foreign").unwrap();
+    let held = tree::directory(&target).unwrap();
+    write_receipt(&held, &AgentSkillInstallReceipt::from_request(&request)).unwrap();
+    assert!(install(&config, &client, &request).await.is_err());
+    tree::require_child(&tree::directory(&parent).unwrap(), &request.skill.id, &held).unwrap();
+    assert_eq!(std::fs::read(target.join("SKILL.md")).unwrap(), b"foreign");
+    assert!(evidence.with_extension("started").is_file());
+    cleanup(&config);
+}
+
+#[tokio::test]
 async fn plain_install_reclaims_its_reservation_and_preserves_replacements() {
     let (config, mut request) = fixture();
     request.skill.version = None;

@@ -21,6 +21,8 @@ mod retention;
 #[cfg(test)]
 #[path = "agent_skill_upgrade_tests.rs"]
 mod tests;
+#[cfg(test)]
+use tests::point;
 #[path = "agent_skill_upgrade_tree.rs"]
 pub(super) mod tree;
 use preparation::DirectoryIdentity;
@@ -198,7 +200,10 @@ async fn replace(
             }
             Err(_) => return Err(recovery_conflict()),
         };
-        if !published && Stage::has_preparation(&reservation_path)? {
+        if !published
+            && (Stage::has_preparation(&reservation_path)?
+                || preparation::has_attempt(&evidence, request)?)
+        {
             return Err(recovery_conflict());
         }
         if let Some(identity) = proof.as_ref().and_then(|proof| proof.candidate_directory) {
@@ -483,17 +488,7 @@ fn clean_published(
     Ok(())
 }
 
+#[cfg(not(test))]
 fn point(_config: &RuntimeConfig, _name: &str) -> Result<()> {
-    #[cfg(test)]
-    {
-        let mut points = tests::FAULTS.lock().unwrap();
-        if points
-            .get(&_config.state_root)
-            .is_some_and(|name| *name == _name)
-        {
-            points.remove(&_config.state_root);
-            return Err(RuntimeError::unavailable("injected_crash", _name));
-        }
-    }
     Ok(())
 }

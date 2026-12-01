@@ -8,7 +8,7 @@ mod file_mode;
 
 #[test]
 fn occupied_file_stages_retry_without_changing_destination() {
-    use crate::agent_attachment::{staging_name, STAGING_PROBES};
+    use crate::agent_attachment::{held_staging_probe, staging_name};
     let fixture = Fixture::new();
     let request = fixture.request("new-file", b"content", None);
     let content_sha256 = digest(b"content");
@@ -20,7 +20,8 @@ fn occupied_file_stages_retry_without_changing_destination() {
     ))
     .unwrap();
     let prefix = format!(".cma-write-{}", digest(&identity));
-    for attempt in 0..2 * STAGING_PROBES {
+    let (_probe_guard, probe) = held_staging_probe();
+    for attempt in probe {
         std::fs::write(
             fixture.0.home.join(staging_name(&prefix, attempt)),
             b"retained",

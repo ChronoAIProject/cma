@@ -5,7 +5,7 @@ use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
-use std::{collections::VecDeque, sync::Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use layer3_adapter::{AgentAttachmentReceipt, AgentAttachmentRequest};
 use sha2::{Digest as _, Sha256};
@@ -234,7 +234,7 @@ struct Stage {
 impl Stage {
     fn for_transfer(parent: &File, request: &AgentAttachmentRequest) -> Result<Self> {
         let prefix = format!(".upload-{}-{}", request.boot_id, request.attachment_id);
-        for name in staging_names(parent, prefix)? {
+        for name in staging_names(prefix) {
             match Self::create(parent, name, &request.name) {
                 Ok(stage) => return Ok(stage),
                 // A live transfer or an unidentified leftover keeps its inode.
@@ -267,28 +267,37 @@ impl Stage {
     }
 }
 
-pub(crate) fn staging_names(parent: &File, prefix: String) -> Result<impl Iterator<Item = String>> {
-    const MAX_STAGING_CURSORS: usize = 128;
-    type CursorKey = (u64, u64, String);
-    static CURSORS: Mutex<VecDeque<(CursorKey, usize)>> = Mutex::new(VecDeque::new());
+static NEXT_STAGING_RANGE: AtomicUsize = AtomicUsize::new(STAGING_PROBES);
 
-    let metadata = parent.metadata().map_err(io_error)?;
-    let key = (metadata.dev(), metadata.ino(), prefix.clone());
-    let mut cursors = CURSORS.lock().expect("staging cursor lock");
-    let previous = cursors.iter().position(|(current, _)| current == &key);
-    let start = previous
-        .and_then(|index| cursors.remove(index))
-        .map_or(STAGING_PROBES, |(_, range)| range);
-    if cursors.len() == MAX_STAGING_CURSORS {
-        cursors.pop_front();
-    }
-    let next = start.checked_add(STAGING_PROBES).unwrap_or(STAGING_PROBES);
-    cursors.push_back((key, next));
-    drop(cursors);
+pub(crate) fn staging_names(prefix: String) -> impl Iterator<Item = String> {
+    // Most attempts find a name in the original range. A full range acquires
+    // a fresh suffix interval, so unrelated callers cannot reset a retry.
+    let continuation = std::iter::once_with(|| {
+        NEXT_STAGING_RANGE
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |start| {
+                start.checked_add(STAGING_PROBES)
+            })
+            .ok()
+    })
+    .flatten()
+    .flat_map(|start| start..start + STAGING_PROBES);
+    (0..STAGING_PROBES)
+        .chain(continuation)
+        .map(move |attempt| staging_name(&prefix, attempt))
+}
 
-    Ok((0..STAGING_PROBES)
-        .chain((start..=usize::MAX).take(STAGING_PROBES))
-        .map(move |attempt| staging_name(&prefix, attempt)))
+#[cfg(test)]
+pub(crate) fn held_staging_probe() -> (
+    std::sync::MutexGuard<'static, ()>,
+    impl Iterator<Item = usize>,
+) {
+    static EXHAUSTION_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = EXHAUSTION_TEST.lock().unwrap();
+    let start = NEXT_STAGING_RANGE.load(Ordering::Relaxed);
+    (
+        guard,
+        (0..STAGING_PROBES).chain(start..start + STAGING_PROBES),
+    )
 }
 
 pub(crate) fn staging_exhausted() -> RuntimeError {
@@ -393,7 +402,8 @@ fn equal_upload_skips_live_and_abandoned_stages_then_replays_the_published_recei
     std::fs::create_dir(&abandoned).unwrap();
     std::fs::write(abandoned.join(&request.name), b"unknown partial").unwrap();
 
-    for attempt in 2..2 * STAGING_PROBES {
+    let (_probe_guard, probe) = held_staging_probe();
+    for attempt in probe.filter(|attempt| *attempt >= 2) {
         std::fs::create_dir(directory_path.join(staging_name(&prefix, attempt))).unwrap();
     }
     let error = publish(&root, &request, bytes).unwrap_err();

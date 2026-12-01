@@ -246,7 +246,7 @@ fn write_with_mode_change(
     } else {
         libc::O_WRONLY
     };
-    let (stage_name, mut stage) = crate::agent_attachment::staging_names(&parent, stage_prefix)?
+    let (stage_name, mut stage) = crate::agent_attachment::staging_names(stage_prefix)
         .find_map(|name| {
             match crate::agent_attachment::open_at(
                 &parent,

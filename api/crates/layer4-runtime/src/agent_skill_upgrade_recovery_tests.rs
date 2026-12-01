@@ -32,6 +32,46 @@ async fn active_upgrade_preparation_requires_exchange_evidence() {
 }
 
 #[tokio::test]
+async fn upgrade_refuses_a_foreign_marker_after_failed_preparation_cleanup() {
+    let (config, request) = fixture(true).await;
+    let evidence = Stage::evidence(&config, &request);
+    let proof = proof_path(&config, &request).unwrap();
+    let parent = root(&config, &request).unwrap();
+    let stage = staging(&parent, &request);
+    let client = reqwest::Client::new();
+    FAULTS
+        .lock()
+        .unwrap()
+        .insert(config.state_root.clone(), "receipt_staged");
+    assert_eq!(
+        install(&config, &client, &request).await.unwrap_err().code,
+        "injected_crash"
+    );
+    assert!(!stage.exists() && !evidence.exists() && !proof.exists());
+    assert!(evidence.with_extension("started").is_file());
+    assert!(proof.with_extension("attempt-1").is_file());
+
+    let target = parent.join(&request.skill.id);
+    let held = tree::directory(&target).unwrap();
+    crate::agent_skill_install::write_receipt(
+        &held,
+        &AgentSkillInstallReceipt::from_request(&request),
+    )
+    .unwrap();
+    assert!(install(&config, &client, &request).await.is_err());
+    // Retained attempts predate the standalone preparation witness.
+    std::fs::remove_file(evidence.with_extension("started")).unwrap();
+    assert!(install(&config, &client, &request).await.is_err());
+    tree::require_child(&tree::directory(&parent).unwrap(), &request.skill.id, &held).unwrap();
+    assert_eq!(
+        std::fs::read(target.join("SKILL.md")).unwrap(),
+        b"# Research 1.0\n"
+    );
+    assert!(proof.with_extension("attempt-1").is_file());
+    cleanup(&config);
+}
+
+#[tokio::test]
 async fn published_upgrade_preserves_cleanup_evidence_until_trash_transfer() {
     let (config, request) = fixture(true).await;
     let evidence = Stage::evidence(&config, &request);
