@@ -13,7 +13,6 @@ use super::store::{
 };
 use super::{
     Sandbox, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep,
 };
 use crate::profiles::store::{ProfileStoreError, ProfileUseRecorder, WorkspaceProfileStore};
 use crate::profiles::{
@@ -329,7 +328,7 @@ impl WorkspaceService {
         self.owned_workspace(caller, id).await
     }
 
-    /// Preserve original Workspace identity/data and admit one explicit preparation retry.
+    /// Admit removal or return the original removal state on replay.
     pub async fn remove(
         &self,
         caller: &Caller,

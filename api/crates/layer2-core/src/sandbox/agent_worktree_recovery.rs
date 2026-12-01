@@ -6,7 +6,7 @@ use super::store::AgentControlStoreError;
 use super::{
     Agent, AgentCleanupDebt, AgentOrigin, AgentStatus, AgentWorkStep, FirstMessageDelivery,
     Sandbox, SandboxModelError, SandboxStatus, SandboxWorkStep, TypedFailure, Workspace,
-    WorkspaceStatus, WorkspaceWorkStep, Worktree, WorktreeStatus,
+    WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use crate::{Caller, Capability, SubjectId, WorktreeId};
 
@@ -240,8 +240,7 @@ pub fn plan_agent_worktree_recovery(
         || worktree.status != WorktreeStatus::Failed
         || workspace.status != WorkspaceStatus::Ready
         || workspace.resolved_commit.is_none()
-        || workspace.work.step != WorkspaceWorkStep::None
-        || workspace.work.lease.is_some()
+        || !workspace.work.is_settled()
         || workspace.removed_at.is_some()
         || workspace.owner != agent.owner
         || workspace.sandbox_id != sandbox.id

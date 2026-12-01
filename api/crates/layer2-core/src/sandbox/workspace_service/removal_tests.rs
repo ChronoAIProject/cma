@@ -7,7 +7,7 @@ use crate::profiles::{
 };
 use crate::sandbox::store::{
     InMemorySandboxStore, SandboxStore, WorkspaceAdmission, WorkspaceAdmissionKind,
-    WorkspaceAdmissionStore, WorkspaceStore,
+    WorkspaceAdmissionStore, WorkspaceStore, WorkspaceWorkerStore,
 };
 use crate::sandbox::{
     RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxCredentialState, SandboxLimits,
@@ -156,6 +156,62 @@ async fn remove_refuses_paused_and_pausing_parent_without_mutating_sandbox_or_wo
             Some(sibling)
         );
     }
+}
+
+#[tokio::test]
+async fn workspace_work_cutover_preserves_removed_lineage_and_final_fence() {
+    let store = Arc::new(InMemorySandboxStore::default());
+    let service = WorkspaceService::new(store.clone(), Arc::new(InMemoryProfileStore::default()));
+    let parent = sandbox("sbx_workspace_removal", SandboxStatus::Active);
+    let original = workspace(&parent, "wks_retained", "retained", WorkspaceStatus::Ready);
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store.create_workspace(original.clone()).await.unwrap();
+
+    let owner = owner_caller();
+    let removing = service.remove(&owner, &original.id).await.unwrap();
+    assert_eq!(removing.status, WorkspaceStatus::Removing);
+    assert!(!removing.work.is_settled());
+    let at = removing.work.ready_at.clone();
+    let mut claimed = store
+        .claim_workspace_work(
+            &original.id,
+            "worker",
+            at.clone(),
+            "9999-01-01T00:00:00Z".into(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let fence = claimed.work.last_fence().unwrap();
+    assert!(claimed.work.owns("worker", fence));
+    let revision = claimed.revision;
+    claimed
+        .work
+        .advance("worker", fence, WorkspaceWorkStep::None, at.clone())
+        .unwrap();
+    claimed
+        .transition(WorkspaceStatus::Removed, at.clone(), None)
+        .unwrap();
+    store
+        .save_workspace(revision, claimed.clone())
+        .await
+        .unwrap();
+
+    let replayed = service.remove(&owner, &original.id).await.unwrap();
+    assert_eq!(replayed, claimed);
+    assert_eq!(replayed.sandbox_id, parent.id);
+    assert_eq!(replayed.owner, original.owner);
+    assert_eq!(replayed.profile, original.profile);
+    assert_eq!(replayed.path, original.path);
+    assert_eq!(replayed.resolved_commit, original.resolved_commit);
+    assert_eq!(replayed.removed_at.as_deref(), Some(at.as_str()));
+    assert!(replayed.work.is_settled());
+    assert_eq!(replayed.work.last_fence(), Some(fence));
+    assert!(store
+        .claim_workspace_work(&original.id, "successor", at, "9999-01-01T00:00:00Z".into())
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]
