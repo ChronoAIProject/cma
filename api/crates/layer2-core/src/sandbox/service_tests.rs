@@ -409,7 +409,7 @@ fn profile(
             runtime_image: None,
             cpu_millis: 1_000,
             memory_mib: 2_048,
-            nyxid_services: vec![ServiceId::new("profile-service")],
+            service_scopes: vec![ServiceId::new("profile-service")],
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,
@@ -869,7 +869,7 @@ async fn trigger_replay_precedes_zero_quota_and_changed_security_input_conflicts
         ProfileVisibility::Private,
         false,
     );
-    second_profile.draft.nyxid_services = vec![ServiceId::new("changed-security-reach")];
+    second_profile.draft.service_scopes = vec![ServiceId::new("changed-security-reach")];
     let second_reference = publish(&profiles, second_profile).await;
     let store = Arc::new(InMemorySandboxStore::default());
     let source = Arc::new(MutablePolicy(Mutex::new(policy(3, 1))));
@@ -1514,7 +1514,7 @@ async fn own_account_profiles_store_only_the_required_sign_in_state() {
     own_account.draft.model_access = ModelAccess::OwnCredentials;
     own_account
         .draft
-        .nyxid_services
+        .service_scopes
         .push(ServiceId::new("chrono-llm"));
     let reference = publish(&profiles, own_account).await;
     let mut subscription_policy = policy(3, 1);

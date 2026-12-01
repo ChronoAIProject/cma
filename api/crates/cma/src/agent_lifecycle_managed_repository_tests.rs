@@ -82,7 +82,7 @@ async fn managed_repository_waits_before_allocation_for_both_entry_points() {
             .unwrap();
         assert!(revision
             .content
-            .nyxid_services
+            .service_scopes
             .contains(&ServiceId::new(crate::trigger::GITHUB_SERVICE)));
 
         let pinned_commit = "a".repeat(40);
@@ -406,7 +406,7 @@ async fn public_repository_requires_qualified_image_and_pins_both_entry_points_b
         assert!(!sandbox
             .profile
             .content
-            .nyxid_services
+            .service_scopes
             .contains(&ServiceId::new("api-github")));
         let workspace = &sandbox.profile.content.workspace_profiles[0];
         let revision = profiles

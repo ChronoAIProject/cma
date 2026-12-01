@@ -9,6 +9,7 @@ mod agent_runtime;
 pub use agent_runtime::{HostedAgentOpenSettings, HostedAgentRuntime};
 hosted_backend! {
     bootstrap_runtime(BootstrapRuntimeRequest) -> BootstrapRuntimeResponse as Bootstrap;
+    bootstrap_prepared_runtime(BootstrapPreparedRuntimeRequest) -> BootstrapPreparedRuntimeResponse as BootstrapPrepared;
     initialize_workspace(InitializeWorkspaceRequest) -> InitializeWorkspaceResponse as InitializeWorkspace;
     remove_workspace(RemoveWorkspaceRequest) -> RemoveWorkspaceResponse as RemoveWorkspace;
     open_agent_complete(OpenAgentCompleteRequest) -> OpenAgentCompleteResponse as OpenComplete;

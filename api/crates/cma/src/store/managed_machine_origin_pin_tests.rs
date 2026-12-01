@@ -79,7 +79,7 @@ fn private_fixture(
         WorkspaceProfileRef::new(workspace_id, 1),
     )
     .unwrap();
-    let reaches = content.nyxid_services.clone();
+    let reaches = content.service_scopes.clone();
     let sandbox_id = SandboxId("sbx_machine_private_verify".into());
     let mut sandbox = Sandbox {
         id: sandbox_id.clone(),
@@ -200,7 +200,7 @@ fn verify_creation_accepts_private_machine_with_access_pin_and_no_initial_messag
     assert!(choice_sandbox
         .profile
         .content
-        .nyxid_services
+        .service_scopes
         .iter()
         .any(|service| service.as_str() == "api-github"));
     verify_creation(&choice_sandbox, &choice_row).unwrap();
