@@ -189,7 +189,12 @@ async fn segmented_interrupt_recovers_missing_receiver_and_cancels_exact_target_
         let recovering = harness.stored(&working.id).await;
         assert_eq!(recovering.status, AgentStatus::Working);
         assert_eq!(recovering.conversation.active_turn, Some(turn));
-        assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+        assert!(recovering.revision > working.revision);
+        assert!(
+            !layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&recovering)
+                .unwrap()
+                .recovery_eligible
+        );
         assert_eq!(
             probe.inputs().len(),
             1,
@@ -267,9 +272,12 @@ async fn segmented_interrupt_revalidates_target_turn_when_receiver_returns_after
 
         // First attempt schedules PublishConnection while receiver is missing.
         worker.run_scheduled(&control_id).await.unwrap();
-        assert_eq!(
-            harness.stored(&working.id).await.work.step,
-            AgentWorkStep::PublishConnection
+        let recovering = harness.stored(&working.id).await;
+        assert!(recovering.revision > working.revision);
+        assert!(
+            !layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&recovering)
+                .unwrap()
+                .recovery_eligible
         );
         // Receiver returns before deadline.
         harness.run(&working.id, SystemTime::now()).await;
@@ -382,7 +390,12 @@ async fn segmented_interrupt_exposes_queue_timeout_and_pending_recovery_when_rec
         let delay = worker.run_scheduled(&control_id).await.unwrap();
         assert!(delay >= Duration::from_millis(500) && delay <= Duration::from_secs(1));
         let recovering = harness.stored(&working.id).await;
-        assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+        assert!(recovering.revision > working.revision);
+        assert!(
+            !layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&recovering)
+                .unwrap()
+                .recovery_eligible
+        );
         assert_eq!(recovering.status, AgentStatus::Working);
         assert_eq!(recovering.conversation.active_turn, Some(turn));
 
@@ -442,7 +455,14 @@ async fn segmented_interrupt_exposes_queue_timeout_and_pending_recovery_when_rec
         let after_agent = harness.stored(&working.id).await;
         assert_eq!(after_agent.status, AgentStatus::Working);
         assert_eq!(after_agent.conversation.active_turn, Some(turn));
-        assert_eq!(after_agent.work.step, AgentWorkStep::PublishConnection);
+        assert_eq!(after_agent.revision, recovering.revision);
+        assert!(
+            !layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(
+                &after_agent
+            )
+            .unwrap()
+            .recovery_eligible
+        );
         assert!(harness
             .store
             .due_agent_work(&layer2_core::now_rfc3339(), 32)
