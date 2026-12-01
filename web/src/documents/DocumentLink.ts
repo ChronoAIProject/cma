@@ -44,5 +44,6 @@ export const DocumentLink = Link.extend({
   autolink: false,
   linkOnPaste: false,
   openOnClick: 'whenNotEditable',
-  HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' },
+  // Links inside contenteditable need an explicit tab stop.
+  HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank', tabindex: '0' },
 });

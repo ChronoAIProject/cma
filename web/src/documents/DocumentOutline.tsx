@@ -1,5 +1,51 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
+import type { EditorEvents } from '@tiptap/core';
+import type { Transaction } from '@tiptap/pm/state';
 import { useEditorState, type Editor } from '@tiptap/react';
+
+function usePreserveHeadingFocus(editor: Editor | null) {
+  useEffect(() => {
+    if (!editor) return;
+    const focusedHeadings = new WeakMap<Transaction, { element: HTMLElement; position: number }>();
+    const remember = ({ transaction, nextState }: EditorEvents['beforeTransaction']) => {
+      const { view } = editor;
+      const element = view.root.activeElement;
+      if (
+        view.state.doc === nextState.doc ||
+        !(element instanceof HTMLElement) ||
+        !element.matches('h1, h2, h3, h4, h5, h6') ||
+        !view.dom.contains(element)
+      )
+        return;
+      focusedHeadings.set(transaction, { element, position: view.posAtDOM(element, 0) });
+    };
+    const restore = ({ transaction, appendedTransactions }: EditorEvents['transaction']) => {
+      const focused = focusedHeadings.get(transaction);
+      focusedHeadings.delete(transaction);
+      // An editor update can replace the heading element. Restore focus only
+      // when the redraw removed that element and focus fell back to the page.
+      if (!focused || focused.element.isConnected) return;
+      const { view } = editor;
+      if (view.root.activeElement !== view.dom.ownerDocument.body) return;
+      let position = focused.position;
+      for (const change of [transaction, ...appendedTransactions]) {
+        const mapped = change.mapping.mapResult(position);
+        if (mapped.deleted) return;
+        position = mapped.pos;
+      }
+      const resolved = view.state.doc.resolve(position);
+      if (resolved.parent.type.name !== 'heading') return;
+      const heading = view.nodeDOM(resolved.before());
+      if (heading instanceof HTMLElement) heading.focus({ preventScroll: true });
+    };
+    editor.on('beforeTransaction', remember);
+    editor.on('transaction', restore);
+    return () => {
+      editor.off('beforeTransaction', remember);
+      editor.off('transaction', restore);
+    };
+  }, [editor]);
+}
 
 /** The editor's immutable document changes on edits, not on cursor movement. */
 export function DocumentOutline({
@@ -9,6 +55,7 @@ export function DocumentOutline({
   readonly editor: Editor | null;
   readonly open: boolean;
 }) {
+  usePreserveHeadingFocus(editor);
   const document = useEditorState({
     editor,
     selector: ({ editor: current }) => current?.state.doc,
