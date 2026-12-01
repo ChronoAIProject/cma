@@ -27,10 +27,10 @@ impl Supervisor {
             generation: self.config.generation,
             home_identity: self.config.home_identity.clone().ok_or_else(invalid)?,
         };
-        let observation = layer3_adapter::RuntimeLedgerObservation {
+        let observation = layer3_adapter::RuntimeLedgerObservation::new(
             runtime,
-            ledger: self.mutations.observation().await?,
-        };
+            self.mutations.observation().await?,
+        );
         observation.validate_for(&request).map_err(|_| invalid())?;
         Ok(observation)
     }
