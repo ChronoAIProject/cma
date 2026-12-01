@@ -44,8 +44,11 @@ fn scoped() -> Sandbox {
         },
         &basis,
         |kind| {
-            Ok(super::runtime_update_lifecycle_tests::successor(
-                &value, kind,
+            Ok(crate::sandbox::lifecycle_tests::lease(
+                value.operation_lease(),
+                "scoped-rotation-fixture",
+                kind,
+                NOW,
             ))
         },
     )
