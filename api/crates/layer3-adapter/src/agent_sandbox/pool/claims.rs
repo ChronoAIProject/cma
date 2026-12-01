@@ -33,7 +33,28 @@ impl AgentSandboxPools {
     /// Only call after storing the request. Name derives from logical Sandbox and
     /// generation, so a changed image/pool cannot allocate a second claim on retry.
     pub async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim> {
-        let desired = model::claim(&self.config, request)?;
+        self.claim_inner(request, None).await
+    }
+
+    pub(super) async fn claim_named(
+        &self,
+        request: &NativePoolClaimRequest,
+        allocation_key: &str,
+    ) -> Result<NativePoolClaim> {
+        self.claim_inner(request, Some(allocation_key)).await
+    }
+
+    async fn claim_inner(
+        &self,
+        request: &NativePoolClaimRequest,
+        allocation_key: Option<&str>,
+    ) -> Result<NativePoolClaim> {
+        let sandbox_id = &request.home.sandbox_id;
+        let sandbox_id = match allocation_key {
+            Some(key) => super::super::model::allocation_sandbox_id(key, sandbox_id)?,
+            None => sandbox_id,
+        };
+        let desired = model::claim_named(&self.config, request, sandbox_id)?;
         let name = desired.name_any();
         // Speculate only for native homes. Replay must not wait for policy:
         // dropping its pending read is safe because neither branch can write.
@@ -58,12 +79,21 @@ impl AgentSandboxPools {
         let actual = match observed.map_err(api_error)? {
             Some(actual) => actual,
             None => {
+                request.pool.spec.validate()?;
                 if let Some(policy) = policy {
                     policy?;
                 } else {
                     binding.await?;
                 }
-                permit = self.reserve_allocation(&allocation).await?;
+                permit = match (allocation_key, &self.admission) {
+                    (Some(key), Some(admission)) => {
+                        Some(admission.reserve_named(&allocation, key).await?)
+                    }
+                    (Some(_), None) => {
+                        return Err(unavailable("native claim admission is unavailable"))
+                    }
+                    (None, _) => self.reserve_allocation(&allocation).await?,
+                };
                 outcome = self.dispatch_outcome(permit.as_deref());
                 let created = create_observed(&self.claims, &desired, &mut outcome).await;
                 outcome.seal_audit().await?;
@@ -78,9 +108,20 @@ impl AgentSandboxPools {
             } else {
                 permit.as_deref()
             };
-            admission
-                .claimed(&allocation, &request.pool, confirmed)
-                .await?;
+            match allocation_key {
+                Some(key) => {
+                    admission
+                        .claimed_named(&allocation, key, &request.pool, confirmed)
+                        .await?
+                }
+                None => {
+                    admission
+                        .claimed(&allocation, &request.pool, confirmed)
+                        .await?
+                }
+            }
+        } else if allocation_key.is_some() {
+            return Err(unavailable("native claim admission is unavailable"));
         }
         Ok(receipt)
     }

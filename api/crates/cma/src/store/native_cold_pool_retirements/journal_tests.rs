@@ -8,7 +8,7 @@ use layer3_adapter::agent_sandbox::{
 };
 use layer3_adapter::HomeVolumeScope;
 use mongodb::{
-    bson::{doc, DateTime, Timestamp},
+    bson::{self, doc, DateTime, Timestamp},
     Database,
 };
 use serde_json::json;
@@ -98,6 +98,68 @@ async fn expire(store: &MongoColdPoolRetirements, lease: &SweepLease) {
         .unwrap();
 }
 
+const NAMESPACE: &str = "test";
+const VERSION_BEFORE_SEND: &str = "100";
+
+async fn admit(
+    store: &MongoColdPoolRetirements,
+    scope: &HomeVolumeScope,
+    lease: &SweepLease,
+    binding: &NativePoolBinding,
+    operation: ColdPoolOperation,
+    resource_version: &str,
+) -> Option<(String, ColdPoolMutation)> {
+    let key = store
+        .admit_dispatch(
+            scope,
+            lease,
+            binding,
+            operation,
+            NAMESPACE,
+            resource_version,
+        )
+        .await
+        .unwrap()?;
+    let request =
+        ColdPoolMutation::from_dispatch_key(binding, operation, NAMESPACE, resource_version, &key)
+            .unwrap();
+    Some((key, request))
+}
+
+async fn assert_persisted_dispatch(
+    store: &MongoColdPoolRetirements,
+    binding: &NativePoolBinding,
+    original_lease: &SweepLease,
+    key: &str,
+    request: &ColdPoolMutation,
+) {
+    let row = store
+        .rows
+        .find_one(doc! {"_id": store.identity(binding)})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("pending_mutation").unwrap(), request.audit_id);
+    assert_eq!(
+        row.get_document("mutation_dispatch_keys")
+            .unwrap()
+            .get_str(&request.audit_id)
+            .unwrap(),
+        key
+    );
+    let attempt: super::super::journal::Attempt = bson::deserialize_from_bson(
+        row.get_array("mutation_attempts")
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
+    assert_eq!(&attempt.request, request);
+    assert_eq!(attempt.lease_generation, original_lease.generation);
+    assert!(!attempt.settled);
+}
+
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set"]
 async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknowledgement() {
@@ -115,15 +177,32 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
         .unwrap()
         .unwrap();
 
-    let marker = mutation(ColdPoolOperation::MarkerPatch, &binding);
-    assert!(store
-        .authorize_mutation(&scope, &first, &binding, &marker)
-        .await
-        .unwrap());
-    assert!(!store
-        .authorize_mutation(&scope, &first, &binding, &marker)
-        .await
-        .unwrap());
+    let (marker_key, marker) = admit(
+        &store,
+        &scope,
+        &first,
+        &binding,
+        ColdPoolOperation::MarkerPatch,
+        VERSION_BEFORE_SEND,
+    )
+    .await
+    .unwrap();
+    assert_persisted_dispatch(&store, &binding, &first, &marker_key, &marker).await;
+    assert_eq!(marker.body["metadata"]["uid"], binding.uid);
+    assert_eq!(
+        marker.body["metadata"]["resourceVersion"],
+        VERSION_BEFORE_SEND
+    );
+    assert!(admit(
+        &store,
+        &scope,
+        &first,
+        &binding,
+        ColdPoolOperation::MarkerPatch,
+        VERSION_BEFORE_SEND,
+    )
+    .await
+    .is_none());
     assert!(!store.record(&row, Phase::Removing, false).await.unwrap());
     assert!(!store.marker_confirmed(&scope, &binding).await.unwrap());
     assert!(store
@@ -132,17 +211,31 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
         .unwrap());
     assert!(store.marker_confirmed(&scope, &binding).await.unwrap());
     assert!(store.record(&row, Phase::Removing, false).await.unwrap());
-    let template = mutation(ColdPoolOperation::TemplateDelete, &binding);
-    assert!(!store
-        .authorize_mutation(&scope, &first, &binding, &template)
-        .await
-        .unwrap());
+    assert!(admit(
+        &store,
+        &scope,
+        &first,
+        &binding,
+        ColdPoolOperation::TemplateDelete,
+        VERSION_BEFORE_SEND,
+    )
+    .await
+    .is_none());
 
-    let pool = mutation(ColdPoolOperation::PoolDelete, &binding);
-    assert!(store
-        .authorize_mutation(&scope, &first, &binding, &pool)
-        .await
-        .unwrap());
+    let (pool_key, pool) = admit(
+        &store,
+        &scope,
+        &first,
+        &binding,
+        ColdPoolOperation::PoolDelete,
+        "101",
+    )
+    .await
+    .unwrap();
+    assert_ne!(marker_key, pool_key);
+    assert_persisted_dispatch(&store, &binding, &first, &pool_key, &pool).await;
+    assert_eq!(pool.body["preconditions"]["uid"], binding.uid);
+    assert_eq!(pool.body["preconditions"]["resourceVersion"], "101");
     let inconclusive = response(504, None);
     assert!(!store
         .observe_mutation(&scope, &binding, &pool, inconclusive.clone())
@@ -161,19 +254,29 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
         .await
         .unwrap()
         .is_some());
-    assert!(!store
-        .authorize_mutation(&scope, &first, &binding, &pool)
-        .await
-        .unwrap());
-    assert!(!store
-        .authorize_mutation(
+    for lease in [&first, &successor] {
+        assert!(admit(
+            &store,
             &scope,
-            &successor,
+            lease,
             &binding,
-            &mutation(ColdPoolOperation::PoolDelete, &binding)
+            ColdPoolOperation::PoolDelete,
+            "101",
         )
         .await
-        .unwrap());
+        .is_none());
+    }
+    assert!(admit(
+        &store,
+        &scope,
+        &successor,
+        &binding,
+        ColdPoolOperation::PoolDelete,
+        "102",
+    )
+    .await
+    .is_none());
+    assert_persisted_dispatch(&store, &binding, &first, &pool_key, &pool).await;
     assert!(!store
         .confirm_absence(&scope, &binding, ColdPoolOperation::PoolDelete)
         .await
@@ -197,14 +300,20 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
         receipt["attempts"][1]["initial_observation_sha256"],
         inconclusive.body_sha256
     );
-    assert!(!store
-        .authorize_mutation(&scope, &successor, &binding, &template)
-        .await
-        .unwrap());
+    assert!(admit(
+        &store,
+        &scope,
+        &successor,
+        &binding,
+        ColdPoolOperation::TemplateDelete,
+        VERSION_BEFORE_SEND,
+    )
+    .await
+    .is_none());
     // A late trusted response can attach across takeover without authorizing another send.
     let mut wrong_request = pool.clone();
-    wrong_request.resource_version = "101".into();
-    wrong_request.body["preconditions"]["resourceVersion"] = json!("101");
+    wrong_request.resource_version = "102".into();
+    wrong_request.body["preconditions"]["resourceVersion"] = json!("102");
     assert!(!store
         .observe_mutation(&scope, &binding, &wrong_request, response(200, None))
         .await
@@ -263,20 +372,32 @@ async fn cold_journal_holds_lost_marker_and_prejournal_rows() {
         .await
         .unwrap()
         .unwrap();
-    let rejected = mutation(ColdPoolOperation::MarkerPatch, &binding);
-    assert!(store
-        .authorize_mutation(&scope, &lease, &binding, &rejected)
-        .await
-        .unwrap());
+    let (rejected_key, rejected) = admit(
+        &store,
+        &scope,
+        &lease,
+        &binding,
+        ColdPoolOperation::MarkerPatch,
+        VERSION_BEFORE_SEND,
+    )
+    .await
+    .unwrap();
     assert!(!store
         .observe_mutation(&scope, &binding, &rejected, response(409, None))
         .await
         .unwrap());
-    let pending = mutation(ColdPoolOperation::MarkerPatch, &binding);
-    assert!(store
-        .authorize_mutation(&scope, &lease, &binding, &pending)
-        .await
-        .unwrap());
+    let (pending_key, pending) = admit(
+        &store,
+        &scope,
+        &lease,
+        &binding,
+        ColdPoolOperation::MarkerPatch,
+        "102",
+    )
+    .await
+    .unwrap();
+    assert_ne!(rejected_key, pending_key);
+    assert_persisted_dispatch(&store, &binding, &lease, &pending_key, &pending).await;
     assert!(!store
         .observe_mutation(&scope, &binding, &rejected, response(200, Some("101")))
         .await
@@ -299,15 +420,16 @@ async fn cold_journal_holds_lost_marker_and_prejournal_rows() {
         )
         .await
         .unwrap();
-    assert!(!store
-        .authorize_mutation(
-            &scope,
-            &lease,
-            &legacy,
-            &mutation(ColdPoolOperation::MarkerPatch, &legacy)
-        )
-        .await
-        .unwrap());
+    assert!(admit(
+        &store,
+        &scope,
+        &lease,
+        &legacy,
+        ColdPoolOperation::MarkerPatch,
+        VERSION_BEFORE_SEND,
+    )
+    .await
+    .is_none());
     assert!(!store.record(&row, Phase::Removing, false).await.unwrap());
     let revoked = authorization(&db, &scope, 2, "discovery").await;
     let receipt = store

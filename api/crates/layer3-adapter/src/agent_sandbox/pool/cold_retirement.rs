@@ -118,16 +118,25 @@ impl AgentSandboxPools {
             .resource_version()
             .filter(|version| !version.is_empty())
             .ok_or_else(|| rejected("cold pool has no resource version"))?;
-        if !self.close_admission(binding).await? || !guard.allows(binding).await? {
+        if !self.close_admission(binding).await? {
             return Ok(false);
         }
+        let operation = ColdPoolOperation::MarkerPatch;
+        let namespace = &self.config.namespace;
+        let Some(key) = guard
+            .admit_dispatch(binding, operation, namespace, &version)
+            .await?
+        else {
+            return Ok(false);
+        };
         if !cold_mutation::send(
             &self.pools,
             guard,
             binding,
-            ColdPoolOperation::MarkerPatch,
-            &self.config.namespace,
+            operation,
+            namespace,
             &version,
+            &key,
         )
         .await?
         {
