@@ -13,7 +13,57 @@ use crate::store::agents::agent_replacement_fields;
 
 const STARTUP_HOLD: &str = "startup_runtime_hold";
 
+pub(super) fn binding(
+    agent: &Agent,
+) -> Option<&layer2_core::sandbox::agent_io::TriggerFirstMessageBinding> {
+    agent
+        .conversation
+        .first_message
+        .as_ref()
+        .and_then(|first| first.common_binding.as_ref())
+}
+
+pub(super) async fn matches_agent_record(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    current: &Agent,
+    expected: &Agent,
+) -> Result<bool, ApplyError> {
+    // Custody is checked under the numbered fence. The first-message binding
+    // also lives outside the serialized Agent and has its own permanent row.
+    Ok(
+        record_bson(current).map_err(invalid)? == record_bson(expected).map_err(invalid)?
+            && binding_matches(store, scope, current, expected).await?,
+    )
+}
+
+async fn binding_matches(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    current: &Agent,
+    expected: &Agent,
+) -> Result<bool, ApplyError> {
+    if binding(current) != binding(expected) {
+        return Ok(false);
+    }
+    let receipt =
+        crate::store::trigger_first_messages::require_receipt(store, current, scope.session())
+            .await?;
+    Ok(receipt.as_ref() == binding(expected))
+}
+
 impl Rollback<'_> {
+    pub(super) async fn matches_claimed_agent(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &mut TransactionScope<'_>,
+        row: &Document,
+        current: &Agent,
+    ) -> Result<bool, ApplyError> {
+        Ok(matches_startup_record(row, current, self.claim)?
+            && binding_matches(store, scope, current, &self.claim.agent).await?)
+    }
+
     pub(super) fn purge_plan(&self) -> Result<ReservedPurge, ApplyError> {
         let lease = &self.context.lease;
         let QuiescenceTarget::AgentSlot { boot_id, .. } = &self.context.quiescence_target else {
@@ -123,7 +173,9 @@ impl Rollback<'_> {
         };
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = read_agent(&row)?;
-        if !self.matches_agent_record(&current)?
+        if !self
+            .matches_claimed_agent(store, scope, &row, &current)
+            .await?
             || !self.pin_hierarchy(store, scope, &current).await?
         {
             return Ok(TransitionOutcome::Superseded);
@@ -202,21 +254,58 @@ impl MongoAgentStartupCustody {
         match commit_transaction(session).await {
             CommitOutcome::Committed => Ok(Confirmed::Applied(())),
             CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
-            CommitOutcome::Unknown(error) => {
-                let exact = store
-                    .agents
-                    .find_one(expected)
-                    .read_concern(mongodb::options::ReadConcern::majority())
-                    .await
-                    .map_err(unavailable)?;
-                if exact.is_some() {
-                    Ok(Confirmed::Replayed(()))
-                } else {
-                    Err(unavailable(error))
-                }
-            }
+            CommitOutcome::Unknown(error) => self
+                .reconcile_startup_hold(claim, &expected, scope_is_current)
+                .await?
+                .ok_or_else(|| unavailable(error)),
             CommitOutcome::Failed(error) => Err(unavailable(error)),
         }
+    }
+}
+
+impl MongoAgentStartupCustody {
+    pub(crate) async fn reconcile_startup_hold(
+        &self,
+        claim: &AgentStartupClaim,
+        expected: &Document,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Confirmed<()>>, SandboxStoreError> {
+        let store = &self.store;
+        let mut session = store.client.start_session().await.map_err(unavailable)?;
+        let mut scope = TransactionScope::start(&mut session)
+            .await
+            .map_err(unavailable)?;
+        let outcome = async {
+            match scope
+                .check_lifecycle_fence(&store.agents, claim.agent.id.as_str(), claim.lease.op_fence)
+                .await?
+            {
+                FenceCheck::StaleFence => return Ok(Some(Confirmed::StaleFence)),
+                FenceCheck::Superseded => return Ok(Some(Confirmed::Superseded)),
+                FenceCheck::Current => {}
+            }
+            if !scope_is_current() {
+                return Ok(Some(Confirmed::Superseded));
+            }
+            let row = scope.find_one(&store.agents, expected.clone()).await?;
+            Ok::<_, ApplyError>(
+                row.filter(|row| row.get(STARTUP_HOLD) == expected.get(STARTUP_HOLD))
+                    .map(|_| Confirmed::Replayed(())),
+            )
+        }
+        .await;
+        let session = scope.release();
+        if matches!(outcome, Ok(Some(Confirmed::Replayed(())))) {
+            return match commit_transaction(session).await {
+                CommitOutcome::Committed if scope_is_current() => Ok(Some(Confirmed::Replayed(()))),
+                CommitOutcome::Committed => Ok(Some(Confirmed::Superseded)),
+                CommitOutcome::Retry(error)
+                | CommitOutcome::Unknown(error)
+                | CommitOutcome::Failed(error) => Err(unavailable(error)),
+            };
+        }
+        session.abort_guarded().await.map_err(unavailable)?;
+        outcome.map_err(ApplyError::into_store)
     }
 }
 
@@ -242,7 +331,9 @@ impl Rollback<'_> {
             return Ok(Confirmed::Superseded);
         };
         let current = read_agent(&row)?;
-        if !self.matches_agent_record(&current)?
+        if !self
+            .matches_claimed_agent(store, scope, &row, &current)
+            .await?
             || !self.pin_hierarchy(store, scope, &current).await?
         {
             return Ok(Confirmed::Superseded);

@@ -200,20 +200,7 @@ impl MongoSandboxStore {
         let epoch = crate::store::sandbox_mongo::record_bson(&receiver_epoch).map_err(invalid)?;
         let unclaimed = original.owner_member == agents::STARTUP_UNCLAIMED;
         let lease = if unclaimed {
-            // The first assignment keeps the fence written by Phase A.
-            if original.op_fence != 1 || original.phase != OpExecPhase::Executing {
-                return Err(invalid("invalid unclaimed startup lease"));
-            }
-            let mut lease = ActiveOpLease::successor(
-                None,
-                original.op_id,
-                MajorOpKind::StartAgent,
-                scope.member_instance_id.to_owned(),
-                now_ms,
-            )
-            .ok_or_else(|| invalid("invalid startup custody"))?;
-            lease.deadline_at_ms = original.deadline_at_ms;
-            lease
+            assign_startup_member(original, scope.member_instance_id, now_ms)?
         } else if original.owner_member == scope.member_instance_id {
             original
                 .reacquire_expired(now_ms)
@@ -297,6 +284,27 @@ impl MongoSandboxStore {
             first_command_hold: first.hold,
         }))
     }
+}
+
+fn assign_startup_member(
+    mut admitted: ActiveOpLease,
+    holder: &str,
+    now_ms: i64,
+) -> Result<ActiveOpLease, GuardedWriteError> {
+    // Fresh admission and recovered startup both reserve an operation and fence
+    // before any member owns the row.
+    if admitted.op_fence == 0
+        || admitted.op_fence != admitted.originating_fence()
+        || admitted.phase != OpExecPhase::Executing
+    {
+        return Err(invalid("invalid unclaimed startup lease"));
+    }
+    let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).map_err(invalid)?;
+    admitted.lease_until_ms = now_ms
+        .checked_add(lease_ms)
+        .ok_or_else(|| invalid("invalid startup custody"))?;
+    admitted.owner_member = holder.to_owned();
+    Ok(admitted)
 }
 
 fn guard_error(error: impl std::fmt::Display) -> AgentWorkClaimError {
@@ -462,3 +470,6 @@ impl MongoSandboxStore {
         Err(SandboxStoreError::Conflict.into())
     }
 }
+
+#[cfg(test)]
+mod tests;

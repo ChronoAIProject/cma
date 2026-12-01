@@ -39,7 +39,7 @@ async fn fixture_with_settings(
     Arc<transport::Journal>,
     tokio::task::JoinHandle<()>,
 ) {
-    let mut h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     h.now = SystemTime::now();
     let admitted = h
         .admit_with_first_message(
