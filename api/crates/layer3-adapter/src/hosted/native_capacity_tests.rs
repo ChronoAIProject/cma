@@ -66,20 +66,23 @@ async fn native_pool_measurements_distinguish_idle_cache_from_busy_checkout() {
 
 #[tokio::test]
 async fn session_reserve_does_not_bypass_a_busy_control_lane_for_authorized_close() {
+    use crate::hosted::HostedMutation;
     use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
     let (fixture, handles, mut held) = session_reserve::busy_fixture(2).await;
     let authority = TestAuthority::new(7);
-    let request = RequestFrame::CloseAgent(crate::wire::FencedRequest::new(
-        7,
-        crate::AgentCloseRequest::new("close-held-native-agent", crate::AgentSlot::new("agent-1")),
-    ));
+    let HostedMutation::Stop(mut stop) = close_lane::close_request(7) else {
+        unreachable!("close fixture must supply a StopAgent request");
+    };
+    stop.provenance.as_mut().unwrap().runtime.sandbox_id = "sandbox-0".into();
+    let operation = stop.request.rt_op_id.clone();
+    let request = HostedMutation::Stop(stop);
     let mut close = Box::pin(scope(
         authority.clone(),
-        fixture.transport.exchange(&handles[0], request),
+        fixture.transport.exchange_mutation(&handles[0], &request),
     ));
-    // This records a pre-existing activation limit, not a control-SLO pass:
-    // ownership negotiation succeeds, but CloseAgent still waits on Control.
+    // Without the dedicated close lane, the ownership reserve admits
+    // negotiation while StopAgent still waits for a Control connection.
     assert!(tokio::time::timeout(Duration::from_secs(1), close.as_mut())
         .await
         .is_err());
@@ -92,7 +95,7 @@ async fn session_reserve_does_not_bypass_a_busy_control_lane_for_authorized_clos
         .lock()
         .unwrap()
         .iter()
-        .any(|request| request.contains("close-held-native-agent")));
+        .any(|request| request.contains(operation.as_str())));
     drop(close);
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 18);
     session_reserve::finish(&fixture, handles, held).await;
