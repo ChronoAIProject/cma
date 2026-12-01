@@ -148,6 +148,7 @@ export function Operations({
         {selectedView.id === 'warm_pools' ? <WarmPools client={client} /> : null}
         {selectedView.id === 'activity' ? (
           <Activity
+            key={principal.cacheKey}
             client={client}
             canSearchActors={capabilities.includes('read_user_directory')}
           />

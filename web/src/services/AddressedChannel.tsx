@@ -5,7 +5,13 @@ import { ChannelMap } from './ChannelMap';
 import { NodeInspector } from './NodeInspector';
 import { ChannelNodeTests } from './ChannelNodeTests';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
-import { channelNodes, selectionKey, type ChannelSelection } from './channelTopology';
+import {
+  channelNodes,
+  currentSelection,
+  producerLayoutChanged,
+  selectionKey,
+  type ChannelSelection,
+} from './channelTopology';
 import { ChannelActivityView } from './ChannelActivity';
 import { ChannelActivityPreview } from './ChannelActivityPreview';
 import { useChannelActivity } from './useChannelActivity';
@@ -36,18 +42,27 @@ export function AddressedChannel({
   const [editorSelection, setEditorSelection] = useState<
     Exclude<ChannelSelection, { kind: 'toolsets' }>
   >({ kind: 'channel' });
+  const [editorLayout, setEditorLayout] = useState({ channel, generation: 0 });
+  if (editorLayout.channel !== channel) {
+    // Source drafts use array positions. Retire them if a saved slot moves or
+    // changes identity, while preserving an ordinary save or append.
+    const changed = producerLayoutChanged(editorLayout.channel, channel);
+    setEditorLayout({ channel, generation: editorLayout.generation + Number(changed) });
+  }
   const current = channel;
   const activity = useChannelActivity(current.channel_id, session.subject, active);
   const nodes = channelNodes(current);
   const editable = can(session, 'channels:update');
+  const candidate = currentSelection(current, selection);
   const newProducer =
-    editable && selection.kind === 'producer' && selection.index === nodes.producers.length;
+    editable && candidate.kind === 'producer' && candidate.index === nodes.producers.length;
   const exists =
-    selection.kind === 'channel' ||
-    selection.kind === 'toolsets' ||
+    candidate.kind === 'channel' ||
+    candidate.kind === 'toolsets' ||
     newProducer ||
-    [...nodes.producers, ...nodes.consumers].some((node) => node.key === selectionKey(selection));
-  const selected: ChannelSelection = exists ? selection : { kind: 'channel' };
+    [...nodes.producers, ...nodes.consumers].some((node) => node.key === selectionKey(candidate));
+  const selected: ChannelSelection = exists ? candidate : { kind: 'channel' };
+  const retainedEditorSelection = currentSelection(current, editorSelection);
   return (
     <div className="channel-workspace">
       <ChannelMap
@@ -118,10 +133,11 @@ export function AddressedChannel({
       >
         {editable ? (
           <ChannelEditor
+            key={editorLayout.generation}
             active={active && inspecting}
             writable={writable}
             channel={current}
-            section={selected.kind === 'toolsets' ? editorSelection : selected}
+            section={selected.kind === 'toolsets' ? retainedEditorSelection : selected}
             denied={denied}
             onDone={(updated) => {
               onChanged(updated);

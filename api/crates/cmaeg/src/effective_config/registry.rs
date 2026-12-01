@@ -1,7 +1,7 @@
 use std::{sync::OnceLock, time::Duration};
 
 use cma_effective_config::{
-    Descriptor, Protected,
+    Descriptor, Labels, Protected,
     ReadPhase::{Conditional, Startup},
     Registry,
     Scope::Serve,
@@ -16,6 +16,7 @@ pub(crate) use runtime::*;
 
 cma_effective_config::settings! {
     CORE {
+        pub(crate) CMAEG_RUNTIME_SWITCH_SOURCE: Labels = Setting::labels("CMAEG_RUNTIME_SWITCH_SOURCE", Serve, Startup, &["environment", "platform"]);
         pub(crate) RUST_LOG: Protected = Setting::protected("RUST_LOG", Serve, Startup);
         pub(crate) CMAEG_NYXID_TURN_TRACE_ENABLED: bool = Setting::boolean("CMAEG_NYXID_TURN_TRACE_ENABLED", Serve, Startup);
         pub(crate) CMAEG_LISTEN: Protected = Setting::protected("CMAEG_LISTEN", Serve, Startup);
@@ -32,10 +33,8 @@ cma_effective_config::settings! {
         pub(crate) CMAEG_CONTEXT_DIAGNOSTICS_ENABLED: bool = Setting::boolean("CMAEG_CONTEXT_DIAGNOSTICS_ENABLED", Serve, Startup);
         pub(crate) HTTP_PORT: u64 = Setting::unsigned("http_listener_port", Serve, Startup).as_effect().with_dependencies(&["CMAEG_LISTEN"]);
         pub(crate) METRICS_PORT: u64 = Setting::unsigned("metrics_listener_port", Serve, Startup).as_effect().with_dependencies(&["CMAEG_METRICS_LISTEN"]);
-        pub(crate) DISCORD_MEDIA_EDITS: bool = Setting::boolean("discord_media_card_edits", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_DISCORD_MEDIA_CARD_EDITS_ENABLED", "CMAEG_DISCORD_CARD_EDITS_ENABLED"]);
-        pub(crate) DISCORD_MEDIA_REPLACEMENTS: bool = Setting::boolean("discord_media_card_replacements", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_DISCORD_MEDIA_CARD_REPLACEMENTS_ENABLED", "discord_media_card_edits"]);
+        pub(crate) DISCORD_MEDIA_EDITS: bool = Setting::boolean("discord_media_card_edits", Serve, Startup).as_effect();
+        pub(crate) DISCORD_MEDIA_REPLACEMENTS: bool = Setting::boolean("discord_media_card_replacements", Serve, Startup).as_effect();
     }
 }
 

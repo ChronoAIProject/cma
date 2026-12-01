@@ -6,6 +6,13 @@ impl ControlPlaneComposition {
         stores: Arc<MongoStores>,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
+        let (runtime_switch_routes, runtime_switch_refresh) =
+            crate::runtime_policy::Refresh::compose(
+                stores.runtime_switch_database(),
+                config.runtime_policy(),
+                config.runtime_switch_writes,
+            )
+            .await?;
         let creation_outcomes = creation_outcomes::open(config, &stores).await?;
         let (deletions, standing) = account_deletion::compose(config, &stores).await?;
         let activity = ActivityService::new(stores.activity.clone());
@@ -170,7 +177,7 @@ impl ControlPlaneComposition {
             hierarchy,
             Arc::clone(&operations),
         )
-        .with_concurrent_detail_enrichment(config.features.concurrent_sandbox_detail_enrichment)
+        .with_runtime_policy(config.runtime_policy())
         .with_runtime_updates(runtime.updates)
         .with_retained_recovery(runtime.recovery)
         .with_retained_reopening(runtime.reopen)
@@ -375,7 +382,8 @@ impl ControlPlaneComposition {
             .merge(responses_v2)
             .merge(projections.agent_events_router(config.features, sandbox_lifecycle.updates()))
             .merge(trigger_routes)
-            .merge(layer1_public::rest::admin::router(admin));
+            .merge(layer1_public::rest::admin::router(admin))
+            .merge(runtime_switch_routes);
         let resource_routes =
             routes::resource_budgets(resource_routes, &bindings, config, &limits)?;
         let resource_routes = suggestion_control::routes(
@@ -445,6 +453,7 @@ impl ControlPlaneComposition {
         Ok(Self {
             creation_outcomes,
             activity_worker,
+            runtime_switch_refresh,
             workers,
             document_reclaimer,
             worker_observations: runtime::worker_observations(config, &stores),

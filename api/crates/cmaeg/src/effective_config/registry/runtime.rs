@@ -74,17 +74,16 @@ cma_effective_config::settings! {
         pub(crate) WHATSAPP_FLOW_WRITES: bool = Setting::boolean("whatsapp_flow_writes", Serve, Startup).as_effect()
             .with_dependencies(&["CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED", "CMAEG_ROUTED_ADMISSION_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED"]);
         pub(crate) LARK_CONTROLS: bool = Setting::boolean("native_lark_controls", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_LARK_CONTROLS_ENABLED", "CMAEG_NATIVE_LARK_INTAKE_ENABLED", "CMAEG_ROUTED_ADMISSION_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED"]);
+            .with_dependencies(&["CMAEG_ROUTED_ADMISSION_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED"]);
         pub(crate) LARK_THREAD_START: bool = Setting::boolean("native_lark_thread_start", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_LARK_THREAD_START_ENABLED", "CMAEG_NATIVE_LARK_INTAKE_ENABLED", "CMAEG_ROUTED_ADMISSION_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED"]);
+            .with_dependencies(&["CMAEG_NATIVE_LARK_THREAD_START_ENABLED", "CMAEG_ROUTED_ADMISSION_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED"]);
         pub(crate) TELEGRAM_INGRESS_EFFECTS: bool = Setting::boolean("telegram_ingress_effects", Serve, Startup).as_effect()
             .with_dependencies(&["CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED", "CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED"]);
         pub(crate) LARK_MEDIA_CONTROLS: bool = Setting::boolean("lark_media_controls", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_LARK_MEDIA_CONTROLS_ENABLED", "native_lark_controls"]);
+            .with_dependencies(&["native_lark_controls"]);
         pub(crate) WHATSAPP_STRUCTURED_REPLIES: bool = Setting::boolean("whatsapp_structured_replies", Serve, Startup).as_effect()
             .with_dependencies(&["CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED", "CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED"]);
-        pub(crate) DISCORD_EFFECTS_ISSUANCE: bool = Setting::boolean("discord_effects_issuance", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED", "CMAEG_NATIVE_DISCORD_EDITS_ENABLED", "CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED"]);
+        pub(crate) DISCORD_EFFECTS_ISSUANCE: bool = Setting::boolean("discord_effects_issuance", Serve, Startup).as_effect();
         pub(crate) CUSTOM_DURABLE_EXECUTION: bool = Setting::boolean("custom_durable_execution", Serve, Startup).as_effect()
             .with_dependencies(&["CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED", "CMAEG_ROUTED_ADMISSION_ENABLED", "CMAEG_MULTI_CONSUMER_WRITES_ENABLED"]);
         pub(crate) TELEGRAM_TOPIC_CREATION: bool = Setting::boolean("telegram_topic_creation", Serve, Startup).as_effect()
@@ -93,7 +92,6 @@ cma_effective_config::settings! {
             .with_dependencies(&["CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED", "CMAEG_ROUTED_RECOVERY_ENABLED", "CMAEG_ROUTED_ADMISSION_ENABLED"]);
         pub(crate) TELEGRAM_GENERAL_TOPIC_LIFECYCLE: bool = Setting::boolean("telegram_general_topic_lifecycle", Serve, Startup).as_effect()
             .with_dependencies(&["CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED", "telegram_topic_lifecycle"]);
-        pub(crate) DISCORD_THREAD_LIFECYCLE: bool = Setting::boolean("discord_thread_lifecycle", Serve, Startup).as_effect()
-            .with_dependencies(&["CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED"]);
+        pub(crate) DISCORD_THREAD_LIFECYCLE: bool = Setting::boolean("discord_thread_lifecycle", Serve, Startup).as_effect();
     }
 }

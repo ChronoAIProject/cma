@@ -75,6 +75,8 @@ export const operatorDispatch: Record<string, Dispatch> = {
     client.admin.configureWarmPool(body, command),
   'PUT /api/v1/admin/warm-pools/{id}': ({ client, param, body }) =>
     client.admin.resizeWarmPool(param('id'), body),
+  'POST /api/v1/admin/warm-pools/{id}/reconcile': ({ client, param, body }) =>
+    client.admin.reconcileWarmPool(param('id'), body),
   'GET /api/v1/admin/activity': ({ client, options }) => client.admin.listActivity(options),
   'GET /api/v1/admin/activity/actors': ({ client, query }) =>
     client.admin.searchActivityActors(query.get('q') ?? ''),

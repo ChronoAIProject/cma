@@ -137,3 +137,7 @@ pub(crate) fn channel_create_fence_required() -> Result<bool, ConfigError> {
 pub(crate) fn channel_mutation_custody_enabled() -> Result<bool, ConfigError> {
     super::routing::write_flag("CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED")
 }
+
+pub(crate) fn channel_update_receipts_enabled() -> Result<bool, ConfigError> {
+    routing::write_flag("CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED")
+}

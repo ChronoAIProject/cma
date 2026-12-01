@@ -47,6 +47,27 @@ impl AgentCommandStore for InMemorySandboxStore {
         Ok(records)
     }
 
+    #[cfg(feature = "test-support")]
+    async fn command_review_page(
+        &self,
+        _agent: &crate::AgentId,
+        _owner: &crate::SubjectId,
+        after: u64,
+        limit: usize,
+    ) -> Result<crate::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+        if after > i64::MAX as u64
+            || !(1..=crate::sandbox::agent_io::MAX_COMMAND_REVIEW_PAGE).contains(&limit)
+        {
+            return Err(CommandLedgerError::Invalid);
+        }
+        // The test store has no retained reconciliation park records. Mongo
+        // contract tests cover the projection of real parked commands.
+        Ok(crate::sandbox::store::Page {
+            items: Vec::new(),
+            next: None,
+        })
+    }
+
     async fn cancel_queued_response(
         &self,
         request: crate::sandbox::agent_io::QueuedCancellationReservation,

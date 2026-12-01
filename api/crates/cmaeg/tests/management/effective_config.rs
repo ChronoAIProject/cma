@@ -5,6 +5,7 @@ pub(super) const PATH: &str = "/v1/admin/effective-config";
 const PREFIX: &str =
     r#"{"event":"effective_config","level":"INFO","target":"cma_effective_config","payload":"#;
 const CANARY: &str = "fixture-private-setting-canary";
+const RUNTIME_SWITCH_SOURCE: &str = "CMAEG_RUNTIME_SWITCH_SOURCE";
 const AUTHORITY_BACKOFF: &str = "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED";
 
 #[tokio::test]
@@ -77,9 +78,13 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
             .env("CMAEG_ACK_TEXT", CANARY);
         let explicit_backoff = trace_on == "true";
         if explicit_backoff {
-            command.env(AUTHORITY_BACKOFF, "true");
+            command
+                .env(AUTHORITY_BACKOFF, "true")
+                .env(RUNTIME_SWITCH_SOURCE, "environment");
         } else {
-            command.env_remove(AUTHORITY_BACKOFF);
+            command
+                .env_remove(AUTHORITY_BACKOFF)
+                .env_remove(RUNTIME_SWITCH_SOURCE);
         }
         let log_path = files.dir.join(format!("effective-{trace_on}.log"));
         let gateway = EphemeralGateway::start(command, &log_path).await;
@@ -129,12 +134,13 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
             row("settings", "CMAEG_NATIVE_DISCORD_ENABLED")["value"],
             false
         );
+        let source = if trace_on == "true" { "env" } else { "default" };
+        let runtime_switch_source = row("settings", RUNTIME_SWITCH_SOURCE);
+        assert_eq!(runtime_switch_source["value"], "environment");
+        assert_eq!(runtime_switch_source["source"], source);
         let backoff = row("settings", AUTHORITY_BACKOFF);
         assert_eq!(backoff["value"], explicit_backoff);
-        assert_eq!(
-            backoff["source"],
-            if explicit_backoff { "env" } else { "default" }
-        );
+        assert_eq!(backoff["source"], source);
     }
     nyxid.close().await;
     cma.close().await;

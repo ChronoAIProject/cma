@@ -106,6 +106,16 @@ impl OrganizationAuthority for Authority {
 }
 #[async_trait::async_trait]
 impl AgentCommandAdmissionAuthority for Authority {
+    async fn control_receipt_authority(
+        &self,
+        caller: &CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        self.command_admission_authority(caller, credential, owner)
+            .await
+    }
+
     async fn command_admission_authority(
         &self,
         caller: &CallerContext,
@@ -188,7 +198,8 @@ where
         layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
         commands,
         services.reads(),
-    );
+    )
+    .with_control_receipt_lookup(true);
     if let Some(bindings) = bindings {
         responses = responses.with_bindings(bindings);
     }

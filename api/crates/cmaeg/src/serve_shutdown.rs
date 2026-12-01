@@ -70,18 +70,6 @@ pub(super) struct Drain {
     pub delivery_engine: crate::delivery::engine::DeliveryEngine,
 }
 impl Drain {
-    pub(super) async fn on_signal(
-        self,
-        control: crate::replicas::drain::Control,
-        started: tokio::sync::oneshot::Sender<std::time::Instant>,
-    ) {
-        tokio::select! {
-            _ = wait_for_shutdown_signal() => control.start(),
-            _ = control.requested() => {}
-        }
-        let _ = started.send(self.run().await);
-    }
-
     pub async fn run(mut self) -> std::time::Instant {
         self.tracker.start_draining();
         let deadline = std::time::Instant::now() + self.drain_timeout;
