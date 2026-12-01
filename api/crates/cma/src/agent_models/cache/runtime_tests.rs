@@ -113,8 +113,14 @@ async fn support_failure_timeout_unknown_boot_and_disabled_cache_do_not_reuse_su
     assert_eq!(probe.calls.load(Ordering::SeqCst), 3);
     let mut unbound = root.clone();
     unbound.runtime.as_mut().unwrap().boot_id = None;
-    assert!(support.supported(&unbound).await);
-    assert!(support.supported(&unbound).await);
+    assert_eq!(
+        support.observe(&unbound).await.unwrap(),
+        ModelRuntimeStatus::Unknown
+    );
+    assert_eq!(
+        support.observe(&unbound).await.unwrap(),
+        ModelRuntimeStatus::Unknown
+    );
     assert_eq!(probe.calls.load(Ordering::SeqCst), 5);
     let disabled = CachedModelSupport::wrap(probe.clone(), false);
     assert!(disabled.supported(&root).await);
@@ -222,13 +228,19 @@ async fn model_list_preserves_runtime_capacity_and_retries_the_same_binding() {
         assert_eq!(headers[header::CONTENT_TYPE], "application/problem+json");
         assert_eq!(headers[header::RETRY_AFTER], "1");
         assert_eq!(body["code"], "runtime_request_capacity_exhausted");
+        assert_eq!(body["component"], "runtime");
+        assert_eq!(body["retryable"], true);
 
         *probe.status.lock().unwrap() = Ok(status);
         let (http_status, _, body) = list_models(&router, &owner, &agent).await;
         assert_eq!(http_status, StatusCode::OK);
         assert_eq!(
-            body,
-            json!({"models":[{"id":"fixture-model","label":"Fixture Model","available":true}]})
+            body["models"],
+            json!([{"id":"fixture-model","label":"Fixture Model","available":boot_known}])
+        );
+        assert_eq!(
+            body["runtime"]["status"],
+            if boot_known { "supported" } else { "unknown" }
         );
         assert_eq!(probe.calls.load(Ordering::SeqCst), 2);
     }

@@ -10,6 +10,7 @@ publish = false
 test-support = []
 
 [dependencies]
+cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
 cma-service-migrations = { path = "../cma-service-migrations" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }

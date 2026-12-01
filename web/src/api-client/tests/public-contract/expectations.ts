@@ -396,6 +396,11 @@ export function expectedProjection(fixture: ContractCase): unknown {
     };
   }
   if (fixture.response.bodyKind === 'empty') return undefined;
+  if (fixture.operation === 'GET /api/v1/agents/{id}/models') {
+    const { models } = fixture.response.body as Record<string, unknown>;
+    // Older clients project the list even when the server supplies discovery metadata.
+    return { models };
+  }
   if (fixture.operation === 'GET /auth/session' && fixture.response.status === 401) {
     // The wire also advertises silent sign-in for the web client's own
     // browser flow; the SDK's signed-out projection deliberately omits it.
