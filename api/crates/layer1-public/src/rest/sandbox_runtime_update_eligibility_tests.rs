@@ -1,23 +1,8 @@
 use super::*;
+use crate::rest::sandbox_runtime_update::{SandboxRuntimeUpdateStatus, SandboxRuntimeUpdateView};
 
 #[tokio::test]
-async fn runtime_view_reports_daily_eligibility_for_a_current_managed_image() {
-    use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
-    use layer2_core::sandbox::{SandboxPolicy, SandboxPolicySource};
-
-    struct DisabledSchedule;
-
-    #[async_trait::async_trait]
-    impl SandboxPolicySource for DisabledSchedule {
-        async fn current_sandbox_policy(&self) -> Result<SandboxPolicy, layer2_core::StoreError> {
-            Ok(SandboxPolicy::default())
-        }
-
-        async fn automatic_pause_allowed(&self, _: &str) -> Result<bool, layer2_core::StoreError> {
-            Ok(false)
-        }
-    }
-
+async fn current_managed_runtime_has_no_update_or_schedule() {
     let sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_current", "owner", SandboxStatus::Active, 4),
         false,
@@ -27,52 +12,41 @@ async fn runtime_view_reports_daily_eligibility_for_a_current_managed_image() {
         .unwrap()
         .runtime_version
         .clone();
-    for (policy, enabled) in [
-        (
-            Arc::new(SandboxPolicy::default()) as Arc<dyn SandboxPolicySource>,
-            true,
-        ),
-        (
-            Arc::new(DisabledSchedule) as Arc<dyn SandboxPolicySource>,
-            false,
-        ),
+    let service =
+        SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), image);
+    let view = SandboxRuntimeUpdateView::new(&sandbox, &service).await;
+
+    assert_eq!(view.state, SandboxRuntimeUpdateStatus::UpToDate);
+    assert!(!view.update_available);
+    assert!(!view.can_update);
+    let wire = serde_json::to_value(view).unwrap();
+    for obsolete in [
+        "schedule",
+        "automatic_update_eligible",
+        "automatic_update_blocked_reason",
     ] {
-        let service = SandboxRuntimeUpdateService::new(
-            Arc::new(InMemorySandboxStore::default()),
-            image.clone(),
-        )
-        .with_automatic_policy(policy);
-        let view = SandboxRuntimeUpdateView::new(&sandbox, &service).await;
-        assert!(!view.update_available);
-        assert_eq!(view.automatic_update_eligible, Some(enabled));
-        assert_eq!(view.automatic_update_blocked_reason.is_none(), enabled);
+        assert!(
+            wire.get(obsolete).is_none(),
+            "obsolete update field {obsolete}"
+        );
     }
 }
 
 #[tokio::test]
-async fn failed_runtime_cannot_advertise_daily_schedule() {
-    use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
-    use layer2_core::sandbox::SandboxPolicy;
-
+async fn failed_runtime_cannot_admit_a_manual_update() {
     let mut sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_update", "owner", SandboxStatus::Active, 4),
         false,
     );
-    sandbox.validate().unwrap();
-    let image = sandbox
-        .retained_runtime_binding()
-        .unwrap()
-        .runtime_version
-        .clone();
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let service =
-        SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), image.clone())
-            .with_automatic_policy(Arc::new(SandboxPolicy::default()));
-    assert_eq!(
+        SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), target);
+    assert!(
         SandboxRuntimeUpdateView::new(&sandbox, &service)
             .await
-            .automatic_update_eligible,
-        Some(true)
+            .can_update
     );
+
     sandbox
         .transition(
             SandboxStatus::Failed,
@@ -85,23 +59,14 @@ async fn failed_runtime_cannot_advertise_daily_schedule() {
         .unwrap();
     sandbox.validate().unwrap();
     assert!(sandbox.supports_retained_runtime_update());
-    assert!(!sandbox
-        .clone()
-        .check_daily_runtime_update(&image, NOW)
-        .unwrap());
     let view = SandboxRuntimeUpdateView::new(&sandbox, &service).await;
     assert!(!view.can_update);
-    assert_eq!(view.automatic_update_eligible, Some(false));
-    assert!(view
-        .automatic_update_blocked_reason
-        .unwrap()
-        .contains("Sandbox failure"));
+    assert!(view.blocked_reason.unwrap().contains("Sandbox failure"));
 }
 
 #[tokio::test]
-async fn unconfirmed_desktop_runtime_blocks_daily_checks_and_schedule() {
-    use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
-    use layer2_core::sandbox::{SandboxPolicy, SandboxRuntimeImageOrigin};
+async fn unconfirmed_desktop_runtime_blocks_manual_update() {
+    use layer2_core::sandbox::SandboxRuntimeImageOrigin;
 
     let mut sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_desktop", "owner", SandboxStatus::Active, 4),
@@ -116,28 +81,20 @@ async fn unconfirmed_desktop_runtime_blocks_daily_checks_and_schedule() {
     assert!(sandbox.supports_retained_runtime_update());
     let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let before = sandbox.clone();
-    assert!(!sandbox.check_daily_runtime_update(&target, NOW).unwrap());
-    assert_eq!(sandbox, before);
 
     let service =
-        SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), target)
-            .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+        SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), target);
     let view = SandboxRuntimeUpdateView::new(&sandbox, &service).await;
     assert_eq!(view.current_version_confirmed, Some(false));
-    assert_eq!(view.automatic_update_eligible, Some(false));
+    assert!(!view.can_update);
     assert_eq!(
-        view.automatic_update_blocked_reason.as_deref(),
+        view.blocked_reason.as_deref(),
         Some("The current Desktop runtime could not be confirmed.")
     );
+    assert_eq!(sandbox, before);
 }
 
-#[tokio::test]
-async fn paused_current_and_queued_managed_runtimes_keep_future_eligibility() {
-    use crate::rest::sandbox_runtime_update::{
-        SandboxRuntimeUpdateStatus, SandboxRuntimeUpdateView,
-    };
-    use layer2_core::sandbox::SandboxPolicy;
-
+fn paused_runtime_sandbox() -> Sandbox {
     let mut sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_paused", "owner", SandboxStatus::Active, 4),
         false,
@@ -157,26 +114,63 @@ async fn paused_current_and_queued_managed_runtimes_keep_future_eligibility() {
     }
     assert_eq!(sandbox.status, SandboxStatus::Paused);
     sandbox.validate().unwrap();
+    sandbox
+}
+
+#[tokio::test]
+async fn paused_runtime_advertises_only_an_exact_manual_target() {
+    let sandbox = paused_runtime_sandbox();
     let current = sandbox
         .retained_runtime_binding()
         .unwrap()
         .runtime_version
         .clone();
-    let service =
-        SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), current)
-            .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+    let service = SandboxRuntimeUpdateService::new(
+        Arc::new(InMemorySandboxStore::default()),
+        current.clone(),
+    );
     let view = SandboxRuntimeUpdateView::new(&sandbox, &service).await;
-    assert_eq!(view.automatic_update_eligible, Some(true));
+    assert_eq!(view.state, SandboxRuntimeUpdateStatus::UpToDate);
     assert!(!view.can_update);
 
     let next = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    assert!(sandbox
-        .request_runtime_update(next.clone(), false, NOW.into())
-        .unwrap());
-    let service = SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), next)
-        .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+    let service =
+        SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), next.clone());
     let view = SandboxRuntimeUpdateView::new(&sandbox, &service).await;
-    assert_eq!(view.state, SandboxRuntimeUpdateStatus::Queued);
-    assert_eq!(view.automatic_update_eligible, Some(true));
-    assert!(view.blocked_reason.unwrap().contains("Waiting"));
+    assert_eq!(view.state, SandboxRuntimeUpdateStatus::Available);
+    assert_eq!(view.current_version.as_deref(), Some(current.as_str()));
+    assert_eq!(view.latest_version, next);
+    assert!(view.can_update);
+    assert!(view.preserves_home);
+}
+
+#[test]
+fn reviving_runtime_projects_the_pinned_followup_after_release_drift() {
+    use layer2_core::sandbox::SandboxReviveCause;
+
+    let mut sandbox = paused_runtime_sandbox();
+    sandbox
+        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+        .unwrap();
+    assert_eq!(sandbox.status, SandboxStatus::Reviving);
+    assert!(sandbox.runtime_update_request().is_none());
+    let original = &sandbox.retained_runtime_binding().unwrap().runtime_version;
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let newer = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
+
+    for latest in [&target, &newer] {
+        let service = SandboxRuntimeUpdateService::new(
+            Arc::new(InMemorySandboxStore::default()),
+            latest.clone(),
+        );
+        let view = SandboxRuntimeUpdateView::project(&sandbox, &service, Some(&target));
+        assert_eq!(view.state, SandboxRuntimeUpdateStatus::Queued);
+        assert_eq!(view.current_version.as_deref(), Some(original.as_str()));
+        assert_eq!(view.target_version.as_deref(), Some(target.as_str()));
+        assert_eq!(&view.latest_version, latest);
+        assert!(view.preserves_home);
+        assert!(!view.can_update);
+        assert!(view.retry_target_version.is_none());
+        assert!(view.failure.is_none());
+    }
 }

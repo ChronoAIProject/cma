@@ -68,7 +68,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
     assert_eq!(view["current_version_confirmed"], true);
     assert_eq!(view["update_available"], true);
     assert_eq!(view["can_update"], true);
-    assert_eq!(view["automatic_update_eligible"], true);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(view["state"], "available");
     assert!(view["blocked_reason"].is_null());
 
@@ -83,7 +83,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
     assert_eq!(view["current_version_confirmed"], true);
     assert_eq!(view["update_available"], false);
     assert_eq!(view["can_update"], false);
-    assert_eq!(view["automatic_update_eligible"], true);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(view["state"], "up_to_date");
     assert!(view["blocked_reason"].is_null());
 
@@ -101,7 +101,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
     assert_eq!(view["latest_version"], machine_v2);
     assert_eq!(view["preserves_home"], true);
     assert_eq!(view["can_update"], false);
-    assert_eq!(view["automatic_update_eligible"], false);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(
         view["blocked_reason"],
         "Managed Machine runtime updates are disabled for this Sandbox."
@@ -115,10 +115,10 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
     assert_eq!(view["preserves_home"], false);
     assert_eq!(view["update_available"], false);
     assert_eq!(view["can_update"], false);
-    assert_eq!(view["automatic_update_eligible"], false);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(
         view["blocked_reason"],
-        "This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images."
+        "Managed runtime updates require a managed Sandbox image."
     );
 }
 
@@ -186,7 +186,7 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
     assert_eq!(view["latest_version"], machine_v2);
     assert_eq!(view["preserves_home"], true);
     assert_eq!(view["can_update"], true);
-    assert_eq!(view["automatic_update_eligible"], true);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(view["state"], "available");
     assert!(view["blocked_reason"].is_null());
 }

@@ -54,10 +54,6 @@
             "state": "up_to_date",
             "can_update": false,
             "preserves_home": false,
-            "schedule": {
-              "timezone": "Asia/Singapore",
-              "local_time": "02:00"
-            },
             "blocked_reason": "Runtime updates require a retained managed home and its original runtime identity."
           },
           "last_activity_at": "2026-09-05T00:00:00Z",
@@ -122,10 +118,6 @@
             "state": "up_to_date",
             "can_update": false,
             "preserves_home": false,
-            "schedule": {
-              "timezone": "Asia/Singapore",
-              "local_time": "02:00"
-            },
             "blocked_reason": "Runtime updates require a retained managed home and its original runtime identity."
           },
           "last_activity_at": "2026-09-05T00:00:00Z",

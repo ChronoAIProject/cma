@@ -85,21 +85,18 @@ fn contextual_permission_and_readiness_errors_do_not_retry_forever() {
 async fn lifecycle_callback_distinguishes_unknown_retained_deleted_and_missing_agents() {
     use layer2_core::sandbox::{
         store::{AgentStore, InMemorySandboxStore},
-        Agent, AgentStatus,
+        AgentStatus,
     };
     let store = InMemorySandboxStore::default();
     let origin = layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap();
-    let mut agent: Agent = serde_json::from_value(json!({
-        "id":"agt_page", "worktree_id":"wkt_page", "workspace_id":"wks_page", "sandbox_id":"sbx_page",
-        "owner":"owner", "creation_key":"page", "creation_fingerprint":"a".repeat(64),
-        "profile":{"id":"agp_page", "revision":1, "digest":"b".repeat(64), "content":{
-            "thinking_effort":"high", "permission_level":"autonomous"
-        }},
-        "status":"starting", "conversation":{"last_seq":0,"queued_messages":[]},
-        "work":layer2_core::sandbox::AgentWorkState::new(layer2_core::sandbox::AgentWorkStep::None, layer2_core::now_rfc3339()),
-        "created_at":"2026-11-04T00:00:00Z", "updated_at":"2026-11-04T00:00:00Z",
-        "origin":{"type":"manual"}, "revision":1
-    })).unwrap();
+    let mut agent = crate::auth::test_resources::agent(
+        "agt_page",
+        "wkt_page",
+        "wks_page",
+        "sbx_page",
+        "owner",
+        AgentStatus::Starting,
+    );
     store.create_agent(agent.clone()).await.unwrap();
     for (id, expected) in [
         (None, None),
