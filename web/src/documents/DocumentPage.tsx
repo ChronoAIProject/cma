@@ -6,9 +6,9 @@ import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
-import { usePresence } from '../ui/Presence';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { DocumentComments } from './DocumentComments';
+import { useCommentsPanel } from './useCommentsPanel';
 import { DocumentDeletion } from './DocumentDeletion';
 import { DocumentSharing } from './DocumentSharing';
 import { DocumentSaveButton, DocumentSaveNotice } from './DocumentSaveNotice';
@@ -46,9 +46,8 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [revision, setRevision] = useState(0);
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
-  const [commentsOpen, setCommentsOpen] = useState(false);
+  const { commentsOpen, commentsButton, closeComments, toggleComments } = useCommentsPanel();
   const [preview, setPreview] = useState(false);
-  const commentsPresence = usePresence(commentsOpen);
   const [shareOpen, setShareOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -307,8 +306,9 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               ) : null}
               <Button
                 size="sm"
+                ref={commentsButton}
                 aria-expanded={commentsOpen}
-                onClick={() => setCommentsOpen(!commentsOpen)}
+                onClick={toggleComments}
               >
                 Comments
               </Button>
@@ -447,15 +447,15 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               </div>
             )}
           </div>
-          {loaded && commentsPresence.present ? (
+          {loaded ? (
             <DocumentComments
               client={client}
-              exiting={commentsPresence.exiting}
+              open={commentsOpen}
               document={loaded.document}
               viewer={viewer}
               shareToken={shareToken}
               onUpdated={updateMetadata}
-              onClose={() => setCommentsOpen(false)}
+              onClose={closeComments}
             />
           ) : null}
         </div>

@@ -78,6 +78,24 @@ test("omitted execution, filtered tests, retries and reused previews fail the co
 });
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const validation = read("../../web/e2e/channel-setup-validation.check.ts");
+
+function verifyPartitionRecovery(source) {
+  assert.match(
+    source,
+    /^import \{ registerChannelPartitionRecoveryCases \} from '\.\/channel-partition-recovery\.cases';$/m,
+  );
+  assert.match(source, /^registerChannelPartitionRecoveryCases\(\);$/m);
+}
+
+test("Channel setup validation registers the partition recovery cases", () => {
+  verify(workflow, config);
+  verifyPartitionRecovery(validation);
+  assert.throws(() =>
+    verifyPartitionRecovery(validation.replace("registerChannelPartitionRecoveryCases();", "")),
+  );
+});
+
 const hmac = read("../../web/e2e/hmac-channel.config.ts");
 const authoring = read("../../web/e2e/wh-eg-authoring.config.ts");
 const guard = "../.github/scripts/channel-setup-ci.test.mjs";

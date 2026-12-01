@@ -238,8 +238,9 @@ def validate(documents, actions)
   verification = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'verification-' || ''"
   require_check(ci['concurrency'] == {
     'group' => "ci-${{ github.workflow }}-${{ #{verification} }}${{ github.ref }}",
+    'queue' => 'single',
     'cancel-in-progress' => "${{ github.ref != 'refs/heads/develop' }}"},
-    'CI must protect active develop runs and isolate verification from pushes')
+    'CI must protect active develop runs, keep one pending run, and isolate verification from pushes')
   jobs = ci.fetch('jobs')
   verification_ref = "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop'"
   require_check(%w[changes repo].all? { |name| jobs.fetch(name)['if'] == verification_ref },

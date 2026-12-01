@@ -4,11 +4,11 @@ import { DocumentError } from '../api/documents';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Alert } from '../ui/Alert';
-import { presenceAttributes } from '../ui/Presence';
+import { presenceAttributes, usePresence } from '../ui/Presence';
 
 export function DocumentComments({
   client,
-  exiting = false,
+  open,
   document,
   viewer,
   shareToken,
@@ -16,13 +16,15 @@ export function DocumentComments({
   onClose,
 }: {
   readonly client: DocumentsClient;
-  readonly exiting?: boolean;
+  readonly open: boolean;
   readonly document: DocumentView;
   readonly viewer: string;
   readonly shareToken?: string;
   readonly onUpdated: (document: DocumentView) => void;
   readonly onClose: () => void;
 }) {
+  const { present, exiting } = usePresence(open);
+  const [wasOpen, setWasOpen] = useState(open);
   const [comments, setComments] = useState<readonly DocumentComment[]>([]);
   const [text, setText] = useState('');
   const [error, setError] = useState<string>();
@@ -32,9 +34,21 @@ export function DocumentComments({
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
   const [intent, setIntent] = useState<{ key: string; text: string; revision: number }>();
+  // Start a fresh read on reopen while retaining the composer and any pending post.
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setComments([]);
+      setCursor(undefined);
+      setNext(null);
+      setLoading(true);
+      setError(undefined);
+    }
+  }
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
+    if (!open) return;
     const read = new AbortController();
     void client
       .comments(document.id, { shareToken, cursor, signal: read.signal })
@@ -61,9 +75,10 @@ export function DocumentComments({
         if (!read.signal.aborted) setLoading(false);
       });
     return () => read.abort();
-  }, [client, document.id, shareToken, cursor, reload]);
+  }, [client, document.id, shareToken, cursor, reload, open]);
   const post = async () => {
     if (
+      !open ||
       request.current ||
       document.access === 'read' ||
       !text.trim() ||
@@ -107,6 +122,7 @@ export function DocumentComments({
       if (!mutation.signal.aborted) setBusy(false);
     }
   };
+  if (!present) return null;
   return (
     <section
       className="document-comments"
