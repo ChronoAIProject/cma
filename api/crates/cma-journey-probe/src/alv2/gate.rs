@@ -6,6 +6,7 @@ mod catalog;
 mod checksums;
 mod coverage;
 mod execute;
+mod redlines;
 mod report;
 mod review;
 mod timing;

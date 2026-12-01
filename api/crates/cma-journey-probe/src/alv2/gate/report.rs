@@ -34,6 +34,8 @@ pub(super) fn compute(root: &Path, bundle: &EvidenceBundle) -> Result<Report> {
     if bundle.manifest.purpose == Purpose::RowDiagnostic {
         global_checks.push(missing("full_gate_coverage"));
     }
+    global_checks.extend(super::redlines::checks(&bundle.manifest));
+    global_checks.sort_by(|left, right| left.check_id.cmp(&right.check_id));
     let verdict = combine(
         rows.iter()
             .map(|row| row.verdict)
