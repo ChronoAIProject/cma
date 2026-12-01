@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use async_trait::async_trait;
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId};
-use crate::sandbox::lifecycle::ActiveOpLease;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxEventKind,
-    SandboxLifecycleOperation, SandboxStatus,
+    SandboxStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -403,20 +403,7 @@ fn validate_next_sandbox(
         || !super::lifecycle_execution_validation::custom_authority_preserved(current, next)
         || next.limits != current.limits
         || next.created_at != current.created_at
-        || (next.lifecycle.next_authority != current.lifecycle.next_authority
-            && !(current.lifecycle.next_authority.checked_add(1)
-                == Some(next.lifecycle.next_authority)
-                && matches!(
-                    current.lifecycle.operation,
-                    Some(
-                        SandboxLifecycleOperation::Revive { .. }
-                            | SandboxLifecycleOperation::ImageRotation { .. }
-                    )
-                )
-                && matches!(
-                    next.lifecycle.operation,
-                    Some(SandboxLifecycleOperation::Pause { .. })
-                )))
+        || !keeps_operation_custody(current, next)
         || next.work.execution != current.work.execution
     {
         return Err(invalid(
@@ -425,6 +412,22 @@ fn validate_next_sandbox(
     }
     next.validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+fn keeps_operation_custody(current: &Sandbox, next: &Sandbox) -> bool {
+    if current.operation_lease() == next.operation_lease() {
+        return true;
+    }
+    matches!(
+        current.status,
+        SandboxStatus::Reviving | SandboxStatus::Rotating
+    ) && current.in_flight_operation().is_some()
+        && next.status == SandboxStatus::Pausing
+        && next.operation_lease().is_some_and(|lease| {
+            current
+                .validate_operation_successor(lease, MajorOpKind::PauseSandbox)
+                .is_ok()
+        })
 }
 
 const fn invalid(detail: &'static str) -> SandboxStoreError {

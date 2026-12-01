@@ -57,6 +57,9 @@ impl Agent {
         (self.owner == parent.owner
             && self.sandbox_id == parent.id
             && self.status == AgentStatus::Starting
+            && self.operation_lease().is_none_or(|lease| {
+                lease.op_kind == MajorOpKind::StartAgent && lease.phase == OpExecPhase::Executing
+            })
             && self.requested_stop_reason.is_none()
             && self.has_no_runtime_effects()
             && parent.accepts_lifecycle_bootstrap(operation_id))
@@ -95,6 +98,9 @@ impl Agent {
             && parent.retired_at.is_none()
             && parent.failure.is_none()
             && self.status == AgentStatus::Starting
+            && self.operation_lease().is_none_or(|lease| {
+                lease.op_kind == MajorOpKind::StartAgent && lease.phase == OpExecPhase::Executing
+            })
             && self.ready_at.is_none()
             && self.requested_stop_reason.is_none()
             && self.failure.is_none()
