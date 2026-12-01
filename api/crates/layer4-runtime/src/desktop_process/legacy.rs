@@ -26,8 +26,8 @@ enum StartupOutcome {
 }
 
 pub(crate) struct LegacyDesktop {
-    token: String,
-    watch_child: bool,
+    config: Option<crate::config::RuntimeConfig>,
+    fixture_token: Option<String>,
     state: watch::Sender<LegacyState>,
     shutdown: watch::Sender<bool>,
     process: Arc<Mutex<Option<DesktopProcess>>>,
@@ -35,40 +35,41 @@ pub(crate) struct LegacyDesktop {
 }
 
 impl LegacyDesktop {
+    pub(super) fn starting(config: crate::config::RuntimeConfig) -> Self {
+        Self::pending(Some(config), None)
+    }
+
+    #[cfg(test)]
     pub(crate) fn new(process: DesktopProcess) -> Self {
-        let token = process.websocket_token().to_owned();
+        Self::pending(None, Some(process))
+    }
+
+    fn pending(
+        config: Option<crate::config::RuntimeConfig>,
+        process: Option<DesktopProcess>,
+    ) -> Self {
         Self {
-            token,
-            watch_child: true,
+            config,
+            fixture_token: None,
             state: watch::Sender::new(LegacyState::Starting),
             shutdown: watch::Sender::new(false),
-            process: Arc::new(Mutex::new(Some(process))),
+            process: Arc::new(Mutex::new(process)),
             startup: Mutex::new(None),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn probe_only(token: String) -> Self {
-        Self {
-            token,
-            watch_child: false,
-            state: watch::Sender::new(LegacyState::Starting),
-            shutdown: watch::Sender::new(false),
-            process: Arc::new(Mutex::new(None)),
-            startup: Mutex::new(None),
-        }
+        let mut desktop = Self::pending(None, None);
+        desktop.fixture_token = Some(token);
+        desktop
     }
 
     #[cfg(test)]
     pub(crate) fn ready_for_test(token: String) -> Self {
-        Self {
-            token,
-            watch_child: false,
-            state: watch::Sender::new(LegacyState::Ready),
-            shutdown: watch::Sender::new(false),
-            process: Arc::new(Mutex::new(None)),
-            startup: Mutex::new(None),
-        }
+        let desktop = Self::probe_only(token);
+        desktop.state.send_replace(LegacyState::Ready);
+        desktop
     }
 
     pub(super) fn status(&self) -> DesktopState {
@@ -81,10 +82,27 @@ impl LegacyDesktop {
 
     pub(super) fn generation(&self) -> Result<DesktopGeneration, DesktopUnavailable> {
         match *self.state.borrow() {
-            LegacyState::Ready => Ok(DesktopGeneration::legacy(self.token.clone())),
+            LegacyState::Ready => self
+                .process
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map(|child| child.websocket_token().to_owned())
+                .or_else(|| self.fixture_token.clone())
+                .map(DesktopGeneration::legacy)
+                .ok_or(DesktopUnavailable { retryable: false }),
             LegacyState::Starting => Err(DesktopUnavailable { retryable: true }),
             LegacyState::Failed => Err(DesktopUnavailable { retryable: false }),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn live_process_identity(&self) -> Option<(i32, u64)> {
+        self.process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(DesktopProcess::live_process_identity)
     }
 
     pub(super) fn start_background_with_probe<Fut>(
@@ -107,9 +125,24 @@ impl LegacyDesktop {
         let state = self.state.clone();
         let shutdown = self.shutdown.subscribe();
         let process = Arc::clone(&self.process);
-        let watch_child = self.watch_child;
+        let config = self.config.clone();
+        let watch_child = self.fixture_token.is_none();
         *startup = Some(tokio::spawn(async move {
             let started = Instant::now();
+            if let Some(config) = config {
+                match DesktopProcess::launch(config).await {
+                    Ok(child) => {
+                        *process
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
+                    }
+                    Err(error) => {
+                        tracing::error!(?error, "initial desktop could not launch");
+                        state.send_replace(LegacyState::Failed);
+                        return;
+                    }
+                }
+            }
             let probe_process = Arc::clone(&process);
             let probe = async move {
                 loop {

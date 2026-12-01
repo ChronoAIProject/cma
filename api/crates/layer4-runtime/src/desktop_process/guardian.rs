@@ -16,6 +16,31 @@ pub(super) const REAPED: u8 = 2;
 pub(super) const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
+pub(super) fn leader_start_ticks(pid: i32) -> Option<u64> {
+    let (parent, group, session, ticks) = live_process_stat(pid)?;
+    (parent == std::process::id().cast_signed() && group == pid && session == pid).then_some(ticks)
+}
+
+pub(super) fn peer_start_ticks(pid: i32, leader: i32) -> Option<u64> {
+    let (_, _, session, ticks) = live_process_stat(pid)?;
+    (session == leader).then_some(ticks)
+}
+
+fn live_process_stat(pid: i32) -> Option<(i32, i32, i32, u64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, fields) = stat.rsplit_once(") ")?;
+    let mut fields = fields.split_whitespace();
+    if matches!(fields.next()?, "Z" | "X" | "x") {
+        return None;
+    }
+    let parent = fields.next()?.parse().ok()?;
+    let group = fields.next()?.parse().ok()?;
+    let session = fields.next()?.parse().ok()?;
+    // The iterator starts at field 7. Kernel starttime is field 22.
+    let ticks = fields.nth(15)?.parse().ok()?;
+    Some((parent, group, session, ticks))
+}
+
 pub(crate) async fn run() -> Result<(), String> {
     supervise(Command::new(super::LAUNCHER), report).await
 }

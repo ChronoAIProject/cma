@@ -39,6 +39,33 @@ async fn dropping_desktop_closes_output_held_by_its_background_child() {
     assert_child_output_closed(output).await;
 }
 
+#[tokio::test]
+async fn desktop_launch_failure_is_reported_by_the_background_service() {
+    let missing_home =
+        std::env::temp_dir().join(format!("desktop-missing-{}", uuid::Uuid::new_v4()));
+    let mut config = RuntimeConfig::for_test(missing_home);
+    for supervised in [false, true] {
+        config.desktop_supervision_enabled = supervised;
+        let desktop = DesktopSession::start(&config).unwrap();
+        assert_eq!(desktop.status(), DesktopState::Starting);
+        desktop
+            .start_background_with_probe(std::time::Duration::from_secs(1), || async {
+                panic!("desktop with an invalid working directory reached its probe")
+            })
+            .await;
+        assert!(!tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            desktop.wait_initial_ready(),
+        )
+        .await
+        .unwrap());
+        assert_eq!(desktop.status(), DesktopState::Failed);
+        #[cfg(target_os = "linux")]
+        assert_eq!(desktop.live_process_identity(), None);
+        desktop.shutdown().await;
+    }
+}
+
 #[test]
 fn desktop_supervision_requires_an_explicit_boolean() {
     let key = "CHRONO_RUNTIME_DESKTOP_SUPERVISION_ENABLED";

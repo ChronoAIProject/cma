@@ -17,7 +17,7 @@ enum State {
 }
 
 enum ProcessOwner {
-    Starting(Box<DesktopProcess>),
+    Starting,
     Running(JoinHandle<()>),
     Stopped,
 }
@@ -26,16 +26,18 @@ pub(crate) struct Supervision {
     config: RuntimeConfig,
     state: watch::Sender<State>,
     shutdown: watch::Sender<bool>,
+    identity: watch::Sender<Option<(i32, u64)>>,
     owner: Mutex<ProcessOwner>,
 }
 
 impl Supervision {
-    pub(super) fn new(config: RuntimeConfig, initial: DesktopProcess) -> Self {
+    pub(super) fn new(config: RuntimeConfig) -> Self {
         Self {
             config,
             state: watch::Sender::new(State::Starting),
             shutdown: watch::Sender::new(false),
-            owner: Mutex::new(ProcessOwner::Starting(Box::new(initial))),
+            identity: watch::Sender::new(None),
+            owner: Mutex::new(ProcessOwner::Starting),
         }
     }
 
@@ -56,26 +58,39 @@ impl Supervision {
         }
     }
 
+    pub(super) fn live_process_identity(&self) -> Option<(i32, u64)> {
+        (*self.identity.borrow())
+            .filter(|&(pid, ticks)| super::guardian::leader_start_ticks(pid) == Some(ticks))
+    }
+
     pub(crate) async fn start_background(&self, startup_limit: Duration) {
         let mut owner = self.owner.lock().await;
-        if !matches!(*owner, ProcessOwner::Starting(_)) {
+        if !matches!(*owner, ProcessOwner::Starting) || *self.shutdown.borrow() {
             return;
         }
-        let ProcessOwner::Starting(initial) = std::mem::replace(&mut *owner, ProcessOwner::Stopped)
-        else {
-            unreachable!("desktop startup ownership checked")
-        };
         let config = self.config.clone();
         let mut driver = Recovery {
             state: self.state.clone(),
             shutdown: self.shutdown.subscribe(),
+            identity: self.identity.clone(),
             budget: RestartBudget::new(),
             startup_limit,
         };
         *owner = ProcessOwner::Running(tokio::spawn(async move {
-            driver
-                .run(*initial, || DesktopProcess::start(&config), None)
-                .await;
+            if *driver.shutdown.borrow() {
+                return;
+            }
+            match DesktopProcess::launch(config.clone()).await {
+                Ok(initial) => {
+                    driver
+                        .run(initial, || DesktopProcess::start(&config), None)
+                        .await;
+                }
+                Err(error) => {
+                    tracing::error!(?error, "initial desktop could not launch");
+                    driver.state.send_replace(State::Failed);
+                }
+            }
         }));
     }
 
@@ -101,13 +116,7 @@ impl Supervision {
                     tracing::error!(%error, "desktop supervisor task failed");
                 }
             }
-            ProcessOwner::Starting(mut child) => {
-                if let Err(error) = child.finish(false).await {
-                    tracing::error!(%error, "initial desktop cleanup failed");
-                    child.fence();
-                }
-            }
-            ProcessOwner::Stopped => {}
+            ProcessOwner::Starting | ProcessOwner::Stopped => {}
         }
     }
 }
@@ -121,6 +130,7 @@ impl Drop for Supervision {
 struct Recovery {
     state: watch::Sender<State>,
     shutdown: watch::Receiver<bool>,
+    identity: watch::Sender<Option<(i32, u64)>>,
     budget: RestartBudget,
     startup_limit: Duration,
 }
@@ -145,6 +155,7 @@ impl Recovery {
         loop {
             let retry = match next {
                 Ok(mut child) => {
+                    self.identity.send_replace(child.live_process_identity());
                     let (end, ready_since) =
                         self.drive(&mut child, attempt, first_ready.take()).await;
                     let failed_at = Instant::now();
@@ -167,6 +178,7 @@ impl Recovery {
                     if delay.is_some() || matches!(end, End::Shutdown) {
                         self.state.send_replace(State::Restarting);
                     }
+                    self.identity.send_replace(None);
                     let result = match &end {
                         End::Uncertain(error) => Err(error.clone()),
                         _ => child.finish(matches!(end, End::Exit)).await,

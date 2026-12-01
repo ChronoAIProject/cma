@@ -116,15 +116,26 @@ pub(crate) struct DesktopUnavailable {
 
 impl DesktopSession {
     pub(crate) fn start(config: &RuntimeConfig) -> Result<Self> {
-        let child = DesktopProcess::start(config)?;
         #[cfg(target_os = "linux")]
         if config.desktop_supervision_enabled {
             return Ok(Self::Supervised(Box::new(supervision::Supervision::new(
                 config.clone(),
-                child,
             ))));
         }
-        Ok(Self::Legacy(Box::new(legacy::LegacyDesktop::new(child))))
+        Ok(Self::Legacy(Box::new(legacy::LegacyDesktop::starting(
+            config.clone(),
+        ))))
+    }
+
+    /// The current boot's retained desktop session leader and its kernel start time.
+    /// Callers must match both fields in the process snapshot used to prove ancestry.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // Used by runtime slot custody when that contract is present.
+    pub(crate) fn live_process_identity(&self) -> Option<(i32, u64)> {
+        match self {
+            Self::Legacy(process) => process.live_process_identity(),
+            Self::Supervised(process) => process.live_process_identity(),
+        }
     }
 
     pub(crate) fn status(&self) -> DesktopState {
@@ -183,12 +194,20 @@ pub(crate) struct DesktopProcess {
     _managed: ManagedChild,
     token: String,
     #[cfg(target_os = "linux")]
+    identity: Option<(i32, u64)>,
+    #[cfg(target_os = "linux")]
     guard_files: Option<GenerationDirectory>,
     #[cfg(target_os = "linux")]
     backend: Option<std::sync::Arc<transport::OwnedListener>>,
 }
 
 impl DesktopProcess {
+    async fn launch(config: RuntimeConfig) -> Result<Self> {
+        tokio::task::spawn_blocking(move || Self::start(&config))
+            .await
+            .map_err(|error| RuntimeError::unavailable("desktop_start_failed", error.to_string()))?
+    }
+
     pub(crate) fn start(config: &RuntimeConfig) -> Result<Self> {
         let result = if config.desktop_supervision_enabled {
             Self::start_guarded(config)
@@ -243,10 +262,17 @@ impl DesktopProcess {
         let permit = ManagedSpawnPermit::begin();
         let child = command.kill_on_drop(kill_on_drop).spawn()?;
         let managed = permit.register(child.id());
+        #[cfg(target_os = "linux")]
+        let identity = child
+            .id()
+            .and_then(|pid| i32::try_from(pid).ok())
+            .and_then(|pid| guardian::leader_start_ticks(pid).map(|ticks| (pid, ticks)));
         Ok(Self {
             child,
             _managed: managed,
             token,
+            #[cfg(target_os = "linux")]
+            identity,
             #[cfg(target_os = "linux")]
             guard_files: None,
             #[cfg(target_os = "linux")]
@@ -352,6 +378,12 @@ impl DesktopProcess {
 
     pub(crate) fn websocket_token(&self) -> &str {
         &self.token
+    }
+
+    #[cfg(target_os = "linux")]
+    fn live_process_identity(&self) -> Option<(i32, u64)> {
+        self.identity
+            .filter(|&(pid, ticks)| guardian::leader_start_ticks(pid) == Some(ticks))
     }
 
     pub(crate) fn has_exited_unreaped(&self) -> bool {

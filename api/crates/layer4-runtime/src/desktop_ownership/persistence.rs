@@ -77,12 +77,11 @@ pub(super) fn save(root: &Path, record: &Record) -> Result<()> {
         }
         _ => return Err(unavailable()),
     }
-    let temporary = root.join(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let bytes = serde_json::to_vec(record).map_err(|_| unavailable())?;
+    let (temporary, mut file) = open_pending_floor(root, record.owner.epoch)?;
     let result = (|| {
-        write_synced_file(
-            &temporary,
-            &serde_json::to_vec(record).map_err(|_| unavailable())?,
-        )?;
+        file.write_all(&bytes).map_err(|_| unavailable())?;
+        file.sync_all().map_err(|_| unavailable())?;
         // The temporary name need not survive a crash: until replacement the
         // old floor remains authoritative. Sync its complete contents first,
         // then atomically replace and sync the destination's directory entry.
@@ -96,6 +95,26 @@ pub(super) fn save(root: &Path, record: &Record) -> Result<()> {
 }
 
 fn write_synced_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = create_new(path).map_err(|_| unavailable())?;
+    file.write_all(bytes).map_err(|_| unavailable())?;
+    file.sync_all().map_err(|_| unavailable())
+}
+
+fn open_pending_floor(root: &Path, epoch: u64) -> Result<(std::path::PathBuf, std::fs::File)> {
+    // The receiver serializes writes. A prior interrupted attempt may still
+    // own its filename. It never supplies data for a new publication.
+    for attempt in 0..=u32::MAX {
+        let path = root.join(format!("floor-{epoch}-{attempt}.tmp"));
+        match create_new(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(unavailable()),
+        }
+    }
+    Err(unavailable())
+}
+
+fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -105,7 +124,20 @@ fn write_synced_file(path: &Path, bytes: &[u8]) -> Result<()> {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     }
-    let mut file = options.open(path).map_err(|_| unavailable())?;
-    file.write_all(bytes).map_err(|_| unavailable())?;
-    file.sync_all().map_err(|_| unavailable())
+    options.open(path)
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_floor_attempt_cannot_supply_bytes_for_an_epoch_retry() {
+    let directory = std::env::temp_dir().join(format!("desktop-floor-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let interrupted = directory.join("floor-7-0.tmp");
+    std::fs::write(&interrupted, b"interrupted").unwrap();
+    let (retry, mut file) = open_pending_floor(&directory, 7).unwrap();
+    file.write_all(b"replacement").unwrap();
+    assert_eq!(retry.file_name().unwrap(), "floor-7-1.tmp");
+    assert_eq!(std::fs::read(interrupted).unwrap(), b"interrupted");
+    assert_eq!(std::fs::read(retry).unwrap(), b"replacement");
+    std::fs::remove_dir_all(directory).unwrap();
 }
