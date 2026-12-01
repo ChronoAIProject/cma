@@ -186,6 +186,19 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
         let mut owners = BTreeSet::new();
         let mut matched = sandboxes.find(filter.clone()).session(&mut session).await?;
         while let Some(row) = matched.next(&mut session).await.transpose()? {
+            let released =
+                guards::released_owner_slot(&row).map_err(|error| match row.get_str("owner") {
+                    Ok(owner)
+                        if row
+                            .get_document("record")
+                            .and_then(|record| record.get_str("owner"))
+                            .ok()
+                            == Some(owner) =>
+                    {
+                        error.attribute(owner)
+                    }
+                    _ => error,
+                })?;
             let sandbox = read_sandbox(&row).map_err(|_| Error::InvalidRecord("sandboxes"))?;
             if sandbox.status != SandboxStatus::Retired || archive_holds(&row) {
                 return Ok(None);
@@ -193,8 +206,6 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
             let owner = sandbox.owner;
             let lease =
                 guards::retirement_lease(&row).map_err(|error| error.attribute(owner.as_str()))?;
-            let released = guards::released_owner_slot(&row)
-                .map_err(|error| error.attribute(owner.as_str()))?;
             let quota_required = lease.is_some()
                 || released
                 || row.contains_key("quota_release_acknowledgement")

@@ -11,6 +11,7 @@ async fn hotpath_sandbox_admission_reads_catalogue_and_fenced_pin_creates_no_res
             .await
             .unwrap(),
     );
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let service = SandboxService::new(
         store,
         seed.profiles.clone(),
@@ -140,7 +141,6 @@ impl layer2_core::sandbox::AgentRuntimeRegistry for NoRuntime {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn hotpath_workspace_and_agent_admissions_only_write_owned_resources() {
-    use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::{
         AgentOrigin, AgentService, CreateAgent, CreateWorkspace, WorkspaceService,
     };
@@ -156,8 +156,7 @@ async fn hotpath_workspace_and_agent_admissions_only_write_owned_resources() {
         "sbx_readonly_parent",
     );
     parent.owner = SubjectId::new("visitor");
-    super::super::tests::retain_workspace_fixture_runtime(&mut parent);
-    store.create_sandbox(parent.clone()).await.unwrap();
+    super::super::tests::seed_active_workspace_parent(&store, &mut parent).await;
     let caller = Caller::new(
         parent.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),

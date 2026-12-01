@@ -175,6 +175,19 @@ pub(super) fn retain_workspace_fixture_runtime(sandbox: &mut layer2_core::sandbo
     ));
 }
 
+pub(super) async fn seed_active_workspace_parent(
+    store: &crate::store::MongoSandboxStore,
+    parent: &mut layer2_core::sandbox::Sandbox,
+) {
+    retain_workspace_fixture_runtime(parent);
+    let mut row = crate::store::sandboxes::sandbox_document(parent, 0).unwrap();
+    row.insert(
+        "shard_id",
+        i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+    );
+    store.sandboxes.insert_one(row).await.unwrap();
+}
+
 pub(super) async fn seed_admitted_provisioning_parent(
     db: &Database,
     parent: &mut layer2_core::sandbox::Sandbox,
@@ -232,10 +245,14 @@ pub(super) async fn publish_fixture_workspace_ready(
     id: &layer2_core::WorkspaceId,
 ) -> layer2_core::sandbox::Workspace {
     use layer2_core::sandbox::store::{
-        ClaimedWork, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, WORK_LEASE_SECONDS,
+        ClaimedWork, SandboxStore, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore,
+        WORK_LEASE_SECONDS,
     };
     use std::time::{Duration, SystemTime};
 
+    let current = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(current.owner, parent.owner);
+    let parent = &current;
     let begun = tokio::time::Instant::now();
     let clock = SystemTime::now();
     let now = layer2_core::rfc3339_at(clock);
