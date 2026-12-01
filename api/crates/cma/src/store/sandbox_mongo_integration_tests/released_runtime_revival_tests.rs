@@ -27,6 +27,10 @@ async fn command_revival_recheck_uses_the_captured_runtime() {
 }
 
 impl MongoSandboxStore {
+    pub(crate) fn retained_pause_fixture_sandbox() -> layer2_core::sandbox::Sandbox {
+        retained_sandbox("fixture-retained-pause")
+    }
+
     pub(crate) async fn retained_revive_fixture_custody(
         client: &mongodb::Client,
         database: &str,

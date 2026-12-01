@@ -632,47 +632,9 @@ impl SandboxWorker {
         cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
         at: &str,
     ) -> std::result::Result<Confirmed<()>, layer2_core::sandbox::store::SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::QuiescenceEvidence;
-        use layer2_core::sandbox::store::SandboxStoreError;
-
-        let QuiescenceEvidence::RetainedRuntime {
-            runtime_id,
-            boot_id,
-            home_identity,
-            ..
-        } = proof.observation()
-        else {
-            return Err(SandboxStoreError::Conflict);
-        };
-        let runtime_id = runtime_id.clone();
-        let boot_id = boot_id.clone();
-        let home_identity = home_identity.clone();
         store
             .publish_retained_pause_cancellation(ctx, proof, cause, at, |current| {
-                let original = current
-                    .runtime
-                    .as_ref()
-                    .ok_or(SandboxStoreError::Conflict)?;
-                if current.status != SandboxStatus::Pausing
-                    || original.runtime_id != runtime_id
-                    || original.boot_id.as_deref() != Some(boot_id.as_str())
-                    || original.provision_generation != Some(ctx.runtime_generation)
-                    || current
-                        .retained_home_recovery()
-                        .is_none_or(|home| home.home_identity != home_identity)
-                    || layer2_core::seconds_from_rfc3339(at).is_none()
-                {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                let mut next = current.clone();
-                next.lifecycle.operation = None;
-                next.lifecycle.home_recovery = None;
-                next.lifecycle.paused_notice = None;
-                next.transition(SandboxStatus::Active, at.to_owned(), None)
-                    .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?;
-                next.validate()
-                    .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?;
-                Ok(next)
+                cancelled_pause_snapshot(current, ctx, at)
             })
             .await
     }
@@ -972,6 +934,49 @@ impl SandboxWorker {
             )),
         }
     }
+}
+
+pub(in crate::sandbox) fn cancelled_pause_snapshot(
+    current: &Sandbox,
+    ctx: &OperationContext,
+    at: &str,
+) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
+    use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let QuiescenceTarget::RetainedRuntime {
+        runtime_id,
+        boot_id,
+        home_identity,
+    } = &ctx.quiescence_target
+    else {
+        return Err(SandboxStoreError::Conflict);
+    };
+    let original = current
+        .runtime
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    if current.id != ctx.sandbox_id
+        || current.status != SandboxStatus::Pausing
+        || original.runtime_id != *runtime_id
+        || original.boot_id.as_ref() != Some(boot_id)
+        || original.provision_generation != Some(ctx.runtime_generation)
+        || current
+            .retained_home_recovery()
+            .is_none_or(|home| home.home_identity != *home_identity)
+        || layer2_core::seconds_from_rfc3339(at).is_none()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let mut next = current.clone();
+    next.lifecycle.operation = None;
+    next.lifecycle.home_recovery = None;
+    next.lifecycle.paused_notice = None;
+    next.transition(SandboxStatus::Active, at.to_owned(), None)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    next.validate()
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(next)
 }
 
 fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
