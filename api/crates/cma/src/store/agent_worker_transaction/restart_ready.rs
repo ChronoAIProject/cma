@@ -154,6 +154,7 @@ impl MongoSandboxStore {
         };
         if lease.op_kind != MajorOpKind::RestartAgent
             || lease.phase != OpExecPhase::Executing
+            || lease.op_fence == 0
             || response.authority_fence != lease.op_fence
             || response.receipt.reopened.agent_id.as_str() != agent.id.as_str()
             || response.receipt.rt_op_id
@@ -204,6 +205,9 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::Conflict)?;
         let reopened_conversation: &str = response.receipt.reopened.conversation_id.0.as_ref();
         if snapshot.agent != *agent
+            || snapshot.agent.status != AgentStatus::Restarting
+            || snapshot.agent.requested_stop_reason.is_some()
+            || snapshot.agent.conversation.active_turn.is_some()
             || accepted.operation_id != lease.op_id
             || snapshot.worktree.revision != source.worktree_revision
             || snapshot.sandbox.status != SandboxStatus::Active
@@ -215,7 +219,9 @@ impl MongoSandboxStore {
             || provenance.runtime.boot_id != source.stop.runtime.boot_id
             || provenance.runtime.home_identity != source.stop.runtime.home_identity
             || reopened_conversation != source.conversation_id
+            || snapshot.agent.conversation.conversation_id.as_deref() != Some(reopened_conversation)
             || attachment.resume_conversation.as_deref() != Some(source.conversation_id.as_str())
+            || accepted.next_incarnation == 0
             || agent.conversation.runtime_generation != Some(accepted.next_incarnation)
             || snapshot.row.get(PINNED_RESTART_DISPATCH) != Some(&pinned)
         {
@@ -234,10 +240,24 @@ impl MongoSandboxStore {
                     .ok_or(SandboxStoreError::Conflict)?,
             )
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let mut claimed = snapshot.agent.clone();
-        claimed.hydrate_operation_lease(Some(persisted));
-        let ready =
-            layer2_core::sandbox::store::owner_restart_ready(&claimed, lease, response, at.into())?;
+        if persisted != *lease
+            || snapshot.agent.operation_fence() > lease.op_fence
+            || layer2_core::seconds_from_rfc3339(at)
+                .zip(layer2_core::seconds_from_rfc3339(
+                    &snapshot.agent.updated_at,
+                ))
+                .is_none_or(|(published, updated)| published < updated)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let mut ready = snapshot.agent.clone();
+        ready
+            .transition(AgentStatus::Ready, at.into(), None)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        ready.ready_at = Some(at.into());
+        ready.hydrate_operation_fence(lease.op_fence);
+        ready.work.cleanup_debt.clear();
+        ready.work.settle(at.into());
         let fence = signed(lease.op_fence, "Restart fence").map_err(SandboxStoreError::Corrupt)?;
         let revision =
             signed(ready.revision, "published revision").map_err(SandboxStoreError::Corrupt)?;
