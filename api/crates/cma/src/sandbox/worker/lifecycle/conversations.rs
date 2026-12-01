@@ -45,10 +45,10 @@ impl RetainedReopenBatch {
         runtime: &RuntimeHandle,
     ) -> Result<RetainedReopenDispatch> {
         let request = self.request();
-        let receiver = request.provenance.as_ref().map(|scope| &scope.runtime);
-        let payload = serde_json::to_vec(&(receiver, &request.request)).map_err(|_| {
-            AdapterError::Rejected("retained reopen payload cannot be encoded".into())
-        })?;
+        let payload = serde_json::to_vec(&(&request.provenance, &request.request, &self.positions))
+            .map_err(|_| {
+                AdapterError::Rejected("retained reopen payload cannot be encoded".into())
+            })?;
         Ok(RetainedReopenDispatch {
             runtime_id: runtime.0.clone(),
             payload_sha256: format!("{:x}", Sha256::digest(payload)),
@@ -164,6 +164,7 @@ mod tests {
     use crate::sandbox::worker::SandboxWorker;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::Agent;
+    use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
     use layer3_adapter::wire::v4::{
         AgentProcessPlan, AgentReopenOutcome, CredentialPlan, ReopenAgent, Reopened,
         RestoreAndReopenBatchReceipt, RetainedDirectoryTombstone, RuntimeIdentity,
@@ -291,6 +292,32 @@ mod tests {
         .unwrap()
     }
 
+    fn agent_position_changes() -> [(&'static str, fn(&mut Agent)); 8] {
+        [
+            ("Agent", |agent| agent.id = AgentId("agt_replaced".into())),
+            ("owner", |agent| {
+                agent.owner = SubjectId::new("owner-replaced");
+            }),
+            ("Workspace", |agent| {
+                agent.workspace_id = WorkspaceId("wks_replaced".into());
+            }),
+            ("Worktree", |agent| {
+                agent.worktree_id = WorktreeId("wkt_replaced".into());
+            }),
+            ("revision", |agent| agent.revision += 1),
+            ("conversation", |agent| {
+                agent.conversation.conversation_id = Some("replacement-conversation".into());
+            }),
+            ("output sequence", |agent| agent.conversation.last_seq += 1),
+            ("runtime generation", |agent| {
+                agent.conversation.runtime_generation = agent
+                    .conversation
+                    .runtime_generation
+                    .map(|generation| generation + 1);
+            }),
+        ]
+    }
+
     impl SandboxWorker {
         pub(in crate::sandbox) async fn verify_retained_batch_retry_fixture(
             agent: &Agent,
@@ -331,6 +358,17 @@ mod tests {
             let first = batch(authority(&lease, &runtime), agent, vec![old.clone()]);
             let admitted = first.dispatch_identity(&handle).unwrap();
             assert!(adapter.send(first, &handle, &admitted).await.is_err());
+
+            for (coordinate, change) in agent_position_changes() {
+                let mut changed = agent.clone();
+                change(&mut changed);
+                let retry = batch(authority(&lease, &runtime), &changed, vec![old.clone()]);
+                let failure = adapter.send(retry, &handle, &admitted).await.err();
+                assert!(
+                    matches!(failure, Some(AdapterError::Rejected(_))),
+                    "the admitted batch must reject a changed {coordinate} before dispatch"
+                );
+            }
 
             for changed in [
                 vec![],
