@@ -1,14 +1,22 @@
 //! New work renders the release it was admitted against.
 use super::{
-    deployment::{RUNTIME_GENERATION_METADATA, RUNTIME_IMAGE_METADATA, SPEC_FINGERPRINT_METADATA},
+    deployment::{
+        RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA, RUNTIME_IMAGE_METADATA,
+        SPEC_FINGERPRINT_METADATA,
+    },
     image_sha256, provider_request_fingerprint, provider_request_identity, validate_runtime_image,
     HostedDeployment,
 };
-use crate::{provider::ProviderSandboxRequest, AdapterError, RuntimeProvisionRequest, SandboxSpec};
+use crate::{
+    provider::ProviderSandboxRequest, AdapterError, RuntimeProvisionRequest, SandboxSpec,
+    RUNTIME_CONTRACT_VERSION,
+};
 use std::borrow::Cow;
 
 pub(crate) const JOURNAL_RECOVERY: &str = "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED";
 const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
+const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
+const HISTORICAL_RUNTIME_CONTRACT: &str = "3";
 
 impl RuntimeProvisionRequest {
     pub(in crate::hosted) fn released_spec(&self) -> Cow<'_, SandboxSpec> {
@@ -29,18 +37,74 @@ impl HostedDeployment {
         &self,
         request: &RuntimeProvisionRequest,
     ) -> crate::Result<ProviderSandboxRequest> {
-        self.render_runtime(&request.released_spec(), request.generation)
+        let mut rendered = self.render_runtime(&request.released_spec(), request.generation)?;
+        if let Some(key) = &request.native_allocation_key {
+            rendered.metadata.insert(
+                ProviderSandboxRequest::NATIVE_ALLOCATION_KEY.into(),
+                key.clone(),
+            );
+        }
+        Ok(rendered)
     }
 }
 
 impl ProviderSandboxRequest {
+    /// Recover the exact previous request from the persisted request digest.
+    /// Contract 3 wrote three distinct journal-policy representations.
+    pub(crate) fn retained_predecessor_for_digest(
+        &self,
+        recorded_contract: Option<&str>,
+        digest: &str,
+    ) -> crate::Result<Self> {
+        let identity = provider_request_identity(self)?;
+        if matches!(
+            identity.runtime_contract.as_str(),
+            HISTORICAL_RUNTIME_CONTRACT | RUNTIME_CONTRACT_VERSION
+        ) && recorded_contract.is_none_or(|contract| contract == identity.runtime_contract)
+            && crate::provider_request_digest(self)? == digest
+        {
+            return Ok(self.clone());
+        }
+
+        if recorded_contract.is_none_or(|contract| contract == HISTORICAL_RUNTIME_CONTRACT) {
+            let mut historical = self.clone();
+            historical.metadata.insert(
+                RUNTIME_CONTRACT_METADATA.into(),
+                HISTORICAL_RUNTIME_CONTRACT.into(),
+            );
+            historical
+                .env
+                .insert(RUNTIME_CONTRACT.into(), HISTORICAL_RUNTIME_CONTRACT.into());
+            for policy in [None, Some("false"), Some("true")] {
+                match policy {
+                    Some(policy) => historical
+                        .env
+                        .insert(JOURNAL_RECOVERY.into(), policy.into()),
+                    None => historical.env.remove(JOURNAL_RECOVERY),
+                };
+                historical.metadata.remove(SPEC_FINGERPRINT_METADATA);
+                let fingerprint = provider_request_fingerprint(&historical)?;
+                historical
+                    .metadata
+                    .insert(SPEC_FINGERPRINT_METADATA.into(), fingerprint);
+                if crate::provider_request_digest(&historical)? == digest {
+                    return Ok(historical);
+                }
+            }
+        }
+        Err(AdapterError::Rejected(
+            "retained startup policy predecessor differs from its recorded request".into(),
+        ))
+    }
+
     /// Render an admitted retained successor from the frozen predecessor.
     /// The caller supplies the exact reserved generation and release image.
+    /// Contract 4 recovers from retained state without the historical policy flag.
     pub fn retained_startup_policy_successor(
         &self,
         image: &str,
         generation: u64,
-        journal_recovery: bool,
+        _journal_recovery: bool,
     ) -> crate::Result<Self> {
         validate_runtime_image(&self.image.uri)?;
         validate_runtime_image(image)?;
@@ -74,10 +138,15 @@ impl ProviderSandboxRequest {
         successor
             .metadata
             .insert(RUNTIME_IMAGE_METADATA.into(), image_sha256(image));
+        successor.metadata.insert(
+            RUNTIME_CONTRACT_METADATA.into(),
+            RUNTIME_CONTRACT_VERSION.into(),
+        );
         successor.env.insert(RUNTIME_GENERATION.into(), generation);
         successor
             .env
-            .insert(JOURNAL_RECOVERY.into(), journal_recovery.to_string());
+            .insert(RUNTIME_CONTRACT.into(), RUNTIME_CONTRACT_VERSION.into());
+        successor.env.remove(JOURNAL_RECOVERY);
         successor.metadata.insert(
             SPEC_FINGERPRINT_METADATA.into(),
             provider_request_fingerprint(&successor)?,
@@ -90,15 +159,122 @@ pub(super) fn apply_retained_journal_policy(
     spec: &crate::SandboxSpec,
     env: &mut std::collections::BTreeMap<String, String>,
 ) -> crate::Result<()> {
-    if let Some(journal_recovery) = spec.retained_journal_recovery {
-        if spec.home_volume.as_ref().is_none_or(|home| {
+    if spec.retained_journal_recovery.is_some()
+        && spec.home_volume.as_ref().is_none_or(|home| {
             !home.request.policy.is_native_vct() || home.receipt.native_authority.is_none()
-        }) {
-            return Err(crate::AdapterError::Rejected(
-                "retained startup policy requires an original home attachment".into(),
-            ));
-        }
-        env.insert(JOURNAL_RECOVERY.into(), journal_recovery.to_string());
+        })
+    {
+        return Err(AdapterError::Rejected(
+            "retained startup policy requires an original home attachment".into(),
+        ));
     }
+    env.remove(JOURNAL_RECOVERY);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::{ProviderPersistentVolumeClaim, ProviderVolume};
+
+    #[test]
+    fn rendered_runtime_omits_retired_journal_recovery_setting() {
+        let spec = SandboxSpec {
+            sandbox_id: "sandbox-test".into(),
+            runtime_image: Some(format!(
+                "registry.example/runtime@sha256:{}",
+                "a".repeat(64)
+            )),
+            ..SandboxSpec::default()
+        };
+        let mut predecessor = HostedDeployment::default().render(&spec).unwrap();
+        assert!(!predecessor.env.contains_key(JOURNAL_RECOVERY));
+
+        predecessor.volumes.push(ProviderVolume {
+            name: "home".into(),
+            pvc: ProviderPersistentVolumeClaim {
+                claim_name: "home-one".into(),
+                create_if_not_exists: false,
+                delete_on_sandbox_termination: false,
+            },
+            mount_path: "/home/cma".into(),
+            read_only: false,
+            sub_path: Some("home".into()),
+        });
+        predecessor
+            .metadata
+            .insert("cma/home-identity".into(), "a".repeat(43));
+        predecessor
+            .metadata
+            .insert(RUNTIME_CONTRACT_METADATA.into(), "3".into());
+        predecessor.env.insert(RUNTIME_CONTRACT.into(), "3".into());
+
+        let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+        for policy in [None, Some(false), Some(true)] {
+            let mut predecessor = predecessor.clone();
+            if let Some(policy) = policy {
+                predecessor
+                    .env
+                    .insert(JOURNAL_RECOVERY.into(), policy.to_string());
+            }
+            predecessor.metadata.remove(SPEC_FINGERPRINT_METADATA);
+            let fingerprint = provider_request_fingerprint(&predecessor).unwrap();
+            predecessor
+                .metadata
+                .insert(SPEC_FINGERPRINT_METADATA.into(), fingerprint);
+
+            let digest = crate::provider_request_digest(&predecessor).unwrap();
+            let mut current = predecessor.clone();
+            current.metadata.insert(
+                RUNTIME_CONTRACT_METADATA.into(),
+                RUNTIME_CONTRACT_VERSION.into(),
+            );
+            current
+                .env
+                .insert(RUNTIME_CONTRACT.into(), RUNTIME_CONTRACT_VERSION.into());
+            current.env.remove(JOURNAL_RECOVERY);
+            assert_eq!(
+                current
+                    .retained_predecessor_for_digest(Some("3"), &digest)
+                    .unwrap(),
+                predecessor
+            );
+            assert_eq!(
+                current
+                    .retained_predecessor_for_digest(None, &digest)
+                    .unwrap(),
+                predecessor
+            );
+            assert!(current
+                .retained_predecessor_for_digest(Some(RUNTIME_CONTRACT_VERSION), &digest)
+                .is_err());
+            current.env.insert("TERM".into(), "dumb".into());
+            assert!(current
+                .retained_predecessor_for_digest(None, &digest)
+                .is_err());
+
+            let successor = predecessor
+                .retained_startup_policy_successor(&image, 2, policy.unwrap_or(false))
+                .unwrap();
+            let replay = predecessor
+                .retained_startup_policy_successor(&image, 2, policy.unwrap_or(false))
+                .unwrap();
+            assert_eq!(successor, replay);
+            assert!(!successor.env.contains_key(JOURNAL_RECOVERY));
+            assert_eq!(successor.env[RUNTIME_GENERATION], "2");
+            assert_eq!(successor.env[RUNTIME_CONTRACT], "4");
+            assert_eq!(successor.metadata[RUNTIME_CONTRACT_METADATA], "4");
+            assert_eq!(successor.volumes, predecessor.volumes);
+            assert_eq!(successor.image.uri, image);
+            assert_eq!(
+                predecessor.env.get(JOURNAL_RECOVERY).cloned(),
+                policy.map(|value| value.to_string())
+            );
+
+            predecessor.env.insert("TERM".into(), "dumb".into());
+            assert!(predecessor
+                .retained_startup_policy_successor(&image, 2, policy.unwrap_or(false))
+                .is_err());
+        }
+    }
 }
