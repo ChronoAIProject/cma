@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-JOBS = ("web", "web-journeys", "web-lifecycle", "web-design", "web-conversation")
+JOBS = ("web", "web-journeys", "web-lifecycle", "web-design", "web-conversation", "web-screenshots")
 
 
 def check(needs):
