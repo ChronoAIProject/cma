@@ -64,6 +64,20 @@ impl ResourceAccessService {
             .map(|_| ())
     }
 
+    pub(crate) async fn validate_sandbox_detail_result(
+        &self,
+        authorized: &AuthorizedResource,
+        target: &ResourceTarget,
+    ) -> Result<(), ResourceAccessError> {
+        let capability = ResourceCapability::ViewDetails;
+        authorized.decision.require(capability)?;
+        let current = self.read_snapshot(target).await?;
+        self.validate_current_read_snapshot_with_standing(
+            authorized, target, capability, &current, true,
+        )
+        .await
+    }
+
     /// Obtain the next aggregate under the original policy and lifetime. This
     /// cannot renew a stream or adopt changed ownership/shares/target ancestry.
     pub(crate) async fn current_read_snapshot(
@@ -95,9 +109,30 @@ impl ResourceAccessService {
         capability: ResourceCapability,
         current: &ResourceAccessSnapshot,
     ) -> Result<(), ResourceAccessError> {
+        self.validate_current_read_snapshot_with_standing(
+            authorized, target, capability, current, false,
+        )
+        .await
+    }
+
+    async fn validate_current_read_snapshot_with_standing(
+        &self,
+        authorized: &AuthorizedResource,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        current: &ResourceAccessSnapshot,
+        reuse_final_caller_check: bool,
+    ) -> Result<(), ResourceAccessError> {
         authorized.decision.require(capability)?;
         let original_scope = authorized.snapshot.scope(target)?;
-        self.validate_read_standing(authorized, target).await?;
+        self.require_account_available(&authorized.caller.subject, false)
+            .await?;
+        if !reuse_final_caller_check
+            || !matches!(&original_scope.owner, ResourceOwner::Person { subject } if subject == &authorized.caller.subject)
+        {
+            self.require_owner_available(&original_scope.owner, false)
+                .await?;
+        }
         if current.fence() != authorized.snapshot.fence()
             || current.scope(target)? != original_scope
         {

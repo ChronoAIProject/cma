@@ -33,7 +33,8 @@ impl AgentVisibleLogEntry {
         let mut kind = match entry.kind {
             AgentLogKind::Historical { .. }
             | AgentLogKind::InitialPreparationFailed { .. }
-            | AgentLogKind::LifecycleCapacityExhausted { .. } => None,
+            | AgentLogKind::LifecycleCapacityExhausted { .. }
+            | AgentLogKind::ControlOperationFailed { .. } => None,
             kind if personal => Some(kind),
             kind => shared_kind(kind),
         };
@@ -60,6 +61,7 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | Historical { .. }
         | InitialPreparationFailed { .. }
         | LifecycleCapacityExhausted { .. }
+        | ControlOperationFailed { .. }
         | TurnMetadataSet { .. }
         | SignInRequired { .. }
         | FirstMessageChanged { .. }

@@ -164,7 +164,7 @@ async fn startup_sibling_hold_suppresses_every_closed_attempt_and_wakes_one_due_
     let before = h.backend.requests().await.len();
     assert_eq!(
         due_startup(&worker, &owner, &buckets, now, 1).await,
-        [healthy.id.clone()]
+        std::slice::from_ref(&healthy.id)
     );
     assert!(healthy_worker.run_one(&healthy.id, now).await.unwrap());
     assert_eq!(other.stored(&healthy.id).await.status, AgentStatus::Ready);
@@ -261,7 +261,7 @@ async fn startup_sibling_hold_suppresses_every_closed_attempt_and_wakes_one_due_
     .is_empty());
     assert_eq!(
         due_startup(&worker, &owner, &buckets, expires, 1).await,
-        [sibling.id.clone()]
+        std::slice::from_ref(&sibling.id)
     );
 }
 
@@ -279,7 +279,7 @@ async fn startup_sibling_hold_never_filters_a_new_control_or_changes_the_disable
         let now = SystemTime::now();
         assert_eq!(
             due_startup(&h.worker, &fixture.coordinator, &buckets, now, 1).await,
-            [admitted.id.clone()]
+            std::slice::from_ref(&admitted.id)
         );
         let probe_at = Instant::now() + ADAPTER_INTERVAL;
         record_hold(h, &h.worker, probe_at).await;
@@ -287,7 +287,7 @@ async fn startup_sibling_hold_never_filters_a_new_control_or_changes_the_disable
             assert!(h.worker.next_startup_probe().is_none());
             assert_eq!(
                 due_startup(&h.worker, &fixture.coordinator, &buckets, now, 1).await,
-                [admitted.id.clone()]
+                std::slice::from_ref(&admitted.id)
             );
             fixture.database.drop().await.unwrap();
             continue;
@@ -315,7 +315,7 @@ async fn startup_sibling_hold_never_filters_a_new_control_or_changes_the_disable
         assert!(stop.op_fence > before.operation_fence());
         assert_eq!(
             due_startup(&h.worker, &fixture.coordinator, &buckets, stop_at, 1).await,
-            [admitted.id.clone()]
+            std::slice::from_ref(&admitted.id)
         );
 
         h.worker.run_one(&admitted.id, stop_at).await.unwrap();
@@ -415,7 +415,7 @@ async fn startup_sibling_hold_times_out_advisory_reads_before_acquisition_and_cl
     }
     assert_eq!(
         store.agent_reads.lock().unwrap().as_slice(),
-        [control.id.clone()]
+        std::slice::from_ref(&control.id)
     );
     assert!(!store.calls.lock().unwrap().contains_key("claim_agent_work"));
     assert!(owners.owner(&control.id).await.unwrap().is_none());

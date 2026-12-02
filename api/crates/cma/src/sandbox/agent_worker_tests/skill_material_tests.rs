@@ -233,23 +233,6 @@ pub(super) fn attach_scoped_mutation_faults(
     faults
 }
 
-fn restarted(harness: &Harness, skills: Arc<dyn AgentSkillResolver>) -> Arc<AgentWorker> {
-    let registry = Arc::new(LiveAgentRegistry::default());
-    let dependencies = AgentWorkerDependencies {
-        store: harness.store.clone(),
-        adapter: harness.adapter.clone(),
-        skills,
-        registry: registry.clone(),
-        updates: harness.updates.clone(),
-        operations: AgentOperationService::new(harness.store.clone(), registry),
-    };
-    let mut config = AgentWorkerConfig::new("restarted-worker", DEPLOYMENT_ID);
-    config.lease_duration = Duration::from_secs(30);
-    config.retry_delay = Duration::from_secs(1);
-    config.open_timeout = Duration::from_secs(2);
-    AgentWorker::new(dependencies, config)
-}
-
 pub(super) fn runtime_skill(version: &str, hash: char, locator: &str) -> AgentSkill {
     AgentSkill {
         id: "research".into(),

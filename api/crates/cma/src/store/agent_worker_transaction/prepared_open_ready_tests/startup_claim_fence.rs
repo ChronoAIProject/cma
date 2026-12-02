@@ -316,3 +316,131 @@ async fn read_evidence(rows: &[(&mongodb::Collection<Document>, &str)]) -> Vec<D
     }
     evidence
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI and CHRONO_TEST_MONGODB_FAILPOINT_URI for the same disposable replica set"]
+async fn startup_custody_retries_aborted_member_effect_fence() {
+    let (client, database, independent, admission) =
+        c3b_idle_startup_fixture("startup_member_conflict").await;
+    let agent = independent
+        .get_agent(&admission.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let app = format!("startup-member-conflict-{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.app_name = Some(app.clone());
+    let writes = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let recorded = writes.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+        CommandEvent::Started(event) if event.command.get_str("update").ok() == Some(MEMBERS) => {
+            recorded.lock().unwrap().push(event.command);
+        }
+        _ => {}
+    }));
+    let observed = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&observed, &database)
+        .await
+        .unwrap()
+        .enable_agent_ownership("fixture-manager".into())
+        .await
+        .unwrap();
+    let coordinator = OwnershipCoordinator::register(
+        store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: "fixture-manager".into(),
+            relay_address: "http://fixture-manager:8080".into(),
+            protocol: PROTOCOL_VERSION,
+            draining: false,
+            expires_at_ms: 0,
+            owned_agents: 0,
+            max_owned_agents: 256,
+        },
+    )
+    .await
+    .unwrap();
+    let authority = coordinator.acquire(&agent.id).await.unwrap().unwrap();
+    let claim = authority
+        .run(scoped_claim(&store, &agent))
+        .await
+        .expect("live receiver authority")
+        .expect("startup claim transaction")
+        .expect("startup claim acquired");
+    assert_eq!(claim.receiver_epoch, Some(authority.token.epoch));
+    let db = client.database(&database);
+    let members = db.collection::<Document>(MEMBERS);
+    let owners = db.collection::<Document>(OWNERS);
+    let watched = [
+        (&independent.agents, agent.id.as_str()),
+        (&members, "fixture-manager"),
+        (&owners, agent.id.as_str()),
+    ];
+    let before = read_evidence(&watched).await;
+    let admin = observed.database("admin");
+    for (faults, expected_hits, attempts) in [(1_i32, 1_i64, 2), (4, 3, 3)] {
+        writes.lock().unwrap().clear();
+        let armed = admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": {"times": faults},
+                "data": {"appName": &app, "namespace": format!("{database}.{MEMBERS}"),
+                    "failCommands": ["update"], "errorCode": 112_i32,
+                    "errorLabels": ["TransientTransactionError"]},
+            })
+            .await
+            .unwrap();
+        let result = authority
+            .run(store.startup_custody(&claim, None))
+            .await
+            .expect("live receiver authority");
+        let disarmed = admin
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+            .await
+            .unwrap();
+        let count = |reply: &Document| {
+            reply
+                .get_i64("count")
+                .unwrap_or_else(|_| i64::from(reply.get_i32("count").unwrap()))
+        };
+        assert_eq!(count(&disarmed) - count(&armed), expected_hits);
+        if faults == 1 {
+            assert_eq!(result, Ok(Some(claim.lease.clone())));
+        } else {
+            assert!(
+                matches!(result, Err(SandboxStoreError::Unavailable(_))),
+                "{result:?}"
+            );
+        }
+        assert_eq!(read_evidence(&watched).await, before);
+        assert_membership_attempts(&writes.lock().unwrap(), attempts);
+    }
+    db.drop().await.unwrap();
+}
+
+fn assert_membership_attempts(writes: &[Document], attempts: usize) {
+    assert_eq!(writes.len(), attempts);
+    let mut transactions = Vec::new();
+    let mut first_selector = None;
+    for command in writes {
+        let transaction = (
+            command.get("lsid").unwrap(),
+            command.get("txnNumber").unwrap(),
+        );
+        assert!(!transactions.contains(&transaction));
+        transactions.push(transaction);
+        let update = command.get_array("updates").unwrap()[0]
+            .as_document()
+            .unwrap();
+        let selector = update.get_document("q").unwrap();
+        assert_eq!(selector.get_str("_id").unwrap(), "fixture-manager");
+        assert_eq!(*first_selector.get_or_insert(selector), selector);
+        assert_eq!(
+            update
+                .get_document("u")
+                .unwrap()
+                .get_document("$inc")
+                .unwrap(),
+            &doc! {"effect_revision": 1_i64},
+        );
+    }
+}

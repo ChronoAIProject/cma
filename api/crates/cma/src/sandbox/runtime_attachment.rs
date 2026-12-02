@@ -138,17 +138,12 @@ pub(crate) fn recovery_runtime_request(
         state
             .validate_for(sandbox)
             .map_err(|_| AdapterError::Rejected("admitted recovery allocation changed".into()))?;
-        if let Some(reservation) = &state.proof.reserved_provision {
-            if sandbox.lifecycle.suspended_runtime.as_deref() != Some(binding) {
-                return Err(AdapterError::Rejected(
-                    "recovery allocation has no exact retained source".into(),
-                ));
-            }
-            request.generation = reservation.generation;
+        if sandbox.lifecycle.suspended_runtime.as_deref() != Some(binding) {
+            return Err(AdapterError::Rejected(
+                "recovery allocation has no exact retained source".into(),
+            ));
         }
-        if let Some(generation) = state.proof.observed_provision_generation {
-            request.generation = generation;
-        }
+        request.generation = state.provider_source_generation();
     }
     Ok(request)
 }

@@ -1,4 +1,5 @@
 use super::*;
+mod foundation;
 mod workspace_recovery;
 
 impl ControlPlaneComposition {
@@ -8,127 +9,50 @@ impl ControlPlaneComposition {
         worker_holder: String,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
-        let creation_outcomes = creation_outcomes::open(config, &stores).await?;
-        let (deletions, standing) = account_deletion::compose(config, &stores).await?;
-        let activity = ActivityService::new(stores.activity.clone());
-        let documents::DocumentComposition {
-            service: documents,
-            reclaimer: document_reclaimer,
-        } = documents::compose(config, &stores, standing.clone()).await?;
-        let users = UserDirectory::new(stores.users.clone());
-        let profile_policy = profile_route_policy();
-        let authoring_bounds = profile_policy.capacity_bounds;
-        let profile_scanner = Arc::clone(&profile_policy.public_value_scanner);
-        profiles::verify_profiles(&stores, config, &profile_policy).await?;
-        let settings = profiles::platform_settings(config, &stores, &activity);
-        let sandbox_policy = profiles::live_policy(config, &settings);
-        let subscriptions =
-            crate::connections::CodexSubscriptions::new(stores.codex_subscriptions.clone());
-        let access_tools = credentials::agent_access_tools(config, &stores, standing.clone())?;
-        let (provider_tools, provider_tool_routes) =
-            credentials::provider_tools(config, &stores, standing.clone())?;
-        let adapters = adapter::production_adapter(
+        let foundation::Foundation {
+            creation_outcomes,
+            deletions,
+            standing,
+            activity,
+            documents,
+            document_reclaimer,
+            users,
+            profile_policy,
+            authoring_bounds,
+            profile_scanner,
+            settings,
+            sandbox_policy,
+            access_tools,
+            provider_tool_routes,
+            adapters,
+            verification,
+            adapter,
+            auth,
+            broker,
+            browser_connections,
+            connection_prerequisite,
+            sandbox_service,
+            live_agents,
+            agent_manager,
+            ownership,
+            routing,
+            shard_membership,
+            workspace_admitted,
+            workspace_service,
+            resource_access,
+            agent_page_origin,
+            projections,
+            observations,
+            image_resolver,
+            inline_lifecycle,
+        } = foundation::compose(
             config,
-            stores.sandbox_model.clone(),
-            subscriptions.clone(),
-            access_tools.clone(),
-            provider_tools,
-            standing.clone(),
+            Arc::clone(&stores),
+            &worker_holder,
+            #[cfg(feature = "qualification-hooks")]
+            qualification,
         )
         .await?;
-        let verification = stores::verify_native_pool_schema(&stores, adapters.verification);
-        let adapter = adapters.owned;
-        let auth =
-            credentials::authentication(config, &stores, &users, &activity, settings.clone())?
-                .with_account_standing(standing.clone())
-                .with_account_deletion_enabled(config.account_deletion_enabled)
-                .with_creation_outcomes_enabled(creation_outcomes.is_some())
-                .with_privacy_export_enabled(config.features.privacy_export_enabled);
-        let credentials::Connections {
-            broker,
-            browser: browser_connections,
-            prerequisite: connection_prerequisite,
-        } = credentials::connections(
-            config,
-            auth.clone(),
-            subscriptions,
-            &stores,
-            sandbox_policy.clone(),
-        )?;
-        let sandbox_service = SandboxService::with_policy_source(
-            stores.sandbox_model.clone(),
-            stores.sandbox_profiles.clone(),
-            sandbox_policy.clone(),
-            connection_prerequisite.clone(),
-        );
-        sandbox_service.attach_platform_spend(stores.sandbox_model.clone());
-        let live_agents = Arc::new(LiveAgentRegistry::default());
-        let agent_manager = agent_manager::register(config, &stores, &live_agents).await?;
-        let ownership = agent_manager
-            .as_ref()
-            .map(|manager| manager.coordinator.clone());
-        let agent_manager::ShardRouting {
-            dispatch: routing,
-            membership: shard_membership,
-            workspace_admitted,
-        } = agent_manager::shard_routing(
-            &worker_holder,
-            &config.public_url,
-            ownership.as_ref(),
-            &stores.sandbox_model,
-        )?;
-        let workspace_service =
-            workspace_recovery::compose(&stores, &connection_prerequisite, &workspace_admitted);
-        let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
-        stores
-            .sandbox_model
-            .install_sandbox_admission_routing(routing.clone())?;
-        let agent_page_origin = layer1_public::agent_page::AgentPageOrigin::new(&config.public_url)
-            .map_err(|error| error.to_string())?;
-        let projections = AgentProjectionServices::new(
-            agent_page_origin.clone(),
-            stores.sandbox_model.clone(),
-            stores.sandbox_profiles.clone(),
-            Arc::clone(&live_agents),
-            Arc::new(AdapterSandboxResources::new(Arc::clone(&adapter))),
-            runtime_capabilities(adapter.capabilities()),
-        )
-        .with_features(config.features, adapters.model_funding.clone())
-        .with_connections(connection_prerequisite.clone())
-        .with_message_feedback(stores.message_feedback.clone())
-        .with_suggestions(stores.sandbox_model.clone())
-        .with_skill_support(Arc::new(crate::projections::AdapterAgentSkillSupport(
-            adapter.clone(),
-        )))
-        .with_sessions(stores.sandbox_model.clone())
-        .with_resource_access(resource_access.clone())
-        .with_response_logs(stores.sandbox_model.response_log_reader())
-        .with_external_approval_review_origin(auth.approval_review_origin())
-        .with_history_exporter(Arc::new(AdapterAgentHistoryExporter::new(adapter.clone())));
-        let projections = agent_manager::owner_restart(config, &stores, projections);
-        #[cfg(feature = "qualification-hooks")]
-        let projections = projections.with_qualification(qualification);
-        let (projections, observations) =
-            observation::prepare(config, &stores, &agent_manager, projections).await?;
-        let image_resolver = Arc::new(crate::agent_lifecycle::RetiredImageResolver);
-        let inline_lifecycle = crate::agent_lifecycle::InlineAgentLifecycle::new(
-            Arc::clone(&sandbox_service),
-            Arc::clone(&workspace_service),
-            projections.agents(),
-            stores.sandbox_model.clone(),
-            agent_page_origin.clone(),
-            stores.sandbox_profiles.clone(),
-            image_resolver.clone(),
-            authoring_bounds,
-            config.agent_manager_sandbox_capacity,
-            config.runtime.machine_sandbox_image.clone(),
-            profile_scanner.clone(),
-            stores.agent_lifecycle.clone(),
-            Some(stores.sandbox_model.clone()),
-            Some(adapter::desktop_creation(config, adapter.clone(), &stores)?),
-        );
-        let inline_lifecycle =
-            runtime::configure_inline_lifecycle(config, &stores, inline_lifecycle, broker.clone());
         let runtime_canary_routes =
             routes::runtime_canaries(config, inline_lifecycle.clone())?.merge(
                 routes::retained_runtime_transitions(config, &stores, adapter.clone())?,

@@ -63,31 +63,9 @@ impl Fixture {
         parent.updated_at = rfc3339_at(now);
         parent.credential.current.as_mut().unwrap().provider_key_id = KEY.into();
         store.create_sandbox(parent.clone()).await.unwrap();
-        database
-            .collection::<Document>("sandbox_credential_issuance")
-            .insert_one(doc! {
-                "_id": parent.id.as_str(), "document_schema_version": 1_i64,
-                "record": {
-                    "operation_id": MINT, "sandbox_id": parent.id.as_str(),
-                    "owner": parent.owner.as_str(), "generation": 1_i64,
-                    "identity": { "kind": "prepared",
-                        "provider_identity": provider.0.provider_identity(),
-                        "request_digest": "b".repeat(64) },
-                    "original_holder": "fixture-create-manager", "original_fence": 1_i64,
-                    "created_at": &parent.created_at, "next_check_at": &parent.created_at,
-                    "state": "accepted",
-                },
-            })
-            .await
-            .unwrap();
-        database
-            .collection::<Document>("sandboxes")
-            .update_one(
-                doc! { "_id": parent.id.as_str() },
-                doc! { "$set": { "credential_issuance_fence": 1_i64 } },
-            )
-            .await
-            .unwrap();
+        store
+            .seed_b5_retirement_issuance(&parent, MINT, &provider.0.provider_identity())
+            .await;
         if retain_material {
             custody_mongo::seed_key_material(&database, &parent).await;
         }

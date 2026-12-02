@@ -77,7 +77,8 @@ async fn acquisition_stale_and_unavailable_keep_conflict_without_claiming() {
     for stale in [true, false] {
         let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         h.now = SystemTime::now();
-        let agent = h.admit("observed-acquire", vec![]).await;
+        let admitted = h.admit("observed-acquire", vec![]).await;
+        let agent = h.stored(&admitted.id).await;
         let store = fixture::Store::new(h.store.clone());
         let (ownership, coordinator) = owner().await;
         if stale {
@@ -122,7 +123,8 @@ async fn acquisition_stale_and_unavailable_keep_conflict_without_claiming() {
 async fn authority_cancellation_retains_claim_without_inventing_execution_or_replay() {
     let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let key = "observed-cancellation";
-    let agent = h.admit(key, vec![]).await;
+    let admitted = h.admit(key, vec![]).await;
+    let agent = h.stored(&admitted.id).await;
     let (ownership, owner) = owner().await;
     let target = AgentPlacementTarget {
         agent_id: agent.id.clone(),
@@ -190,7 +192,7 @@ async fn authority_cancellation_retains_claim_without_inventing_execution_or_rep
         .unwrap();
     let successor = owner.acquire_target(&target).await.unwrap().unwrap();
     assert!(successor.token.epoch > authority.token.epoch);
-    successor
+    let recovered = successor
         .run(async {
             assert!(matches!(
                 h.store.claim_in(&scope, &candidate, now, None).await,
@@ -211,10 +213,14 @@ async fn authority_cancellation_retains_claim_without_inventing_execution_or_rep
                 lease.reacquire_expired(lease.lease_until_ms).unwrap()
             );
             assert_eq!(recovered.receiver_epoch, Some(successor.token.epoch));
+            recovered
         })
         .await
         .unwrap();
-    assert_eq!(h.stored(&agent.id).await, agent);
+    let mut expected = agent.clone();
+    expected.hydrate_operation_lease(Some(recovered.lease));
+    assert_eq!(recovered.agent, expected);
+    assert_eq!(h.stored(&agent.id).await, expected);
     assert_eq!(h.backend.requests().await, before);
 }
 
@@ -237,7 +243,8 @@ async fn claim_failure_keeps_original_error_and_has_no_effects() {
     ] {
         let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         h.now = SystemTime::now();
-        let agent = h.admit("observed-claim", vec![]).await;
+        let admitted = h.admit("observed-claim", vec![]).await;
+        let agent = h.stored(&admitted.id).await;
         let store = fixture::Store::new(h.store.clone());
         store.fail("claim_agent_work", 1, error.clone());
         store.fail("claim_agent_work", 2, error.clone());
@@ -359,7 +366,21 @@ async fn assert_unpublished_open(
         .unwrap()
         .clone()
         .expect("the real scoped store granted a startup claim");
-    assert_eq!(claim.agent, *agent);
+    let admitted = agent
+        .operation_lease()
+        .expect("the admitted startup lease is projected on pre-attempt reads");
+    assert_eq!(admitted.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(admitted.phase, OpExecPhase::Executing);
+    assert_eq!(admitted.owner_member, "unclaimed");
+    assert_eq!(claim.lease.op_id, admitted.op_id);
+    assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(claim.lease.phase, OpExecPhase::Executing);
+    assert_eq!(claim.lease.op_fence, admitted.op_fence);
+    assert_eq!(claim.lease.deadline_at_ms, admitted.deadline_at_ms);
+    assert_eq!(claim.lease.owner_member, coordinator.instance_id);
+    let mut expected = agent.clone();
+    expected.hydrate_operation_lease(Some(claim.lease.clone()));
+    assert_eq!(claim.agent, expected);
     let authority = coordinator.acquire(&agent.id).await.unwrap().unwrap();
     assert_eq!(claim.receiver_epoch, Some(authority.token.epoch));
     authority
@@ -389,14 +410,15 @@ async fn assert_unpublished_open(
             .to_string()
     );
     assert!(open.response.as_ref().is_some_and(Result::is_ok));
-    assert_eq!(h.stored(&agent.id).await, *agent);
+    assert_eq!(h.stored(&agent.id).await, expected);
 }
 
 #[tokio::test]
 async fn execute_failure_keeps_claim_and_is_not_relabelled_by_outer_ownership() {
     let (h, ownership, coordinator) =
         Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
-    let agent = h.admit("observed-execute", vec![]).await;
+    let admitted = h.admit("observed-execute", vec![]).await;
+    let agent = h.stored(&admitted.id).await;
     let now = SystemTime::now();
     ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     let store = fixture::Store::new(h.store.clone());
@@ -586,7 +608,8 @@ async fn single_attempt_diagnostics_preserve_claim_and_exhausted_publication_con
     ] {
         let (h, ownership, coordinator) =
             Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
-        let agent = h.admit("diagnostic-attempt", vec![]).await;
+        let admitted = h.admit("diagnostic-attempt", vec![]).await;
+        let agent = h.stored(&admitted.id).await;
         let now = SystemTime::now();
         ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
         let store = fixture::Store::new(h.store.clone());

@@ -304,8 +304,7 @@ async fn unbound_cold_rollback_requires_a_live_undispatched_proof() {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn image_update_qualifies_only_the_admitted_original_boot() {
+fn image_update_parent() -> (OperationContext, Sandbox, RuntimeBinding) {
     let (mut ctx, mut parent) = prepared();
     parent.status = SandboxStatus::Rotating;
     let original = parent.runtime.as_ref().unwrap().clone();
@@ -326,7 +325,12 @@ async fn image_update_qualifies_only_the_admitted_original_boot() {
     parent.lifecycle.rollback_image = Some(original.runtime_version.clone());
     parent.hydrate_operation_lease(Some(ctx.lease.clone()));
     parent.validate().unwrap();
+    (ctx, parent, original)
+}
 
+#[tokio::test(start_paused = true)]
+async fn image_update_qualifies_only_the_admitted_original_boot() {
+    let (ctx, mut parent, original) = image_update_parent();
     let port = Arc::new(Fixture {
         parent: Some(parent.clone()),
         image_update_original: Some(original.clone()),
@@ -375,48 +379,38 @@ async fn image_update_qualifies_only_the_admitted_original_boot() {
 
 #[test]
 fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
-    let (mut ctx, parent) = prepared();
-    ctx.runtime_generation = 2;
-    let original = ReceiverTarget::allocated_operation(
-        &OperationContext {
-            runtime_generation: 1,
-            ..ctx.clone()
-        },
-        &parent,
-    )
-    .unwrap();
-    let previous = original.runtime.clone();
-    let handle = original.handle.as_str().to_owned();
-    let make_target = || ReceiverTarget {
-        runtime: previous.clone(),
-        handle: RuntimeHandle::new(&handle),
-        member: ctx.lease.owner_member.clone(),
-        epoch: ctx.owner_epoch,
+    let (ctx, mut parent, original) = image_update_parent();
+    let source =
+        ReceiverTarget::image_update_original(&ctx, &parent, &original, ctx.runtime_generation)
+            .unwrap();
+    let replacement_target = |ctx: &OperationContext, parent: &Sandbox, runtime| {
+        ReceiverTarget::image_update_replacement(
+            ctx,
+            parent,
+            &original,
+            ctx.runtime_generation,
+            original.runtime_id.clone(),
+            runtime,
+        )
     };
-    let mut replacement = previous.clone();
+    let mut replacement = source.runtime;
     replacement.generation = ctx.runtime_generation;
-    assert!(make_target()
-        .replacement(&ctx, handle.clone(), replacement.clone())
-        .is_none());
+    assert!(replacement_target(&ctx, &parent, replacement.clone()).is_none());
     replacement.boot_id = REPLACEMENT_BOOT.into();
-    let executing = make_target()
-        .replacement(&ctx, handle.clone(), replacement.clone())
-        .unwrap();
+    let executing = replacement_target(&ctx, &parent, replacement.clone()).unwrap();
     assert_eq!(executing.runtime, replacement);
     let mut foreign_home = replacement.clone();
     foreign_home.home_identity = "other-home".into();
-    assert!(make_target()
-        .replacement(&ctx, handle.clone(), foreign_home)
-        .is_none());
+    assert!(replacement_target(&ctx, &parent, foreign_home).is_none());
 
     let mut rollback = ctx.clone();
     rollback.lease.phase = OpExecPhase::FencingRollback;
-    assert!(make_target()
-        .replacement(&rollback, handle.clone(), replacement.clone())
-        .is_none());
+    parent.hydrate_operation_lease(Some(rollback.lease.clone()));
+    assert!(replacement_target(&rollback, &parent, replacement.clone()).is_none());
     replacement.generation += 1;
-    let anchor = make_target()
-        .replacement(&rollback, handle, replacement.clone())
-        .unwrap();
+    let anchor = replacement_target(&rollback, &parent, replacement.clone()).unwrap();
     assert_eq!(anchor.runtime, replacement);
+
+    parent.lifecycle.suspended_runtime = parent.runtime.take().map(Box::new);
+    assert!(replacement_target(&rollback, &parent, replacement).is_none());
 }

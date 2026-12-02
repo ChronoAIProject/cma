@@ -265,6 +265,12 @@ impl NativePreparedWorkspaceProof {
         Ok(proof)
     }
 
+    pub(super) fn initialization_fence(&self) -> Option<u64> {
+        self.initialization
+            .as_ref()
+            .map(|initialization| initialization.response.authority_fence)
+    }
+
     pub(crate) fn validate(&self, record: &WarmSandbox) -> Result<(), SandboxStoreError> {
         let (prepare, setup) = requests(record)?;
         let workspace = &record.workspaces[0];

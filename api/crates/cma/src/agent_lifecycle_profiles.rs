@@ -18,6 +18,13 @@ pub(crate) fn prepared_default_agent_profile_for(
     .map_err(|error| format!("default Agent preparation profile is invalid: {error:?}"))
 }
 
+pub(crate) fn inline_profile_key(key: &str, kind: &str) -> String {
+    match crate::store::canary_key::operation_id(key) {
+        Some(operation_id) => crate::store::canary_key::profile_key(operation_id, kind),
+        None => format!("agent-manager:{key}:{kind}"),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn create_profiles(
     profiles: &PrivateProfileCreationService,
@@ -37,10 +44,7 @@ pub(super) async fn create_profiles(
     let profile = request.profile.clone().unwrap_or_default();
     let agent = validation::agent_content_for(&profile, behavior)?;
     let canary_operation = crate::store::canary_key::operation_id(key);
-    let profile_key = |kind| match canary_operation {
-        Some(operation_id) => crate::store::canary_key::profile_key(operation_id, kind),
-        None => format!("agent-manager:{key}:{kind}"),
-    };
+    let profile_key = |kind| inline_profile_key(key, kind);
     // The Workspace has no Agent references; only Sandbox publication depends
     // on its revision. Finish both idempotent branches before returning, keeping
     // Agent-first error precedence and leaving partial private profiles replayable.

@@ -7,7 +7,7 @@ mod types;
 pub use memory::MemoryAccountDeletionStore;
 pub use model::AccountDeletion;
 pub use service::{AccountDeletionService, AccountDeletionStore, AccountErasureEffects};
-pub use standing::{AccountStanding, AvailableAccounts};
+pub use standing::{AccountStanding, AvailableAccounts, OpeningAccountStanding};
 pub use types::*;
 #[cfg(test)]
 mod lease_tests;

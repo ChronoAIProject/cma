@@ -1,4 +1,5 @@
 use super::dispatch::{ANCHOR_DISPATCH, TARGET_DISPATCH};
+use super::pause_handoff::{attachment_fields, recovery_pause_replay, ImageUpdateReopenCompanions};
 use super::terminal::{image_update_replay, require_dispatch, ImageUpdateTerminal};
 use super::{
     conflict, corrupt, guarded, read_sandbox, read_target, ApplyError, ImageUpdateBatchDispatch,
@@ -24,7 +25,7 @@ use layer2_core::sandbox::{
 use layer2_core::AgentId;
 use layer3_adapter::hosted::HostedAttachmentIdentity;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::doc;
 use std::collections::BTreeMap;
 
 pub(crate) struct ImageUpdatePublication<'a> {
@@ -94,7 +95,8 @@ impl MongoSandboxStore {
                 return Ok((if matched { Confirmed::Replayed(()) } else { Confirmed::Superseded }, None));
             };
             let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
-            let leg = super::permits::read_rollback(&row, &target)?.ok_or_else(conflict)?;
+            let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+            let leg = super::permits::read_rollback(&row, &target, &current)?.ok_or_else(conflict)?;
             let generation = suspended.provision_generation.ok_or_else(conflict)?;
             if suspended.runtime_id != target.original.runtime_id
                 || suspended.runtime_version != target.original.runtime_version
@@ -102,8 +104,13 @@ impl MongoSandboxStore {
             {
                 return Err(conflict());
             }
-            let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+            current.require_unpublished_runtime_quiescence().map_err(|_| conflict())?;
             let mut next = current.clone();
+            if let Some(pause) = current.retained_home_recovery().and_then(|source| source.resume_pause.as_ref()) {
+                next.lifecycle.paused_notice.clone_from(&pause.notice);
+            }
+            next.lifecycle.unpublished_recovery = None;
+            next.lifecycle.unpublished_recovery_attempted = false;
             let home = next.lifecycle.home.as_ref().and_then(|home| home.attachment())
                 .ok_or_else(conflict)?;
             next.runtime = None;
@@ -161,13 +168,14 @@ impl MongoSandboxStore {
             ImageUpdateReopenSnapshot,
         ) -> Result<ImageUpdateReopenChanges, SandboxStoreError>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let phases = self.sandbox_phases("rotating");
+        let admitted_at_ms = phases.server_time_ms().await?;
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         let scope = TransactionScope::start(&mut session)
             .await
             .map_err(unavailable)?;
-        let phases = self.sandbox_phases("rotating");
         let outcome = match self
-            .stage_image_update_reopen(scope, ctx, publication, verify)
+            .stage_image_update_reopen(scope, ctx, publication, verify, admitted_at_ms)
             .await
         {
             Ok((Confirmed::Applied(()), Some(write))) => {
@@ -192,6 +200,7 @@ impl MongoSandboxStore {
             wake.notify_one();
         }
         self.agent_parent_ready.notify_waiters();
+        self.sandbox_admitted.notify_one();
         Ok(outcome)
     }
 
@@ -203,6 +212,7 @@ impl MongoSandboxStore {
         verify: impl FnOnce(
             ImageUpdateReopenSnapshot,
         ) -> Result<ImageUpdateReopenChanges, SandboxStoreError>,
+        admitted_at_ms: i64,
     ) -> Result<(Confirmed<()>, Option<SandboxTerminalWrite>), ApplyError> {
         let phase = if publication.rollback.is_some() {
             OpExecPhase::FencingRollback
@@ -219,7 +229,22 @@ impl MongoSandboxStore {
             .map_err(guarded)?
         {
             FenceCheck::Current => (),
-            FenceCheck::StaleFence => return Ok((Confirmed::StaleFence, None)),
+            FenceCheck::StaleFence => {
+                let replay = recovery_pause_replay(ctx, &publication, None)?;
+                let confirmed = scope
+                    .find_projected(&self.sandboxes, replay, doc! {"_id": 1})
+                    .await
+                    .map_err(ApplyError::Driver)?
+                    .is_some();
+                return Ok((
+                    if confirmed {
+                        Confirmed::Replayed(())
+                    } else {
+                        Confirmed::StaleFence
+                    },
+                    None,
+                ));
+            }
             FenceCheck::Superseded => return Ok((Confirmed::Superseded, None)),
         }
         let predicate =
@@ -316,7 +341,14 @@ impl MongoSandboxStore {
             "tombstones": mongodb::bson::serialize_to_bson(&changes.tombstones).map_err(encode)?,
         };
         let rollback = publication.rollback.is_some();
-        let (write, anchor_deadline) = self.prepare_image_update_terminal(
+        let resumed_pause = sandbox
+            .retained_home_recovery()
+            .and_then(|source| source.resume_pause.clone());
+        let pause_replay = resumed_pause
+            .as_ref()
+            .map(|pause| recovery_pause_replay(ctx, &publication, Some(pause)))
+            .transpose()?;
+        let (mut write, anchor_deadline) = self.prepare_image_update_terminal(
             ctx,
             &row,
             &sandbox,
@@ -381,88 +413,40 @@ impl MongoSandboxStore {
                 legacy.push((row, agent, change, attachment));
             }
         }
-        let session = scope.release();
-        let material = publication
-            .custody
-            .get_in_session(&sandbox.id, publication.credential.generation, session)
-            .await
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string())))?
-            .ok_or_else(conflict)?;
-        if material.sandbox_id != sandbox.id
-            || material.owner != sandbox.owner
-            || material.source != sandbox.credential.source
-            || material.authority != *publication.credential
-            || !material.matches_source()
-            || !material.matches_connection(&sandbox)
-            || changes.next.credential != sandbox.credential
-            || sandbox.credential.current.as_ref() != Some(publication.credential)
-            || sandbox.credential.pending.is_some()
-        {
-            return Err(conflict());
-        }
-        for (row, agent, change, attachment) in legacy {
-            self.publish_legacy_retained_agent(
-                session,
-                row,
-                agent,
-                change,
-                &changes.next.updated_at,
-                kind(attachment),
+        scope
+            .record_image_update_reopen_companions(
+                self,
+                ImageUpdateReopenCompanions {
+                    ctx,
+                    before: &sandbox,
+                    after: &changes.next,
+                    authority: publication.credential,
+                    custody: publication.custody,
+                    rollback,
+                    legacy,
+                    tombstones: &changes.tombstones,
+                },
             )
             .await?;
+        if let Some(pause) = resumed_pause {
+            let key = super::pause_handoff::recovery_pause_key(ctx);
+            self.stage_retained_pause_with_agents_at(
+                scope,
+                &changes.next,
+                crate::store::sandbox_controls::atomic_pause_revive::RetainedPause {
+                    operation_id: key.as_str(),
+                    owner_member: &ctx.lease.owner_member,
+                    owner_epoch: ctx.owner_epoch,
+                    at: &changes.next.updated_at,
+                    cause: crate::store::sandbox_controls::atomic_pause_revive::RetainedPauseCause::Manual,
+                    notice: pause.notice,
+                },
+                Some(admitted_at_ms),
+            ).await?;
+            write.replace_replay(pause_replay.ok_or_else(conflict)?);
         }
-        self.clear_retained_reopen_tombstones(
-            session,
-            &changes.next,
-            ctx.lease.op_fence,
-            &changes.tombstones,
-        )
-        .await?;
-        self.append_image_update_status(session, &sandbox, &changes.next)
-            .await?;
         Ok((published, Some(write)))
     }
-}
-
-fn attachment_fields(
-    ctx: &OperationContext,
-    current: &[Agent],
-    changes: &ImageUpdateReopenChanges,
-) -> Result<BTreeMap<AgentId, Document>, ApplyError> {
-    let binding = changes.next.runtime.as_ref().ok_or_else(conflict)?;
-    let generation = binding.provision_generation.ok_or_else(conflict)?;
-    let generation_bson = super::signed(generation, "attachment generation").map_err(corrupt)?;
-    changes.attachments.iter().map(|(id, proof)| {
-        let agent = changes.agents.iter().find(|change| &change.agent.id == id)
-            .map(|change| &change.agent).ok_or_else(conflict)?;
-        let child_lease = current.iter().find(|agent| &agent.id == id)
-            .and_then(Agent::operation_lease)
-            .ok_or_else(conflict)?;
-        if child_lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || child_lease.op_id != ctx.lease.op_id
-            || agent.status != AgentStatus::Ready
-            || agent.owner != changes.next.owner || agent.sandbox_id != changes.next.id
-            || proof.slot.as_str() != id.as_str() || proof.runtime.0 != binding.runtime_id
-            || binding.boot_id.as_ref() != Some(&proof.boot_id)
-            || proof.authority_fence != ctx.lease.op_fence
-            || proof.rt_op_id.is_empty()
-            || agent.conversation.conversation_id.as_deref() != Some(proof.conversation_id.0.as_ref())
-            || agent.conversation.runtime_generation != Some(generation)
-        {
-            return Err(conflict());
-        }
-        Ok((id.clone(), doc! {
-            "version": 1_i64,
-            "runtime_id": &proof.runtime.0,
-            "provision_generation": generation_bson,
-            "boot_id": &proof.boot_id,
-            "rt_op_id": &proof.rt_op_id,
-            "authority_fence": super::signed(proof.authority_fence, "attachment fence").map_err(corrupt)?,
-            "conversation_id": proof.conversation_id.0.as_ref(),
-            "conversation_generation": generation_bson,
-            "stream_id": proof.stream_id.map(|stream| stream.to_string()),
-        }))
-    }).collect()
 }
 
 fn domain(error: ApplyError) -> SandboxStoreError {

@@ -8,7 +8,9 @@ use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication as StartupOutcome, AgentStartupReady,
 };
 
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_am_mongo_primitives::guarded::{
+    transition_with_fence_where, GuardedWriteError, TransitionOutcome,
+};
 use layer2_core::sandbox::store::PreparedAgentOpenContext;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorktreeStatus};
 
@@ -246,6 +248,39 @@ pub(super) async fn fence(
         }
     }
     Ok(())
+}
+
+pub(super) async fn settle_startup_lease(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+    let lease = current.operation_lease().ok_or_else(conflict)?;
+    let outcome = transition_with_fence_where(
+        &store.agents,
+        session,
+        current.id.as_str(),
+        lease.op_fence,
+        "ready",
+        doc! {"op_lease.op_id": &lease.op_id},
+        doc! {"$unset": {
+            "op_lease.op_id": "", "op_lease.op_kind": "", "op_lease.admitted_fence": "",
+            "op_lease.owner_member": "", "op_lease.phase": "",
+            "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
+        }},
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(message) => {
+            ApplyError::Domain(SandboxStoreError::Corrupt(message))
+        }
+    })?;
+    match outcome {
+        TransitionOutcome::Applied => Ok(()),
+        TransitionOutcome::Superseded | TransitionOutcome::StaleFence => Err(conflict()),
+    }
 }
 
 pub(in crate::store) struct StartupSnapshot {

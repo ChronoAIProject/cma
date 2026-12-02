@@ -9,8 +9,9 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
+use layer2_core::account_deletion::OpeningAccountStanding;
 use layer2_core::sandbox::store::PageRequest;
 use layer2_core::sandbox::{OwnerSandboxQuery, SandboxStatus};
 use layer2_core::{Capability, SandboxId};
@@ -233,6 +234,7 @@ pub(super) async fn read(
     State(state): State<HierarchyState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
 ) -> Result<Json<AccessibleSandboxDetailView>, HierarchyProblem> {
     let id = SandboxId(id);
@@ -240,10 +242,11 @@ pub(super) async fn read(
         Some(resource) => {
             state
                 .hierarchy
-                .sandbox_authorized(
+                .sandbox_authorized_with_opening_standing(
                     &resource.context,
                     resource.credential.as_ref().map(DelegatedCredential::value),
                     &id,
+                    opening.as_ref().map(|Extension(proof)| proof),
                 )
                 .await
         }

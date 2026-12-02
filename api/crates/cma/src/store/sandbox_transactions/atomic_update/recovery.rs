@@ -47,6 +47,66 @@ pub(in crate::store) fn recovery_quiescence_filter(
 }
 
 impl MongoSandboxStore {
+    /// Admit pre-launch provider work for an unpublished native source. Provider
+    /// effects still require current custody and their own fresh evidence.
+    pub(crate) async fn admits_unpublished_image_update_provider(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<bool, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+
+        let QuiescenceTarget::Allocation {
+            allocation_id,
+            claim: Some(claim),
+            controller: None,
+        } = &ctx.quiescence_target
+        else {
+            return Ok(false);
+        };
+        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
+            || allocation_id != ctx.sandbox_id.as_str()
+        {
+            return Ok(false);
+        }
+        let Some((sandbox, target, _)) = self.read_image_update_unlaunched_source(ctx).await?
+        else {
+            return Ok(false);
+        };
+        let Some(state) = &sandbox.lifecycle.unpublished_recovery else {
+            return Ok(false);
+        };
+        let Some(home) = &sandbox.lifecycle.home else {
+            return Ok(false);
+        };
+        let Some((pool, attachment)) = home.native_pool.as_ref().zip(home.attachment()) else {
+            return Ok(false);
+        };
+        let Some((stored, authority)) = pool
+            .claim
+            .as_ref()
+            .zip(attachment.receipt.native_authority.as_ref())
+        else {
+            return Ok(false);
+        };
+        Ok(state.validate_for(&sandbox).is_ok()
+            && state.operation_id == ctx.lease.op_id
+            && sandbox.runtime.is_none()
+            && sandbox.lifecycle.suspended_runtime.as_deref() == Some(&target.original)
+            && !pool.cleaned
+            && pool.cleanup.is_none()
+            && !claim.uid.is_empty()
+            && !claim.resource_version.is_empty()
+            && stored.uid == claim.uid
+            && stored.resource_version == claim.resource_version
+            && stored.uid == authority.claim.uid
+            && stored.request == authority.claim.request
+            && stored.name == authority.claim.name
+            && stored.sandbox_name == authority.claim.sandbox_name
+            && attachment
+                .identity()
+                .is_ok_and(|id| id == state.proof.home_identity))
+    }
+
     /// The receipt is bound to the context captured before provider I/O.
     pub(crate) async fn commit_runtime_recovery_quiescence(
         &self,
@@ -103,7 +163,8 @@ impl MongoSandboxStore {
         };
         let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
         let generation = target.generation.checked_add(1).ok_or_else(conflict)?;
-        if !target_finality.matches(&target)
+        let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
+        if !target_finality.matches(&target, target.original_provider_generation(&sandbox)?)
             || !permits::closed_target_launch_matches(&row, &target_finality.closed_launch)?
         {
             return Err(conflict());
@@ -113,7 +174,7 @@ impl MongoSandboxStore {
             generation,
             deadline_at_ms: now_ms.checked_add(60_000).ok_or_else(conflict)?,
         };
-        if let Some(stored) = permits::read_rollback(&row, &target)? {
+        if let Some(stored) = permits::read_rollback(&row, &target, &sandbox)? {
             return if stored.target_finality == proposed.target_finality {
                 Ok(Confirmed::Replayed(stored))
             } else {
@@ -185,7 +246,8 @@ impl MongoSandboxStore {
                 "image rollback lost its original generation".into(),
             )));
         }
-        super::permits::read_rollback(&row, &target).map_err(domain)
+        let sandbox = super::read_sandbox(&row)?;
+        super::permits::read_rollback(&row, &target, &sandbox).map_err(domain)
     }
 }
 

@@ -146,8 +146,9 @@ async fn native_lifecycle_sweep_yields_after_retry_without_replaying_effects_bef
     assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 1);
     let retry = f.stored(&active.id).await;
     assert_eq!(retry.status, SandboxStatus::Pausing);
-    assert_eq!(f.context(&active.id).await.attempt, 1);
-    let due = f.retry_at(&active.id).await.unwrap();
+    let (attempt, due) = f.retry_state(&active.id).await;
+    assert_eq!(attempt, 1);
+    let due = due.unwrap();
     assert!(due > now);
     assert!(retry.work.lease.is_none());
     let calls = f.provider.backend.calls.snapshot();

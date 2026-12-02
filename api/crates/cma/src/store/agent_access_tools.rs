@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use layer2_core::sandbox::{AgentCreationProvenance, RuntimeBinding};
 use layer2_core::AgentId;
-use layer3_adapter::hosted::{HostedAccessToolBinding, HostedAccessToolSource};
+use layer3_adapter::hosted::{
+    HostedAccessToolBinding, HostedAccessToolSource, NumberedAccessToolOpen,
+};
 use layer3_adapter::{AdapterError, AgentOpenRequest, RuntimeHandle};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
@@ -23,6 +25,7 @@ mod authenticator;
 pub(crate) mod fixtures;
 #[cfg(test)]
 mod migration_tests;
+mod numbered;
 mod operations;
 mod origins;
 mod records;
@@ -32,6 +35,7 @@ mod transport;
 #[cfg(test)]
 mod transport_tests;
 mod validation;
+use numbered::NumberedOpen;
 pub(super) use origins::AccessRecordAuthority;
 use records::{OpenRecord, Scope};
 
@@ -107,8 +111,8 @@ impl MongoAgentAccessToolSource {
         // This is scheduling only: all lineage, lease and capability checks
         // remain in the transaction, including cross-replica write fences.
         let agent = match &operation {
-            Operation::Resolve(_, request, _) => Some(AgentId(request.options.slot.0.clone())),
-            Operation::Confirm(binding, _) | Operation::Transport(binding, ..) => {
+            Operation::Resolve(_, request, _, _) => Some(AgentId(request.options.slot.0.clone())),
+            Operation::Confirm(binding, _, _) | Operation::Transport(binding, ..) => {
                 Some(AgentId(binding.scope().1 .0.clone()))
             }
             Operation::Authenticate(_) | Operation::Setup(_) => None,
@@ -144,13 +148,13 @@ impl MongoAgentAccessToolSource {
                 }
                 return Err(unavailable(()));
             }
-            let result = match operation {
-                Operation::Resolve(runtime, request, fence) => self
-                    .resolve_in(runtime, request, fence, &mut session)
+            let result = match &operation {
+                Operation::Resolve(runtime, request, fence, numbered) => self
+                    .resolve_in(runtime, request, *fence, numbered.as_ref(), &mut session)
                     .await
                     .map(Outcome::Resolved),
-                Operation::Confirm(binding, conversation) => self
-                    .confirm_in(binding, conversation, &mut session)
+                Operation::Confirm(binding, conversation, numbered) => self
+                    .confirm_in(binding, conversation, numbered.as_ref(), &mut session)
                     .await
                     .map(|()| Outcome::Confirmed),
                 Operation::Authenticate(capability) => self
@@ -158,7 +162,7 @@ impl MongoAgentAccessToolSource {
                     .await
                     .map(|identity| Outcome::Authenticated(Box::new(identity))),
                 Operation::Transport(binding, origin, conversation, sequence) => self
-                    .transport_in(binding, origin, conversation, sequence, &mut session)
+                    .transport_in(binding, *origin, conversation, *sequence, &mut session)
                     .await
                     .map(|binding| Outcome::Resolved(Some(binding))),
                 Operation::Setup(capability) => self
@@ -223,12 +227,54 @@ impl HostedAccessToolSource for MongoAgentAccessToolSource {
         authority_fence: u64,
     ) -> layer3_adapter::Result<Option<HostedAccessToolBinding>> {
         match self
-            .run(Operation::Resolve(runtime, request, authority_fence))
+            .run(Operation::Resolve(runtime, request, authority_fence, None))
             .await?
         {
             Outcome::Resolved(binding) => Ok(binding),
             _ => unreachable!("resolve returns a binding"),
         }
+    }
+
+    async fn resolve_numbered(
+        &self,
+        runtime: &RuntimeHandle,
+        open: &NumberedAccessToolOpen<'_>,
+    ) -> layer3_adapter::Result<Option<HostedAccessToolBinding>> {
+        match self
+            .run(Operation::Resolve(
+                runtime,
+                open.attachment,
+                open.authority_fence,
+                Some(NumberedOpen::from(open)),
+            ))
+            .await?
+        {
+            Outcome::Resolved(binding) => Ok(binding),
+            _ => unreachable!("resolve returns a binding"),
+        }
+    }
+
+    async fn confirm_numbered_open(
+        &self,
+        binding: &HostedAccessToolBinding,
+        open: &NumberedAccessToolOpen<'_>,
+        conversation: &str,
+    ) -> layer3_adapter::Result<()> {
+        let (_, slot, request_hash, fence) = binding.scope();
+        if !validation::valid_conversation(conversation)
+            || slot != &open.attachment.options.slot
+            || request_hash != open.attachment.request_sha256
+            || fence != open.authority_fence
+        {
+            return Err(refused());
+        }
+        self.run(Operation::Confirm(
+            binding,
+            conversation,
+            Some(NumberedOpen::from(open)),
+        ))
+        .await?;
+        Ok(())
     }
 
     async fn prepare_transport(
@@ -276,14 +322,20 @@ impl HostedAccessToolSource for MongoAgentAccessToolSource {
         if !validation::valid_conversation(conversation) {
             return Err(refused());
         }
-        self.run(Operation::Confirm(binding, conversation)).await?;
+        self.run(Operation::Confirm(binding, conversation, None))
+            .await?;
         Ok(())
     }
 }
 
 enum Operation<'a> {
-    Resolve(&'a RuntimeHandle, &'a AgentOpenRequest, u64),
-    Confirm(&'a HostedAccessToolBinding, &'a str),
+    Resolve(
+        &'a RuntimeHandle,
+        &'a AgentOpenRequest,
+        u64,
+        Option<NumberedOpen>,
+    ),
+    Confirm(&'a HostedAccessToolBinding, &'a str, Option<NumberedOpen>),
     Transport(&'a HostedAccessToolBinding, Option<&'a str>, &'a str, u64),
     Authenticate(&'a str),
     Setup(&'a str),
@@ -292,8 +344,8 @@ enum Operation<'a> {
 impl Operation<'_> {
     fn diagnostic(&self, stage: &'static str, category: &'static str, attempt: usize) {
         let (operation, agent_id) = match self {
-            Self::Resolve(_, request, _) => ("resolve", Some(request.options.slot.as_str())),
-            Self::Confirm(binding, _) => ("confirm_open", Some(binding.scope().1.as_str())),
+            Self::Resolve(_, request, _, _) => ("resolve", Some(request.options.slot.as_str())),
+            Self::Confirm(binding, _, _) => ("confirm_open", Some(binding.scope().1.as_str())),
             Self::Transport(binding, _, _, _) => ("transport", Some(binding.scope().1.as_str())),
             Self::Authenticate(_) => ("authenticate", None),
             Self::Setup(_) => ("setup", None),

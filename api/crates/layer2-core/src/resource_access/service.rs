@@ -32,6 +32,12 @@ pub struct AuthorizedResource {
     pub(crate) binding: Option<crate::sandbox::binding::BindingConversationAuthority>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct OpeningAuthorization {
+    runtime: Option<crate::RuntimeCapability>,
+    caller_standing_checked: bool,
+}
+
 #[derive(Clone)]
 pub struct ResourceAccessService {
     pub(super) execution: Option<execution::ResourceExecutionPolicy>,
@@ -89,8 +95,46 @@ impl ResourceAccessService {
         capability: ResourceCapability,
         purpose: AccessPurpose,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
-        self.authorize_initial(context, credential, target, capability, purpose, None)
-            .await
+        self.authorize_initial(
+            context,
+            credential,
+            target,
+            capability,
+            purpose,
+            OpeningAuthorization::default(),
+        )
+        .await
+    }
+
+    pub(crate) fn accepts_opening_standing(
+        &self,
+        opening: &crate::account_deletion::OpeningAccountStanding,
+        caller: &crate::SubjectId,
+    ) -> bool {
+        opening.covers(&self.standing, caller)
+    }
+
+    pub(crate) async fn authorize_sandbox_detail(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        opening: &crate::account_deletion::OpeningAccountStanding,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        let caller_standing_checked =
+            self.accepts_opening_standing(opening, &context.caller.subject);
+        self.authorize_initial(
+            context,
+            credential,
+            target,
+            ResourceCapability::ViewDetails,
+            AccessPurpose::Read,
+            OpeningAuthorization {
+                runtime: None,
+                caller_standing_checked,
+            },
+        )
+        .await
     }
 
     pub(crate) async fn authorize_agent_projection(
@@ -107,7 +151,10 @@ impl ResourceAccessService {
             target,
             capability,
             AccessPurpose::Read,
-            Some(runtime),
+            OpeningAuthorization {
+                runtime: Some(runtime),
+                caller_standing_checked: false,
+            },
         )
         .await
     }
@@ -119,13 +166,15 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         capability: ResourceCapability,
         purpose: AccessPurpose,
-        runtime: Option<crate::RuntimeCapability>,
+        opening: OpeningAuthorization,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
         if !context.validate_principal() {
             return Err(AccessError::NotFound.into());
         }
-        self.require_account_available(&context.caller.subject, false)
-            .await?;
+        if !opening.caller_standing_checked {
+            self.require_account_available(&context.caller.subject, false)
+                .await?;
+        }
         if let Some(policy) = &self.execution {
             policy
                 .require_active()
@@ -133,7 +182,7 @@ impl ResourceAccessService {
                 .map_err(execution::access_error)?;
         }
         self.authorize_after_account_check(
-            context, credential, target, capability, purpose, runtime,
+            context, credential, target, capability, purpose, opening,
         )
         .await
     }
@@ -146,9 +195,9 @@ impl ResourceAccessService {
         target: &'a ResourceTarget,
         capability: ResourceCapability,
         purpose: AccessPurpose,
-        runtime: Option<crate::RuntimeCapability>,
+        opening: OpeningAuthorization,
     ) -> BoxFuture<'a, Result<AuthorizedResource, ResourceAccessError>> {
-        Box::pin(self.authorize_resource(context, credential, target, capability, purpose, runtime))
+        Box::pin(self.authorize_resource(context, credential, target, capability, purpose, opening))
     }
 
     async fn authorize_resource(
@@ -158,7 +207,7 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         capability: ResourceCapability,
         purpose: AccessPurpose,
-        runtime: Option<crate::RuntimeCapability>,
+        opening: OpeningAuthorization,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
         if context.credential_source == CredentialSource::Binding {
             return self.authorize_binding(context, target, capability).await;
@@ -166,7 +215,7 @@ impl ResourceAccessService {
         let snapshot = self
             .opening_snapshot(
                 target,
-                runtime.map(|runtime| AgentProjectionOwner {
+                opening.runtime.map(|runtime| AgentProjectionOwner {
                     caller: &context.caller,
                     context: Some(context),
                     capability,
@@ -187,7 +236,11 @@ impl ResourceAccessService {
                     .authorization
                     .allows(crate::Capability::UseOwnSandboxes))
         {
-            self.require_owner_available(&scope.owner, false).await?;
+            if !opening.caller_standing_checked
+                || !matches!(&scope.owner, ResourceOwner::Person { subject } if subject == &context.caller.subject)
+            {
+                self.require_owner_available(&scope.owner, false).await?;
+            }
             return Ok(AuthorizedResource {
                 snapshot,
                 decision: independent,

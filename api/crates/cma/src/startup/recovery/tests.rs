@@ -127,12 +127,13 @@ pub(super) mod mongo {
             let response = http.get(format!("{origin}{path}")).send().await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
         }
-        let admitted = http
-            .get(format!("{origin}/api/v1/sandboxes/sbx_fixture_00000"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(admitted.status(), StatusCode::OK);
+        profile::assert_self_owned_sandbox_detail(
+            &fixture.db,
+            &http,
+            &format!("{origin}/api/v1/sandboxes/sbx_fixture_00000"),
+            "fixture-owner",
+        )
+        .await;
         assert_eq!(
             fixture
                 .db

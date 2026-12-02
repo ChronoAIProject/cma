@@ -68,7 +68,7 @@ async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_re
                 MajorOpKind::UpdateSandboxImage
             );
             assert!(current.runtime_update_request().unwrap().failure.is_none());
-            assert_eq!(fixture.context(&admitted.id).await.attempt, attempt + 1);
+            assert_eq!(fixture.retry_state(&admitted.id).await.0, attempt + 1);
         }
     }
     let parked = fixture.stored(&admitted.id).await;
@@ -111,6 +111,10 @@ async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_re
     fixture.finish().await;
 }
 
+#[path = "interrupted_workspace_fixture.rs"]
+mod interrupted_workspace_fixture;
+#[path = "pause_recovery_tests.rs"]
+mod pause_recovery_tests;
 #[path = "quiescence_recovery_tests.rs"]
 mod quiescence_recovery_tests;
 
@@ -235,10 +239,20 @@ where
     let lease = reserved.in_flight_operation().unwrap().clone();
     let source = reserved.retained_home_recovery().unwrap();
     reserved.verify_revive_home(source, &lease).unwrap();
-    let generation = reserved
-        .reserve_lifecycle_runtime_generation(2, &lease.owner_member, lease.op_fence, stamp.clone())
-        .unwrap();
+    let generation = reserved.lifecycle.runtime_generation_high_water;
     assert_eq!(generation, 2);
+    assert!(reserved.lifecycle.runtime_provision.is_none());
+    // Native loss admission already allocates generation 2. Model the historical
+    // persisted reservation at that exact generation without allocating again.
+    reserved.lifecycle.runtime_provision =
+        Some(layer2_core::sandbox::SandboxRuntimeProvisionReservation {
+            operation_id: lease.op_id.clone(),
+            generation,
+        });
+    reserved.work.reset_schedule(stamp.clone());
+    reserved.updated_at = stamp.clone();
+    reserved.revision += 1;
+    reserved.validate().unwrap();
     store
         .save_sandbox(current.revision, reserved.clone())
         .await
@@ -350,6 +364,8 @@ async fn no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_r
     f.provider.backend.lose_resume.store(true, Ordering::SeqCst);
     let restored = f.drive(&admitted.id, SandboxStatus::Active, TARGET).await;
     assert_eq!(restored.lifecycle.home, admitted.lifecycle.home);
+    assert!(restored.lifecycle.paused_notice.is_none());
+    assert!(restored.lifecycle.unpublished_recovery.is_none());
     let runtime = restored.runtime.as_ref().unwrap();
     assert_eq!(
         runtime.runtime_id,
@@ -421,6 +437,30 @@ async fn changed_or_running_container_after_receipt_never_authorizes_suspension(
             f.store.get_workspace(&workspace.id).await.unwrap().unwrap(),
             workspace
         );
+        let permit_version = || async {
+            let row = f
+                .database()
+                .collection::<mongodb::bson::Document>("sandboxes")
+                .find_one(mongodb::bson::doc! {"_id": admitted.id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            row.get_document("op_image_update_suspend_original")
+                .unwrap()
+                .get_document("transition")
+                .unwrap()
+                .get_str("resource_version")
+                .unwrap()
+                .to_owned()
+        };
+        let refused_version = permit_version().await;
+        let observed_version = f
+            .provider
+            .backend
+            .proof_revision
+            .load(Ordering::SeqCst)
+            .to_string();
+        assert_eq!(refused_version == observed_version, running);
         // A later safe observation may refresh the stopped witness, but retains
         // the original admitted runtime/request/home and generation floor.
         f.provider
@@ -428,6 +468,17 @@ async fn changed_or_running_container_after_receipt_never_authorizes_suspension(
             .nonexecuting
             .store(true, Ordering::SeqCst);
         let restored = f.drive(&admitted.id, SandboxStatus::Active, TARGET).await;
+        assert_eq!(permit_version().await, observed_version);
+        assert_eq!(
+            f.provider
+                .backend
+                .calls
+                .snapshot()
+                .iter()
+                .filter(|call| call.as_str() == "suspend")
+                .count(),
+            1
+        );
         assert_eq!(restored.lifecycle.home, admitted.lifecycle.home);
         assert_eq!(
             restored.runtime.as_ref().unwrap().provision_generation,
@@ -440,48 +491,7 @@ async fn changed_or_running_container_after_receipt_never_authorizes_suspension(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn recovered_sandbox_serves_while_interrupted_workspace_parks_terminally() {
-    use crate::sandbox::workspace_worker::{
-        WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
-    };
-    let (f, admitted, workspace, mut now) = admitted().await;
-    let active = f.drive(&admitted.id, SandboxStatus::Active, TARGET).await;
-    f.provider
-        .backend
-        .interrupted_workspace
-        .store(true, Ordering::SeqCst);
-    let worker = WorkspaceWorker::new(
-        WorkspaceWorkerDependencies {
-            store: f.store.clone(),
-            adapter: f.adapter(TARGET),
-        },
-        WorkspaceWorkerConfig::new("workspace-after-recovery", "test"),
-    );
-    now += Duration::from_secs(6);
-    assert!(worker.run_one(&workspace.id, now).await.unwrap());
-    let failed = f.store.get_workspace(&workspace.id).await.unwrap().unwrap();
-    assert_eq!(failed.status, WorkspaceStatus::Failed);
-    assert!(failed.work_is_settled());
-    assert!(failed.work.lease.is_none());
-    assert_eq!(
-        failed.failed.as_ref().unwrap().class,
-        "workspace_runtime_rejected"
-    );
-    assert!(!worker
-        .run_one(&workspace.id, now + Duration::from_secs(60))
-        .await
-        .unwrap());
-    assert_eq!(f.stored(&active.id).await.status, SandboxStatus::Active);
-    assert_eq!(
-        f.provider
-            .backend
-            .calls
-            .snapshot()
-            .iter()
-            .filter(|call| *call == "workspace-indeterminate")
-            .count(),
-        1
-    );
-    f.finish().await;
+    interrupted_workspace_fixture::exercise().await;
 }
 
 #[tokio::test]

@@ -26,7 +26,7 @@ struct Row {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct NativeBackend {
+pub(in crate::sandbox::worker_tests) struct NativeBackend {
     pub retirement_records: Arc<super::retirement_case6::records::FixtureRecords>,
     pub retirement_receiver_url: Arc<Mutex<Option<String>>>,
     pub retirement_incarnation: Arc<AtomicUsize>,
@@ -85,6 +85,9 @@ pub(super) struct NativeBackend {
     pub change_before_suspend: Arc<AtomicBool>,
     pub run_before_suspend: Arc<AtomicBool>,
     pub interrupted_workspace: Arc<AtomicBool>,
+    pub discard_workspace: Arc<AtomicBool>,
+    pub workspace_initialization_requests:
+        Arc<Mutex<Vec<layer3_adapter::wire::v4::InitializeWorkspaceRequest>>>,
     pub calls: ActionLog,
     pub adoptions: Arc<AtomicUsize>,
     pub inputs: Arc<Mutex<Vec<layer3_adapter::ConversationInput>>>,

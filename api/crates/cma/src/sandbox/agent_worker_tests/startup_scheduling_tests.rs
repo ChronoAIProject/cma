@@ -256,7 +256,7 @@ async fn startup_drain_stops_at_retry_deadline_without_issuing_open_early() {
         "start_agent",
         &admitted.creation_key,
     );
-    let mut pending = admitted.clone();
+    let mut pending = harness.stored(&admitted.id).await;
     pending.revision += 1;
     pending.work.ready_at = rfc3339_at(SystemTime::now() + Duration::from_secs(30));
     harness
@@ -269,6 +269,7 @@ async fn startup_drain_stops_at_retry_deadline_without_issuing_open_early() {
         .startup_lease_for_test(&admitted.id)
         .expect("the admitted startup lease");
     assert_eq!(admitted_lease.op_id, operation_id);
+    assert_eq!(pending.operation_lease(), Some(&admitted_lease));
     assert!(try_claim_memory_startup(&harness, &pending).await.is_none());
     assert_eq!(harness.stored(&admitted.id).await, pending);
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();

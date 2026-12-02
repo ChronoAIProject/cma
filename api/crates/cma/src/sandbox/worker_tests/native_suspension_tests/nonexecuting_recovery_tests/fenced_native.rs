@@ -102,6 +102,12 @@ impl FencedNativeFixture {
         }
     }
 
+    pub(in crate::sandbox::worker_tests) fn credential_custody(
+        &self,
+    ) -> Arc<MongoSandboxCredentialStore> {
+        self.custody.clone()
+    }
+
     pub(in crate::sandbox::worker_tests) fn database(&self) -> mongodb::Database {
         self.database.clone()
     }
@@ -140,6 +146,14 @@ impl FencedNativeFixture {
 
     pub(in crate::sandbox::worker_tests) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter> {
         self.provider.adapter(image)
+    }
+
+    pub(in crate::sandbox::worker_tests) fn backend(&self) -> &NativeBackend {
+        &self.provider.backend
+    }
+
+    pub(in crate::sandbox::worker_tests) fn policy(&self) -> SandboxPolicy {
+        self.provider.harness.policy.clone()
     }
 
     pub(in crate::sandbox::worker_tests) fn worker(&self, image: &str) -> Arc<SandboxWorker> {
@@ -200,6 +214,10 @@ impl FencedNativeFixture {
     }
 
     pub(in super::super) async fn retry_at(&self, id: &SandboxId) -> Option<SystemTime> {
+        self.retry_state(id).await.1
+    }
+
+    pub(in super::super) async fn retry_state(&self, id: &SandboxId) -> (u32, Option<SystemTime>) {
         let row = self
             .database
             .collection::<Document>("sandboxes")
@@ -207,9 +225,19 @@ impl FencedNativeFixture {
             .await
             .unwrap()
             .unwrap();
-        row.get_i64("op_retry_at_ms").ok().map(|stamp| {
+        let attempt = if row.contains_key("op_attempt") {
+            let value = row
+                .get_i64("op_attempt")
+                .or_else(|_| row.get_i32("op_attempt").map(i64::from))
+                .unwrap();
+            u32::try_from(value).unwrap()
+        } else {
+            0
+        };
+        let due = row.get_i64("op_retry_at_ms").ok().map(|stamp| {
             SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(stamp).unwrap())
-        })
+        });
+        (attempt, due)
     }
 
     pub(in super::super) async fn step(&self, id: &SandboxId, now: SystemTime, image: &str) {
@@ -319,15 +347,16 @@ impl FencedNativeFixture {
             .unwrap()
             .unwrap();
         let name = format!("project-{number}");
-        let published = self
-            .provider
-            .backend
-            .snapshot()
-            .await
-            .workspaces
-            .get(&name)
-            .unwrap()
-            .clone();
+        let provider = self.provider.backend.snapshot().await;
+        let published = provider.workspaces.get(&name).unwrap().clone();
+        let published_worktree = provider
+            .worktrees
+            .get(&(name.clone(), worktree.name.clone()))
+            .unwrap();
+        assert_eq!(published_worktree.agent_id.as_str(), agent.id.as_str());
+        assert_eq!(published_worktree.worktree_path, worktree.path);
+        assert_eq!(published_worktree.base_commit, worktree.base_commit);
+        assert_eq!(published_worktree.branch, worktree.branch);
         assert_eq!(published.workspace_id, agent.workspace_id.as_str());
         assert_eq!(published.resolved_commit, worktree.base_commit);
         let profile = WorkspaceProfileContent {
@@ -361,7 +390,28 @@ impl FencedNativeFixture {
             removed_at: None,
             revision: 1,
         };
-        worktree.validate_prerequisites(&workspace).unwrap();
+        assert_eq!(worktree.workspace_id, workspace.id);
+        assert_eq!(worktree.sandbox_id, workspace.sandbox_id);
+        assert_eq!(worktree.owner, workspace.owner);
+        assert_eq!(workspace.status, WorkspaceStatus::Ready);
+        assert_eq!(worktree.name, "wt-1");
+        assert_eq!(workspace.path, format!("/home/cma/{}", workspace.name));
+        assert_eq!(
+            worktree.path,
+            format!("{}/.worktrees/{}", workspace.path, worktree.name)
+        );
+        assert!(!worktree.base_commit.trim().is_empty());
+        assert!(worktree.revision > 0);
+        let opened = agent
+            .work
+            .receipts
+            .iter()
+            .find(|receipt| receipt.effect == layer2_core::sandbox::AgentEffect::OpenConversation)
+            .unwrap();
+        assert_eq!(
+            worktree.branch,
+            format!("cma/{}-{}", worktree.name, opened.operation_id)
+        );
         self.store
             .create_workspace(workspace.clone())
             .await
