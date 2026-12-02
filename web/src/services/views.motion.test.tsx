@@ -89,6 +89,8 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
   const reads = gatewayReads().length;
   expect(motion.records.filter((record) => record.element === surface)).toHaveLength(1);
   chooseService('Agent Manager');
+  const confirmation = await screen.findByRole('dialog', { name: 'Leave without saving?' });
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Leave without saving' }));
   await screen.findByRole('heading', { name: 'Welcome to CMA' });
   expect(field).not.toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: /^Service: / }));
