@@ -53,6 +53,7 @@ async fn probe_route(
         name: "bootstrap_observation_probe",
         descendants: Descendants::Preserve,
         home_bound: true,
+        sandbox_owner_for_slot: false,
         effect: |_, _, _, payload: ProbePayload| {
             Box::pin(async move {
                 if payload.request.rt_op_id.starts_with('3') {
