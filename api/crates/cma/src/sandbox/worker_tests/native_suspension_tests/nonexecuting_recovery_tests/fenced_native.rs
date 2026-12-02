@@ -22,15 +22,19 @@ use layer3_adapter::wire::v4::RuntimeIdentity;
 use mongodb::bson::doc;
 
 /// Real numbered Sandbox operations with the deterministic native provider.
-pub(in super::super) struct FencedNativeFixture {
+pub(in crate::sandbox::worker_tests) struct FencedNativeFixture {
     pub(in super::super) provider: Fixture,
     pub(in super::super) mongo: MongoFixture,
-    pub(in super::super) store: Arc<MongoSandboxStore>,
+    pub(in crate::sandbox::worker_tests) store: Arc<MongoSandboxStore>,
     custody: Arc<MongoSandboxCredentialStore>,
 }
 
 impl FencedNativeFixture {
-    pub(in super::super) async fn new() -> Self {
+    pub(in crate::sandbox::worker_tests) async fn new() -> Self {
+        Self::new_with_commands(Vec::new()).await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn new_with_commands(commands: Vec<String>) -> Self {
         let mongo = MongoFixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
         mongo
             .rows
@@ -61,11 +65,28 @@ impl FencedNativeFixture {
             .unwrap();
         store.install_sandbox_admission_routing_fixture().unwrap();
         let custody = Arc::new(store.create_credential_custody_fixture().await);
-        let mut provider = Fixture::new().await;
-        provider.backend.pools = Some(super::super::super::native_pool_tests::pools_with_store(
+        let harness = Harness::new(commands, 0, Duration::from_secs(60)).await;
+        let homes = home_tests::Homes::new(&harness);
+        let mut backend = NativeBackend::new(harness.backend.clone());
+        backend
+            .retirement_records
+            .store
+            .set(harness.store.clone())
+            .ok()
+            .unwrap();
+        backend.pools = Some(super::super::super::native_pool_tests::pools_with_store(
             store.clone(),
             &[],
         ));
+        let provider = Fixture {
+            harness,
+            homes,
+            backend,
+            reopen_output_refusal: false,
+            publisher_reopen_fallback: false,
+            park_runtime_update_sandbox: None,
+            retry_delay: Duration::from_secs(5),
+        };
         Self {
             provider,
             mongo,
@@ -74,7 +95,7 @@ impl FencedNativeFixture {
         }
     }
 
-    pub(in super::super) async fn create(&self) -> Sandbox {
+    pub(in crate::sandbox::worker_tests) async fn create(&self) -> Sandbox {
         let mut sandbox = self.provider.harness.create().await;
         let key =
             ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
@@ -102,19 +123,23 @@ impl FencedNativeFixture {
         self.stored(&id).await
     }
 
-    pub(in super::super) async fn stored(&self, id: &SandboxId) -> Sandbox {
+    pub(in crate::sandbox::worker_tests) async fn stored(&self, id: &SandboxId) -> Sandbox {
         self.store.get_sandbox(id).await.unwrap().unwrap()
     }
 
-    pub(in super::super) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter> {
+    pub(in crate::sandbox::worker_tests) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter> {
         self.provider.adapter(image)
     }
 
-    pub(in super::super) fn worker(&self, image: &str) -> Arc<SandboxWorker> {
+    pub(in crate::sandbox::worker_tests) fn worker(&self, image: &str) -> Arc<SandboxWorker> {
         self.worker_for(image, "fixture-member")
     }
 
-    pub(in super::super) fn worker_for(&self, image: &str, holder: &str) -> Arc<SandboxWorker> {
+    pub(in crate::sandbox::worker_tests) fn worker_for(
+        &self,
+        image: &str,
+        holder: &str,
+    ) -> Arc<SandboxWorker> {
         let harness = &self.provider.harness;
         let adapter = self.adapter(image);
         let mut config = SandboxWorkerConfig::new(holder, "test", image, harness.policy.clone())
@@ -197,7 +222,7 @@ impl FencedNativeFixture {
         );
     }
 
-    pub(in super::super) async fn drive(
+    pub(in crate::sandbox::worker_tests) async fn drive(
         &self,
         id: &SandboxId,
         status: SandboxStatus,
@@ -227,7 +252,7 @@ impl FencedNativeFixture {
         );
     }
 
-    pub(in super::super) async fn pause(&self, active: &Sandbox) -> Sandbox {
+    pub(in crate::sandbox::worker_tests) async fn pause(&self, active: &Sandbox) -> Sandbox {
         self.store
             .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
                 active.id.clone(),
@@ -241,7 +266,7 @@ impl FencedNativeFixture {
             .await
     }
 
-    pub(in super::super) async fn prepare_agent(
+    pub(in crate::sandbox::worker_tests) async fn prepare_agent(
         &mut self,
         active: &Sandbox,
         now: SystemTime,
@@ -273,7 +298,7 @@ impl FencedNativeFixture {
         agent
     }
 
-    pub(in super::super) async fn finish(&self) {
+    pub(in crate::sandbox::worker_tests) async fn finish(&self) {
         self.mongo
             .client
             .database(&self.mongo.rows.namespace().db)

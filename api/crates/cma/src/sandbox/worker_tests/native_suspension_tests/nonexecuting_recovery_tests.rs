@@ -10,7 +10,7 @@ use layer2_core::sandbox::{
 use layer2_core::{Authorization, Caller, Capability};
 
 #[path = "nonexecuting_recovery_tests/fenced_native.rs"]
-pub(super) mod fenced_native;
+pub(in crate::sandbox::worker_tests) mod fenced_native;
 use fenced_native::FencedNativeFixture;
 
 const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
