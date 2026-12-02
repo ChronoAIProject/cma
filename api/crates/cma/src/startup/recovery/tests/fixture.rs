@@ -8,7 +8,6 @@ use mongodb::{
     Client, Database,
 };
 use std::process::Stdio;
-
 const NAME: &str =
     "startup::recovery::tests::mongo::readyz_50k_reaches_200_while_reconciliation_is_held";
 pub(super) fn historical_sandbox(number: u32) -> Document {
@@ -88,10 +87,10 @@ async fn fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> u
 pub(in crate::startup::recovery) struct Fixture {
     pub db: Database,
     pub uri: String,
+    pub(super) migration_db: Database,
     auth_key: String,
     files: std::path::PathBuf,
 }
-
 mod startup_schema;
 impl Fixture {
     pub(super) async fn insert_marker(&self, schema: Bson) {
@@ -354,7 +353,7 @@ impl Fixture {
         )
         .await
         .unwrap();
-        startup_schema::provision(&db, &uri, count == 0).await;
+        let migration_db = startup_schema::provision(&db, &uri, count == 0).await;
         if count > 0 {
             crate::store::prepare_startup_floor_for_test(&db).await;
         }
@@ -377,6 +376,7 @@ impl Fixture {
         .unwrap();
         Self {
             db,
+            migration_db,
             uri: uri.to_string(),
             auth_key: base64::engine::general_purpose::STANDARD.encode(id.as_bytes()),
             files,

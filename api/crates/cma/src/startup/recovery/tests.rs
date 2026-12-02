@@ -382,42 +382,28 @@ pub(super) mod mongo {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
     async fn routing_prerequisites_recover_in_the_same_process() {
         let (provider, surface) = mongo_regressions::provider().await;
-        for (operation, error) in [
-            ("find", doc! {"errorCode": 50}),
-            (
-                "update",
-                doc! {
-                    "writeConcernError": {"code": 64, "codeName": "WriteConcernFailed", "errmsg": "fixture"}
-                },
-            ),
-        ] {
-            let fixture = Fixture::start(0, false).await;
-            let bind = bind_test_address();
-            let mut fault = doc! {
-                "failCommands": [operation], "appName": profile::APP,
-                "namespace": format!("{}.runtime_backend_routes", fixture.db.name()),
-                "blockConnection": true, "blockTimeMS": 250,
-            };
-            fault.extend(error);
-            verify_schema_retry(&fixture.db, &bind, http(), fault, || {
-                fixture.launch(&bind, &provider.to_string(), "isolated")
-            })
-            .await;
-            assert!(fixture
-                .db
-                .collection::<Document>("runtime_backend_routes")
-                .find_one(doc! {"_id": "provider-routing-initialized:fixture"})
-                .await
-                .unwrap()
-                .is_some());
-            fixture.cleanup().await;
-        }
+        let fixture = Fixture::start(0, false).await;
+        let bind = bind_test_address();
+        let routes = fixture.db.collection::<Document>("runtime_backend_routes");
+        let key = doc! {"_id":"provider-routing-initialized:fixture"};
+        let before = routes.find_one(key.clone()).await.unwrap().unwrap();
+        let fault = doc! {
+            "failCommands": ["find"], "appName": profile::APP,
+            "namespace": format!("{}.runtime_backend_routes", fixture.db.name()),
+            "blockConnection": true, "blockTimeMS": 250, "errorCode": 50,
+        };
+        verify_schema_retry(&fixture.db, &bind, http(), fault, || {
+            fixture.launch(&bind, &provider.to_string(), "isolated")
+        })
+        .await;
+        assert_eq!(routes.find_one(key).await.unwrap(), Some(before));
+        fixture.cleanup().await;
         surface.abort();
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
-    async fn interrupted_markerless_cutover_resumes_in_the_same_process() {
+    async fn interrupted_markerless_cutover_resumes_before_startup() {
         let (provider, surface) = mongo_regressions::provider().await;
         for operation in ["getMore", "update"] {
             let fixture = Fixture::start(32, false).await;
@@ -436,16 +422,40 @@ pub(super) mod mongo {
                     .await
                     .unwrap();
             }
-            let bind = bind_test_address();
-            let fault = doc! {
-                "failCommands":[operation], "appName":profile::APP, "errorCode":50,
-                "namespace":format!("{}.sandboxes", fixture.db.name()),
-                "blockConnection":true, "blockTimeMS":250,
-            };
-            verify_schema_retry(&fixture.db, &bind, http(), fault, || {
-                fixture.launch(&bind, &provider.to_string(), "isolated")
-            })
+            let admin = fixture.db.client().database("admin");
+            admin
+                .run_command(doc! {
+                    "configureFailPoint":"failCommand", "mode":{"times":1}, "data":{
+                        "failCommands":[operation], "appName":"fixture-routing-migrator",
+                        "errorCode":50,
+                        "namespace":format!("{}.sandboxes", fixture.db.name()),
+                    },
+                })
+                .await
+                .unwrap();
+            use crate::store::runtime_routing::MongoRuntimeRouting;
+            assert!(
+                MongoRuntimeRouting::prepare_native_cutover(&fixture.migration_db, "fixture")
+                    .await
+                    .is_err()
+            );
+            assert!(routes.find_one(marker.clone()).await.unwrap().is_none());
+            assert_startup_refused(
+                &fixture,
+                "a retained Sandbox has no durable provider choice",
+            )
             .await;
+            MongoRuntimeRouting::prepare_native_cutover(&fixture.migration_db, "fixture")
+                .await
+                .unwrap();
+            let bind = bind_test_address();
+            let mut process = fixture.launch(&bind, &provider.to_string(), "isolated");
+            let origin = format!("http://{bind}");
+            let started = Instant::now();
+            for path in ["/ready", "/readyz"] {
+                until_ready(&http(), &origin, path, &mut process, started).await;
+            }
+            process.kill().await.unwrap();
             assert!(routes.find_one(marker).await.unwrap().is_some());
             let row = sandboxes.find_one(damaged).await.unwrap().unwrap();
             assert_eq!(
@@ -464,19 +474,31 @@ pub(super) mod mongo {
         let completion = format!("completed:{}", atomic_lifecycle::MIGRATION_ID);
         fixture
             .db
-            .collection::<Document>(atomic_lifecycle::LEDGER)
-            .update_one(doc! {"_id": &completion}, doc! {"$set": {"schema": [1]}})
+            .collection::<Document>("runtime_backend_routes")
+            .delete_one(doc! {"_id":"provider-routing-initialized:fixture"})
             .await
             .unwrap();
         fixture.db.run_command(doc! {"profile":2}).await.unwrap();
         let admin = fixture.db.client().database("admin");
         let armed = admin.run_command(doc! {
             "configureFailPoint":"failCommand", "mode":{"times":1}, "data":{
-                "failCommands":["update"], "appName":profile::APP,
+                "failCommands":["update"], "appName":"fixture-routing-migrator",
                 "namespace":format!("{}.runtime_backend_routes", fixture.db.name()),
                 "writeConcernError":{"code":64,"codeName":"WriteConcernFailed","errmsg":"fixture"},
             },
         }).await.unwrap();
+        crate::store::runtime_routing::MongoRuntimeRouting::prepare_native_cutover(
+            &fixture.migration_db,
+            "fixture",
+        )
+        .await
+        .unwrap();
+        fixture
+            .db
+            .collection::<Document>(atomic_lifecycle::LEDGER)
+            .update_one(doc! {"_id": &completion}, doc! {"$set": {"schema": [1]}})
+            .await
+            .unwrap();
         assert_startup_refused(&fixture, "Invalid lifecycle migration completion").await;
         let count = armed
             .get_i64("count")
