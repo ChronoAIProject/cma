@@ -29,9 +29,10 @@ test.describe('Artifacts', () => {
   test('selected share recipient', async ({ page, capture }) => {
     await openEditor(page);
     await page.getByRole('button', { name: 'Share', exact: true }).click();
-    await page.getByRole('textbox', { name: 'Find share recipients' }).fill('reviewer');
-    await page.getByRole('button', { name: 'Select Local Reviewer (Reviewer-A)' }).click();
-    await expect(page.getByRole('list', { name: 'Selected recipients' })).toContainText(
+    const share = page.getByRole('dialog', { name: 'Share Product brief' });
+    await share.getByRole('combobox', { name: 'Find share recipients' }).fill('reviewer');
+    await share.getByRole('option', { name: /Local Reviewer.*Reviewer-A/ }).click();
+    await expect(share.getByRole('list', { name: 'Selected recipients' })).toContainText(
       'Reviewer-A',
     );
     await capture('artifact-share');
