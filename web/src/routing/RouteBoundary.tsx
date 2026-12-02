@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import {
   Component,
   Fragment,
@@ -23,9 +24,9 @@ const headingSelector = 'h1, [role="heading"][aria-level="1"]';
 
 export function RouteLoading({ label }: { readonly label: string }) {
   return (
-    <section className="console__empty" role="status">
+    <AsyncStatus as="section" live="polite" className="console__empty">
       {label}
-    </section>
+    </AsyncStatus>
   );
 }
 

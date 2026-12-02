@@ -66,9 +66,7 @@ it.each([false, true])(
     });
     await user.click(row.getByRole('button', { name: 'Copy edit' }));
     expect(copy).toHaveBeenCalledExactlyOnceWith(text);
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      fails ? 'Select and copy' : 'Edit copied',
-    );
+    expect(await screen.findByText(fails ? /Select and copy/ : 'Edit copied.')).toBeVisible();
     expect(field).toHaveValue(text);
     expect(edit).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
