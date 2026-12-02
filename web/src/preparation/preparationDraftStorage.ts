@@ -57,7 +57,10 @@ export function preparationDraftKey(scope: PreparationDraftScope) {
     ])
   );
 }
-function parse(raw: string, scope: PreparationDraftScope): PreparationDraftRecord {
+export function parsePreparationDraft(
+  raw: string,
+  scope: PreparationDraftScope,
+): PreparationDraftRecord {
   if (bytes(raw) > draftStorageLimit) throw new Error(preparationDraftReadError);
   const row = JSON.parse(raw) as PreparationDraftRecord | null;
   if (
@@ -92,7 +95,7 @@ export function readPreparationDraft(
 ) {
   requirePreparationDraftOwner(scope.owner, storage);
   const raw = storage.getItem(preparationDraftKey(scope));
-  return raw === null ? undefined : parse(raw, scope);
+  return raw === null ? undefined : parsePreparationDraft(raw, scope);
 }
 function compare(
   scope: PreparationDraftScope,
@@ -122,7 +125,7 @@ export function savePreparationDraft(
     ...(binding ? { binding } : {}),
   };
   const raw = JSON.stringify(next);
-  parse(raw, scope);
+  parsePreparationDraft(raw, scope);
   const key = preparationDraftKey(scope);
   const others = Array.from({ length: storage.length }, (_, index) => storage.key(index)).filter(
     (entry): entry is string =>

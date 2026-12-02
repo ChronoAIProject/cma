@@ -20,6 +20,7 @@ import { clearAgentTransport } from '../agent/transport/journal';
 import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { retainPreparationDraftOwner } from '../preparation/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
+import { clearPersistedOnSignOut, retainPersistedOwner } from '../state/persisted';
 import {
   consumeConfirmedSignOut,
   isSignOutNotice,
@@ -66,6 +67,7 @@ function serverRetryFloor(state: AuthState): number {
 
 function clearSignedOutTab() {
   releaseNavigationGuard();
+  clearPersistedOnSignOut();
   retainTaskViewer();
   retainAgentDraftOwner();
   retainPreparationDraftOwner();
@@ -210,6 +212,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
             canFollowUp = next.status === 'authenticated' || next.status === 'anonymous';
             if (next.status === 'authenticated') {
               retainAgentDraftOwner(next.user.id);
+              retainPersistedOwner(next.user.id);
               retainPreparationDraftOwner(next.user.id);
             } else if (next.status === 'anonymous') {
               releaseNavigationGuard();
@@ -382,6 +385,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
           setExplicitlySignedOut(false);
           retainTaskViewer(next.user.id);
           retainAgentDraftOwner(next.user.id);
+          retainPersistedOwner(next.user.id);
           retainPreparationDraftOwner(next.user.id);
         } else if (next.status === 'anonymous') {
           retainPreparationDraftOwner();
