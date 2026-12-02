@@ -372,7 +372,10 @@ impl LifecycleCommandReceipt {
     }
 }
 
-fn retained_command_epoch(row: &Document, current: &Sandbox) -> Result<u64, ApplyError> {
+pub(in crate::store) fn retained_command_epoch(
+    row: &Document,
+    current: &Sandbox,
+) -> Result<u64, ApplyError> {
     let raw = match row.get("owner_epoch") {
         Some(Bson::Int32(epoch)) => i64::from(*epoch),
         Some(Bson::Int64(epoch)) => *epoch,
