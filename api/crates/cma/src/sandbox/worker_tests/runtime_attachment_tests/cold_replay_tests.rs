@@ -12,7 +12,7 @@ use layer2_core::DeterministicKeyTree;
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-    SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
+    SandboxTransportOwner, OWNER_PROTOCOL_VERSION, SANDBOX_RECEIVER_LEASE_MS,
 };
 use layer3_adapter::{HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 use std::sync::Mutex;
@@ -271,6 +271,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_cold_allocation_reconciled(
         );
         assert_eq!(acknowledgements.load(Ordering::Relaxed), 0);
         assert!(harness.backend.bootstrap_requests().is_empty());
+        assert!(harness.backend.bootstrap_sandbox_owners().is_empty());
         drop(original);
 
         let now = fixture
@@ -358,6 +359,15 @@ pub(in crate::sandbox::worker_tests) async fn assert_cold_allocation_reconciled(
         let provenance = bootstrap.provenance.as_ref().unwrap();
         assert_eq!(provenance.originating_fence, fixture.ctx.lease.op_fence);
         assert_eq!(Some(&provenance.runtime.boot_id), binding.boot_id.as_ref());
+        assert_eq!(
+            harness.backend.bootstrap_sandbox_owners(),
+            [SandboxTransportOwner {
+                protocol: OWNER_PROTOCOL_VERSION,
+                instance_id: "fixture-successor".into(),
+                epoch: fixture.ctx.owner_epoch + 1,
+                runtime: provenance.runtime.clone(),
+            }]
+        );
         assert_eq!(acknowledgements.load(Ordering::Relaxed), 1);
         fixture.drop_database().await;
     }
