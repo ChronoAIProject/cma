@@ -45,8 +45,11 @@ mod provisioning;
 pub(crate) mod retirement;
 mod retry;
 mod scheduling;
+#[cfg(test)]
+pub(in crate::sandbox) use scheduling::receiver_authority::with_fixture_receiver_scope;
 pub(in crate::sandbox) use scheduling::receiver_authority::{
-    stopped_sandbox_provider, with_confirmed_sandbox_receiver,
+    image_update_replay_permit, pause_suspend_replay_permit, require_sandbox_provider_placement,
+    revive_resume_replay_permit, stopped_sandbox_provider, with_confirmed_sandbox_receiver,
 };
 mod startup_hold;
 mod support;
@@ -109,6 +112,10 @@ pub(crate) trait SandboxReceiverCustody: Send + Sync {
         scope: &WorkScope<'_>,
         claim: &fenced_timeout::OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError>;
+
+    fn dispatch_confirmed(&self, claim: &fenced_timeout::OperationContext) {
+        crate::sandbox::scoped_sandbox_effects::trace_dispatch(claim, "custody_confirmed");
+    }
 
     /// An absent historical epoch is passed as zero. The implementation must
     /// durably establish a positive epoch before returning receiver custody.
