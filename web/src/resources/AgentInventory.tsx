@@ -142,6 +142,19 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
   if (organization !== undefined && selected === undefined)
     scopes.push({ value: scopeValue(organization), label: 'Selected organization (Organization)' });
   const page = inventory.state.status === 'ready' ? inventory.state.value : undefined;
+  const emptyPage = page?.items.length === 0;
+  let resultStatus = '';
+  if (page !== undefined) {
+    if (emptyPage) {
+      resultStatus =
+        page.next === undefined
+          ? 'No Agents match this scope and these filters.'
+          : 'No matches on this page. Continue to check the next page.';
+    } else {
+      const count = page.items.length;
+      resultStatus = `Showing ${String(count)} ${count === 1 ? 'Agent' : 'Agents'} on this page.`;
+    }
+  }
   const accessSummaries = useAccessSummaries(
     client,
     'agent',
@@ -225,6 +238,14 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
         ) : null}
       </div>
       <div className="agent-inventory__body">
+        <p
+          className={emptyPage ? undefined : 'sr-only'}
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {resultStatus}
+        </p>
         {inventory.state.status === 'loading' ? (
           <SkeletonRows rows={5} label="Loading Agents" />
         ) : null}
@@ -238,13 +259,7 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
         ) : null}
         {page === undefined ? null : (
           <>
-            {page.items.length === 0 ? (
-              <p>
-                {page.next === undefined
-                  ? 'No Agents match this scope and these filters.'
-                  : 'No matches on this page. Continue to check the next page.'}
-              </p>
-            ) : (
+            {emptyPage ? null : (
               <>
                 {accessSummaries.pending ? (
                   <p className="sr-only" role="status">
