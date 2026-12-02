@@ -13,7 +13,8 @@ pub(super) struct Observation {
 pub(super) struct ProbeFixture {
     pub h: Harness<MongoSandboxStore>,
     pub skills: Arc<ScriptedSkills>,
-    pub claimed: Agent,
+    /// The admitted skill before the scoped worker claims it.
+    pub pending: Agent,
     pub admin: Client,
     pub app: String,
     pub database: String,
@@ -21,6 +22,8 @@ pub(super) struct ProbeFixture {
     pub faults: Arc<super::super::skill_material_tests::MutationFaults>,
     /// The receiver that started the Agent. It still holds that Agent.
     pub owner: Arc<OwnershipCoordinator>,
+    /// The scoped worker of that receiver, which also executes owner cleanup.
+    pub startup: Arc<AgentWorker>,
 }
 
 /// Numbered startup runs only under an acquired receiver. The probes keep the
@@ -157,27 +160,18 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
         faults.refuse_skill(AdapterError::Rejected("synthetic skill refusal".into()));
     }
     h.now = SystemTime::now();
-    let claimed = h
-        .store
-        .claim_agent_work(
-            &ready.id,
-            "agent-worker",
-            rfc3339_at(h.now),
-            rfc3339_at(h.now + Duration::from_secs(30)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let pending = h.stored(&ready.id).await;
     ProbeFixture {
         h,
         skills,
-        claimed,
+        pending,
         admin,
         app,
         database,
         observation,
         faults,
         owner,
+        startup,
     }
 }
 

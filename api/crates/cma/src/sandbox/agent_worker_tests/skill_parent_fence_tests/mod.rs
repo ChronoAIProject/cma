@@ -59,19 +59,17 @@ async fn run(case: Case, segmented: bool) {
     let ProbeFixture {
         mut h,
         skills,
-        claimed,
+        pending,
         admin,
         app,
         database,
         observation,
         faults,
         owner,
+        startup,
     } = fixture::create(case, segmented).await;
     let ownership = if matches!(case, Case::Owner) {
         let store = Arc::new(MongoAgentOwnership::open(&admin, &database).await.unwrap());
-        // The startup receiver still owns this Agent; a second member would wait for it.
-        let manager = owner;
-        let authority = manager.acquire(&claimed.id).await.unwrap().unwrap();
         h.store = Arc::new(
             (*h.store)
                 .clone()
@@ -79,26 +77,29 @@ async fn run(case: Case, segmented: bool) {
                 .await
                 .unwrap(),
         );
-        Some((store, manager, authority))
+        Some(store)
     } else {
         None
     };
     let store = Arc::new(ProbeStore {
         inner: h.store.clone(),
-        cleanup_worker: h.worker.clone(),
+        cleanup_worker: startup,
         admin: admin.clone(),
         app,
         case,
         attempts: AtomicUsize::new(0),
         observation: observation.clone(),
-        ownership: ownership.as_ref().map(|(s, _, _)| s.clone()),
+        ownership,
+        claimed: Mutex::new(None),
         proposed: Mutex::new(None),
         before: Mutex::new(None),
     });
-    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
+    // Skill work runs only under the receiver that holds the Agent; its claim
+    // holder is that member.
+    let mut config =
+        AgentWorkerConfig::new(fixture::STARTUP_MEMBER, DEPLOYMENT_ID).with_ownership(Some(owner));
     config.lease_duration = Duration::from_secs(30);
     config.open_timeout = Duration::from_secs(2);
-    config.ownership = ownership.as_ref().map(|(_, m, _)| m.clone());
     h.worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
@@ -110,23 +111,16 @@ async fn run(case: Case, segmented: bool) {
         },
         config,
     );
-    let result = if let Some((_, _, authority)) = &ownership {
-        match authority
-            .run(h.worker.execute_claimed_for_test(claimed.clone(), h.now))
-            .await
-        {
-            Ok(result) => result,
-            Err(layer2_core::agent_ownership::OwnershipError::Stale) => {
-                eprintln!("SKILL_FENCE_OWNER_ENVELOPE correctly refused stale execution authority");
-                Err(SandboxStoreError::Conflict)
-            }
-            Err(error) => panic!("unexpected authority error: {error:?}"),
-        }
-    } else {
-        h.worker
-            .execute_claimed_for_test(claimed.clone(), h.now)
-            .await
-    };
+    let result = h
+        .worker
+        .execute_claimed_for_test(pending.clone(), h.now)
+        .await;
+    let claimed = store
+        .claimed
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("the scoped worker claims the pending skill");
     fixture::clear(&admin).await;
     // The injected commit error can precede the applied commit's visibility.
     crate::store::test_visibility::majority_barrier(&admin, &database).await;
