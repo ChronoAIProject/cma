@@ -54,7 +54,7 @@ export function ActivityConnection({
   refresh = false,
 }: Pick<ChannelActivityFeed, 'connection' | 'retry'> & { readonly refresh?: boolean }) {
   const status = useRef<HTMLSpanElement>(null);
-  const busy = connection === 'connecting' || connection === 'reconnecting';
+  const pending = connection === 'connecting' || connection === 'reconnecting';
   return (
     <div className="channel-activity__connection">
       <span role="status" ref={status} tabIndex={refresh ? undefined : -1}>
@@ -72,9 +72,9 @@ export function ActivityConnection({
           size="sm"
           variant={refresh ? 'primary' : 'ghost'}
           icon={<IconRefreshOutline16 />}
-          aria-disabled={busy || undefined}
+          aria-disabled={pending}
           onClick={() => {
-            if (busy) return;
+            if (pending) return;
             if (!refresh) status.current?.focus();
             retry();
           }}

@@ -46,6 +46,14 @@ for (const width of [390, 1600]) {
       expect(nativeError).not.toBe('');
       await expectFieldError(wait, nativeError);
       expect(writes).toHaveLength(0);
+      const name = page.getByRole('textbox', { name: 'Channel name', exact: true });
+      await name.fill('   ');
+      await create.press('Enter');
+      await expect(name).toBeFocused();
+      await expectFieldError(name, 'Enter a channel name.', 'Required. Enter a channel name.');
+      expect(writes).toHaveLength(0);
+      await name.fill('Validation draft');
+      await expectFieldErrorCleared(name);
       await create.click();
       await expect(wait).toBeFocused();
       expect(writes).toHaveLength(0);

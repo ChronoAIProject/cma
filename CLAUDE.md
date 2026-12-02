@@ -54,6 +54,7 @@ The repository root contains **exactly** these entries. Nothing else may exist a
 ```
 .github/     CI workflows and repository automation
 api/         backend — a single Rust project (workspace root lives here)
+config/      checked-in switch registry schema and catalog
 web/         frontend — a single React project
 CLAUDE.md
 AGENTS.md

@@ -249,6 +249,9 @@ mutations = [
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['name'] == 'Retain tested Omarchy image' }['if'] = before_queue },
   ->(d) { d['ci-two-am']['jobs']['features']['steps'].find { |s| s['working-directory'] == 'web' }['if'] = "matrix.fixture == 'prepared'" },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Prepare API Cargo cache identity' }['if'] = "matrix.component == 'api'" },
+  ->(d) { d['ci-images']['jobs']['images']['timeout-minutes'] = 95 },
+  ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['id'] == 'staging-image' }['timeout-minutes'] = 32 },
+  ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['id'] == 'staging-image' }['if'] = "matrix.component == 'api'" },
   ->(d) { d['ci-repo']['jobs']['structure']['steps'].reject! { |s| s['name'] == 'Synthetic authority and observer regressions' } },
   ->(d) { d['ci-repo']['jobs']['structure']['if'] = 'false' },
   ->(d) { d['ci-repo']['jobs']['structure']['continue-on-error'] = true },
@@ -274,6 +277,8 @@ mutations = [
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Vulnerability scan' }['with'].delete('cache') },
   ->(d) { d['ci'][true].delete('push') },
   ->(d) { d['ci'][true].delete('schedule') },
+  ->(d) { d['ci'][true]['schedule'] = [{'cron' => '17 */2 * * *'}] },
+  ->(d) { d['ci'][true]['schedule'][1]['cron'] = '47 2-23/3 * * *' },
   ->(d) { d['ci'][true]['workflow_dispatch'] = {'inputs' => {'commit' => {'type' => 'string'}}} },
   ->(d) { d['ci'][true]['push']['paths'] = ['web/**'] },
   ->(d) { d['ci-pr-repo'][true]['pull_request']['branches'].delete('main') },
@@ -313,7 +318,8 @@ mutations = [
   ->(d) { d['ci']['jobs']['version-label']['steps'].last['continue-on-error'] = true },
   ->(d) { d['ci']['jobs']['version-label']['steps'].last['env']['SELECTOR_RESULT'] = 'success' },
   ->(d) { d['ci']['jobs']['version-label']['steps'].last['env'].delete('GH_TOKEN') },
-  ->(d) { d['ci-rust']['jobs']['result']['needs'].delete('mongo') },
+  *KnownFailureCIContract.mutations,
+  ->(d) { d['ci-rust']['jobs']['tests']['steps'].pop },
   ->(d) { d['ci-rust']['jobs']['tests']['strategy']['matrix']['shard'] = [1, 2] },
   ->(d) { d['ci-rust']['jobs']['mongo']['name'] = 'Optional Mongo' },
   ->(d) { d['ci-rust']['jobs']['mongo']['if'] = 'success()' },
@@ -375,6 +381,8 @@ sdk_dependencies = "Install the Web SDK's locked dependencies"
  ->(d) { d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }['run'] += ' --flaky-result pass' },
  ->(d) { d['ci']['permissions']['issues'] = 'write' },
  ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == 'Track selection and workflow regressions' }['run'].sub!(/^.*mongo_flaky_retry_tests.*\n/, '') }].each { |mutate| mutations << mutate }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].reject! { |s| s['name'] == SWITCH_REGISTRY_STEP } }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == SWITCH_REGISTRY_STEP }['continue-on-error'] = true }
 synthetic_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic authority and observer regressions' }
 restore_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic home restore evidence regressions' }
 mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].delete_at(restore_index) }
