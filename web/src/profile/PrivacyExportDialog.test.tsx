@@ -132,6 +132,9 @@ it('aborts a continuation retry when the dialog closes and ignores its late resp
   const [url, init] = fetchInventory.mock.calls[2]!;
   expect(url).toBe(continuationPath);
   expect(init?.signal?.aborted).toBe(false);
+  expect(screen.getByRole('button', { name: 'More Agents' })).toHaveFocus();
+  await actor.keyboard('{Enter}');
+  expect(fetchInventory).toHaveBeenCalledTimes(3);
   expect(screen.getByRole('button', { name: 'Download conversation' })).toBeDisabled();
 
   await actor.click(screen.getAllByRole('button', { name: /^Close$/ }).at(-1)!);
