@@ -1,0 +1,236 @@
+use std::ops::ControlFlow;
+
+use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use layer2_core::sandbox_shard_id;
+
+use super::*;
+use crate::sandbox::native_retire::{RetireAdmission, RetireRequest, RetirementOutcome};
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::native_retirement_action::{
+    advance_past_migrated_debt, seal_children_and_inventory, slot_release_origin,
+    RetirementInventory,
+};
+
+pub(in crate::store) struct PendingSeal {
+    previous: Document,
+    previous_status: SandboxStatus,
+    receipt: RetirementReceipt,
+    origin: Origin,
+    now: String,
+}
+
+/// W44/W45. Keep authorization evidence, the numbered seal and all child
+/// writes in the transaction started by the caller.
+pub(in crate::store) async fn seal_in_transaction(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    request: &RetireRequest<'_>,
+) -> Result<RetirementOutcome, ApplyError> {
+    let prepared = match scope.prepare_retirement_seal(store, request).await? {
+        ControlFlow::Break(outcome) => return Ok(outcome),
+        ControlFlow::Continue(prepared) => prepared,
+    };
+    let inventory = seal_children_and_inventory(
+        store,
+        scope,
+        &prepared.previous,
+        &prepared.origin,
+        &prepared.now,
+        request.now_ms,
+        request.member,
+    )
+    .await?;
+    scope
+        .finish_retirement_seal(store, prepared, inventory)
+        .await
+}
+
+pub(in crate::store) async fn prepare_seal(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    request: &RetireRequest<'_>,
+) -> Result<ControlFlow<RetirementOutcome, PendingSeal>, ApplyError> {
+    let parent = Parent::load(store, tx, request.sandbox_id, request.owner)
+        .await?
+        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    let lease = match request
+        .admit(parent.status, parent.lease.as_ref())
+        .map_err(ApplyError::Domain)?
+    {
+        RetireAdmission::Seal(lease) => lease,
+        RetireAdmission::Replay => {
+            let lease = parent
+                .lease
+                .as_ref()
+                .ok_or_else(|| corrupt("retirement lease is missing"))?;
+            if lease.op_kind != MajorOpKind::RetireSandbox
+                || check_fence(
+                    &store.sandboxes,
+                    tx,
+                    request.sandbox_id.as_str(),
+                    lease.op_fence,
+                )
+                .await
+                .map_err(guard_error)?
+                    != FenceCheck::Current
+            {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+            let receipt =
+                Seal::read(&parent.row, request.sandbox_id, request.owner, lease)?.receipt;
+            if parent.status == SandboxStatus::Retired {
+                return Ok(ControlFlow::Break(RetirementOutcome::Retired {
+                    receipt,
+                    purge_after: parent
+                        .aggregate
+                        .purge_after
+                        .ok_or_else(|| corrupt("retirement deadline is missing"))?,
+                }));
+            }
+            return Ok(ControlFlow::Break(RetirementOutcome::Replayed(receipt)));
+        }
+    };
+
+    let first_fence = lease.op_fence;
+    let lease =
+        advance_past_migrated_debt(store, tx, request, lease, parent.lease.is_some()).await?;
+    let now = retirement_time(request.now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
+    let receipt = RetirementReceipt {
+        sandbox_id: request.sandbox_id.clone(),
+        owner: request.owner.clone(),
+        op_id: lease.op_id.clone(),
+        op_fence: lease.op_fence,
+        accepted_at_ms: request.now_ms,
+    };
+    let origin = origin(&receipt, lease.op_fence);
+    // Create and retirement serialize on this owner record. Retire releases
+    // the slot here without charging or waiting on physical-home cleanup.
+    store
+        .sandbox_admissions
+        .update_one(
+            doc! { "_id": request.owner.as_str() },
+            doc! {
+                "$inc": { "fence": 1_i64 },
+                "$setOnInsert": { "document_schema_version": super::DOCUMENT_SCHEMA_VERSION },
+            },
+        )
+        .upsert(true)
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?;
+
+    let mut fields = status_fields(&parent, SandboxStatus::Retiring, &now)?;
+    fields.extend(doc! {
+        "owner_slot_released": true,
+        "shard_id": i32::from(sandbox_shard_id(request.sandbox_id.as_str())),
+        "work_pending": false,
+        "work_ready_at": &now,
+        "work_lease_expires_at": Bson::Null,
+        "record.work.ready_at": &now,
+        "record.work.attempts": 0,
+    });
+    fields.insert(
+        SLOT_RELEASE_ORIGIN,
+        slot_release_origin(&parent.row, &receipt)?,
+    );
+    if let Some(predecessor) = parent
+        .lease
+        .as_ref()
+        .filter(|_| lease.op_fence != first_fence)
+    {
+        fields.extend(doc! {
+            "retirement_preemption.predecessor_op_id": &predecessor.op_id,
+            "retirement_preemption.predecessor_write_fence": i64::try_from(predecessor.op_fence).map_err(corrupt)?,
+            "retirement_preemption.retire_op_id": &receipt.op_id,
+            "retirement_preemption.retire_fence": i64::try_from(receipt.op_fence).map_err(corrupt)?,
+        });
+    }
+    let mutation = doc! {
+        "$set": fields,
+        "$unset": {
+            "pending_followup_update": "",
+            "rollback_image": "",
+            "record.lifecycle.pending_followup_update": "",
+            "record.lifecycle.rollback_image": "",
+            "record.lifecycle.operation": "",
+            "record.lifecycle.runtime_provision": "",
+            "record.lifecycle.home_recovery": "",
+            "record.lifecycle.paused_notice": "",
+            "record.work.lease": "",
+            "record.work.retirement_credential_recovery": "",
+            "record.failure": "",
+        },
+    };
+    match preempt_with_fence(
+        &store.sandboxes,
+        tx,
+        request.sandbox_id.as_str(),
+        encode(&lease)?,
+        mutation,
+    )
+    .await
+    .map_err(guard_error)?
+    {
+        PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {}
+        _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+    }
+
+    Ok(ControlFlow::Continue(PendingSeal {
+        previous: parent.row,
+        previous_status: parent.aggregate.status,
+        receipt,
+        origin,
+        now,
+    }))
+}
+
+pub(in crate::store) async fn finish_seal(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    prepared: PendingSeal,
+    inventory: RetirementInventory,
+) -> Result<RetirementOutcome, ApplyError> {
+    let PendingSeal {
+        previous: _,
+        previous_status,
+        receipt,
+        origin,
+        now,
+    } = prepared;
+    let (debts, no_effect) = inventory
+        .write_debts(store, tx, &origin, receipt.accepted_at_ms)
+        .await?;
+    validate_expected_debts(&origin, &debts)?;
+    let mutation = doc! { "$set": {
+        SEAL: { "receipt": encode(&receipt)? },
+        EXPECTED_DEBTS: encode(&debts)?,
+        "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&no_effect)
+            .map_err(corrupt)?,
+    }};
+    if guarded_update!(
+        &store.sandboxes,
+        tx,
+        receipt.sandbox_id.as_str(),
+        receipt.op_fence,
+        SandboxStatus::Retiring.as_str(),
+        mutation,
+    )
+    .await
+    .map_err(guard_error)?
+        != TransitionOutcome::Applied
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    append_in_transaction(
+        store,
+        tx,
+        &receipt.sandbox_id,
+        now,
+        SandboxEventKind::StatusChanged {
+            from: previous_status,
+            to: layer2_core::sandbox::SandboxStatus::Retiring,
+        },
+    )
+    .await?;
+    Ok(RetirementOutcome::Sealed(receipt))
+}

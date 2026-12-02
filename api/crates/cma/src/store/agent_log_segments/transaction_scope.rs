@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::start_transaction};
 
 mod page;
+mod retirement;
 
 pub(in crate::store) struct TransactionScope<'session> {
     session: &'session mut ClientSession,

@@ -1,5 +1,6 @@
 //! Local retirement companions and readers for historical runtime custody.
 use crate::sandbox::native_retire::{mark_home_released, RetireRequest, RetirementOutcome};
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::outbox_debts::{Origin, WriterError};
 pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
 use crate::store::sandbox_transactions::atomic_retire::{seal_in_transaction, Seal};
@@ -31,10 +32,11 @@ pub(super) use parent_write::preserve_custody;
 mod terminal_log;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
+pub(in crate::store) use child_write::settle_retired_agent as record_agent_retirement_settlement;
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
 pub(in crate::store) use terminal_log::publish_legacy_agent_retirement;
-pub(in crate::store) use transaction::slot_release_origin;
 use transaction::unavailable;
+pub(in crate::store) use transaction::{close_workspaces_and_worktrees, slot_release_origin};
 /// Reserve past occupied U4 identities and retain each reservation in the seal.
 pub(in crate::store) async fn advance_past_migrated_debt(
     store: &MongoSandboxStore,
@@ -93,26 +95,18 @@ pub(in crate::store) async fn advance_past_migrated_debt(
 /// Capture inventory under the winning parent write before disabling local references.
 pub(in crate::store) async fn seal_children_and_inventory(
     store: &MongoSandboxStore,
-    tx: &mut ClientSession,
+    scope: &mut TransactionScope<'_>,
     previous: &Document,
     origin: &Origin,
     at: &str,
     now_ms: i64,
     member: &str,
 ) -> Result<RetirementInventory, ApplyError> {
-    let mut inventory = capture::retirement_inventory(store, tx, previous, origin).await?;
-    transaction::close_hierarchy(store, tx, origin, at, now_ms, member).await?;
-    inventory.channels = crate::store::trigger_definitions::disable_owned_triggers(
-        store,
-        tx,
-        &origin.sandbox_id,
-        &origin.owner_id,
-    )
-    .await
-    .map_err(|error| match error.get_custom::<SandboxStoreError>() {
-        Some(domain) => ApplyError::Domain(domain.clone()),
-        None => ApplyError::Driver(error),
-    })?;
+    let mut inventory = scope
+        .capture_retirement_inventory(store, previous, origin)
+        .await?;
+    transaction::close_hierarchy(store, scope, origin, at, now_ms, member).await?;
+    inventory.channels = scope.disable_retirement_triggers(store, origin).await?;
     Ok(inventory)
 }
 
@@ -340,7 +334,7 @@ impl MongoSandboxStore {
         let member = request.member.to_owned();
         let now_ms = request.now_ms;
         let outcome = self
-            .retirement_transaction(
+            .retirement_transaction_attempts(
                 async move |tx| {
                     let request = RetireRequest {
                         sandbox_id: &sandbox_id,
@@ -349,7 +343,8 @@ impl MongoSandboxStore {
                         member: &member,
                         now_ms,
                     };
-                    seal_in_transaction(&write_store, tx, &request).await
+                    let mut scope = TransactionScope::start(tx).await?;
+                    Ok(seal_in_transaction(&write_store, &mut scope, &request).await)
                 },
                 async move |result| verify_store.confirm_retirement_seal(result, None).await,
             )

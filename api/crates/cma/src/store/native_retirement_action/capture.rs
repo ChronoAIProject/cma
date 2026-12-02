@@ -162,7 +162,7 @@ impl RetirementInventory {
     }
 }
 
-pub(super) async fn retirement_inventory(
+pub(in crate::store) async fn retirement_inventory(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     parent: &Document,
