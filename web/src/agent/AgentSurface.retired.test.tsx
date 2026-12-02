@@ -131,7 +131,11 @@ it.each(['viewer', 'epoch', 'access', 'lineage'] as const)(
     view.rerender(<AgentSurface {...next} />);
     expect(screen.queryByText('The repository is ready.')).not.toBeInTheDocument();
     expect(screen.queryByText(/cloud computer was deleted/)).not.toBeInTheDocument();
-    expect(screen.getByText('Checking access to the retained conversation.')).toBeVisible();
+    expect(
+      screen.getByText('Checking access to the retained conversation.', {
+        selector: '.agent-surface p',
+      }),
+    ).toBeVisible();
     await act(async () => {});
     expect(connect).not.toHaveBeenCalled();
   },

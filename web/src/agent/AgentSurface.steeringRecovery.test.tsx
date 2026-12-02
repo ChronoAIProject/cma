@@ -61,7 +61,7 @@ it.each([false, true])(
       expect(screen.getByRole('button', { name: 'Interrupt with message' })).toBeEnabled(),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Interrupt with message' }));
-    await screen.findByText('Awaiting confirmation');
+    await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
     expect(field).toHaveValue('Adjust the approach');
     expect(h.post).not.toHaveBeenCalled();
     expect(h.client.interruptAgent).not.toHaveBeenCalled();
@@ -77,12 +77,14 @@ it.each([false, true])(
     if (reload) {
       view.unmount();
       render(<Agent />);
-      await screen.findByText('Awaiting confirmation');
+      await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
       expect(screen.getAllByText('Adjust the approach', { selector: 'p' })).toHaveLength(1);
     }
     fireEvent.click(screen.getByRole('button', { name: 'Recover pending request' }));
-    await screen.findByText('Sent');
-    expect(screen.queryByText('Awaiting confirmation')).not.toBeInTheDocument();
+    await screen.findByText('Sent', { selector: '.message__delivery' });
+    expect(
+      screen.queryByText('Awaiting confirmation', { selector: '.message__delivery' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
     expect(h.interrupt).toHaveBeenCalledTimes(2);
     const replayed = h.interrupt.mock.calls[1]![1]!;
@@ -105,7 +107,11 @@ it.each([false, true])(
         'cmd_interrupted_next',
       );
     });
-    await waitFor(() => expect(screen.queryByText('Sent')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Sent', { selector: '.message__delivery' }),
+      ).not.toBeInTheDocument(),
+    );
     expect(
       screen
         .getAllByRole('article', { name: 'You' })
@@ -150,7 +156,7 @@ it.each([false, true])(
       expect(screen.getByRole('button', { name: 'Interrupt with message' })).toBeEnabled(),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Interrupt with message' }));
-    await screen.findByText('Awaiting confirmation');
+    await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
     expect(screen.getAllByText('Start after the finished turn', { selector: 'p' })).toHaveLength(1);
     const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
     expect(journal.interruption.read()).toBeNull();
@@ -163,7 +169,7 @@ it.each([false, true])(
     if (reload) {
       view.unmount();
       render(<Agent />);
-      await screen.findByText('Awaiting confirmation');
+      await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
       expect(screen.getAllByText('Start after the finished turn', { selector: 'p' })).toHaveLength(
         1,
       );
@@ -174,7 +180,7 @@ it.each([false, true])(
       return json({ ...value, receipt: { ...value.receipt, command_id: 'cmd_fallback' } });
     });
     fireEvent.click(recover);
-    await screen.findByText('Sent');
+    await screen.findByText('Sent', { selector: '.message__delivery' });
     expect(screen.getAllByText('Start after the finished turn', { selector: 'p' })).toHaveLength(1);
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
     expect(h.post).toHaveBeenCalledOnce();
