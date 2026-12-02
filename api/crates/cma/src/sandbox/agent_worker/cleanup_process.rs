@@ -99,9 +99,12 @@ impl AgentWorker {
         {
             return Err(ExecError::MismatchedProof);
         }
-        let context = self.context(&agent).await.map_err(|failure| {
-            layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
-        })?;
+        let context = self
+            .control_context(&agent, lease)
+            .await
+            .map_err(|failure| {
+                layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
+            })?;
         if context.workspace.name != claim.worktree.workspace
             || context.worktree.name != claim.worktree.name
             || context.worktree.agent_id.as_ref() != Some(&agent.id)
