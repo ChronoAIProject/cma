@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import RichDocumentEditor from './RichDocumentEditor';
 
@@ -102,4 +102,79 @@ it.each(['ctrlKey', 'metaKey'])('retains the %s Save shortcut after link clicks'
   expect(event.defaultPrevented).toBe(true);
   expect(onSave).toHaveBeenCalledTimes(1);
   expect(onChange).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['paragraph', 'Saved paragraph.', 'Saved paragraph.'],
+  ['table', '| Item | Value |\n| --- | --- |\n| Row | 1 |', 'Row'],
+])('exposes a read-only %s and restores editing on the same element', (kind, markdown, body) => {
+  const onChange = vi.fn();
+  const props = { source: markdown, onChange, onSave: vi.fn() };
+  const view = render(<RichDocumentEditor {...props} editable />);
+  const content = screen.getByRole('textbox', { name: 'Document content' });
+  for (const editable of [true, false, true]) {
+    view.rerender(<RichDocumentEditor {...props} editable={editable} />);
+    expect(screen.getByRole('textbox', { name: 'Document content' })).toBe(content);
+    expect(content).toHaveAttribute('aria-readonly', String(!editable));
+    expect(content).toHaveAttribute('contenteditable', String(editable));
+    expect(content).toHaveTextContent(body);
+    if (kind === 'table') expect(screen.getByRole('table')).toBeVisible();
+  }
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['text/plain', 'Pasted text', 'Pasted text'],
+  ['text/html', '<h2>Pasted heading</h2>', '## Pasted heading'],
+])(
+  'blocks %s paste in Reading view and round-trips it after returning to Edit',
+  (type, value, expected) => {
+    const onChange = vi.fn<(markdown: string) => void>();
+    const props = { source: '\n', onChange, onSave: vi.fn() };
+    const view = render(<RichDocumentEditor {...props} editable={false} />);
+    const content = screen.getByRole('textbox', { name: 'Document content' });
+    const paste = () =>
+      fireEvent.paste(content, {
+        clipboardData: { files: [], getData: (format: string) => (format === type ? value : '') },
+      });
+    expect(content).toHaveAttribute('aria-readonly', 'true');
+    expect(content).not.toHaveTextContent(/\S/);
+    paste();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(content).not.toHaveTextContent(/\S/);
+
+    view.rerender(<RichDocumentEditor {...props} editable />);
+    paste();
+    const saved = onChange.mock.lastCall?.[0];
+    expect(saved?.trim()).toBe(expected);
+    view.unmount();
+    render(<RichDocumentEditor {...props} source={saved!} editable={false} />);
+    const reopened = screen.getByRole('textbox', { name: 'Document content' });
+    expect(reopened).toHaveAttribute('aria-readonly', 'true');
+    expect(reopened).toHaveTextContent(expected.replace(/^## /, ''));
+    if (type === 'text/html') expect(screen.getByRole('heading', { level: 2 })).toBeVisible();
+  },
+);
+
+it('accepts image paste only in Edit and reopens the saved image in Reading view', async () => {
+  const onChange = vi.fn<(markdown: string) => void>();
+  const props = { source: '\n', onChange, onSave: vi.fn() };
+  const view = render(<RichDocumentEditor {...props} editable={false} />);
+  const content = screen.getByRole('textbox', { name: 'Document content' });
+  const image = new File([new Uint8Array([137, 80, 78, 71])], 'Pasted image', {
+    type: 'image/png',
+  });
+  const paste = () =>
+    fireEvent.paste(content, { clipboardData: { files: [image], getData: () => '' } });
+  paste();
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.queryByRole('img', { name: image.name })).not.toBeInTheDocument();
+  view.rerender(<RichDocumentEditor {...props} editable />);
+  paste();
+  await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+  const saved = onChange.mock.lastCall![0];
+  expect(saved).toContain('![Pasted image](data:image/png;base64,');
+  view.unmount();
+  render(<RichDocumentEditor {...props} source={saved} editable={false} />);
+  expect(screen.getByRole('img', { name: image.name })).toBeVisible();
 });

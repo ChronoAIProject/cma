@@ -15,6 +15,7 @@ export default defineConfig({
     'documents-image-insertion.check.ts',
     'documents-markdown-round-trip.check.ts',
     'documents-outline.check.ts',
+    'documents-reading.check.ts',
     'documents-quota.check.ts',
     'documents-paste.check.ts',
     'documents-saved-export.check.ts',

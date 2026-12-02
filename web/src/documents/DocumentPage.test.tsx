@@ -115,6 +115,28 @@ it('keeps a clean preview out of title focus and ignores typing and save callbac
   expect(documentDraft('owner', id)).toBeUndefined();
   expect(update).not.toHaveBeenCalled();
 });
+it('saves a title change on a blank document without introducing body content', async () => {
+  const update = vi
+    .fn()
+    .mockResolvedValue({ ...view, title: 'Renamed blank', revision: 4, source_revision: 4 });
+  const api = client({
+    source: vi.fn().mockResolvedValue({ id, revision: 1, markdown: '\n' }),
+    update,
+  });
+  page(api);
+  expect(await screen.findByRole('textbox', { name: 'Document content' })).toHaveValue('\n');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Document title' }), {
+    target: { value: 'Renamed blank' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved'));
+  expect(update).toHaveBeenCalledExactlyOnceWith(
+    id,
+    { title: 'Renamed blank', markdown: '\n', expected_revision: 3 },
+    expect.objectContaining({ idempotencyKey: expect.any(String) }),
+  );
+});
+
 it('pins source reads to the source revision, and retains the exact save key across an uncertain retry', async () => {
   const update = vi
     .fn()

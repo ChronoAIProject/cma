@@ -74,7 +74,10 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const canSave =
     canChange &&
     (intent !== undefined ||
-      (dirty && !documentTitleError(title) && markdown.trim().length > 0 && !oversized));
+      (dirty &&
+        !documentTitleError(title) &&
+        (markdown.trim().length > 0 || markdown === loaded.markdown) &&
+        !oversized));
   const revoke = () => {
     loadRequest.current?.abort();
     mutation.current?.abort();
