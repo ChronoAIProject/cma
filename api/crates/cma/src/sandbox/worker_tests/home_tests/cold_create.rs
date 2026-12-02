@@ -53,9 +53,16 @@ impl ColdHomeFixture {
             .unwrap();
         store.install_sandbox_admission_routing_fixture().unwrap();
         let harness = Harness::new(commands, 0, Duration::from_secs(60)).await;
-        let mut seed = harness.create().await;
-        // The routed issuer fixture grants this synthetic service.
-        seed.credential.reaches = vec![ServiceId::new("service-a")];
+        let seed = harness.create().await;
+        let store = Arc::new(store);
+        let custody = Arc::new(store.create_credential_custody_fixture().await);
+        let provider = RoutedCredentialProvider::with_services(
+            custody.clone(),
+            seed.credential.reaches.clone(),
+        )
+        .await;
+        let homes = Homes::with_authority(&harness, "local", store.clone());
+        let adapter = cold_home_adapter(&harness, homes.clone());
         let id = seed.id.clone();
         let name = SandboxAdmissionName::Allocate(seed.name.clone());
         store
@@ -69,11 +76,6 @@ impl ColdHomeFixture {
             .await
             .unwrap()
             .unwrap();
-        let store = Arc::new(store);
-        let custody = Arc::new(store.create_credential_custody_fixture().await);
-        let provider = RoutedCredentialProvider::new(custody.clone()).await;
-        let homes = Homes::with_authority(&harness, "local", store.clone());
-        let adapter = cold_home_adapter(&harness, homes.clone());
         // The in-memory provider has no cluster router. Persist the routing
         // fixture under the real Create lease before exercising storage.
         assert_eq!(
