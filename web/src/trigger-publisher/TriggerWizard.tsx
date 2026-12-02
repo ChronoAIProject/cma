@@ -3,7 +3,6 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import type { ProfileKind, TriggerContent, TriggerDocument } from '@cma/client';
-import type { CommandOptions } from '../api/client';
 import { Form } from '../ui/Form';
 import { useWizardForm } from './wizardForm';
 import { WizardActions } from './WizardActions';
@@ -18,7 +17,6 @@ import { Placements } from './Placements';
 import { PublishReview } from './PublishReview';
 import {
   activeSources,
-  appendSource,
   emptySourceDraft,
   hasSourceDraft,
   validateSourceDraft,
@@ -27,15 +25,17 @@ import {
 } from './sourceDraft';
 import { STEP_NAMES, validateStep, type SelectedProfiles } from './model';
 import { usePublisherCommand } from './transaction';
-
-interface CommandResult {
-  readonly document: TriggerDocument;
-  readonly published: boolean;
-}
+import {
+  usePublisherCommandScope,
+  type WizardProgress,
+  type WizardResult,
+} from './PublisherCommandScope';
+import { prepareTriggerDraftSave, prepareWizardSave } from './saveDraft';
 
 export function TriggerWizard({
   client,
   owner,
+  commandKey = 'new',
   document,
   initialStep = 0,
   onChange,
@@ -46,6 +46,7 @@ export function TriggerWizard({
 }: {
   readonly client: TriggerPublisherClient;
   readonly owner: string;
+  readonly commandKey?: string;
   readonly document?: TriggerDocument;
   readonly initialStep?: number;
   readonly onChange: (document: TriggerDocument) => void;
@@ -54,13 +55,18 @@ export function TriggerWizard({
   readonly onSaved: (document: TriggerDocument, step: number) => void;
   readonly registerDiscard?: (discard: (() => void) | undefined) => void;
 }) {
-  const [step, setStep] = useState(initialStep);
+  const commandScope = usePublisherCommandScope(owner);
+  const [step, setStep] = useState(() =>
+    commandScope?.placement.read(commandKey) ? 3 : initialStep,
+  );
   const [profiles, setProfiles] = useState<SelectedProfiles>({});
   const [reconciling, setReconciling] = useState(false);
   const [profilesKey, setProfilesKey] = useState('');
   const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState(false);
-  const [placementLocked, setPlacementLocked] = useState(false);
+  const [placementLocked, setPlacementLocked] = useState(
+    () => commandScope?.placement.read(commandKey) !== undefined,
+  );
   const [placementConflict, setPlacementConflict] = useState(false);
   const [reloadConfirm, setReloadConfirm] = useState(false);
   const [retiring, setRetiring] = useState(false);
@@ -76,6 +82,7 @@ export function TriggerWizard({
     errors,
     resetSaved,
     validateCurrentStep,
+    updateContent,
     navigationPrompt,
     discardDraft,
   } = useWizardForm(owner, document, profiles, sources.length);
@@ -97,7 +104,7 @@ export function TriggerWizard({
   const setSourceDraft = (source: SourceDraft) =>
     form.setValue('source', source, { shouldDirty: true });
   const [invalidAttempt, setInvalidAttempt] = useState(0);
-  const command = usePublisherCommand<CommandResult>(
+  const command = usePublisherCommand<WizardResult, WizardProgress>(
     (result) => {
       onChange(result.document);
       resetSaved(result.document);
@@ -111,7 +118,7 @@ export function TriggerWizard({
             : `Draft version ${String(result.document.draft_version)} saved`,
       );
       if (result.published) onPublished(result.document);
-      else onSaved(result.document, step);
+      else onSaved(result.document, result.savedStep ?? step);
     },
     (failure) => {
       if (!failure.uncertain && !failure.conflict && failure.field) {
@@ -150,6 +157,15 @@ export function TriggerWizard({
         setStep(3);
       }
     },
+    {
+      owner,
+      key: commandKey,
+      intents: commandScope?.wizard,
+      onProgress: ({ document: saved, sourceSaved }) => {
+        onChange(saved);
+        if (sourceSaved) setSourceDraft(emptySourceDraft);
+      },
+    },
   );
   useEffect(() => {
     onLock(command.locked || placementLocked);
@@ -183,15 +199,10 @@ export function TriggerWizard({
     }
   }, [step, invalidAttempt, fieldFailure]);
   const update = (next: SetStateAction<TriggerContent>) => {
-    const current = form.getValues('content');
-    form.setValue('content', typeof next === 'function' ? next(current) : next, {
-      shouldDirty: true,
-    });
+    updateContent(next);
     if (fieldFailure) command.clearFailure();
     setConfirmed(false);
     setNotice('');
-    form.clearErrors('content');
-    form.clearErrors('root.validation');
   };
   const editSource = (source: SourceDraft) => {
     setSourceDraft(source);
@@ -219,24 +230,6 @@ export function TriggerWizard({
     setSourceError(error);
     return error === undefined;
   };
-  const saveDraft = async (
-    options: CommandOptions,
-    body = structuredClone(form.getValues('content')),
-  ): Promise<TriggerDocument> => {
-    if (document === undefined) {
-      const created = await client.triggers.create({ content: body }, options);
-      if (!options.signal?.aborted) onChange(created);
-      return created;
-    }
-    if (JSON.stringify(document.draft) === JSON.stringify(body)) return document;
-    const saved = await client.triggers.save(
-      document.id,
-      { content: body, draft_version: document.draft_version },
-      options,
-    );
-    if (!options.signal?.aborted) onChange(saved);
-    return saved;
-  };
   const save = (publish: boolean) => {
     if (locked || unavailable || (publish && !confirmed)) return;
     void form.handleSubmit(
@@ -250,40 +243,7 @@ export function TriggerWizard({
     )();
   };
   const submit = (publish: boolean, content: TriggerContent, source: SourceDraft) => {
-    let saved: TriggerDocument | undefined;
-    const pendingSource = hasSourceDraft(source) ? source : undefined;
-    let sourceSaved = false;
-    void command.submit(async (options) => {
-      saved ??= await saveDraft(
-        { ...options, idempotencyKey: `${options.idempotencyKey}:draft` },
-        content,
-      );
-      // A failed publish can be retried after the source has already been registered.
-      if (pendingSource !== undefined && !sourceSaved) {
-        saved = await appendSource(client, saved, pendingSource, options);
-        sourceSaved = true;
-        if (!options.signal?.aborted) {
-          onChange(saved);
-          setSourceDraft(emptySourceDraft);
-        }
-      }
-      if (!publish) return { document: saved, published: false };
-      const revision = await client.triggers.publish(
-        saved.id,
-        { draft_version: saved.draft_version },
-        { ...options, idempotencyKey: `${options.idempotencyKey}:publish` },
-      );
-      return {
-        document: {
-          ...saved,
-          draft: revision.content,
-          public_id: revision.public_id,
-          availability: revision.availability,
-          revision_count: revision.revision,
-        },
-        published: true,
-      };
-    });
+    void command.submit(prepareWizardSave(client, document, content, source, publish, step));
   };
   const reload = async () => {
     if (document === undefined || locked) return;
@@ -393,6 +353,8 @@ export function TriggerWizard({
           <Placements
             key={profileReload}
             client={client}
+            owner={owner}
+            commandKey={commandKey}
             document={document}
             sources={sources}
             sourceDraft={sourceDraft}
@@ -406,7 +368,9 @@ export function TriggerWizard({
               unavailable ||
               Object.keys(allErrors).length > 0
             }
-            saveDraft={saveDraft}
+            prepareDraftSave={() =>
+              prepareTriggerDraftSave(client, document, form.getValues('content'))
+            }
             onChange={onChange}
             onSavedDraft={resetSaved}
             onLock={setPlacementLocked}

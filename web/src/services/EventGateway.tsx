@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { TreeRow } from '../shell/TreeRow';
 import { NavigationTree } from '../shell/NavigationTree';
 import type { SidebarNewAgent } from '../shell/Sidebar';
@@ -78,7 +78,9 @@ function EventGatewayBody({
   const [createOrigin, setCreateOrigin] = useState<HTMLElement | null>(null);
   const [restoreRevision, setRestoreRevision] = useState(0);
   const restoredRevision = useRef(0);
-  useLayoutEffect(() => {
+  useEffect(() => {
+    // The drawer restores its opener during passive cleanup. Move focus after
+    // it releases the main content so that creation owns the next focus.
     if (!active) return;
     const content = document.getElementById(contentId);
     if (creating) {

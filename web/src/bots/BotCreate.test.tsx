@@ -1,7 +1,8 @@
 import { renderWithQueryClient as render } from '../test/query';
 import { chooseOptionValue } from '../test/select';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { creationClient } from '../test/creation';
@@ -10,8 +11,10 @@ import { BotCreate, type CreationIntent } from './BotCreate';
 import { useCreationIntent } from './creationIntent';
 import { bot, botClient } from './fixtures.test-support';
 import type { BotClient } from './model';
+import { requestNavigation } from '../routing/navigationGuard';
+import { routePath } from '../routing/routes';
 
-function Form({ client, navigate }: { client: BotClient; navigate: () => void }) {
+function Form({ client, navigate }: { client: BotClient; navigate: BotCreateNavigate }) {
   const { intent, retain } = useCreationIntent('owner');
   return (
     <BotCreate
@@ -24,6 +27,8 @@ function Form({ client, navigate }: { client: BotClient; navigate: () => void })
     />
   );
 }
+
+type BotCreateNavigate = ComponentProps<typeof BotCreate>['onNavigate'];
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -64,6 +69,38 @@ async function fill() {
   await user.click(screen.getByRole('button', { name: 'Continue' }));
   return user;
 }
+
+it('guards dirty Consumer edits when navigating or reloading without persisting the draft', async () => {
+  const user = userEvent.setup();
+  const create = vi.fn();
+  const navigate = vi.fn();
+  render(
+    <Form
+      client={botClient({ create })}
+      navigate={(route) => requestNavigation({ url: routePath(route), state: null }, navigate)}
+    />,
+  );
+  const unload = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    fireEvent(window, event);
+    return event.defaultPrevented;
+  };
+  expect(unload()).toBe(false);
+
+  await user.type(screen.getByLabelText('Consumer name'), 'Unsaved name');
+  expect(unload()).toBe(true);
+  await user.click(screen.getByRole('link', { name: 'Consumers' }));
+  expect(navigate).not.toHaveBeenCalled();
+  const prompt = () => within(screen.getByRole('dialog', { name: 'Leave without saving?' }));
+  await user.click(prompt().getByRole('button', { name: 'Stay' }));
+  expect(screen.getByLabelText('Consumer name')).toHaveValue('Unsaved name');
+
+  await user.click(screen.getByRole('link', { name: 'Consumers' }));
+  await user.click(prompt().getByRole('button', { name: 'Leave without saving' }));
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(create).not.toHaveBeenCalled();
+  expect(sessionStorage.length).toBe(0);
+});
 
 it('requires all choices and preserves the exact inline create request after an uncertain response', async () => {
   const create = vi
@@ -146,12 +183,20 @@ it('creates a default-image consumer without contacting the catalog', async () =
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   const create = vi.fn().mockResolvedValue(bot);
-  render(<Form client={botClient({ create })} navigate={vi.fn()} />);
+  const navigate = vi.fn();
+  render(
+    <Form
+      client={botClient({ create })}
+      navigate={(route) => requestNavigation({ url: routePath(route), state: null }, navigate)}
+    />,
+  );
   const user = await fill();
   expect(screen.queryByRole('group', { name: 'Runtime image' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Create consumer' }));
   expect(create.mock.calls[0]?.[0]).not.toHaveProperty('image');
   expect(fetcher).not.toHaveBeenCalled();
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog', { name: 'Leave without saving?' })).not.toBeInTheDocument();
 });
 
 it('submits image-free inline Agent setup without any profile authoring choice', async () => {

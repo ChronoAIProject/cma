@@ -75,23 +75,6 @@ export function agentSignal(
   );
 }
 
-/**
- * The one-line row's facts. The word is never drawn but stays in the row's
- * accessible name, so a screen reader hears every state the list used to show.
- * Its own separator keeps it from running into the title wherever layout does
- * not already separate the two.
- */
-export function lineMeta(status: Parameters<typeof statusLabel>[0], updatedAt: string) {
-  return (
-    <>
-      <span className="sr-only">{`, ${statusLabel(status)}`}</span>
-      <time className="tree-row__age" dateTime={updatedAt}>
-        {activityLabel(updatedAt)}
-      </time>
-    </>
-  );
-}
-
 export function visibleRows(tree: HTMLElement): HTMLElement[] {
   return [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')].filter((row) => {
     if (row.closest('[role="tree"]') !== tree) return false;

@@ -8,7 +8,7 @@ export interface DraftSnapshot {
   readonly byScope: Readonly<Record<string, string>>;
 }
 
-export function validDraftScope(scope: string) {
+function validDraftScope(scope: string) {
   return (
     scope.trim().length > 0 &&
     scope.length <= maxScopeLength &&

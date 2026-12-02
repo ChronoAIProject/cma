@@ -1,6 +1,7 @@
+import { raceWithAbortSignal } from '@cma/client';
 import { useConcurrentCommands } from '../data/command';
-import { useResourceAuthority } from '../data/resourceQuery';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useQuerySession } from '../data/queryIdentity';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentDraft } from './draft';
 import {
   attachmentLimit,
@@ -8,15 +9,6 @@ import {
   type DraftAttachment,
   type UploadAttachment,
 } from './attachments';
-
-const interruptedUpload = 'Upload interrupted. Retry to continue.';
-type SelectedAttachment = Extract<DraftAttachment, { file: File }>;
-
-function cancelUploads(active: Map<string, { cancel: () => void }>) {
-  const requests = [...active.values()];
-  active.clear();
-  for (const request of requests) request.cancel();
-}
 
 function mergePickedFiles(
   items: readonly DraftAttachment[],
@@ -53,7 +45,7 @@ export function useComposerAttachments(
   const setItems = draft?.setAttachments ?? setLocal;
   const [notice, setNotice] = useState<{ readonly message: string }>();
   const startUpload = useConcurrentCommands();
-  const { enabled: authorityReady } = useResourceAuthority();
+  const { ready: canUpload } = useQuerySession();
   const active = useRef(new Map<string, { cancel: () => void }>());
 
   useEffect(() => {
@@ -64,22 +56,22 @@ export function useComposerAttachments(
 
   const dismissError = useCallback(() => setNotice(undefined), []);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const pending = active.current;
-    // The setter belongs to the owner and Agent that supplied the draft.
-    return () => cancelUploads(pending);
-  }, [setItems]);
+    return () => {
+      for (const controller of pending.values()) controller.cancel();
+      pending.clear();
+    };
+  }, []);
 
   useEffect(() => {
-    for (const [key, request] of active.current) {
+    for (const [key] of active.current) {
       const item = items.find((entry) => entry.key === key);
-      if (!item || item.status === 'ready' || item.status === 'error') {
-        active.current.delete(key);
-        if (!item) request.cancel();
-      }
+      if (!item || item.status === 'ready' || item.status === 'error') active.current.delete(key);
     }
     if (!enabled || upload === undefined) {
-      cancelUploads(active.current);
+      for (const controller of active.current.values()) controller.cancel();
+      active.current.clear();
       return;
     }
     // A remounted composer can retain a draft whose previous request was interrupted.
@@ -90,35 +82,23 @@ export function useComposerAttachments(
       setItems((current) =>
         current.map((item) =>
           item.file !== undefined && interrupted.some(({ key }) => key === item.key)
-            ? { ...item, status: 'error', error: interruptedUpload }
+            ? { ...item, status: 'error', error: 'Upload interrupted. Retry to continue.' }
             : item,
         ),
       );
       return;
     }
-    if (!authorityReady) return;
+    if (!canUpload) return;
     const next = items
       .filter((item) => item.status === 'queued' && !active.current.has(item.key))
       .slice(0, Math.max(0, 2 - active.current.size));
     for (const item of next) {
       if (item.file === undefined) continue;
       const file = item.file;
-      const request = startUpload((signal) => upload(file, { idempotencyKey: item.key, signal }));
+      const request = startUpload((signal) =>
+        raceWithAbortSignal(signal, () => upload(file, { idempotencyKey: item.key, signal })),
+      );
       active.current.set(item.key, request);
-      const settle = (update: (entry: SelectedAttachment) => SelectedAttachment) => {
-        if (active.current.get(item.key) !== request) return;
-        // Keep completed entries registered until the draft update renders.
-        if (request.signal.aborted) active.current.delete(item.key);
-        setItems((current) =>
-          current.map((entry) =>
-            entry.key === item.key && entry.file === file && entry.status === 'uploading'
-              ? update(entry)
-              : entry,
-          ),
-        );
-      };
-      const interrupt = () =>
-        settle((entry) => ({ ...entry, status: 'error', error: interruptedUpload }));
       setItems((current) =>
         current.map((entry) =>
           entry.key === item.key && entry.file !== undefined
@@ -126,27 +106,37 @@ export function useComposerAttachments(
             : entry,
         ),
       );
-      // A request that ignores abort may never settle. Free its slot at cancellation.
-      if (request.signal.aborted) interrupt();
-      else request.signal.addEventListener('abort', interrupt, { once: true });
       void request.result.then(
         (uploaded) => {
-          request.signal.removeEventListener('abort', interrupt);
-          if (request.signal.aborted) return;
-          settle((entry) => ({ ...entry, status: 'ready', uploaded }));
+          if (active.current.get(item.key) !== request || request.signal.aborted) return;
+          setItems((current) =>
+            current.map((entry) =>
+              entry.key === item.key ? { ...entry, status: 'ready', uploaded } : entry,
+            ),
+          );
         },
         (reason: unknown) => {
-          request.signal.removeEventListener('abort', interrupt);
-          if (request.signal.aborted) return;
-          settle((entry) => ({
-            ...entry,
-            status: 'error',
-            error: reason instanceof Error ? reason.message : 'Upload failed. Try again.',
-          }));
+          if (active.current.get(item.key) !== request) return;
+          const error = request.signal.aborted
+            ? 'Upload interrupted. Retry to continue.'
+            : reason instanceof Error
+              ? reason.message
+              : 'Upload failed. Try again.';
+          setItems((current) =>
+            current.map((entry) =>
+              entry.key === item.key && entry.file !== undefined
+                ? {
+                    ...entry,
+                    status: 'error',
+                    error,
+                  }
+                : entry,
+            ),
+          );
         },
       );
     }
-  }, [authorityReady, enabled, items, setItems, startUpload, upload]);
+  }, [canUpload, enabled, items, setItems, startUpload, upload]);
 
   const add = useCallback(
     (files: readonly File[]) => {
@@ -179,9 +169,8 @@ export function useComposerAttachments(
     [enabled, items, setItems, upload],
   );
   const remove = (key: string) => {
-    const request = active.current.get(key);
+    active.current.get(key)?.cancel();
     active.current.delete(key);
-    request?.cancel();
     setItems((current) => current.filter((item) => item.key !== key));
   };
   const retry = (key: string) => {

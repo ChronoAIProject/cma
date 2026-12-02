@@ -52,16 +52,16 @@ export function MetricCharts({
         </AsyncStatus>
       )}
       {group === 'owner' && <p>Top owners and Other cover the entire selected cohort.</p>}
-      {(initial ?? charts.data)?.map((series) => (
+      {requestedMetrics.map((metric) => (
         <MetricChart
-          key={series.metric}
-          series={series}
+          key={JSON.stringify([report.scope, report.query, group, metric])}
+          series={(initial ?? charts.data)?.find((series) => series.metric === metric)}
           capacity={
             group === 'total'
               ? report.summary?.total_allocated_capacity[
-                  series.metric === 'cpu'
+                  metric === 'cpu'
                     ? 'cpu_cores'
-                    : series.metric === 'memory'
+                    : metric === 'memory'
                       ? 'memory_bytes'
                       : 'disk_bytes'
                 ]

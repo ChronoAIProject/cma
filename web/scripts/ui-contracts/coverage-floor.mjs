@@ -1,5 +1,38 @@
 import assert from 'node:assert/strict';
-import { contracts, migrated, validateInventory } from './inventory.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { contracts, loadInventory, migrated, validateInventory } from './inventory.mjs';
+
+export function loadCoverageBaseline(revision) {
+  assert.match(revision, /^[a-f0-9]{40}$/);
+  const cwd = fileURLToPath(new URL('../../../', import.meta.url));
+  const central = JSON.parse(
+    execFileSync('git', ['show', `${revision}:web/scripts/ui-contract-inventory.json`], {
+      cwd,
+      encoding: 'utf8',
+    }),
+  );
+  if (Array.isArray(central)) return central;
+
+  // Historical descriptors reference sources, lint coverage, and browser cases
+  // from their own revision. Validate them together in a temporary snapshot.
+  const directory = mkdtempSync(join(tmpdir(), 'cma-ui-coverage-'));
+  try {
+    const archive = join(directory, 'web.tar');
+    execFileSync(
+      'git',
+      ['archive', '--output', archive, revision, 'web/scripts', 'web/src', 'web/e2e'],
+      { cwd },
+    );
+    execFileSync('tar', ['-xf', archive, '-C', directory]);
+    return loadInventory(pathToFileURL(join(directory, 'web') + sep), central);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
 
 export function verifyCoverageFloor(base, current = contracts) {
   if (Array.isArray(base)) {
