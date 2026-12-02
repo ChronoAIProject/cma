@@ -147,6 +147,13 @@ async fn retry_context(
     fixture: &FencedNativeFixture,
     original: &OperationContext,
 ) -> OperationContext {
+    let ready_at = fixture
+        .retry_at(&original.sandbox_id)
+        .await
+        .expect("lost provider response must schedule a durable retry");
+    if let Ok(wait) = ready_at.duration_since(SystemTime::now()) {
+        tokio::time::sleep(wait).await;
+    }
     let retry = fixture.context(&original.sandbox_id).await;
     let mut expected = original.clone();
     expected.attempt += 1;
