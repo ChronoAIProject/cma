@@ -48,7 +48,10 @@ export function usePlatformSettings(client: OperatorClient) {
         return { kind: 'current', value: await client.admin.readSettings({ signal }) };
       } catch (error) {
         signal.throwIfAborted();
-        if (error instanceof TransportError || (error instanceof ApiError && error.isRetryable))
+        if (
+          error instanceof TransportError ||
+          (error instanceof ApiError && (error.isRetryable || error.status === 408))
+        )
           throw error;
         // Replace the last observation on refusal so a later outage cannot expose it.
         return { kind: 'unavailable', error };
