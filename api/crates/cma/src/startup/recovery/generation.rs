@@ -4,7 +4,7 @@ use crate::{
     agent_manager::{AgentManager, DrainCause},
     image_manager_retirement,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const WORKER_POLL: Duration = Duration::from_millis(100);
 const SCHEMA_DEADLINE: Duration = Duration::from_secs(2);
@@ -165,6 +165,7 @@ pub(super) async fn serve(
     );
     let mut admission_failed = None;
     let mut generation_deadline = None;
+    let initialization_error = Arc::new(OnceLock::new());
     if !gate.stopping() {
         tokio::select! {
             biased;
@@ -184,6 +185,12 @@ pub(super) async fn serve(
                     let pointer = composition.runtime_pointer.clone();
                     let pools = config.runtime.agent_sandbox_home_policy.as_ref()
                         .map(|_| composition.native_warm_pools.clone());
+                    start_warmup(
+                        &mut shutdown,
+                        dependency.clone(),
+                        initialization_error.clone(),
+                        StartupComposition::warm_openapi(),
+                    );
                     start_workers(composition, &mut shutdown);
                     crate::store::runtime_routing::MongoRuntimeRouting::start_reconciliation(config, &mut shutdown);
                     let failed = generation_failed(probe, &dependency, manager.as_deref(), &workers);
@@ -279,7 +286,7 @@ pub(super) async fn serve(
         return Ok(Outcome::Retry);
     }
     teardown(config, gate, service, manager.as_ref(), shutdown).await?;
-    if let Some(error) = admission_failed {
+    if let Some(error) = admission_failed.or_else(|| initialization_error.get().cloned()) {
         Err(error)
     } else if gate.stopping() {
         Ok(Outcome::Stopped)
@@ -292,6 +299,25 @@ pub(super) async fn serve(
     } else {
         Err("Agent Manager generation failed without recoverable membership expiry".into())
     }
+}
+
+fn start_warmup(
+    shutdown: &mut ShutdownCoordinator,
+    dependency: Dependency,
+    initialization_error: Arc<OnceLock<String>>,
+    work: impl Future<Output = Result<(), String>> + Send + 'static,
+) {
+    shutdown.push(
+        "startup_warmup",
+        tokio::spawn(async move {
+            // Join initialization through the same drain as the generation's workers.
+            if let Err(error) = work.await {
+                tracing::error!(%error, "Execution generation warmup failed");
+                let _ = initialization_error.set(error);
+                dependency.incompatible();
+            }
+        }),
+    );
 }
 
 async fn during_startup<T>(dependency: Option<&Dependency>, work: impl Future<Output = T>) -> T {

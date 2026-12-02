@@ -194,6 +194,49 @@ async fn drain_during_publish_cannot_reopen_generation() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn deferred_warmup_keeps_execution_available_until_a_fatal_failure() {
+    let gate = Gate::new();
+    let dependency = Dependency::default();
+    dependency.checked(Clock::now(), true);
+    let app = Router::new()
+        .route("/ready", get(crate::health::liveness))
+        .route("/readyz", get(crate::health::liveness))
+        .route("/api/v1/sandboxes", get(|| async { "admitted" }));
+    let service = gate::Generation::new(app, None, None, Some(dependency.clone()));
+    assert!(gate.publish(service.clone()));
+
+    let (release, held) = tokio::sync::oneshot::channel();
+    let mut shutdown = ShutdownCoordinator::new();
+    let failure = Arc::new(OnceLock::new());
+    start_warmup(
+        &mut shutdown,
+        dependency.clone(),
+        failure.clone(),
+        async move {
+            held.await.unwrap();
+            Err("warmup failed".into())
+        },
+    );
+    for path in ["/ready", "/readyz", "/api/v1/sandboxes"] {
+        assert_eq!(response(&gate, path).await, axum::http::StatusCode::OK);
+    }
+
+    release.send(()).unwrap();
+    dependency.failed().await;
+    assert_eq!(failure.get().map(String::as_str), Some("warmup failed"));
+    gate.withdraw();
+    dependency.checked(Clock::now(), true);
+    assert!(!gate.publish(service));
+    for path in ["/ready", "/readyz", "/api/v1/sandboxes"] {
+        assert_eq!(
+            response(&gate, path).await,
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        );
+    }
+    assert_eq!(shutdown.drain().await, 0);
+}
+
 async fn response(gate: &Gate, path: &str) -> axum::http::StatusCode {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt as _;

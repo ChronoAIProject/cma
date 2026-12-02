@@ -15,7 +15,6 @@ impl StartupComposition {
         config: &Config,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
-        openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
         let incarnation = uuid::Uuid::new_v4();
         let worker_holder = if config.agent_manager_replicas.is_some() {
             incarnation.to_string()
@@ -42,6 +41,10 @@ impl StartupComposition {
             )
             .await?,
         )))
+    }
+
+    pub(crate) async fn warm_openapi() -> Result<(), String> {
+        openapi::warm(layer1_public::rest::openapi_cache::warm).await
     }
 }
 
