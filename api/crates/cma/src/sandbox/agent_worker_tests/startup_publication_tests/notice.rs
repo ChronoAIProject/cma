@@ -26,6 +26,7 @@ pub(in crate::sandbox::agent_worker_tests) async fn first_prompt_attached_before
     sandbox.revision += 1;
     h.store.save_sandbox(revision, sandbox).await.unwrap();
     let (initial, admission) = admit_prompt_free_trigger(h).await;
+    assert!(initial.work.resolved_skills.is_none());
     let lease = fixture.lease(&initial.id).await;
     let launch = super::super::startup_cases::retained_launch_for_first_prompt(
         fixture.database.client().clone(),
@@ -47,6 +48,8 @@ pub(in crate::sandbox::agent_worker_tests) async fn first_prompt_attached_before
         while backend.count(ReceiverEffect::Open) == 0 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        let pinned = h.stored(&initial.id).await;
+        assert_eq!(pinned.work.resolved_skills, Some(Vec::new()));
         let reused = admit_trigger_first_prompt(h, admission, &initial, launch, LATE_PROMPT).await;
         assert!(matches!(&reused, AgentAdmissionResult::Existing(_)));
         assert_eq!(reused.creation().agent.id, initial.id);
@@ -71,6 +74,7 @@ pub(in crate::sandbox::agent_worker_tests) async fn first_prompt_attached_before
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
         let current = h.store.get_agent(&initial.id).await.unwrap().unwrap();
+        assert_eq!(current.work.resolved_skills, pinned.work.resolved_skills);
         assert_eq!(current.title.as_deref(), Some(TITLE));
         assert_eq!(
             current.conversation.first_message.as_ref().unwrap().text,
