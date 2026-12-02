@@ -57,7 +57,15 @@ fn sandbox(id: &str, status: &str, step: &str) -> Document {
 
 async fn runner(db: &Database) -> (Runner, Manifest) {
     let manifest = manifest(db).await.unwrap();
-    let runner = Runner::new(db, crate::tests::LEDGER, SERVICE, &[manifest]);
+    let runner = Runner::new(
+        db,
+        crate::tests::LEDGER,
+        SERVICE,
+        &[
+            manifest,
+            revive_drain::bootstrap_manifest(db).await.unwrap(),
+        ],
+    );
     runner.activate("fixture cutover").await.unwrap();
     (runner, manifest)
 }
@@ -87,7 +95,7 @@ async fn rows(db: &Database, name: &str) -> Vec<Document> {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn migrates_exact_legacy_states_once_and_backfills_shards() {
-    let db = crate::atomic_lifecycle::migration_fixture().await;
+    let db = crate::tests::fixture().await;
     let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
     let mut installing = sandbox("sandbox-a", "installing", "deliver_initial_credential");
     let record = installing.get_document_mut("record").unwrap();
@@ -285,7 +293,7 @@ async fn migrates_exact_legacy_states_once_and_backfills_shards() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn stream_index_allows_legacy_rows_and_rejects_duplicate_sequence() {
-    let db = crate::atomic_lifecycle::migration_fixture().await;
+    let db = crate::tests::fixture().await;
     let logs = db.collection::<Document>(schema::AGENT_LOG);
     logs.insert_many([
         doc! {"_id": "legacy-1", "agent_id": "fixture-agent", "seq": 1},
@@ -329,7 +337,7 @@ async fn stream_index_allows_legacy_rows_and_rejects_duplicate_sequence() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn a_debt_write_failure_rolls_back_the_slot_release_and_other_debt() {
-    let db = crate::atomic_lifecycle::migration_fixture().await;
+    let db = crate::tests::fixture().await;
     schema::register(&db).await.unwrap();
     let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
     let mut original = sandbox("sandbox-a", "installing", "deliver_initial_credential");

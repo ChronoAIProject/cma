@@ -25,6 +25,55 @@ fn missing_predecessor_filter() -> Document {
     }
 }
 
+/// Provision the status index under its own migration receipt before the
+/// existing lifecycle manifest can inspect or converge any historical rows.
+pub(super) async fn bootstrap_manifest(db: &Database) -> crate::Result<crate::Manifest> {
+    Ok(crate::Manifest {
+        id: "atomic-lifecycle-revive-drain-index-v1",
+        prerequisites: &[],
+        definition: "provision Sandbox status index for indexed Revive drain preflight",
+        schema_fingerprint: crate::describe(register_index(db)).await?,
+    })
+}
+
+async fn register_index(db: &Database) -> crate::Result<()> {
+    crate::indexes(
+        db,
+        super::convergence::SANDBOXES,
+        vec![revive_drain_index()],
+    )
+    .await
+    .map_err(crate::database_error)
+}
+
+pub(super) async fn index_ready(db: &Database) -> crate::Result<bool> {
+    crate::inspect(register_index(db)).await
+}
+
+pub(super) async fn bootstrap(
+    runner: &crate::Runner,
+    release: &crate::Release<'_>,
+) -> crate::Result<()> {
+    let db = &runner.db;
+    if index_ready(db).await? {
+        return Ok(());
+    }
+    let manifest = bootstrap_manifest(db).await?;
+    runner
+        .apply(
+            manifest,
+            &manifest.checksum(),
+            crate::Release {
+                source: release.source,
+                image: release.image,
+            },
+            || index_ready(db),
+            || register_index(db),
+        )
+        .await?;
+    Ok(())
+}
+
 /// A numbered Revive admitted by an older writer has lost its previous
 /// parent's operation identity. Require that cohort to drain before cutover.
 #[derive(Debug)]
@@ -94,7 +143,8 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
     use super::{apply, plan, runner, MIGRATION_ID};
     use crate::Release;
 
-    let db = crate::atomic_lifecycle::migration_fixture().await;
+    let db = crate::tests::fixture().await;
+    crate::tests::grant_fixture_operator(&db, super::LEDGER).await;
     let sandboxes = db.collection::<Document>(super::convergence::SANDBOXES);
     let numbered = doc! {"op_id":"fixture-revive", "op_kind":"revive_sandbox", "op_fence":17_i64};
     sandboxes.insert_many([
@@ -111,18 +161,54 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
         sandboxes.insert_many(batch).await.unwrap();
     }
     assert_eq!(sandboxes.count_documents(doc! {}).await.unwrap(), 50_000);
+    let runner = runner(&db).await.unwrap();
+    runner
+        .activate("fixture cutover drained writers")
+        .await
+        .unwrap();
+    let manifest = runner.manifest(MIGRATION_ID).unwrap();
+    assert!(!index_ready(&db).await.unwrap());
+    let plan_before = plan(&runner).await.unwrap();
+    assert_eq!(plan_before["postcondition_ready"], false);
+    assert_eq!(
+        plan_before["revive_drain_preflight"],
+        "index_bootstrap_required"
+    );
+    assert!(!index_ready(&db).await.unwrap());
+    let release = Release {
+        source: &"a".repeat(40),
+        image: &format!(
+            "example.invalid/cma-agent-manager@sha256:{}",
+            "b".repeat(64)
+        ),
+    };
+    assert_eq!(
+        apply(&runner, &manifest.checksum(), release)
+            .await
+            .unwrap_err(),
+        "numbered Revive drain verification refused"
+    );
+    assert!(index_ready(&db).await.unwrap());
+    assert!(!runner.completed(manifest).await.unwrap());
+    assert!(runner
+        .completed(bootstrap_manifest(&db).await.unwrap())
+        .await
+        .unwrap());
     let explain = db.run_command(doc! {
         "explain": {"find": super::convergence::SANDBOXES, "filter": missing_predecessor_filter(), "projection": {"_id": 1}, "hint": INDEX},
         "verbosity": "executionStats",
     }).await.unwrap();
-    let plan = explain
+    let winning_plan = explain
         .get_document("queryPlanner")
         .unwrap()
         .get_document("winningPlan")
         .unwrap()
         .to_string();
-    assert!(plan.contains("IXSCAN") && plan.contains(INDEX), "{plan}");
-    assert!(!plan.contains("COLLSCAN"), "{plan}");
+    assert!(
+        winning_plan.contains("IXSCAN") && winning_plan.contains(INDEX),
+        "{winning_plan}"
+    );
+    assert!(!winning_plan.contains("COLLSCAN"), "{winning_plan}");
     let stats = explain.get_document("executionStats").unwrap();
     let examined = stats
         .get_i64("totalDocsExamined")
@@ -136,8 +222,6 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
     );
     assert!(error.to_string().contains("missing-a"));
     assert!(error.to_string().contains("missing-b"));
-    let runner = runner(&db).await.unwrap();
-    let manifest = runner.manifest(MIGRATION_ID).unwrap();
     assert_eq!(
         plan(&runner).await.unwrap_err(),
         "numbered Revive drain verification refused"
