@@ -3,11 +3,13 @@ use cma_runtime_policy::{RegistryV1, Scope};
 use serde_json::{json, Value};
 
 fn object(properties: Value) -> Value {
-    let required: Vec<_> = properties
+    let mut required: Vec<_> = properties
         .as_object()
         .expect("schema properties")
         .keys()
         .collect();
+    // Features unified by other workspace crates can change JSON map iteration order.
+    required.sort_unstable();
     json!({"type": "object", "properties": properties, "required": required,
         "additionalProperties": false})
 }
@@ -94,4 +96,38 @@ pub fn readback_schema(scope: Scope) -> Value {
                 "runtime_key_unavailable"]))
         }))
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn required_fields_have_stable_order() {
+        fn check(node: &Value) {
+            match node {
+                Value::Object(properties) => {
+                    if let Some(fields) = properties.get("required") {
+                        let fields = fields.as_array().unwrap();
+                        let names: Vec<_> =
+                            fields.iter().map(|field| field.as_str().unwrap()).collect();
+                        assert!(names.windows(2).all(|pair| pair[0] < pair[1]), "{names:?}");
+                    }
+                    for child in properties.values() {
+                        check(child);
+                    }
+                }
+                Value::Array(items) => {
+                    for child in items {
+                        check(child);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for scope in [Scope::AgentManager, Scope::EventGateway] {
+            check(&readback_schema(scope));
+        }
+    }
 }
