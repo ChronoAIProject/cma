@@ -143,3 +143,35 @@ pub fn validate_prepared_agent_open_ready(
     }
     Ok(())
 }
+
+/// Identify the eventless prepared-resource publication, whose caller must
+/// independently authenticate the paired runtime receipt.
+pub fn is_prepared_agent_replay_pair(current: &Agent, mutation: &AgentWorkMutation) -> bool {
+    let mut expected = current.clone();
+    let Some(revision) = current.revision.checked_add(1) else {
+        return false;
+    };
+    expected.revision = revision;
+    expected.updated_at.clone_from(&mutation.appended_at);
+    current.status == AgentStatus::Starting
+        && matches!(current.origin, AgentOrigin::Lifecycle { .. })
+        && current.operation_lease().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::StartAgent
+                && lease.phase == OpExecPhase::Executing
+                && lease.op_fence == current.operation_fence()
+                && lease.op_fence == mutation.fence
+                && lease.owner_member == mutation.holder
+        })
+        && current.work.warm_conversation_id.is_some()
+        && current.work.resolved_skills.as_deref() == Some(&[])
+        && current.profile.content.skills.is_empty()
+        && current.work.original_open.is_none()
+        && current.work.cleanup_debt.is_empty()
+        && current.conversation.conversation_id.is_none()
+        && current.conversation.runtime_generation.is_none()
+        && mutation.expected_agent_revision == current.revision
+        && mutation.agent == expected
+        && mutation.worktree.is_none()
+        && mutation.sandbox_event.is_none()
+        && mutation.agent_logs.is_empty()
+}
