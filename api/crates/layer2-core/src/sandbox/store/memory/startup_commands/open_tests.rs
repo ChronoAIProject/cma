@@ -3,6 +3,46 @@ use crate::sandbox::store::{AgentStartupClaim, AgentStartupReady};
 use layer3_adapter::wire::v4::OpenAgentCompletePayload;
 
 #[tokio::test]
+async fn get_agent_projects_current_startup_custody_without_rewriting_it() {
+    use crate::sandbox::store::{AgentStore, StartupWorkFilter};
+
+    let store = super::super::agent_admission_tests::ready_store(2).await;
+    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    let mut admission = super::super::agent_admission_tests::admission("read-startup-lease");
+    admission.event_at = crate::now_rfc3339();
+    let created = store.admit_agent(admission).await.unwrap();
+    let id = &created.creation().agent.id;
+    let pending = store.get_agent(id).await.unwrap().unwrap();
+    let unclaimed = store.lock().agent_startup[id].lease.clone().unwrap();
+    assert_eq!(pending.operation_lease(), Some(&unclaimed));
+    assert_eq!(pending.operation_fence(), unclaimed.op_fence);
+    assert!(StartupWorkFilter::can_hold(&pending));
+
+    let (claimed, _) = super::tests::claim_for_ready(&store, &pending).await;
+    let current = store.get_agent(id).await.unwrap().unwrap();
+    assert_eq!(current.operation_lease(), Some(&claimed.lease));
+    assert!(!StartupWorkFilter::can_hold(&current));
+    assert_eq!(current.revision, pending.revision);
+
+    let mut stale = pending;
+    stale.revision += 1;
+    assert_eq!(
+        store.save_agent(current.revision, stale).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    let mut updated = current.clone();
+    updated.revision += 1;
+    store
+        .save_agent(current.revision, updated.clone())
+        .await
+        .unwrap();
+    assert_eq!(store.get_agent(id).await.unwrap(), Some(updated));
+    let state = store.lock();
+    assert!(state.agents[id].operation_lease().is_none());
+    assert_eq!(state.agent_startup[id].lease.as_ref(), Some(&claimed.lease));
+}
+
+#[tokio::test]
 async fn expired_startup_allows_only_live_recovery_custody() {
     use crate::sandbox::lifecycle::OpExecPhase;
     use crate::sandbox::store::{AgentStartupPublication, AgentWorkerStore};
@@ -22,6 +62,9 @@ async fn expired_startup_allows_only_live_recovery_custody() {
     let deadline = super::super::agent_lifecycle::startup::millis(SystemTime::now());
     claim.lease.deadline_at_ms = deadline;
     claim.lease.lease_until_ms = deadline + 60_000;
+    claim
+        .agent
+        .hydrate_operation_lease(Some(claim.lease.clone()));
     store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
 
     assert_eq!(

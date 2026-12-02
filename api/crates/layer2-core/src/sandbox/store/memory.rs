@@ -427,13 +427,22 @@ impl AgentStore for InMemorySandboxStore {
     }
 
     async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
-        Ok(self.lock().agents.get(id).cloned())
+        let state = self.lock();
+        Ok(state.agents.get(id).map(|stored| {
+            let mut agent = stored.clone();
+            if let Some(lease) =
+                agent_lifecycle::startup::observation::observed_lease(&state, stored)
+            {
+                agent.hydrate_operation_lease(Some(lease.clone()));
+            }
+            agent
+        }))
     }
 
     async fn save_agent(
         &self,
         expected_revision: u64,
-        agent: Agent,
+        mut agent: Agent,
     ) -> Result<(), SandboxStoreError> {
         let id = agent.id.clone();
         let mut state = self.lock();
@@ -453,6 +462,7 @@ impl AgentStore for InMemorySandboxStore {
             .work
             .validate_resolved_skills(&agent.profile.content.skills)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        agent_lifecycle::startup::observation::strip_observed_lease(&state, current, &mut agent)?;
         save_record!(state, agents, id, expected_revision, agent)
     }
 
