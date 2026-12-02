@@ -18,6 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use tokio::sync::Notify;
 
+#[path = "mongo_publication/renewal.rs"]
+mod renewal;
+
 #[derive(Default)]
 struct PublicationGate {
     held: AtomicBool,
@@ -60,6 +63,7 @@ impl PublicationGate {
 struct RecordingBackend {
     backend: InMemoryHostedBackend,
     initializations: Arc<Mutex<Vec<InitializeWorkspaceRequest>>>,
+    initialization_gate: Option<Arc<renewal::InitializationGate>>,
 }
 
 #[async_trait::async_trait]
@@ -95,7 +99,13 @@ impl HostedBackend for RecordingBackend {
                 .unwrap()
                 .push(initialize.clone());
         }
-        self.backend.exchange_mutation(handle, request).await
+        let result = self.backend.exchange_mutation(handle, request).await;
+        if let (HostedMutation::InitializeWorkspace(_), Some(gate)) =
+            (request, &self.initialization_gate)
+        {
+            gate.hold_reply().await;
+        }
+        result
     }
 
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
@@ -106,6 +116,7 @@ impl HostedBackend for RecordingBackend {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PublicationRace {
     Uncontested,
+    PeriodicRenewal,
     ParentRetires,
     LeaseExpires,
     SuccessorClaims,
@@ -140,6 +151,9 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         workspace.id = layer2_core::WorkspaceId("wks_publication_cold".into());
         workspace.name = "publication-cold".into();
         workspace.path = "/home/cma/publication-cold".into();
+    }
+    if race == PublicationRace::PeriodicRenewal {
+        workspace.work.execution = None;
     }
     let binding = parent.runtime.as_ref().unwrap();
     let retained_home = parent
@@ -210,10 +224,13 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     };
     let parent = peer.get_sandbox(&parent.id).await.unwrap().unwrap();
     let initializations = Arc::new(Mutex::new(Vec::new()));
+    let initialization_gate = (race == PublicationRace::PeriodicRenewal)
+        .then(|| Arc::new(renewal::InitializationGate::default()));
     let runtime = CodexAdapter::with_backend(
         RecordingBackend {
             backend: harness.backend.clone(),
             initializations: initializations.clone(),
+            initialization_gate: initialization_gate.clone(),
         },
         CodexSandboxSpec::default(),
     )
@@ -272,6 +289,11 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
             Ok(())
         })
     };
+    let workspaces = database.collection::<Document>("workspaces");
+    if let Some(gate) = initialization_gate {
+        gate.wait_for_renewal(&mut pending, &workspaces, &workspace, &initializations)
+            .await;
+    }
     tokio::time::timeout(Duration::from_secs(15), async {
         tokio::select! {
             () = gate.entered.notified() => (),
@@ -283,13 +305,15 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     let claimed = peer.get_workspace(&workspace.id).await.unwrap().unwrap();
     assert_eq!(claimed.status, WorkspaceStatus::Preparing);
     assert_eq!(claimed.work.lease.as_ref().unwrap().holder, "publication");
-    let (lease, originating_fence) = peer.workspace_operation(&claimed).await.unwrap();
-    let workspaces = database.collection::<Document>("workspaces");
     let row = workspaces
         .find_one(doc! {"_id": workspace.id.as_str()})
         .await
         .unwrap()
         .unwrap();
+    let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    let originating_fence = lease.originating_fence();
     let target = row.get_document("workspace_effect_target").unwrap();
     assert_eq!(target.get_str("operation").unwrap(), lease.op_id);
     assert_eq!(target.get_str("boot").unwrap(), boot);
@@ -297,7 +321,7 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     let mut expected_workspace = claimed.clone();
     let mut expected_parent = parent.status;
     match race {
-        PublicationRace::Uncontested => {}
+        PublicationRace::Uncontested | PublicationRace::PeriodicRenewal => {}
         PublicationRace::ParentRetires => {
             let at = rfc3339_at(SystemTime::now());
             let retired = peer.admit_operator_retirement(&parent, &at).await.unwrap();
@@ -326,6 +350,8 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
                 assert_eq!(successor.op_id, lease.op_id);
                 assert_eq!(admitted_fence, originating_fence);
                 assert!(successor.op_fence > lease.op_fence);
+                // The final peer read returns the serialized aggregate.
+                expected_workspace.hydrate_operation_lease(None);
             }
         }
     }
@@ -336,11 +362,18 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     let ready_events = events.iter().filter(|event| {
         matches!(&event.kind, SandboxEventKind::WorkspaceReady {workspace_id, ..} if workspace_id == &workspace.id)
     }).count();
-    let published = race == PublicationRace::Uncontested;
+    let published = matches!(
+        race,
+        PublicationRace::Uncontested | PublicationRace::PeriodicRenewal
+    );
     if published {
         result.unwrap();
         assert_eq!(stored.status, WorkspaceStatus::Ready);
         assert!(stored.work.lease.is_none());
+        if race == PublicationRace::PeriodicRenewal {
+            assert_eq!(stored.revision, workspace.revision + 3);
+            assert_eq!(stored.work.execution, Some(Default::default()));
+        }
         if prepared {
             assert_eq!(
                 stored.resolved_commit.as_deref(),
