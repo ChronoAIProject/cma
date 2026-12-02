@@ -4,7 +4,6 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceTarget,
     RollbackCause, TimeoutPersistence,
 };
-use crate::sandbox::worker::native_create::ColdWorkspaceSeed;
 use crate::sandbox::worker::{SandboxWorker, ScopedSandboxOperations};
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::profiles::WorkspaceLocation;
@@ -265,14 +264,11 @@ impl ScopedSandboxOperations for NumberedCreateFixture {
         let Some(parent) = self.store.get_sandbox(&claim.sandbox_id).await? else {
             return Ok(Outcome::Superseded);
         };
-        let profile = self
+        let workspace = self
             .profiles
-            .get(&parent, 0)
-            .ok_or(SandboxStoreError::Conflict)?;
-        let workspace = ColdWorkspaceSeed {
-            id: claim.keys().bootstrap_workspace_id(0),
-            profile,
-        };
+            .bootstrap(&self.store, &parent, &claim.keys())
+            .await?;
+        let admitted_workspace = workspace.clone();
         let persistence = FixtureTimeout {
             fixture: self,
             clock: &clock,
@@ -303,6 +299,11 @@ impl ScopedSandboxOperations for NumberedCreateFixture {
                     let at = rfc3339_at(now + started.elapsed());
                     let parent = receipt.active_parent(claim, &at)?;
                     let workspace = receipt.ready_workspace(&at)?;
+                    if workspace.id != admitted_workspace.id
+                        || workspace.profile != admitted_workspace.profile
+                    {
+                        return Err(SandboxStoreError::Conflict);
+                    }
                     let now_ms = clock();
                     let mut workspaces = vec![workspace];
                     workspaces.extend(self.pinned_workspaces(claim, &parent, &at, now_ms)?);
