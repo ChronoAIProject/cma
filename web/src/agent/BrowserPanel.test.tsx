@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
@@ -7,6 +7,9 @@ import { agentClient } from '../test/agent';
 import { AgentSidePanel } from './AgentSidePanel';
 import { AgentComputerObservation } from './environment/observation';
 import { taskExperience } from '../test/taskExperience';
+
+const browserObservation = () =>
+  within(screen.getByRole('region', { name: 'Browser observation' }));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -54,7 +57,7 @@ it('releases hidden and closed observation, reconnects without enablement, and w
   fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   expect(screen.queryByAltText('Agent browser page')).not.toBeInTheDocument();
   expect(
-    screen.getByText('Live view pauses while this tab is in the background.'),
+    browserObservation().getByText('Live view pauses while this tab is in the background.'),
   ).toBeInTheDocument();
   expect(screen.queryByText(/Agent paused/)).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(0));
@@ -68,7 +71,7 @@ it('releases hidden and closed observation, reconnects without enablement, and w
   revoked = true;
   await act(() => vi.advanceTimersByTimeAsync(1000));
   expect(screen.queryByAltText('Agent browser page')).not.toBeInTheDocument();
-  expect(screen.getByText('Browser access is not permitted.')).toBeInTheDocument();
+  expect(browserObservation().getByText('Browser access is not permitted.')).toBeInTheDocument();
   rerender(view(false));
   await act(() => vi.advanceTimersByTimeAsync(0));
   const closed = fetch.mock.calls.length;
@@ -217,7 +220,7 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
     await vi.advanceTimersByTimeAsync(4000);
   });
   expect(screen.queryByRole('figure', { name: 'Live browser page' })).not.toBeInTheDocument();
-  expect(screen.getByText('Last frame · Reconnecting…')).toBeInTheDocument();
+  expect(browserObservation().getByText('Last frame · Reconnecting…')).toBeInTheDocument();
   disconnected = false;
   sequence = 3;
   await act(async () => {

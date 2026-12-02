@@ -6,6 +6,8 @@ import { BrowserControl } from './environment/BrowserControl';
 import { BrowserPanel } from './environment/BrowserPanel';
 import { createRestWebClient } from '../api/rest';
 
+const controlStatus = { selector: '.workspace-control-status span' };
+
 it('shows uncertainty after four seconds and recovers the original stalled control change', async () => {
   vi.useFakeTimers();
   try {
@@ -59,7 +61,7 @@ it('shows uncertainty after four seconds and recovers the original stalled contr
     await act(async () => {
       await vi.advanceTimersByTimeAsync(4000);
     });
-    expect(screen.getByText('Control state unknown')).toBeVisible();
+    expect(screen.getByText('Control state unknown', controlStatus)).toBeVisible();
     const key =
       'cma-browser-control:' +
       JSON.stringify(['owner-stalled', 'agent-stalled', 'current', 'context-stalled']);
@@ -68,7 +70,7 @@ it('shows uncertainty after four seconds and recovers the original stalled contr
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(screen.getByText('Agent has browser control.')).toBeVisible();
+    expect(screen.getByText('Agent has browser control.', controlStatus)).toBeVisible();
     expect(requests.map(({ method }) => method)).toEqual(['GET', 'POST', 'GET']);
     expect(requests[2]!.operation).toBe(requests[1]!.operation);
     expect(sessionStorage.getItem(key)).toBeNull();
@@ -126,7 +128,7 @@ it('verifies control once on a development remount while browser observation occ
     </StrictMode>,
   );
   await act(async () => finish());
-  expect(await screen.findByText('Agent has browser control.')).toBeInTheDocument();
+  expect(await screen.findByText('Agent has browser control.', controlStatus)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Take control' })).toBeEnabled();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
