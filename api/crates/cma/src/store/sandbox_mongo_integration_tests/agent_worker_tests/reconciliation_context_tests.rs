@@ -21,6 +21,8 @@ mod ownership_skip_tests;
 mod transport_migration_tests;
 mod validation_reuse_tests;
 
+const RETAINED_BOOT_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
 #[derive(Default)]
 struct ReconnectAdapter {
     streams: Mutex<Vec<tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>>>,
@@ -51,6 +53,31 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
             request.handle.as_str(),
             format!("runtime-{}", request.spec.sandbox_id)
         );
+        let status = request
+            .spec
+            .home_volume
+            .as_ref()
+            .map(|home| -> layer3_adapter::Result<_> {
+                Ok(layer3_adapter::RuntimeStatus {
+                    agent_browser: false,
+                    agent_filesystem: false,
+                    agent_attachment_upload: false,
+                    agent_skill_install: false,
+                    agent_skill_upgrade: false,
+                    agent_model_catalog: false,
+                    exact_github_credential_route: false,
+                    github_repository_scope: false,
+                    sandbox_id: request.spec.sandbox_id.clone(),
+                    generation: request.generation,
+                    home_identity: home.identity()?,
+                    boot_id: RETAINED_BOOT_ID.into(),
+                    installation_ready: true,
+                    credential_ready: true,
+                    restore_pending: false,
+                    agent_processes: 1,
+                })
+            })
+            .transpose()?;
         Ok(Some(layer3_adapter::RuntimeInspection {
             observation: layer3_adapter::RuntimeObservation {
                 sandbox_id: request.spec.sandbox_id.clone(),
@@ -64,7 +91,7 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
                     reason: None,
                 },
             },
-            status: None,
+            status,
         }))
     }
 
@@ -115,7 +142,7 @@ async fn retained_connection_agent(
         &parent.id,
     )));
     let runtime = parent.runtime.as_mut().unwrap();
-    runtime.boot_id = Some("b".repeat(32));
+    runtime.boot_id = Some(RETAINED_BOOT_ID.into());
     let binding = runtime.clone();
     store.create_sandbox(parent.clone()).await.unwrap();
     let mut agent = ready_agent(&parent, &format!("agt_agent_work_{suffix}"));
