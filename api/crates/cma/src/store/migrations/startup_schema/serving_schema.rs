@@ -121,7 +121,7 @@ pub(super) async fn apply(db: &Database, plan: &Plan, requirements: Requirements
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mongodb::bson::DateTime;
+    use mongodb::bson::{Bson, DateTime};
 
     #[test]
     fn reporting_control_validation_preserves_live_leases_and_rejects_drift() {
@@ -132,7 +132,8 @@ mod tests {
         let lane = doc! {
             "document_schema_version": 1_i64, "holder": "fixture",
             "generation": 9_i64, "lease_until": DateTime::from_millis(1_100),
-            "next_at": DateTime::from_millis(2_200), "record": {},
+            "next_at": DateTime::from_millis(2_200),
+            "record": {"day": 0_i64, "cutoff": 3_600_i64, "after": Bson::Null, "pass_complete": false},
         };
         assert!(valid_control(&reporting, false));
         assert!(valid_control(&lane, true));
