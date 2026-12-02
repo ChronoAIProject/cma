@@ -80,8 +80,9 @@ impl MongoReleasedRuntimes {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn initialize(&self) -> Result<(), layer2_core::StoreError> {
-        super::schema::initialize_collections(&self.database, &[COLLECTION, TRANSITIONS_COLLECTION])
+        super::schema::ensure_collections(&self.database, &[COLLECTION, TRANSITIONS_COLLECTION])
             .await
     }
 

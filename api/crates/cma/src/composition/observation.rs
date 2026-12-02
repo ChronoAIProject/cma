@@ -19,10 +19,12 @@ pub(super) async fn prepare(
     let manager = manager
         .as_ref()
         .ok_or("shared observation requires Agent Manager replicas")?;
-    let store =
-        MongoAgentObservation::open(stores.sandbox_model.clone(), manager.coordinator.clone())
-            .await
-            .map_err(|error| error.to_string())?;
+    let store = MongoAgentObservation::open_existing(
+        stores.sandbox_model.clone(),
+        manager.coordinator.clone(),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     let service = AgentObservationService::new(projections.reads(), store.clone());
     Ok((
         projections.with_observation(service.clone()),
