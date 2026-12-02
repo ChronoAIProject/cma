@@ -12,7 +12,7 @@ impl InMemoryHostedBackend {
         pod: &RuntimeHandle,
         attach: impl std::future::Future<Output = crate::Result<T>>,
     ) -> crate::Result<T> {
-        use super::hosted_control_transport::{
+        use crate::hosted::hosted_control_transport::{
             current_attachment_identity, with_hosted_attachment_identity,
         };
 
