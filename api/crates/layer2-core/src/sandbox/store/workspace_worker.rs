@@ -22,7 +22,15 @@ impl WorkspaceEffectState {
         at: i64,
     ) -> Result<Self, SandboxStoreError> {
         let operation = match kind {
-            MajorOpKind::CreateWorkspace => format!("workspace:{}:create", workspace.id),
+            MajorOpKind::CreateWorkspace => workspace
+                .work
+                .prepare_recovery
+                .as_ref()
+                .and_then(|recovery| recovery.attempts.last())
+                .map_or_else(
+                    || format!("workspace:{}:create", workspace.id),
+                    |attempt| attempt.operation_id.clone(),
+                ),
             MajorOpKind::RemoveWorkspace => {
                 format!("workspace:{}:remove:{}", workspace.id, workspace.revision)
             }

@@ -158,7 +158,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .lock()
             .sandboxes
             .values()
-            .filter(|sandbox| sandbox.work.is_due(now))
+            .filter(|sandbox| work_due(sandbox, now))
             .map(|sandbox| sandbox.id.clone())
             .collect();
         ids.sort_by(|left, right| left.as_str().cmp(right.as_str()));
@@ -177,10 +177,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         let Some(current) = state.sandboxes.get(id) else {
             return Ok(None);
         };
-        if !current.work.is_due(&now)
-            || current.lifecycle.checkpoint_capture.is_some()
-            || current.retirement_archive_pending()
-        {
+        if !work_due(current, &now) {
             return Ok(None);
         }
         let mut claimed = current.clone();
@@ -314,6 +311,58 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         }
         Ok(())
     }
+}
+
+fn work_due(sandbox: &Sandbox, now: &str) -> bool {
+    (sandbox.in_flight_operation().is_some() || retired_purge_due(sandbox, now))
+        && sandbox.work.is_due(now)
+        && sandbox.lifecycle.checkpoint_capture.is_none()
+        && !sandbox.retirement_archive_pending()
+}
+
+fn retired_purge_due(sandbox: &Sandbox, now: &str) -> bool {
+    use crate::sandbox::lifecycle::MajorOpKind;
+
+    sandbox.status == SandboxStatus::Retired
+        && sandbox
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
+        && sandbox
+            .purge_after
+            .as_deref()
+            .and_then(crate::seconds_from_rfc3339)
+            .zip(crate::seconds_from_rfc3339(now))
+            .is_some_and(|(deadline, now)| deadline <= now)
+}
+
+#[tokio::test]
+async fn archive_only_runtime_loss_cannot_be_discovered_or_claimed() {
+    use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox, IDLE_AT, NOW};
+
+    let mut failed = sandbox();
+    failed.lifecycle.checkpoints.latest = Some(checkpoint(1, IDLE_AT));
+    failed.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    assert_eq!(failed.status, SandboxStatus::Failed);
+    assert!(failed.work.is_due(NOW));
+    assert!(failed.in_flight_operation().is_none());
+    failed.validate().unwrap();
+    let store = InMemorySandboxStore::default();
+    store
+        .lock()
+        .sandboxes
+        .insert(failed.id.clone(), failed.clone());
+    assert!(store.due_sandbox_work(NOW, 10).await.unwrap().is_empty());
+    assert!(store
+        .claim_sandbox_work(
+            &failed.id,
+            "worker",
+            NOW.into(),
+            "2026-09-05T00:35:00Z".into(),
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.get_sandbox(&failed.id).await.unwrap(), Some(failed));
 }
 
 fn name_in_use(state: &State, owner: &SubjectId, name: &str) -> bool {

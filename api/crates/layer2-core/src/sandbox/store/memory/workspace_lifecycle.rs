@@ -156,6 +156,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             .resolved_commit
             .clone()
             .ok_or(SandboxStoreError::Conflict)?;
+        next.settle_prepare_recovery(&lease.op_id, None);
         finish_memory_effect(
             &mut state,
             next,
@@ -185,9 +186,11 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             class: "workspace_initialize_discarded".into(),
             detail: "runtime confirmed Workspace initialization was discarded".into(),
         };
+        let mut next = claimed.clone();
+        next.settle_prepare_recovery(&lease.op_id, Some(&failure));
         finish_memory_effect(
             &mut state,
-            claimed.clone(),
+            next,
             WorkspaceStatus::Failed,
             Some(failure.clone()),
             at,

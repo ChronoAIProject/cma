@@ -12,20 +12,6 @@ use super::{
     RetainedPause, RetainedPauseCause, SameImageRevive,
 };
 
-fn has_active_agent_operation(row: &Document) -> bool {
-    match row.get("op_lease") {
-        None | Some(Bson::Null) => false,
-        Some(Bson::Document(lease)) => {
-            lease.len() != 1
-                || !lease
-                    .get_i64("op_fence")
-                    .or_else(|_| lease.get_i32("op_fence").map(i64::from))
-                    .is_ok_and(|fence| fence > 0)
-        }
-        Some(_) => true,
-    }
-}
-
 impl MongoSandboxStore {
     /// Stage the parent of Op 6 in the session used to settle its children.
     /// Inactivity and SpendStop callers must fence their policy and quiet-work
@@ -45,6 +31,7 @@ impl MongoSandboxStore {
                 MajorOpKind::PauseSandbox,
                 request.operation_id,
                 request.owner_member,
+                None,
             )
             .await?;
         let pausing = self
@@ -128,9 +115,21 @@ impl MongoSandboxStore {
     /// before committing and wakes the scheduler only after confirmation.
     pub(in crate::store) async fn stage_retained_pause_with_agents<'session>(
         &self,
+        scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
+        expected: &Sandbox,
+        request: RetainedPause<'_>,
+    ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
+        self.stage_retained_pause_with_agents_at(scope, expected, request, None)
+            .await
+    }
+
+    /// Reuse a Mongo clock observation captured before the caller opened the scope.
+    pub(in crate::store) async fn stage_retained_pause_with_agents_at<'session>(
+        &self,
         mut scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
         expected: &Sandbox,
         request: RetainedPause<'_>,
+        admitted_at_ms: Option<i64>,
     ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
         let parent = scope
             .find_one(
@@ -147,6 +146,7 @@ impl MongoSandboxStore {
                 MajorOpKind::PauseSandbox,
                 request.operation_id,
                 request.owner_member,
+                admitted_at_ms,
             )
             .await?;
         let (session, pausing) = self
@@ -182,11 +182,10 @@ impl MongoSandboxStore {
         if matches!(
             request.cause,
             RetainedPauseCause::Inactivity { .. } | RetainedPauseCause::SpendStop
-        ) && rows.iter().zip(&agent_sequence).any(|(row, agent)| {
+        ) && agent_sequence.iter().any(|agent| {
             !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
                 || agent.conversation.active_turn.is_some()
                 || !agent.work.is_settled()
-                || has_active_agent_operation(row)
                 || agent.requested_stop_reason.is_some()
                 || !agent.conversation.queued_messages.is_empty()
         }) {
@@ -313,7 +312,6 @@ impl MongoSandboxStore {
                 || agent.conversation.active_turn.is_some()
                 || agent.conversation.turn_timeout.is_some()
                 || !agent.work.is_settled()
-                || has_active_agent_operation(row)
                 || agent.requested_stop_reason.is_some()
                 || !agent.conversation.queued_messages.is_empty()
             {
@@ -350,6 +348,18 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         request: SameImageRevive<'_>,
     ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
+        self.admit_same_image_revive_at(session, expected, request, None)
+            .await
+    }
+
+    /// Reuse a Mongo clock observation captured before the caller opened the transaction.
+    pub(in crate::store) async fn admit_same_image_revive_at(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        request: SameImageRevive<'_>,
+        admitted_at_ms: Option<i64>,
+    ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
         let row = self
             .read_retained_admission(session, expected, AdmissionRequest::Revive)
             .await?;
@@ -359,6 +369,7 @@ impl MongoSandboxStore {
                 MajorOpKind::ReviveSandbox,
                 request.operation_id,
                 request.owner_member,
+                admitted_at_ms,
             )
             .await?;
         let next = self

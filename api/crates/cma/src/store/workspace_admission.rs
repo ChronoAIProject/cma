@@ -79,9 +79,9 @@ impl WorkspaceAdmissionStore for MongoSandboxStore {
         id: &WorkspaceId,
         caller: &layer2_core::Caller,
         operation_id: &str,
-        _now: String,
+        now: String,
     ) -> Result<Workspace, SandboxStoreError> {
-        super::workspace_prepare_recovery::replay(self, id, caller, operation_id).await
+        super::workspace_prepare_recovery::begin(self, id, caller, operation_id, &now).await
     }
 
     async fn begin_workspace_removal(

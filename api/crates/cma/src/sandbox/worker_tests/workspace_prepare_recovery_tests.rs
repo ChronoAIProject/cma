@@ -46,9 +46,9 @@ async fn workspace_prepare_recovery_replays_only_the_original_actor_and_key() {
     failed
         .transition(
             WorkspaceStatus::Failed,
-            at.clone(),
+            at,
             Some(TypedFailure {
-                class: "workspace_prepare_outcome_unknown".into(),
+                class: "workspace_initialize_discarded".into(),
                 detail: "original prepare failed".into(),
             }),
         )
@@ -61,49 +61,40 @@ async fn workspace_prepare_recovery_replays_only_the_original_actor_and_key() {
     let parent = harness.stored(&parent.id).await;
 
     let requests = harness.backend.requests().await;
-    assert!(matches!(
-        service.recover_prepare(&owner, &failed.id, "first").await,
-        Err(WorkspaceServiceError::RecoveryConflict)
-    ));
-    assert_eq!(
-        harness.store.get_workspace(&failed.id).await.unwrap(),
-        Some(failed.clone())
-    );
-
-    // Seed an admission made before the runtime cutover.
-    let mut historical = failed.clone();
-    historical
-        .admit_prepare_recovery(&parent, &owner, "first", false, false, at)
-        .unwrap();
-    harness
-        .store
-        .save_workspace(failed.revision, historical.clone())
+    let recovered = service
+        .recover_prepare(&owner, &failed.id, "first")
         .await
         .unwrap();
+    assert_eq!(recovered.status, WorkspaceStatus::Preparing);
+    assert_eq!(recovered.revision, failed.revision + 1);
+    assert_eq!(
+        harness.store.get_workspace(&failed.id).await.unwrap(),
+        Some(recovered.clone())
+    );
     for _ in 0..2 {
         assert_eq!(
             service
-                .recover_prepare(&owner, &historical.id, "first")
+                .recover_prepare(&owner, &recovered.id, "first")
                 .await
                 .unwrap(),
-            historical
+            recovered
         );
     }
     for (actor, key) in [(&owner, "second"), (&operator, "first")] {
         assert!(matches!(
-            service.recover_prepare(actor, &historical.id, key).await,
+            service.recover_prepare(actor, &recovered.id, key).await,
             Err(WorkspaceServiceError::RecoveryConflict)
         ));
     }
     assert!(matches!(
         service
-            .recover_prepare(&foreign, &historical.id, "first")
+            .recover_prepare(&foreign, &recovered.id, "first")
             .await,
         Err(WorkspaceServiceError::NotFound)
     ));
     assert_eq!(
-        harness.store.get_workspace(&historical.id).await.unwrap(),
-        Some(historical)
+        harness.store.get_workspace(&recovered.id).await.unwrap(),
+        Some(recovered)
     );
     assert_eq!(harness.stored(&parent.id).await, parent);
     assert_eq!(harness.backend.requests().await, requests);

@@ -1,19 +1,25 @@
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{
-    SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionError,
-    SandboxTransactionOutcome,
-};
+use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransactionError};
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
-use layer2_core::sandbox::{
-    Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkState, TypedFailure,
-};
-use layer2_core::{rfc3339_at, seconds_from_rfc3339};
+use layer2_core::sandbox::{Sandbox, TypedFailure};
+use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::RuntimeHandle;
 
-use super::{SandboxDependencyError, SandboxWorker};
+use super::SandboxDependencyError;
 use crate::sandbox::credential::CredentialError;
 use crate::sandbox::funding::FundingError;
+#[cfg(test)]
+use {
+    super::SandboxWorker,
+    layer2_core::{
+        rfc3339_at,
+        sandbox::{
+            store::{SandboxLifecycleStore, SandboxTransaction, SandboxTransactionOutcome},
+            SandboxEventKind, SandboxStatus, SandboxWorkState,
+        },
+    },
+};
 mod adapter_failure;
 mod credential_policy;
 pub(super) use adapter_failure::adapter_failure;
@@ -21,6 +27,9 @@ pub(super) use credential_policy::{
     credential_rotation_at, credential_valid_for_delivery, material_matches,
 };
 
+// The direct profile-Workspace fixture still exercises historical work records.
+// Production effects schedule retries through FencedTimeoutGuard.
+#[cfg(test)]
 impl SandboxWorker {
     pub(super) async fn handle_failure(
         &self,
@@ -106,6 +115,7 @@ impl SandboxWorker {
     }
 }
 
+#[cfg(test)]
 async fn commit_advance(
     store: &std::sync::Arc<dyn SandboxLifecycleStore>,
     expected_revision: u64,

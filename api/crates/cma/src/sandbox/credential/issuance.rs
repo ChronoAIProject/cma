@@ -232,7 +232,15 @@ impl ManagedSandboxCredentials {
             if intent.state == IssuanceState::Unknown {
                 match &grant {
                     IssuanceGrant::Legacy { .. } => {
-                        return self.observe_unknown(sandbox, intent, now).await;
+                        return self.observe_unknown(sandbox, intent, now, None).await;
+                    }
+                    IssuanceGrant::Admitted {
+                        custody,
+                        fence: CredentialIssuanceFence::Create(operation),
+                    } if intent.generation == generation => {
+                        return self
+                            .observe_unknown(sandbox, intent, now, Some((custody, operation)))
+                            .await;
                     }
                     IssuanceGrant::Admitted { .. } if intent.generation >= generation => {
                         return Err(CredentialError::Uncertain);

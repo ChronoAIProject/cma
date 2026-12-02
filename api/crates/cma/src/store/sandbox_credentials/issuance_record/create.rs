@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::IssuanceObservation;
 use crate::store::outbox_debts::{
     DebtResource, DebtWriter, DispatchReservation, GuardRef, Origin, OutboxDebtStore,
     PreparedMintIdentity, WriterError,
@@ -41,7 +42,92 @@ pub(super) fn create_credential_condition(
     ] })
 }
 
+fn matches_create_observation(
+    sandbox: &Sandbox,
+    ctx: &OperationContext,
+    intent: &CredentialIssuance,
+) -> bool {
+    is_create(sandbox, ctx, intent)
+        && intent.state == IssuanceState::Unknown
+        && sandbox.credential.source.is_managed()
+        && sandbox.credential.next_generation() == Some(intent.generation)
+        && intent.sandbox_id == sandbox.id
+        && intent.owner == sandbox.owner
+        && intent.original_fence == ctx.lease.originating_fence()
+        && intent.operation_id == ctx.keys().credential_issuance_key().as_str()
+        && matches!(intent.identity, IssuanceIdentity::Prepared { .. })
+}
+
 impl MongoSandboxCredentialStore {
+    pub(crate) async fn confirm_create_observation(
+        &self,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+        intent: &CredentialIssuance,
+    ) -> Result<bool, CredentialCustodyError> {
+        if !matches_create_observation(sandbox, ctx, intent) {
+            return Ok(false);
+        }
+        Ok(self
+            .sandboxes
+            .find_one(create_credential_condition(sandbox, ctx)?)
+            .projection(doc! { "_id": 1 })
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(unavailable)?
+            .is_some())
+    }
+
+    pub(crate) async fn record_create_observation(
+        &self,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+        intent: &CredentialIssuance,
+        observation: IssuanceObservation,
+    ) -> Result<(), CredentialCustodyError> {
+        if !matches_create_observation(sandbox, ctx, intent) {
+            return Err(corrupt());
+        }
+        let observation = match observation {
+            IssuanceObservation::MetadataOnly { matches } => {
+                doc! { "kind": "metadata_only", "matches": i64::try_from(matches).map_err(unavailable)? }
+            }
+            IssuanceObservation::Unavailable => doc! { "kind": "unavailable" },
+        };
+        let expected = bson::serialize_to_document(intent).map_err(unavailable)?;
+        let due = bson::DateTime::parse_rfc3339_str(&intent.next_check_at).map_err(unavailable)?;
+        let guard = doc! {
+            "_id": intent.sandbox_id.as_str(),
+            "document_schema_version": 1_i64,
+            "$expr": { "$and": [
+                { "$eq": ["$record", { "$literal": expected }] },
+                { "$lte": [due, "$$NOW"] },
+            ] },
+        };
+        let mut session = self
+            .begin_admitted_issuance(
+                sandbox,
+                CredentialIssuanceFence::Create(ctx),
+                intent.generation,
+            )
+            .await?;
+        let result = async {
+            let updated = self.intents.update_one(guard, [doc! { "$set": {
+                "last_observation": { "$literal": observation },
+                "observed_at": "$$NOW",
+                "record.next_check_at": { "$dateToString": {
+                    "format": "%Y-%m-%dT%H:%M:%SZ", "timezone": "UTC",
+                    "date": { "$dateAdd": { "startDate": "$$NOW", "unit": "second", "amount": 30_i64 } },
+                } },
+            } }]).session(&mut session).await.map_err(unavailable)?;
+            if updated.matched_count != 1 {
+                return Err(unavailable("credential observation is no longer due"));
+            }
+            Ok(())
+        }.await;
+        finish_issuance(&mut session, result).await
+    }
+
     /// Qualify the accepted mint before settling its D1 guard in Phase C.
     /// The caller owns the guarded parent write and transaction resolution.
     pub(crate) async fn accepted_create_mint_in_session(

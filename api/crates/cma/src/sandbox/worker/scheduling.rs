@@ -124,51 +124,57 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
             .sandbox_phases(persisted_sandbox_status(incumbent.lease.op_kind)?.as_str());
         let available = incumbent.lease.lease_until_ms <= phases.server_time_ms().await?;
         let current_member = incumbent.lease.owner_member == scope.member_instance_id;
-        if !available && !current_member {
+        if (!available && !current_member) || !placement_accepts(routing, candidate) {
             return Ok(None);
         }
-        if !available
-            && current_member
-            && incumbent.lease.op_kind == MajorOpKind::ProvisionSandbox
-            && incumbent.lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
+        let claim = if available {
+            let epoch = if current_member {
+                incumbent.owner_epoch
+            } else {
+                incumbent.owner_epoch.checked_add(1).ok_or(
+                    SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
+                )?
+            };
+            match phases
+                .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
+                .await?
+            {
+                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => claim,
+                Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
+            }
+        } else {
+            incumbent
+        };
+        // A takeover can commit while placement changes. Only the still-placed
+        // holder may challenge the receiver or use the separate unbound proof.
+        if !placement_accepts(routing, candidate) {
+            return Ok(None);
+        }
+        if claim.lease.op_kind == MajorOpKind::ProvisionSandbox
+            && claim.lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
             && matches!(
-                &incumbent.quiescence_target,
+                &claim.quiescence_target,
                 super::fenced_timeout::QuiescenceTarget::Allocation {
                     claim: None,
                     controller: None,
                     ..
                 }
             )
-            && self.store.confirm_unbound_cold_create(&incumbent).await?
+            && self.store.confirm_unbound_cold_create(&claim).await?
         {
-            return Ok(placement_accepts(routing, candidate).then_some(incumbent));
+            return Ok(placement_accepts(routing, candidate).then_some(claim));
         }
-        let Some(epoch) = self.custody.confirm_epoch(scope, &incumbent).await? else {
-            return Ok(None);
-        };
-        // Receiver confirmation can outlive the placement that selected it.
-        if !placement_accepts(routing, candidate) {
-            return Ok(None);
-        }
-        if available {
-            return Ok(
-                match phases
-                    .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
-                    .await?
-                {
-                    Confirmed::Applied(lease) | Confirmed::Replayed(lease) => Some(lease),
-                    Confirmed::StaleFence | Confirmed::Superseded => None,
-                },
-            );
-        }
-        if epoch != incumbent.owner_epoch {
+        if claim.owner_epoch == 0
+            || self.custody.confirm_epoch(scope, &claim).await? != Some(claim.owner_epoch)
+            || !placement_accepts(routing, candidate)
+            || !matches!(
+                phases.confirm_claim(&claim).await?,
+                Confirmed::Applied(()) | Confirmed::Replayed(())
+            )
+        {
             return Ok(None);
         }
-        Ok(matches!(
-            phases.confirm_claim(&incumbent).await?,
-            Confirmed::Applied(()) | Confirmed::Replayed(())
-        )
-        .then_some(incumbent))
+        Ok(placement_accepts(routing, candidate).then_some(claim))
     }
 
     async fn execute_claimed(

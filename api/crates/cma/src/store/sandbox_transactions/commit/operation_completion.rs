@@ -6,7 +6,6 @@ use crate::store::outbox_debts::{
     DebtResource, DebtWriter, DispatchReservation, GuardRef, Origin, PreparedMintIdentity,
     WriterError,
 };
-use crate::store::transaction_terminal::GuardedTerminal;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
@@ -163,7 +162,8 @@ impl MongoSandboxPhases<'_> {
             .start_session()
             .await
             .map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
+        let transaction =
+            begin_phase_attempt(&mut session, ctx.lease.op_kind, TransactionPhase::Commit).await?;
         let result = async {
             let predicate = doc! { "$and": [
                 self.filters(ctx, OpExecPhase::Executing, true)?,
@@ -202,16 +202,10 @@ impl MongoSandboxPhases<'_> {
             }
         }
         .await;
-        let Ok(Confirmed::Applied(reservation)) = result else {
-            session.abort_guarded().await.map_err(unavailable)?;
-            return result;
-        };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Confirmed::Applied(reservation)),
-            CommitOutcome::Retry(error)
-            | CommitOutcome::Failed(error)
-            | CommitOutcome::Unknown(error) => Err(unavailable(error)),
-        }
+        finish_phase_attempt(session, transaction, result, |_, error, _| async move {
+            Err(unavailable(error))
+        })
+        .await
     }
 
     pub(crate) fn prepare_phase_c(
@@ -392,7 +386,8 @@ impl MongoSandboxPhases<'_> {
         mutation: Document,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let write = self.prepare_phase_c(ctx, mutation, Document::new())?;
-        self.commit_terminal(&write).await
+        self.commit_terminal(ctx.lease.op_kind, TransactionPhase::Commit, &write)
+            .await
     }
 
     pub(crate) async fn commit_rollback_phase(
@@ -403,11 +398,14 @@ impl MongoSandboxPhases<'_> {
         mutation: Document,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let write = self.prepare_phase_r(ctx, proof, cause, mutation, Document::new())?;
-        self.commit_terminal(&write).await
+        self.commit_terminal(ctx.lease.op_kind, TransactionPhase::Rollback, &write)
+            .await
     }
 
     async fn commit_terminal(
         &self,
+        kind: MajorOpKind,
+        phase: TransactionPhase,
         write: &SandboxTerminalWrite,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let mut session = self
@@ -416,25 +414,27 @@ impl MongoSandboxPhases<'_> {
             .start_session()
             .await
             .map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
-        let result = self.publish_terminal_in_session(write, &mut session).await;
-        if !matches!(result, Ok(Confirmed::Applied(()))) {
-            session.abort_guarded().await.map_err(unavailable)?;
-            return result.map_err(|error| match error {
+        let transaction = begin_phase_attempt(&mut session, kind, phase).await?;
+        let staged = self
+            .publish_terminal_in_session(write, &mut session)
+            .await
+            .map_err(|error| match error {
                 ApplyError::Domain(error) => error,
                 ApplyError::Driver(error) => unavailable(error),
             });
+        let may_wake = matches!(staged, Ok(Confirmed::Applied(())));
+        let result = finish_phase_attempt(
+            session,
+            transaction,
+            staged,
+            move |session, error, ()| async move {
+                self.confirm_terminal_commit(&session, write, error).await
+            },
+        )
+        .await?;
+        if may_wake {
+            self.store.sandbox_admitted.notify_one();
         }
-        let result = match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Confirmed::Applied(()),
-            CommitOutcome::Unknown(error) => {
-                self.confirm_terminal_commit(&session, write, error).await?
-            }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                return Err(unavailable(error));
-            }
-        };
-        self.store.sandbox_admitted.notify_one();
         Ok(result)
     }
 }

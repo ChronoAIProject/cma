@@ -80,6 +80,7 @@ impl ControlPlaneComposition {
             ownership.as_ref(),
             &stores.sandbox_model,
         )?;
+        workspace_service.attach_prepare_recovery_wake(workspace_admitted.clone());
         let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
         stores
             .sandbox_model
@@ -215,7 +216,7 @@ impl ControlPlaneComposition {
                 credentials: sandbox_credentials,
                 managed_credentials,
                 credential_store: stores.sandbox_credentials.clone(),
-                sandbox_receiver: None,
+                sandbox_receiver: adapter::sandbox_receiver(&stores, &routing, &adapter),
                 registry: Arc::clone(&live_agents),
                 workspaces: Arc::clone(&workspace_service),
                 agents: projections.agents(),
