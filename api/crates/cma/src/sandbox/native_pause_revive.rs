@@ -9,7 +9,7 @@ use layer3_adapter::{AdapterError, RuntimeHandle, RuntimeStatus};
 use std::sync::Arc;
 
 use super::reopen_owned::{ReopenAttempt, ReopenAuthority, RetainedReopenBatch};
-use super::support::{model_error, retained_phase_b_error, RetainedEffectError};
+use super::support::{model_error, RetainedEffectError};
 use super::SandboxWorker;
 use crate::sandbox::credential::ManagedSandboxCredentials;
 use crate::sandbox::worker::fenced_timeout::{
@@ -192,7 +192,7 @@ pub(super) struct VerifiedReviveBatch {
     pub(super) agents: Vec<layer2_core::sandbox::Agent>,
     pub(super) runtime: RuntimeIdentity,
     pub(super) handle: RuntimeHandle,
-    renewed_credential: Option<SandboxCredentialAuthority>,
+    pub(super) renewed_credential: Option<SandboxCredentialAuthority>,
     pub(super) verified: super::publish_active::VerifiedRetainedReopen,
 }
 
@@ -206,10 +206,9 @@ impl SandboxWorker {
     ) -> Result<RetainedReviveBatch, PhaseBError> {
         use std::time::{Duration, SystemTime};
 
-        use layer3_adapter::wire::v4::{AgentProcessPlan, CredentialPlan, ReopenAgent};
-        use layer3_adapter::{AgentOpenRequest, ConversationId, RuntimeCredential};
+        use layer3_adapter::wire::v4::CredentialPlan;
+        use layer3_adapter::RuntimeCredential;
 
-        use crate::sandbox::runtime_mapping::runtime_options;
         use crate::sandbox::worker::support::material_matches;
         use crate::sandbox::{CredentialCustodyError, CredentialError, SandboxCredentialCustody};
 
@@ -299,34 +298,8 @@ impl SandboxWorker {
             )
             .await
             .map_err(RetainedEffectError::phase_b)?;
-        let mut slots = Vec::with_capacity(inputs.slots.len());
-        for (agent, worktree) in &inputs.slots {
-            let options = runtime_options(agent, sandbox, worktree);
-            let conversation = agent
-                .conversation
-                .conversation_id
-                .as_deref()
-                .ok_or(PhaseBError::Fatal)?;
-            let key = ctx.keys().supervisor_operation_key("revive.reopen_batch");
-            let open = AgentOpenRequest::new(key.as_str(), options, Some(conversation.to_owned()));
-            let launch =
-                layer3_adapter::codex::render_launch(&open).map_err(retained_phase_b_error)?;
-            slots.push((
-                agent,
-                ReopenAgent {
-                    agent_id: open.options.slot,
-                    conversation_id: ConversationId::new(conversation),
-                    cwd: open.options.working_directory,
-                    home: open.options.home_directory,
-                    launch: AgentProcessPlan {
-                        program: launch.program,
-                        args: launch.args,
-                        env: launch.env,
-                    },
-                },
-            ));
-        }
-        let batch = RetainedReopenBatch::new(
+        let open_key = ctx.keys().supervisor_operation_key("revive.reopen_batch");
+        let batch = super::home_recovery::retained_revive_batch(
             ReopenAuthority {
                 lease: &inputs.lease,
                 originating_fence: ctx.lease.originating_fence(),
@@ -340,11 +313,12 @@ impl SandboxWorker {
                 attempt: ReopenAttempt::Revive,
                 now_ms,
             },
-            credential,
+            sandbox,
+            &inputs.slots,
             inputs.tombstones,
-            slots,
-        )
-        .map_err(retained_phase_b_error)?;
+            credential,
+            open_key.as_str(),
+        )?;
         let mut dispatched = self
             .dispatch_admitted_reopen(store, ctx, sandbox, &handle, &observed, batch)
             .await

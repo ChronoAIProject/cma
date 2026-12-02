@@ -309,3 +309,103 @@ pub(in crate::sandbox) fn cancelled_pause_snapshot(
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     Ok(next)
 }
+
+#[cfg(test)]
+pub(in crate::sandbox) use fixture::NumberedPauseFixture;
+
+#[cfg(test)]
+mod fixture {
+    use super::*;
+    use crate::sandbox::worker::fenced_timeout::{Outcome, QuiescenceTarget};
+    use crate::sandbox::worker_tests::harness::NumberedFixtureOperation;
+    use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxStoreError};
+    use layer2_core::sandbox::AgentStatus;
+    use std::time::{Duration, SystemTime};
+
+    use super::super::home_recovery::fixture::{defer, FixtureClock, FixturePermitStore};
+
+    pub(in crate::sandbox) struct NumberedPauseFixture;
+
+    #[async_trait::async_trait]
+    impl NumberedFixtureOperation for NumberedPauseFixture {
+        fn target(
+            &self,
+            parent: &Sandbox,
+        ) -> std::result::Result<(u64, QuiescenceTarget), SandboxStoreError> {
+            let runtime = parent.runtime.as_ref().ok_or(SandboxStoreError::Conflict)?;
+            let home = parent
+                .retained_home_recovery()
+                .ok_or(SandboxStoreError::Conflict)?;
+            let generation = runtime
+                .provision_generation
+                .ok_or(SandboxStoreError::Conflict)?;
+            Ok((
+                generation,
+                QuiescenceTarget::RetainedRuntime {
+                    runtime_id: runtime.runtime_id.clone(),
+                    boot_id: runtime.boot_id.clone().ok_or(SandboxStoreError::Conflict)?,
+                    home_identity: home.home_identity.clone(),
+                },
+            ))
+        }
+
+        async fn execute(
+            &self,
+            worker: &SandboxWorker,
+            store: &InMemorySandboxStore,
+            claim: &OperationContext,
+            now: SystemTime,
+        ) -> std::result::Result<Outcome, SandboxStoreError> {
+            let clock = FixtureClock::new(now)?;
+            let now_ms = clock.now_ms();
+            if claim.lease.phase == OpExecPhase::FencingRollback {
+                return Ok(Outcome::AwaitingQuiescence);
+            }
+            if now_ms >= claim.lease.deadline_at_ms {
+                return defer(store, claim, now_ms, PhaseBError::Fatal);
+            }
+            let Some(parent) =
+                store.read_numbered_sandbox_execution(&claim.sandbox_id, &claim.lease, now_ms)
+            else {
+                return Ok(Outcome::StaleFence);
+            };
+            if worker
+                .lifecycle_agents(&parent)
+                .await?
+                .iter()
+                .any(|agent| agent.status.is_live() && agent.status != AgentStatus::Paused)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let permits = FixturePermitStore {
+                store,
+                clock: &clock,
+            };
+            let receipt = match worker
+                .suspend_admitted_sandbox(&permits, &parent, claim)
+                .await
+            {
+                Ok(receipt) => receipt,
+                Err(error) => return defer(store, claim, clock.now_ms(), error.phase_b()),
+            };
+            if worker.funding.settle(&parent, clock.now()).await.is_err() {
+                return defer(
+                    store,
+                    claim,
+                    clock.now_ms(),
+                    PhaseBError::RetryAfter(Duration::from_secs(1)),
+                );
+            }
+            let next =
+                receipt.prepare_publication(&parent, &layer2_core::rfc3339_at(clock.now()))?;
+            match store.publish_numbered_sandbox_success(&parent, next, Vec::new(), clock.now_ms())
+            {
+                Ok(()) => Ok(Outcome::Published),
+                Err(SandboxStoreError::Conflict | SandboxStoreError::NotFound) => {
+                    Ok(Outcome::StaleFence)
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
+}

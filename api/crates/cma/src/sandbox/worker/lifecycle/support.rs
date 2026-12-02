@@ -352,3 +352,250 @@ pub(super) fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
         _ => PhaseBError::Fatal,
     }
 }
+
+#[cfg(test)]
+pub(in crate::sandbox) use revive_fixture::NumberedReviveFixture;
+
+#[cfg(test)]
+mod revive_fixture {
+    use super::*;
+    use crate::sandbox::worker::fenced_timeout::{OperationContext, Outcome, QuiescenceTarget};
+    use crate::sandbox::worker::support::material_matches;
+    use crate::sandbox::worker_tests::harness::NumberedFixtureOperation;
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer2_core::sandbox::store::{
+        InMemorySandboxStore, SandboxLifecycleExecutionStore, WorktreeStore,
+    };
+    use layer2_core::sandbox::{AgentStatus, WorktreeStatus};
+    use layer3_adapter::wire::v4::RuntimeIdentity;
+    use std::time::{Duration, SystemTime};
+
+    use super::super::home_recovery::{
+        fixture::{defer, FixtureClock, FixturePermitStore},
+        retained_revive_batch,
+    };
+    use super::super::native_pause_revive::VerifiedReviveBatch;
+    use super::super::reopen_owned::{ReopenAttempt, ReopenAuthority};
+
+    pub(in crate::sandbox) struct NumberedReviveFixture;
+
+    #[async_trait::async_trait]
+    impl NumberedFixtureOperation for NumberedReviveFixture {
+        fn target(&self, parent: &Sandbox) -> Result<(u64, QuiescenceTarget), SandboxStoreError> {
+            let source = parent
+                .retained_runtime_binding()
+                .ok_or(SandboxStoreError::Conflict)?;
+            Ok((
+                parent.lifecycle.runtime_generation_high_water,
+                QuiescenceTarget::Allocation {
+                    allocation_id: source.runtime_id.clone(),
+                    claim: None,
+                    controller: None,
+                },
+            ))
+        }
+
+        async fn execute(
+            &self,
+            worker: &SandboxWorker,
+            store: &InMemorySandboxStore,
+            claim: &OperationContext,
+            now: SystemTime,
+        ) -> Result<Outcome, SandboxStoreError> {
+            let clock = FixtureClock::new(now)?;
+            let now_ms = clock.now_ms();
+            if claim.lease.phase == OpExecPhase::FencingRollback {
+                return Ok(Outcome::AwaitingQuiescence);
+            }
+            if now_ms >= claim.lease.deadline_at_ms {
+                return defer(store, claim, clock.now_ms(), PhaseBError::Fatal);
+            }
+            let Some(parent) =
+                store.read_numbered_sandbox_execution(&claim.sandbox_id, &claim.lease, now_ms)
+            else {
+                return Ok(Outcome::StaleFence);
+            };
+            let retry = || PhaseBError::RetryAfter(Duration::from_secs(1));
+            if parent
+                .lifecycle
+                .home_restore
+                .as_ref()
+                .is_some_and(|restore| {
+                    restore.receipt.is_none() || restore.operation_id == claim.lease.op_id
+                })
+            {
+                return defer(store, claim, now_ms, retry());
+            }
+            let source = parent
+                .retained_runtime_binding()
+                .ok_or(SandboxStoreError::Conflict)?;
+            let authority = parent
+                .credential
+                .current
+                .as_ref()
+                .ok_or(SandboxStoreError::Conflict)?;
+            if parent.credential.pending.is_some() {
+                return Err(SandboxStoreError::Conflict);
+            }
+            if worker
+                .dependencies
+                .credentials
+                .require_lifecycle_restore(&parent)
+                .await
+                .is_err()
+            {
+                return defer(store, claim, clock.now_ms(), PhaseBError::Fatal);
+            }
+            let credential = match worker
+                .dependencies
+                .credentials
+                .material(&parent.id, authority.generation)
+                .await
+            {
+                Ok(Some(material)) if material_matches(&parent, authority, &material) => {
+                    material.into_runtime_plan()
+                }
+                Ok(_) => return defer(store, claim, clock.now_ms(), PhaseBError::Fatal),
+                Err(_) => return defer(store, claim, clock.now_ms(), retry()),
+            };
+            let agents = worker.lifecycle_agents(&parent).await?;
+            let mut participants = Vec::new();
+            for agent in agents
+                .into_iter()
+                .filter(|agent| agent.status == AgentStatus::Paused)
+            {
+                let worktree = WorktreeStore::get_worktree(store, &agent.worktree_id)
+                    .await?
+                    .ok_or(SandboxStoreError::NotFound)?;
+                if worktree.status != WorktreeStatus::Ready
+                    || agent.validate_prerequisites(&worktree).is_err()
+                {
+                    return Err(SandboxStoreError::Corrupt(
+                        "restored agent worktree lineage is invalid".into(),
+                    ));
+                }
+                participants.push((agent, worktree));
+            }
+            let cleanup = store.retired_runtime_cleanup_plan(&parent).await?;
+            if !cleanup.agents.is_empty() || !cleanup.workspaces.is_empty() {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let funded_until = match worker.funding.ensure_coverage(&parent, clock.now()).await {
+                Ok(funding) => funding,
+                Err(_) => return defer(store, claim, clock.now_ms(), retry()),
+            };
+            let permits = FixturePermitStore {
+                store,
+                clock: &clock,
+            };
+            let (handle, observed) = match worker
+                .resume_retained_sandbox_with(
+                    &permits,
+                    claim,
+                    &parent,
+                    &source.runtime_version,
+                    claim.runtime_generation,
+                    funded_until,
+                )
+                .await
+            {
+                Ok(observed) => observed,
+                Err(error) => return defer(store, claim, clock.now_ms(), error.phase_b()),
+            };
+            let authority = ReopenAuthority {
+                lease: &claim.lease,
+                originating_fence: claim.lease.originating_fence(),
+                owner_epoch: claim.owner_epoch,
+                runtime: RuntimeIdentity {
+                    sandbox_id: observed.sandbox_id.clone(),
+                    generation: observed.generation,
+                    home_identity: observed.home_identity,
+                    boot_id: observed.boot_id,
+                },
+                attempt: ReopenAttempt::Revive,
+                now_ms: clock.now_ms(),
+            };
+            let key = claim.keys().supervisor_operation_key("revive.reopen_batch");
+            let batch = match retained_revive_batch(
+                ReopenAuthority {
+                    runtime: authority.runtime.clone(),
+                    ..authority
+                },
+                &parent,
+                &participants,
+                Vec::new(),
+                credential,
+                key.as_str(),
+            ) {
+                Ok(batch) => batch,
+                Err(error) => return defer(store, claim, clock.now_ms(), error),
+            };
+            let dispatch = batch
+                .dispatch_identity(&handle)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            match store.numbered_revive_dispatch(
+                &parent,
+                &claim.lease,
+                clock.now_ms(),
+                &participants,
+                &handle,
+                &authority.runtime,
+                &dispatch.payload_sha256,
+            ) {
+                Ok(()) => {}
+                Err(SandboxStoreError::Conflict | SandboxStoreError::NotFound) => {
+                    return Ok(Outcome::StaleFence)
+                }
+                Err(error) => return Err(error),
+            }
+            let dispatched = match batch
+                .send(worker.dependencies.adapter.as_ref(), &handle, &dispatch)
+                .await
+            {
+                Ok(receipt) => receipt,
+                Err(error) => {
+                    return defer(
+                        store,
+                        claim,
+                        clock.now_ms(),
+                        RetainedEffectError::from(error).phase_b(),
+                    )
+                }
+            };
+            let Some(current) = store.read_numbered_sandbox_execution(
+                &claim.sandbox_id,
+                &claim.lease,
+                clock.now_ms(),
+            ) else {
+                return Ok(Outcome::StaleFence);
+            };
+            if current != parent {
+                return Ok(Outcome::StaleFence);
+            }
+            let agents = worker.lifecycle_agents(&current).await?;
+            let authority = ReopenAuthority {
+                now_ms: clock.now_ms(),
+                ..authority
+            };
+            let verified = dispatched
+                .verify_publication(&authority, &handle, &agents)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            let mutation = VerifiedReviveBatch {
+                sandbox: current,
+                agents,
+                runtime: authority.runtime,
+                handle,
+                renewed_credential: None,
+                verified,
+            }
+            .prepare_publication(&layer2_core::rfc3339_at(clock.now()))?;
+            match store.commit_sandbox_lifecycle(mutation).await {
+                Ok(()) => Ok(Outcome::Published),
+                Err(SandboxStoreError::Conflict | SandboxStoreError::NotFound) => {
+                    Ok(Outcome::StaleFence)
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
+}
