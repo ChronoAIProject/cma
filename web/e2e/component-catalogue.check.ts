@@ -49,7 +49,8 @@ for (const width of [390, 1600]) {
         const trigger = examples.getByRole('button', {
           name: searchable ? /^Find a sort order/ : /^Sort order/,
         });
-        const list = page.getByRole('listbox');
+        const popup = page.locator('.picker__popup');
+        const list = popup.getByRole('listbox');
         const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
         const open = async () => {
           await trigger.scrollIntoViewIfNeeded();
@@ -72,10 +73,9 @@ for (const width of [390, 1600]) {
         }
 
         await open();
-        const popup = page.locator('.picker__popup');
         await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(popup).toHaveCSS('border-top-width', '1px');
-        await expect(popup).toHaveCSS('padding-top', '4px');
+        await expect(popup).toHaveCSS('padding-top', '6px');
         const disabled = list.getByRole('option', { name: /Priority/ });
         await expect(disabled).toHaveAttribute('aria-disabled', 'true');
         await expect(disabled).toHaveText('Priority No priorities assigned');
