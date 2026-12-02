@@ -34,6 +34,8 @@ mod binding_reset;
 mod bindings;
 mod capacity;
 mod channel_usage;
+#[cfg(any(test, feature = "test-support"))]
+mod checkpoint_fixture;
 mod command_audit;
 mod command_revival;
 mod events;
