@@ -1,4 +1,19 @@
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  useAuthenticatedSubject,
+  useIdentityUncertain,
+  useSessionReadSignal,
+} from '../auth/context';
 import type { QueryClient } from '@tanstack/react-query';
 
 export interface QueryAuthority {
@@ -17,8 +32,9 @@ export const QueryIdentity = createContext<QueryAuthority>({
 export function useQueryIdentity(
   client: QueryClient,
   epoch: number,
-  sessionSignal: AbortSignal,
+  sessionSignal: AbortSignal | undefined,
   verified: boolean,
+  onClear?: (client: QueryClient) => void,
 ): QueryAuthority {
   const committedEpoch = useRef<number | null>(null);
   const [clearedEpoch, setClearedEpoch] = useState(epoch);
@@ -37,8 +53,8 @@ export function useQueryIdentity(
       void client.cancelQueries();
       void client.invalidateQueries({ refetchType: 'none' });
     };
-    sessionSignal.addEventListener('abort', pause, { once: true });
-    return () => sessionSignal.removeEventListener('abort', pause);
+    sessionSignal?.addEventListener('abort', pause, { once: true });
+    return () => sessionSignal?.removeEventListener('abort', pause);
   }, [client, sessionSignal]);
 
   useEffect(() => {
@@ -47,20 +63,21 @@ export function useQueryIdentity(
     void client.cancelQueries().then(() => {
       if (!live || committedEpoch.current !== epoch) return;
       client.clear();
+      onClear?.(client);
       setClearedEpoch(epoch);
     });
     return () => {
       live = false;
     };
-  }, [client, clearedEpoch, epoch]);
+  }, [client, clearedEpoch, epoch, onClear]);
 
-  const ready = verified && clearedEpoch === epoch && !sessionSignal.aborted;
+  const ready = verified && clearedEpoch === epoch && !sessionSignal?.aborted;
   return useMemo(
     () => ({
       epoch,
       ready,
       sessionSignal,
-      canRead: () => ready && committedEpoch.current === epoch && !sessionSignal.aborted,
+      canRead: () => ready && committedEpoch.current === epoch && !sessionSignal?.aborted,
     }),
     [epoch, ready, sessionSignal],
   );
@@ -80,4 +97,28 @@ export async function runQueryRead<Value>(
   signal.throwIfAborted();
   if (!authority.canRead()) throw new DOMException('Identity verification paused', 'AbortError');
   return value;
+}
+
+export const QueryAuthorityEpoch = createContext(0);
+export const QueryIdentityReady = createContext(true);
+
+export function useQuerySession() {
+  const subject = useAuthenticatedSubject();
+  const signal = useSessionReadSignal();
+  const uncertain = useIdentityUncertain();
+  const ready = useContext(QueryIdentityReady);
+  const epoch = useContext(QueryAuthorityEpoch);
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      signal?.addEventListener('abort', notify);
+      return () => signal?.removeEventListener('abort', notify);
+    },
+    [signal],
+  );
+  const paused = useSyncExternalStore(
+    subscribe,
+    () => signal?.aborted === true,
+    () => true,
+  );
+  return { subject, signal, epoch, ready: ready && !uncertain && !paused };
 }

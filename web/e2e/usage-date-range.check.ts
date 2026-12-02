@@ -33,7 +33,7 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       await form.getByRole('button', { name: 'Usage time range' }).press('Enter');
       await page
-        .getByRole('menuitemradio', { name: 'Custom (up to 30 days)', exact: true })
+        .getByRole('option', { name: 'Custom (up to 30 days)', exact: true })
         .press('Enter');
 
       const from = form.getByLabel('Usage range from');

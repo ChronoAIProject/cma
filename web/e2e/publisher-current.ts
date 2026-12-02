@@ -28,7 +28,7 @@ export async function publishCurrentTrigger(h: Harness, page: Page, role: Publis
   await page.getByLabel('Model', { exact: true }).fill(fixture.model);
   await page.getByRole('button', { name: 'Reasoning effort', exact: true }).click();
   await page
-    .getByRole('menuitemradio', {
+    .getByRole('option', {
       name: effort.label(target.agent.reasoning_effort),
       exact: true,
     })

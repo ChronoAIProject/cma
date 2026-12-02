@@ -1,3 +1,4 @@
+import { URL } from 'node:url';
 import js from '@eslint/js';
 import query from '@tanstack/eslint-plugin-query';
 import jsxA11y from 'eslint-plugin-jsx-a11y';
@@ -9,6 +10,7 @@ import {
   migrationRules,
   migratedDirectoryConfig,
 } from './scripts/eslint/migrated-ui-contracts.mjs';
+import { loadMigrationCoverage } from './scripts/ui-contracts/load.mjs';
 import { noWireEnumInUi } from './scripts/no-wire-enum-in-ui.mjs';
 
 const manualFieldAria = 'JSXAttribute[name.name=/^aria-(invalid|describedby)$/]';
@@ -19,7 +21,7 @@ const importBoundaries = [
   {
     layer: 'ui',
     restriction: {
-      regex: '^react-aria-components(?:/|$)',
+      regex: '^(?:react-aria-components|@react-aria/live-announcer)(?:/|$)',
       message: 'Use the shared components from src/ui.',
     },
   },
@@ -34,16 +36,35 @@ const importBoundaries = [
     layer: 'data',
     restriction: {
       regex: '^@tanstack/react-query(?:/|$)',
-      importNames: ['useQuery'],
-      message: 'Define the query in src/data and import its hook.',
+      message: 'Use a data-layer adapter from src/data.',
+    },
+  },
+  {
+    layer: 'form',
+    restriction: {
+      regex: '^react-hook-form(?:/|$)',
+      message: 'Use React Hook Form in an approved form owner or shared form adapter.',
     },
   },
 ];
+const formOwners = [
+  'src/ui/forms/**/*.{ts,tsx}',
+  'src/trigger-publisher/**/*.{ts,tsx}',
+  'src/services/{ChannelEditor.tsx,channelForm/**/*.{ts,tsx}}',
+  'src/connections/{ConnectionWizard*,RepositoryConnectionRepair*,GithubScopeAssessment*}.{ts,tsx}',
+  'src/bots/{BotCreate*,BotPolicy*}.{ts,tsx}',
+  'src/profiles/{AgentProfileEditor*,EditorActions*,Field*,ChoiceGroup*,validation*,pickers/**/*,event-workers/Editor*}.{ts,tsx}',
+  'src/operator/{PlatformSettings*,SettingsFields*,settingsDraft*,settingsEditors*,settingsInventory*,SettingCard*,OwnerPolicyFields*,ValidatedNumberInput*,SpendControls*,SpendField*,SpendPolicyLists*,SpendStatus*,spendAvailability*,spendBudget*,spendValidation*,DefaultProfilePicker*}.{ts,tsx}',
+];
+const queryProviderWiring = ['src/App.tsx', 'src/test/query.tsx'];
 
-function restrictImports(files, boundaries, ignores = []) {
+function withoutBoundary(layer) {
+  return importBoundaries.filter((boundary) => boundary.layer !== layer);
+}
+
+function restrictImports(files, boundaries) {
   return {
     files,
-    ignores,
     rules: {
       'no-restricted-imports': [
         'error',
@@ -92,8 +113,7 @@ const uiContracts = {
   },
 };
 
-// Add source globs here when a business directory has adopted the shared primitives.
-const migratedDirectoryFiles = [];
+const migrationCoverage = loadMigrationCoverage(new URL('./', import.meta.url));
 
 export default tseslint.config(
   { ignores: ['dist', 'node_modules', 'coverage'] },
@@ -148,28 +168,41 @@ export default tseslint.config(
       ],
     },
   },
-  {
-    ...jsxA11y.flatConfigs.recommended,
-    // Add each directory when its components satisfy the accessibility rules.
-    files: ['src/ui/actions/**/*.{jsx,tsx}'],
-  },
+  ...migrationCoverage.flatMap(({ files, rules }) => [
+    ...(rules.includes('accessibility') ? [{ ...jsxA11y.flatConfigs.recommended, files }] : []),
+    ...migratedDirectoryConfig(files, rules),
+  ]),
   {
     files: [layerSource('data')],
     extends: query.configs['flat/recommended'],
   },
+  restrictImports([appSource], importBoundaries),
+  // Flat config replaces rule options on overlap, so preserve the other restrictions.
+  ...['ui', 'state', 'data'].map((layer) =>
+    restrictImports([layerSource(layer)], withoutBoundary(layer)),
+  ),
+  restrictImports(formOwners, withoutBoundary('form')),
   restrictImports(
-    [appSource],
-    importBoundaries,
-    importBoundaries.map(({ layer }) => layerSource(layer)),
+    [formOwners[0]],
+    withoutBoundary('form').filter(({ layer }) => layer !== 'ui'),
   ),
-  // Flat config replaces rule options on overlap. Keep the other boundaries
-  // in scope when granting each implementation layer its own import.
-  ...importBoundaries.map(({ layer }) =>
-    restrictImports(
-      [layerSource(layer)],
-      importBoundaries.filter((boundary) => boundary.layer !== layer),
-    ),
-  ),
+  // The root and test harness mount the existing query provider.
+  restrictImports(queryProviderWiring, [
+    ...withoutBoundary('data'),
+    {
+      restriction: {
+        regex: '^@tanstack/react-query$',
+        allowImportNames: ['QueryClientProvider'],
+        message: 'Use a data-layer adapter from src/data.',
+      },
+    },
+    {
+      restriction: {
+        regex: '^@tanstack/react-query/',
+        message: 'Use a data-layer adapter from src/data.',
+      },
+    },
+  ]),
   {
     files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep,Placements,ProfilePicker}.tsx'],
     rules: {
@@ -212,7 +245,6 @@ export default tseslint.config(
     ],
     rules: { 'ui-contracts/no-local-focus-recovery': 'error' },
   },
-  ...migratedDirectoryConfig(migratedDirectoryFiles),
   {
     files: [
       'src/agent/StreamEntry.tsx',

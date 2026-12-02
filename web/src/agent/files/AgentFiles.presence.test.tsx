@@ -1,12 +1,12 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
 import { unavailableClient } from '../../api/client';
 import { fileBase64, type AgentFilesClient } from '../../api/agentFiles';
 import { AgentFiles } from './AgentFiles';
 
-afterEach(() => vi.useRealTimers());
+import { holdOverlayExit } from '../../ui/overlayTestAnimation';
 
 function fixture() {
   const files: AgentFilesClient = {
@@ -39,10 +39,10 @@ it('keeps draft confirmation interactive, then fades an inert dialog before unmo
   await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
   const editor = await screen.findByRole('textbox', { name: 'Contents of draft.txt' });
   fireEvent.change(editor, { target: { value: 'unsaved work' } });
-  const modal = document.querySelector('.modal');
-  vi.useFakeTimers();
+  const modal = document.querySelector('.react-aria-ModalOverlay')!;
+  const finish = holdOverlayExit(modal);
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  expect(modal).toHaveAttribute('data-presence', 'visible');
+  expect(modal).not.toHaveAttribute('data-exiting');
   expect(editor).toHaveValue('unsaved work');
   expect(screen.getByRole('alert')).toHaveTextContent('Discard');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -50,13 +50,12 @@ it('keeps draft confirmation interactive, then fades an inert dialog before unmo
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(modal).toHaveAttribute('data-presence', 'exiting');
+  expect(modal).toHaveAttribute('data-exiting');
   expect(modal).toHaveAttribute('inert');
-  expect(browse).toHaveFocus();
-  expect(document.body.style.overflow).not.toBe('hidden');
-  act(() => vi.advanceTimersByTime(199));
+  await waitFor(() => expect(browse).toHaveFocus());
+  expect(document.documentElement.style.overflow).not.toBe('hidden');
   expect(modal).toBeInTheDocument();
-  act(() => vi.advanceTimersByTime(1));
+  await act(async () => finish());
   expect(modal).not.toBeInTheDocument();
   expect(files.write).not.toHaveBeenCalled();
 });
@@ -66,13 +65,13 @@ it('cancels a stale exit timer when Files is quickly reopened', async () => {
   const browse = screen.getByRole('button', { name: 'Browse files' });
   await userEvent.click(browse);
   await screen.findByRole('button', { name: 'draft.txt' });
-  vi.useFakeTimers();
+  const modal = document.querySelector('.react-aria-ModalOverlay')!;
+  const finish = holdOverlayExit(modal);
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  act(() => vi.advanceTimersByTime(100));
   fireEvent.click(browse);
-  act(() => vi.advanceTimersByTime(200));
+  await act(async () => finish());
   expect(screen.getAllByRole('dialog', { name: 'Files' })).toHaveLength(1);
-  expect(document.querySelector('.modal')).toHaveAttribute('data-presence', 'visible');
+  expect(modal).not.toHaveAttribute('data-exiting');
   expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
 });
 
@@ -87,7 +86,7 @@ it('removes previews and cancels requests immediately when the panel becomes ina
   await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
   expect(readSignal?.aborted).toBe(false);
   rerender(view(false));
-  expect(document.querySelector('.modal')).toBeNull();
+  expect(document.querySelector('.react-aria-ModalOverlay')).toBeNull();
   expect(readSignal?.aborted).toBe(true);
 });
 

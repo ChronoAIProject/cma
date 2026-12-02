@@ -25,7 +25,7 @@ afterEach(() => {
 
 async function chooseRange(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(screen.getByRole('button', { name: 'Usage time range' }));
-  await user.click(screen.getByRole('menuitemradio', { name }));
+  await user.click(screen.getByRole('option', { name }));
 }
 
 function directSetValue(
