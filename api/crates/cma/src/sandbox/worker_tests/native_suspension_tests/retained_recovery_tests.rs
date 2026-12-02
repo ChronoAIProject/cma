@@ -4,17 +4,13 @@ use layer2_core::sandbox::{
 };
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_recovery_assessment_reads_exact_native_history_without_effects() {
-    let fixture = Fixture::native().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
+    let fixture = FencedNativeFixture::new().await;
+    let created = fixture.create().await;
+    let now = start_time(&created);
     let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
+        .drive(&created.id, SandboxStatus::Active, &runtime_image())
         .await;
     let adapter = fixture.adapter(&runtime_image());
     crate::sandbox::runtime_attachment::adopt_bound_runtime(adapter.as_ref(), &active, "test")
@@ -43,7 +39,7 @@ async fn retained_recovery_assessment_reads_exact_native_history_without_effects
     };
     let inspector =
         crate::sandbox::retained_recovery::RetainedRuntimeInspector::new(adapter, "test".into());
-    let calls_before = fixture.backend.calls.snapshot().len();
+    let calls_before = fixture.provider.backend.calls.snapshot().len();
     for (case, expected) in [
         ("same_boot", D::RecordedBootPresent),
         ("replaced_boot", D::ExactBootReplacement),
@@ -59,7 +55,7 @@ async fn retained_recovery_assessment_reads_exact_native_history_without_effects
     ] {
         let mut current = status.clone();
         current.agent_processes = 0;
-        *fixture.backend.recovery_code.lock().unwrap() = None;
+        *fixture.provider.backend.recovery_code.lock().unwrap() = None;
         match case {
             "replaced_boot" => current.boot_id = "a".repeat(32),
             "healthy_replacement_work" => {
@@ -72,40 +68,44 @@ async fn retained_recovery_assessment_reads_exact_native_history_without_effects
                 current.installation_ready = false;
             }
             "missing_history" => {
-                *fixture.backend.recovery_code.lock().unwrap() = Some("history_missing")
+                *fixture.provider.backend.recovery_code.lock().unwrap() = Some("history_missing")
             }
             "invalid_history" => {
-                *fixture.backend.recovery_code.lock().unwrap() = Some("history_invalid")
+                *fixture.provider.backend.recovery_code.lock().unwrap() = Some("history_invalid")
             }
             "plan_mismatch" => {
-                *fixture.backend.recovery_code.lock().unwrap() = Some("plan_mismatch")
+                *fixture.provider.backend.recovery_code.lock().unwrap() = Some("plan_mismatch")
             }
             "digest_mismatch" => {
-                *fixture.backend.recovery_code.lock().unwrap() = Some("digest_mismatch")
+                *fixture.provider.backend.recovery_code.lock().unwrap() = Some("digest_mismatch")
             }
-            "unavailable" => *fixture.backend.recovery_code.lock().unwrap() = Some("unavailable"),
+            "unavailable" => {
+                *fixture.provider.backend.recovery_code.lock().unwrap() = Some("unavailable")
+            }
             "changed_after_history" => {
                 fixture
+                    .provider
                     .backend
                     .replace_after_history
                     .store(true, Ordering::SeqCst);
             }
             _ => {}
         }
-        *fixture.backend.recovery_plan.lock().unwrap() = serde_json::json!({
+        *fixture.provider.backend.recovery_plan.lock().unwrap() = serde_json::json!({
             "runtime": { "sandboxId": active.id.as_str(), "generation": binding.provision_generation.unwrap(),
                 "homeIdentity": original.source().unwrap().home_identity, "bootId": current.boot_id },
             "agents": [{"agentId": child.id.as_str(), "conversationId": child.conversation.conversation_id.clone().unwrap()}],
             "histories": [{"agentId": child.id.as_str(), "conversationId": child.conversation.conversation_id.clone().unwrap(), "historySha256": "b".repeat(64)}]
         });
-        *fixture.backend.status_override.lock().unwrap() =
+        *fixture.provider.backend.status_override.lock().unwrap() =
             (case != "changed_after_history").then_some(current);
         let result = inspector.inspect(&original).await;
         assert_eq!(result, expected, "{case}");
         assert_eq!(original.sandbox.runtime.as_ref(), Some(binding));
-        assert_eq!(fixture.harness.stored(&active.id).await, active);
+        assert_eq!(fixture.stored(&active.id).await, active);
     }
     assert!(!fixture
+        .provider
         .backend
         .calls
         .snapshot()
@@ -115,22 +115,19 @@ async fn retained_recovery_assessment_reads_exact_native_history_without_effects
             call.as_str(),
             "suspend" | "resume" | "upgrade" | "delete-retained" | "create"
         )));
+    fixture.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_recovery_absence_requires_exact_suspension_and_no_child_history() {
-    let fixture = Fixture::native().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
+    let fixture = FencedNativeFixture::new().await;
+    let created = fixture.create().await;
+    let now = start_time(&created);
     let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
+        .drive(&created.id, SandboxStatus::Active, &runtime_image())
         .await;
-    fixture.pause(&active, &mut now).await;
+    fixture.pause(&active).await;
     let mut failed = active.clone();
     failed.status = SandboxStatus::Failed;
     failed.failure = Some(TypedFailure {
@@ -147,20 +144,21 @@ async fn retained_recovery_absence_requires_exact_suspension_and_no_child_histor
         fixture.adapter(&runtime_image()),
         "test".into(),
     );
-    let before = fixture.backend.calls.snapshot().len();
+    let before = fixture.provider.backend.calls.snapshot().len();
     assert_eq!(inspector.inspect(&snapshot).await, D::ExactSuspendedRuntime);
     let mut child = lifecycle_queue_tests::ready_agent(&active, now);
     child.status = AgentStatus::Paused;
     snapshot.agents.push(child);
     assert_ne!(inspector.inspect(&snapshot).await, D::ExactSuspendedRuntime);
     snapshot.agents.clear();
-    fixture.backend.lose_object().await;
+    fixture.provider.backend.lose_object().await;
     assert_ne!(
         inspector.inspect(&snapshot).await,
         D::ExactSuspendedRuntime,
         "missing provider object is not a verified retained suspension"
     );
     assert!(!fixture
+        .provider
         .backend
         .calls
         .snapshot()
@@ -170,4 +168,5 @@ async fn retained_recovery_absence_requires_exact_suspension_and_no_child_histor
             call.as_str(),
             "suspend" | "resume" | "upgrade" | "delete-retained" | "create"
         )));
+    fixture.finish().await;
 }

@@ -1,59 +1,50 @@
 use super::*;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 use crate::sandbox::worker_tests::native_suspension_tests::backend::RetirementProbePause;
-use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt() {
     let (fixture, admitted, workspace, mut now) = admitted_generation(Some(2)).await;
-    let original = fixture.backend.snapshot().await;
-    fixture.backend.nonexecuting.store(false, Ordering::SeqCst);
-    let worker =
-        fixture
-            .harness
-            .worker_with_runtime_image("first-manager", fixture.adapter(TARGET), TARGET);
+    let original = fixture.provider.backend.snapshot().await;
+    fixture
+        .provider
+        .backend
+        .nonexecuting
+        .store(false, Ordering::SeqCst);
     for _ in 0..WORK_RETRY_EXTERNAL_BUDGET {
-        let scheduled = fixture.harness.stored(&admitted.id).await;
-        now = now.max(stamp_time(&scheduled.work.ready_at));
-        assert!(worker.run_one(&admitted.id, now).await.unwrap());
+        fixture.step(&admitted.id, now, TARGET).await;
     }
-
-    let scheduled = fixture.harness.stored(&admitted.id).await;
-    now = now.max(stamp_time(&scheduled.work.ready_at));
-    let incumbent = scheduled.in_flight_operation().unwrap();
-    if incumbent.owner_member != "first-manager" {
-        now = now.max(
-            SystemTime::UNIX_EPOCH
-                + Duration::from_millis(u64::try_from(incumbent.lease_until_ms).unwrap() + 1),
-        );
-    }
-    let first_claim = claim_numbered_fixture(&fixture, scheduled, "first-manager", now).await;
-    assert_eq!(first_claim.work.attempts, WORK_RETRY_EXTERNAL_BUDGET);
+    let incumbent = fixture.context(&admitted.id).await;
+    let first_ctx = take_over(&fixture, &incumbent, "first-manager").await;
+    let first_claim = fixture.stored(&admitted.id).await;
+    assert_eq!(first_ctx.attempt, WORK_RETRY_EXTERNAL_BUDGET);
+    let worker = fixture.worker_for(TARGET, "first-manager");
 
     let pause = Arc::new(RetirementProbePause::default());
     *fixture
+        .provider
         .backend
         .nonexecuting_inspection_pause
         .lock()
         .unwrap() = Some(pause.clone());
-    let settle = worker.quiesce_numbered_fixture(&fixture.harness.store, &first_claim, now);
+    let settle = worker.quiesce_unpublished_runtime(
+        &fixture.store,
+        &first_ctx,
+        first_claim,
+        SystemTime::now(),
+    );
     tokio::pin!(settle);
     tokio::select! {
         () = pause.entered.notified() => {}
         result = &mut settle => panic!("provider inspection did not wait: {result:?}"),
     }
 
-    let first_lease = first_claim.in_flight_operation().unwrap();
-    let takeover_at = SystemTime::UNIX_EPOCH
-        + Duration::from_millis(u64::try_from(first_lease.lease_until_ms).unwrap() + 1);
-    let successor = fixture.harness.worker_with_runtime_image(
-        "second-manager",
-        fixture.adapter(TARGET),
-        TARGET,
-    );
-    let winning_claim =
-        claim_numbered_fixture(&fixture, first_claim.clone(), "second-manager", takeover_at).await;
-    let winning_lease = winning_claim.in_flight_operation().unwrap();
+    let successor = fixture.worker(TARGET);
+    let winning_ctx = take_over(&fixture, &first_ctx, "fixture-member").await;
+    let winning_claim = fixture.stored(&admitted.id).await;
+    let winning_lease = &winning_ctx.lease;
+    let first_lease = &first_ctx.lease;
     assert!(winning_lease.op_fence > first_lease.op_fence);
     assert_eq!(winning_lease.op_id, first_lease.op_id);
     assert_eq!(
@@ -62,17 +53,22 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     );
     assert_eq!(winning_lease.deadline_at_ms, first_lease.deadline_at_ms);
     pause.release.notify_one();
-    assert_eq!(settle.await, Err(SandboxStoreError::Conflict));
-    assert_eq!(fixture.harness.stored(&admitted.id).await, winning_claim);
+    assert!(matches!(settle.await, Err(PhaseBError::CustodyLost)));
+    assert_eq!(fixture.stored(&admitted.id).await, winning_claim);
 
     let winner = winning_claim.clone();
-    fixture.backend.nonexecuting.store(true, Ordering::SeqCst);
+    fixture
+        .provider
+        .backend
+        .nonexecuting
+        .store(true, Ordering::SeqCst);
     assert_eq!(provider_suspends(&fixture), 0);
+    let takeover_at = SystemTime::now();
     successor
-        .quiesce_numbered_fixture(&fixture.harness.store, &winning_claim, takeover_at)
+        .quiesce_unpublished_runtime(&fixture.store, &winning_ctx, winning_claim, takeover_at)
         .await
         .unwrap();
-    let quiesced = fixture.harness.stored(&admitted.id).await;
+    let quiesced = fixture.stored(&admitted.id).await;
     assert_same_recovery_operation(&admitted, &quiesced, OpExecPhase::Executing);
     assert!(quiesced.runtime_update_request().unwrap().failure.is_none());
     assert!(quiesced.work.lease.is_none());
@@ -96,10 +92,14 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     assert_eq!(receipt.conversations, admitted_state.proof.conversations);
     assert_eq!(provider_suspends(&fixture), 0);
 
-    fixture.backend.lose_suspend.store(true, Ordering::SeqCst);
+    fixture
+        .provider
+        .backend
+        .lose_suspend
+        .store(true, Ordering::SeqCst);
     now = now.max(stamp_time(&quiesced.work.ready_at));
-    assert!(successor.run_one(&admitted.id, now).await.unwrap());
-    let awaiting_suspend_receipt = fixture.harness.stored(&admitted.id).await;
+    fixture.step(&admitted.id, now, TARGET).await;
+    let awaiting_suspend_receipt = fixture.stored(&admitted.id).await;
     assert_same_recovery_operation(&quiesced, &awaiting_suspend_receipt, OpExecPhase::Executing);
     assert_eq!(
         awaiting_suspend_receipt.lifecycle.unpublished_recovery,
@@ -107,7 +107,7 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     );
     assert_eq!(provider_suspends(&fixture), 1);
     let restored = fixture
-        .drive(&admitted.id, &mut now, SandboxStatus::Active, TARGET)
+        .drive(&admitted.id, SandboxStatus::Active, TARGET)
         .await;
     assert_eq!(provider_suspends(&fixture), 1);
     assert_eq!(restored.lifecycle.home, admitted.lifecycle.home);
@@ -122,19 +122,20 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     );
     assert_eq!(restored.runtime.unwrap().provision_generation, Some(3));
     let recovered_workspace = fixture
-        .harness
         .store
         .get_workspace(&workspace.id)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(recovered_workspace, workspace);
-    let recovered = fixture.backend.snapshot().await;
+    let recovered = fixture.provider.backend.snapshot().await;
     assert_eq!(recovered.homes, original.homes);
+    fixture.finish().await;
 }
 
-fn provider_suspends(fixture: &Fixture) -> usize {
+fn provider_suspends(fixture: &FencedNativeFixture) -> usize {
     fixture
+        .provider
         .backend
         .calls
         .snapshot()
@@ -143,47 +144,32 @@ fn provider_suspends(fixture: &Fixture) -> usize {
         .count()
 }
 
-// The in-memory fixture persists the model's numbered custody change using
-// the exact current revision, independently of the production Mongo scheduler.
-async fn claim_numbered_fixture(
-    fixture: &Fixture,
-    current: Sandbox,
-    holder: &str,
-    now: SystemTime,
-) -> Sandbox {
-    let now_ms = clock_ms(now);
-    let lease = current.in_flight_operation().unwrap();
-    assert_eq!(lease.phase, OpExecPhase::Executing);
-    assert!(now_ms < lease.deadline_at_ms);
-    if lease.owner_member == holder && now_ms < lease.lease_until_ms {
-        return current;
+// Wait for the durable lease and retry to become due, then use the real
+// same-resource successor transaction before resuming the old provider read.
+async fn take_over(
+    fixture: &FencedNativeFixture,
+    previous: &OperationContext,
+    member: &str,
+) -> OperationContext {
+    assert_eq!(previous.lease.phase, OpExecPhase::Executing);
+    let expires = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(previous.lease.lease_until_ms).unwrap() + 1);
+    let due = fixture
+        .retry_at(&previous.sandbox_id)
+        .await
+        .map_or(expires, |retry| retry.max(expires));
+    if let Ok(wait) = due.duration_since(SystemTime::now()) {
+        tokio::time::sleep(wait).await;
     }
-    assert!(now_ms >= lease.lease_until_ms);
-    let successor = if lease.owner_member == holder {
-        lease.reacquire_expired(now_ms)
-    } else {
-        lease.take_over(holder.to_owned(), now_ms)
-    }
-    .unwrap();
-    let revision = current.revision;
-    let mut next = current;
-    next.revision += 1;
-    next.updated_at = rfc3339_at(now);
-    next.hydrate_operation_lease(Some(successor));
-    fixture
-        .harness
+    let result = fixture
         .store
-        .save_sandbox(revision, next.clone())
+        .sandbox_phases(SandboxStatus::Rotating.as_str())
+        .claim_expired_operation(previous, member, previous.owner_epoch + 1)
         .await
         .unwrap();
+    let Confirmed::Applied(next) = result else {
+        panic!("expected numbered takeover, got {result:?}");
+    };
+    assert_eq!(fixture.context(&previous.sandbox_id).await, next);
     next
-}
-
-fn clock_ms(now: SystemTime) -> i64 {
-    i64::try_from(
-        now.duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
 }
