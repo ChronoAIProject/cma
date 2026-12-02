@@ -1,3 +1,6 @@
+import { recoverFocus } from '../ui/plate';
+import { useTransientRead } from '../data/transientRead';
+import { subscribeToPageFocus } from '../data/pageFocus';
 import { useCmaClient } from '../api/context';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type RFB from '@novnc/novnc';
@@ -52,6 +55,7 @@ export function useDesktopConnection(
   runtimeVersion?: string,
 ) {
   const discovery = useCmaClient().resourceViews?.agents;
+  const read = useTransientRead();
   const { context, owner } = preparation ?? {};
   const recovery = useRef({
     agentId,
@@ -98,7 +102,7 @@ export function useDesktopConnection(
     if (viewOnly && !current.viewOnly) input.current?.release();
     const gainedControl = current.viewOnly && !viewOnly;
     current.viewOnly = viewOnly;
-    if (gainedControl) current.focus();
+    if (gainedControl) recoverFocus(screen.current?.querySelector('canvas'));
   }, [inputAllowed, phase]);
 
   useEffect(() => {
@@ -127,7 +131,8 @@ export function useDesktopConnection(
     if (!runtimeReady) return;
     let disposed = false;
     let version = 0;
-    let request: AbortController | undefined;
+    let started = false;
+    let cancelRead: (() => void) | undefined;
     let rfb: RFB | undefined;
     let preparedSocket: WebSocket | undefined;
     let stopWaiting: (() => void) | undefined;
@@ -149,8 +154,9 @@ export function useDesktopConnection(
     const release = () => {
       // Invalidate callbacks before disconnect (noVNC may emit synchronously).
       version += 1;
-      request?.abort();
-      request = undefined;
+      cancelRead?.();
+      cancelRead = undefined;
+      started = false;
       preparedSocket?.close();
       preparedSocket = undefined;
       clearTimeout(retry);
@@ -201,14 +207,14 @@ export function useDesktopConnection(
       schedule();
     };
     const begin = async () => {
-      if (disposed || session.policy.terminal || hidden() || request) return;
+      if (disposed || session.policy.terminal || hidden() || started) return;
       const before = session.policy;
       session.policy = startDesktopAttempt(before, Date.now());
       if (stopped()) return;
       unsettled = before;
       const current = ++version;
       const valid = () => !disposed && current === version && !hidden();
-      request = new AbortController();
+      started = true;
       setPhase(session.policy.automaticAttempts ? 'recovering' : 'connecting');
       deadline = setTimeout(() => {
         if (valid()) failed('The screen is taking longer than expected.');
@@ -218,7 +224,11 @@ export function useDesktopConnection(
         // the shared route budget's Retry-After before opening another stream.
         const prepared = takePreparedDesktop({ context, owner }, agentId);
         preparedSocket = prepared?.socket;
-        if (!prepared) await discovery?.desktop(agentId, { signal: request.signal });
+        if (!prepared && discovery) {
+          const request = read(owner, (signal) => discovery.desktop(agentId, { signal }));
+          cancelRead = request.cancel;
+          await request.result;
+        }
         if (!valid()) {
           prepared?.socket.close();
           return;
@@ -285,7 +295,7 @@ export function useDesktopConnection(
     };
     function schedule() {
       clearTimeout(retry);
-      if (disposed || request) return;
+      if (disposed || started) return;
       session.policy = checkDesktopBudget(session.policy, Date.now());
       if (stopped() || hidden()) return;
       // Availability refreshes may rebuild the viewer during an existing backoff.
@@ -313,15 +323,15 @@ export function useDesktopConnection(
         setPhase('recovering');
       } else schedule();
     };
-    document.addEventListener('visibilitychange', visibility);
+    const unsubscribe = subscribeToPageFocus(visibility);
     schedule();
     return () => {
       disposed = true;
       supersede();
       release();
-      document.removeEventListener('visibilitychange', visibility);
+      unsubscribe();
     };
-  }, [agentId, attempt, context, discovery, owner, runtimeReady, runtimeVersion]);
+  }, [agentId, attempt, context, discovery, owner, read, runtimeReady, runtimeVersion]);
 
   return { screen, phase, error, stop };
 }

@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { UserMessage } from './UserMessage';
 import { presentUserMessage } from './attachments';
@@ -41,8 +42,8 @@ export function QueuedInputOutcomes({
         </section>
       ) : null}
       {error ? (
-        <p className="queued-messages__error" role="status">
-          {error}{' '}
+        <p className="queued-messages__error">
+          <AsyncStatus as="span" kind="refresh" message={error} />{' '}
           <Button size="sm" onClick={onRefresh}>
             Refresh queue
           </Button>
@@ -71,7 +72,11 @@ function OutcomeList({
             ) : (
               <p>Previously submitted message</p>
             )}
-            <p role="status">{queuedOutcomeText[item.kind]}</p>
+            <AsyncStatus
+              className="queued-input-outcomes__status"
+              kind="refresh"
+              message={queuedOutcomeText[item.kind]}
+            />
             {item.kind === 'expired' && item.terminal ? (
               <ExpiredMessageActions
                 input={item.input}

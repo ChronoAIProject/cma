@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { ConversationState } from './model';
 
 export function TurnCompletion({ conversation }: { readonly conversation: ConversationState }) {
@@ -18,8 +19,8 @@ export function TurnCompletion({ conversation }: { readonly conversation: Conver
           ' ',
         );
   return (
-    <span className="agent-toolbar__completion" role="status" aria-atomic="true">
+    <AsyncStatus as="span" live="polite" className="agent-toolbar__completion" aria-atomic="true">
       Done in {duration}
-    </span>
+    </AsyncStatus>
   );
 }

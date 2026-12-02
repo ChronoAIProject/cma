@@ -1,3 +1,5 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useFocusOnMount } from '../ui/focus/useFocusOnMount';
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { CharacterAvatar } from '../character/CharacterAvatar';
@@ -41,9 +43,7 @@ export function RetainedAgentHost({
   const heading = useRef<HTMLHeadingElement>(null);
   const sidebar = useContext(SidebarContext);
   useDocumentTitle(title, 'task');
-  useEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-  }, []);
+  useFocusOnMount(heading);
   return (
     <section className="agent-surface retained-agent">
       <div className="retained-agent__header">
@@ -90,7 +90,7 @@ export function RetainedAgentHost({
           </section>
         ) : (
           <section>
-            <p role="status">Loading retained conversation.</p>
+            <AsyncStatus kind="loading" message="Loading retained conversation." />
           </section>
         )}
       </div>
@@ -157,7 +157,7 @@ function RetainedExport({
       </Button>
       {!allowed ? <p>Conversation export is unavailable with this access.</p> : null}
       {history.error ? <p role="alert">{history.error}</p> : null}
-      {history.notice ? <p role="status">{history.notice}</p> : null}
+      {history.notice ? <AsyncStatus kind="complete" message={history.notice} /> : null}
     </>
   );
 }

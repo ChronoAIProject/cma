@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAccessSummaries } from './useAccessSummaries';
 import { SkeletonRows } from '../ui/Skeleton';
 import { ResourceAccessSummary, ResourceAccessDetails } from './ResourceAccessSummary';
@@ -134,9 +135,9 @@ export function WorkspaceContents({
   const agents = (
     <>
       {accessSummaries.pending ? (
-        <p className="sr-only" role="status">
+        <AsyncStatus as="p" live="polite" className="sr-only">
           Checking Agent access…
-        </p>
+        </AsyncStatus>
       ) : null}
       <ul className="sandbox-page__agents" aria-busy={accessSummaries.pending || undefined}>
         {workspace.agents.map((agent) => (

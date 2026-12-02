@@ -18,7 +18,7 @@ import { retainTaskViewer } from '../create/taskIdentity';
 import { retainAgentDraftOwner } from '../agent/draftIdentity';
 import { clearAgentTransport } from '../agent/transport/journal';
 import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
-import { retainPreparationDraftOwner } from '../preparation/preparationDraftIdentity';
+import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
 import { clearPersistedOnSignOut, retainPersistedOwner } from '../state/persisted';
 import {
