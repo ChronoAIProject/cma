@@ -1,3 +1,5 @@
+import { ApiError } from '@cma/client';
+import { QueryIdentityProvider } from '../data/QueryIdentityProvider';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AgentFilesClient } from '../api/agentFiles';
@@ -177,4 +179,36 @@ it('never turns hostile raw HTML or an executable URL into a preview', () => {
   );
   expect(container.querySelector('video,iframe,script,img,[onerror]')).toBeNull();
   expect(download).not.toHaveBeenCalled();
+});
+
+it('revokes a displayed media URL across account epochs and rejects a denied reload', async () => {
+  let respond!: (value: Blob) => void;
+  const download = vi
+    .fn<AgentFilesClient['download']>()
+    .mockResolvedValueOnce(new Blob(['fixture']))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          respond = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(new ApiError(403, 'Fixture forbidden'));
+  const client = files(download);
+  const drawEpoch = (epoch: number) => (
+    <QueryIdentityProvider epoch={epoch}>
+      {draw('![Result](sandbox:/home/cma/project/chart.png)', client)}
+    </QueryIdentityProvider>
+  );
+
+  const view = render(drawEpoch(0));
+  expect(await screen.findByRole('img', { name: 'Result' })).toHaveAttribute('src', 'blob:preview');
+  view.rerender(drawEpoch(1));
+  expect(screen.queryByRole('img', { name: 'Result' })).toBeNull();
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:preview');
+  await waitFor(() => expect(download).toHaveBeenCalledTimes(2));
+  view.rerender(drawEpoch(2));
+  expect(await screen.findByText(/preview unavailable/)).toBeVisible();
+  expect(download.mock.calls[1]?.[2]?.signal?.aborted).toBe(true);
+  await act(async () => respond(new Blob(['late fixture'])));
+  expect(create).toHaveBeenCalledTimes(1);
 });

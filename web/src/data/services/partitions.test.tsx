@@ -53,3 +53,25 @@ it('cancels an explicit read when its owner changes and ignores the late respons
   await expect(previous('exact + partition', 'default')).resolves.toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it('keeps the comparison explicit through a denial and a successful retry', async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({}, { status: 403 }))
+    .mockResolvedValueOnce(Response.json(mapping));
+  vi.stubGlobal('fetch', fetch);
+  const hook = renderHook(({ allowed }) => usePartitionRead(scope, 'comparison', allowed), {
+    initialProps: { allowed: false },
+    wrapper: Wrapper,
+  });
+  await expect(hook.result.current.read('fixture', 'default')).resolves.toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
+  hook.rerender({ allowed: true });
+  await expect(hook.result.current.read('fixture', 'default')).rejects.toMatchObject({
+    status: 403,
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await expect(hook.result.current.read('fixture', 'default')).resolves.toMatchObject(mapping);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[1]?.[0]).toEqual(fetch.mock.calls[0]?.[0]);
+});

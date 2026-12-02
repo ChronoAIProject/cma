@@ -34,6 +34,31 @@ it('presents empty cohorts and missing samples distinctly', () => {
   expect(screen.getByRole('status')).toHaveTextContent('No measured samples in this range.');
 });
 
+it('restores an open chart table and its page after a new report loads', async () => {
+  const actor = userEvent.setup();
+  const series = seriesFixture('cpu');
+  const line = series.lines[0]!;
+  const points = Array.from({ length: 105 }, (_, index) => ({
+    ...line.points[0]!,
+    from: index * 60,
+    to: (index + 1) * 60,
+  }));
+  const initial = { ...series, lines: [{ ...line, points }] };
+  const { rerender } = render(<MetricChart series={initial} />);
+  await actor.click(screen.getByText('View CPU chart data'));
+  await actor.click(await screen.findByRole('button', { name: 'Next chart data' }));
+  expect(screen.getByText('Chart data page 2')).toBeVisible();
+
+  rerender(<MetricChart series={undefined} />);
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  rerender(<MetricChart series={{ ...initial, report_id: 'updated-report' }} />);
+  expect(screen.getByText('Chart data page 2')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Previous chart data' })).toBeEnabled();
+  rerender(<MetricChart series={series} />);
+  expect(screen.getByText('Chart data page 1')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Previous chart data' })).toBeDisabled();
+});
+
 it('waits for both dimensions and restores the chart when its dialog reopens', () => {
   let width = 0;
   let height = 0;
