@@ -1,0 +1,157 @@
+use super::*;
+use layer2_core::profiles::{
+    AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
+};
+use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
+use layer2_core::sandbox::store::{AgentStore, InMemorySandboxStore};
+use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
+use layer2_core::{
+    AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SubjectId, WorkspaceId, WorktreeId,
+};
+
+struct FixedReconnect(Result<ReconnectAction, RecoveryError>);
+
+#[async_trait::async_trait]
+impl CapacityRecoveryReconnect for FixedReconnect {
+    async fn route(&self, _: &AgentId) -> Result<ReconnectAction, RecoveryError> {
+        self.0.clone()
+    }
+}
+
+async fn working_agent(store: &InMemorySandboxStore) -> (Agent, AgentRuntimeTarget) {
+    let now = "2026-09-06T00:00:00Z";
+    let mut agent = Agent {
+        id: AgentId::generate(),
+        worktree_id: WorktreeId::generate(),
+        workspace_id: WorkspaceId::generate(),
+        sandbox_id: SandboxId::generate(),
+        owner: SubjectId::new("owner"),
+        creation_key: "missing-test-key".into(),
+        creation_fingerprint: "b".repeat(64),
+        profile: AgentProfileSnapshot {
+            id: AgentProfileId("agp_missing_test".into()),
+            revision: 1,
+            digest: "c".repeat(64),
+            content: AgentProfileContent {
+                isolated_agent: false,
+                model: Some("test-model".into()),
+                thinking_effort: ThinkingEffort::High,
+                permission_level: PermissionLevel::Autonomous,
+                skills: Vec::new(),
+                system_prompt: "Test precisely.".into(),
+            },
+        },
+        capabilities: RuntimeCapabilities::default(),
+        status: AgentStatus::Ready,
+        conversation: ConversationState {
+            turn_timeout: None,
+            preferences: Default::default(),
+            managed_guidance_revision: 0,
+            observations: Default::default(),
+            settings: None,
+            conversation_id: Some("conv-missing".into()),
+            runtime_generation: Some(1),
+            last_seq: 0,
+            first_message: None,
+            active_turn: None,
+            operation: None,
+            queued_messages: Vec::new(),
+        },
+        work: AgentWorkState::new(AgentWorkStep::None, now.into()),
+        failure: None,
+        title: None,
+        created_at: now.into(),
+        updated_at: now.into(),
+        ready_at: Some(now.into()),
+        stopped_at: None,
+        requested_stop_reason: None,
+        stop_reason: None,
+        deleted_at: None,
+        origin: AgentOrigin::Manual,
+        revision: 1,
+    };
+    store.create_agent(agent.clone()).await.unwrap();
+    agent.status = AgentStatus::Working;
+    agent.conversation.active_turn = Some(2);
+    agent.revision = 2;
+    store.save_agent(1, agent.clone()).await.unwrap();
+    let target = AgentRuntimeTarget {
+        agent_id: agent.id.clone(),
+        conversation_id: "conv-missing".into(),
+        runtime_generation: 1,
+    };
+    (agent, target)
+}
+
+fn handler(
+    store: Arc<InMemorySandboxStore>,
+    outcome: Result<ReconnectAction, RecoveryError>,
+) -> Arc<DurableAgentConnectionLossHandler> {
+    let router: Arc<dyn CapacityRecoveryReconnect> = Arc::new(FixedReconnect(outcome));
+    DurableAgentConnectionLossHandler::with_capacity_recovery(
+        store,
+        Arc::new(OnceLock::from(router)),
+    )
+}
+
+#[tokio::test]
+async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_errors() {
+    let store = Arc::new(InMemorySandboxStore::default());
+    let registry = LiveAgentRegistry::default();
+    let (agent, target) = working_agent(&store).await;
+
+    // Stale or mismatched Ordinary revision never schedules PublishConnection.
+    let stale = handler(
+        store.clone(),
+        Ok(ReconnectAction::Ordinary {
+            expected_revision: agent.revision + 1,
+        }),
+    );
+    assert_eq!(
+        stale.schedule_missing(&target, &registry).await,
+        MissingRecovery::Superseded
+    );
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap().unwrap().work.step,
+        AgentWorkStep::None
+    );
+
+    // InvalidEvidence, Unavailable, and Deferred stay fail-closed and distinct.
+    assert_eq!(
+        handler(store.clone(), Err(RecoveryError::InvalidEvidence))
+            .schedule_missing(&target, &registry)
+            .await,
+        MissingRecovery::CapacityInvalidEvidence
+    );
+    assert_eq!(
+        handler(store.clone(), Err(RecoveryError::Unavailable))
+            .schedule_missing(&target, &registry)
+            .await,
+        MissingRecovery::CapacityUnavailable
+    );
+    assert_eq!(
+        handler(store.clone(), Ok(ReconnectAction::Deferred))
+            .schedule_missing(&target, &registry)
+            .await,
+        MissingRecovery::CapacityDeferred
+    );
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap().unwrap().work.step,
+        AgentWorkStep::None
+    );
+
+    // Exact snapshot revision schedules PublishConnection once.
+    let exact = handler(
+        store.clone(),
+        Ok(ReconnectAction::Ordinary {
+            expected_revision: agent.revision,
+        }),
+    );
+    assert_eq!(
+        exact.schedule_missing(&target, &registry).await,
+        MissingRecovery::Scheduled
+    );
+    let scheduled = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(scheduled.revision, agent.revision + 1);
+}

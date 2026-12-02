@@ -146,6 +146,7 @@ pub(crate) mod ledger_census;
 pub(crate) mod ledger_collection;
 mod ledger_collection_progress;
 pub(crate) mod ledger_retirement;
+mod legacy_answer;
 mod legacy_history;
 mod lifecycle_execution;
 pub(crate) mod lifecycle_transaction;
@@ -201,6 +202,7 @@ mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod retirement_stop_wake;
 mod retirement_wake;
+pub(crate) mod runtime_switches;
 mod sandbox_admission;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;

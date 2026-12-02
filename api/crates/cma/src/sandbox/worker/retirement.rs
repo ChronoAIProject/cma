@@ -60,7 +60,9 @@ impl SandboxWorker {
             return self.retry_failure(sandbox, failure, now).await;
         }
         if let Some(finalizer) = finalizer {
-            if let Err(error) = finalizer.offer_capture(&sandbox).await {
+            let mut offered = sandbox.clone();
+            offered.runtime = offered.runtime.or_else(|| finality_binding.clone());
+            if let Err(error) = finalizer.offer_capture(&offered).await {
                 // Continue the regular finalizer checks, including complete provider absence.
                 tracing::debug!(%error, "retirement capture offer was not confirmed");
             }

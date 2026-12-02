@@ -1,10 +1,11 @@
+import type { Ref } from 'react';
 import type { UsageMetricReport } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { IconRefreshOutline16 } from '../../ui/icons/IconRefreshOutline16';
 import { displayQuantity } from './model';
 import { sandboxCount } from './sandboxCount';
 
-function dateTime(value: number | string) {
+export function formatUsageDateTime(value: number | string) {
   const numeric = Number(value);
   const date = Number.isFinite(numeric) ? new Date(numeric * 1000) : new Date(value);
   return date.toLocaleString('en-SG', {
@@ -23,6 +24,7 @@ export function UsageOverviewHeader({
   refreshing,
   stale,
   onRefresh,
+  refreshButtonRef,
 }: {
   readonly report?: UsageMetricReport;
   readonly generatedAt?: number;
@@ -30,6 +32,7 @@ export function UsageOverviewHeader({
   readonly refreshing?: boolean;
   readonly stale?: boolean;
   readonly onRefresh: () => void;
+  readonly refreshButtonRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <header className="usage-overview">
@@ -38,12 +41,13 @@ export function UsageOverviewHeader({
         <div className="usage-overview-actions">
           {report && (
             <p className="usage-report-time">
-              As of {dateTime(generatedAt ?? report.as_of)} SGT
+              As of {formatUsageDateTime(generatedAt ?? report.as_of)} SGT
               {(busy || refreshing) && ', refreshing…'}
               {!busy && !refreshing && stale && ', refresh deferred'}
             </p>
           )}
           <Button
+            ref={refreshButtonRef}
             variant="outline"
             size="sm"
             icon={<IconRefreshOutline16 />}
@@ -61,8 +65,8 @@ export function UsageOverviewHeader({
             {displayQuantity(report.summary.running_count)} running
           </p>
           <p>
-            Allocation period: {dateTime(report.effective_range.from)} –{' '}
-            {dateTime(report.effective_range.to)} SGT.
+            Allocation period: {formatUsageDateTime(report.effective_range.from)} –{' '}
+            {formatUsageDateTime(report.effective_range.to)} SGT.
           </p>
         </div>
       )}

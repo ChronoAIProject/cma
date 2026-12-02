@@ -66,7 +66,7 @@ async fn public_control_admits_and_recovers_after_execution_observed() {
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
                 ContentBlock::from("working"),
             ))),
             layer2_core::now_rfc3339(),

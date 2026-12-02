@@ -9,7 +9,9 @@ use tower::ServiceExt;
 
 use crate::store::MongoSandboxStore;
 
+mod interrupt_recovery;
 mod proof;
+mod streaming_cancel;
 
 const INPUTS: [(Route, &str, &str); 3] = [
     (Route::Responses, "mongo-legacy-first", "sdk-raw-with-tools"),

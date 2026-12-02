@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
+const PART_PREFIX: &str = "CHRONO_FEATURE_SWITCHES_";
 const MAX_BUNDLE_BYTES: usize = 16 * 1024;
+const MAX_PART_BYTES: usize = 4 * 1024;
+const RETIRED_IMAGE_MANAGER_SWITCH: &str = "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED";
 
 const STRING_SETTINGS: &[&str] = &[
     "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
@@ -29,11 +32,13 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_AGENT_EVENT_STREAM_WAKE_ENABLED",
     "CHRONO_AGENT_FILE_PREVIEW_PEER_IDENTITY_ENABLED",
     "CHRONO_AGENT_FILE_READ_TIMINGS_ENABLED",
+    "CHRONO_AGENT_FILE_RENAME_ENABLED",
     "CHRONO_AGENT_FILE_SINGLE_EXCHANGE_ENABLED",
     "CHRONO_AGENT_FILE_WRITE_HANDOFF_ENABLED",
     "CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED",
     "CHRONO_AGENT_INSPECTION_PARKING_ENABLED",
     "CHRONO_AGENT_LIVE_BUFFER_BUDGET_ENABLED",
+    "CHRONO_AGENT_LEGACY_ANSWER_PROOFS_ENABLED",
     "CHRONO_AGENT_LOG_ACTIVE_PROOFS_ENABLED",
     "CHRONO_AGENT_LOG_SCAN_COOPERATIVE_ENABLED",
     "CHRONO_AGENT_LOG_SEGMENT_ADOPTION_ENABLED",
@@ -78,6 +83,7 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
     "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED",
     "CHRONO_COMMAND_CANCEL_WAKE_ENABLED",
+    "CHRONO_CREATE_REFUSAL_EVIDENCE_ENABLED",
     "CHRONO_DOCUMENT_DELETION_ENABLED",
     "CHRONO_DOCUMENT_OBJECT_DELETION_ENABLED",
     "CHRONO_DOCUMENT_QUOTAS_ENABLED",
@@ -94,8 +100,6 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_GITHUB_REPOSITORY_PREFLIGHT_ENABLED",
     "CHRONO_HOME_BACKUP_ENABLED",
     "CHRONO_HOME_BACKUP_EXPIRY_ENABLED",
-    // Accepted for already-deployed bundles after the service retirement.
-    "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED",
     "CHRONO_INGRESS_COORDINATOR_ENABLED",
     "CHRONO_MODEL_BUDGET_WRITES_ENABLED",
     "CHRONO_MODEL_REQUEST_BUDGET_WRITES_ENABLED",
@@ -173,51 +177,103 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_WORK_RETRY_POLICY_ENABLED",
 ];
 
-/// Read comma-separated key=value entries once. String settings use JSON string
-/// literals so delimiters and whitespace survive unchanged. Each existing reader
-/// validates its effective value, with an explicit standalone value taking precedence.
-pub(super) fn with_bundle(
-    mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
-) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {
-    let raw = lookup(BUNDLE)?.unwrap_or_default();
-    let bundled = parse(&raw)?;
-    Ok(move |key: &str| Ok(lookup(key)?.or_else(|| bundled.get(key).cloned())))
+pub(super) fn env_names() -> impl Iterator<Item = String> {
+    std::env::vars_os().filter_map(|(name, _)| name.into_string().ok())
 }
 
-fn parse(raw: &str) -> Result<BTreeMap<String, String>, String> {
-    if raw.len() > MAX_BUNDLE_BYTES {
-        return Err(format!("{BUNDLE} exceeds {MAX_BUNDLE_BYTES} bytes"));
+/// Parse the original bundle and the numbered parts in ascending order. A
+/// standalone setting can override the original bundle. Numbered entries
+/// require one source per switch.
+pub(super) fn with_bundle(
+    mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
+    names: impl IntoIterator<Item = String>,
+) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {
+    let raw = lookup(BUNDLE)?.unwrap_or_default();
+    let mut bundled: BTreeMap<_, _> = parse(BUNDLE, &raw, MAX_BUNDLE_BYTES)?
+        .into_iter()
+        .map(|(key, value)| (key, (value, BUNDLE.to_owned())))
+        .collect();
+
+    for source in numbered_parts(names)?.into_values() {
+        let Some(raw) = lookup(&source)? else {
+            continue;
+        };
+        for (key, value) in parse(&source, &raw, MAX_PART_BYTES)? {
+            if let Some((_, first)) = bundled.get(&key) {
+                return Err(format!("{key} appears in both {first} and {source}"));
+            }
+            bundled.insert(key, (value, source.clone()));
+        }
+    }
+    for (key, (_, source)) in &bundled {
+        if source != BUNDLE && lookup(key)?.is_some() {
+            return Err(format!(
+                "{key} appears in both {source} and standalone variable {key}"
+            ));
+        }
+    }
+
+    // Deployed bundles can carry the old key across an upgrade.
+    bundled.remove(RETIRED_IMAGE_MANAGER_SWITCH);
+    Ok(move |key: &str| {
+        Ok(lookup(key)?.or_else(|| bundled.get(key).map(|(value, _)| value.clone())))
+    })
+}
+
+fn numbered_parts(
+    names: impl IntoIterator<Item = String>,
+) -> Result<BTreeMap<u64, String>, String> {
+    let mut parts = BTreeMap::new();
+    for name in names {
+        let Some(suffix) = name.strip_prefix(PART_PREFIX) else {
+            continue;
+        };
+        let number = suffix
+            .parse::<u64>()
+            .ok()
+            .filter(|number| *number > 0 && number.to_string() == suffix)
+            .ok_or_else(|| {
+                format!("{PART_PREFIX} requires a positive integer suffix without leading zeros")
+            })?;
+        parts.insert(number, name);
+    }
+    Ok(parts)
+}
+
+fn parse(source: &str, raw: &str, max_bytes: usize) -> Result<BTreeMap<String, String>, String> {
+    if raw.len() > max_bytes {
+        return Err(format!("{source} exceeds {max_bytes} bytes"));
     }
     let mut settings = BTreeMap::new();
     let mut remaining = Some(raw.trim()).filter(|bundle| !bundle.is_empty());
     let mut index = 0;
     while let Some(entry) = remaining {
         index += 1;
-        let invalid = || format!("{BUNDLE} entry {index} must be a key=value pair");
+        let invalid = || format!("{source} entry {index} must be a key=value pair");
         let (name, value) = entry.split_once('=').ok_or_else(invalid)?;
         let name = name.trim();
         let (value, next) = if name.contains(',') {
             return Err(invalid());
         } else if STRING_SETTINGS.contains(&name) {
             parse_string(value).ok_or_else(|| {
-                format!("{BUNDLE} entry {index} must use a JSON string value for {name}")
+                format!("{source} entry {index} must use a JSON string value for {name}")
             })?
-        } else if SUPPORTED.contains(&name) {
+        } else if SUPPORTED.contains(&name) || name == RETIRED_IMAGE_MANAGER_SWITCH {
             let (value, next) = value
                 .split_once(',')
                 .map_or((value, None), |(value, next)| (value, Some(next)));
             let value = value.trim();
             if !matches!(value, "true" | "false") {
                 return Err(format!(
-                    "{BUNDLE} entry {index} must set {name} to true or false"
+                    "{source} entry {index} must set {name} to true or false"
                 ));
             }
             (value.to_owned(), next)
         } else {
-            return Err(format!("{BUNDLE} entry {index} has an unsupported switch"));
+            return Err(format!("{source} entry {index} has an unsupported switch"));
         };
         if settings.insert(name.to_owned(), value).is_some() {
-            return Err(format!("{BUNDLE} entry {index} repeats {name}"));
+            return Err(format!("{source} entry {index} repeats {name}"));
         }
         remaining = next;
     }

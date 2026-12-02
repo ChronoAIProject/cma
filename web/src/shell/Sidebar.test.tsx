@@ -204,20 +204,34 @@ it('keeps the Gateway creation action in the shared top row through collapse', a
   expect(onCreate).toHaveBeenCalledOnce();
 });
 
-it('marks the current New agent page and renders the platform search shortcut as a kbd', () => {
+it('styles an active New agent action without aria-current and renders the platform search shortcut as a kbd', () => {
   const view = render(
     <Sidebar
       collapsed={false}
       account="Account"
       onSearch={vi.fn()}
-      newAgent={{ current: true, onCreate: vi.fn() }}
+      newAgent={{ active: true, onCreate: vi.fn() }}
     />,
   );
-  expect(screen.getByRole('button', { name: 'New agent' })).toHaveAttribute('aria-current', 'page');
+  const activeButton = screen.getByRole('button', { name: 'New agent' });
+  expect(activeButton).toHaveAttribute('type', 'button');
+  expect(activeButton).toHaveClass('sidebar__new', 'sidebar__new--active');
+  expect(activeButton).not.toHaveAttribute('aria-current');
   const search = screen.getByRole('button', { name: 'Search' });
   expect(search.querySelector('kbd')).toHaveTextContent(/⌘K|Ctrl K/);
+
+  view.rerender(
+    <Sidebar collapsed account="Account" newAgent={{ active: true, onCreate: vi.fn() }} />,
+  );
+  const collapsedActive = screen.getByRole('button', { name: 'New agent' });
+  expect(collapsedActive).toHaveClass('sidebar__new', 'sidebar__new--active');
+  expect(collapsedActive).not.toHaveAttribute('aria-current');
+
   view.rerender(<Sidebar collapsed={false} account="Account" newAgent={{ onCreate: vi.fn() }} />);
-  expect(screen.getByRole('button', { name: 'New agent' })).not.toHaveAttribute('aria-current');
+  const idleButton = screen.getByRole('button', { name: 'New agent' });
+  expect(idleButton).toHaveClass('sidebar__new');
+  expect(idleButton).not.toHaveClass('sidebar__new--active');
+  expect(idleButton).not.toHaveAttribute('aria-current');
 });
 
 it('keeps current page links highlighted without adding a Settings destination', async () => {

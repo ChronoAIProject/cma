@@ -66,3 +66,33 @@ it('supports external aggregate invalid state and aria-describedby association',
   expect(input).toHaveAttribute('aria-invalid', 'false');
   expect(input).not.toHaveAttribute('aria-describedby');
 });
+
+it('updates a persistent live region when a focused number becomes invalid and is corrected', () => {
+  const field = (value: number) => (
+    <ValidatedNumberInput
+      aria-label="Count"
+      value={value}
+      min={0}
+      onChange={() => {}}
+      announceErrors
+    />
+  );
+  const view = render(field(1));
+  const input = screen.getByRole('spinbutton', { name: 'Count' }) as HTMLInputElement;
+  const announcement = screen.getByRole('status');
+  expect(announcement).toHaveAttribute('aria-live', 'polite');
+  expect(announcement).toBeEmptyDOMElement();
+
+  input.focus();
+  view.rerender(field(-1));
+  expect(input).toHaveFocus();
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  expect(input).toHaveAccessibleDescription(input.validationMessage);
+  expect(screen.getByRole('status')).toBe(announcement);
+  expect(announcement).toHaveTextContent(input.validationMessage);
+
+  view.rerender(field(0));
+  expect(input).toHaveAttribute('aria-invalid', 'false');
+  expect(input).not.toHaveAttribute('aria-describedby');
+  expect(announcement).toBeEmptyDOMElement();
+});

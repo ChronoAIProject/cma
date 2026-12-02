@@ -15,7 +15,8 @@ pub(super) async fn exercise_dispatched_teardown(
     now: SystemTime,
 ) {
     use layer2_core::sandbox::store::{
-        AgentRestartTeardownPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
+        AgentRestartTeardownProof, AgentRestartTeardownPublication, AgentWorkPublicationLineage,
+        AgentWorkPublicationParents,
     };
     let stop = AgentStopRequest {
         target: AgentControlTarget::from(&armed.claimed),
@@ -73,7 +74,7 @@ pub(super) async fn exercise_dispatched_teardown(
     let publication = AgentRestartTeardownPublication {
         claimed: claimed.clone(),
         teardown,
-        acknowledgement,
+        proof: AgentRestartTeardownProof::RuntimeFence(Box::new(acknowledgement)),
         parents: AgentWorkPublicationParents {
             sandbox_revision: sandbox.revision,
             workspace_revision: workspace.revision,
@@ -83,7 +84,9 @@ pub(super) async fn exercise_dispatched_teardown(
         published_at: armed.dispatched_at,
     };
     let mut incorrect = publication.clone();
-    incorrect.acknowledgement.predecessor.runtime.boot_id = "b".repeat(32);
+    if let AgentRestartTeardownProof::RuntimeFence(fence) = &mut incorrect.proof {
+        fence.predecessor.runtime.boot_id = "b".repeat(32);
+    }
     assert_eq!(
         store.publish_agent_restart_teardown(incorrect).await,
         Err(SandboxStoreError::Conflict)

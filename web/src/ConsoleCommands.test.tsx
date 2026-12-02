@@ -259,6 +259,7 @@ it('marks only Triggers current for publishers on /triggers/manage and clears Ta
         route={{ kind: 'agent_manager' }}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
+        onCreate={vi.fn()}
       />
     </CmaClientProvider>,
   );
@@ -270,4 +271,7 @@ it('marks only Triggers current for publishers on /triggers/manage and clears Ta
     'aria-pressed',
     'false',
   );
+  const newAgent = within(nav).getByRole('button', { name: 'New agent' });
+  expect(newAgent).toHaveClass('sidebar__new--active');
+  expect(newAgent).not.toHaveAttribute('aria-current');
 });

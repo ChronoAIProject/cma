@@ -146,6 +146,7 @@ pub(super) async fn list(
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
 ) -> Result<Json<AccessibleWorkspaceListView>, HierarchyProblem> {
+    let state = state.capture_detail_policy();
     let id = SandboxId(id);
     match resource {
         Some(resource) => {
@@ -176,6 +177,7 @@ pub(super) async fn read(
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
 ) -> Result<Json<AccessibleWorkspaceDetailView>, HierarchyProblem> {
+    let state = state.capture_detail_policy();
     let id = WorkspaceId(id);
     match resource {
         Some(resource) => {

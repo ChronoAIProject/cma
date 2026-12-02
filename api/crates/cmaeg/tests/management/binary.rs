@@ -19,7 +19,6 @@ async fn compiled_binary_readiness_recovers_after_required_record_reads_fail() {
     let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
     database.configure(&mut command);
     let gateway = EphemeralGateway::start(command, &files.dir.join("trace.log")).await;
-    let client = reqwest::Client::new();
     let admin = database.admin.database("admin");
     admin
         .run_command(doc! {
@@ -28,44 +27,101 @@ async fn compiled_binary_readiness_recovers_after_required_record_reads_fail() {
         })
         .await
         .unwrap();
-    let url = format!("{}/readyz", gateway.base);
-    for expected in [503, 200] {
-        tokio::time::timeout(Duration::from_secs(8), async {
-            loop {
-                let response = client.get(&url).send().await.unwrap();
-                if response.status() == expected {
-                    let report: serde_json::Value = response.json().await.unwrap();
-                    assert_eq!(report["ready"], expected == 200);
-                    assert_eq!(report["cma_reachable"], true);
-                    assert_eq!(
-                        report["reasons"],
-                        if expected == 503 {
-                            json!(["persistent_store_unavailable"])
-                        } else {
-                            json!([])
-                        }
-                    );
-                    assert_eq!(
-                        client
-                            .get(format!("{}/healthz", gateway.base))
-                            .send()
-                            .await
-                            .unwrap()
-                            .status(),
-                        200
-                    );
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .unwrap_or_else(|_| panic!("/readyz did not reach {expected}"));
+    let client = reqwest::Client::new();
+    assert_readiness(
+        &client,
+        &gateway,
+        503,
+        json!(["persistent_store_unavailable"]),
+    )
+    .await;
+    assert_readiness(&client, &gateway, 200, json!([])).await;
+    gateway.shutdown().await;
+    provider.close().await;
+    cma.close().await;
+    nyxid.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn compiled_binary_replica_readiness_requires_channel_record_access() {
+    use cmaeg::records::mongo::RECORDS;
+    use mongodb::bson::doc;
+
+    let provider = FakeProvider::start(FakeProviderConfig::default()).await;
+    let cma = FakeCma::start(false).await;
+    let nyxid = FakeNyxid::start().await;
+    let files = MountedSecrets::new();
+    let database =
+        database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+            .await;
+    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
+    database.configure(&mut command);
+    command
+        .env("CMAEG_REPLICAS_ENABLED", "true")
+        .env("CMAEG_ROUTED_ADMISSION_ENABLED", "true")
+        .env("CMAEG_ROUTED_RECOVERY_ENABLED", "true")
+        .env_remove("CMAEG_REPLICA_ADDRESS");
+    let gateway = EphemeralGateway::start(command, &files.dir.join("trace.log")).await;
+
+    // Membership uses other collections. Withdraw only the channel read grant
+    // so the replica can renew its lease while the admission dependency fails.
+    let db = database.admin.database(&database.name);
+    let privileges = [doc! {
+        "resource": {"db": &database.name, "collection": RECORDS},
+        "actions": ["find"],
+    }];
+    let client = reqwest::Client::new();
+    for (change, status, reasons) in [
+        (
+            "revokePrivilegesFromRole",
+            503,
+            json!(["persistent_store_unavailable"]),
+        ),
+        ("grantPrivilegesToRole", 200, json!([])),
+    ] {
+        db.run_command(doc! {change: "cma_eg_runtime", "privileges": &privileges})
+            .await
+            .unwrap();
+        assert_readiness(&client, &gateway, status, reasons).await;
     }
     gateway.shutdown().await;
     provider.close().await;
     cma.close().await;
     nyxid.close().await;
+}
+
+async fn assert_readiness(
+    client: &reqwest::Client,
+    gateway: &EphemeralGateway,
+    expected: u16,
+    reasons: serde_json::Value,
+) {
+    let url = format!("{}/readyz", gateway.base);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let response = client.get(&url).send().await.unwrap();
+            if response.status() == expected {
+                let report: serde_json::Value = response.json().await.unwrap();
+                assert_eq!(report["ready"], expected == 200);
+                assert_eq!(report["cma_reachable"], true);
+                assert_eq!(report["reasons"], reasons);
+                assert_eq!(
+                    client
+                        .get(format!("{}/healthz", gateway.base))
+                        .send()
+                        .await
+                        .unwrap()
+                        .status(),
+                    200
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("/readyz did not reach {expected}"));
 }
 
 #[tokio::test]

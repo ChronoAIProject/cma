@@ -245,7 +245,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
                 &agent.id,
                 active.conversation.runtime_generation.unwrap(),
                 &mut assembly,
-                ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+                &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                     ContentChunk::new(ContentBlock::from("first "))
                         .message_id(MessageId::new("reply")),
                 )),
@@ -296,7 +296,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
             &agent.id,
             generation,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from("committed answer"))
                     .message_id(MessageId::new("reply")),
             )),
@@ -356,7 +356,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
             &agent.id,
             generation,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from(" continued"))
                     .message_id(MessageId::new("reply")),
             )),
@@ -397,7 +397,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
             &agent.id,
             generation,
             &mut assembly,
-            update,
+            &update,
             layer2_core::now_rfc3339(),
         )
         .await

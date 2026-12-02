@@ -42,7 +42,17 @@ it('keeps every mixed and unconfirmed request reachable with its original identi
     fireEvent.click(screen.getByRole('button', { name: 'View status' }));
     const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
     expect(within(progress).getAllByRole('listitem')).toHaveLength(3);
+    expect(
+      within(progress).getByText(
+        'Sandbox delete request accepted. Open the receipt to check the current cleanup status.',
+      ),
+    ).toBeVisible();
     expect(within(progress).getByText('Agent delete request is not confirmed.')).toBeVisible();
+    expect(
+      within(progress).getByText(
+        'Workspace delete request accepted. Cleanup continues in the background.',
+      ),
+    ).toBeVisible();
     const row = within(progress).getAllByRole('listitem')[index]!;
     expect(within(row).getByRole('code')).toHaveTextContent(
       ['environment', 'task', 'workspace'][index]!,

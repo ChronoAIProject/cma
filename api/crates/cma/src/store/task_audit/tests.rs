@@ -31,7 +31,17 @@ async fn timeout_logs_completed_and_active_phase_timings() {
     let result = timing::sample(async |timing| {
         tokio::time::sleep(Duration::from_millis(20)).await;
         timing.enter(Phase::TerminalEvidence);
-        std::future::pending::<Result<()>>().await
+        measure_evidence_read(
+            EvidenceRead::LegacyScan,
+            tokio::time::sleep(Duration::from_millis(30)),
+        )
+        .await;
+        measure_evidence_read(
+            EvidenceRead::Agent,
+            tokio::time::sleep(Duration::from_millis(25)),
+        )
+        .await;
+        measure_evidence_read(EvidenceRead::Agent, std::future::pending::<Result<()>>()).await
     })
     .with_subscriber(subscriber)
     .await;
@@ -45,6 +55,14 @@ async fn timeout_logs_completed_and_active_phase_timings() {
     assert_eq!(fields["elapsed_ms"], 10_000);
     assert_eq!(fields["index_check_ms"], 20);
     assert_eq!(fields["terminal_evidence_ms"], 9_980);
+    assert_eq!(fields["agent_lookup_ms"], 25);
+    assert_eq!(fields["agent_lookups_completed"], 1);
+    assert_eq!(fields["legacy_scan_ms"], 30);
+    assert_eq!(fields["legacy_scans_completed"], 1);
+    assert_eq!(fields["segmented_point_lookups_completed"], 0);
+    assert_eq!(fields["legacy_integrity_point_lookups_completed"], 0);
+    assert_eq!(fields["terminal_evidence_partial_kind"], "agent_lookup");
+    assert_eq!(fields["terminal_evidence_partial_ms"], 9_925);
     assert!(fields["transaction_abort_ms"].is_null());
 }
 

@@ -55,6 +55,13 @@ impl SandboxWorkerStore for MongoSandboxStore {
         .await
     }
 
+    async fn runtime_loss_image(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        super::sandbox_reconciliation::runtime_loss_image(self, sandbox).await
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,

@@ -154,12 +154,11 @@ it('retires the profile-driven Sandbox creation entry from the Agent Manager hom
     </AuthContextProvider>,
   );
   await screen.findByRole('heading', { name: 'What should your Agent work on?' });
-  expect(
-    within(screen.getByRole('complementary', { name: 'Application navigation' })).getByRole(
-      'button',
-      { name: 'New agent' },
-    ),
-  ).toHaveAttribute('aria-current', 'page');
+  const newAgent = within(
+    screen.getByRole('complementary', { name: 'Application navigation' }),
+  ).getByRole('button', { name: 'New agent' });
+  expect(newAgent).toHaveClass('sidebar__new--active');
+  expect(newAgent).not.toHaveAttribute('aria-current');
   expect(screen.queryByRole('button', { name: 'New sandbox' })).not.toBeInTheDocument();
 });
 
@@ -232,7 +231,10 @@ it('creates the Agent in the Workspace whose row opened New agent', async () => 
   );
   await actor.click(screen.getByRole('menuitem', { name: 'New agent' }));
   const dialog = await screen.findByRole('dialog', { name: 'New task' });
-  expect(within(dialog).getByText('Creating in Workspace wsp_1')).toBeInTheDocument();
+  expect(within(dialog).getByText('Creating in Workspace chrono-bot')).toBeInTheDocument();
+  expect(
+    within(dialog).getByRole('heading', { name: 'New task in Workspace chrono-bot' }),
+  ).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Add git repo' })).toBeDisabled();
   expect(within(dialog).getByRole('button', { name: 'Add git repo' })).toHaveAccessibleDescription(
     /Repository context is inherited/,

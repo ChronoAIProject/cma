@@ -107,7 +107,12 @@ it('allows retry of the retained failed target while the Sandbox remains rotatin
         readSandbox: async () => ({
           ...sandboxFixture('rotating'),
           owner: 'owner',
-          runtimeUpdate: { ...update, targetVersion, state: 'failed' },
+          runtimeUpdate: {
+            ...update,
+            targetVersion,
+            retryTargetVersion: targetVersion,
+            state: 'failed',
+          },
         }),
         updateSandboxRuntime,
       })}
@@ -124,7 +129,8 @@ it('allows retry of the retained failed target while the Sandbox remains rotatin
   const agent = screen.getByRole('link', { name: 'Agent one', hidden: true });
   const retry = screen.getByRole('button', { name: 'Retry runtime update' });
   expect(retry).toBeEnabled();
-  await act(async () => fireEvent.click(retry));
+  fireEvent.click(retry);
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Confirm retry' })));
   expect(updateSandboxRuntime).toHaveBeenCalledWith('sbx_1', targetVersion, {
     idempotencyKey: expect.any(String),
     signal: expect.any(AbortSignal),
@@ -138,6 +144,7 @@ it('keeps a parked conversation paused through a refused retry and shows the own
   const parkedUpdate: SandboxRuntimeUpdate = {
     ...update,
     targetVersion: update.currentVersion!,
+    retryTargetVersion: update.latestVersion,
     state: 'failed',
     startedAt: parked.lifecycle!.operation!.startedAt,
     failure: { code: 'terminal_validation', message: 'Retry the runtime update to continue.' },
@@ -178,6 +185,7 @@ it('keeps a parked conversation paused through a refused retry and shows the own
   ).toBeVisible();
   expect(runtime.queryByText(parkedUpdate.failure!.message)).not.toBeInTheDocument();
   fireEvent.click(runtime.getByRole('button', { name: 'Retry runtime update' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm retry' }));
   expect(runtime.getByRole('status')).toHaveTextContent('Runtime update paused');
   expect(runtime.getByRole('button', { name: 'Requesting update…' })).toBeDisabled();
   await act(async () =>
@@ -197,12 +205,11 @@ it('keeps a parked conversation paused through a refused retry and shows the own
     update.latestVersion,
   );
 
-  await act(async () =>
-    fireEvent.click(runtime.getByRole('button', { name: 'Retry runtime update' })),
-  );
+  fireEvent.click(runtime.getByRole('button', { name: 'Retry runtime update' }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Confirm retry' })));
   expect(updateSandboxRuntime).toHaveBeenCalledTimes(2);
   const [first, second] = updateSandboxRuntime.mock.calls;
-  expect(first?.slice(0, 2)).toEqual(['sbx_1', parkedUpdate.targetVersion]);
+  expect(first?.slice(0, 2)).toEqual(['sbx_1', parkedUpdate.retryTargetVersion]);
   expect(second?.slice(0, 2)).toEqual(first?.slice(0, 2));
   expect(second?.[2].idempotencyKey).not.toEqual(first?.[2].idempotencyKey);
   expect(runtime.getByRole('status')).toHaveTextContent('Updating your runtime');

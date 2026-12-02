@@ -1,4 +1,7 @@
-use super::Result;
+use super::{
+    evidence_timing::{EvidenceRead, EvidenceTiming},
+    Result,
+};
 use std::time::Duration;
 use tokio::time::{timeout, Instant};
 
@@ -48,6 +51,12 @@ impl SampleTiming {
     fn log(mut self, outcome: &'static str) {
         let now = Instant::now();
         self.record_elapsed(now);
+        let evidence = EvidenceTiming::take();
+        let agent = evidence.total(EvidenceRead::Agent);
+        let segmented = evidence.total(EvidenceRead::SegmentedPoint);
+        let integrity = evidence.total(EvidenceRead::LegacyIntegrityPoint);
+        let scan = evidence.total(EvidenceRead::LegacyScan);
+        let (partial_kind, partial_ms) = evidence.partial(now);
         tracing::info!(
             parent: None,
             event = "task_audit_sample_timing",
@@ -59,6 +68,16 @@ impl SampleTiming {
             admission_count_ms = self.elapsed_ms[Phase::AdmissionCount as usize],
             admission_cursor_ms = self.elapsed_ms[Phase::AdmissionCursor as usize],
             terminal_evidence_ms = self.elapsed_ms[Phase::TerminalEvidence as usize],
+            agent_lookup_ms = agent.elapsed_ms(),
+            agent_lookups_completed = agent.completed,
+            segmented_point_lookup_ms = segmented.elapsed_ms(),
+            segmented_point_lookups_completed = segmented.completed,
+            legacy_integrity_point_lookup_ms = integrity.elapsed_ms(),
+            legacy_integrity_point_lookups_completed = integrity.completed,
+            legacy_scan_ms = scan.elapsed_ms(),
+            legacy_scans_completed = scan.completed,
+            terminal_evidence_partial_kind = partial_kind,
+            terminal_evidence_partial_ms = partial_ms,
             report_assembly_ms = self.elapsed_ms[Phase::ReportAssembly as usize],
             index_recheck_ms = self.elapsed_ms[Phase::IndexRecheck as usize],
             transaction_abort_ms = self.elapsed_ms[Phase::TransactionAbort as usize],
@@ -69,12 +88,15 @@ impl SampleTiming {
 
 pub(super) async fn sample<T>(run: impl AsyncFnOnce(&mut SampleTiming) -> Result<T>) -> Result<T> {
     // Keep the timing state outside the future the deadline cancels.
-    let mut timing = SampleTiming::new();
-    let result = timeout(DEADLINE, run(&mut timing)).await;
-    timing.log(match &result {
-        Ok(Ok(_)) => "success",
-        Ok(Err(reason)) => reason,
-        Err(_) => "timeout",
-    });
-    result.map_err(|_| "timeout")?
+    EvidenceTiming::scope(async move {
+        let mut timing = SampleTiming::new();
+        let result = timeout(DEADLINE, run(&mut timing)).await;
+        timing.log(match &result {
+            Ok(Ok(_)) => "success",
+            Ok(Err(reason)) => reason,
+            Err(_) => "timeout",
+        });
+        result.map_err(|_| "timeout")?
+    })
+    .await
 }

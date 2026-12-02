@@ -85,7 +85,9 @@ export function useUsageReport(
     if (!entry.inFlight && Date.now() >= entry.retryAt) {
       allowReportRetry(entry);
       setRevision((value) => value + 1);
+      return true;
     }
+    return false;
   }, [entry]);
 
   useEffect(() => {
@@ -171,6 +173,8 @@ export function useUsageReport(
     stale: Boolean(report && (entry.stale || entry.refreshing)),
     error: entry.error,
     busy,
+    inFlight: entry.inFlight !== undefined,
+    settledCount: entry.settledCount,
     refresh,
   };
 }

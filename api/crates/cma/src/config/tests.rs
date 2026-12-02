@@ -28,6 +28,7 @@ fn startup_loads_bundled_switches_through_their_existing_readers() {
             "CHRONO_SERVER_RATE_RESPONSE_INPUT_ENABLED=true, ",
             "CHRONO_V2_UI_TRANSPORT_ENABLED=false, ",
             "CHRONO_AGENT_FILE_WRITE_HANDOFF_ENABLED=true, ",
+            "CHRONO_AGENT_FILE_RENAME_ENABLED=true, ",
             "CHRONO_AGENT_MODEL_CREDIT_REQUIRED=true, ",
             "CHRONO_AGENT_MODEL_DISCOVERY_CACHE_ENABLED=true, ",
             "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED=true, ",
@@ -41,6 +42,7 @@ fn startup_loads_bundled_switches_through_their_existing_readers() {
     assert!(config.rate_limits.response_input_tier_enabled);
     assert!(!config.features.v2_ui_transport);
     assert!(config.features.agent_file_write_handoff);
+    assert!(config.features.agent_file_rename);
     assert!(config.features.model_credit_required);
     assert!(config.features.agent_model_discovery_cache);
     assert!(config.features.session_guidance_v8);
@@ -425,4 +427,20 @@ fn home_backup_expiry_cannot_enable_without_a_qualified_production_provider() {
     let error = configured(&[(key, "true")]).unwrap_err();
     assert!(error.contains(key));
     assert!(error.contains("qualified deletion provider"));
+}
+
+#[test]
+fn create_refusal_evidence_requires_explicit_activation() {
+    const KEY: &str = "CHRONO_CREATE_REFUSAL_EVIDENCE_ENABLED";
+    for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(value.filter(|_| key == KEY).map(str::to_owned))
+        })
+        .unwrap();
+        assert_eq!(flags.create_refusal_evidence, expected);
+    }
+    for value in ["", "1", "TRUE", " true "] {
+        let flags = FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| value.into())));
+        assert!(flags.is_err(), "accepted invalid switch value {value:?}");
+    }
 }

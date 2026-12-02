@@ -301,6 +301,7 @@ fn operation(method: &Method, uri: &Uri) -> Result<Operation, StatusCode> {
         "files" if method == Method::POST || method == Method::DELETE => {
             Operation::Files(OperateAgent, true)
         }
+        "files/rename" if method == Method::POST => Operation::Files(OperateAgent, true),
         "browser" if read || method == Method::DELETE => Operation::Files(ViewHistory, false),
         "browser" if method == Method::PUT => Operation::Files(ManageSharing, true),
         "browser/control" if read => {

@@ -267,7 +267,7 @@ async fn already_admitted_operation_settlement_and_runtime_output_survive_parent
             &ready.id,
             3,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             crate::now_rfc3339(),
         )
         .await

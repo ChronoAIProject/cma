@@ -250,6 +250,10 @@ impl Operator {
         if !truncated {
             seen.retain(|work| scan.candidates.iter().any(|c| &c.binding.head_work == work));
         }
+        if self.journal.external_outcomes.is_some() {
+            metrics::gauge!(crate::telemetry::external_outcome::LAST_SUCCESS)
+                .set(self.partitions.membership.now_seconds() as f64);
+        }
         Ok(())
     }
 }

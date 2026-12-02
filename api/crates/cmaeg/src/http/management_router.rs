@@ -14,6 +14,7 @@ use crate::http::{self, problems::protocol_headers};
 
 pub fn management_router(state: ManagementState) -> Router {
     Router::new()
+        .merge(http::effective_config::routes())
         .merge(crate::github::http::routes())
         .route(
             "/v1/channels/{channel_id}/partition",
@@ -67,6 +68,10 @@ pub fn management_router(state: ManagementState) -> Router {
             get(get_channel).put(update_channel).delete(delete_channel),
         )
         .merge(http::profile_revisions::routes())
+        .route(
+            "/v1/channels/{channel_id}/configuration-view",
+            get(http::configuration_view::read),
+        )
         .route("/v1/channels/{channel_id}/test", post(test_channel))
         .route(
             "/v1/channels/{channel_id}/sources/{source_index}/test",

@@ -56,14 +56,16 @@ export function SettingCard({
 }) {
   const [editing, setEditing] = useState(false);
   const [showItems, setShowItems] = useState(false);
-  const headerRef = useRef<HTMLElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
   const restoreEditFocus = useRef(false);
   const heading = 'setting-' + setting.id;
-  const focusEditor = useCallback((editor: HTMLDivElement | null) => editor?.focus(), []);
+  const focusEditor = useCallback((editor: HTMLDivElement | null) => {
+    editor?.focus();
+  }, []);
   useLayoutEffect(() => {
     if (editing || !restoreEditFocus.current) return;
     restoreEditFocus.current = false;
-    headerRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    editButtonRef.current?.focus();
   }, [editing]);
   const cancel = () => {
     if (disabled || !onCancel) return;
@@ -73,7 +75,7 @@ export function SettingCard({
   };
   return (
     <section className="operator-setting-card" aria-labelledby={heading}>
-      <header ref={headerRef}>
+      <header>
         <div>
           <h3 id={heading} tabIndex={-1}>
             {setting.title}
@@ -82,6 +84,7 @@ export function SettingCard({
         </div>
         {children != null && !editing && (
           <Button
+            ref={editButtonRef}
             variant="outline"
             size="sm"
             disabled={disabled}
@@ -134,15 +137,28 @@ export function SettingCard({
           ref={focusEditor}
           tabIndex={-1}
           onKeyDown={(event) => {
-            if (event.key !== 'Escape' || !onCancel || disabled) return;
+            if (
+              event.key !== 'Escape' ||
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              !onCancel ||
+              disabled
+            )
+              return;
             event.preventDefault();
+            event.stopPropagation();
             cancel();
           }}
         >
           {children}
           {showCancel && onCancel ? (
             <div className="operator-actions">
-              <Button variant="outline" disabled={disabled} onClick={cancel}>
+              <Button
+                variant="outline"
+                disabled={disabled}
+                aria-label={'Cancel ' + setting.title}
+                onClick={cancel}
+              >
                 Cancel
               </Button>
             </div>

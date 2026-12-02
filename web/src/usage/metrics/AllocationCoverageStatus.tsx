@@ -9,15 +9,17 @@ import {
 export function AllocationCoverageStatus({
   value,
   scope,
+  context,
 }: {
   readonly value: AllocationCoverageEvidence;
   readonly scope: AllocationScope;
+  readonly context?: string;
 }) {
   const history = allocationCoverage(value, scope);
   return (
     <div className="usage-allocation-coverage">
       <details>
-        <summary>
+        <summary aria-label={context ? `${history.label} for ${context}` : undefined}>
           <Badge tone={history.coverage === 'complete' ? 'neutral' : 'warning'} wrap>
             {history.label}
           </Badge>

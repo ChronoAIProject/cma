@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
 import { SpendField } from './SpendField';
 import { OwnerPolicyFields } from './OwnerPolicyFields';
 import { OwnerOverridesEditor, RequestModelsEditor } from './SpendPolicyLists';
+import type { SettingEditor } from './settingsEditors';
 import {
   blankOwner,
   blankPlatform,
@@ -13,7 +14,10 @@ import {
   spendBudget,
   type SpendBudget,
 } from './spendBudget';
-import type { SpendErrors } from './spendValidation';
+import type { ChangeSpendBudget, SpendErrors } from './spendValidation';
+
+export type CancelableSpendSection =
+  'spend_controls' | 'platform_period' | 'owner_overrides' | 'request_models';
 
 function PlatformPeriodEditor({
   budget,
@@ -24,7 +28,7 @@ function PlatformPeriodEditor({
   readonly budget: SpendBudget;
   readonly disabled: boolean;
   readonly errors: SpendErrors;
-  readonly onChange: (budget: SpendBudget) => void;
+  readonly onChange: ChangeSpendBudget;
 }) {
   const fieldsRef = useRef<HTMLDivElement>(null);
   const focusFields = useRef(false);
@@ -61,10 +65,10 @@ function PlatformPeriodEditor({
             error={errors[`platform.${key}`]}
             numeric
             onChange={(value) =>
-              onChange({
-                ...budget,
-                platform: { ...budget.platform!, [key]: exactAmount(value) },
-              })
+              onChange(
+                { ...budget, platform: { ...budget.platform!, [key]: exactAmount(value) } },
+                `platform.${key}`,
+              )
             }
           />
         );
@@ -79,7 +83,10 @@ function PlatformPeriodEditor({
           disabled={disabled}
           error={errors[`platform.${key}`]}
           onChange={(value) =>
-            onChange({ ...budget, platform: { ...budget.platform!, [key]: value } })
+            onChange(
+              { ...budget, platform: { ...budget.platform!, [key]: value } },
+              `platform.${key}`,
+            )
           }
         />
       ))}
@@ -96,7 +103,7 @@ export function spendEditors({
   platformWritesAvailable,
   errors,
   onChange,
-  onCancelPlatformPeriod,
+  onCancelSection,
 }: {
   readonly value: unknown;
   readonly persisted?: SpendBudget;
@@ -105,12 +112,9 @@ export function spendEditors({
   readonly requestWritesAvailable: boolean;
   readonly platformWritesAvailable: boolean;
   readonly errors: SpendErrors;
-  readonly onChange: (budget: SpendBudget) => void;
-  readonly onCancelPlatformPeriod?: (budget: SpendBudget) => void;
-}): Record<
-  string,
-  { editor?: ReactNode; readOnly?: string; onCancel?: () => void; showCancel?: boolean }
-> {
+  readonly onChange: ChangeSpendBudget;
+  readonly onCancelSection?: (section: CancelableSpendSection, budget: SpendBudget) => void;
+}): Record<string, SettingEditor> {
   const budget = spendBudget(value);
   const unavailable = 'This server does not expose the supported spend-controls configuration.';
   const readOnly = writesAvailable
@@ -128,9 +132,19 @@ export function spendEditors({
       ].map((key) => [key, { readOnly: unavailable }]),
     );
 
+  const requestEditable = writesAvailable && requestWritesAvailable;
   return {
     spend_controls: {
       readOnly,
+      showCancel: writesAvailable,
+      onCancel:
+        writesAvailable && onCancelSection
+          ? () =>
+              onCancelSection(
+                'spend_controls',
+                persisted ? { ...budget, enabled: persisted.enabled } : budget,
+              )
+          : undefined,
       editor: (
         <>
           <label className="operator-switch">
@@ -162,12 +176,12 @@ export function spendEditors({
       ),
       showCancel: persisted?.platform === undefined && budget.platform !== undefined,
       onCancel:
-        persisted?.platform === undefined && onCancelPlatformPeriod
+        persisted?.platform === undefined && onCancelSection
           ? () => {
               if (!budget.platform) return;
               const next = { ...budget };
               delete next.platform;
-              onCancelPlatformPeriod(next);
+              onCancelSection('platform_period', next);
             }
           : undefined,
     },
@@ -195,13 +209,16 @@ export function spendEditors({
                     error={errors[`platform.cloud.${key}`]}
                     numeric
                     onChange={(value) =>
-                      onChange({
-                        ...budget,
-                        platform: {
-                          ...budget.platform!,
-                          cloud: { ...budget.platform!.cloud!, [key]: exactAmount(value) },
+                      onChange(
+                        {
+                          ...budget,
+                          platform: {
+                            ...budget.platform!,
+                            cloud: { ...budget.platform!.cloud!, [key]: exactAmount(value) },
+                          },
                         },
-                      })
+                        `platform.cloud.${key}`,
+                      )
                     }
                   />
                 );
@@ -236,7 +253,7 @@ export function spendEditors({
             path="default_policy"
             disabled={disabled}
             errors={errors}
-            onChange={(default_policy) => onChange({ ...budget, default_policy })}
+            onChange={(default_policy, field) => onChange({ ...budget, default_policy }, field)}
           />
           <Button
             disabled={disabled}
@@ -256,6 +273,15 @@ export function spendEditors({
     },
     owner_overrides: {
       readOnly,
+      showCancel: writesAvailable,
+      onCancel:
+        writesAvailable && onCancelSection
+          ? () =>
+              onCancelSection('owner_overrides', {
+                ...budget,
+                owners: structuredClone(persisted?.owners ?? []),
+              })
+          : undefined,
       editor: (
         <OwnerOverridesEditor
           budget={budget}
@@ -271,6 +297,19 @@ export function spendEditors({
         (!requestWritesAvailable
           ? 'Saving request models is not available yet. Current models remain readable.'
           : undefined),
+      showCancel: requestEditable,
+      onCancel:
+        requestEditable && onCancelSection
+          ? () => {
+              const next = { ...budget };
+              if (persisted && Object.hasOwn(persisted, 'request_models')) {
+                next.request_models = structuredClone(persisted.request_models);
+              } else {
+                delete next.request_models;
+              }
+              onCancelSection('request_models', next);
+            }
+          : undefined,
       editor: (
         <RequestModelsEditor
           budget={budget}

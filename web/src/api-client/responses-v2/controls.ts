@@ -1,6 +1,14 @@
 import type { ResolvedConfig } from '../config.js';
-import { ProtocolError, ValidationError } from '../errors.js';
-import type { OperationOptions } from '../http.js';
+import { ApiError, ProtocolError, ValidationError } from '../errors.js';
+import {
+  errorFromBody,
+  readJsonBody,
+  readText,
+  requireSuccess,
+  send,
+  withDeadline,
+  type OperationOptions,
+} from '../http.js';
 import { input, read, segment, type CommandOptions } from '../resources.js';
 import {
   controlIdentifier,
@@ -65,12 +73,35 @@ export async function lookupControlReceipt(
 ) {
   const route = `${path(agent, response)}/lookup`;
   const intent = v2ControlReceiptRequest(input(v2ControlReceiptRequest, body));
-  const result = await read(config, route, v2ControlReceiptObservation, {
+  const request = {
     ...options,
     method: 'POST',
     body: intent,
     headers: controlKeyHeaders(options?.idempotencyKey),
-    cache: 'no-store',
+    cache: 'no-store' as const,
+  };
+  const result = await withDeadline(config, options, async (signal, requestId) => {
+    const { response: reply, metadata } = await send(config, route, request, signal, requestId);
+    // Older routers return an empty 404 for the absent lookup route.
+    if (reply.status === 404 && !reply.headers.has('content-type')) {
+      const text = await readText(reply, signal);
+      if (text === '')
+        throw new ApiError(
+          404,
+          'The control receipt lookup is unavailable.',
+          undefined,
+          metadata.requestId,
+        );
+      let problem: unknown;
+      try {
+        problem = JSON.parse(text);
+      } catch {
+        throw new ProtocolError('Control receipt lookup returned an invalid 404');
+      }
+      throw errorFromBody(reply, problem, metadata.requestId);
+    }
+    await requireSuccess(reply, 200, signal, metadata.requestId);
+    return v2ControlReceiptObservation(await readJsonBody(reply, signal));
   });
   if (result.state === 'admitted') requireOriginalTarget(result.control, agent, response, intent);
   return result;

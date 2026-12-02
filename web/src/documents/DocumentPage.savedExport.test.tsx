@@ -33,6 +33,7 @@ it('leaves the export action absent by default and makes no extra reads', async 
   page(api);
   await screen.findByRole('textbox', { name: 'Document content' });
   expect(screen.queryByRole('button', { name: /Export/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Keep a downloaded copy/)).not.toBeInTheDocument();
   expect(api.read).toHaveBeenCalledOnce();
   expect(api.source).toHaveBeenCalledOnce();
 });
@@ -44,6 +45,7 @@ it.each([{ access: 'read' }, { access: 'comment' }, { owner_subject: 'another-ow
     page(client({ read: vi.fn().mockResolvedValue({ ...view, ...change }) }));
     await screen.findByRole('textbox', { name: 'Document content' });
     expect(screen.queryByRole('button', { name: /Export/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Keep a downloaded copy/)).not.toBeInTheDocument();
   },
 );
 
@@ -70,7 +72,11 @@ it('exports freshly authorized saved content while preserving the unsaved draft 
   const before = documentDraft('owner', id);
   const storageWrite = vi.spyOn(Storage.prototype, 'setItem');
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  fireEvent.click(screen.getByRole('button', { name: 'Export saved JSON' }));
+  const action = screen.getByRole('button', { name: 'Export saved document (JSON)' });
+  expect(action).toHaveAccessibleDescription(
+    'Includes the latest saved Markdown and its SHA-256 checksum. Keep a downloaded copy for access after deletion.',
+  );
+  fireEvent.click(action);
   await vi.waitFor(() => expect(createObjectURL).toHaveBeenCalledOnce());
   const blob: Blob = createObjectURL.mock.calls[0]![0];
   const text = await new Promise<string>((resolve, reject) => {
@@ -115,7 +121,7 @@ it.each([
     await screen.findByRole('textbox', { name: 'Document content' });
     if (loss instanceof DocumentError) vi.mocked(api.read).mockRejectedValueOnce(loss);
     else vi.mocked(api.read).mockResolvedValueOnce({ ...view, ...loss });
-    fireEvent.click(screen.getByRole('button', { name: 'Export saved JSON' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Export saved document (JSON)' }));
     expect(await screen.findByRole('alert')).not.toHaveTextContent('Denied with private context');
     expect(screen.queryByRole('textbox', { name: 'Document content' })).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Document title' })).not.toBeInTheDocument();
@@ -141,9 +147,9 @@ it('allows one export at a time and cancels an in-flight source read on unmount'
         finish = resolve;
       }),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Export saved JSON' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Export saved document (JSON)' }));
   const button = screen.getByRole('button', { name: 'Exporting saved JSON…' });
-  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(button);
   await waitFor(() => expect(finish).toBeDefined());
   expect(api.read).toHaveBeenCalledTimes(2);
@@ -181,11 +187,11 @@ it.each([
       .mockResolvedValueOnce(view)
       .mockRejectedValueOnce(new DocumentError('Metadata unavailable', 503));
   }
-  fireEvent.click(screen.getByRole('button', { name: 'Export saved JSON' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Export saved document (JSON)' }));
   const download = await screen.findByRole('button', { name: 'Download draft' });
   expect(createObjectURL).not.toHaveBeenCalled();
   expect(api.read).toHaveBeenCalledTimes(reads);
-  expect(screen.getByRole('button', { name: 'Export saved JSON' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Export saved document (JSON)' })).toBeEnabled();
   expect(documentDraft('owner', id)?.markdown).toBe('# Recover this draft');
   vi.useFakeTimers();
   fireEvent.click(download);
@@ -197,9 +203,14 @@ it.each([
   expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:saved-document');
 });
 
-it.each([401, 403, 404])(
-  'handles a %s during the source read when access is lost, then allows a fresh reload',
-  async (status) => {
+it.each([
+  { status: 401, movedFocus: false },
+  { status: 403, movedFocus: false },
+  { status: 404, movedFocus: false },
+  { status: 403, movedFocus: true },
+])(
+  'allows a fresh reload after source access is lost ($status, moved focus: $movedFocus)',
+  async ({ status, movedFocus }) => {
     const createObjectURL = exportBrowser();
     const api = client();
     page(api);
@@ -213,8 +224,12 @@ it.each([401, 403, 404])(
           revoke = reject;
         }),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Export saved JSON' }));
+    const exportButton = screen.getByRole('button', { name: 'Export saved document (JSON)' });
+    exportButton.focus();
+    fireEvent.click(exportButton);
     await waitFor(() => expect(revoke).toBeDefined());
+    const back = screen.getByRole('button', { name: 'Back to artifacts' });
+    if (movedFocus) back.focus();
     if (status === 404) {
       vi.mocked(api.read).mockRejectedValueOnce(
         new DocumentError('Document no longer available', 404, 'document_not_found'),
@@ -228,11 +243,13 @@ it.each([401, 403, 404])(
     expect(screen.queryByRole('button', { name: /Export/ })).not.toBeInTheDocument();
     expect(documentDraft('owner', id)).toBeUndefined();
     expect(createObjectURL).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Reload latest' }));
+    const reload = screen.getByRole('button', { name: 'Reload latest' });
+    expect(movedFocus ? back : reload).toHaveFocus();
+    fireEvent.click(reload);
     expect(await screen.findByRole('textbox', { name: 'Document content' })).toHaveValue(
       '# Original',
     );
-    expect(screen.getByRole('button', { name: 'Export saved JSON' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Export saved document (JSON)' })).toBeEnabled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(api.read).toHaveBeenCalledTimes(status === 404 ? 4 : 3);
   },
@@ -251,7 +268,7 @@ it.each(['metadata', 'source'] as const)(
 
     const exportSource = deferred<DocumentSource>();
     vi.mocked(api.source).mockReturnValueOnce(exportSource.promise);
-    fireEvent.click(screen.getByRole('button', { name: 'Export saved JSON' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Export saved document (JSON)' }));
     await waitFor(() => expect(api.source).toHaveBeenCalledTimes(2));
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -312,17 +329,17 @@ it.each([
   }
   fetcher.mockResolvedValueOnce(Response.json({ ...view, ...authority }));
   vi.stubGlobal('fetch', fetcher);
-  page(documentsClient({ shareRecipients: vi.fn() }));
+  page(documentsClient({ shareRecipients: vi.fn(), quota: vi.fn() }));
 
   const editor = await screen.findByRole('textbox', { name: 'Document content' });
   fireEvent.change(editor, { target: { value: '# Recoverable draft' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Export saved JSON' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Export saved document (JSON)' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'The saved document could not be exported',
   );
   expect(editor).toHaveValue('# Recoverable draft');
   expect(screen.getByRole('button', { name: 'Download draft' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Export saved JSON' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Export saved document (JSON)' })).toBeEnabled();
   expect(documentDraft('owner', id)?.markdown).toBe('# Recoverable draft');
   expect(createObjectURL).not.toHaveBeenCalled();
   expect(fetcher).toHaveBeenCalledTimes(recheck ? 5 : 3);

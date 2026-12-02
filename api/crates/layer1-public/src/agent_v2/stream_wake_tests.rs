@@ -35,7 +35,7 @@ async fn publish(open: &Following, text: &str) {
             &open.header.id,
             open.header.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            AgentRuntimeUpdate::Said(
+            &AgentRuntimeUpdate::Said(
                 serde_json::from_value(serde_json::json!({
                     "sessionUpdate":"agent_message_chunk", "messageId":"wake-live",
                     "content":{"type":"text","text":text}
@@ -159,7 +159,7 @@ async fn local_commit_wakes_before_fallback_and_precedes_stale_live() {
             &open.header.id,
             1,
             &mut AgentMessageAssembly::default(),
-            AgentRuntimeUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &AgentRuntimeUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             "2026-09-16T00:00:00Z".into(),

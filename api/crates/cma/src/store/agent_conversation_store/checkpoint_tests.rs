@@ -18,6 +18,8 @@ mod failpoints;
 mod measurement;
 #[path = "checkpoint_recorder_tests.rs"]
 mod recorder;
+#[path = "retained_effect_mongo_tests.rs"]
+mod retained_effect;
 #[path = "checkpoint_snapshot_tests.rs"]
 mod snapshot;
 

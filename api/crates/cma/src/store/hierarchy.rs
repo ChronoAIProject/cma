@@ -211,7 +211,25 @@ impl HierarchyReadStore for MongoSandboxStore {
         &self,
         id: &SandboxId,
     ) -> Result<Option<layer2_core::sandbox::SandboxDetailRecord>, SandboxStoreError> {
-        if !self.sandbox_agent_projection {
+        let projection =
+            self.runtime_policy
+                .as_deref()
+                .map_or(self.sandbox_agent_projection, |policy| {
+                    crate::runtime_policy::enabled(
+                        policy,
+                        cma_runtime_policy::RuntimeSwitchKey::SandboxAgentProjection,
+                    )
+                });
+        self.read_sandbox_detail_with_projection(id, projection)
+            .await
+    }
+
+    async fn read_sandbox_detail_with_projection(
+        &self,
+        id: &SandboxId,
+        projection: bool,
+    ) -> Result<Option<layer2_core::sandbox::SandboxDetailRecord>, SandboxStoreError> {
+        if !projection {
             return self
                 .read_sandbox_hierarchy(id)
                 .await

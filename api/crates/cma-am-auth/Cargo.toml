@@ -9,6 +9,7 @@ publish.workspace = true
 test-support = ["tokio/test-util", "tracing-subscriber/json"]
 
 [dependencies]
+cma-runtime-policy = { workspace = true }
 cma-service-auth = { path = "../cma-service-auth" }
 base64 = { workspace = true }
 bson = "3"

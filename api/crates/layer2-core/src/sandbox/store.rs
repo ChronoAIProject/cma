@@ -24,7 +24,7 @@ pub use service_traits::*;
 mod agent;
 pub use agent::AgentStore;
 mod agent_log;
-pub use agent_log::{AgentLogFinalAnswer, AgentLogStore};
+pub use agent_log::{breaks_answer_turn, AgentLogFinalAnswer, AgentLogStore};
 #[cfg(any(test, feature = "test-support"))]
 pub mod agent_log_contract;
 mod agent_response_log;
@@ -50,7 +50,8 @@ mod agent_control;
 mod agent_restart;
 pub use agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
-    AgentRestartTeardown, AgentRestartTeardownPublication, AgentRestartWork,
+    AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
+    AgentRestartWork,
 };
 mod background_checkpoint;
 pub use agent_control::{
@@ -61,11 +62,11 @@ mod agent_reads;
 pub use agent_reads::{AgentReadQueryStore, AgentRetainedOutputCapture};
 mod reconciliation;
 pub use reconciliation::{
-    apply_sandbox_runtime_loss, precheck_runtime_loss_agents, precheck_sandbox_runtime_loss,
-    retirement_debt_is_local, validate_sandbox_runtime_loss_request, ReconciliationHomeReservation,
-    ReconciliationSandbox, SandboxReconciliationStore, SandboxRuntimeLossAgentMutation,
-    SandboxRuntimeLossApplication, SandboxRuntimeLossMutation, SandboxRuntimeLossOutcome,
-    SandboxRuntimeLossRequest,
+    apply_sandbox_runtime_loss, is_native_retirement_sandbox, precheck_runtime_loss_agents,
+    precheck_sandbox_runtime_loss, retirement_debt_is_local, validate_sandbox_runtime_loss_request,
+    ReconciliationHomeReservation, ReconciliationSandbox, SandboxReconciliationStore,
+    SandboxRuntimeLossAgentMutation, SandboxRuntimeLossApplication, SandboxRuntimeLossMutation,
+    SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
 };
 mod channel_usage;
 pub use channel_usage::{
@@ -143,9 +144,9 @@ mod retired_cleanup;
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
 pub use agent_work_prepared_pair::is_prepared_agent_replay_pair;
 pub use agent_work_validation::{
-    missing_runtime_stop_is_eligible, retiring_sandbox_process_is_absent,
-    validate_agent_work_mutation, validate_agent_work_mutation_with_sandbox,
-    validate_agent_workspace_binding,
+    missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
+    retiring_sandbox_process_is_absent, validate_agent_work_mutation,
+    validate_agent_work_mutation_with_sandbox, validate_agent_workspace_binding,
 };
 pub use retired_cleanup::{
     retired_sandbox_cleanup_is_absent, validate_retired_initial_worktree_cleanup,
@@ -435,6 +436,7 @@ struct State {
     #[cfg(test)]
     expected_recovery_release: Option<layer3_adapter::ReleasedRuntime>,
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
+    runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
     worktrees: HashMap<WorktreeId, Worktree>,

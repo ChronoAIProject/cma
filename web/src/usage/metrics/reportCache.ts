@@ -32,6 +32,7 @@ export interface ReportEntry {
   refreshReportId?: string;
   lastStarted: number;
   completedAt: number;
+  settledCount: number;
   attempted: boolean;
   authorityBlocked: boolean;
   inFlight?: Promise<void>;
@@ -161,6 +162,7 @@ export function entryFor(api: MetricsClient, key: string, owner: string): Report
       initialPending: false,
       lastStarted: 0,
       completedAt: 0,
+      settledCount: 0,
       attempted: false,
       authorityBlocked: false,
       listeners: new Set(),

@@ -220,6 +220,33 @@ impl SandboxAdapter for Files {
             sha256: digest(&bytes),
         })
     }
+    async fn rename_agent_file(
+        &self,
+        handle: &RuntimeHandle,
+        request: &AgentFileRenameRequest,
+    ) -> Result<AgentFileRenameReceipt> {
+        self.check(
+            handle,
+            &request.sandbox_id,
+            request.runtime_generation,
+            &request.boot_id,
+            &request.path,
+            request.owner_access,
+        )?;
+        assert!(request.valid_paths());
+        let mut files = self.entries.lock().unwrap();
+        if files.contains_key(&request.new_path) {
+            return Err(AdapterError::Rejected(
+                "file_name_taken: destination already exists".into(),
+            ));
+        }
+        let content = files.remove(&request.path).ok_or_else(missing)?;
+        files.insert(request.new_path.clone(), content);
+        Ok(AgentFileRenameReceipt {
+            path: request.path.clone(),
+            new_path: request.new_path.clone(),
+        })
+    }
     async fn delete_agent_file(
         &self,
         handle: &RuntimeHandle,

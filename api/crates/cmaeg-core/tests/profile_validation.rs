@@ -268,6 +268,64 @@ fn rejects_non_https_or_overlong_profile_mcp_urls() {
 }
 
 #[test]
+fn rejects_mcp_urls_without_an_explicit_valid_https_host() {
+    for url in [
+        "https://",
+        "https:///path",
+        "https://?query=1",
+        "https://#fragment",
+        "https:// /path",
+        "https://user@/path",
+        "https://@tools.example/mcp",
+        "https://:443/path",
+        "https://tools.example:65536/mcp",
+        "https://tools.example/\tmcp",
+        "https://\\tools.example/mcp",
+        "https://a..b/mcp",
+        "https://-bad.example/mcp",
+        "https://[invalid]/mcp",
+    ] {
+        let mut value = profile();
+        value["context"]["mcp_servers"][0]["url"] = json!(url);
+        let error = validate(value).expect_err(url);
+        assert_eq!(error.pointer, "/context/mcp_servers/0/url", "{url}");
+        assert!(error.message.contains("absolute HTTPS URL"), "{error}");
+    }
+}
+
+#[test]
+fn accepts_absolute_https_mcp_urls() {
+    for url in [
+        "https://tools.example",
+        "https://tools.example:8443/mcp?mode=stream#section",
+        "https://192.0.2.1/mcp",
+        "https://[2001:db8::1]:8443/mcp",
+        "https://tools.example./mcp",
+        "https://münchen.example/mcp",
+    ] {
+        let mut value = profile();
+        value["context"]["mcp_servers"][0]["url"] = json!(url);
+        validate(value).unwrap_or_else(|error| panic!("{url}: {error}"));
+    }
+}
+
+#[test]
+fn retained_channel_profiles_can_be_read_and_repaired() {
+    let mut channel: ChannelDefinition =
+        serde_json::from_str(include_str!("fixtures/channel.json")).unwrap();
+    channel.profile = serde_json::from_value(profile()).unwrap();
+    channel.profile.context.mcp_servers[0].url = "https://".into();
+    channel.profile_digest = channel.profile.digest();
+    channel.validate().unwrap();
+    assert_eq!(
+        channel.profile.validate().unwrap_err().pointer,
+        "/context/mcp_servers/0/url"
+    );
+    channel.profile.context.mcp_servers[0].url = "https://tools.example/mcp".into();
+    channel.profile.validate().unwrap();
+}
+
+#[test]
 fn rejects_unknown_fields_in_nested_profile_contracts() {
     for pointer in [
         "",
