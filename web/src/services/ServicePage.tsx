@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Fragment, useCallback, useState, type ReactNode } from 'react';
 import { isServiceDenial, useServiceSession } from '../data/services/adapter';
 import { Alert } from '../ui/Alert';
@@ -133,7 +134,7 @@ export function ServicePage({
           />
         </section>
       ) : state.error ? null : (
-        <p role="status">Opening {name}…</p>
+        <AsyncStatus kind="loading" message={`Opening ${name}…`} />
       )}
     </>
   );
