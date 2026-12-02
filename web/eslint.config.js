@@ -3,6 +3,10 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import requireActionHandle, { actionEntries } from './scripts/eslint/require-action-handle.mjs';
+import {
+  migrationRules,
+  migratedDirectoryConfig,
+} from './scripts/eslint/migrated-ui-contracts.mjs';
 import { noWireEnumInUi } from './scripts/no-wire-enum-in-ui.mjs';
 
 const manualFieldAria = 'JSXAttribute[name.name=/^aria-(invalid|describedby)$/]';
@@ -10,6 +14,7 @@ const fieldBindingMessage = 'Spread the FormField binding onto the validated con
 const uiContracts = {
   rules: {
     'no-wire-enum-in-ui': noWireEnumInUi,
+    ...migrationRules,
     'no-local-focus-recovery': {
       meta: {
         type: 'problem',
@@ -45,10 +50,14 @@ const uiContracts = {
   },
 };
 
+// Add source globs here when a business directory has adopted the shared primitives.
+const migratedDirectoryFiles = [];
+
 export default tseslint.config(
   { ignores: ['dist', 'node_modules', 'coverage'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  { plugins: { 'ui-contracts': uiContracts } },
   {
     /*
      * Build-time scripts run in node, and the callbacks they hand to a browser
@@ -141,9 +150,9 @@ export default tseslint.config(
       'src/shell/ManagerNavigation.tsx',
       'src/shell/NavigationFilters.tsx',
     ],
-    plugins: { 'ui-contracts': uiContracts },
     rules: { 'ui-contracts/no-local-focus-recovery': 'error' },
   },
+  ...migratedDirectoryConfig(migratedDirectoryFiles),
   {
     files: [
       'src/agent/StreamEntry.tsx',
@@ -155,7 +164,6 @@ export default tseslint.config(
       'src/usage/metrics/MetricSummary.tsx',
     ],
     languageOptions: { parserOptions: { projectService: true } },
-    plugins: { 'ui-contracts': uiContracts },
     rules: { 'ui-contracts/no-wire-enum-in-ui': 'error' },
   },
   {
