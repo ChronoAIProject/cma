@@ -19,8 +19,9 @@ use layer3_adapter::wire::v4::{
 };
 
 pub(super) fn due(agent: &Agent) -> SystemTime {
-    SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&agent.work.ready_at).unwrap())
+    mongodb::bson::DateTime::parse_rfc3339_str(&agent.work.ready_at)
+        .unwrap()
+        .to_system_time()
 }
 
 pub(super) async fn prepare_control(

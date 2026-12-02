@@ -8,6 +8,7 @@ use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use layer2_core::sandbox::agent_io::{AgentCommandStore as _, AgentResponseStatus};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::{AgentTitle, AgentTitleStore, SetAgentTitleOutcome};
 use mongodb::{
     bson::{doc, Document},
     options::ClientOptions,
@@ -227,15 +228,17 @@ async fn completed_open_recovery_preserves_first_message_and_owner_title() {
         mut duplicate_open,
         attempt,
     } = Opening::hold(&fixture, agent).await;
-    let mut changed = harness.stored(&agent.id).await;
-    let revision = changed.revision;
-    changed.revision += 1;
-    changed.title = Some("Owner title".into());
-    harness
-        .store
-        .save_agent(revision, changed.clone())
-        .await
-        .unwrap();
+    let title = AgentTitle::new("Owner title").unwrap();
+    assert_eq!(
+        harness
+            .store
+            .set_user_agent_title(&agent.id, &title, layer2_core::now_rfc3339())
+            .await
+            .unwrap(),
+        SetAgentTitleOutcome::Set
+    );
+    let changed = harness.stored(&agent.id).await;
+    assert_eq!(changed.title.as_deref(), Some(title.as_str()));
     release.send(()).unwrap();
     let outcome = attempt.await.unwrap();
     let observed = harness.stored(&agent.id).await;

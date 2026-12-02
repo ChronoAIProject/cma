@@ -79,6 +79,7 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
     for read_ms in [0, 200, 2_100, 30_000] {
         let (fixture, receiver) = scoped_receiver().await;
         let harness = &fixture.harness;
+        harness.backend.record_receiver_observations();
         let (admitted, command_id) =
             pending_startup_command(&fixture, "desktop-retry-boundary").await;
         let original_command = harness
@@ -98,7 +99,20 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
             Duration::from_millis(read_ms),
         );
         let before = mongodb::bson::DateTime::now().timestamp_millis();
-        fixture.run(&candidate).await;
+        let outcome = tokio::select! {
+            outcome = fixture.run(&candidate) => outcome,
+            _ = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(
+                        layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+                    )).await;
+                    tokio::try_join!(
+                        fixture.coordinator.maintain(),
+                        fixture.coordinator.renew_tracked_lifecycle_leases(),
+                    ).unwrap();
+                }
+            } => unreachable!("ownership maintenance runs until startup returns"),
+        };
         let after = mongodb::bson::DateTime::now().timestamp_millis();
         let retry = harness.stored(&admitted.id).await;
         let pending = fixture.lease(&admitted.id).await;
@@ -106,7 +120,12 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
             .unwrap()
             .timestamp_millis();
         assert_eq!(retry.status, AgentStatus::Starting);
-        assert_eq!(retry.work.attempts, 1);
+        assert_eq!(
+            retry.work.attempts,
+            1,
+            "delay={read_ms}ms, outcome={outcome:?}, Open calls={}, lease={pending:?}",
+            receiver.count(ReceiverEffect::Open)
+        );
         assert_eq!(pending.op_id, claimed.op_id);
         assert_eq!(pending.originating_fence(), claimed.originating_fence());
         assert_eq!(pending.deadline_at_ms, claimed.deadline_at_ms);
@@ -260,6 +279,7 @@ async fn unavailable_open_keeps_the_first_message_queued_until_successful_retry(
     let connection = RetainedConnectionFixture::from_scope(scope);
     let fixture = &connection.scope;
     let harness = &fixture.harness;
+    harness.backend.record_receiver_observations();
     let (agent, command_id) = pending_startup_command(fixture, "retry-open").await;
     let candidate = fixture.candidate(&agent.id).await;
     let original = fixture.lease(&agent.id).await;

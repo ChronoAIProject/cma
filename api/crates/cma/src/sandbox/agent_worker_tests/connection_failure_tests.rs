@@ -237,9 +237,18 @@ async fn retained_after_metadata() -> (
     let fixture = super::connection_recovery_cases::RetainedConnectionFixture::from_scope(scope);
     let harness = &fixture.scope.harness;
     let ready = fixture.ready("retained-metadata").await;
-    harness
-        .updates
-        .record_update(
+    let owner = fixture
+        .scope
+        .coordinator
+        .acquire_target(&layer2_core::agent_ownership::AgentPlacementTarget {
+            agent_id: ready.id.clone(),
+            sandbox_id: ready.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    owner
+        .run(harness.updates.record_update(
             &ready.id,
             ready.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
@@ -249,8 +258,9 @@ async fn retained_after_metadata() -> (
                 ]),
             )),
             layer2_core::now_rfc3339(),
-        )
+        ))
         .await
+        .unwrap()
         .unwrap();
     let updated = harness.stored(&ready.id).await;
     assert!(updated.revision > ready.revision);
