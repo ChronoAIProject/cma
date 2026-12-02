@@ -68,7 +68,7 @@ async fn refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_re
                 MajorOpKind::UpdateSandboxImage
             );
             assert!(current.runtime_update_request().unwrap().failure.is_none());
-            assert_eq!(fixture.context(&admitted.id).await.attempt, attempt + 1);
+            assert_eq!(fixture.retry_state(&admitted.id).await.0, attempt + 1);
         }
     }
     let parked = fixture.stored(&admitted.id).await;
@@ -235,10 +235,20 @@ where
     let lease = reserved.in_flight_operation().unwrap().clone();
     let source = reserved.retained_home_recovery().unwrap();
     reserved.verify_revive_home(source, &lease).unwrap();
-    let generation = reserved
-        .reserve_lifecycle_runtime_generation(2, &lease.owner_member, lease.op_fence, stamp.clone())
-        .unwrap();
+    let generation = reserved.lifecycle.runtime_generation_high_water;
     assert_eq!(generation, 2);
+    assert!(reserved.lifecycle.runtime_provision.is_none());
+    // Native loss admission already allocates generation 2. Model the historical
+    // persisted reservation at that exact generation without allocating again.
+    reserved.lifecycle.runtime_provision =
+        Some(layer2_core::sandbox::SandboxRuntimeProvisionReservation {
+            operation_id: lease.op_id.clone(),
+            generation,
+        });
+    reserved.work.reset_schedule(stamp.clone());
+    reserved.updated_at = stamp.clone();
+    reserved.revision += 1;
+    reserved.validate().unwrap();
     store
         .save_sandbox(current.revision, reserved.clone())
         .await
