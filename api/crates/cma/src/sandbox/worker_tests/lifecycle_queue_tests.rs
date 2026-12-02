@@ -19,6 +19,9 @@ use layer3_adapter::{
 #[path = "lifecycle_queue_tests/b3_mongo_contract_tests.rs"]
 pub(super) mod b3_mongo_contracts;
 
+#[path = "lifecycle_queue_tests/retained_provider_fixture.rs"]
+pub(super) mod retained_provider_fixture;
+
 #[tokio::test]
 async fn reopened_agent_settlement_rechecks_promptly_without_duplicate_runtime_work() {
     for delay in [1, 60] {
