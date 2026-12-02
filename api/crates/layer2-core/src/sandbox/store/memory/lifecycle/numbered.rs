@@ -3,6 +3,7 @@ use crate::sandbox::{lifecycle::OpExecPhase, WorkspaceStatus};
 use layer3_adapter::{HomeVolumeRequest, RuntimeTransitionPermit};
 
 mod due;
+mod revive_dispatch;
 
 impl InMemorySandboxStore {
     /// Return a snapshot only while the exact executing claim can publish.
