@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ApiError, type BindingHold, type BindingHoldOverview } from '@cma/client';
-import { Button } from '../ui/Button';
-import { focusLostToDocument } from '../ui/focus';
+import { raceWithAbortSignal } from '../api-client/http';
+import { ActionButton } from '../ui/actions/ActionButton';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import type { ActionOutcome } from '../ui/actions/types';
 import type { OperatorClient } from './client';
 import './BindingHolds.css';
 
@@ -21,49 +23,58 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
   const active = useRef<AbortController | undefined>(undefined);
   const retryAt = useRef(0);
   const denied = useRef(false);
-  const refreshButtonRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
+  const statusId = useId();
+  const failureId = useId();
   const refresh = useCallback(
-    (explicit = false) => {
-      if (active.current || denied.current || Date.now() < retryAt.current) return;
+    async (explicit = false): Promise<ActionOutcome> => {
+      if (active.current || denied.current || Date.now() < retryAt.current) {
+        return { kind: 'rejected', message: 'Binding observations cannot be refreshed right now.' };
+      }
       const request = new AbortController();
       active.current = request;
       setState({ client, busy: true, explicit });
-      void client.admin.bindingHolds({ signal: request.signal, timeoutMs: 10_000 }).then(
-        (data) => {
-          if (request.signal.aborted || active.current !== request) return;
-          active.current = undefined;
-          retryAt.current = 0;
-          setState({ client, busy: false, explicit, data });
-        },
-        (error: unknown) => {
-          if (request.signal.aborted || active.current !== request) return;
-          active.current = undefined;
-          denied.current = error instanceof ApiError && [401, 403].includes(error.status);
-          retryAt.current =
-            Date.now() + (error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0);
-          setState({
-            client,
-            busy: false,
-            explicit,
-            denied: denied.current,
-            retryAt: retryAt.current,
-            error: denied.current
-              ? 'Current permission could not be confirmed. Check your account access to continue.'
-              : 'Runtime binding observations are unavailable. Refresh to check again.',
-          });
-        },
-      );
+      try {
+        const data = await raceWithAbortSignal(request.signal, () =>
+          client.admin.bindingHolds({ signal: request.signal, timeoutMs: 10_000 }),
+        );
+        request.signal.throwIfAborted();
+        retryAt.current = 0;
+        setState({ client, busy: false, explicit, data });
+        return { kind: 'succeeded', message: 'Binding observations updated.' };
+      } catch (error) {
+        if (request.signal.aborted) {
+          return { kind: 'rejected', message: 'The binding observations read was interrupted.' };
+        }
+        denied.current = error instanceof ApiError && [401, 403].includes(error.status);
+        retryAt.current = Date.now() + (error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0);
+        const message = denied.current
+          ? 'Current permission could not be confirmed. Check your account access to continue.'
+          : 'Runtime binding observations are unavailable. Refresh to check again.';
+        setState({
+          client,
+          busy: false,
+          explicit,
+          denied: denied.current,
+          retryAt: retryAt.current,
+          error: message,
+        });
+        return { kind: 'rejected', message };
+      } finally {
+        if (active.current === request) active.current = undefined;
+      }
     },
     [client],
   );
 
   useEffect(() => {
+    let current = true;
     retryAt.current = 0;
     denied.current = false;
-    restoreFocus.current = false;
-    refresh(false);
+    queueMicrotask(() => {
+      if (current) void refresh();
+    });
     return () => {
+      current = false;
       active.current?.abort();
       active.current = undefined;
     };
@@ -82,21 +93,19 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
 
   const current = state.client === client ? state : undefined;
   const data = current?.data;
-  const refreshDisabled = !current || current.busy || current.denied || waiting;
-  useLayoutEffect(() => {
-    if (!restoreFocus.current) return;
-    if (current?.denied) {
-      restoreFocus.current = false;
-      return;
-    }
-    if (refreshDisabled) return;
-    restoreFocus.current = false;
-    if (focusLostToDocument()) {
-      refreshButtonRef.current?.focus({ preventScroll: true });
-    }
-  }, [current?.denied, refreshDisabled]);
-
   const showVisibleBusy = !current || current.busy;
+  const refreshAction = useAsyncAction({
+    execute: () => refresh(true),
+    availability:
+      current?.denied || waiting
+        ? { allowed: false, reasonId: failureId }
+        : showVisibleBusy && !current?.explicit
+          ? { allowed: false, reasonId: statusId }
+          : { allowed: true },
+    pendingLabel: 'Refreshing binding observations…',
+    unknownMessage: 'The binding observations refresh did not complete.',
+    reportUnexpectedError: () => console.warn('Unexpected binding observations refresh failure.'),
+  });
   const statusAnnouncement = showVisibleBusy
     ? current?.explicit
       ? 'Refreshing binding observations…'
@@ -113,18 +122,7 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
       <header className="binding-holds__header">
         <h2>Deferred runtime bindings</h2>
         <div className="operator-actions">
-          <Button
-            ref={refreshButtonRef}
-            onClick={() => {
-              if (document.activeElement === refreshButtonRef.current) {
-                restoreFocus.current = true;
-              }
-              refresh(true);
-            }}
-            disabled={refreshDisabled}
-          >
-            Refresh binding observations
-          </Button>
+          <ActionButton action={refreshAction}>Refresh binding observations</ActionButton>
         </div>
       </header>
       <p className="operator-notice">
@@ -133,6 +131,7 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
         binding.
       </p>
       <p
+        id={statusId}
         className={showVisibleBusy ? undefined : 'sr-only'}
         role="status"
         aria-live="polite"
@@ -141,7 +140,7 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
         {statusAnnouncement}
       </p>
       {current?.error && (
-        <div className="operator-failure" role="alert">
+        <div id={failureId} className="operator-failure" role="alert">
           <p>{current.error}</p>
           {waiting && <p>Wait for the server’s retry delay before refreshing.</p>}
         </div>
