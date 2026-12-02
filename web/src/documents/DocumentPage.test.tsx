@@ -69,15 +69,16 @@ it('preserves the same unsaved editor and source baseline through preview withou
   expect(content).toHaveValue('# Unfinished draft');
   expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
   expect(screen.getByText('Switch to Edit to save')).toBeVisible();
-  expect(title).toBeDisabled();
-  expect(title).toHaveValue('Draft');
+  expect(title).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Draft', level: 1 })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   act(() => editorCallbacks.save());
   expect(update).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   expect(content).toBeEnabled();
-  expect(title).toBeEnabled();
+  expect(screen.getByRole('textbox', { name: 'Document title' })).toHaveValue('Draft');
+  expect(screen.getByRole('textbox', { name: 'Document title' })).toBeEnabled();
   expect(documentDraft('owner', id)?.sourceRevision).toBe(1);
   expect(api.source).toHaveBeenCalledTimes(1);
   expect(update).not.toHaveBeenCalled();
@@ -100,16 +101,16 @@ it('keeps a clean preview out of title focus and ignores typing and save callbac
   const content = await screen.findByRole('textbox', { name: 'Document content' });
   const title = screen.getByRole('textbox', { name: 'Document title' });
   await user.click(screen.getByRole('button', { name: 'Preview' }));
-  expect(title).toBeDisabled();
-  title.focus();
-  expect(title).not.toHaveFocus();
-  await user.type(title, 'Accidental edit');
+  expect(title).not.toBeInTheDocument();
+  const heading = screen.getByRole('heading', { name: 'Original', level: 1 });
+  heading.focus();
+  expect(heading).not.toHaveFocus();
   await user.type(content, 'Accidental edit');
   await user.click(screen.getByRole('button', { name: 'Back to artifacts' }));
   await user.tab();
   expect(screen.getByRole('button', { name: 'Edit' })).toHaveFocus();
   act(() => editorCallbacks.save());
-  expect(title).toHaveValue('Original');
+  expect(heading).toHaveTextContent('Original');
   expect(content).toHaveValue('# Original');
   expect(screen.getByRole('status')).toHaveTextContent('Saved');
   expect(documentDraft('owner', id)).toBeUndefined();
@@ -217,7 +218,9 @@ it('preserves content after a conflict and loads the latest only after explicit 
   await screen.findByText('Revision conflict');
   for (const mode of ['Preview', 'Edit']) {
     fireEvent.click(screen.getByRole('button', { name: mode }));
-    expect(screen.getByRole('textbox', { name: 'Document title' })).toBeDisabled();
+    if (mode === 'Preview')
+      expect(screen.getByRole('heading', { name: 'Original', level: 1 })).toBeVisible();
+    else expect(screen.getByRole('textbox', { name: 'Document title' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: 'Document content' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     act(() => editorCallbacks.save());
