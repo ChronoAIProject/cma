@@ -381,7 +381,7 @@ pub(super) async fn crash_before_first_prompt_write_keeps_the_original_binding()
     let authority = fixture.authority(&agent).await;
     fixture.harness.registry.detach_owner(&authority.token);
     let (entered, before_write) = tokio::sync::oneshot::channel();
-    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let (mut cancel, cancelled) = tokio::sync::oneshot::channel();
     let gate = Arc::new(Mutex::new(Some((entered, cancelled))));
     let input = ConversationInputSender::spawn(1, move |input| {
         let gate = gate.lock().unwrap().take();
@@ -439,6 +439,7 @@ pub(super) async fn crash_before_first_prompt_write_keeps_the_original_binding()
             .unwrap()
             .unwrap();
         assert!(bound.work.dispatch.is_some());
+        assert!(!cancel.is_closed());
         assert_eq!(
             fixture
                 .harness
@@ -455,7 +456,9 @@ pub(super) async fn crash_before_first_prompt_write_keeps_the_original_binding()
     .expect("bounded pause after the durable dispatch bind");
     // The worker disappeared before the proof returned. A later worker can
     // reconcile the binding, but has no durable permission to send again.
-    cancel.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), cancel.closed())
+        .await
+        .expect("the abandoned send must stop the blocked writer");
     let original = fixture
         .harness
         .store
