@@ -55,15 +55,25 @@ const channel: Channel = {
 };
 function MapFixture() {
   const [selection, select] = useState<ChannelSelection>({ kind: 'channel' });
+  const [open, setOpen] = useState(false);
   return (
     <>
       <ChannelMap
         channel={channel}
         selection={selection}
-        onSelect={select}
+        onSelect={(next) => {
+          select(next);
+          setOpen(true);
+        }}
         inspectorId="node-inspector"
       />
-      <NodeInspector id="node-inspector" channel={channel} selection={selection}>
+      <NodeInspector
+        id="node-inspector"
+        channel={channel}
+        selection={selection}
+        open={open}
+        onClose={() => setOpen(false)}
+      >
         <p>Scoped settings</p>
       </NodeInspector>
     </>
@@ -73,7 +83,7 @@ it('maps all producers and consumers with distinct identities and scoped facts w
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   const { container } = render(<MapFixture />);
-  const producers = screen.getByRole('region', { name: 'Delivery map' });
+  const producers = await screen.findByRole('region', { name: 'Delivery map' });
   const consumers = producers;
   expect(await within(producers).findAllByRole('button', { name: /^Producer:/ })).toHaveLength(5);
   expect(within(consumers).getAllByRole('button', { name: /^Consumer:/ })).toHaveLength(3);
@@ -95,6 +105,8 @@ it('maps all producers and consumers with distinct identities and scoped facts w
   expect(within(inspector).getByText('telegram-route')).toBeVisible();
   expect(within(inspector).getByText('https://gateway.example/callback')).toBeVisible();
   expect(within(inspector).queryByText('https://gateway.example/telegram')).not.toBeInTheDocument();
+  await userEvent.keyboard('{Escape}');
+  await screen.findByRole('region', { name: 'Delivery map' });
   await userEvent.click(
     within(consumers).getByRole('button', { name: /^Consumer: Nyxbot reviewer, nyxbot,/ }),
   );

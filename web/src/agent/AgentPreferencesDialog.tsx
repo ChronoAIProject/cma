@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { AgentPreferencesView, UpdateAgentPreferences } from '../api/client';
+import { useAgentPreferencesRead } from '../data/agentAuxiliary/promptAvailability';
 import { Modal } from '../ui/Modal';
 import { Input } from '../ui/Input';
 import { Button } from '../ui/Button';
@@ -38,12 +39,13 @@ function PreferencesForm({
   onClose,
 }: AgentPreferencesProps) {
   const client = useCmaClient();
+  const readPreferences = useAgentPreferencesRead(client, agentId, viewerId);
   const [initialTitle] = useState(currentTitle);
   const adapter = useMemo<
     SettingsEditorAdapter<AgentPreferencesView, string, UpdateAgentPreferences>
   >(
     () => ({
-      read: (signal) => client.readAgentPreferences!(agentId, { signal }),
+      read: readPreferences,
       update: (body, options) => client.updateAgentPreferences!(agentId, body, options),
       proposal: (view) => (mode === 'rename' ? (view.title ?? initialTitle) : view.system_prompt),
       body: (view, proposal) => ({
@@ -67,7 +69,7 @@ function PreferencesForm({
           }
         : undefined,
     }),
-    [client, agentId, mode, initialTitle, viewerId],
+    [client, agentId, mode, initialTitle, viewerId, readPreferences],
   );
   const editor = useSettingsEditor(adapter, !!client.readAgentPreferences);
   const { snapshot: preferences, intent } = editor;
