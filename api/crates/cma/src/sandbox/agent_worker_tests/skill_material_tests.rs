@@ -289,6 +289,28 @@ pub(super) fn worker_with_skills(
     fixture: &super::first_message_contention_tests::scoped_startup::Fixture,
     skills: Arc<dyn AgentSkillResolver>,
 ) -> Arc<AgentWorker> {
+    let config = AgentWorkerConfig::new(fixture.coordinator.instance_id.as_str(), DEPLOYMENT_ID);
+    scoped_worker_with_config(fixture, skills, config)
+}
+
+/// The fixture coordinator has no heartbeat task. A short durable retry keeps
+/// the real database due time within its membership lease.
+pub(super) fn worker_with_skill_retry(
+    fixture: &super::first_message_contention_tests::scoped_startup::Fixture,
+    skills: Arc<dyn AgentSkillResolver>,
+    retry_delay: Duration,
+) -> Arc<AgentWorker> {
+    let mut config =
+        AgentWorkerConfig::new(fixture.coordinator.instance_id.as_str(), DEPLOYMENT_ID);
+    config.retry_delay = retry_delay;
+    scoped_worker_with_config(fixture, skills, config)
+}
+
+fn scoped_worker_with_config(
+    fixture: &super::first_message_contention_tests::scoped_startup::Fixture,
+    skills: Arc<dyn AgentSkillResolver>,
+    config: AgentWorkerConfig,
+) -> Arc<AgentWorker> {
     use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
 
     let harness = &fixture.harness;
@@ -302,8 +324,7 @@ pub(super) fn worker_with_skills(
             updates: harness.updates.clone(),
             operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
         },
-        AgentWorkerConfig::new(fixture.coordinator.instance_id.as_str(), DEPLOYMENT_ID)
-            .with_ownership(Some(fixture.coordinator.clone())),
+        config.with_ownership(Some(fixture.coordinator.clone())),
     );
     worker
         .install_scoped_operations(

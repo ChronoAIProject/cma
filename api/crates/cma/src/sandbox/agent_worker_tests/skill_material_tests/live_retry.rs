@@ -1,5 +1,7 @@
 use super::*;
 
+const RETRY: Duration = Duration::from_secs(1);
+
 pub(super) async fn exercise_live_skill_install_replays_pinned_material_after_lost_response() {
     use super::first_message_contention_tests::scoped_startup::Fixture;
     use layer2_core::sandbox::AgentSkillInstallStatus;
@@ -46,7 +48,7 @@ pub(super) async fn exercise_live_skill_install_replays_pinned_material_after_lo
     harness
         .backend
         .lose_next_lifecycle_response(&harness.runtime, key.as_str());
-    assert!(worker_with_skills(&fixture, skills.clone())
+    assert!(worker_with_skill_retry(&fixture, skills.clone(), RETRY)
         .run_one(&ready.id, SystemTime::now())
         .await
         .unwrap());
@@ -76,7 +78,7 @@ pub(super) async fn exercise_live_skill_install_replays_pinned_material_after_lo
     ))]);
     *unavailable.locators.lock().unwrap() =
         VecDeque::from([vec![original_skill.source_url.clone()]]);
-    let worker = worker_with_skills(&fixture, unavailable.clone());
+    let worker = worker_with_skill_retry(&fixture, unavailable.clone(), RETRY);
     let target = Harness::target(&ready);
     let authority = fixture.authority(&ready).await;
     harness.registry.detach_owner(&authority.token);
@@ -99,6 +101,12 @@ pub(super) async fn exercise_live_skill_install_replays_pinned_material_after_lo
     );
     let retry_at = SystemTime::UNIX_EPOCH
         + Duration::from_secs(layer2_core::seconds_from_rfc3339(&resumed.work.ready_at).unwrap());
+    // Due selection compares the durable retry time with database time. Wait
+    // past the whole retry second instead of passing a future worker clock.
+    let due = retry_at + Duration::from_secs(1);
+    if let Ok(wait) = due.duration_since(SystemTime::now()) {
+        tokio::time::sleep(wait).await;
+    }
     assert!(worker
         .run_one(&ready.id, retry_at.max(SystemTime::now()))
         .await
