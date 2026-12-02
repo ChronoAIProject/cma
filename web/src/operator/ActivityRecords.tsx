@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import {
   ApiError,
   type ActivityAction,
@@ -145,12 +145,19 @@ export function ActivityRecords({
     reportUnexpectedError: () => console.warn('Unexpected Activity refresh failure.'),
   });
   const refresh = useRef<HTMLButtonElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const { itemRef } = useFocusRecovery({
     rootRef,
     keys: records.page?.items.map((row) => row.id) ?? [],
     fallbackRef: refresh,
   });
+  useLayoutEffect(() => {
+    // The alert can land below the visible part of the panel while Refresh keeps focus.
+    if (records.error && document.activeElement === refresh.current) {
+      controlsRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [records.error]);
   useEffect(() => {
     if (records.page !== undefined) onItemsLoaded(records.page.items);
   }, [records.page, onItemsLoaded]);
@@ -173,28 +180,30 @@ export function ActivityRecords({
       {records.page === undefined ? null : (
         <ActivityCoverageNote coverage={records.page.coverage} />
       )}
-      <RecordControls
-        {...records}
-        refresh={refreshAction}
-        refreshRef={refresh}
-        position={
-          records.page && !records.loading ? (
-            <span>
-              Page {records.pageNumber} ·{' '}
-              {count === 0
-                ? '0 records'
-                : `Records ${records.offset + 1}–${records.offset + count}`}{' '}
-              · {records.next ? 'More records available' : 'Last page'}
-            </span>
-          ) : undefined
-        }
-      />
-      {records.loading && !refreshAction.busy && (
-        <span id={loadingReason} hidden>
-          Loading records
-        </span>
-      )}
-      <FailureNotice failure={records.error} />
+      <div ref={controlsRef}>
+        <RecordControls
+          {...records}
+          refresh={refreshAction}
+          refreshRef={refresh}
+          position={
+            records.page && !records.loading ? (
+              <span>
+                Page {records.pageNumber} ·{' '}
+                {count === 0
+                  ? '0 records'
+                  : `Records ${records.offset + 1}–${records.offset + count}`}{' '}
+                · {records.next ? 'More records available' : 'Last page'}
+              </span>
+            ) : undefined
+          }
+        />
+        {records.loading && !refreshAction.busy && (
+          <span id={loadingReason} hidden>
+            Loading records
+          </span>
+        )}
+        <FailureNotice failure={records.error} />
+      </div>
       <div>
         <Table
           label="Activity"
