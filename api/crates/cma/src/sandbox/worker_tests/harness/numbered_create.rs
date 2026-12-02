@@ -111,6 +111,7 @@ impl NumberedCreateFixture {
                     .content
                     .workspace_name()
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                let index = u16::try_from(index).map_err(|_| SandboxStoreError::Conflict)?;
                 let id = ctx.keys().bootstrap_workspace_id(index);
                 let mut lease = ActiveOpLease::successor(
                     None,
@@ -127,9 +128,7 @@ impl NumberedCreateFixture {
                     id,
                     sandbox_id: parent.id.clone(),
                     owner: parent.owner.clone(),
-                    origin: WorkspaceOrigin::SandboxProfile {
-                        index: u16::try_from(index).map_err(|_| SandboxStoreError::Conflict)?,
-                    },
+                    origin: WorkspaceOrigin::SandboxProfile { index },
                     profile,
                     path: format!("/home/cma/{name}"),
                     name,
