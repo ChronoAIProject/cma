@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAccessSummaries, type AccessSummaries } from './useAccessSummaries';
 import { useCallback, useId, useState } from 'react';
 import { type AccessibleSandboxSummary } from '@cma/client';
@@ -69,9 +70,9 @@ function SandboxTreePage({
         {shared === true ? 'Refresh shared Sandboxes' : 'Refresh organization'}
       </Button>
       {current.state.status === 'loading' ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           {shared === true ? 'Loading shared Sandboxes' : 'Loading organization Sandboxes'}
-        </p>
+        </AsyncStatus>
       ) : current.state.status === 'error' ? (
         <p role="alert">{current.state.message}</p>
       ) : (
@@ -91,9 +92,9 @@ function SandboxTreePage({
           ) : (
             <div>
               {accessSummaries.pending ? (
-                <p className="sr-only" role="status">
+                <AsyncStatus as="p" live="polite" className="sr-only">
                   Checking Sandbox access…
-                </p>
+                </AsyncStatus>
               ) : null}
               {groups.map(({ id, label, items }) => (
                 <SandboxGroup

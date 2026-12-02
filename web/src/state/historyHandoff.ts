@@ -1,3 +1,5 @@
+import { tabRecords } from './tabRecords';
+
 const handoffPrefix = 'cma.history-document.';
 
 interface HistoryHandoff {
@@ -15,7 +17,7 @@ export function isRetainableHistoryState(value: unknown, seen = new Set<object>(
 }
 
 export function readHistoryHandoff(id: string): HistoryHandoff | undefined {
-  const stored = sessionStorage.getItem(handoffPrefix + id);
+  const stored = tabRecords.get(handoffPrefix + id);
   if (stored === null) return;
   let parsed: unknown;
   try {
@@ -36,9 +38,9 @@ export function readHistoryHandoff(id: string): HistoryHandoff | undefined {
 }
 
 export function saveHistoryHandoff(id: string, snapshot: HistoryHandoff): void {
-  sessionStorage.setItem(handoffPrefix + id, JSON.stringify(snapshot));
+  tabRecords.write(handoffPrefix + id, JSON.stringify(snapshot));
 }
 
 export function clearHistoryHandoff(id: string): void {
-  sessionStorage.removeItem(handoffPrefix + id);
+  tabRecords.clear(handoffPrefix + id);
 }

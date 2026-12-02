@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../../api-client/cancellation';
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type { FileNavigationMemory } from './useFileNavigation';
 
@@ -21,7 +22,7 @@ export function useInitialFileListing(
   );
   useEffect(() => {
     if (!retained) return;
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     requestRef.current = controller;
     started.current = false;
     return () => controller.abort();
