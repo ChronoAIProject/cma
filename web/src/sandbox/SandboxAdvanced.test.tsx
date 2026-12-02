@@ -26,11 +26,12 @@ it('announces loading, suppresses duplicate errors, and returns focus to Close o
   const close = within(dialog).getByRole('button', { name: 'Close' });
   const events = within(dialog).getByRole('region', { name: 'Events' });
   const status = within(events).getByRole('status');
+  const alert = within(events).getByRole('alert');
   expect(close).toHaveFocus();
   expect(await within(status).findByText('Loading events')).toBeInTheDocument();
 
   await act(async () => fail(new Error('Events unavailable.')));
-  expect(within(events).getByRole('alert')).toHaveTextContent('Events unavailable.');
+  await waitFor(() => expect(alert).toHaveTextContent('Events unavailable.'));
   expect(status).toBeEmptyDOMElement();
   expect(close).toHaveFocus();
 
@@ -38,10 +39,11 @@ it('announces loading, suppresses duplicate errors, and returns focus to Close o
   retryButton.focus();
   fireEvent.click(retryButton);
   await waitFor(() => expect(close).toHaveFocus());
-  expect(status).toHaveTextContent('Loading events');
+  await waitFor(() => expect(status).toHaveTextContent('Loading events'));
   await act(async () => finish([]));
-  expect(status).toHaveTextContent('No events');
+  await waitFor(() => expect(status).toHaveTextContent('No events'));
   expect(within(events).getByRole('status')).toBe(status);
-  expect(within(events).queryByRole('alert')).not.toBeInTheDocument();
+  expect(within(events).getByRole('alert')).toBe(alert);
+  expect(alert).toBeEmptyDOMElement();
   expect(close).toHaveFocus();
 });

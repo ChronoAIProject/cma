@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail } from '../api/types';
@@ -444,6 +444,8 @@ it('pages the complete Sandbox event timeline before displaying it', async () =>
   fireEvent.click(technical);
   expect(await screen.findByText('Workspace created')).toBeInTheDocument();
   expect(screen.getByText('Sandbox created')).toBeInTheDocument();
+  const dialog = within(screen.getByRole('dialog', { name: 'Technical details' }));
+  await waitFor(() => expect(dialog.getByRole('status')).toHaveTextContent('2 events loaded.'));
   expect(readSandboxEvents.mock.calls.map((call) => call[1].cursor)).toEqual([0, 1, 2]);
 });
 
@@ -466,7 +468,9 @@ it('fails closed for a nonadvancing Sandbox event page', async () => {
   );
   fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
   fireEvent.click(menuItem('Technical details'));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Sandbox events did not advance.');
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('Sandbox events did not advance.'),
+  );
   expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
   expect(readSandboxEvents).toHaveBeenCalledTimes(2);
 });

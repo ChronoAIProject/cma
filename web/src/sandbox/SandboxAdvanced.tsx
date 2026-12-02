@@ -1,11 +1,10 @@
-import { Presence } from '../ui/Presence';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxEvent, WorkspaceDetail } from '../api/types';
+import { AsyncStatus, type AsyncStatusState } from '../ui/AsyncStatus';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { readSandboxHistory } from './eventHistory';
-import { SandboxReadStatus } from './SandboxReadStatus';
 import { SandboxRuntimeFacts } from './SandboxRuntimeFacts';
 import { eventLabel } from '../vocabulary/status';
 import { ProvisioningProgress } from './ProvisioningProgress';
@@ -27,6 +26,7 @@ export function SandboxAdvanced({
   const [retry, setRetry] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const eventsHeading = useId();
+  const eventsStatusId = useId();
   useEffect(() => {
     const abort = new AbortController();
     void readSandboxHistory(client, sandbox.id, abort.signal, history.current)
@@ -57,14 +57,17 @@ export function SandboxAdvanced({
     return () => abort.abort();
   }, [client, sandbox, retry]);
   const operation = sandbox.lifecycle?.operation;
-  const eventStatus =
+  const eventsStatus: AsyncStatusState =
     error !== undefined
-      ? undefined
-      : retrying || events === undefined
-        ? 'Loading events'
+      ? { kind: 'error', message: error }
+      : events === undefined || retrying
+        ? { kind: 'pending', message: 'Loading events' }
         : events.length === 0
-          ? 'No events'
-          : `${events.length} ${events.length === 1 ? 'event' : 'events'} loaded.`;
+          ? { kind: 'empty', message: 'No events' }
+          : {
+              kind: 'success',
+              message: `${events.length} ${events.length === 1 ? 'event' : 'events'} loaded.`,
+            };
   return (
     <Modal
       open
@@ -135,24 +138,24 @@ export function SandboxAdvanced({
         ))}
         <section className="sandbox-page__band" aria-labelledby={eventsHeading}>
           <h3 id={eventsHeading}>Events</h3>
-          <Presence>
-            {error !== undefined ? (
-              <div role="alert">
-                <p>{error}</p>
-                <Button
-                  onClick={() => {
-                    setError(undefined);
-                    setRetrying(true);
-                    setRetry((value) => value + 1);
-                  }}
-                >
-                  Try again
-                </Button>
-              </div>
-            ) : null}
-          </Presence>
-          <SandboxReadStatus message={eventStatus} visuallyHidden={!retrying && !!events?.length} />
-          {events !== undefined && events.length > 0 ? (
+          <AsyncStatus
+            id={eventsStatusId}
+            state={eventsStatus}
+            eventKey={String(retry)}
+            presentation={eventsStatus.kind === 'success' ? 'sr-only' : 'visible'}
+          />
+          {error !== undefined ? (
+            <Button
+              onClick={() => {
+                setError(undefined);
+                setRetrying(true);
+                setRetry((value) => value + 1);
+              }}
+            >
+              Try again
+            </Button>
+          ) : null}
+          {events && events.length > 0 ? (
             <ol className="sandbox-page__events">
               {events.map((event) => (
                 <li key={event.seq}>

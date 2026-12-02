@@ -8,6 +8,7 @@ import { catalogFailure } from '../profiles/catalogFailure';
 import { SkillCatalogAuthorization } from './SkillCatalogAuthorization';
 import { useSkillCatalog } from './useSkillCatalog';
 import { isSkillVersion } from '../profiles/validation';
+import { AsyncStatus, type AsyncStatusState } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { IconChevronRightOutline14, IconWarningOutline16 } from '../ui/icons';
 import { Input } from '../ui/Input';
@@ -47,15 +48,22 @@ function SkillsSettingsForm({
     catalogState.phase === 'failed' ? catalogFailure(catalogState.failure) : undefined;
   const catalogSearch = useRef<HTMLInputElement>(null);
   const catalogSummary = useRef<HTMLElement>(null);
-  const catalogStatus = !catalog
-    ? 'The Ornn catalog is unavailable from this connection.'
-    : catalogLoading
-      ? 'Loading available skills…'
-      : catalogError
-        ? ''
-        : entries.length === 0
-          ? 'No matching Ornn skills.'
-          : `${entries.length} ${entries.length === 1 ? 'skill' : 'skills'} loaded`;
+  const [catalogExpanded, setCatalogExpanded] = useState(catalogOpen);
+  const catalogStatus: AsyncStatusState =
+    !active || !catalogExpanded
+      ? { kind: 'idle' }
+      : !catalog
+        ? { kind: 'empty', message: 'The Ornn catalog is unavailable from this connection.' }
+        : catalogLoading
+          ? { kind: 'pending', message: 'Loading available skills…' }
+          : catalogError
+            ? { kind: 'error', message: catalogError.message }
+            : entries.length === 0
+              ? { kind: 'empty', message: 'No matching Ornn skills.' }
+              : {
+                  kind: 'success',
+                  message: `${entries.length} ${entries.length === 1 ? 'skill' : 'skills'} loaded`,
+                };
   const [versions, setVersions] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [installation, setInstallation] = useState<{
@@ -233,7 +241,11 @@ function SkillsSettingsForm({
           Retry installation
         </button>
       ) : null}
-      <details className="agent-skills__add" open={catalogOpen || undefined}>
+      <details
+        className="agent-skills__add"
+        open={catalogOpen || undefined}
+        onToggle={(event) => setCatalogExpanded(event.currentTarget.open)}
+      >
         <summary ref={catalogSummary}>
           Add skills
           <span aria-hidden="true">
@@ -251,21 +263,17 @@ function SkillsSettingsForm({
             readOnly={!catalogState.searchEnabled}
             onChange={(event) => catalogState.search(event.target.value)}
           />
-          <p
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            className={catalogStatus ? undefined : 'sr-only'}
-          >
-            {catalogStatus}
-          </p>
+          <AsyncStatus
+            id={`agent-skill-catalog-status-${agentId}`}
+            state={catalogStatus}
+            eventKey={catalogLoading ? 'search' : String(catalogState.revision)}
+          />
           {catalogError ? (
-            <div className="agent-skills__catalog-failure" role="alert">
+            <div className="agent-skills__catalog-failure">
               <span aria-hidden="true">
                 <IconWarningOutline16 size={24} />
               </span>
               <h3>Couldn’t load the skills catalog</h3>
-              <p>{catalogError.message}</p>
               <div className="agent-skills__catalog-diagnostics">
                 {catalogError.status === undefined ? null : (
                   <p>HTTP status: {catalogError.status}</p>

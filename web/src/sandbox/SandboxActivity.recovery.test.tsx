@@ -103,6 +103,7 @@ it('keeps valid activity visible when a later recovery page is malformed', async
   await act(async () => {});
   expect(screen.getByText('Sandbox updated')).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByText('Activity updates interrupted. Reconnecting.')).toBeVisible();
   expect(screen.getAllByRole('listitem')).toHaveLength(7);
 });

@@ -260,13 +260,15 @@ it('shows a catalogue failure and its retry inside the Add skills disclosure', a
       <SkillsSettings agentId="agent-one" active busy={false} />
     </CmaClientProvider>,
   );
-  const failure = await screen.findByText('The catalog is temporarily unavailable. Try again.');
   const disclosure = screen.getByText('Add skills', { selector: 'summary' }).closest('details');
-  expect(disclosure).toContainElement(failure);
-  expect(failure).not.toBeVisible();
+  const failureTitle = await screen.findByText('Couldn’t load the skills catalog');
+  expect(disclosure).toContainElement(failureTitle);
+  expect(failureTitle).not.toBeVisible();
   expect(screen.getByText('No additional skills installed.')).toBeVisible();
   await openCatalog();
-  expect(failure).toBeVisible();
+  expect(
+    await screen.findByText('The catalog is temporarily unavailable. Try again.'),
+  ).toBeVisible();
   const retry = screen.getByRole('button', { name: 'Retry Ornn catalog' });
   expect(disclosure).toContainElement(retry);
   await userEvent.click(retry);

@@ -135,17 +135,17 @@ test('Technical details announces paged results, errors, retry and an empty reop
   await expect(close).toBeFocused();
   errorPage.release();
   const alert = events.getByRole('alert');
-  await expect(alert).toHaveCount(1);
+  await expect(alert).toContainText('Events unavailable.');
   await expect(status).toBeEmpty();
   await expect(close).toBeFocused();
 
   mode = 'retry';
-  const tryAgain = alert.getByRole('button', { name: 'Try again' });
+  const tryAgain = events.getByRole('button', { name: 'Try again' });
   await tryAgain.focus();
   await tryAgain.press('Enter');
   await expect(status).toHaveText('Loading events');
   await expect(close).toBeFocused();
-  await expect(alert).toHaveCount(0);
+  await expect(alert).toBeEmpty();
   retry.release();
   await expect(status).toHaveText('2 events loaded.');
   await expect(events.getByRole('listitem')).toHaveCount(2);

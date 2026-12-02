@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { activityEntry, activityLimit, type ActivityEntry } from './activity';
 import { LiveActivity } from './LiveActivity';
-import { SandboxReadStatus } from './SandboxReadStatus';
 
 interface Observation {
   readonly id: string;
@@ -25,6 +25,7 @@ export function SandboxActivity({
   readonly settled?: boolean;
   readonly parked?: boolean;
 }) {
+  const statusId = useId();
   const [observation, setObservation] = useState<Observation>();
   useEffect(() => {
     const abort = new AbortController();
@@ -138,7 +139,14 @@ export function SandboxActivity({
     <LiveActivity
       entries={displayedEntries ?? []}
       syncedAt={current?.syncedAt}
-      status={<SandboxReadStatus message={message} visuallyHidden={!pending} />}
+      status={
+        <AsyncStatus
+          id={statusId}
+          state={{ kind: pending ? 'pending' : 'success', message }}
+          eventKey={sandboxId}
+          presentation={pending ? 'visible' : 'sr-only'}
+        />
+      }
     />
   );
 }

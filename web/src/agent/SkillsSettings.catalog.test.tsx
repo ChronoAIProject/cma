@@ -96,7 +96,7 @@ it('keeps repeated failures distinct from empty success and restores search and 
   expect(search).toBeEnabled();
   await userEvent.type(search, 'typescript');
   expect(await screen.findByRole('button', { name: 'Install TypeScript' })).toBeEnabled();
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement();
   expect(f.install).not.toHaveBeenCalled();
 });
 
@@ -146,7 +146,7 @@ it('requests Ornn consent for the selected Agent and loads the catalog on return
   expect(search).toBeEnabled();
   await userEvent.type(search, 'typescript');
   await waitFor(() => expect(f.search).toHaveBeenLastCalledWith('typescript', expect.anything()));
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement();
 });
 
 it('keeps installed read failures independent from a successful catalog', async () => {
@@ -303,7 +303,7 @@ it('announces the latest search result and keeps focus through empty results and
   const search = screen.getByRole('textbox', { name: 'Search available Ornn skills' });
   await screen.findByRole('button', { name: 'Install TypeScript' });
   const status = screen.getByRole('status');
-  expect(status).toHaveTextContent('1 skill');
+  await waitFor(() => expect(status).toHaveTextContent('1 skill'));
   await user.type(search, 'old');
   await waitFor(() => expect(f.search).toHaveBeenLastCalledWith('old', expect.anything()));
   await user.clear(search);
@@ -314,7 +314,9 @@ it('announces the latest search result and keeps focus through empty results and
   expect(search).toHaveFocus();
   await user.clear(search);
   await user.type(search, 'offline');
-  expect(await screen.findByRole('alert')).toHaveTextContent('temporarily unavailable');
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('temporarily unavailable'),
+  );
   expect(status).not.toHaveTextContent('No matching');
   expect(search).toHaveFocus();
   await user.clear(search);
@@ -332,7 +334,9 @@ it('keeps a focused search readable when catalog access is refused', async () =>
   await screen.findByRole('button', { name: 'Install TypeScript' });
   const search = screen.getByRole('textbox', { name: 'Search available Ornn skills' });
   await user.type(search, 'blocked');
-  expect(await screen.findByRole('alert')).toHaveTextContent('do not have permission');
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('do not have permission'),
+  );
   expect(search).toHaveFocus();
   expect(search).toHaveAttribute('readonly');
   await user.keyboard('more');

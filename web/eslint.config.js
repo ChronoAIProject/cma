@@ -134,6 +134,27 @@ export default tseslint.config(
     rules: { 'ui-contracts/no-wire-enum-in-ui': 'error' },
   },
   {
+    files: [
+      'src/profiles/pickers/SkillPicker.tsx',
+      'src/sandbox/LiveActivity.tsx',
+      'src/sandbox/SandboxActivity.tsx',
+      'src/sandbox/SandboxAdvanced.tsx',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXAttribute[name.name='role'][value.value=/^(status|alert)$/]",
+          message: 'Use AsyncStatus for announcements on this surface.',
+        },
+        {
+          selector: "JSXAttribute[name.name='aria-live']:not([value.value='off'])",
+          message: 'Keep announcements in AsyncStatus and event lists quiet.',
+        },
+      ],
+    },
+  },
+  {
     files: actionEntries.map(({ source }) => source),
     plugins: { cma: { rules: { 'require-action-handle': requireActionHandle } } },
     rules: { 'cma/require-action-handle': 'error' },

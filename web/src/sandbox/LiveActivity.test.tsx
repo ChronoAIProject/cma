@@ -278,6 +278,7 @@ it('retains last activity and sync time on network failure, then resumes increme
     'datetime',
     '2026-09-09T00:00:00.000Z',
   );
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByText('Activity updates interrupted. Reconnecting.')).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(readSandboxEvents.mock.calls.at(-1)?.[1].cursor).toBe(1);
@@ -369,12 +370,16 @@ it('announces synchronization and recovery through one status without moving foc
   expect(status).toHaveTextContent('Syncing recorded activity.');
   const history = screen.getByRole('region', { name: 'Recorded activity' });
   expect(history).toHaveAttribute('aria-live', 'off');
+  expect(history).not.toContainElement(status);
   history.focus();
   await act(async () => release([]));
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(status).toHaveTextContent('Recorded activity is up to date.');
   await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(status).toHaveTextContent('Activity updates interrupted. Reconnecting.');
   await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(status).toHaveTextContent('Activity updates restored.');
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(status).toHaveTextContent('Activity updates restored.');
