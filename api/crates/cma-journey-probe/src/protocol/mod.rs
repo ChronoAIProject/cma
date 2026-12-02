@@ -1,6 +1,6 @@
 mod agui;
 mod gateway;
-mod http;
+pub(crate) mod http;
 mod reads;
 mod responses;
 mod sse;

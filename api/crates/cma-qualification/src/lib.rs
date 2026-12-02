@@ -1,8 +1,13 @@
 //! Local qualification checkpoints selected by immutable operation digests.
 
 use layer2_core::{
-    agent_ownership::CapturedOwner,
-    qualification::{ControlCheckpoint, ControlContext, ControlSchedule},
+    agent_ownership::{
+        qualification_owner_digest, CapturedOwner, OwnershipError, OwnershipToken, Settlement,
+    },
+    qualification::{
+        ControlCheckpoint, ControlContext, ControlOperation, ControlSchedule,
+        QualificationCheckpoint, QualificationObservation, QualificationScope,
+    },
 };
 use std::{
     collections::HashMap,
@@ -13,6 +18,9 @@ use tokio::{
     sync::oneshot,
     time::{timeout_at, Instant},
 };
+
+pub mod lifecycle_evidence;
+use lifecycle_evidence::{Digest, SelectedObservation};
 
 #[cfg(unix)]
 pub mod transport;
@@ -36,11 +44,34 @@ struct Entry {
     generation: Arc<()>,
     expires_at: Instant,
     checkpoint: Option<Checkpoint>,
+    binding: Option<CaptureBinding>,
 }
 
 struct Checkpoint {
-    reached: oneshot::Sender<ControlSchedule>,
+    reached: oneshot::Sender<ControlArrival>,
     release: oneshot::Receiver<()>,
+}
+
+enum ControlArrival {
+    Schedule {
+        schedule: ControlSchedule,
+        observation: Option<SelectedObservation>,
+    },
+    Handoff(SelectedObservation),
+}
+
+#[derive(Clone)]
+struct CaptureBinding {
+    scope: QualificationScope,
+    plan_digest: Digest,
+    checkpoint: QualificationCheckpoint,
+    owner_digest: Option<[u8; 32]>,
+}
+
+impl CaptureBinding {
+    fn record(&self, observation: QualificationObservation) -> SelectedObservation {
+        SelectedObservation::capture(self.plan_digest, &observation)
+    }
 }
 
 #[derive(Debug, Eq, PartialEq, thiserror::Error)]
@@ -61,6 +92,22 @@ impl Registry {
         context: ControlContext,
         lifetime: Duration,
     ) -> Result<ArmedControl, ArmError> {
+        self.arm_control(context, lifetime, None, None)
+    }
+
+    fn arm_control(
+        &self,
+        context: ControlContext,
+        lifetime: Duration,
+        captured_owner: Option<CapturedOwner>,
+        binding: Option<CaptureBinding>,
+    ) -> Result<ArmedControl, ArmError> {
+        if captured_owner
+            .as_ref()
+            .is_some_and(|owner| context.agent_digest() != owner.agent_digest())
+        {
+            return Err(ArmError::WrongAgent);
+        }
         if lifetime.is_zero() || lifetime > MAX_LIFETIME {
             return Err(ArmError::InvalidLifetime);
         }
@@ -86,6 +133,7 @@ impl Registry {
                     reached: on_reach,
                     release: on_release,
                 }),
+                binding,
             },
         );
         Ok(ArmedControl {
@@ -95,7 +143,7 @@ impl Registry {
                 generation,
             },
             reached: Some(reached),
-            captured_owner: None,
+            captured_owner,
             release,
             expires_at,
         })
@@ -107,24 +155,25 @@ impl Registry {
         lifetime: Duration,
         owner: CapturedOwner,
     ) -> Result<ArmedControl, ArmError> {
-        if context.agent_digest() != owner.agent_digest() {
-            return Err(ArmError::WrongAgent);
-        }
-        let mut arm = self.arm(context, lifetime)?;
-        arm.captured_owner = Some(owner);
-        Ok(arm)
+        self.arm_control(context, lifetime, Some(owner), None)
     }
 
-    fn take_checkpoint(
+    fn take_checkpoint<T>(
         &self,
         context: ControlContext,
-    ) -> Option<(Checkpoint, Registration, Instant)> {
+        capture: impl FnOnce(Option<&CaptureBinding>) -> Option<T>,
+    ) -> Option<(Checkpoint, Registration, Instant, T)> {
         let mut entries = self.entries.lock().expect("checkpoint registry lock");
         let entry = entries.get_mut(&context)?;
         if Instant::now() >= entry.expires_at {
             entries.remove(&context);
             return None;
         }
+        let checkpoint = entry.checkpoint.as_ref()?;
+        if checkpoint.reached.is_closed() {
+            return None;
+        }
+        let data = capture(entry.binding.as_ref())?;
         Some((
             entry.checkpoint.take()?,
             Registration {
@@ -133,19 +182,91 @@ impl Registry {
                 generation: entry.generation.clone(),
             },
             entry.expires_at,
+            data,
         ))
+    }
+
+    async fn reach(
+        &self,
+        context: ControlContext,
+        schedule: ControlSchedule,
+        operation: Option<ControlOperation>,
+        owner: Option<&OwnershipToken>,
+    ) {
+        let Some((checkpoint, _registration, expires_at, observation)) =
+            self.take_checkpoint(context, |binding| {
+                let Some(binding) = binding else {
+                    return Some(None);
+                };
+                if !matches!(binding.checkpoint, QualificationCheckpoint::Control(_)) {
+                    return None;
+                }
+                if operation.is_some_and(|operation| {
+                    binding.checkpoint != QualificationCheckpoint::Control(operation)
+                }) {
+                    return None;
+                }
+                Some(operation.and_then(|operation| {
+                    if binding
+                        .owner_digest
+                        .is_some_and(|digest| owner.map(qualification_owner_digest) != Some(digest))
+                    {
+                        return None;
+                    }
+                    binding
+                        .scope
+                        .observe_schedule(operation, context, schedule, owner)
+                        .map(|observation| binding.record(observation))
+                }))
+            })
+        else {
+            return;
+        };
+        let arrival = ControlArrival::Schedule {
+            schedule,
+            observation,
+        };
+        if checkpoint.reached.send(arrival).is_ok() {
+            let _ = timeout_at(expires_at, checkpoint.release).await;
+        }
+    }
+
+    /// Observe an already completed, fenced handoff or an exact refusal.
+    /// The private plan selects the request and original authority before dispatch.
+    pub fn observe_handoff(
+        &self,
+        context: ControlContext,
+        token: &OwnershipToken,
+        result: &Result<Settlement, OwnershipError>,
+    ) {
+        if let Some((checkpoint, _registration, _, observation)) =
+            self.take_checkpoint(context, |binding| {
+                let binding = binding?;
+                let observation = binding.scope.observe_handoff(context, token, result)?;
+                Some(binding.record(observation))
+            })
+        {
+            let _ = checkpoint
+                .reached
+                .send(ControlArrival::Handoff(observation));
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl ControlCheckpoint for Registry {
     async fn after_schedule(&self, context: ControlContext, outcome: ControlSchedule) {
-        let Some((checkpoint, _registration, expires_at)) = self.take_checkpoint(context) else {
-            return;
-        };
-        if checkpoint.reached.send(outcome).is_ok() {
-            let _ = timeout_at(expires_at, checkpoint.release).await;
-        }
+        self.reach(context, outcome, None, None).await;
+    }
+
+    async fn after_durable_schedule(
+        &self,
+        operation: ControlOperation,
+        context: ControlContext,
+        outcome: ControlSchedule,
+        owner: Option<&OwnershipToken>,
+    ) {
+        self.reach(context, outcome, Some(operation), owner).await;
     }
 }
 
@@ -175,7 +296,7 @@ impl Drop for Registration {
 /// resumes the original handler if it is already waiting.
 pub struct ArmedControl {
     registration: Registration,
-    reached: Option<oneshot::Receiver<ControlSchedule>>,
+    reached: Option<oneshot::Receiver<ControlArrival>>,
     captured_owner: Option<CapturedOwner>,
     release: oneshot::Sender<()>,
     expires_at: Instant,
@@ -184,11 +305,40 @@ pub struct ArmedControl {
 /// Proof that the exact associated request reached this arm's barrier.
 pub struct ReachedControl {
     generation: Arc<()>,
+    observation: Option<SelectedObservation>,
     pub schedule: ControlSchedule,
+}
+
+impl ReachedControl {
+    pub fn qualification_observation(&self) -> Option<&SelectedObservation> {
+        self.observation.as_ref()
+    }
 }
 
 impl ArmedControl {
     pub async fn reached(&mut self) -> Option<ReachedControl> {
+        let ControlArrival::Schedule {
+            schedule,
+            observation,
+        } = self.next_arrival().await?
+        else {
+            return None;
+        };
+        Some(ReachedControl {
+            generation: self.registration.generation.clone(),
+            observation,
+            schedule,
+        })
+    }
+
+    async fn handoff(&mut self) -> Option<SelectedObservation> {
+        match self.next_arrival().await? {
+            ControlArrival::Handoff(observation) => Some(observation),
+            ControlArrival::Schedule { .. } => None,
+        }
+    }
+
+    async fn next_arrival(&mut self) -> Option<ControlArrival> {
         let receiver = self.reached.as_mut()?;
         if Instant::now() >= self.expires_at {
             self.reached = None;
@@ -196,14 +346,11 @@ impl ArmedControl {
         }
         let outcome = timeout_at(self.expires_at, receiver).await;
         self.reached = None;
-        let schedule = outcome.ok()?.ok()?;
+        let arrival = outcome.ok()?.ok()?;
         if Instant::now() >= self.expires_at {
             return None;
         }
-        Some(ReachedControl {
-            generation: self.registration.generation.clone(),
-            schedule,
-        })
+        Some(arrival)
     }
 
     /// Consume the capture only while its linked request is still at the barrier.

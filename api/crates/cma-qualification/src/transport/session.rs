@@ -9,6 +9,7 @@ enum Session {
         reached: Option<ReachedControl>,
     },
     Renewal(RenewalArm),
+    Handoff(ArmedControl),
     ReceiverRevoke(RevokeArm),
 }
 
@@ -21,9 +22,20 @@ impl Session {
         coordinator: Option<&OwnershipCoordinator>,
         isolated_store: Option<&Arc<dyn OwnershipStore>>,
     ) -> Option<Reply> {
+        if plan
+            .capture
+            .as_ref()
+            .is_some_and(|capture| capture.owner_digest != request.owner_digest)
+        {
+            return None;
+        }
         let owner = match (plan.mode, request.owner_digest, coordinator) {
             (Mode::Control, None, _) => None,
-            (Mode::ControlWithOwner | Mode::Renewal, Some(digest), Some(coordinator)) => Some(
+            (
+                Mode::ControlWithOwner | Mode::Renewal | Mode::Handoff,
+                Some(digest),
+                Some(coordinator),
+            ) => Some(
                 coordinator
                     .capture_qualification_owner_digest(plan.context.agent_digest(), digest)
                     .await?,
@@ -39,19 +51,25 @@ impl Session {
             _ => return None,
         };
         *self = match plan.mode {
-            Mode::Control | Mode::ControlWithOwner => {
-                let result = match owner {
-                    Some(owner) => registry.arm_with_owner(plan.context, plan.lifetime, owner),
-                    None => registry.arm(plan.context, plan.lifetime),
-                };
-                Self::Control {
-                    arm: result.ok()?,
-                    reached: None,
-                }
-            }
+            Mode::Control | Mode::ControlWithOwner => Self::Control {
+                arm: registry
+                    .arm_control(plan.context, plan.lifetime, owner, plan.capture.clone())
+                    .ok()?,
+                reached: None,
+            },
             Mode::Renewal => Self::Renewal(
                 registry
-                    .arm_renewal(owner?, Arc::clone(isolated_store?), plan.lifetime)
+                    .arm_selected_renewal(
+                        owner?,
+                        Arc::clone(isolated_store?),
+                        plan.lifetime,
+                        plan.capture.clone().map(|capture| (plan.context, capture)),
+                    )
+                    .ok()?,
+            ),
+            Mode::Handoff => Self::Handoff(
+                registry
+                    .arm_control(plan.context, plan.lifetime, owner, plan.capture.clone())
                     .ok()?,
             ),
             Mode::ReceiverRevoke => Self::ReceiverRevoke(registry.arm_revoke(
@@ -90,11 +108,37 @@ impl Session {
                     caller_dropped: evidence.caller_dropped,
                 })
             }
+            Self::Handoff(arm) => {
+                let observation = tokio::select! {
+                    biased;
+                    _ = stream.read_u8() => return Err(refusal("qualification peer closed before observation")),
+                    observation = arm.handoff() => observation,
+                };
+                Ok(observation_reply(observation))
+            }
             Self::ReceiverRevoke(arm) => Ok(Reply::ReceiverRevoke {
                 attempts: arm.attempts(),
             }),
             _ => Ok(Reply::Refused),
         }
+    }
+
+    async fn observe(&mut self, stream: &mut UnixStream, typed: bool) -> io::Result<Reply> {
+        let observation = match self {
+            Self::Control {
+                arm,
+                reached: Some(reached),
+            } if tokio::time::Instant::now() < arm.expires_at => {
+                reached.qualification_observation().cloned()
+            }
+            Self::Renewal(arm) if typed => tokio::select! {
+                biased;
+                _ = stream.read_u8() => return Err(refusal("qualification peer closed before observation")),
+                observation = arm.qualification_observation() => observation,
+            },
+            _ => None,
+        };
+        Ok(observation_reply(observation))
     }
 
     fn cancel_owner(&mut self) -> Reply {
@@ -114,10 +158,20 @@ impl Session {
         match std::mem::replace(self, Self::Empty) {
             Self::Control { arm, .. } => arm.release(),
             Self::Renewal(arm) => arm.disarm(),
+            Self::Handoff(arm) => drop(arm),
             Self::ReceiverRevoke(arm) => drop(arm),
             Self::Empty => return Reply::Refused,
         }
         Reply::Released
+    }
+}
+
+fn observation_reply(observation: Option<SelectedObservation>) -> Reply {
+    match observation {
+        Some(observation) => Reply::Observation {
+            observation: Box::new(observation),
+        },
+        None => Reply::ObservationUnavailable,
     }
 }
 
@@ -179,7 +233,7 @@ pub(super) async fn serve(
             if request != *original {
                 return Err(refusal("qualification command replay changed"));
             }
-            timeout(IO_TIMEOUT, write_reply(&mut stream, *reply)).await??;
+            timeout(IO_TIMEOUT, write_reply(&mut stream, reply)).await??;
             continue;
         }
         if sequence != history.len() || sequence > 7 {
@@ -206,11 +260,12 @@ pub(super) async fn serve(
                 armed.unwrap_or(Reply::Refused)
             }
             Action::Wait => session.wait(&mut stream).await?,
+            Action::Observe => session.observe(&mut stream, plan.capture.is_some()).await?,
             Action::CancelOwner => session.cancel_owner(),
             Action::Release => session.release(),
             _ => Reply::Refused,
         };
-        timeout(IO_TIMEOUT, write_reply(&mut stream, reply)).await??;
+        timeout(IO_TIMEOUT, write_reply(&mut stream, &reply)).await??;
         history.push((request, reply));
     }
 }
