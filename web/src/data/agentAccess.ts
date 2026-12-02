@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { AccessibleAgent, EffectiveAccess } from '@cma/client';
 import type { ResourceViewsClient } from '../resources/client';
-import type { AuthorizedValue } from '../resources/useAuthorizedRead';
+import type { AuthorizedValue } from './authorizedTypes';
 import { resourceScopeId, useResourceQuery } from './resourceQuery';
 import { readLifecycleHandoff } from '../resources/lifecycleHandoff';
 
