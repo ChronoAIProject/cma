@@ -143,7 +143,7 @@ it('opens connection assistance only for a missing required connection', async (
   const reviveSandbox = vi.fn().mockResolvedValue(undefined);
   render(<Actions client={agentClient({ reviveSandbox })} />);
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
-  expect(screen.getByRole('dialog', { name: 'Connect your accounts' })).toBeVisible();
+  expect(await screen.findByRole('dialog', { name: 'Connect your accounts' })).toBeVisible();
   expect(reviveSandbox).not.toHaveBeenCalled();
 });
 
