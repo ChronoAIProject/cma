@@ -154,9 +154,45 @@ fn routing(coordinator: &Arc<OwnershipCoordinator>) -> DispatchRouting {
 }
 
 async fn live_clock_harness() -> Harness {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     harness.now = SystemTime::now();
     harness
+}
+
+async fn admit_cooled_page(harness: &Harness) -> Vec<Agent> {
+    let page_size = usize::from(MAX_PAGE_SIZE);
+    let mut agents = Vec::with_capacity(page_size);
+    while agents.len() < page_size {
+        let mut source = live_clock_harness().await;
+        let mut sandbox = source
+            .store
+            .get_sandbox(&source.workspace.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        sandbox.name = format!("cooled-page-{:03}", agents.len());
+        let capacity = usize::from(sandbox.limits.max_agents_per_workspace);
+        harness.store.create_sandbox(sandbox).await.unwrap();
+        harness
+            .store
+            .create_workspace(source.workspace.clone())
+            .await
+            .unwrap();
+
+        source.store = harness.store.clone();
+        // All cooled Agents sort before the independently usable runtime's work.
+        source.now = harness.now - Duration::from_secs(1);
+        let end = (agents.len() + capacity).min(page_size);
+        for index in agents.len()..end {
+            agents.push(
+                source
+                    .admit(&format!("scheduler-agent-{index:03}"), vec![])
+                    .await,
+            );
+        }
+    }
+    agents.sort_by(|left, right| left.id.cmp(&right.id));
+    agents
 }
 
 #[tokio::test(start_paused = true)]
@@ -281,30 +317,8 @@ async fn a_fresh_stop_bypasses_background_backoff_and_retries_at_the_control_cap
 #[tokio::test(start_paused = true)]
 async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_control() {
     let h = live_clock_harness().await;
-    let mut parent = h
-        .store
-        .get_sandbox(&h.workspace.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    parent.limits.max_agents_per_workspace = u8::try_from(MAX_PAGE_SIZE + 1).unwrap();
-    let previous_revision = parent.revision;
-    parent.revision += 1;
-    h.store
-        .save_sandbox(previous_revision, parent)
-        .await
-        .unwrap();
-
-    let mut admitted = Vec::with_capacity(usize::from(MAX_PAGE_SIZE) + 1);
-    for index in 0..=MAX_PAGE_SIZE {
-        admitted.push(
-            h.admit(&format!("scheduler-agent-{index:03}"), vec![])
-                .await,
-        );
-    }
-    admitted.sort_by(|left, right| left.id.cmp(&right.id));
-    let healthy = admitted.pop().unwrap();
-    let cooled = admitted;
+    let cooled = admit_cooled_page(&h).await;
+    let healthy = h.admit("scheduler-healthy-agent", vec![]).await;
     let control = cooled.last().unwrap();
     let store = fixture::Store::new(h.store.clone());
     let (worker, coordinator, ownership) = fault(&h, store.clone(), &cooled, Some(&healthy)).await;
