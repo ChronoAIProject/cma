@@ -49,6 +49,7 @@ export function Tree({
   currentTask,
   selectedRetired,
   onShowAll,
+  showAllRef,
   attention,
   showDeletionProgress = true,
   active = true,
@@ -90,9 +91,7 @@ export function Tree({
   const focus = useTreeFocus();
   const { collapsed, toggle } = useTreeCollapse(viewerId);
   const actionLabels =
-    view === 'sandbox'
-      ? sandboxTreeActionLabels(groups, route, refreshError, currentTask)
-      : undefined;
+    view === 'sandbox' ? sandboxTreeActionLabels(groups, refreshError, currentTask) : undefined;
 
   const renderAgentRow = (
     sandbox: TreeProps['items'][number]['sandbox'],
@@ -184,6 +183,7 @@ export function Tree({
           currentTask={currentTask}
           selectedRetired={selectedRetired}
           onShowAll={onShowAll}
+          showAllRef={showAllRef}
           attention={attention}
           active={active}
           items={visibleItems}
@@ -318,16 +318,7 @@ export function Tree({
                                       );
                                       const workspaceReady = workspace.status === 'ready';
                                       const workspaceFailed = workspace.status === 'failed';
-                                      const selectedAgent =
-                                        route.kind === 'agent'
-                                          ? workspace.agents.find(
-                                              (agent) => agent.id === route.agentId,
-                                            )
-                                          : undefined;
-                                      const workspaceLabel =
-                                        selectedAgent?.runtimeMetadata?.workingDirectory?.trim() ||
-                                        workspace.path ||
-                                        workspace.name;
+                                      const workspaceLabel = workspace.path || workspace.name;
                                       const workspaceActionTarget = actionLabels?.workspaces.get(
                                         workspace.id,
                                       );
@@ -407,7 +398,12 @@ export function Tree({
                                             }
                                             onAction={(kind) =>
                                               kind === 'new_agent'
-                                                ? onAction({ kind, workspaceId: workspace.id })
+                                                ? onAction({
+                                                    kind,
+                                                    workspaceId: workspace.id,
+                                                    workspaceLabel:
+                                                      workspace.name || workspace.path,
+                                                  })
                                                 : onAction({
                                                     kind: 'remove_workspace',
                                                     workspaceId: workspace.id,

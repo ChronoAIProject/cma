@@ -24,6 +24,7 @@ export default defineConfig({
     'channel-setup.check.ts',
     'channel-setup-validation.check.ts',
     'channel-profile-revision.check.ts',
+    'gateway-axe.check.ts',
   ],
   workers: 1,
   retries: 0,

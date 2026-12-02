@@ -301,6 +301,7 @@ jobs:
           MONGO_SHARD: "${{ matrix.shard }}"
           CMA_MONGO_FLAKY_RETRIES: "${{ steps.flaky-retry.outputs.retries }}"
           CMA_MONGO_FLAKY_REPORT_DIR: "${{ steps.flaky-retry.outputs.report-dir }}"
+          CMA_NEXTEST_KNOWN_FAILURE_PROFILE: "mongo-ordinary"
         run: 'bash ../.github/scripts/mongo-contract-tests.sh --shard "$MONGO_SHARD"'
       - name: "Flag tests that passed only on their retry"
         id: "flaky-report"

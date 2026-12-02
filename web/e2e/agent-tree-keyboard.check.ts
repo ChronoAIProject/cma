@@ -47,8 +47,10 @@ for (const width of [390, 1600]) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await page.goto(`/agents/${first.id}`);
-      if (width === 390)
+      if (width === 390) {
+        await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEditable();
         await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
+      }
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
 
       const tasks = page.getByRole('tree', { name: 'Personal Agents' });
@@ -75,7 +77,9 @@ for (const width of [390, 1600]) {
 
       await page.getByRole('button', { name: 'Environments', exact: true }).press('Enter');
       const environments = page.getByRole('tree', { name: 'Live sandboxes' });
-      await expect(environments.getByRole('treeitem', { name: /First example Agent/ })).toBeVisible();
+      await expect(
+        environments.getByRole('treeitem', { name: /First example Agent/ }),
+      ).toBeVisible();
       const sandbox = environments.locator('[role="treeitem"][aria-level="1"]').first();
       const workspace = environments.locator('[role="treeitem"][aria-level="2"]').first();
       await sandbox.focus();
