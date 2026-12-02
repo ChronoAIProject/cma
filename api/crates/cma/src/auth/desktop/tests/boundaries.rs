@@ -3,6 +3,7 @@ use super::*;
 
 fn request(source: CredentialSource) -> RequestAuth {
     RequestAuth {
+        effective_config_read: None,
         binding: None,
         credential_source: source,
         subject: SubjectId::new("desktop-owner"),

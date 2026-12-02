@@ -20,7 +20,7 @@
       "exposure": "safe",
       "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
       "status": "compat_only",
-      "compatibility": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "RETIRED_IMAGE_MANAGER_SWITCH", "issue": 4836, "reason": "discarded_bundle_member"}],
+      "compatibility": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "RETIRED_IMAGE_MANAGER_SWITCH", "issue": 4836, "reason": "discarded_bundle_member"}, {"path": "api/crates/cma/src/config/effective.rs", "symbol": "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED", "issue": 4836, "reason": "validation_only"}, {"path": "api/crates/cma/src/config/effective.rs", "symbol": "settings", "issue": 4836, "reason": "validation_only"}],
       "test_sites": [{"path": "api/crates/cma/src/config/feature_bundle_tests.rs", "symbol": "RETIRED", "issue": 4836, "reason": "validation_only"}]
     },
     {
@@ -43,7 +43,7 @@
       "exposure": "safe",
       "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
       "status": "compat_only",
-      "compatibility": [{"path": "api/crates/cma/src/config/features/rollout_tail.rs", "symbol": "read", "issue": 4836, "reason": "validation_only"}],
+      "compatibility": [{"path": "api/crates/cma/src/config/features/rollout_tail.rs", "symbol": "read", "issue": 4836, "reason": "validation_only"}, {"path": "api/crates/cma/src/config/effective.rs", "symbol": "CHRONO_ONBOARDING_COMMAND_ADMISSION_ENABLED", "issue": 4836, "reason": "validation_only"}, {"path": "api/crates/cma/src/config/effective.rs", "symbol": "lookup", "issue": 4836, "reason": "validation_only"}, {"path": "api/crates/cma/src/config/effective.rs", "symbol": "settings", "issue": 4836, "reason": "validation_only"}],
       "test_sites": [{"path": "api/crates/cma/src/config/interface_feature_tests.rs", "symbol": "retired_onboarding_flag_remains_startup_compatible", "issue": 4836, "reason": "validation_only"}, {"path": "api/crates/cma/src/store/sandbox_mongo_integration_tests/command_ledger_tests/onboarding_first_message_tests/lifecycle.rs", "symbol": "open", "issue": 4836, "reason": "validation_only"}]
     },
     {

@@ -11,6 +11,7 @@ pub(crate) enum StartupComposition {
 impl StartupComposition {
     pub(crate) async fn build(
         config: &Config,
+        snapshot: Arc<dyn cma_effective_config::SnapshotReader>,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
@@ -20,7 +21,7 @@ impl StartupComposition {
             .as_ref()
             .is_some_and(|source| source.is_quarantined())
         {
-            return runtime_quarantine::compose(config, stores)
+            return runtime_quarantine::compose(config, stores, snapshot)
                 .await
                 .map(Self::ReleaseQuarantined);
         }
@@ -28,6 +29,7 @@ impl StartupComposition {
             ControlPlaneComposition::assemble(
                 config,
                 stores,
+                snapshot,
                 #[cfg(feature = "qualification-hooks")]
                 qualification,
             )

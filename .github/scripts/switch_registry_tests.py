@@ -483,3 +483,13 @@ fn parser() -> Result<bool, ()> {
             [read.default for read in read_defaults(REPLICA, parse(changed, RUST))],
             [True],
         )
+
+    def test_agent_manager_projection_requires_registration(self):
+        path = "api/crates/cma/src/config/effective/flags.rs"
+        self.mutation(
+            path,
+            """declare_flags! {
+                CHRONO_FIXTURE_ENABLED => Execution, |_| Some(false), |_| None;
+            }""",
+            "CHRONO_FIXTURE_ENABLED: unregistered switch",
+        )

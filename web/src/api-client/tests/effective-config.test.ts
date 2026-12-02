@@ -107,3 +107,45 @@ describe('startup configuration client', () => {
     expect(snapshot.effects).toEqual(effects);
   });
 });
+
+describe('partial startup coverage', () => {
+  it.each([false, true])('accepts incomplete AM snapshots with readback present=%s', (readback) => {
+    const body = configSnapshot('agent-manager');
+    const settings = [
+      ...body.settings,
+      {
+        name: 'EXAMPLE_LATE',
+        kind: 'bool',
+        state: 'deferred',
+        reason: 'missing_observation',
+        source: null,
+        redacted: false,
+        value: null,
+      },
+      {
+        name: 'EXAMPLE_PROOF',
+        kind: 'secret',
+        state: 'deferred',
+        reason: 'missing_observation',
+        source: null,
+        redacted: true,
+        value: '[REDACTED]',
+      },
+    ];
+    const snapshot = parseEffectiveConfig(
+      {
+        ...body,
+        hash_complete: false,
+        settings,
+        coverage: { errors: ['missing_observation'], unresolved_public: ['EXAMPLE_LATE'] },
+        ...(readback ? { runtime: { state: 'unavailable' } } : {}),
+      },
+      'agent-manager',
+    );
+    expect(snapshot.hash_complete).toBe(false);
+    expect(snapshot.settings.slice(-2)).toEqual([
+      expect.objectContaining({ state: 'deferred', source: null, value: null }),
+      expect.objectContaining({ state: 'deferred', source: null, value: '[REDACTED]' }),
+    ]);
+  });
+});

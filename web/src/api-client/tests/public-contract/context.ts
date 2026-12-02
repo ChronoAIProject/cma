@@ -116,7 +116,7 @@ export function loadCorpus(): ContractCase[] {
   ])
     assert(files.includes(required), `Missing shared corpus ${required}`);
   const ids = new Set<string>();
-  return files.flatMap((file) => {
+  return [...files, '../effective-config-contract.json'].flatMap((file) => {
     const raw = JSON.parse(readFileSync(new URL(file, directory), 'utf8')) as {
       version: number;
       cases: ContractCase[];

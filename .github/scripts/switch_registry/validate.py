@@ -66,7 +66,7 @@ def compare(registry, scans):
     }
     if len(mappings) != len(registry.mappings):
         diagnostics.append("duplicate dynamic switch mapping")
-    families = source_families(read for scan in scans for read in scan.reads)
+    families = source_families((read for scan in scans for read in scan.reads), entries)
     for scan in scans:
         for failure in scan.unresolved:
             identifier = failure.site, failure.fingerprint

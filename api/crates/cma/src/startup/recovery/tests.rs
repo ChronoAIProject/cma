@@ -37,14 +37,19 @@ async fn assert_cold_start(startup_health: &str, containment: &str) {
     let key = config
         .auth_encryption_key
         .agent_manager_signing_key(&config.deployment_id);
-    let app = tokio::spawn(serve_on(
-        listener,
-        config,
-        telemetry::task_cohort::Cache::default(),
-        Instant::now(),
-        #[cfg(feature = "qualification-hooks")]
-        None,
-    ));
+    let app = tokio::spawn(async move {
+        let settings = effective_config::Publication::empty();
+        serve_on(
+            listener,
+            config,
+            &settings,
+            telemetry::task_cohort::Cache::default(),
+            Instant::now(),
+            #[cfg(feature = "qualification-hooks")]
+            None,
+        )
+        .await
+    });
     let (_stalled_connection, _) = timeout(Duration::from_secs(5), unavailable_mongo.accept())
         .await
         .expect("MongoDB connection during boot")

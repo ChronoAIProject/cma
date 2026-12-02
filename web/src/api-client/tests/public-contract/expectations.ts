@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { ContractCase } from './context.js';
 import { browserOperations } from './navigation.js';
+import { effectiveConfigProjection } from './operator.js';
 
 export const localCodes = new Map([
   ['admin-runtime-migration-malformed', 'invalid_runtime_migration'],
@@ -382,6 +383,8 @@ export function expectedRequestUrl(fixture: ContractCase): URL {
 }
 
 export function expectedProjection(fixture: ContractCase): unknown {
+  if (fixture.operation === 'GET /api/v1/admin/effective-config')
+    return effectiveConfigProjection(fixture.response.body);
   if (fixture.id.startsWith('revocation-success-')) {
     const body = fixture.response.body as Record<string, unknown> & {
       revocation: { operation_id: string };

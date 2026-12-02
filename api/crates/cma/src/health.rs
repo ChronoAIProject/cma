@@ -23,7 +23,7 @@ const CHECK_DEADLINE: Duration = Duration::from_secs(2);
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_CHECK_AGE: Duration = Duration::from_secs(5);
 
-mod build_info;
+pub(crate) mod build_info;
 pub(crate) use build_info::print_build_info;
 pub(crate) fn build_info_router() -> Router {
     build_info::router()
