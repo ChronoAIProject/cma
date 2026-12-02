@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../api-client/cancellation';
 import { Presence, usePresenceExiting } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import { createClient } from '@cma/client';
@@ -47,7 +48,7 @@ export function SandboxCredentialSetup({
   };
   const check = async () => {
     if (request.current !== undefined || !opened) return;
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     request.current = controller;
     setBusy(true);
     setError(undefined);

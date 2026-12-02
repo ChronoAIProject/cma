@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../api-client/cancellation';
 import { Presence, usePresenceExiting } from '../ui/Presence';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, type Launch, type TriggerPreview } from '@cma/client';
@@ -57,7 +58,7 @@ export function ReviewCard({
   const lifetime = useRef<AbortController | undefined>(undefined);
   useLayoutEffect(() => {
     if (exiting) return;
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     lifetime.current = controller;
     return () => controller.abort();
   }, [exiting, expectedSubject, record.id]);
