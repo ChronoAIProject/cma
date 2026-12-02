@@ -217,15 +217,6 @@ async fn publish(
         &mut fields,
     )?;
     let fence = signed(lease.op_fence, "Agent fence").map_err(invalid)?;
-    fields.insert("op_lease", doc! {"op_fence": fence});
-    fields.insert("startup_receiver_epoch", Bson::Null);
-    fields.insert(
-        SETTLED_OPERATION,
-        doc! {
-            "operation_id": &lease.op_id, "op_fence": fence,
-            "observation_generation": signed(next.revision, "Agent revision").map_err(invalid)?,
-        },
-    );
     let mut predicate = startup_write_filter(row, claim)?;
     predicate.insert("startup_open_payload", doc! {"$exists": false});
     predicate.insert("startup_open_provenance", doc! {"$exists": false});
@@ -301,6 +292,33 @@ async fn publish(
             )
             .await
             .map_err(ApplyError::command)?;
+    }
+    let settled = transition_with_fence_where(
+        &store.agents,
+        scope.session(),
+        current.id.as_str(),
+        lease.op_fence,
+        "failed",
+        doc! {
+            "revision": signed(next.revision, "Agent revision").map_err(invalid)?,
+            "op_lease": row.get_document("op_lease").map_err(invalid)?,
+            "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        },
+        doc! {
+            "$set": {(SETTLED_OPERATION): {
+                "operation_id": &lease.op_id, "op_fence": fence,
+                "observation_generation": signed(next.revision, "Agent revision").map_err(invalid)?,
+            }},
+            "$unset": {
+                "op_lease.op_id": "", "op_lease.op_kind": "", "op_lease.owner_member": "",
+                "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
+                "op_lease.phase": "", "op_lease.admitted_fence": "", "startup_receiver_epoch": "",
+            },
+        },
+    )
+    .await?;
+    if settled != TransitionOutcome::Applied {
+        return Err(SandboxStoreError::Conflict.into());
     }
     Ok(())
 }

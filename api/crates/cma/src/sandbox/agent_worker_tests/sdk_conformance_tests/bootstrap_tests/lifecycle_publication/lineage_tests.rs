@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
 use layer2_core::agent_ownership::AgentPlacementTarget;
+use layer2_core::sandbox::SandboxEventKind;
 
 pub(super) async fn repair_workspace_commit(store: &MongoSandboxStore, id: &AgentId) {
     let agent = store.get_agent(id).await.unwrap().unwrap();
@@ -30,7 +31,15 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
     for (repair, foreign_owner) in [(true, false), (false, true), (false, false)] {
         let fixture = Fixture::with_options(false, true).await;
         let h = &fixture.bootstrap.harness;
-        let waiting = fixture.bootstrap.admit(None).await;
+        let first_prompt = foreign_owner.then_some("Keep the admitted prompt for settlement");
+        if first_prompt.is_some() {
+            crate::store::agent_log_segments::startup_failure::tests::configure_funding(
+                &fixture.admin.database(&fixture.database),
+                &h.workspace.owner,
+            )
+            .await;
+        }
+        let waiting = fixture.bootstrap.admit(first_prompt).await;
         fixture.bootstrap.ready().await;
         let mut worktree = h
             .store
@@ -69,6 +78,10 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
             .unwrap()
             .unwrap();
         let claimed = claim.agent.clone();
+        let first_command = claim.first_command.clone();
+        let first_hold = claim.first_command_hold.clone();
+        assert_eq!(first_command.is_some(), first_prompt.is_some());
+        assert_eq!(first_hold.is_some(), first_prompt.is_some());
         assert_eq!(claim.receiver_epoch, Some(authority.token.epoch));
         assert_eq!(claimed.status, AgentStatus::Starting);
         assert_eq!(
@@ -148,6 +161,50 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
             .unwrap()
             .unwrap();
         let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
+        let events = h
+            .store
+            .sandbox_events(&claimed.sandbox_id, 0, 100)
+            .await
+            .unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(&event.kind,
+                    SandboxEventKind::AgentStatusChanged {
+                        agent_id, from: AgentStatus::Starting, to: AgentStatus::Failed,
+                    } if agent_id == &claimed.id
+                ))
+                .count(),
+            usize::from(!repair),
+        );
+        if let Some(receipt) = first_command {
+            let command = h
+                .store
+                .get_command(&receipt.envelope.command_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(command.receipt, receipt);
+            assert_eq!(command.status, AgentResponseStatus::Failed);
+            assert_eq!(
+                command.work.failure.unwrap().code,
+                CommandFailureCode::AgentUnavailable
+            );
+            let db = fixture.admin.database(&fixture.database);
+            let reservation = db
+                .collection::<Document>("model_budget_reservations")
+                .find_one(doc! {"_id": first_hold.unwrap()})
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(reservation
+                .get_document("record")
+                .unwrap()
+                .get_document("reservation")
+                .unwrap()
+                .get_bool("settled")
+                .unwrap());
+        }
         let failures = logs
             .iter()
             .filter(|entry| {
@@ -178,6 +235,8 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
         } else {
             result.unwrap();
             assert_eq!(agent.status, AgentStatus::Failed);
+            assert!(agent.operation_lease().is_none());
+            assert_eq!(agent.operation_fence(), claimed.operation_fence());
             assert_eq!(
                 agent.failure.as_ref().unwrap().class,
                 "agent_lineage_invalid"
