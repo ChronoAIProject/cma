@@ -159,7 +159,7 @@ async fn deferred_cleanup_authority_gates_create_and_discovery_across_clones() {
                     http::Response::builder()
                         .header("content-type", "application/json")
                         .body(kube::client::Body::from(
-                            r#"{"apiVersion":"sandbox.opensandbox.io/v1alpha1","kind":"BatchSandboxList","metadata":{},"items":[]}"#,
+                            br#"{"apiVersion":"sandbox.opensandbox.io/v1alpha1","kind":"BatchSandboxList","metadata":{},"items":[]}"#.to_vec(),
                         ))
                         .unwrap(),
                 )
