@@ -254,7 +254,18 @@ pub(in crate::sandbox::store::memory) fn record_agent_delete_witness(
     lease: &ActiveOpLease,
     agent: &Agent,
 ) -> Result<(), SandboxStoreError> {
-    if lease.op_kind != MajorOpKind::DeleteAgent
+    let executing = state
+        .agents
+        .get(&agent.id)
+        .ok_or(SandboxStoreError::Conflict)?;
+    if executing.status != AgentStatus::Deleting
+        || executing.operation_lease() != Some(lease)
+        || executing.revision.checked_add(1) != Some(agent.revision)
+        || executing.worktree_id != agent.worktree_id
+        || executing.workspace_id != agent.workspace_id
+        || executing.sandbox_id != agent.sandbox_id
+        || executing.owner != agent.owner
+        || lease.op_kind != MajorOpKind::DeleteAgent
         || lease.phase != OpExecPhase::Executing
         || lease.op_fence == 0
         || lease.op_id.is_empty()

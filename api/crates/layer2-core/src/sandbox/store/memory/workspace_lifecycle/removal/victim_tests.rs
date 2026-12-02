@@ -110,11 +110,31 @@ fn workspace_removal_requires_the_guarded_memory_delete_publication() {
         1,
     )
     .unwrap();
-    child.hydrate_operation_lease(Some(lease.clone()));
+    let mut executing = child.clone();
+    executing.status = AgentStatus::Deleting;
+    executing.hydrate_operation_lease(Some(lease.clone()));
+    state.agents.insert(executing.id.clone(), executing.clone());
+    assert!(!qualified_child_delete(&state, &executing));
+
+    child.hydrate_operation_fence(lease.op_fence);
+    child.revision += 1;
     assert!(!qualified_child_delete(&state, &child));
-    child.hydrate_operation_lease(None);
-    assert!(!qualified_child_delete(&state, &child));
+    let mut wrong_operation = lease.clone();
+    wrong_operation.op_id = "different-delete".into();
+    for wrong_lease in [wrong_operation, {
+        let mut wrong_fence = lease.clone();
+        wrong_fence.op_fence += 1;
+        wrong_fence
+    }] {
+        assert_eq!(
+            record_agent_delete_witness(&mut state, &wrong_lease, &child),
+            Err(SandboxStoreError::Conflict)
+        );
+        assert!(!state.agent_delete_witnesses.contains_key(&child.id));
+        assert_eq!(state.agents.get(&child.id), Some(&executing));
+    }
     record_agent_delete_witness(&mut state, &lease, &child).unwrap();
+    state.agents.insert(child.id.clone(), child.clone());
     assert!(qualified_child_delete(&state, &child));
 
     let mut other = child.clone();

@@ -124,8 +124,8 @@ pub(super) fn settle_offline_child(
             .agent_message_checkpoints
             .insert(agent_id.clone(), checkpoint);
     }
-    state.agents.insert(agent_id.clone(), agent.clone());
     record_agent_delete_witness(state, &lease, &agent)?;
+    state.agents.insert(agent_id.clone(), agent);
     append_sandbox_event(
         state,
         &workspace.sandbox_id,
