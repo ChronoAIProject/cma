@@ -156,9 +156,7 @@ async fn fixture_with_settings(
     assert_eq!(candidate.revision, agent.revision);
     assert_eq!(candidate.conversation_id, proof.conversation_id);
     assert_eq!(candidate.runtime_generation, proof.runtime_generation);
-    assert!(!h
-        .registry
-        .published_target_is_attached(&Harness::target(&agent)));
+    assert!(!h.registry.target_is_attached(&Harness::target(&agent)));
     let (backend, journal, server) =
         transport::start(&h, agent.clone(), chunks, bounded, policy, hold_handshake).await;
     h.adapter = super::ledger_hold_tests::receiver_adapter(&h, backend.clone()).await;
@@ -289,11 +287,10 @@ async fn start_recovery(
     let settings = agent.conversation.settings.clone();
     tokio::spawn(async move {
         let (updates, receive) = mpsc::channel(256);
-        let mut recovery = registry
-            .begin_recovery(&target, fence, capabilities, receive, recorder)
-            .map_err(|error| error.to_string())?;
-        let reconnect = async {
-            let channel = with_hosted_attachment_identity(
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let channel = tokio::time::timeout_at(
+            deadline,
+            with_hosted_attachment_identity(
                 identity,
                 adapter.reconnect_agent_with_prompt(
                     &runtime,
@@ -303,30 +300,50 @@ async fn start_recovery(
                     Some(prompt),
                     updates,
                 ),
-            )
-            .await?;
-            if let Some(settings) = settings {
-                channel.input.send(settings.runtime_input()).await?;
-            }
-            Ok::<_, AdapterError>(channel)
-        };
-        let channel = tokio::select! {
-            biased;
-            result = tokio::time::timeout(Duration::from_secs(2), reconnect) => result
-                .map_err(|error| error.to_string())?
-                .map_err(|error| error.to_string())?,
-            _ = recovery.stopped() => return Err("original receiver closed".into()),
-        };
+            ),
+        )
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
         assert_eq!(
             channel.conversation_id.as_deref(),
             Some(target.conversation_id.as_str())
         );
-        let attachment = recovery
-            .finish(channel.input)
+        let attachment = registry
+            .attach(
+                target.agent_id.clone(),
+                target.conversation_id.clone(),
+                target.runtime_generation,
+                fence,
+                capabilities,
+                channel.input.clone(),
+                receive,
+                recorder,
+            )
             .map_err(|error| error.to_string())?;
-        registry
-            .publish_and_activate(&attachment)
-            .map_err(|error| error.to_string())
+        if let Err(error) = registry.publish_and_activate(&attachment) {
+            registry.rollback(&attachment);
+            return Err(error.to_string());
+        }
+        if let Some(settings) = settings {
+            let result =
+                tokio::time::timeout_at(deadline, channel.input.send(settings.runtime_input()))
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| error.to_string()));
+            if result.is_err() {
+                registry
+                    .request_reconnect(&AgentRuntimeTarget {
+                        agent_id: target.agent_id,
+                        conversation_id: target.conversation_id,
+                        runtime_generation: target.runtime_generation,
+                    })
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            result?;
+        }
+        Ok(())
     })
 }
 
@@ -501,32 +518,31 @@ async fn active_recovery_open_timeout_retries_original_unacknowledged_turn() {
 #[tokio::test]
 async fn active_recovery_cancellation_and_fence_leave_output_for_the_successor() {
     for cancel in [true, false] {
-        let (mut h, original, backend, journal, server) = fixture(600, true, Legacy, false).await;
-        let gate = recorder::install(&mut h, 1, 1);
+        let (h, original, backend, journal, server) = fixture(600, true, Legacy, true).await;
         let run = start_recovery(&h, &original, recovery_fence(&original)).await;
-        tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+        tokio::time::timeout(Duration::from_secs(5), journal.initialized.notified())
             .await
             .unwrap();
         assert!(journal.acked.lock().unwrap().is_empty());
-        assert!(!h
-            .registry
-            .published_target_is_attached(&Harness::target(&original)));
+        assert!(!h.registry.target_is_attached(&Harness::target(&original)));
+        assert_eq!(h.stored(&original.id).await, original);
         if cancel {
             run.abort();
-            let _ = run.await;
+            assert!(run.await.unwrap_err().is_cancelled());
         } else {
             h.registry.fence(
                 &original.id,
                 original.conversation.runtime_generation,
                 recovery_fence(&original),
             );
+            journal.release.notify_one();
             assert!(run.await.unwrap().is_err());
         }
         tokio::time::timeout(Duration::from_secs(3), journal.closed.notified())
             .await
             .unwrap();
         assert!(journal.acked.lock().unwrap().is_empty());
-        gate.release.notify_one();
+        assert_eq!(h.stored(&original.id).await, original);
         start_recovery(&h, &original, recovery_fence(&original) + 1)
             .await
             .await
@@ -555,7 +571,9 @@ async fn active_recovery_consumes_backlog_while_replaying_persisted_settings() {
         }
     })
     .await
-    .expect("settings replies and retained history must both progress before publication");
+    .expect(
+        "the published recorder must progress through both retained history and settings replies",
+    );
     assert_eq!(
         *journal.requests.lock().unwrap(),
         [

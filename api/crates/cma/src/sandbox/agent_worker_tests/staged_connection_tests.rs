@@ -73,7 +73,7 @@ async fn eof_before_publication_commit_keeps_recovery_durable() {
     assert_eq!(fixture.settled_fence(&ready.id).await, fence);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    assert!(harness.registry.published_target_is_attached(&target));
+    assert!(harness.registry.target_is_attached(&target));
     fixture.scope.database.drop().await.unwrap();
 }
 
@@ -130,7 +130,7 @@ async fn publication_after_durable_update_does_not_backdate_or_retry_the_connect
     assert_eq!(harness.stored(&ready.id).await, confirmed);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    assert!(harness.registry.published_target_is_attached(&target));
+    assert!(harness.registry.target_is_attached(&target));
     fixture.scope.database.drop().await.unwrap();
 }
 
@@ -148,7 +148,7 @@ async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() 
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
-    assert!(harness.registry.published_target_is_attached(&target));
+    assert!(harness.registry.target_is_attached(&target));
     assert_eq!(
         harness.stored(&ready.id).await.conversation,
         ready.conversation
@@ -163,11 +163,11 @@ async fn missing_staged_stream_reconnects_before_publication() {
     let harness = &fixture.scope.harness;
     let target = Harness::target(&ready);
     assert!(!harness.registry.target_is_staged(&target));
-    assert!(!harness.registry.published_target_is_attached(&target));
+    assert!(!harness.registry.target_is_attached(&target));
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    assert!(harness.registry.published_target_is_attached(&target));
+    assert!(harness.registry.target_is_attached(&target));
     fixture.scope.database.drop().await.unwrap();
 }
 
@@ -189,7 +189,7 @@ async fn staged_stream_does_not_bypass_durable_open_receipt() {
     assert_eq!(fixture.reconcile().await.unwrap(), 0);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
-    assert!(!harness.registry.published_target_is_attached(&target));
+    assert!(!harness.registry.target_is_attached(&target));
     assert_eq!(harness.stored(&ready.id).await, ready);
     fixture.scope.database.drop().await.unwrap();
 }
@@ -218,22 +218,52 @@ async fn promoted_staged_stream_reports_eof_with_its_publication_authority() {
         conversation_id: "retained".into(),
         runtime_generation: 7,
     };
-    assert!(registry.staged_attachment(&target, 2).is_err());
-    assert!(registry
-        .staged_attachment(
-            &LiveAgentTarget {
-                conversation_id: "different".into(),
-                ..target.clone()
-            },
-            4
+    for (conversation, fence, error) in [
+        ("retained", 2, LiveAgentRegistryError::StaleGeneration),
+        ("different", 4, LiveAgentRegistryError::ConversationMismatch),
+    ] {
+        let (input, updates, _sender) = channels();
+        assert_eq!(
+            registry
+                .attach(
+                    target.agent_id.clone(),
+                    conversation.into(),
+                    target.runtime_generation,
+                    fence,
+                    RuntimeCapabilities::default(),
+                    input,
+                    updates,
+                    Arc::new(NoopRecorder),
+                )
+                .unwrap_err(),
+            error
+        );
+        assert!(registry.target_is_staged(&target));
+        assert!(!registry.target_is_attached(&target));
+    }
+    let (input, updates, promoted_sender) = channels();
+    let promoted = registry
+        .attach(
+            target.agent_id.clone(),
+            target.conversation_id.clone(),
+            target.runtime_generation,
+            5,
+            RuntimeCapabilities::default(),
+            input,
+            updates,
+            Arc::new(NoopRecorder),
         )
-        .is_err());
-    let promoted = registry.staged_attachment(&target, 5).unwrap().unwrap();
-    assert_eq!(promoted.identity().nonce, original.identity().nonce);
-    registry.publish_and_activate(&promoted).unwrap();
-    assert!(registry.staged_attachment(&target, 6).unwrap().is_none());
+        .unwrap();
+    assert_ne!(promoted.identity().nonce, original.identity().nonce);
+    assert_eq!(promoted.identity().authority_fence, 5);
+    assert!(!registry.target_is_attached(&target));
     assert!(registry.publish_and_activate(&original).is_err());
+    registry.publish_and_activate(&promoted).unwrap();
+    assert!(!registry.target_is_staged(&target));
+    assert!(registry.target_is_attached(&target));
     drop(sender);
+    assert!(probe.seen.lock().unwrap().is_empty());
+    drop(promoted_sender);
     tokio::time::timeout(Duration::from_secs(1), async {
         loop {
             if !probe.seen.lock().unwrap().is_empty() {
@@ -245,7 +275,7 @@ async fn promoted_staged_stream_reports_eof_with_its_publication_authority() {
     .await
     .expect("promoted stream EOF must be observed");
     assert_eq!(*probe.seen.lock().unwrap(), vec![promoted.identity()]);
-    assert!(!registry.published_target_is_attached(&target));
+    assert!(!registry.target_is_attached(&target));
 }
 
 #[tokio::test]
