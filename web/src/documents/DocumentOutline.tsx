@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import type { EditorEvents } from '@tiptap/core';
 import type { Transaction } from '@tiptap/pm/state';
 import { useEditorState, type Editor } from '@tiptap/react';
+import { focusElement } from '../ui/focus/focusElement';
 
 function usePreserveHeadingFocus(editor: Editor | null) {
   useEffect(() => {
@@ -36,7 +37,7 @@ function usePreserveHeadingFocus(editor: Editor | null) {
       const resolved = view.state.doc.resolve(position);
       if (resolved.parent.type.name !== 'heading') return;
       const heading = view.nodeDOM(resolved.before());
-      if (heading instanceof HTMLElement) heading.focus({ preventScroll: true });
+      if (heading instanceof HTMLElement) focusElement(heading, { preventScroll: true });
     };
     editor.on('beforeTransaction', remember);
     editor.on('transaction', restore);
@@ -85,7 +86,7 @@ export function DocumentOutline({
                 onClick={() => {
                   const node = editor?.view.nodeDOM(heading.position);
                   if (!(node instanceof HTMLElement)) return;
-                  node.focus({ preventScroll: true });
+                  focusElement(node, { preventScroll: true });
                   node.scrollIntoView({
                     block: 'start',
                     behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
