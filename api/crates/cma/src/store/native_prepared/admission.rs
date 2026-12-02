@@ -429,7 +429,6 @@ pub(in crate::store) async fn claim_ready(
         workspace,
         agent_content: agent,
         agent: None,
-        warm_receiver_fence: Some(warm_receiver_fence),
     };
     // Reuse the domain's guarded ownership transfer with its immutable preparation
     // snapshot, then retain the caller's actual private profile on the owned row.
