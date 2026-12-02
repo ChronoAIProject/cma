@@ -1,4 +1,11 @@
-import { useContext, useLayoutEffect, type ForwardedRef, type ReactNode } from 'react';
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  type ForwardedRef,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useHover } from 'react-aria/useHover';
 import { useObjectRef } from 'react-aria/useObjectRef';
 import { useTab } from 'react-aria/useTabList';
@@ -11,31 +18,112 @@ import {
   Tabs as AriaTabs,
 } from 'react-aria-components/Tabs';
 import { observeHorizontalItem } from './revealHorizontalItem';
+import { focusElement } from './focus/focusElement';
+import { focusLostToDocument } from './focus';
+
+export function resolveTabSelection<Key extends string>(
+  selected: string | null,
+  available: readonly Key[],
+  order: readonly string[],
+): Key | undefined {
+  const current = available.find((key) => key === selected);
+  if (current !== undefined) return current;
+  const index = selected === null ? -1 : order.indexOf(selected);
+  return (
+    available.find((key) => order.indexOf(key) > index) ??
+    [...available].reverse().find((key) => order.indexOf(key) < index) ??
+    available[0]
+  );
+}
 
 export function Tabs<Key extends string>({
   selected,
   onSelect,
   className,
   activation,
+  order,
   children,
 }: {
   readonly selected: Key | null;
   readonly onSelect: (key: Key) => void;
   readonly activation?: 'automatic' | 'manual';
+  readonly order?: readonly string[];
   readonly className?: string;
   readonly children: ReactNode;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<HTMLButtonElement | null>(null);
   return (
     <AriaTabs
+      ref={root}
       className={className}
       style={className === undefined ? { display: 'contents' } : undefined}
       selectedKey={selected ?? undefined}
       keyboardActivation={activation}
       onSelectionChange={(key) => onSelect(key as Key)}
+      render={(props) => (
+        <div
+          {...props}
+          onFocusCapture={(event) => {
+            const target = event.target;
+            previousFocus.current =
+              target instanceof HTMLButtonElement && target.dataset.tabKey !== undefined
+                ? target
+                : null;
+          }}
+          onBlurCapture={(event) => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+              previousFocus.current = null;
+          }}
+        />
+      )}
     >
+      <TabSelectionRecovery
+        selected={selected}
+        onSelect={onSelect}
+        order={order}
+        root={root}
+        previousFocus={previousFocus}
+      />
       {children}
     </AriaTabs>
   );
+}
+
+function TabSelectionRecovery<Key extends string>({
+  selected,
+  onSelect,
+  order,
+  root,
+  previousFocus,
+}: {
+  readonly selected: Key | null;
+  readonly onSelect: (key: Key) => void;
+  readonly order?: readonly string[];
+  readonly root: RefObject<HTMLDivElement | null>;
+  readonly previousFocus: RefObject<HTMLButtonElement | null>;
+}) {
+  const state = useContext(TabListStateContext);
+  const previousOrder = useRef<readonly string[]>([]);
+  useLayoutEffect(() => {
+    if (!state) return;
+    const items = Array.from(state.collection);
+    const available = items
+      .filter((item) => !state.disabledKeys.has(item.key) && !item.props?.isDisabled)
+      .map((item) => item.key as Key);
+    const fallback = resolveTabSelection(selected, available, order ?? previousOrder.current);
+    previousOrder.current = items.map((item) => String(item.key));
+    if (fallback === undefined) return;
+    const focused = previousFocus.current;
+    if (focused && (!focused.isConnected || focused.disabled) && focusLostToDocument()) {
+      const buttons = root.current?.querySelectorAll<HTMLButtonElement>('button[data-tab-key]');
+      const next = Array.from(buttons ?? []).find((button) => button.dataset.tabKey === fallback);
+      state.selectionManager.setFocusedKey(fallback);
+      focusElement(next);
+    }
+    if (selected !== null && fallback !== selected) onSelect(fallback);
+  }, [onSelect, order, previousFocus, root, selected, state]);
+  return null;
 }
 
 export function TabList({
@@ -87,6 +175,7 @@ export const Tab = createLeafComponent<unknown, TabProps, HTMLButtonElement>(
         {...tabProps}
         {...hoverProps}
         ref={ref}
+        data-tab-key={item.key}
         type="button"
         disabled={isDisabled}
         onFocus={(event) => {
