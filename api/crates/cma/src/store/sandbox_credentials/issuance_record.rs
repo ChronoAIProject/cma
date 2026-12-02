@@ -108,7 +108,7 @@ impl MongoSandboxCredentialStore {
         {
             return Err(conflict());
         }
-        let condition = revive_credential_condition(sandbox, generation)
+        let condition = revive::revive_credential_condition(sandbox, generation)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
         let phase = crate::store::work_schema::sandbox_phase_filter(
             "reviving",
