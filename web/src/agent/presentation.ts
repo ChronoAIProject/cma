@@ -101,17 +101,20 @@ export function agentDisplayTitle(
   const metadata = agent.runtimeMetadata;
   const setupPreview =
     metadata?.descriptionSource === 'prompt_preview' && metadata.descriptionIsSetupPreview === true;
+  const ownerTitle = agent.ownerTitle?.trim();
+  if (ownerTitle) return ownerTitle;
   const configured = boundedTitle(agent.title);
-  return (
-    agent.ownerTitle?.trim() ||
+  const title =
     (configured !== agent.id && configured !== `Agent ${agent.id}` && configured) ||
     (!setupPreview &&
       boundedTitle(
         metadata?.description,
         metadata?.descriptionSource === 'prompt_preview' ? 48 : 64,
       )) ||
-    'Untitled task'
-  );
+    'Untitled task';
+  return title === 'Untitled agent' || title === agent.id || title === `Agent ${agent.id}`
+    ? 'Untitled task'
+    : title;
 }
 
 function boundedTitle(value: string | undefined, limit = 64): string | undefined {

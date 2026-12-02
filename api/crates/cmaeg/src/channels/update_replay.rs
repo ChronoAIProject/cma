@@ -4,7 +4,7 @@ use super::{
     management::{seal_definition, ManagementError},
 };
 use cmaeg_core::{
-    channel::{ChannelDefinition, ChannelUpdateReceipt},
+    channel::{ChannelDefinition, ChannelUpdateReceipt, ProviderBinding},
     profile::canonical_json,
     seal::MasterKeyRing,
     ValidationError,
@@ -112,7 +112,8 @@ impl Replay {
 
     pub(super) fn complete(
         &self,
-        definition: &mut ChannelDefinition,
+        binding: &ProviderBinding,
+        receipts: &mut Vec<ChannelUpdateReceipt>,
         mut result: Value,
         version: u64,
     ) -> Result<Value, ManagementError> {
@@ -120,13 +121,10 @@ impl Replay {
         // negotiated binding and the largest possible version.
         result["version"] = json!(version);
         result["definition"]["version"] = json!(version);
-        result["provider"]["level"] = json!(definition.provider.level);
-        result["definition"]["provider"] = json!(definition.provider);
+        result["provider"]["level"] = json!(binding.level);
+        result["definition"]["provider"] = json!(binding);
         let expires = now()?.saturating_add(RECEIPT_TTL_SECONDS);
-        definition
-            .secrets
-            .update_receipts
-            .push(self.receipt(expires, result.clone()));
+        receipts.push(self.receipt(expires, result.clone()));
         Ok(result)
     }
 

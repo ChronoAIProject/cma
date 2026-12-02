@@ -62,8 +62,7 @@ function ActivityKindsField({
           key={kind}
           label={activityKindLabels[kind]}
           value={selected.has(kind)}
-          invalid={Boolean(error)}
-          describedBy={error ? errorId : undefined}
+          groupErrorId={error ? errorId : undefined}
           onChange={(checked) => {
             if (checked) onChange(selected.has(kind) ? [...raw] : [...raw, kind]);
             else onChange(raw.filter((item) => item !== kind));

@@ -46,6 +46,7 @@ export function NavigationFilters({
   const localStatus = useRef<HTMLButtonElement>(null);
   const toggleRef = filterButtonRef ?? localToggle;
   const statusRef = statusButtonRef ?? localStatus;
+  const options = navigationStatuses(view, scopeActive);
   const filtered = scopeActive || status !== 'all';
   const { itemRef } = useFocusRecovery({
     rootRef,
@@ -54,9 +55,7 @@ export function NavigationFilters({
   });
   const summary = [
     scopeActive ? scopeSummary : undefined,
-    status === 'all'
-      ? undefined
-      : navigationStatuses(view).find((option) => option.value === status)?.label,
+    status === 'all' ? undefined : options.find((option) => option.value === status)?.label,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -121,7 +120,7 @@ export function NavigationFilters({
             label={view === 'agent' ? 'Agent status filter' : 'Sandbox status filter'}
             placement="navigation-filters__picker"
             value={status}
-            options={navigationStatuses(view)}
+            options={options}
             onChange={onStatus}
           />
         </div>

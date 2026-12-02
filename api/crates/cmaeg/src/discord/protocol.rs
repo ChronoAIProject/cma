@@ -15,6 +15,7 @@ pub(super) const QUEUE_LIMIT: usize = 4;
 pub enum GatewayError {
     InvalidConfiguration,
     MissingMessageContentIntent,
+    MessageContentUnconfirmed,
     Authority,
     Authentication,
     SessionLimitUnavailable,
