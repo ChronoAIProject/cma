@@ -2,15 +2,13 @@ use std::sync::Arc;
 
 use layer2_core::profiles::InMemoryProfileStore;
 use layer2_core::sandbox::store::{
-    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxLifecycleAgentScope,
-    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
-    WorktreeStore,
+    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxStore, WorktreeStore,
 };
 use layer2_core::sandbox::{
     Agent, AgentContextDefaults, AgentContextError, AgentContextService, AgentLogKind,
     AgentOperationDelivery, AgentOperationIntent, AgentOperationKind, AgentOperationRecord,
-    AgentService, AgentStatus, AgentStopReason, SandboxEventKind, SandboxPolicy, SandboxService,
-    TypedFailure, WorkspaceService, WorktreeStatus,
+    AgentService, AgentStatus, AgentStopReason, SandboxPolicy, SandboxService, TypedFailure,
+    WorkspaceService, WorktreeStatus,
 };
 use layer2_core::{
     Authorization, Capability, PlatformDefaults, RuntimeCapabilities, RuntimeCapability,
@@ -283,23 +281,11 @@ async fn composition(name: &str) -> (crate::AgentConversationState, Arc<InMemory
 
 pub(super) async fn begin_checkpoint(store: &InMemorySandboxStore, id: &layer2_core::SandboxId) {
     const CAPTURE_AT: &str = "2026-09-05T00:02:00Z";
-    let parent = store.get_sandbox(id).await.unwrap().unwrap();
-    let mut sandbox = parent.clone();
-    sandbox.begin_checkpoint_capture(CAPTURE_AT.into()).unwrap();
-    store
-        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(&parent),
-            sandbox,
-            agents: vec![],
-            agent_scope: SandboxLifecycleAgentScope::Touched,
-            appended_at: CAPTURE_AT.into(),
-            events: vec![SandboxEventKind::Historical(serde_json::json!({
-                "type": "work_step_completed",
-                "step": {"kind": "run_lifecycle_operation"},
-            }))],
-        })
-        .await
+    let seeded = store
+        .seed_existing_historical_checkpoint_capture_fixture(id, CAPTURE_AT)
         .unwrap();
+    assert!(seeded.lifecycle.checkpoint_capture.is_some());
+    assert_eq!(store.get_sandbox(id).await.unwrap(), Some(seeded));
 }
 
 fn stop_reason(reason: &str) -> Option<AgentStopReason> {
