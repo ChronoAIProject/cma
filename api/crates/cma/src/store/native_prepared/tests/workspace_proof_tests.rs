@@ -159,6 +159,7 @@ fn owned(record: &mut Record) -> (Sandbox, Workspace) {
         workspace: workspace_profile.clone(),
         agent_content: record.plan.warm.workspaces[0].agents[0].content.clone(),
         agent: None,
+        warm_receiver_fence: None,
     });
     let mut workspace = crate::store::agent_access_fixtures::workspace(&parent, "proof");
     workspace.id = record.payload.workspaces[0].id.clone();

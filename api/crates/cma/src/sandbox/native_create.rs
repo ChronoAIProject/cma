@@ -43,6 +43,7 @@ pub(crate) struct PreparedCreateLineage {
     pub(crate) ownership_operation: String,
     pub(crate) workspace_profile: WorkspaceProfileSnapshot,
     pub(crate) agent_profile: AgentProfileSnapshot,
+    pub(crate) warm_receiver_fence: Option<u64>,
 }
 
 #[derive(serde::Serialize)]
@@ -132,6 +133,12 @@ impl SandboxWorker {
             .await
             .map_err(|_| retry(ctx))?
             .ok_or(PhaseBError::Fatal)?;
+        if lineage
+            .warm_receiver_fence
+            .is_some_and(|fence| fence.checked_add(1) != Some(ctx.lease.originating_fence()))
+        {
+            return Err(PhaseBError::CustodyLost);
+        }
         let binding = parent.runtime.as_ref().ok_or(PhaseBError::Fatal)?;
         let handle = RuntimeHandle::new(&binding.runtime_id);
         let spec = sandbox_spec(&parent, &self.config.deployment_id)

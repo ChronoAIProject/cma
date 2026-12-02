@@ -223,6 +223,7 @@ async fn managed_machine_origin_uses_the_exact_creation_and_native_home() {
                 workspace,
                 agent_content,
                 agent: None,
+                warm_receiver_fence: None,
             });
             store
                 .native_prepared

@@ -291,6 +291,7 @@ fn settled_claimed_record(p: NativePreparedPlan) -> Record {
         workspace,
         agent_content,
         agent: None,
+        warm_receiver_fence: None,
     });
     record
 }
@@ -367,7 +368,7 @@ async fn publish_ready(store: &MongoSandboxStore) -> Record {
     let record = ready(old);
     let mut value = document(&record).unwrap();
     value.insert("lease_until", NOW);
-    value.insert("lease_token", mongodb::bson::Bson::Null);
+    value.insert("lease_token", ready_receiver_token(&record));
     value.insert("check_after", LATER);
     store
         .native_prepared
@@ -375,6 +376,15 @@ async fn publish_ready(store: &MongoSandboxStore) -> Record {
         .await
         .unwrap();
     record
+}
+
+fn ready_receiver_token(record: &Record) -> mongodb::bson::Document {
+    doc! {
+        "holder": "fixture-prepared-worker",
+        "operation_id": format!("native-preparation:{}", record.payload.id),
+        "originating_fence": 1_i64,
+        "fence": 8_i64,
+    }
 }
 
 async fn admission(
