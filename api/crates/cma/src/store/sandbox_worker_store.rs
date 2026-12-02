@@ -9,6 +9,8 @@ use layer2_core::sandbox::SandboxStatus;
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson};
 
+use super::account_erasure::retirement_deferral::{self, purge_due, PurgeError, Removal};
+use super::account_erasure::PurgeOutcome;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, signed, start_transaction, CommitOutcome, MongoSandboxStore,
     DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
@@ -220,6 +222,19 @@ impl SandboxWorkerStore for MongoSandboxStore {
         expected_revision: u64,
         now: &str,
     ) -> Result<(), SandboxStoreError> {
+        self.purge_sandbox_with_outcome(id, expected_revision, now)
+            .await
+            .map(|_| ())
+    }
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn purge_sandbox_with_outcome(
+        &self,
+        id: &SandboxId,
+        expected_revision: u64,
+        now: &str,
+    ) -> Result<PurgeOutcome, SandboxStoreError> {
         let sandbox = self
             .get_sandbox(id)
             .await?
@@ -227,10 +242,7 @@ impl SandboxWorkerStore for MongoSandboxStore {
         if sandbox.revision != expected_revision
             || sandbox.status != SandboxStatus::Retired
             || !sandbox.credential.revoke_debt.is_empty()
-            || sandbox
-                .purge_after
-                .as_deref()
-                .is_none_or(|deadline| deadline > now)
+            || !purge_due(&sandbox, now)
         {
             return Err(SandboxStoreError::Conflict);
         }
@@ -251,28 +263,31 @@ impl SandboxWorkerStore for MongoSandboxStore {
                 }
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
-            match purge_in_transaction(self, id, expected_revision, &mut session).await {
-                Ok(()) => {}
-                Err(PurgeError::Conflict) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(SandboxStoreError::Conflict);
-                }
-                Err(PurgeError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(PurgeError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            }
+            let outcome =
+                match purge_in_transaction(self, id, expected_revision, now, &mut session).await {
+                    Ok(outcome) => outcome,
+                    Err(PurgeError::Conflict) => {
+                        let _ = session.abort_guarded().await;
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    Err(PurgeError::Driver(error)) if is_transient(&error) => {
+                        let _ = session.abort_guarded().await;
+                        last_transient = Some(error.to_string());
+                        continue;
+                    }
+                    Err(PurgeError::Driver(error)) => {
+                        let _ = session.abort_guarded().await;
+                        return Err(SandboxStoreError::Unavailable(error.to_string()));
+                    }
+                };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(()),
+                CommitOutcome::Committed => return Ok(outcome),
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
-                    return if self.get_sandbox(id).await?.is_none() {
-                        Ok(())
+                    return if outcome == PurgeOutcome::Purged
+                        && self.get_sandbox(id).await?.is_none()
+                    {
+                        Ok(PurgeOutcome::Purged)
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(
                             "sandbox purge commit remained unknown: {error}"
@@ -289,9 +304,7 @@ impl SandboxWorkerStore for MongoSandboxStore {
             last_transient.unwrap_or_else(|| "no driver result".into())
         )))
     }
-}
 
-impl MongoSandboxStore {
     async fn ordinary_work_sandbox(
         &self,
         id: &SandboxId,
@@ -308,17 +321,13 @@ impl MongoSandboxStore {
     }
 }
 
-enum PurgeError {
-    Conflict,
-    Driver(mongodb::error::Error),
-}
-
 async fn purge_in_transaction(
     store: &MongoSandboxStore,
     id: &SandboxId,
     expected_revision: u64,
+    now: &str,
     session: &mut mongodb::ClientSession,
-) -> Result<(), PurgeError> {
+) -> Result<PurgeOutcome, PurgeError> {
     super::work_publication::fence_transaction(store, session)
         .await
         .map_err(|error| match error {
@@ -346,8 +355,9 @@ async fn purge_in_transaction(
     {
         return Err(PurgeError::Conflict);
     }
+    let database = store.client.database(&store.sandboxes.namespace().db);
     if super::channel_storage_retention::required(
-        &store.client.database(&store.sandboxes.namespace().db),
+        &database,
         id.as_str(),
         Some(&aggregate),
         Some(&mut *session),
@@ -374,6 +384,7 @@ async fn purge_in_transaction(
         })?;
     if sandbox.retirement_archive_pending()
         || sandbox.status != SandboxStatus::Retired
+        || !purge_due(&sandbox, now)
         || sandbox.runtime.is_some()
         || !sandbox.credential.revoke_debt.is_empty()
     {
@@ -384,16 +395,15 @@ async fn purge_in_transaction(
     {
         return Err(PurgeError::Conflict);
     }
-    if super::sandbox_credentials::purge::required(
-        &store.client.database(&store.sandboxes.namespace().db),
-        &aggregate,
-        &sandbox,
-        session,
-    )
-    .await
-    .map_err(PurgeError::Driver)?
-    {
-        return Err(PurgeError::Conflict);
+    match retirement_deferral::qualify_purge(&database, session, &aggregate, &sandbox)
+        .await
+        .map_err(|error| match error {
+            super::sandbox_transactions::ApplyError::Driver(error) => PurgeError::Driver(error),
+            super::sandbox_transactions::ApplyError::Domain(_) => PurgeError::Conflict,
+        })? {
+        Removal::Deferred => return Ok(PurgeOutcome::Deferred),
+        Removal::Blocked => return Err(PurgeError::Conflict),
+        Removal::Ready => {}
     }
     let seq = aggregate
         .get_i64("last_seq")
@@ -413,7 +423,6 @@ async fn purge_in_transaction(
         super::sandbox_events::TransactionEventError::Driver(error) => PurgeError::Driver(error),
         super::sandbox_events::TransactionEventError::Domain(_) => PurgeError::Conflict,
     })?;
-
     super::agent_title_effect::purge::require_finality(
         store,
         &agent_documents,
@@ -484,7 +493,7 @@ async fn purge_in_transaction(
         .await
         .map_err(PurgeError::Driver)?;
     if deleted.deleted_count == 1 {
-        Ok(())
+        Ok(PurgeOutcome::Purged)
     } else {
         Err(PurgeError::Conflict)
     }
