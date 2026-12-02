@@ -2,6 +2,7 @@ use super::*;
 
 use futures_util::StreamExt as _;
 
+use super::claim_metadata::{counters_exhausted, stored_attempts, ClaimMetadata};
 use super::row_state::{
     decode_payload, linked_guard_matches, source_guard, validate_reservation_finality,
 };
@@ -129,7 +130,7 @@ impl OutboxDebtStore {
         let mut candidates = Vec::new();
         while let Some(row) = cursor.next().await.transpose()? {
             let mut due = self.checked_candidate(&row).await?;
-            if exhausted(&due) {
+            if counters_exhausted(due.attempts, due.claim_revision) {
                 due.payload = DebtPayload::Invalid(AttemptError::CounterExhausted);
             }
             candidates.push(due);
@@ -180,7 +181,7 @@ impl OutboxDebtStore {
             ]},
         };
         restrict_effect(&mut filter, &candidate.stored_effect);
-        if exhausted(candidate) {
+        if counters_exhausted(candidate.attempts, candidate.claim_revision) {
             let changed = self.rows.update_one(filter, doc! {
                 "$set": {"status": OutboxStatus::DeadLetter.as_str(), "last_error": AttemptError::CounterExhausted.as_str()},
                 "$unset": {"claim": ""},
@@ -415,30 +416,32 @@ impl OutboxDebtStore {
     }
 }
 
+/// Validate a migrated credential debt before a store caller counts it as evidence.
+pub(in crate::store) fn decode_migrated_credential(
+    row: &Document,
+) -> Result<DebtPayload, WriterError> {
+    let payload = decode_payload(row, CREDENTIAL, None)?;
+    verify_stored_identity(row)?;
+    if status(row)? == PENDING {
+        let claim = ClaimMetadata::read(row);
+        if !claim.valid {
+            return Err(WriterError::Invalid("stored debt claim metadata"));
+        }
+        if counters_exhausted(stored_attempts(row)?, claim.revision) {
+            return Err(WriterError::Invalid("stored debt counters exhausted"));
+        }
+    }
+    Ok(payload)
+}
+
 fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
     let kind = kind(row)?;
     let stored_claim = row.get("claim").cloned();
     let stored_claim_revision = row.get("claim_revision").cloned();
-    let claim_revision = integer(row, "claim_revision")
-        .ok()
-        .filter(|revision| *revision > 0)
-        .map(|revision| revision as u64);
-    let claim_valid = match &stored_claim {
-        None => stored_claim_revision.is_none() || claim_revision.is_some(),
-        Some(Bson::Document(claim)) => {
-            claim_revision.is_some()
-                && string(claim, "member").is_ok()
-                && integer(claim, "expires_at_ms").is_ok()
-                && matches!(
-                    claim.get("invalid_metadata"),
-                    None | Some(Bson::Boolean(false))
-                )
-        }
-        _ => false,
-    };
+    let claim = ClaimMetadata::read(row);
     let identity = verify_stored_identity(row).and_then(|()| super::settlement::native_origin(row));
     let (payload, origin) = match identity {
-        Ok(origin) if claim_valid => (
+        Ok(origin) if claim.valid => (
             decode_payload(row, kind, origin.as_ref())
                 .unwrap_or(DebtPayload::Invalid(AttemptError::InvalidPayload)),
             origin,
@@ -474,15 +477,10 @@ fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
             .collect(),
         shard_id: u16::try_from(integer(row, "shard_id")?)
             .map_err(|_| WriterError::Invalid("stored shard"))?,
-        attempts: u64::try_from(integer(row, "attempts")?)
-            .map_err(|_| WriterError::Invalid("stored attempts"))?,
-        claim_revision,
+        attempts: stored_attempts(row)?,
+        claim_revision: claim.revision,
         next_attempt_at_ms: integer(row, "next_attempt_at_ms")?,
     })
-}
-
-fn exhausted(candidate: &DebtCandidate) -> bool {
-    candidate.attempts == i64::MAX as u64 || candidate.claim_revision == Some(i64::MAX as u64)
 }
 
 pub(super) fn kind(row: &Document) -> Result<CompensationDebtKind, WriterError> {
