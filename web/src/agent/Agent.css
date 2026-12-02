@@ -265,16 +265,6 @@
   display: none;
 }
 
-.agent-action-error {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 12px 14px;
-  color: var(--dsw-alias-workspace-secondary);
-  background: var(--dsw-alias-interactive-bg-hover-danger);
-  border-left: 2px solid var(--dsw-alias-state-warn-primary);
-}
-
 .message-stream__recovery {
   margin-bottom: 16px;
   border-radius: 6px;
@@ -311,12 +301,6 @@
 
 .message-stream__recovery a svg {
   vertical-align: -3px;
-}
-
-.agent-action-error {
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
 }
 
 .agent-event {
