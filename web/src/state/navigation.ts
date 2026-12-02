@@ -1,8 +1,9 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { browserPreference } from './browserPreference';
-import { tabStorage } from './persisted';
+import { navigationFiltersKey } from './navigationStorageKeys';
+import { ownedTabStorage, registerPersistedTabStore } from './persisted';
 
 type View = 'agent' | 'sandbox';
 type Statuses = Readonly<Record<View, string>>;
@@ -53,14 +54,10 @@ export function useTreeCollapse(viewerId: string) {
   };
 }
 
-function storageKey(viewerId: string, scope: string) {
-  return `cma:navigation-filters:v1:${JSON.stringify([location.origin, viewerId, scope])}`;
-}
-
 function read(key: string, scope: string, valid: IsStatus): SavedFilters {
   let raw: string | null;
   try {
-    raw = tabStorage().getItem(key);
+    raw = ownedTabStorage().getItem(key);
   } catch {
     return { statuses: defaults, unavailable: true };
   }
@@ -91,8 +88,9 @@ function read(key: string, scope: string, valid: IsStatus): SavedFilters {
 
 function save(key: string, statuses: Statuses): SavedFilters {
   try {
-    if (statuses.agent === 'all' && statuses.sandbox === 'all') tabStorage().removeItem(key);
-    else tabStorage().setItem(key, JSON.stringify(statuses));
+    const storage = ownedTabStorage();
+    if (statuses.agent === 'all' && statuses.sandbox === 'all') storage.removeItem(key);
+    else storage.setItem(key, JSON.stringify(statuses));
     return { statuses, unavailable: false };
   } catch {
     return { statuses, unavailable: true };
@@ -104,30 +102,44 @@ export function useNavigationFilters(viewerId: string, scope: string, valid: IsS
     () =>
       createStore<{
         readonly viewerId: string;
+        readonly active: boolean;
         readonly entries: ReadonlyMap<string, SavedFilters>;
-      }>(() => ({ viewerId, entries: new Map() })),
+      }>(() => ({ viewerId, active: true, entries: new Map() })),
     [viewerId],
   );
-  const entries = useStore(store, (state) => state.entries);
-  const key = storageKey(viewerId, scope);
+  useLayoutEffect(
+    () =>
+      registerPersistedTabStore(store.getState().viewerId, () =>
+        store.setState({ active: false, entries: new Map() }),
+      ),
+    [store],
+  );
+  const { active, entries } = useStore(store);
+  const key = navigationFiltersKey(viewerId, scope);
   const saved = entries.get(key);
-  const current = useMemo(() => saved ?? read(key, scope, valid), [saved, key, scope, valid]);
+  const current = useMemo(
+    () =>
+      active ? (saved ?? read(key, scope, valid)) : { statuses: defaults, unavailable: false },
+    [active, saved, key, scope, valid],
+  );
   return {
     ...current,
     select(view: View, value: string, targetScope = scope) {
-      if (!valid(view, value, targetScope)) return;
-      const targetKey = storageKey(viewerId, targetScope);
-      const latest = store.getState().entries;
-      const target = latest.get(targetKey) ?? read(targetKey, targetScope, valid);
-      const next = new Map(latest);
+      const latest = store.getState();
+      if (!latest.active || !valid(view, value, targetScope)) return;
+      const targetKey = navigationFiltersKey(viewerId, targetScope);
+      const target = latest.entries.get(targetKey) ?? read(targetKey, targetScope, valid);
+      const next = new Map(latest.entries);
       next.set(targetKey, save(targetKey, { ...target.statuses, [view]: value }));
       store.setState({ entries: next });
     },
     clear() {
-      const next = new Map(store.getState().entries);
+      const latest = store.getState();
+      if (!latest.active) return;
+      const next = new Map(latest.entries);
       next.set(key, save(key, defaults));
       if (scope !== '') {
-        const personalKey = storageKey(viewerId, '');
+        const personalKey = navigationFiltersKey(viewerId, '');
         next.set(personalKey, save(personalKey, defaults));
       }
       store.setState({ entries: next });
