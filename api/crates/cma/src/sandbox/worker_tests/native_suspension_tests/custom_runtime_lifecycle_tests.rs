@@ -540,7 +540,8 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
     let f = Box::pin(CustomMongo::new()).await;
     let runtime = f.runtime(&f.original).await;
     let topology = runtime.topology();
-    let admitted = f.admit(f.admission(&f.original, 'b').await).await.unwrap();
+    let original_admission = f.admission(&f.original, 'b').await;
+    let admitted = f.admit(original_admission.clone()).await.unwrap();
     let claim = f.claim().await;
     assert_executing(&admitted, &claim, MajorOpKind::UpdateSandboxImage);
     let (_, target) = f
@@ -559,13 +560,14 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
     );
     assert_eq!(failed.profile, f.original.profile);
     assert_eq!(failed.lifecycle.home, f.original.lifecycle.home);
-    let mut retarget = f.admission(&failed, 'd').await;
-    retarget.migration = request(&f.original, 'b');
+    // The admitted Op 8 is active work, so a second quiet observation cannot
+    // qualify it. The request-key comparison must refuse a changed target
+    // before consulting new activity evidence.
+    let mut retarget = original_admission;
+    retarget.expected_current_revision = failed.revision;
+    retarget.basis.identity = RuntimeMigrationIdentity::capture(&failed).unwrap();
     retarget.migration.target_image = image('d');
-    retarget
-        .basis
-        .request_key
-        .clone_from(&retarget.migration.request_key);
+    retarget.basis.approved_target = image('d');
     retarget.basis.authority_id = "fixture-restart-authority-b".into();
     retarget.restart_failed = true;
     assert!(matches!(
