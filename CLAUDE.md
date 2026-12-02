@@ -574,6 +574,11 @@ The shared tokens and components in `web/src/styles` and `web/src/ui` are the **
 
 Keep Agent streaming, journal storage, replay, and recovery with `web/src/agent/controller.ts` and `web/src/agent/transport/`. The frontend migration connects that transport to the query cache through its bridge. Raw network and storage access required by the transport belongs to that transport.
 
+Two exceptions cover the existing Agent transport and stop flows.
+
+- Keep the existing `AbortController` instances in `web/src/agent/actions.ts` for replay, Agent commands, and recovery of pending sends. These operations own their cancellation lifetimes.
+- Keep the existing `role="status"` regions in `web/src/agent/ActiveThinking.tsx` and `web/src/agent/DesktopPanel.tsx` for Agent stop notices. They report an interrupted response, a wait for the Agent to stop during Desktop takeover, or a lack of stop access.
+
 Apply these rules to new work and to surfaces as they migrate. ESLint defines covered paths and exceptions. The migration count checks guard against increases in existing per-directory usage. Keep component contracts and their tests aligned with deliberate design changes.
 
 ---
