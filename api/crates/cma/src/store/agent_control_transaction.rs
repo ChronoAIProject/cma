@@ -43,7 +43,7 @@ mod retry;
 
 const RETRY_FIELD: &str = "agent_control_retry";
 
-async fn legacy_publication_matches(
+pub(in crate::store) async fn legacy_publication_matches(
     store: &MongoSandboxStore,
     agent: &Agent,
     row: &mongodb::bson::Document,
