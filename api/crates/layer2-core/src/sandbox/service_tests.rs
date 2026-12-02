@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::profiles::store::{
@@ -57,6 +57,7 @@ struct RacingStore {
     inner: InMemorySandboxStore,
     admitted_classes: Mutex<Vec<crate::sandbox::store::SandboxLimitClass>>,
     block_next_commit: AtomicBool,
+    sandbox_revision_override: AtomicU64,
     commit_entered: Notify,
     release_commit: Notify,
 }
@@ -64,6 +65,11 @@ struct RacingStore {
 impl RacingStore {
     fn block_next_commit(&self) {
         self.block_next_commit.store(true, Ordering::SeqCst);
+    }
+
+    fn override_sandbox_revision(&self, revision: u64) {
+        self.sandbox_revision_override
+            .store(revision, Ordering::SeqCst);
     }
 }
 
@@ -303,7 +309,14 @@ impl crate::sandbox::store::SandboxStore for RacingStore {
     }
 
     async fn get_sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError> {
-        self.inner.get_sandbox(id).await
+        let mut sandbox = self.inner.get_sandbox(id).await?;
+        let override_revision = self.sandbox_revision_override.load(Ordering::SeqCst);
+        if override_revision != 0 {
+            if let Some(sandbox) = sandbox.as_mut() {
+                sandbox.revision = override_revision;
+            }
+        }
+        Ok(sandbox)
     }
 
     async fn save_sandbox(
@@ -397,6 +410,18 @@ impl SandboxTransactionStore for RacingStore {
         self.inner
             .launch_grant_repair_lease(current, launch_id, requested_at)
             .await
+    }
+
+    async fn retire_owned_sandbox(
+        &self,
+        sandbox: &Sandbox,
+        requested_at: &str,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        if self.block_next_commit.swap(false, Ordering::SeqCst) {
+            self.commit_entered.notify_one();
+            self.release_commit.notified().await;
+        }
+        self.inner.retire_owned_sandbox(sandbox, requested_at).await
     }
 }
 
@@ -1737,7 +1762,49 @@ async fn concurrent_delete_returns_the_winning_retirement_state() {
     let raced = first.await.unwrap().unwrap();
 
     assert_eq!(winner.status, SandboxStatus::Retiring);
+    assert!(winner.retirement_released_owner_slot());
     assert_eq!(raced, winner);
+}
+
+#[tokio::test]
+async fn delete_rejects_exhausted_revision_as_invalid_state() {
+    let profiles = Arc::new(InMemoryProfileStore::default());
+    let store = Arc::new(RacingStore::default());
+    let reference = publish(
+        &profiles,
+        profile(
+            "sbp_exhausted_delete",
+            "owner",
+            "exhausted revision",
+            ProfileVisibility::Private,
+            false,
+        ),
+    )
+    .await;
+    let service = SandboxService::new(
+        store.clone(),
+        profiles,
+        policy(3, 1),
+        Arc::new(crate::sandbox::FixedSandboxCredentialPrerequisite::Ready),
+    );
+    let sandbox = service
+        .create(
+            &caller("owner", [Capability::CreateSandbox]),
+            request(reference),
+        )
+        .await
+        .unwrap();
+    store.override_sandbox_revision(u64::MAX);
+
+    let deleter = caller("owner", [Capability::DeleteOwnSandbox]);
+    assert_eq!(
+        service.delete(&deleter, &sandbox.id).await,
+        Err(SandboxServiceError::InvalidState)
+    );
+    assert_eq!(
+        store.inner.get_sandbox(&sandbox.id).await.unwrap(),
+        Some(sandbox)
+    );
 }
 
 #[tokio::test]

@@ -96,6 +96,11 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
             } else {
                 agents::sandbox("sbx_route", "owner-a")
             };
+            if name == "instances_lifecycle" {
+                sandbox.lifecycle.home = Some(Box::new(
+                    instances::runtime_update_tests::retained::reopen::home(&sandbox.id),
+                ));
+            }
             if name == "instances_corrupt" {
                 sandbox.name.clear();
             }
