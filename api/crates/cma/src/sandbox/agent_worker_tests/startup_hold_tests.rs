@@ -9,6 +9,7 @@ use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{AgentPlacementTarget, OwnershipCoordinator, ScopedCandidate};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
+use layer2_core::sandbox::{AgentLogEntry, TypedFailure};
 use layer3_adapter::{RuntimeStartupFailure, RuntimeStartupFailureClass};
 use mongodb::bson::{doc, DateTime, Document};
 
@@ -82,6 +83,7 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
             .unwrap();
         let original_digest =
             MongoSandboxStore::agent_control_retry_tail_digest(&original_tail).unwrap();
+        let mut control_marker = None;
         let initial_calls = receiver.count(effect);
         let mut previous_fence = None;
         // StartAgent can retry until its original 60-second deadline. The
@@ -162,7 +164,6 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
                     ready_at.to_system_time(),
                     updated_at + Duration::from_secs(u64::try_from(delay).unwrap())
                 );
-                assert_eq!(held.conversation.last_seq, original_tail.seq);
                 let row = fixture.row(&initial.id).await;
                 let retry = row.get_document("agent_control_retry").unwrap();
                 assert_eq!(retry.get_str("operation_id").unwrap(), admitted.op_id);
@@ -174,9 +175,54 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
                     retry.get_str("failure_class").unwrap(),
                     AGENT_RUNTIME_STARTUP_HOLD
                 );
+                let (prior_tail, prior_digest) = control_marker
+                    .as_ref()
+                    .map_or((&original_tail, &original_digest), |(entry, digest)| {
+                        (entry, digest)
+                    });
+                assert_eq!(
+                    retry.get_i64("tail_seq").unwrap(),
+                    i64::try_from(prior_tail.seq).unwrap()
+                );
                 assert_eq!(
                     retry.get_binary_generic("tail_digest").unwrap(),
-                    &original_digest.bytes
+                    &prior_digest.bytes
+                );
+                let (marker, digest) = control_marker.get_or_insert_with(|| {
+                    let marker = AgentLogEntry {
+                        agent_id: initial.id.clone(),
+                        seq: original_tail.seq + 1,
+                        appended_at: held.updated_at.clone(),
+                        kind: AgentLogKind::ControlOperationFailed {
+                            op_kind: kind,
+                            op_id: admitted.op_id.clone(),
+                            originating_fence: admitted.originating_fence(),
+                            failure: TypedFailure {
+                                class: AGENT_RUNTIME_STARTUP_HOLD.into(),
+                                detail: AGENT_RUNTIME_STARTUP_HOLD_DETAIL.into(),
+                            },
+                        },
+                    };
+                    let digest =
+                        MongoSandboxStore::agent_control_retry_tail_digest(&marker).unwrap();
+                    (marker, digest)
+                });
+                assert_eq!(held.conversation.last_seq, marker.seq);
+                assert_eq!(
+                    h.store
+                        .agent_log_entry(&held.id, marker.seq)
+                        .await
+                        .unwrap()
+                        .as_ref(),
+                    Some(&*marker)
+                );
+                assert_eq!(
+                    retry.get_i64("published_tail_seq").unwrap(),
+                    i64::try_from(marker.seq).unwrap()
+                );
+                assert_eq!(
+                    retry.get_binary_generic("published_tail_digest").unwrap(),
+                    &digest.bytes
                 );
             }
             assert_eq!(
