@@ -4,9 +4,12 @@ use super::ledger_hold_tests::{
     prepare_control, request_identity, scoped_receiver, ReceiverEffect,
 };
 use super::*;
+use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::store::{AGENT_RUNTIME_LEDGER_HOLD, AGENT_RUNTIME_LEDGER_HOLD_DETAIL};
+use layer2_core::sandbox::{AgentLogEntry, TypedFailure};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
@@ -234,6 +237,16 @@ async fn takeover_preserves_attempts_and_refuses_the_expired_holder() {
         let (admitted, mut lease) = prepare_control(&fixture, "scoped-control-retry", op).await;
         let candidate = fixture.candidate(&admitted.id).await;
         let calls_before = receiver.mutations().len();
+        let mut expected_history = fixture
+            .harness
+            .store
+            .agent_log_prefix(&admitted.id, admitted.conversation.last_seq)
+            .await
+            .unwrap();
+        assert_eq!(
+            expected_history.last().unwrap().seq,
+            admitted.conversation.last_seq
+        );
         let mut previous = admitted.clone();
         for (attempt, delay) in [(1, 30), (2, 60)] {
             receiver.refuse(
@@ -251,9 +264,70 @@ async fn takeover_preserves_attempts_and_refuses_the_expired_holder() {
                 delay,
             );
             assert_eq!(current.work.receipts, admitted.work.receipts);
+            let prior_tail = expected_history.last().unwrap();
+            let prior_seq = prior_tail.seq;
+            let prior_digest =
+                MongoSandboxStore::agent_control_retry_tail_digest(prior_tail).unwrap();
+            if attempt == 1 {
+                expected_history.push(AgentLogEntry {
+                    agent_id: admitted.id.clone(),
+                    seq: prior_seq + 1,
+                    appended_at: current.updated_at.clone(),
+                    kind: AgentLogKind::ControlOperationFailed {
+                        op_kind: op,
+                        op_id: lease.op_id.clone(),
+                        originating_fence: lease.originating_fence(),
+                        failure: TypedFailure {
+                            class: AGENT_RUNTIME_LEDGER_HOLD.into(),
+                            detail: AGENT_RUNTIME_LEDGER_HOLD_DETAIL.into(),
+                        },
+                    },
+                });
+            }
+            let marker = expected_history.last().unwrap();
+            let mut expected_conversation = admitted.conversation.clone();
+            expected_conversation.last_seq = marker.seq;
+            assert_eq!(current.conversation, expected_conversation);
             assert_eq!(
-                current.conversation.last_seq,
-                admitted.conversation.last_seq
+                fixture
+                    .harness
+                    .store
+                    .agent_log_prefix(&admitted.id, marker.seq)
+                    .await
+                    .unwrap(),
+                expected_history
+            );
+            let row = fixture.row(&admitted.id).await;
+            let retry = row.get_document("agent_control_retry").unwrap();
+            assert_eq!(retry.get_str("operation_id").unwrap(), lease.op_id);
+            assert_eq!(
+                retry.get_i64("originating_fence").unwrap(),
+                i64::try_from(lease.originating_fence()).unwrap()
+            );
+            assert_eq!(
+                retry.get_i64("write_fence").unwrap(),
+                i64::try_from(current_lease.op_fence).unwrap()
+            );
+            assert_eq!(
+                retry.get_str("failure_class").unwrap(),
+                AGENT_RUNTIME_LEDGER_HOLD
+            );
+            assert_eq!(
+                retry.get_i64("tail_seq").unwrap(),
+                i64::try_from(prior_seq).unwrap()
+            );
+            assert_eq!(
+                retry.get_binary_generic("tail_digest").unwrap(),
+                &prior_digest.bytes
+            );
+            assert_eq!(
+                retry.get_i64("published_tail_seq").unwrap(),
+                i64::try_from(marker.seq).unwrap()
+            );
+            let marker_digest = MongoSandboxStore::agent_control_retry_tail_digest(marker).unwrap();
+            assert_eq!(
+                retry.get_binary_generic("published_tail_digest").unwrap(),
+                &marker_digest.bytes
             );
             assert_eq!(current_lease.op_id, lease.op_id);
             assert_eq!(current_lease.originating_fence(), lease.originating_fence());
@@ -294,6 +368,15 @@ async fn takeover_preserves_attempts_and_refuses_the_expired_holder() {
         let progressed = fixture.harness.stored(&admitted.id).await;
         assert_eq!(progressed.status, terminal);
         assert_eq!(progressed.work.attempts, 0);
+        assert_eq!(
+            fixture
+                .harness
+                .store
+                .agent_log_prefix(&admitted.id, expected_history.last().unwrap().seq)
+                .await
+                .unwrap(),
+            expected_history
+        );
         let mutations = receiver.mutations();
         let requests: Vec<_> = mutations[calls_before..]
             .iter()
