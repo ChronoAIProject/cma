@@ -198,7 +198,15 @@ async fn admit_cooled_page(harness: &Harness) -> Vec<Agent> {
 #[tokio::test(start_paused = true)]
 async fn repeated_stale_acquisition_is_bounded_and_the_same_work_completes() {
     let h = live_clock_harness().await;
-    let pending = h.admit("repeated-stale-acquisition", vec![]).await;
+    let admitted = h.admit("repeated-stale-acquisition", vec![]).await;
+    let pending = h.stored(&admitted.id).await;
+    assert_eq!(
+        pending
+            .operation_lease()
+            .expect("admitted startup lease")
+            .op_kind,
+        MajorOpKind::StartAgent
+    );
     let healthy = h.admit("independent-agent", vec![]).await;
     let (worker, coordinator, ownership) = fault(
         &h,
