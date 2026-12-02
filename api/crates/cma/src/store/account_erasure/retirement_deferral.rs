@@ -1,10 +1,10 @@
 //! Discover late managed custody behind the immutable retirement seal.
 use super::{guards, Error};
 use crate::{
-    sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState},
+    sandbox::{IssuanceIdentity, IssuanceState},
     store::{
         durability::majority_collection,
-        outbox_debts::CredentialTarget,
+        outbox_debts::{CredentialTarget, CREDENTIAL_ISSUANCE_AUTHORITY as AUTHORITY},
         sandbox_credentials::{self, SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS},
         sandbox_mongo::MongoSandboxStore,
         sandbox_transactions::{
@@ -26,7 +26,6 @@ use mongodb::{
 mod debt;
 use debt::supplemental_key;
 pub(in crate::store) use debt::{supplemental_debt_key, SUPPLEMENT};
-const AUTHORITY: &str = "credential_issuance_authority";
 pub(in crate::store) const SUPPLEMENT_KEYS: &str = "retirement_credential_supplement_keys";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,13 +257,13 @@ async fn late_key(
         return Ok(None);
     }
     let issuance = majority_collection::<Document>(db, sandbox_credentials::issuance::COLLECTION)
-        .find_one(doc! {"_id": sandbox.id.as_str(), "document_schema_version": 1_i64})
+        .find_one(doc! {"_id": sandbox.id.as_str()})
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
-    let Some(issuance) = issuance.and_then(|row| {
-        bson::deserialize_from_bson::<CredentialIssuance>(row.get("record")?.clone()).ok()
-    }) else {
+    let Some(issuance) =
+        issuance.and_then(|row| sandbox_credentials::decode_issuance_record(row).ok())
+    else {
         return Ok(None);
     };
     let IssuanceIdentity::Prepared {
@@ -274,29 +273,7 @@ async fn late_key(
     else {
         return Ok(None);
     };
-    let digest = |value: &str| {
-        value.len() == 64
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    };
-    if issuance.state != IssuanceState::Accepted
-        || issuance.owner != sandbox.owner
-        || issuance.sandbox_id != sandbox.id
-        || issuance.generation == 0
-        || issuance
-            .owner_authority
-            .is_some_and(|grant| grant.granted_at_ms == 0)
-        || !digest(provider_identity)
-        || !digest(request_digest)
-        || issuance.original_fence == 0
-        || issuance.original_holder.is_empty()
-        || !(digest(&issuance.operation_id)
-            || issuance
-                .operation_id
-                .strip_prefix("mint_")
-                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()))
-    {
+    if issuance.state != IssuanceState::Accepted || issuance.owner != sandbox.owner {
         return Ok(None);
     }
     let generation = i64::try_from(issuance.generation)
@@ -307,7 +284,7 @@ async fn late_key(
             "sandbox_id": sandbox.id.as_str(), "owner": sandbox.owner.as_str(),
             "generation": generation,
         })
-        .projection(doc! {"provider_key_id": 1, "source": 1})
+        .projection(doc! {"provider_key_id": 1, "source": 1, "github_route": 1})
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?
@@ -346,10 +323,25 @@ async fn late_key(
             bson::serialize_to_bson(&grant).map_err(|_| invalid("retirement credential grant"))?,
         );
     }
-    if source == sandbox.credential.source {
-        if let Some(connection) = source.initial_connection() {
-            captured.insert("connection_ref", &connection.selection.connection_id);
+    let mut connection = crate::sandbox::issuance_connection_ref(sandbox, &issuance);
+    if let Some(route) = material
+        .get("github_route")
+        .filter(|route| **route != Bson::Null)
+    {
+        let route =
+            bson::deserialize_from_bson::<layer3_adapter::GithubCredentialRoute>(route.clone())
+                .map_err(|_| invalid("retirement credential route"))?;
+        if !route.is_valid()
+            || connection
+                .as_ref()
+                .is_some_and(|pinned| pinned != &route.service_id)
+        {
+            return Ok(None);
         }
+        connection = Some(route.service_id);
+    }
+    if let Some(connection) = connection {
+        captured.insert("connection_ref", connection);
     }
     let authority = doc! {
         "owner_id": sandbox.owner.as_str(), "sandbox_id": sandbox.id.as_str(), "targets": [captured],

@@ -3,7 +3,7 @@ use crate::{
     auth::persistence::SecretValue,
     sandbox::{
         native_retire::{RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication},
-        CredentialMaterial,
+        CredentialIssuance, CredentialMaterial,
     },
     store::{account_erasure::sandbox_claims::erase_sandbox_page, MongoSandboxCredentialStore},
 };
@@ -151,12 +151,30 @@ async fn prove_deferral_then_removal(erasure: bool) {
         .await
         .unwrap());
     let key = "fixture-late-provider-key";
+    let connection = "fixture-issued-connection";
+    let route = layer3_adapter::GithubCredentialRoute {
+        service_id: connection.into(),
+        catalog_id: "fixture-connection-catalog".into(),
+        other_services: Vec::new(),
+        repository_scope: None,
+    };
+    let source = SandboxCredentialSource::ManagedConnection {
+        initial: layer2_core::sandbox::InitialServiceConnection {
+            selection: layer2_core::sandbox::ServiceConnectionSelection {
+                service: layer2_core::ServiceId::new(crate::trigger::GITHUB_SERVICE),
+                connection_id: connection.into(),
+            },
+            requirement:
+                layer2_core::sandbox::RepositoryCredentialRequirement::PublicRepositoryWrite,
+            repository: "fixture/example".into(),
+        },
+    };
     let custody =
         MongoSandboxCredentialStore::open_maintenance_fixture(db.client(), db.name()).await;
     custody
         .seed_managed_material_fixture(&CredentialMaterial {
-            source: SandboxCredentialSource::Managed,
-            github_route: None,
+            source,
+            github_route: Some(route.clone()),
             sandbox_id: original.id.clone(),
             owner: original.owner.clone(),
             authority: SandboxCredentialAuthority {
@@ -170,6 +188,17 @@ async fn prove_deferral_then_removal(erasure: bool) {
             value: SecretValue::new("fixture-only".into()),
         })
         .await;
+    let materials = majority_collection::<Document>(&db, SANDBOX_CREDENTIALS);
+    let material = materials
+        .find_one(doc! {"sandbox_id": original.id.as_str(), "generation": 2_i64})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!material.contains_key("source"));
+    assert_eq!(
+        material["github_route"],
+        bson::serialize_to_bson(&route).unwrap()
+    );
     let late = doc! {SUPPLEMENT: {"$exists": true}, "sandbox_id": original.id.as_str()};
     let remove = || async {
         if erasure {
@@ -230,6 +259,32 @@ async fn prove_deferral_then_removal(erasure: bool) {
             .unwrap(),
         2
     );
+    let [captured] = debt
+        .get_document(AUTHORITY)
+        .unwrap()
+        .get_array("targets")
+        .unwrap()
+        .as_slice()
+    else {
+        panic!("the supplemental debt must bind one exact key");
+    };
+    assert_eq!(
+        captured
+            .as_document()
+            .unwrap()
+            .get_str("connection_ref")
+            .unwrap(),
+        connection
+    );
+    let mut substituted = debt.clone();
+    let authority = substituted.get_document_mut(AUTHORITY).unwrap();
+    authority.get_array_mut("targets").unwrap()[0]
+        .as_document_mut()
+        .unwrap()
+        .get_document_mut("issuance")
+        .unwrap()
+        .insert("generation", 3_i64);
+    assert!(supplemental_debt_key(&substituted).is_err());
     let after = parents.find_one(id.clone()).await.unwrap().unwrap();
     assert_eq!(
         after.get_array(SUPPLEMENT_KEYS).unwrap(),
@@ -270,7 +325,6 @@ async fn prove_deferral_then_removal(erasure: bool) {
         );
     }
 
-    let materials = majority_collection::<Document>(&db, SANDBOX_CREDENTIALS);
     assert_eq!(
         materials
             .delete_one(doc! {"sandbox_id": original.id.as_str(),
@@ -316,6 +370,38 @@ async fn prove_deferral_then_removal(erasure: bool) {
         )
         .await
         .unwrap();
+    let qualified = debts
+        .find_one(doc! {"_id": debt_key})
+        .await
+        .unwrap()
+        .unwrap();
+    let invalid_settlement = [
+        doc! {"$inc": {"op_fence": 1_i64}},
+        doc! {"$unset": {"settlement.at_ms": ""}},
+        doc! {"$set": {"credential_issuance_authority.targets.0.issuance.generation": 3_i64}},
+    ];
+    for damage in invalid_settlement {
+        debts
+            .update_one(doc! {"_id": debt_key}, damage)
+            .await
+            .unwrap();
+        let damaged = debts
+            .find_one(doc! {"_id": debt_key})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!matches!(remove().await, Ok(true)));
+        let parent = parents.find_one(id.clone()).await.unwrap().unwrap();
+        assert_eq!(parent, after);
+        assert_eq!(
+            debts.find_one(doc! {"_id": debt_key}).await.unwrap(),
+            Some(damaged)
+        );
+        debts
+            .replace_one(doc! {"_id": debt_key}, qualified.clone())
+            .await
+            .unwrap();
+    }
     if erasure {
         assert_eq!(erase_sandbox_page(&db, id.clone()).await.unwrap(), 1);
         assert!(replica.get_sandbox(&original.id).await.unwrap().is_none());

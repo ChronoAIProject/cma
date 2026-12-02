@@ -1,5 +1,6 @@
 use super::*;
-use crate::store::outbox_debts::WriterError;
+use crate::store::outbox_debts::{SealedCredentialAuthority, WriterError};
+use layer2_core::{SandboxId, SubjectId};
 use std::collections::BTreeSet;
 
 pub(in crate::store) const SUPPLEMENT: &str = "retirement_credential_supplement";
@@ -49,8 +50,28 @@ pub(in crate::store) fn supplemental_debt_key(
     };
     let target_bson = bson::serialize_to_bson(&target)
         .map_err(|_| WriterError::Invalid("supplemental retirement credential target"))?;
+    let generation = identity.get_i64("generation").map_err(invalid)?;
+    let authority: SealedCredentialAuthority =
+        bson::deserialize_from_document(row.get_document(AUTHORITY).map_err(invalid)?.clone())
+            .map_err(|_| WriterError::Invalid("supplemental retirement credential authority"))?;
+    // The general decoder verifies the debt key through this function.
+    authority.validate(
+        &SubjectId::new(owner),
+        &SandboxId(sandbox.to_owned()),
+        &[target],
+    )?;
+    let captured_generation = authority.targets[0]
+        .issuance
+        .as_ref()
+        .and_then(|issuance| i64::try_from(issuance.generation).ok());
+    let shard = row
+        .get_i64("shard_id")
+        .or_else(|_| row.get_i32("shard_id").map(i64::from))
+        .map_err(invalid)?;
     if identity.len() != 3
-        || identity.get_i64("generation").map_err(invalid)? <= 0
+        || generation <= 0
+        || captured_generation != Some(generation)
+        || shard != i64::from(layer2_core::sandbox_shard_id(sandbox))
         || fence <= 0
         || row.get_str("resource_kind").ok() != Some("sandbox")
         || row.get_str("resource_id").ok() != Some(sandbox)
