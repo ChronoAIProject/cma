@@ -203,13 +203,17 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     // The prepared fixture was updated in memory. Its first Mongo publication
     // starts at revision one with the same runtime and numbered operation.
     parent.revision = 1;
+    let parent_lease = parent.in_flight_operation().unwrap().clone();
     store.create_sandbox(parent.clone()).await.unwrap();
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
     database
         .collection::<Document>("sandboxes")
         .update_one(
             doc! {"_id": parent.id.as_str()},
-            doc! {"$set": {"shard_id": i32::from(shard)}},
+            doc! {"$set": {
+                "shard_id": i32::from(shard),
+                "op_lease": mongodb::bson::serialize_to_bson(&parent_lease).unwrap(),
+            }},
         )
         .await
         .unwrap();
@@ -226,6 +230,7 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         panic!("expected a newly admitted Workspace");
     };
     let parent = peer.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(parent.in_flight_operation(), Some(&parent_lease));
     let initializations = Arc::new(Mutex::new(Vec::new()));
     let initialization_gate = (race == PublicationRace::PeriodicRenewal)
         .then(|| Arc::new(renewal::InitializationGate::default()));
