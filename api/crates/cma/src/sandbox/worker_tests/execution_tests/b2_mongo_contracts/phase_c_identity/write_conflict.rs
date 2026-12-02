@@ -38,7 +38,7 @@ impl WriteConflict {
         let writes = Arc::new(Mutex::new(Vec::new()));
         let observed = Arc::clone(&writes);
         options.command_event_handler = Some(EventHandler::callback(move |event| match event {
-            CommandEvent::Started(event) if event.command_name == "update" => {
+            CommandEvent::Started(event) if is_publication_update(&event.command) => {
                 observed.lock().unwrap().push(event.command);
             }
             _ => {}
@@ -79,6 +79,14 @@ impl WriteConflict {
         );
         assert_same_fence_attempts(&writes.lock().unwrap(), ctx, attempts);
         result
+    }
+}
+
+fn is_publication_update(command: &Document) -> bool {
+    match command.get_str("update").ok() {
+        Some("sandboxes") => command.get_str("comment").ok() == Some("lifecycle.transition"),
+        Some("workspaces") => true,
+        _ => false,
     }
 }
 
