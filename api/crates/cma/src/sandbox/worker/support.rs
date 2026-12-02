@@ -1,5 +1,6 @@
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
+use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
     SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionError,
     SandboxTransactionOutcome,
@@ -8,7 +9,6 @@ use layer2_core::sandbox::work_retry::WorkRetryFailure;
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkState, TypedFailure,
 };
-use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use layer3_adapter::RuntimeHandle;
 
 use super::{SandboxDependencyError, SandboxWorker};
@@ -135,10 +135,6 @@ pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {
         .map(|binding| RuntimeHandle(binding.runtime_id.clone()))
 }
 
-pub(super) fn system_time(stamp: &str) -> Option<SystemTime> {
-    seconds_from_rfc3339(stamp).map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
-}
-
 #[derive(Debug, Clone)]
 pub(super) struct WorkerFailure {
     class: &'static str,
@@ -147,7 +143,6 @@ pub(super) struct WorkerFailure {
     retry_kind: WorkRetryFailure,
     pub(super) native_claim_pending: bool,
     pub(super) startup_hold: bool,
-    pub(super) reopen_refusal: Option<Box<layer2_core::sandbox::store::ReopenRefusalFence>>,
 }
 
 impl WorkerFailure {
@@ -191,7 +186,6 @@ impl WorkerFailure {
             retryable,
             native_claim_pending: false,
             startup_hold: false,
-            reopen_refusal: None,
             retry_kind: if retryable {
                 WorkRetryFailure::Transient
             } else {
