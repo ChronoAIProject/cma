@@ -1,5 +1,6 @@
 use super::nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 use super::*;
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
 use layer2_core::sandbox::{Agent, AgentLogKind, Workspace, Worktree};
 
@@ -44,9 +45,10 @@ async fn native_pause_resume_survives_lost_responses_and_each_control_plane_rest
     let pending = fixture.stored(&active.id).await;
     assert_eq!(pending.status, SandboxStatus::Pausing);
     assert_eq!(pending.runtime, active.runtime);
+    let pause_retry = retry_context(&fixture, &pause).await;
     assert!(fixture
         .store
-        .read_pause_suspend_replay(&pause)
+        .read_pause_suspend_replay(&pause_retry)
         .await
         .unwrap()
         .is_some());
@@ -76,15 +78,7 @@ async fn native_pause_resume_survives_lost_responses_and_each_control_plane_rest
         .store
         .admit_provided_credential_revive_fixture(&paused, &layer2_core::now_rfc3339())
         .await;
-    let ctx = fixture
-        .store
-        .read_admitted_sandbox_operation(
-            &reviving.id,
-            layer2_core::sandbox_shard_id(reviving.id.as_str()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let revive = fixture.context(&reviving.id).await;
     fixture
         .provider
         .backend
@@ -99,9 +93,10 @@ async fn native_pause_resume_survives_lost_responses_and_each_control_plane_rest
         fixture.stored(&active.id).await.status,
         SandboxStatus::Reviving
     );
+    let revive_retry = retry_context(&fixture, &revive).await;
     assert!(fixture
         .store
-        .read_revive_resume_replay(&ctx)
+        .read_revive_resume_replay(&revive_retry)
         .await
         .unwrap()
         .is_some());
@@ -146,6 +141,25 @@ async fn native_pause_resume_survives_lost_responses_and_each_control_plane_rest
     assert!(calls.contains(&"resume-replay".into()));
     assert!(!calls.contains(&"delete-retained".into()));
     fixture.finish().await;
+}
+
+async fn retry_context(
+    fixture: &FencedNativeFixture,
+    original: &OperationContext,
+) -> OperationContext {
+    let ready_at = fixture
+        .retry_at(&original.sandbox_id)
+        .await
+        .expect("lost provider response must schedule a durable retry");
+    if let Ok(wait) = ready_at.duration_since(SystemTime::now()) {
+        tokio::time::sleep(wait).await;
+    }
+    let retry = fixture.context(&original.sandbox_id).await;
+    let mut expected = original.clone();
+    expected.attempt += 1;
+    expected.lease.lease_until_ms = retry.lease.lease_until_ms;
+    assert_eq!(retry, expected);
+    retry
 }
 
 async fn seed_child(
