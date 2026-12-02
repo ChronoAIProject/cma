@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useMemo, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
 import type { Channel } from './ChannelEditor';
@@ -50,9 +51,14 @@ export function ChannelMap({
         </div>
       </div>
       {channel.native_discord_activation ? (
-        <p className="channel-field-hint" role="status" aria-label="Native Discord activation">
+        <AsyncStatus
+          as="p"
+          className="channel-field-hint"
+          live="polite"
+          aria-label="Native Discord activation"
+        >
           {channel.native_discord_activation.detail}
-        </p>
+        </AsyncStatus>
       ) : null}
       <DeliveryFlow
         groups={groups}

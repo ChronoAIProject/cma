@@ -75,6 +75,39 @@ test('requires an existing browser check and rejects duplicate contract ownershi
   expect(() => loadUiContracts(web)).toThrow('Duplicate UI contract');
 });
 
+test('a migration descriptor can register every case in an existing browser matrix', () => {
+  const spec = 'migration/s2b-01.check.ts';
+  write(`e2e/${spec}`, '');
+  write('scripts/ui-contracts/s2b-01.json', [
+    {
+      issue: 1,
+      source: 'src/bots/Example.ts',
+      primitive: 'data',
+      status: 'migrated',
+      scenario: 'Refresh remains available',
+      browserSpec: spec,
+      cases: 'viewport-in-color',
+    },
+  ]);
+  const data = loadInventory(web, {
+    version: 2,
+    entries: [],
+    exceptions: [],
+    dimensions: { width: [390, 1600], theme: ['light', 'dark'] },
+    matrices: { 'viewport-in-color': ' at {width}px in {theme}' },
+  });
+  expect(
+    [...browserCoordinates('e2e/ui-primitives.config.ts', data).keys()].map(
+      (key) => JSON.parse(key)[3],
+    ),
+  ).toEqual([
+    'Refresh remains available at 390px in light',
+    'Refresh remains available at 390px in dark',
+    'Refresh remains available at 1600px in light',
+    'Refresh remains available at 1600px in dark',
+  ]);
+});
+
 test('action and focus descriptors reach the active lint guards and the primitive browser runner', async () => {
   const source = 'src/bots/Example.tsx';
   const browserSpec = 'migration/s2b-01.check.ts';
