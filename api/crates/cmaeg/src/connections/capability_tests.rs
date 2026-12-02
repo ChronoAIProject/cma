@@ -130,7 +130,6 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
     let fixture = Fixture::new().await;
     for enabled in [false, true] {
         let mut service = fixture.service();
-        service.management.relay_raw_verification_writes_enabled = enabled;
         service.management.native_lark_admission_enabled = enabled;
         service.management.native_discord_thread_history_enabled = enabled;
         service.management.native_discord_thread_lifecycle_enabled = enabled;
@@ -140,7 +139,6 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         service.management.native_discord_reactions_enabled = enabled;
         service.management.native_discord_rich_content_enabled = enabled;
         service.management.native_discord_forwards_enabled = !enabled;
-        service.management.thread_contract_writes_enabled = !enabled;
         service.management.outbound_messages_writes_enabled = !enabled;
         service.management.outbound_relay = Some(
             crate::delivery::relay_client::RelayClient::new(
@@ -162,7 +160,7 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         assert_eq!(value["platforms"][0]["id"], "telegram");
         let relay = &value["relay_authoring"];
         assert_eq!(relay["dynamic_sources_writes_enabled"], true);
-        assert_eq!(relay["relay_raw_verification_writes_enabled"], enabled);
+        assert_eq!(relay["relay_raw_verification_writes_enabled"], true);
         assert_eq!(relay["lark_resource_writes_enabled"], true);
         assert_eq!(relay["lark_message_effects_writes_enabled"], true);
         assert_eq!(relay["native_lark_writes_enabled"], enabled);
@@ -181,7 +179,7 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         assert_eq!(relay["native_discord_forwards_enabled"], !enabled);
         assert_eq!(relay["multi_consumer_writes_enabled"], true);
         assert_eq!(relay["native_bot_mentions_writes_enabled"], true);
-        assert_eq!(relay["thread_contract_writes_enabled"], !enabled);
+        assert_eq!(relay["thread_contract_writes_enabled"], true);
         assert_eq!(relay["outbound_messages_writes_enabled"], !enabled);
         assert_eq!(relay["native_media_writes_enabled"], enabled);
         let platforms = relay["platforms"].as_array().unwrap();
@@ -189,7 +187,7 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         for platform in platforms {
             let expected = match platform["id"].as_str().unwrap() {
                 "discord" | "whatsapp" => json!([
-                    {"id":"raw_event", "writes_enabled":enabled},
+                    {"id":"raw_event", "writes_enabled":true},
                     {"id":"trusted_normalized", "writes_enabled":true}
                 ]),
                 "slack" => json!([{"id":"trusted_normalized", "writes_enabled":true}]),

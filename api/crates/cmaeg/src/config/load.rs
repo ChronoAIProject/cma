@@ -82,9 +82,6 @@ impl Config {
             management,
             cma_service_account: ServiceAccountConfig::from_env()?,
             channel_cache: ChannelCacheConfig::from_env()?,
-            thread_contract_writes_enabled: routing::write_flag(
-                "CMAEG_THREAD_CONTRACT_WRITES_ENABLED",
-            )?,
             profile_revisions_enabled: routing::write_flag(
                 "CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED",
             )?,
@@ -149,9 +146,6 @@ impl Config {
             native_telegram_received_reactions_enabled: routing::telegram_received_reactions()?,
             native_whatsapp_media_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
-            )?,
-            relay_raw_verification_writes_enabled: routing::write_flag(
-                "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",
             )?,
             outbound_messages_writes_enabled: routing::write_flag(
                 "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
