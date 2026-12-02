@@ -333,13 +333,22 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
             shard_id: bucket,
             placement_revision: scope.placement_revision,
         };
-        let claim = || {
-            authority.run(
-                h.store
-                    .claim_in(&scope, &candidate, SystemTime::now(), None),
-            )
+        let claim = || async {
+            authority
+                .run(
+                    h.store
+                        .claim_in(&scope, &candidate, SystemTime::now(), None),
+                )
+                .await
+                .unwrap()
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "startup claim failed: {} ({:?})",
+                        error.store_error, error.detail
+                    )
+                })
         };
-        assert!(claim().await.unwrap().unwrap().is_none());
+        assert!(claim().await.is_none());
         let startup = if ready {
             let current = h.store.get_sandbox(&parent.id).await.unwrap().unwrap();
             parent.revision = current.revision + 1;
@@ -354,11 +363,7 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
                 .save_workspace(current.revision, workspace)
                 .await
                 .unwrap();
-            let claimed = claim()
-                .await
-                .unwrap()
-                .unwrap()
-                .expect("ready startup claim");
+            let claimed = claim().await.expect("ready startup claim");
             assert_eq!(
                 authority
                     .run(h.store.startup_custody(&claimed, None))
@@ -390,7 +395,7 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
                 .unwrap()
                 .is_none());
         }
-        assert!(claim().await.unwrap().unwrap().is_none());
+        assert!(claim().await.is_none());
         let candidate = fixture.candidate(&agent.id).await;
         fixture.run(&candidate).await;
         let stopped = h.stored(&agent.id).await;
