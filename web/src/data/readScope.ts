@@ -1,19 +1,12 @@
-import {
-  focusManager,
-  hashKey,
-  useQuery,
-  useQueryClient,
-  type UseQueryOptions,
-} from '@tanstack/react-query';
+import { hashKey, useQuery, useQueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { useContext, useEffect, useSyncExternalStore } from 'react';
 import { useAuthenticatedSubject } from '../auth/context';
 import { UsageReportOwnerContext } from '../usage/metrics/reportOwner';
 import { QueryIdentity, runQueryRead } from './queryIdentity';
+import { isPageFocused, subscribeToPageFocus } from './pageFocus';
 
 const sources = new WeakMap<object, number>();
 let nextSource = 0;
-const subscribeToFocus = (changed: () => void) => focusManager.subscribe(changed);
-const isFocused = () => focusManager.isFocused();
 
 function sourceKey(source: object) {
   let key = sources.get(source);
@@ -38,7 +31,7 @@ export function useReadScope(domain: 'operator' | 'usage', source: object) {
 }
 
 export function useReadVisible(active = true) {
-  const focused = useSyncExternalStore(subscribeToFocus, isFocused);
+  const focused = useSyncExternalStore(subscribeToPageFocus, isPageFocused);
   const authority = useContext(QueryIdentity);
   return active && focused && authority.ready;
 }

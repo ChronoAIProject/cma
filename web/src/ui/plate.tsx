@@ -19,6 +19,13 @@ export function isFocusAvailable(element: HTMLElement): boolean {
   );
 }
 
+/** Attempt an explicit focus handoff within the active plate. */
+export function recoverFocus(target: HTMLElement | null | undefined, options?: FocusOptions) {
+  if (!target || !canRecoverFocusWithin(target)) return false;
+  target.focus(options);
+  return target.ownerDocument.activeElement === target;
+}
+
 /** Everything inside `root` that a Tab can reach. */
 export function focusable(root: HTMLElement): HTMLElement[] {
   return Array.from(
@@ -235,8 +242,7 @@ export function useModalFocus(
         const remaining = topPlate();
         if (remaining?.layer === 'modal') return;
         if (target?.isConnected && (!remaining || remaining.panel.contains(target))) {
-          if (isFocusAvailable(target)) target.focus({ preventScroll: true });
-          if (document.activeElement === target) return;
+          if (recoverFocus(target, { preventScroll: true })) return;
           if (retry) {
             requestAnimationFrame(() => restore(false));
             return;
