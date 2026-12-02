@@ -15,14 +15,45 @@ const strokes = [
 ];
 const dashes = ['', '8 4', '2 4', '8 3 2 3'];
 
+type TablePosition = { readonly lineId: string; readonly page: number };
+
 export function MetricChart({
   series,
   capacity,
 }: {
-  readonly series: UsageMetricSeries;
+  readonly series: UsageMetricSeries | undefined;
   readonly capacity?: UsageMetricQuantity | null;
 }) {
   const [tableOpen, setTableOpen] = useState(false);
+  const [position, setPosition] = useState<TablePosition>();
+  if (!series) return null;
+  return (
+    <MetricChartContent
+      series={series}
+      capacity={capacity}
+      tableOpen={tableOpen}
+      setTableOpen={setTableOpen}
+      position={position}
+      setPosition={setPosition}
+    />
+  );
+}
+
+function MetricChartContent({
+  series,
+  capacity,
+  tableOpen,
+  setTableOpen,
+  position,
+  setPosition,
+}: {
+  readonly series: UsageMetricSeries;
+  readonly capacity?: UsageMetricQuantity | null;
+  readonly tableOpen: boolean;
+  readonly setTableOpen: (open: boolean) => void;
+  readonly position?: TablePosition;
+  readonly setPosition: (position: TablePosition | undefined) => void;
+}) {
   const divisor = series.metric === 'cpu' ? 1 : 2 ** 30;
   const points = useMemo(() => {
     const rows = new Map<number, Record<string, number | null>>();
@@ -133,34 +164,44 @@ export function MetricChart({
           </li>
         ))}
       </ul>
-      <details onToggle={(event) => setTableOpen(event.currentTarget.open)}>
+      <details
+        open={tableOpen}
+        onToggle={(event) => {
+          const open = event.currentTarget.open;
+          if (!open) setPosition(undefined);
+          setTableOpen(open);
+        }}
+      >
         <summary>View {metricLabels[series.metric]} chart data</summary>
-        {tableOpen && (
-          <ChartTable
-            key={series.report_id + series.metric + series.lines.map((line) => line.id).join(':')}
-            series={series}
-          />
-        )}
+        {tableOpen && <ChartTable series={series} position={position} setPosition={setPosition} />}
       </details>
     </section>
   );
 }
 
-function ChartTable({ series }: { readonly series: UsageMetricSeries }) {
-  const [lineId, setLineId] = useState(series.lines[0]?.id ?? '');
-  const [page, setPage] = useState(0);
-  const line = series.lines.find((entry) => entry.id === lineId);
+function ChartTable({
+  series,
+  position,
+  setPosition,
+}: {
+  readonly series: UsageMetricSeries;
+  readonly position?: TablePosition;
+  readonly setPosition: (position: TablePosition) => void;
+}) {
+  const line = series.lines.find((entry) => entry.id === position?.lineId) ?? series.lines[0];
+  const lineId = line?.id ?? '';
   const points = line?.points ?? [];
+  const page = Math.min(
+    position?.lineId === lineId ? position.page : 0,
+    Math.max(0, Math.ceil(points.length / 50) - 1),
+  );
   return (
     <>
       <Picker
         label="Chart data series"
         value={lineId}
         options={series.lines.map((entry) => ({ value: entry.id, label: entry.label }))}
-        onChange={(value) => {
-          setLineId(value);
-          setPage(0);
-        }}
+        onChange={(lineId) => setPosition({ lineId, page: 0 })}
       />
       <Table
         label={`${metricLabels[series.metric]} chart data`}
@@ -202,14 +243,18 @@ function ChartTable({ series }: { readonly series: UsageMetricSeries }) {
         ))}
       </Table>
       <div className="usage-metric-actions">
-        <Button size="sm" disabled={page === 0} onClick={() => setPage((value) => value - 1)}>
+        <Button
+          size="sm"
+          disabled={page === 0}
+          onClick={() => setPosition({ lineId, page: page - 1 })}
+        >
           Previous chart data
         </Button>
         <span>Chart data page {page + 1}</span>
         <Button
           size="sm"
           disabled={(page + 1) * 50 >= points.length}
-          onClick={() => setPage((value) => value + 1)}
+          onClick={() => setPosition({ lineId, page: page + 1 })}
         >
           Next chart data
         </Button>
