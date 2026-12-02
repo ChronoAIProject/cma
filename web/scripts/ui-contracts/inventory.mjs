@@ -151,7 +151,7 @@ export function validateInventory(data) {
 
 export function loadInventory(web, central = inventory) {
   const migrationEntries = loadUiDescriptors(web, central.entries).map(
-    ({ browserSpec, scenario, ...entry }) => ({
+    ({ browserSpec, scenario, cases = [{ project: 'chromium', suffix: '' }], ...entry }) => ({
       ...entry,
       id: `slice-${entry.source.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${entry.primitive.toLowerCase()}`,
       checks: [primitives[entry.primitive]],
@@ -162,7 +162,7 @@ export function loadInventory(web, central = inventory) {
                 config: 'e2e/ui-primitives.config.ts',
                 spec: `e2e/${browserSpec}`,
                 title: scenario,
-                cases: [{ project: 'chromium', suffix: '' }],
+                cases,
               },
             ]
           : [],
