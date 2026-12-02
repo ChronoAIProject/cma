@@ -1,13 +1,7 @@
 import { QueryClientContext } from '@tanstack/react-query';
-import { useCallback, useContext, useId, useMemo, useState, useSyncExternalStore } from 'react';
-import {
-  useAuthenticatedSubject,
-  useIdentityUncertain,
-  useSessionReadSignal,
-} from '../auth/context';
+import { useContext, useId, useState } from 'react';
 import { createQueryClient } from './queryClient';
-import { QueryAuthorityEpoch, QueryIdentityReady } from './queryIdentity';
-import type { AuthorityRetry } from './authorizedObservation';
+import { useQuerySession } from './queryIdentity';
 import { useAuthorizedQuery } from './useAuthorizedQuery';
 
 const scopes = new WeakMap<object, number>();
@@ -31,65 +25,38 @@ export function useResourceQueryClient() {
 }
 
 export function useResourceAuthority() {
-  const subject = useAuthenticatedSubject();
-  const session = useSessionReadSignal();
-  const uncertain = useIdentityUncertain();
-  const ready = useContext(QueryIdentityReady);
-  const epoch = useContext(QueryAuthorityEpoch);
-  const subscribe = useCallback(
-    (notify: () => void) => {
-      session?.addEventListener('abort', notify);
-      return () => session?.removeEventListener('abort', notify);
-    },
-    [session],
-  );
-  const paused = useSyncExternalStore(
-    subscribe,
-    () => session?.aborted === true,
-    () => true,
-  );
-  return { subject, session, epoch, enabled: ready && !uncertain && !paused };
+  const { subject, signal, epoch, ready } = useQuerySession();
+  return { subject, session: signal, epoch, enabled: ready };
 }
 
 type QueryOptions<Value> = Parameters<typeof useAuthorizedQuery<Value>>[0];
 
 export function useResourceQuery<Value>(
   source: object | undefined,
-  options: Omit<QueryOptions<Value>, 'identity' | 'retry' | 'session'> & {
+  options: Omit<QueryOptions<Value>, 'identity' | 'retryKey'> & {
     readonly observerOwned?: boolean;
     readonly retryScope?: object;
   },
 ) {
-  const { subject, session, epoch, enabled } = useResourceAuthority();
+  const { subject, session, epoch } = useResourceAuthority();
   const client = useResourceQueryClient();
   const observer = useId();
-  const retryContext = useMemo(
-    () => ({ scope: options.retryScope, subject, epoch, session, source }),
-    [options.retryScope, subject, epoch, session, source],
-  );
-  const [retryState, setRetryState] = useState<{
-    context: typeof retryContext;
-    gate: AuthorityRetry;
-  }>(() => ({ context: retryContext, gate: {} }));
-  if (retryContext.scope && retryState.context !== retryContext)
-    setRetryState({ context: retryContext, gate: {} });
-  const retry =
-    retryContext.scope && retryState.context === retryContext ? retryState.gate : undefined;
-  const identity = enabled ? { userId: subject ?? observer, authEpoch: epoch } : undefined;
+  const { observerOwned, retryScope, key, ...query } = options;
+  const resourceKey = ['resources', resourceScopeId(source), observerOwned ? observer : null];
   return useAuthorizedQuery(
     {
-      ...options,
+      ...query,
+      identity: { userId: subject ?? observer, authEpoch: epoch },
       key: [
         'resources',
         resourceScopeId(source),
         resourceScopeId(session),
-        options.observerOwned ? observer : null,
-        ...options.key,
+        observerOwned ? observer : null,
+        ...key,
       ],
-      identity,
-      read: options.read,
-      session,
-      retry,
+      retryKey: retryScope
+        ? [...resourceKey, 'retry', resourceScopeId(retryScope)]
+        : [...resourceKey, ...key],
     },
     client,
   );

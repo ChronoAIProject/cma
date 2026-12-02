@@ -138,9 +138,8 @@ it('starts the 55-second lease when the request starts, including an absent resu
 it('carries a custom retry deadline across reader and key changes', async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
-  const retry = {};
   const first = vi.fn(async () => {
-    throw new ApiError(503, 'Owner unavailable', undefined, 'agent_owner_unavailable', 10_000);
+    throw new ApiError(503, 'Owner unavailable', 'agent_owner_unavailable', undefined, 10_000);
   });
   const second = vi.fn(async () => ({ value: 'recovered' }));
   const hook = renderHook(
@@ -149,7 +148,7 @@ it('carries a custom retry deadline across reader and key changes', async () => 
         identity,
         key: ['environment', recovering],
         read: recovering ? second : first,
-        retry,
+        retryKey: ['environment'],
         retryWhen: (error) => error.status === 503,
       }),
     { initialProps: { recovering: false }, wrapper: provider(new QueryClient()) },
@@ -166,3 +165,36 @@ it('carries a custom retry deadline across reader and key changes', async () => 
   expect(second).toHaveBeenCalledTimes(1);
   expect(hook.result.current.state).toEqual({ status: 'ready', value: 'recovered' });
 });
+
+it.each(['hung refresh', 'transient refusal', 'permanent refusal'] as const)(
+  'does not disclose a retained lease after %s',
+  async (scenario) => {
+    vi.useFakeTimers();
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({
+        value: 'retiring access',
+        revalidateAt: new Date(Date.now() + 10_000).toISOString(),
+      })
+      .mockImplementation(() => {
+        if (scenario === 'hung refresh') return new Promise(() => {});
+        return Promise.reject(
+          new ApiError(scenario === 'transient refusal' ? 503 : 403, 'Access refused'),
+        );
+      });
+    const hook = renderHook(() => useAuthorizedQuery({ identity, key, read, retainStale: true }), {
+      wrapper: provider(new QueryClient()),
+    });
+    await act(async () => {});
+    expect(hook.result.current.state).toMatchObject({ status: 'ready', value: 'retiring access' });
+    act(() => window.dispatchEvent(new Event('focus')));
+    await act(async () => {});
+    if (scenario === 'permanent refusal') {
+      expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
+      return;
+    }
+    expect(hook.result.current.state).toMatchObject({ status: 'ready', value: 'retiring access' });
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(hook.result.current.state.status).not.toBe('ready');
+  },
+);

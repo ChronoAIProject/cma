@@ -5,7 +5,12 @@ const origin = 'http://127.0.0.1:4692';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: ['authorized-query.check.ts', 'agents-inventory-accessibility.check.ts'],
+  testMatch: [
+    'authorized-query.check.ts',
+    'bot-query-identity.check.ts',
+    'agents-inventory-accessibility.check.ts',
+    'resource-query-identity.check.ts',
+  ],
   workers: 1,
   retries: 0,
   forbidOnly: true,

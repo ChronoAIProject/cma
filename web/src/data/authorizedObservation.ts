@@ -1,4 +1,6 @@
 import { ApiError, TransportError } from '@cma/client';
+import type { QueryClient } from '@tanstack/react-query';
+import { rememberRetryFloor, retryFloor } from './authorizedRetry';
 import { readRetryDelay } from '../agent/transport/readRetry';
 import type { AuthorizedRead, AuthorizedValue } from '../resources/useAuthorizedRead';
 import { readableError } from '../vocabulary/errors';
@@ -12,17 +14,13 @@ interface Lease<Value> {
   readonly refreshAt?: number;
 }
 
-type ReadError = Extract<AuthorizedRead<never>, { status: 'error' }>;
-
-export interface AuthorityRetry {
-  failure?: { readonly error: ReadError; readonly failures: number };
-}
+type ReadError<Value> = Extract<AuthorizedRead<Value>, { status: 'error' }>;
 
 export type Observation<Value> =
   | Lease<Value>
   | {
       readonly kind: 'failure';
-      readonly error: ReadError;
+      readonly error: ReadError<Value>;
       readonly failures: number;
       readonly retained?: Lease<Value>;
     };
@@ -37,13 +35,26 @@ export async function observeAuthority<Value>({
   readonly read: (signal: AbortSignal) => Promise<AuthorizedValue<Value>>;
   readonly signal: AbortSignal;
   readonly previous: Observation<Value> | undefined;
-  readonly retry?: AuthorityRetry;
+  readonly retry: { readonly client: QueryClient; readonly scope: string };
   readonly retryWhen?: (error: ApiError) => boolean;
 }): Promise<Observation<Value>> {
   const started = Date.now();
-  const previousFailure = retry?.failure ?? (previous?.kind === 'failure' ? previous : undefined);
-  if (previousFailure && (previousFailure.error.retryAt ?? 0) > started)
-    return { kind: 'failure', error: previousFailure.error, failures: previousFailure.failures };
+  signal.throwIfAborted();
+  const floor = retryFloor(retry.client, retry.scope);
+  if (floor && floor.retryAt > started) {
+    if (previous?.kind === 'failure' && previous.error.retryAt === floor.retryAt) return previous;
+    return {
+      kind: 'failure',
+      failures: floor.failures,
+      error: {
+        status: 'error',
+        retryAt: floor.retryAt,
+        httpStatus: floor.httpStatus,
+        transient: floor.transient,
+        message: 'Current resource access could not be checked. Try again.',
+      },
+    };
+  }
 
   const timeout = new AbortController();
   const request = AbortSignal.any([signal, timeout.signal]);
@@ -64,7 +75,7 @@ export async function observeAuthority<Value>({
     if (!Number.isFinite(deadline) || deadline <= Date.now())
       throw new Error('Current resource access has expired. Try again.');
 
-    if (retry) retry.failure = undefined;
+    rememberRetryFloor(retry.client, retry.scope);
     const refreshAt = Date.parse(result.refreshAt ?? '');
     return {
       kind: 'authorized',
@@ -81,24 +92,37 @@ export async function observeAuthority<Value>({
       error instanceof TransportError ||
       error instanceof TypeError;
     const limited = apiError && (apiError.status === 429 || retryWhen?.(apiError));
-    const failures = limited ? (previousFailure?.failures ?? 0) + 1 : 0;
+    const failures = limited
+      ? Math.max(floor?.failures ?? 0, previous?.kind === 'failure' ? previous.failures : 0) + 1
+      : 0;
+    const retryAt = limited ? Date.now() + readRetryDelay(apiError, failures) : undefined;
+    rememberRetryFloor(
+      retry.client,
+      retry.scope,
+      retryAt !== undefined && apiError
+        ? {
+            retryAt,
+            failures,
+            httpStatus: apiError.status,
+            ...(transient ? { transient: true } : {}),
+          }
+        : undefined,
+    );
     const priorLease = previous?.kind === 'failure' ? previous.retained : previous;
-    const failure = {
-      kind: 'failure' as const,
+    return {
+      kind: 'failure',
       error: {
-        status: 'error' as const,
+        status: 'error',
         message: readableError(error, TIMEOUT),
         ...(apiError ? { httpStatus: apiError.status } : {}),
-        ...(transient ? { transient: true as const } : {}),
-        ...(limited ? { retryAt: Date.now() + readRetryDelay(apiError, failures) } : {}),
+        ...(transient ? { transient: true } : {}),
+        ...(retryAt !== undefined ? { retryAt } : {}),
       },
       failures,
       ...(transient && priorLease && priorLease.deadline > Date.now()
         ? { retained: priorLease }
         : {}),
     };
-    if (retry) retry.failure = limited ? { error: failure.error, failures } : undefined;
-    return failure;
   } finally {
     clearTimeout(timer);
     request.removeEventListener('abort', onAbort);
