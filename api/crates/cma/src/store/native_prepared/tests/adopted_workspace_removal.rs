@@ -133,6 +133,69 @@ async fn first_removal_of_historically_claimed_workspace_exceeds_warm_initializa
     client.database(&name).drop().await.unwrap();
 }
 
+async fn assert_onboarding_replay(
+    store: &MongoSandboxStore,
+    parent: &Sandbox,
+    workspace: &layer2_core::sandbox::Workspace,
+    agent_id: &layer2_core::AgentId,
+    worktree_id: &layer2_core::WorktreeId,
+    profile: AgentProfileSnapshot,
+) {
+    use layer2_core::resource_access::ResourceActor;
+    use layer2_core::sandbox::store::{AgentAdmission, AgentAdmissionResult, AgentAdmissionStore};
+    use layer2_core::sandbox::{AgentOrigin, FirstMessagePurpose, FirstMessageRecord};
+    let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
+        panic!("expected the prepared lifecycle origin");
+    };
+    let origin = AgentOrigin::Lifecycle {
+        operation_id: operation_id.clone(),
+    };
+    let digest = layer2_core::profiles::content_digest(&origin).unwrap();
+    let creation_key = format!("lifecycle:{digest}");
+    let event_at = layer2_core::now_rfc3339();
+    let mut first = FirstMessageRecord::new(
+        creation_key.clone(),
+        "Use the retained workspace".to_owned(),
+        &event_at,
+    )
+    .unwrap();
+    first.purpose = Some(FirstMessagePurpose::Setup);
+    let admission = AgentAdmission {
+        binding: None,
+        created_by: Some(ResourceActor::Human {
+            subject: parent.owner.clone(),
+        }),
+        owner: parent.owner.clone(),
+        workspace_id: workspace.id.clone(),
+        agent_id: layer2_core::AgentId::generate(),
+        worktree_id: layer2_core::WorktreeId::generate(),
+        profile: profile.clone(),
+        capabilities: crate::sandbox::runtime_capabilities(
+            layer3_adapter::RuntimeContract::V4.capabilities(),
+        ),
+        title: Some("Prepared fixture".into()),
+        first_message: Some(first),
+        origin,
+        creation_key,
+        event_at,
+    };
+    let Some(AgentAdmissionResult::Existing(creation)) =
+        store.replay_agent_admission(&admission).await.unwrap()
+    else {
+        panic!("expected the original prepared Agent and command");
+    };
+    assert_eq!(&creation.agent.id, agent_id);
+    assert_eq!(&creation.worktree.id, worktree_id);
+    assert_eq!(creation.agent.profile, profile);
+    assert!(creation
+        .agent
+        .conversation
+        .first_message
+        .unwrap()
+        .common_binding
+        .is_some());
+}
+
 async fn install_fixture_credential(
     store: &MongoSandboxStore,
     target: &layer2_core::SandboxId,
@@ -180,6 +243,9 @@ async fn publish_and_remove(
         .await
         .unwrap()
         .unwrap();
+    let owned_profile = lineage.agent_profile.clone();
+    let warm_profile_id = lineage.reserved.plan.workspaces[0].agents[0].id.clone();
+    assert_ne!(owned_profile.id, warm_profile_id);
     let reserved_workspace = &lineage.reserved.workspaces[0];
     assert_eq!(reserved_workspace.id, workspace_id);
     let member = &reserved_workspace.agents[0];
@@ -231,6 +297,17 @@ async fn publish_and_remove(
         ready.id.as_str(),
         initialized.receipt.workspace.workspace_id
     );
+    if ctx.lease.originating_fence() == 1 {
+        assert_onboarding_replay(
+            &store,
+            &parent,
+            &ready,
+            &agent_id,
+            &worktree_id,
+            owned_profile,
+        )
+        .await;
+    }
     seed_settled_child_delete(&store, &agent_id, &worktree_id, &at).await;
 
     let removing = store

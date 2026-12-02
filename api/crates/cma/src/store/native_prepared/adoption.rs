@@ -62,7 +62,15 @@ impl MongoSandboxStore {
             panic!("fixture requires a new lifecycle operation");
         };
         ownership.operation_id = operation_id;
-        ownership.agent = Some(record.payload.plan.workspaces[0].agents[0].clone());
+        let private_profile = super::tests::private_profile::seed(
+            self,
+            &ownership.owner,
+            "prepared-create-fixture",
+            "Prepared test",
+            &ownership.agent_content,
+        )
+        .await;
+        ownership.agent = Some(private_profile);
         parent.id = record.payload.id.clone();
         parent.origin = SandboxOrigin::Lifecycle {
             operation_id: ownership.operation_id.clone(),

@@ -10,6 +10,7 @@ use layer3_adapter::{
 };
 
 mod adopted_workspace_removal;
+
 mod adoption_tests;
 mod agent_replay_tests;
 mod claim_race_tests;
@@ -20,6 +21,8 @@ mod machine_origin_tests;
 pub(super) mod machine_tests;
 mod model_tests;
 pub(crate) mod open_ready_fixture;
+#[path = "tests/private_profile.rs"]
+pub(super) mod private_profile;
 mod runtime_release_tests;
 mod target_tests;
 mod tool_enrollment_tests;
@@ -451,6 +454,14 @@ async fn sandbox_admission_with_profiles(
     (profile, workspace): (SandboxProfileSnapshot, WorkspaceProfileSnapshot),
 ) -> SandboxAdmission {
     let database = store.client.database(&store.sandboxes.namespace().db);
+    private_profile::seed(
+        store,
+        &SubjectId::new(owner),
+        key,
+        "Prepared test",
+        &plan.warm.workspaces[0].agents[0].content,
+    )
+    .await;
     let revision = WorkspaceProfileRevision {
         profile_id: workspace.id.clone(),
         revision: workspace.revision,

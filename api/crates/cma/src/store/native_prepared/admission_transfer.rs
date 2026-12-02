@@ -12,6 +12,8 @@ use layer2_core::sandbox::{
 use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use mongodb::{bson::doc, ClientSession};
 
+#[path = "admission_agent_profile.rs"]
+mod agent_profile;
 #[path = "admission_startup_seal.rs"]
 mod startup_seal;
 
@@ -90,6 +92,14 @@ impl MongoSandboxStore {
             .await
             .map_err(AdmissionError::Driver)?
             .ok_or_else(conflict)?;
+        let profile = agent_profile::owned_initial_profile(
+            &self.client.database(&self.sandboxes.namespace().db),
+            &sandbox.owner,
+            &operation.key,
+            &owned.agent_content,
+            session,
+        )
+        .await?;
         let origin = AgentOrigin::Lifecycle {
             operation_id: owned.operation_id.clone(),
         };
@@ -117,7 +127,7 @@ impl MongoSandboxStore {
             workspace_id: workspace.id.clone(),
             agent_id: original_agent.id.clone(),
             worktree_id: original_agent.worktree_id.clone(),
-            profile: record.payload.plan.workspaces[0].agents[0].clone(),
+            profile,
             capabilities: crate::sandbox::runtime_capabilities(
                 layer3_adapter::RuntimeContract::V4.capabilities(),
             ),
@@ -135,6 +145,21 @@ impl MongoSandboxStore {
         ready_view.status = WorkspaceStatus::Ready;
         let mut creation = admission.materialize(&ready_view).map_err(domain)?;
         creation.agent.work.settle(at.into());
+        crate::store::agent_provenance::record_creation(
+            self,
+            &admission,
+            &creation.agent,
+            sandbox,
+            None,
+            session,
+        )
+        .await
+        .map_err(|error| match error {
+            crate::store::resource_access::ReadError::Driver(error) => {
+                AdmissionError::Driver(error)
+            }
+            crate::store::resource_access::ReadError::Domain(error) => corrupt(error),
+        })?;
         workspace.next_worktree_number = 2;
         let mut workspace_row =
             crate::store::workspaces::workspace_document(&workspace).map_err(domain)?;
