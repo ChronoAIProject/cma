@@ -436,7 +436,7 @@ async fn assert_restart_skill_claim(
         .due_skills_in(scope, now, 10, &Default::default())
         .await
         .unwrap();
-    assert_eq!(due.as_slice(), std::slice::from_ref(&candidate));
+    assert_eq!(due.as_slice(), std::slice::from_ref(candidate));
     let claimed = store
         .claim_skill_in(scope, candidate, now, Duration::from_secs(5))
         .await
