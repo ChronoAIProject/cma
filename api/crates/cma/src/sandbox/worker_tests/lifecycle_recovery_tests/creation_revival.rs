@@ -257,41 +257,35 @@ pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn paused_workspace_create_restores_before_prepare_and_setup() {
     Box::pin(paused_workspace_create_scenario()).await;
 }
 
 async fn paused_workspace_create_scenario() {
     use layer3_adapter::hosted::HostedMutation;
+    use mongodb::bson::{doc, Document};
 
+    use crate::sandbox::worker_tests::native_suspension_tests::{
+        runtime_image as native_fixture_image, FencedNativeFixture,
+    };
     use crate::sandbox::workspace_worker::{
         WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
     };
 
-    let harness = Harness::new(vec!["install-once".into()], 0, Duration::from_secs(60)).await;
-    harness.backend.record_credential_requests();
-    harness.backend.record_workspace_recovery_requests();
-    let created = harness.create().await;
+    let fixture = FencedNativeFixture::new_with_commands(vec!["install-once".into()]).await;
+    let backend = fixture.runtime_observations();
+    backend.record_credential_requests();
+    let created = fixture.create().await;
     let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let pause_at = now + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(pause_at),
-            None,
-        ))
-        .await
-        .unwrap();
-    for _ in 0..4 {
-        harness.run(&active.id, pause_at).await;
-    }
-    let paused = harness.stored(&active.id).await;
+    let active = fixture
+        .drive(&created.id, SandboxStatus::Active, &native_fixture_image())
+        .await;
+    backend.record_workspace_recovery_requests();
+    let paused = fixture.pause(&active).await;
     assert_eq!(paused.status, SandboxStatus::Paused);
-    assert!(harness.backend.workspace_recovery_requests().is_empty());
-    let revive_at = pause_at + Duration::from_secs(1);
+    assert!(backend.workspace_recovery_requests().is_empty());
+    let revive_at = SystemTime::now();
     let template = lifecycle_queue_tests::ready_agent(&active, now);
     let mut workspace = workspace_for(&template, revive_at);
     workspace.status = WorkspaceStatus::Preparing;
@@ -301,7 +295,7 @@ async fn paused_workspace_create_scenario() {
     workspace.profile.content.setup_commands = vec!["mkdir -p local".into()];
     workspace.profile.digest =
         layer2_core::profiles::content_digest(&workspace.profile.content).unwrap();
-    harness
+    fixture
         .store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -315,33 +309,51 @@ async fn paused_workspace_create_scenario() {
     config.retry_delay = Duration::from_secs(1);
     let worker = WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
-            store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
+            store: fixture.store.clone(),
+            adapter: fixture.adapter(&native_fixture_image()),
         },
         config,
     );
     worker.run_one(&workspace.id, revive_at).await.unwrap();
-    assert!(harness.backend.workspace_recovery_requests().is_empty());
-    for _ in 0..8 {
-        restarted_worker(&harness, revive_at)
-            .await
-            .run_one(&active.id, revive_at)
-            .await
-            .unwrap();
-    }
-    let revived = harness.stored(&active.id).await;
+    assert!(backend.workspace_recovery_requests().is_empty());
+    let revived = fixture
+        .drive(&active.id, SandboxStatus::Active, &native_fixture_image())
+        .await;
     assert_eq!(revived.status, SandboxStatus::Active);
-    let requests = harness.backend.workspace_recovery_requests();
+    let requests = backend.workspace_recovery_requests();
     assert!(matches!(
         requests.as_slice(),
         [(_, HostedMutation::RestoreAndReopen(_))]
     ));
-    let prepare_at = revive_at + Duration::from_secs(2);
-    for _ in 0..2 {
+    let workspaces = fixture.database().collection::<Document>("workspaces");
+    for _ in 0..8 {
+        let pending = fixture
+            .store
+            .get_workspace(&workspace.id)
+            .await
+            .unwrap()
+            .unwrap();
+        if pending.status == WorkspaceStatus::Ready {
+            break;
+        }
+        let row = workspaces
+            .find_one(doc! {"_id": workspace.id.as_str(), "revision": i64::try_from(pending.revision).unwrap()})
+            .projection(doc! {"op_lease.lease_until_ms": 1})
+            .await
+            .unwrap()
+            .unwrap();
+        let lease = row.get_document("op_lease").unwrap();
+        let lease_due = SystemTime::UNIX_EPOCH
+            + Duration::from_millis(
+                u64::try_from(lease.get_i64("lease_until_ms").unwrap()).unwrap(),
+            );
+        let due = stamp_time(&pending.work.ready_at).max(lease_due);
+        tokio::time::sleep(due.duration_since(SystemTime::now()).unwrap_or_default()).await;
+        let prepare_at = SystemTime::now();
         worker.run_one(&workspace.id, prepare_at).await.unwrap();
     }
     assert_eq!(
-        harness
+        fixture
             .store
             .get_workspace(&workspace.id)
             .await
@@ -350,7 +362,7 @@ async fn paused_workspace_create_scenario() {
             .status,
         WorkspaceStatus::Ready
     );
-    let requests = harness.backend.workspace_recovery_requests();
+    let requests = backend.workspace_recovery_requests();
     let [(restore_handle, HostedMutation::RestoreAndReopen(restored)), (prepare_handle, HostedMutation::InitializeWorkspace(initialized))] =
         requests.as_slice()
     else {
@@ -359,7 +371,12 @@ async fn paused_workspace_create_scenario() {
     let receiver = &initialized.provenance.as_ref().unwrap().runtime;
     let runtime = revived.runtime.as_ref().unwrap();
     assert_eq!(restore_handle, prepare_handle);
-    assert_eq!(prepare_handle.0, runtime.runtime_id);
+    let revived_pod = fixture
+        .backend()
+        .pod(&RuntimeHandle::new(runtime.runtime_id.clone()))
+        .await
+        .unwrap();
+    assert_eq!(prepare_handle, &revived_pod);
     assert_eq!(&restored.provenance.as_ref().unwrap().runtime, receiver);
     assert_eq!(receiver.sandbox_id, active.id.as_str());
     assert_eq!(Some(receiver.generation), runtime.provision_generation);
@@ -369,7 +386,8 @@ async fn paused_workspace_create_scenario() {
         workspace.id.as_str()
     );
     assert_eq!(initialized.request.setup.commands, ["mkdir -p local"]);
-    let bootstraps = harness.backend.bootstrap_requests();
+    let bootstraps = backend.bootstrap_requests();
     assert_eq!(bootstraps.len(), 1);
     assert_eq!(bootstraps[0].1.request.install.commands, ["install-once"]);
+    fixture.finish().await;
 }
