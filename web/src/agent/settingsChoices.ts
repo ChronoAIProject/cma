@@ -1,9 +1,8 @@
 import type { AgentModelOption, AgentSettingsView } from '../api/client';
 import type { MenuEntry } from '../ui/Menu';
-import { PERMISSION_CHOICES } from './permissionModes';
+import { effort, permission } from '../vocabulary/agentSettings';
 
 type Effort = AgentSettingsView['reasoning_effort'];
-type Permission = AgentSettingsView['permission_mode'];
 const PROVIDER_DEFAULT = 'Provider default';
 
 /**
@@ -12,21 +11,10 @@ const PROVIDER_DEFAULT = 'Provider default';
  * The model catalog reports no narrower set per model, so these are the
  * slider's stops for every model.
  */
-export const EFFORT_STOPS: readonly { readonly value: Effort; readonly label: string }[] = [
-  { value: 'minimal', label: 'Minimal' },
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-  { value: 'x_high', label: 'Very high' },
-];
-
-export function effortLabel(effort: Effort): string {
-  return EFFORT_STOPS.find((stop) => stop.value === effort)?.label ?? effort;
-}
-
-export function permissionLabel(permission: Permission): string {
-  return PERMISSION_CHOICES.find((choice) => choice.value === permission)?.label ?? permission;
-}
+const efforts = ['minimal', 'low', 'medium', 'high', 'x_high'] as const satisfies readonly Effort[];
+export const EFFORT_STOPS = efforts.map((value) => ({ value, label: effort.label(value) }));
+export const effortLabel = effort.label;
+export const permissionLabel = permission.label;
 
 function modelNames(models: readonly AgentModelOption[]): Map<string, string> {
   const names = models.map((model) => ({

@@ -236,8 +236,12 @@ describe('shared public contract', () => {
       });
       const client = createClient({
         baseUrl: 'https://contract.example',
+        // The fixture models a browser cookie jar. Signup options deliberately omit cookies.
         cookies:
-          fixture.operation === 'GET /auth/session' || fixture.operation.endsWith('/entry-intent'),
+          fixture.operation === 'GET /auth/session' ||
+          fixture.operation.endsWith('/entry-intent') ||
+          (fixture.request.headers.cookie !== undefined &&
+            fixture.operation !== 'GET /auth/signup-options'),
         fetch,
       });
       if (mode === 'browser-only') {

@@ -21,6 +21,11 @@ export const DocumentLink = Link.extend({
     }));
     return helpers.applyMark('link', content, { href: token.href, title: token.title || null });
   },
+  renderMarkdown(node, helpers, context) {
+    // Escape destination delimiters so Markdown can recover the original URL.
+    const href = String(node.attrs?.href ?? '').replace(/[\\()]/g, '\\$&');
+    return this.parent?.({ ...node, attrs: { ...node.attrs, href } }, helpers, context) ?? '';
+  },
   addPasteRules: () => [],
   addProseMirrorPlugins() {
     const { protocols, defaultProtocol, isAllowedUri: validate, shouldAutoLink } = this.options;
@@ -44,5 +49,6 @@ export const DocumentLink = Link.extend({
   autolink: false,
   linkOnPaste: false,
   openOnClick: 'whenNotEditable',
-  HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' },
+  // Links inside contenteditable need an explicit tab stop.
+  HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank', tabindex: '0' },
 });
