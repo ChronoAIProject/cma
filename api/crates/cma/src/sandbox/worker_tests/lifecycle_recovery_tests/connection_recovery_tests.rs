@@ -149,6 +149,9 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     if retained {
         assert!(active.lifecycle.checkpoints.latest.is_none());
         fixture.backend().restart_process().await;
+        if interrupt_revival {
+            fixture.backend().lose_process().await;
+        }
         reconciler.initialize(recovery_at).await.unwrap();
         assert_eq!(
             fixture.stored(&active.id).await.status,
@@ -184,7 +187,8 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     let lease = admitted.in_flight_operation().unwrap();
     assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
     let due = wait_until(operation_available_at(lease)).await;
-    let lost_receiver = if interrupt_revival {
+    let mut lost_receiver = None;
+    if !retained || interrupt_revival {
         let (opened, release) = fixture.backend().pause_reopen_reply();
         let worker = fixture.worker(&image);
         let mut attempt = worker.run_one(&active.id, due);
@@ -218,42 +222,44 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         assert_eq!(pending.lifecycle.home, active.lifecycle.home);
         let pending_agent = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(pending_agent.status, AgentStatus::Paused);
-        fixture.backend().lose_process().await;
-        assert!(fixture
-            .runtime_observations()
-            .snapshot(&opened.pod)
-            .await
-            .is_err());
+        if interrupt_revival {
+            fixture.backend().lose_process().await;
+            assert!(fixture
+                .runtime_observations()
+                .snapshot(&opened.pod)
+                .await
+                .is_err());
+        }
         release.send(()).unwrap();
         assert!(attempt.await.unwrap());
-        let waiting = fixture.stored(&active.id).await;
-        assert_eq!(waiting.status, SandboxStatus::Reviving);
-        assert!(waiting.failure.is_none());
-        assert_eq!(waiting.lifecycle.home, pending.lifecycle.home);
-        assert_eq!(
-            fixture.store.get_agent(&agent.id).await.unwrap(),
-            Some(pending_agent.clone())
-        );
-        assert!(!fixture
-            .worker(&image)
-            .run_one(&active.id, SystemTime::now())
-            .await
-            .unwrap());
-        assert_eq!(fixture.stored(&active.id).await, waiting);
-        assert_eq!(
-            fixture.store.get_agent(&agent.id).await.unwrap(),
-            Some(pending_agent)
-        );
-        reconciler.initialize(SystemTime::now()).await.unwrap();
-        let successor = fixture.stored(&active.id).await;
-        wait_until(operation_available_at(
-            successor.in_flight_operation().unwrap(),
-        ))
-        .await;
-        Some(opened.receiver)
-    } else {
-        None
-    };
+        if interrupt_revival {
+            let waiting = fixture.stored(&active.id).await;
+            assert_eq!(waiting.status, SandboxStatus::Reviving);
+            assert!(waiting.failure.is_none());
+            assert_eq!(waiting.lifecycle.home, pending.lifecycle.home);
+            assert_eq!(
+                fixture.store.get_agent(&agent.id).await.unwrap(),
+                Some(pending_agent.clone())
+            );
+            assert!(!fixture
+                .worker(&image)
+                .run_one(&active.id, SystemTime::now())
+                .await
+                .unwrap());
+            assert_eq!(fixture.stored(&active.id).await, waiting);
+            assert_eq!(
+                fixture.store.get_agent(&agent.id).await.unwrap(),
+                Some(pending_agent)
+            );
+            reconciler.initialize(SystemTime::now()).await.unwrap();
+            let successor = fixture.stored(&active.id).await;
+            wait_until(operation_available_at(
+                successor.in_flight_operation().unwrap(),
+            ))
+            .await;
+            lost_receiver = Some(opened.receiver);
+        }
+    }
     let restored = fixture
         .drive(&active.id, SandboxStatus::Active, &image)
         .await;
