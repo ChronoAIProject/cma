@@ -5,6 +5,7 @@
     "primitive": "data",
     "browserSpec": "migration/s2b-06.check.ts",
     "scenario": "retained activity pages use only the history cursor",
+    "cases": "viewport-in-color",
     "status": "migrated"
   }
 ]

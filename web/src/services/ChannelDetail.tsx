@@ -61,6 +61,7 @@ export function ChannelDetail({
       <ExistingChannel
         channel={channel}
         originalAddress={address?.channel_id}
+        session={session}
         denied={denied}
         onRead={onRead}
         onUnavailable={onUnavailable}

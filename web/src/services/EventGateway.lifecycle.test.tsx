@@ -44,11 +44,13 @@ function fixture(initial: ChannelListItem) {
   });
   vi.stubGlobal('fetch', fetcher);
   vi.stubGlobal('EventSource', undefined);
-  const view = render(<EventGateway session={session} denied={vi.fn()} />);
+  const denied = vi.fn();
+  const view = render(<EventGateway session={session} denied={denied} />);
   return {
     current,
     fetcher,
     view,
+    denied,
     writes: () => fetcher.mock.calls.filter(([, init]) => init?.method && init.method !== 'GET'),
   };
 }
@@ -216,17 +218,17 @@ it.each([403, 409, 503])(
   },
 );
 
-it('retains a draft after an authorization read refusal but blocks all writes', async () => {
-  const { current, writes } = fixture(channel());
+it('withdraws channel details and write controls after an authorization read refusal', async () => {
+  const { current, denied, writes } = fixture(channel());
   const settings = await open();
   const input = settings.getByLabelText('Channel name');
   fireEvent.change(input, { target: { value: 'Retained after refusal' } });
   current.status = 403;
   await refresh();
-  expect(input).toBeInTheDocument();
-  expect(input).toHaveValue('Retained after refusal');
-  expect(settings.getByRole('button', { name: 'Save channel' })).toBeDisabled();
-  expect(settings.getByRole('button', { name: 'Delete channel' })).toBeDisabled();
+  expect(denied).toHaveBeenCalledWith(403);
+  expect(input).not.toBeInTheDocument();
+  expect(screen.queryByText('Original', { selector: 'h1' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Delete channel', { selector: 'button' })).not.toBeInTheDocument();
   expect(writes()).toHaveLength(0);
 });
 

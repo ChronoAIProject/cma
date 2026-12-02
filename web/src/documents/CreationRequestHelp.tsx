@@ -44,7 +44,7 @@ export function CreationRequestHelp({
         {details}
       </pre>
       <Button onClick={() => void copyDetails()}>Copy request details</Button>
-      <AsyncStatus region="p">
+      <AsyncStatus as="p" live="polite">
         {copy === 'copied'
           ? 'Request details copied.'
           : copy === 'failed'
