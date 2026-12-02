@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
@@ -72,4 +72,19 @@ it('supports keyboard and touch activation with Escape dismissal', async () => {
   fireEvent.pointerDown(button, { pointerType: 'touch' });
   await user.click(button);
   expect(button).toHaveAttribute('aria-expanded', 'true');
+});
+
+it('preserves document focus when the pointer leaves a hover preview', async () => {
+  draw();
+  const user = userEvent.setup();
+  const button = screen.getByRole('button', { name: 'Sandbox machine' });
+
+  await user.hover(button);
+  expect(screen.getByRole('dialog', { name: 'Sandbox machine' })).toBeVisible();
+  expect(document.body).toHaveFocus();
+  await user.unhover(button);
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: 'Sandbox machine' })).not.toBeInTheDocument();
+  });
+  expect(document.body).toHaveFocus();
 });
