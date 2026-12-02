@@ -1,7 +1,5 @@
 use super::*;
-use layer2_core::agent_ownership::{
-    Member, OwnershipCoordinator, OwnershipStore, PROTOCOL_VERSION,
-};
+use layer2_core::agent_ownership::{OwnershipCoordinator, OwnershipStore, PROTOCOL_VERSION};
 use layer3_adapter::ConversationUpdate;
 use mongodb::event::cmap::CmapEvent;
 use tokio::sync::mpsc;
@@ -23,34 +21,6 @@ impl layer3_adapter::ConversationSettingsSupport for MaintenanceProbe {
         self.0.fetch_add(1, Ordering::Relaxed);
         true
     }
-}
-
-pub(super) async fn manager(
-    store: &MongoSandboxStore,
-    id: &str,
-) -> (Arc<MongoSandboxStore>, Arc<OwnershipCoordinator>) {
-    let store = Arc::new(
-        store
-            .clone()
-            .enable_agent_ownership(id.into())
-            .await
-            .unwrap(),
-    );
-    let coordinator = OwnershipCoordinator::register(
-        store.agent_ownership.as_ref().unwrap().clone(),
-        Member {
-            instance_id: id.into(),
-            protocol: PROTOCOL_VERSION,
-            relay_address: "http://fixture.invalid:8080".into(),
-            expires_at_ms: 0,
-            draining: false,
-            owned_agents: 0,
-            max_owned_agents: 32,
-        },
-    )
-    .await
-    .unwrap();
-    (store, coordinator)
 }
 
 fn worker(

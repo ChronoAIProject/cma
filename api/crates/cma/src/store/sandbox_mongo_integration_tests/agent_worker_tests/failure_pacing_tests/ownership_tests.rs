@@ -54,11 +54,12 @@ async fn owned_discovery_filters_held_work_before_limit_and_retains_fallback() {
     let (client, name) = database("owned_pacing_limit").await;
     let off = MongoSandboxStore::open(&client, &name).await.unwrap();
     let held = idle_connection_fixture(&off, "a_held", AgentStatus::Ready).await;
-    for at in [0, 30, 90, 210, 450] {
-        fail(&off, &held.id, at, REFUSAL).await;
-    }
     let fresh = idle_connection_fixture(&off, "z_fresh", AgentStatus::Ready).await;
     let (on, owner) = independent_owner(&name, "owner").await;
+    let authority = acquire_retry_authority(&owner, &held).await;
+    for at in [0, 30, 90, 210, 450] {
+        fail(&on, &authority, at, REFUSAL).await;
+    }
     assert!(held.id < fresh.id);
     for (store, member) in [(&off, "unowned"), (&on, "owner")] {
         assert_held_prefix(store, &held, &fresh, member, 451).await;
@@ -71,13 +72,7 @@ async fn owned_discovery_filters_held_work_before_limit_and_retains_fallback() {
             ConnectionRetryAdmission::Due(_)
         ));
     }
-    let authority = owner.acquire(&held.id).await.unwrap().unwrap();
-    authority
-        .run(async {
-            fail(&on, &held.id, 750, REFUSAL).await;
-        })
-        .await
-        .unwrap();
+    fail(&on, &authority, 750, REFUSAL).await;
     client.database(&name).drop().await.unwrap();
 }
 
@@ -86,15 +81,12 @@ async fn owned_discovery_filters_held_work_before_limit_and_retains_fallback() {
 async fn owned_discovery_wakes_for_each_parent_before_base_due() {
     let (client, name) = database("owned_pacing_wake").await;
     let off = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut agents = Vec::new();
+    let (on, owner) = independent_owner(&name, "owner").await;
     for parent in ["sandbox", "workspace", "worktree"] {
         let agent = idle_connection_fixture(&off, parent, AgentStatus::Ready).await;
-        fail(&off, &agent.id, 0, REFUSAL).await;
-        fail(&off, &agent.id, 30, REFUSAL).await;
-        agents.push((parent, agent));
-    }
-    let (on, owner) = independent_owner(&name, "owner").await;
-    for (parent, agent) in agents {
+        let authority = acquire_retry_authority(&owner, &agent).await;
+        fail(&on, &authority, 0, REFUSAL).await;
+        fail(&on, &authority, 30, REFUSAL).await;
         for store in [&off, &on] {
             assert!(matches!(
                 connection_retry_admission(store, &agent.id, 31).await,
@@ -119,13 +111,7 @@ async fn owned_discovery_wakes_for_each_parent_before_base_due() {
                 ConnectionRetryAdmission::Due(_)
             ));
         }
-        let authority = owner.acquire(&agent.id).await.unwrap().unwrap();
-        authority
-            .run(async {
-                fail(&on, &agent.id, 31, REFUSAL).await;
-            })
-            .await
-            .unwrap();
+        fail(&on, &authority, 31, REFUSAL).await;
     }
     client.database(&name).drop().await.unwrap();
 }

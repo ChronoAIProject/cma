@@ -98,6 +98,17 @@ pub(super) async fn observation(
     }
 }
 
+pub(super) async fn owned_observation(
+    store: &MongoSandboxStore,
+    authority: &Arc<Authority>,
+    seconds: u64,
+) -> ConnectionRetryObservation {
+    authority
+        .run(observation(store, &authority.token.agent_id, seconds))
+        .await
+        .unwrap()
+}
+
 pub(super) async fn record(
     store: &MongoSandboxStore,
     observed: &ConnectionRetryObservation,
@@ -112,12 +123,15 @@ pub(super) async fn record(
 
 pub(super) async fn fail(
     store: &MongoSandboxStore,
-    id: &AgentId,
+    authority: &Arc<Authority>,
     seconds: u64,
     refusal: ConnectionRetryRefusal,
 ) -> ConnectionRetryObservation {
-    let observed = observation(store, id, seconds).await;
-    assert!(record(store, &observed, seconds, refusal).await);
+    let observed = owned_observation(store, authority, seconds).await;
+    assert!(authority
+        .run(record(store, &observed, seconds, refusal))
+        .await
+        .unwrap());
     observed
 }
 

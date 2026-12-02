@@ -20,19 +20,35 @@ use helpers::*;
 async fn failure_pacing_survives_restart_and_reduces_complete_scans() {
     crate::store::agent_log_telemetry::isolated_test(async {
         let (client, name) = database("failure_pacing_counts").await;
-        let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let agent = idle_connection_fixture(&store, "paced", AgentStatus::Ready).await;
         let history = store.agent_log(&agent.id, 0, 20).await.unwrap();
         let ordinary = idle_connection_fixture(&store, "ordinary", AgentStatus::Ready).await;
+        let (mut store, coordinator) = manager(&store, "retained-retry").await;
+        let authority = acquire_retry_authority(&coordinator, &agent).await;
         let before = scans();
         let mut attempts = Vec::new();
         for seconds in (0..=3600).step_by(30) {
             if seconds == 60 {
-                store = MongoSandboxStore::open(&client, &name).await.unwrap();
+                store = Arc::new(
+                    MongoSandboxStore::open(&client, &name)
+                        .await
+                        .unwrap()
+                        .enable_agent_ownership("retained-retry".into())
+                        .await
+                        .unwrap(),
+                );
             }
-            match connection_retry_admission(&store, &agent.id, seconds).await {
+            match authority
+                .run(connection_retry_admission(&store, &agent.id, seconds))
+                .await
+                .unwrap()
+            {
                 ConnectionRetryAdmission::Due(observed) => {
-                    assert!(record(&store, &observed, seconds, REFUSAL).await);
+                    assert!(authority
+                        .run(record(&store, &observed, seconds, REFUSAL))
+                        .await
+                        .unwrap());
                     attempts.push(seconds);
                 }
                 ConnectionRetryAdmission::Held => {}
@@ -85,10 +101,12 @@ async fn failure_pacing_does_not_starve_first_work_or_expired_fallback() {
     let (client, name) = database("failure_pacing_fairness").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let held = idle_connection_fixture(&store, "a_held", AgentStatus::Ready).await;
-    for second in [0, 30, 90, 210, 450] {
-        fail(&store, &held.id, second, REFUSAL).await;
-    }
     let fresh = idle_connection_fixture(&store, "z_fresh", AgentStatus::Ready).await;
+    let (retry_store, coordinator) = manager(&store, "retained-retry").await;
+    let authority = acquire_retry_authority(&coordinator, &held).await;
+    for second in [0, 30, 90, 210, 450] {
+        fail(&retry_store, &authority, second, REFUSAL).await;
+    }
     assert!(held.id < fresh.id);
     assert_held_prefix(&store, &held, &fresh, "failure-pacing", 451).await;
     // A held prefix cannot starve a later inspection. Its maximum hold expires
@@ -112,19 +130,21 @@ async fn failure_pacing_class_change_and_missing_hint_keep_ordinary_retries() {
     let (client, name) = database("failure_pacing_classes").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = idle_connection_fixture(&store, "classes", AgentStatus::Ready).await;
-    fail(&store, &agent.id, 0, REFUSAL).await;
-    fail(&store, &agent.id, 30, REFUSAL).await;
+    let (store, coordinator) = manager(&store, "retained-retry").await;
+    let authority = acquire_retry_authority(&coordinator, &agent).await;
+    fail(&store, &authority, 0, REFUSAL).await;
+    fail(&store, &authority, 30, REFUSAL).await;
     fail(
         &store,
-        &agent.id,
+        &authority,
         90,
         ConnectionRetryRefusal::ParentNotReady,
     )
     .await;
     assert_eq!(until(&store, &agent.id).await, stamp(120));
-    fail(&store, &agent.id, 120, REFUSAL).await;
+    fail(&store, &authority, 120, REFUSAL).await;
     assert_eq!(until(&store, &agent.id).await, stamp(150));
-    fail(&store, &agent.id, 150, REFUSAL).await;
+    fail(&store, &authority, 150, REFUSAL).await;
     assert_eq!(until(&store, &agent.id).await, stamp(210));
     store
         .agents
@@ -134,15 +154,23 @@ async fn failure_pacing_class_change_and_missing_hint_keep_ordinary_retries() {
         )
         .await
         .unwrap();
-    let observed = observation(&store, &agent.id, 180).await;
+    let observed = owned_observation(&store, &authority, 180).await;
     assert!(record(&store, &observed, 180, REFUSAL).await);
     assert!(
         !record(&store, &observed, 180, REFUSAL).await,
         "stale observation cannot record duplicate refusal"
     );
-    let exact = observation(&store, &agent.id, 210).await;
-    assert!(!store.clear_connection_retry(&observed).await.unwrap());
-    assert!(store.clear_connection_retry(&exact).await.unwrap());
+    let exact = owned_observation(&store, &authority, 210).await;
+    assert!(!authority
+        .run(store.clear_connection_retry(&observed))
+        .await
+        .unwrap()
+        .unwrap());
+    assert!(authority
+        .run(store.clear_connection_retry(&exact))
+        .await
+        .unwrap()
+        .unwrap());
     assert!(matches!(
         connection_retry_admission(&store, &agent.id, 210).await,
         ConnectionRetryAdmission::Due(_)

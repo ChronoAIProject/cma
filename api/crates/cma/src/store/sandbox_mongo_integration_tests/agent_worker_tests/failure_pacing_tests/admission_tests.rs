@@ -26,13 +26,13 @@ async fn admit_command(
     reservation
 }
 
-async fn establish_hold(store: &MongoSandboxStore, agent: &Agent) {
+async fn establish_hold(store: &MongoSandboxStore, authority: &Arc<Authority>) {
     for seconds in [0, 30, 90, 210, 450] {
-        fail(store, &agent.id, seconds, REFUSAL).await;
+        fail(store, authority, seconds, REFUSAL).await;
     }
-    assert_eq!(until(store, &agent.id).await, stamp(750));
+    assert_eq!(until(store, &authority.token.agent_id).await, stamp(750));
     assert!(matches!(
-        helpers::connection_retry_admission(store, &agent.id, 451).await,
+        helpers::connection_retry_admission(store, &authority.token.agent_id, 451).await,
         ConnectionRetryAdmission::Held
     ));
 }
@@ -43,8 +43,11 @@ async fn failure_pacing_new_command_wakes_maximum_hold_and_resets_after_restart(
     let (client, name) = database("failure_pacing_admission").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = idle_connection_fixture(&store, "admission", AgentStatus::Ready).await;
-    establish_hold(&store, &agent).await;
+    let (retry_store, coordinator) = manager(&store, "retained-retry").await;
+    let authority = acquire_retry_authority(&coordinator, &agent).await;
+    establish_hold(&retry_store, &authority).await;
     let reservation = admit_command(&store, &agent.id, 451).await;
+    drop(retry_store);
     drop(store);
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert!(matches!(
@@ -58,7 +61,12 @@ async fn failure_pacing_new_command_wakes_maximum_hold_and_resets_after_restart(
             .unwrap(),
         Some(1)
     );
-    fail(&reopened, &agent.id, 451, REFUSAL).await;
+    let retry_store = reopened
+        .clone()
+        .enable_agent_ownership("retained-retry".into())
+        .await
+        .unwrap();
+    fail(&retry_store, &authority, 451, REFUSAL).await;
     assert_eq!(until(&reopened, &agent.id).await, stamp(481));
     // Idempotent replay is not new work and cannot continually defeat pacing.
     assert!(matches!(
@@ -106,14 +114,16 @@ async fn failure_pacing_admission_racing_publication_cannot_reinstall_old_hold()
     for before_publication in [true, false] {
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let agent = idle_connection_fixture(&store, "admission_race", AgentStatus::Ready).await;
-        establish_hold(&store, &agent).await;
-        let observed = observation(&store, &agent.id, 750).await;
+        let (retry_store, coordinator) = manager(&store, "retained-retry").await;
+        let authority = acquire_retry_authority(&coordinator, &agent).await;
+        establish_hold(&retry_store, &authority).await;
+        let observed = owned_observation(&retry_store, &authority, 750).await;
         let reservation = if before_publication {
             let reservation = admit_command(&store, &agent.id, 750).await;
-            assert!(!record(&store, &observed, 750, REFUSAL).await);
+            assert!(!record(&retry_store, &observed, 750, REFUSAL).await);
             reservation
         } else {
-            assert!(record(&store, &observed, 750, REFUSAL).await);
+            assert!(record(&retry_store, &observed, 750, REFUSAL).await);
             admit_command(&store, &agent.id, 750).await
         };
         let command_filter = doc! {"_id": reservation.envelope.command_id.as_str()};
@@ -124,9 +134,14 @@ async fn failure_pacing_admission_racing_publication_cannot_reinstall_old_hold()
             .unwrap()
             .unwrap();
         let history = store.agent_log(&agent.id, 0, 100).await.unwrap();
-        assert!(!record(&store, &observed, 750, REFUSAL).await);
+        assert!(!record(&retry_store, &observed, 750, REFUSAL).await);
         let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
-        fail(&reopened, &agent.id, 751, REFUSAL).await;
+        let reopened_retry = reopened
+            .clone()
+            .enable_agent_ownership("retained-retry".into())
+            .await
+            .unwrap();
+        fail(&reopened_retry, &authority, 751, REFUSAL).await;
         assert_eq!(until(&reopened, &agent.id).await, stamp(781));
         assert_eq!(
             reopened

@@ -18,7 +18,6 @@ mod eligibility_tests;
 #[path = "failure_pacing_tests/mod.rs"]
 mod failure_pacing_tests;
 mod ownership_skip_tests;
-use ownership_skip_tests::manager;
 mod transport_migration_tests;
 mod validation_reuse_tests;
 
@@ -160,30 +159,41 @@ async fn retained_connection_agent(
     agent
 }
 
-async fn hold_retained_connection(store: &MongoSandboxStore, agent: &Agent) {
-    use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
-    use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
-
+async fn hold_retained_connection(
+    store: &MongoSandboxStore,
+    coordinator: &OwnershipCoordinator,
+    agent: &Agent,
+) {
     let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
     let now = SystemTime::now();
-    let ConnectionRetryAdmission::Due(observed) =
-        store.admit_connection_retry(&candidate, now).await.unwrap()
-    else {
-        panic!("eligible conversation must be due before its first refusal");
-    };
-    assert!(store
-        .record_connection_retry(
-            &observed,
-            ConnectionRetryRefusal::RuntimeUnavailable,
-            now,
-            std::time::Duration::from_secs(60),
-        )
+    let authority = acquire_retry_authority(coordinator, agent).await;
+    authority
+        .run(async {
+            let ConnectionRetryAdmission::Due(observed) =
+                store.admit_connection_retry(&candidate, now).await.unwrap()
+            else {
+                panic!("eligible conversation must be due before its first refusal");
+            };
+            assert!(store
+                .record_connection_retry(
+                    &observed,
+                    ConnectionRetryRefusal::RuntimeUnavailable,
+                    now,
+                    Duration::from_secs(60),
+                )
+                .await
+                .unwrap());
+        })
         .await
-        .unwrap());
+        .unwrap();
     assert!(matches!(
         store.admit_connection_retry(&candidate, now).await.unwrap(),
         ConnectionRetryAdmission::Held
     ));
+    coordinator
+        .handoff(&authority, authority.revoke_transports())
+        .await
+        .unwrap();
 }
 
 fn assert_recording(registry: &LiveAgentRegistry, agent: &Agent) {

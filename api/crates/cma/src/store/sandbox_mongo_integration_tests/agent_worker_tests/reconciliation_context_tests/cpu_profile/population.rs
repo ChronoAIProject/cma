@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) async fn seed(store: &MongoSandboxStore) -> Vec<Agent> {
     let mut live = Vec::new();
+    let (retry_store, owner) = manager(store, "profile-retry-setup").await;
     // The observed live mix, rounded from 49 candidates to 50: 33 attached,
     // five paused, ten closing, and two already awaiting connection recovery.
     for n in 0..50 {
@@ -25,7 +26,7 @@ pub(super) async fn seed(store: &MongoSandboxStore) -> Vec<Agent> {
         }
         replace_agent_fixture(store, &agent).await;
         if n >= 48 {
-            hold_retained_connection(store, &agent).await;
+            hold_retained_connection(&retry_store, &owner, &agent).await;
         }
         live.push(agent);
     }

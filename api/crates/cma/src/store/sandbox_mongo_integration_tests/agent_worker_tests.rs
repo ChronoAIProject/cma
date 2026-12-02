@@ -1,5 +1,8 @@
 use super::*;
 use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
+use layer2_core::agent_ownership::{
+    AgentPlacementTarget, Authority, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+};
 use layer2_core::profiles::{SkillRef, SkillSource};
 use layer2_core::sandbox::{
     agent_live_skills::AgentSkillAdmissionOrigin, lifecycle::ActiveOpLease,
@@ -12,6 +15,48 @@ mod empty_discovery_tests;
 mod reconciliation_context_tests;
 mod retirement_stop_wake_tests;
 mod work_retry_policy_tests;
+
+async fn manager(
+    store: &MongoSandboxStore,
+    id: &str,
+) -> (Arc<MongoSandboxStore>, Arc<OwnershipCoordinator>) {
+    let store = Arc::new(
+        store
+            .clone()
+            .enable_agent_ownership(id.into())
+            .await
+            .unwrap(),
+    );
+    let coordinator = OwnershipCoordinator::register(
+        store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: id.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid:8080".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 32,
+        },
+    )
+    .await
+    .unwrap();
+    (store, coordinator)
+}
+
+async fn acquire_retry_authority(
+    coordinator: &OwnershipCoordinator,
+    agent: &Agent,
+) -> Arc<Authority> {
+    coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .expect("fixture must have current Mongo ownership")
+}
 
 async fn idle_connection_fixture(
     store: &MongoSandboxStore,
@@ -91,26 +136,28 @@ async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
     expected.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     assert_eq!(scanned, expected);
 
+    let (store, coordinator) = manager(&store, "connection-recovery").await;
+    let authority = acquire_retry_authority(&coordinator, &working).await;
     let candidate = AgentConnectionRecoveryCandidate::from_agent(&working).unwrap();
     let now = recovery_time();
     let (left, right) = tokio::join!(
-        store.admit_connection_retry(&candidate, now),
-        store.admit_connection_retry(&candidate, now),
+        authority.run(store.admit_connection_retry(&candidate, now)),
+        authority.run(store.admit_connection_retry(&candidate, now)),
     );
     let (ConnectionRetryAdmission::Due(left), ConnectionRetryAdmission::Due(right)) =
-        (left.unwrap(), right.unwrap())
+        (left.unwrap().unwrap(), right.unwrap().unwrap())
     else {
         panic!("both readers must capture the same eligible connection");
     };
     let base = Duration::from_secs(30);
     let refusal = ConnectionRetryRefusal::RuntimeUnavailable;
     let (left, right) = tokio::join!(
-        store.record_connection_retry(&left, refusal, now, base),
-        store.record_connection_retry(&right, refusal, now, base),
+        authority.run(store.record_connection_retry(&left, refusal, now, base)),
+        authority.run(store.record_connection_retry(&right, refusal, now, base)),
     );
     assert_ne!(
-        left.unwrap(),
-        right.unwrap(),
+        left.unwrap().unwrap(),
+        right.unwrap().unwrap(),
         "exactly one marker write wins"
     );
     assert!(matches!(
@@ -141,10 +188,15 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = idle_connection_fixture(&store, "retryable_update", AgentStatus::Ready).await;
 
+    let (store, coordinator) = manager(&store, "retryable-update").await;
+    let authority = acquire_retry_authority(&coordinator, &agent).await;
     let candidate = AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap();
     let now = recovery_time();
-    let ConnectionRetryAdmission::Due(observed) =
-        store.admit_connection_retry(&candidate, now).await.unwrap()
+    let ConnectionRetryAdmission::Due(observed) = authority
+        .run(store.admit_connection_retry(&candidate, now))
+        .await
+        .unwrap()
+        .unwrap()
     else {
         panic!("connection must be eligible before the failpoint");
     };
@@ -156,19 +208,19 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
             "data": {
                 "failCommands": ["update"],
                 "appName": &app_name,
-                "errorCode": 91_i32,
-                "closeConnection": false,
+                "errorCode": 112_i32,
+                "errorLabels": ["TransientTransactionError"],
             },
         })
         .await
         .unwrap();
-    let result = store
-        .record_connection_retry(
+    let result = authority
+        .run(store.record_connection_retry(
             &observed,
             ConnectionRetryRefusal::RuntimeUnavailable,
             now,
             Duration::from_secs(30),
-        )
+        ))
         .await;
     admin
         .database("admin")
@@ -176,7 +228,7 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
         .await
         .expect("update failpoint must be disabled before assertions");
 
-    assert!(result.unwrap());
+    assert!(result.unwrap().unwrap());
     let stored = store
         .agents
         .find_one(doc! {"_id": agent.id.as_str()})

@@ -55,8 +55,8 @@ async fn eligibility_contract(reuse: bool) {
         .unwrap();
     replace_agent_fixture(&store, &closing).await;
     let scheduled = retained_connection_agent(&store, "scheduled", AgentStatus::Working).await;
-    hold_retained_connection(&store, &scheduled).await;
     let (store, owner) = manager(&store, "eligibility").await;
+    hold_retained_connection(&store, &owner, &scheduled).await;
     let registry = Arc::new(LiveAgentRegistry::default());
     let worker = AgentWorker::new(
         AgentWorkerDependencies {
