@@ -3,8 +3,9 @@ import { useQuerySession } from '../queryIdentity';
 import { useProfileObservation, useProfilePagination, useProfileQueryScope } from './queryEngine';
 
 export function useProfileScope() {
-  const { ready, read, prefix } = useProfileQueryScope();
-  return { ready, read, listKey: prefix('catalogue', 'list') };
+  const { ready, read, keyFor } = useProfileQueryScope();
+  // Catalogue commands refresh all catalogue sources within the active session.
+  return { ready, read, listKey: keyFor('catalogue', 'list', undefined) };
 }
 
 export function useProfileRead<Value>(

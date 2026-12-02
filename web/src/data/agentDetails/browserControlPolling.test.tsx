@@ -24,7 +24,7 @@ it('defers polling until visible, reconciles again after failure, and cancels re
     )
     .mockResolvedValue(undefined);
   const hook = renderHookWithQueryClient(
-    ({ binding }) => useBrowserControlPolling(binding, true, reconcile),
+    ({ binding }) => useBrowserControlPolling('viewer', binding, true, reconcile),
     { initialProps: { binding: { id: 'first' } } },
   );
   await act(() => vi.advanceTimersByTimeAsync(3000));

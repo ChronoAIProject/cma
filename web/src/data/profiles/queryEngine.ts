@@ -1,7 +1,8 @@
 import { skipToken, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { ResourcePage } from '../../api/types';
+import { authorityQueryKey } from '../authorityQueryKey';
 import { useQuerySession } from '../queryIdentity';
-import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
+import { useResourceQueryClient } from '../resourceQuery';
 
 type ProfileSource = 'resource' | 'catalogue';
 type Read<Value> = (signal: AbortSignal) => Promise<Value>;
@@ -30,11 +31,22 @@ export function useProfileQueryScope(owner?: string) {
   const ready =
     session.ready &&
     (owner === undefined || session.subject === undefined || owner === session.subject);
-  const authority = [owner ?? session.subject ?? null, 'profiles', session.epoch] as const;
-  const lifetime = resourceScopeId(session.signal);
-
-  // Keep account and picker resources outside catalogue command invalidation.
-  const prefix = (family: ProfileSource, kind: 'read' | 'list') => [...authority, family, kind];
+  const keyFor = (
+    family: ProfileSource,
+    kind: 'read' | 'list',
+    source: object | undefined,
+    ...key: readonly unknown[]
+  ) =>
+    authorityQueryKey(
+      owner ?? session.subject,
+      session.epoch,
+      session.signal,
+      source,
+      'profiles',
+      family,
+      kind,
+      ...key,
+    );
   const canRead = () => ready && !session.signal?.aborted;
   async function read<Value>(signal: AbortSignal, request: Read<Value>) {
     if (!canRead()) throw new DOMException('Profile authority changed.', 'AbortError');
@@ -45,7 +57,7 @@ export function useProfileQueryScope(owner?: string) {
     return value;
   }
 
-  return { cache, ready, canRead, prefix, lifetime, read };
+  return { cache, ready, canRead, keyFor, read };
 }
 
 export function useProfileObservation<Value>(
@@ -59,7 +71,7 @@ export function useProfileObservation<Value>(
     // eslint-disable-next-line @tanstack/query/exhaustive-deps
     {
       ...queryOptions,
-      queryKey: [...scope.prefix(family, 'read'), scope.lifetime, resourceScopeId(source), ...key],
+      queryKey: scope.keyFor(family, 'read', source, ...key),
       queryFn: ready ? ({ signal }) => scope.read(signal, request) : skipToken,
     },
     scope.cache,
@@ -80,7 +92,7 @@ export function useProfilePagination<Item extends { readonly id: string }>(
   const query = useInfiniteQuery(
     {
       ...queryOptions,
-      queryKey: [...scope.prefix(family, 'list'), scope.lifetime, resourceScopeId(source), ...key],
+      queryKey: scope.keyFor(family, 'list', source, ...key),
       initialPageParam: [] as readonly string[],
       queryFn: ready
         ? ({ signal, pageParam }) =>

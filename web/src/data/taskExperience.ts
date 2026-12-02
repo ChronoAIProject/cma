@@ -2,6 +2,7 @@ import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useMemo, useSyncExternalStore } from 'react';
 import type { TaskExperienceCapabilities } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
+import { authorityQueryKey } from './authorityQueryKey';
 import { resourceScopeId, useResourceAuthority, useResourceQueryClient } from './resourceQuery';
 import { subscribeForeground } from './foreground';
 
@@ -34,15 +35,16 @@ export function useTaskExperience(client: CmaWebClient, accountId?: string) {
   );
   const enabled = supported && connected && authority.enabled;
   const key = useMemo(
-    () => [
-      'task-experience',
-      accountId,
-      resourceScopeId(client),
-      resourceScopeId(reader),
-      authority.epoch,
-      resourceScopeId(authority.session),
-      observer,
-    ],
+    () =>
+      authorityQueryKey(
+        accountId,
+        authority.epoch,
+        authority.session,
+        client,
+        'task-experience',
+        resourceScopeId(reader),
+        observer,
+      ),
     [accountId, client, reader, authority.epoch, authority.session, observer],
   );
   const hash = hashKey(key);

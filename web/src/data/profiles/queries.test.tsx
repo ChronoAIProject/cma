@@ -29,7 +29,9 @@ it('uses the same authority prefix for picker and profile catalogue pages', asyn
     expect(result.current.catalogue.items).toEqual([{ id: 'catalogue' }]);
     expect(result.current.picker.items).toEqual([{ id: 'picker' }]);
   });
-  expect(cache.getQueryCache().findAll({ queryKey: [null, 'profiles', 7] })).toHaveLength(2);
+  expect(
+    cache.getQueryCache().findAll({ queryKey: [null, 7, { lifetime: null }, 'profiles'] }),
+  ).toHaveLength(2);
   browse.mockResolvedValue({ items: [{ id: 'updated catalogue' }] });
   await act(() => cache.invalidateQueries({ queryKey: result.current.listKey }));
   await waitFor(() =>
@@ -76,30 +78,55 @@ it('withdraws an earlier profile read immediately when the authority epoch chang
   expect(screen.queryByText('earlier revision')).not.toBeInTheDocument();
 });
 
-it('refreshes an active owner catalogue after its list is invalidated', async () => {
+it('invalidates current catalogue lists across sources while excluding other epochs and detail reads', async () => {
   const client = {};
+  const secondSource = {};
   const cache = createQueryClient();
   const list = vi
     .fn()
     .mockResolvedValueOnce({ items: [{ id: 'before' }] })
     .mockResolvedValueOnce({ items: [{ id: 'after' }] });
+  const otherList = vi.fn(async () => ({ items: [{ id: 'other source' }] }));
+  const olderList = vi.fn(async () => ({ items: [{ id: 'other epoch' }] }));
+  const read = vi.fn(async () => 'profile detail');
 
   function View() {
+    const { listKey } = useProfileScope();
     const { items } = useProfilePages(client, ['owned', 'agent'], list);
-    return <p>{items.map(({ id }) => id).join(' ')}</p>;
+    const { items: second } = useProfilePages(secondSource, ['owned', 'agent'], otherList);
+    useProfileRead(client, ['detail', 'profile'], read);
+    return (
+      <>
+        <p>{items.map(({ id }) => id).join(' ')}</p>
+        <p>{second.map(({ id }) => id).join(' ')}</p>
+        <button onClick={() => void cache.invalidateQueries({ queryKey: listKey })}>
+          Refresh lists
+        </button>
+      </>
+    );
+  }
+
+  function OtherEpoch() {
+    useProfilePages(client, ['owned', 'agent'], olderList);
+    return null;
   }
 
   render(
     <QueryClientProvider client={cache}>
       <View />
+      <QueryAuthorityEpoch value={1}>
+        <OtherEpoch />
+      </QueryAuthorityEpoch>
     </QueryClientProvider>,
   );
   expect(await screen.findByText('before')).toBeInTheDocument();
-  await act(() =>
-    cache.invalidateQueries({ queryKey: [null, 'profiles', 0, 'catalogue', 'list'] }),
-  );
+  expect(await screen.findByText('other source')).toBeInTheDocument();
+  act(() => screen.getByRole('button', { name: 'Refresh lists' }).click());
   expect(await screen.findByText('after')).toBeInTheDocument();
   expect(screen.queryByText('before')).not.toBeInTheDocument();
+  expect(otherList).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(olderList).toHaveBeenCalledTimes(1);
 });
 
 function useResourcePages(

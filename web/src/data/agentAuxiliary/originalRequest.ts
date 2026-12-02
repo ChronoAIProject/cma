@@ -3,8 +3,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useId, useMemo, useRef } from 'react';
 import type { CmaWebClient } from '../../api/client';
 import type { RetiredAgentIdentity } from '../../agent/retiredPresentation';
+import { authorityQueryKey } from '../authorityQueryKey';
 import { useQuerySession } from '../queryIdentity';
-import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
+import { useResourceQueryClient } from '../resourceQuery';
 
 const deadline = resolveConfig({ requestTimeoutMs: 120_000 });
 
@@ -18,16 +19,16 @@ export function useOriginalRequestRead(client: CmaWebClient, identity: RetiredAg
   const source = client.readAgentOriginalRequest;
   const prefix = useMemo(
     () =>
-      [
+      authorityQueryKey(
+        viewerId,
+        epoch,
+        signal,
+        client,
         'original-agent-request',
         observer,
-        resourceScopeId(client),
-        viewerId,
         authEpoch,
-        epoch,
         agentId,
-        resourceScopeId(signal),
-      ] as const,
+      ),
     [observer, client, viewerId, authEpoch, epoch, agentId, signal],
   );
   const cancel = useCallback(() => {

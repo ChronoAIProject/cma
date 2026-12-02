@@ -265,7 +265,7 @@ export function BrowserControl({
       }
     };
   }, [client, agentId, scope, recovery]);
-  useBrowserControlPolling(binding, active, async (signal) => {
+  useBrowserControlPolling(accountId, binding, active, async (signal) => {
     const now = Date.now();
     setClock(now);
     if (!ready.current || !visible() || busy.current) return;

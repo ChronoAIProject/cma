@@ -12,7 +12,9 @@ import { conversationFromTranscript, type ConversationState } from '../agent/con
 import type { RetiredAgentIdentity, RetiredAgentPresentation } from '../agent/retiredPresentation';
 import { errorMessage } from '../agent/controllerError';
 import { rateLimitDelay } from '../agent/transport/readRetry';
-import { resourceScopeId, useResourceQueryClient } from './resourceQuery';
+import { authorityQueryKey } from './authorityQueryKey';
+import { useQuerySession } from './queryIdentity';
+import { useResourceQueryClient } from './resourceQuery';
 
 type Result =
   | { readonly status: 'error'; readonly message: string; readonly retryAt: number }
@@ -72,22 +74,36 @@ export function useRetainedHistory(
 ): RetainedAgentRead {
   const queryClient = useQueryClient(useResourceQueryClient());
   const observer = useId();
+  const { epoch, signal } = useQuerySession();
   const { viewerId, authEpoch, agentId, worktreeId, workspaceId, sandboxId } =
     presentation?.identity ?? {};
   const queryKey = useMemo(
     () =>
-      [
+      authorityQueryKey(
+        viewerId,
+        epoch,
+        signal,
+        client,
         'retained-agent-history',
         observer,
-        resourceScopeId(client),
-        viewerId,
         authEpoch,
         agentId,
         worktreeId,
         workspaceId,
         sandboxId,
-      ] as const,
-    [observer, client, viewerId, authEpoch, agentId, worktreeId, workspaceId, sandboxId],
+      ),
+    [
+      observer,
+      client,
+      viewerId,
+      epoch,
+      signal,
+      authEpoch,
+      agentId,
+      worktreeId,
+      workspaceId,
+      sandboxId,
+    ],
   );
   const activeKey = useRef<typeof queryKey | undefined>(undefined);
   useLayoutEffect(() => {

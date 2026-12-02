@@ -3,7 +3,8 @@ import { createQueryClient } from './queryClient';
 
 /** Public and session-bootstrap requests may run before identity verification is complete. */
 export function useBootstrapRead() {
-  // Bootstrap reads establish identity and must survive the authority cache reset.
+  // Public reads have no viewer and session bootstrap establishes the viewer.
+  // Their private cache survives authority resets without publishing read results.
   const [client] = useState(createQueryClient);
   const observer = useId();
   const serial = useRef(0);

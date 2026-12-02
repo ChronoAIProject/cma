@@ -1,7 +1,9 @@
 import { focusManager, useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
+import { authorityQueryKey } from '../authorityQueryKey';
+import { useQuerySession } from '../queryIdentity';
 import { useReadVisible } from '../readScope';
-import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
+import { useResourceQueryClient } from '../resourceQuery';
 
 export function browserControlConnected() {
   return focusManager.isFocused() && navigator.onLine;
@@ -19,6 +21,7 @@ export function subscribeToBrowserControlConnection(notify: () => void) {
 }
 
 export function useBrowserControlPolling(
+  viewer: string | undefined,
   binding: object,
   active: boolean,
   reconcile: (signal: AbortSignal) => Promise<unknown>,
@@ -26,10 +29,18 @@ export function useBrowserControlPolling(
   const enabled = useReadVisible(active);
   const observer = useId();
   const client = useResourceQueryClient();
+  const { subject, epoch, signal } = useQuerySession();
   useQuery(
     // The scope identifies the lease. Reconciliation uses the current view of it.
     {
-      queryKey: ['browser-control-poll', resourceScopeId(binding), observer],
+      queryKey: authorityQueryKey(
+        viewer ?? subject,
+        epoch,
+        signal,
+        binding,
+        'browser-control-poll',
+        observer,
+      ),
       queryFn: async ({ signal }) => {
         await reconcile(signal);
         return true;
