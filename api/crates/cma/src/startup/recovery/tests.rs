@@ -144,23 +144,9 @@ pub(super) mod mongo {
             Some(before),
             "reading readiness cannot advance any resource fence",
         );
-        let before_control = profile::clock(&fixture.db).await;
-        tokio::time::sleep(Duration::from_millis(2)).await;
-        let control = Client::with_uri_str(&fixture.uri)
-            .await
-            .unwrap()
-            .database(fixture.db.name());
-        control
-            .collection::<Document>("sandboxes")
-            .find_one(doc! {"retained_sandbox_quarantine": {"$exists": false}})
-            .sort(doc! {"_id": 1})
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(profile::authority_read_after(&fixture.db, before_control).await);
-        let released_at = profile::clock(&fixture.db).await;
-        assert!(!profile::authority_read_after(&fixture.db, released_at).await);
-        tokio::time::sleep(Duration::from_millis(2)).await;
+        let released_at =
+            profile::check_inventory_holds_authority_page(&fixture.db, &fixture.uri, launched)
+                .await;
         release.send_replace(true);
         timeout(Duration::from_secs(10), async {
             while !profile::authority_read_after(&fixture.db, released_at).await {
@@ -169,6 +155,9 @@ pub(super) mod mongo {
         })
         .await
         .expect("reconciliation reads authority after inventory is released");
+        let authority_read = profile::clock(&fixture.db).await;
+        profile::assert_no_startup_ddl(&fixture.db, launched, authority_read).await;
+        println!("readyz_ddl_absent_through_authority_read");
         println!(
             "records={COUNT} process_pid={} readyz_http_200_ms={} ready_http_200_ms={}",
             process.id().unwrap(),
