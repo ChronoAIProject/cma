@@ -114,23 +114,6 @@ impl SandboxWorker {
             .await
     }
 
-    pub(super) async fn complete_sandbox_only_phase(
-        &self,
-        current: Sandbox,
-        next: Sandbox,
-        at: String,
-    ) -> Result<(), SandboxStoreError> {
-        self.commit_lifecycle_phase(
-            &current,
-            next,
-            Vec::new(),
-            SandboxLifecycleAgentScope::Touched,
-            at,
-            Vec::new(),
-        )
-        .await
-    }
-
     pub(in crate::sandbox::worker) async fn handle_lifecycle_failure(
         &self,
         sandbox: Sandbox,
