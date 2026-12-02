@@ -121,20 +121,26 @@ async fn c2_workspace_initialize_reply_loss() {
             .await
             .unwrap();
     };
-    let replace_parent = |record: Bson| async {
-        store
-            .sandboxes
-            .update_one(
-                doc! {"_id": parent.id.as_str()},
-                doc! {"$set": {"record": record}},
-            )
-            .await
-            .unwrap();
+    let replace_parent = |sandbox: &Sandbox| {
+        let record = cma_am_mongo_primitives::record_bson(sandbox).unwrap();
+        let generation = i64::try_from(sandbox.lifecycle.runtime_generation_high_water).unwrap();
+        let store = &store;
+        let id = &parent.id;
+        async move {
+            store
+                .sandboxes
+                .update_one(
+                    doc! {"_id": id.as_str()},
+                    doc! {"$set": {"record": record, "runtime_generation": generation}},
+                )
+                .await
+                .unwrap();
+        }
     };
     // Each new runtime passes inspection on its own. The durable Workspace
     // pin must prevent it from receiving the original initialization.
     for changed in WorkspaceWorker::initialization_displacement_cases(&parent) {
-        replace_parent(cma_am_mongo_primitives::record_bson(&changed).unwrap()).await;
+        replace_parent(&changed).await;
         expire_claim().await;
         let (other, calls) =
             WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &changed);
@@ -144,7 +150,7 @@ async fn c2_workspace_initialize_reply_loss() {
         ));
         assert!(calls.lock().unwrap().is_empty());
     }
-    replace_parent(cma_am_mongo_primitives::record_bson(&parent).unwrap()).await;
+    replace_parent(&parent).await;
     expire_claim().await;
 
     assert!(worker
@@ -409,7 +415,7 @@ async fn c2_workspace_mid_remove_recreate_survives_tombstone() {
     let mut parent = sandbox("sbx_mongo_paused_removal");
     retain_test_home(&mut parent);
     parent.runtime = Some(RuntimeBinding {
-        boot_id: Some("fixture-original-boot".into()),
+        boot_id: Some("a".repeat(32)),
         runtime_id: "fixture-original-runtime".into(),
         runtime_version: "fixture-image".into(),
         provision_generation: Some(1),
@@ -459,7 +465,10 @@ async fn c2_workspace_mid_remove_recreate_survives_tombstone() {
         .sandboxes
         .update_one(
             doc! {"_id": parent.id.as_str()},
-            doc! {"$set": {"op_lease": serialize_to_bson(&pause).unwrap()}},
+            doc! {"$set": {
+                "op_lease": serialize_to_bson(&pause).unwrap(),
+                "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+            }},
         )
         .await
         .unwrap();
