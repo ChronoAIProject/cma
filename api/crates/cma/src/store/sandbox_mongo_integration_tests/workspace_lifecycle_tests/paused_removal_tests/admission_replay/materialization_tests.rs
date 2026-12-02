@@ -236,16 +236,6 @@ async fn seed_child(
     tree.base_commit = workspace.resolved_commit.clone().unwrap();
     tree.status = status;
     agent.worktree_id = tree.id.clone();
-    agent.conversation.conversation_id = Some(format!("retained-conversation-{number}"));
-    agent.conversation.runtime_generation = Some(1);
-    agent.ready_at = Some(at.into());
-    agent
-        .transition(
-            AgentStatus::Stopped,
-            at.into(),
-            Some(layer2_core::sandbox::AgentStopReason::Owner),
-        )
-        .unwrap();
     let operation = format!("fixture-start-{number}");
     let key = layer2_core::DeterministicKeyTree::new(agent.id.as_str(), operation, 1)
         .supervisor_operation_key("open_agent_complete")
@@ -291,6 +281,21 @@ async fn seed_child(
     };
     store.create_worktree(tree.clone()).await.unwrap();
     store.create_agent(agent.clone()).await.unwrap();
+    let created_revision = agent.revision;
+    agent.conversation.conversation_id = Some(format!("retained-conversation-{number}"));
+    agent.conversation.runtime_generation = Some(1);
+    agent.ready_at = Some(at.into());
+    agent
+        .transition(
+            AgentStatus::Stopped,
+            at.into(),
+            Some(layer2_core::sandbox::AgentStopReason::Owner),
+        )
+        .unwrap();
+    store
+        .save_agent(created_revision, agent.clone())
+        .await
+        .unwrap();
     assert_eq!(store.agents.update_one(
         doc! {"_id": agent.id.as_str()},
         doc! {"$set": {
