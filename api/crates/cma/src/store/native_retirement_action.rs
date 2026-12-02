@@ -28,9 +28,11 @@ pub(crate) mod capture;
 mod child_write;
 mod parent_write;
 pub(super) use parent_write::preserve_custody;
+mod terminal_log;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
+pub(in crate::store) use terminal_log::publish_legacy_agent_retirement;
 pub(in crate::store) use transaction::slot_release_origin;
 use transaction::unavailable;
 /// Reserve past occupied U4 identities and retain each reservation in the seal.
@@ -288,88 +290,6 @@ fn is_outbox_identity_collision(error: &mongodb::error::Error) -> bool {
         }
         _ => false,
     }
-}
-
-async fn prepare_terminal_log(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    row: &Document,
-    current: &layer2_core::sandbox::Agent,
-    next: &layer2_core::sandbox::Agent,
-    logs: &[layer2_core::sandbox::AgentLogEntry],
-) -> Result<crate::store::agent_log_integrity::PreparedAppend, ApplyError> {
-    use crate::store::agent_log_integrity::{
-        audit_checkpoint, prepare_append, scan_complete_log_with_session, trusted_summary,
-        AppendCapacity, TransactionLogError,
-    };
-    use crate::store::agent_log_telemetry::ScanCaller;
-    let map = |error| match error {
-        TransactionLogError::Driver(error) => {
-            crate::store::sandbox_transactions::ApplyError::Driver(error)
-        }
-        TransactionLogError::Domain(error) => {
-            crate::store::sandbox_transactions::ApplyError::Domain(error)
-        }
-    };
-    if crate::store::agent_log_segments::read_format(row)
-        .map_err(crate::store::sandbox_transactions::ApplyError::Domain)?
-        .is_some()
-    {
-        // Do not write a legacy log row for a segmented source.
-        return Err(transaction::child_error(
-            "retirement requires the segmented terminal writer",
-        ));
-    }
-    let (summary, semantic) = match trusted_summary(
-        store,
-        current,
-        row,
-        ScanCaller::CommandReconciliation,
-        tx,
-        false,
-    )
-    .await
-    .map_err(map)?
-    {
-        Some(summary) => {
-            let semantic = summary.semantic().cloned().ok_or_else(|| {
-                transaction::child_error("terminal log has no semantic checkpoint")
-            })?;
-            (summary, semantic)
-        }
-        None => {
-            let mut retained = Vec::new();
-            let summary = scan_complete_log_with_session(
-                ScanCaller::CommandReconciliation,
-                store,
-                &current.id,
-                current.conversation.last_seq,
-                tx,
-                |entry| {
-                    retained.push(entry);
-                    Ok(())
-                },
-            )
-            .await
-            .map_err(map)?;
-            let semantic = audit_checkpoint(store, current, &retained, tx)
-                .await
-                .map_err(map)?;
-            (summary, semantic)
-        }
-    };
-    let semantic = semantic
-        .after_append(logs, next)
-        .map_err(crate::store::sandbox_transactions::ApplyError::Domain)?;
-    prepare_append(
-        current,
-        &summary,
-        logs,
-        next.revision,
-        semantic,
-        AppendCapacity::Delete,
-    )
-    .map_err(crate::store::sandbox_transactions::ApplyError::Domain)
 }
 
 pub(in crate::store) fn settled_home_fields(

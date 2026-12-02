@@ -404,30 +404,18 @@ pub(super) async fn close_agents(
             &row, &current, &mut next, &mut logs,
         )
         .map_err(RetirementApplyError::Domain)?;
-        let prepared = super::prepare_terminal_log(store, tx, &row, &current, &next, &logs).await?;
-        let mut fields = crate::store::agents::agent_replacement_fields(&next)
-            .map_err(RetirementApplyError::Domain)?;
-        fields.insert(
-            "last_seq",
-            i64::try_from(next.conversation.last_seq).map_err(invalid)?,
-        );
-        fields.insert("agent_log_integrity_v1", prepared.integrity);
-        let fence = super::transaction::preempt_resource(
-            &store.agents,
+        let (fence, event_cursor) = super::publish_legacy_agent_retirement(
+            store,
             tx,
-            current.id.as_str(),
-            lease,
-            doc! { "$set": fields },
+            &row,
+            crate::store::agent_log_segments::conversation::RetirementPublication {
+                current: &current,
+                next: &next,
+                logs: &logs,
+                lease: lease.clone(),
+            },
         )
         .await?;
-        store
-            .agent_log
-            .clone_with_type::<bson::RawDocumentBuf>()
-            .insert_many(prepared.documents)
-            .ordered(true)
-            .session(&mut *tx)
-            .await
-            .map_err(RetirementApplyError::Driver)?;
         store
             .settle_unfinished(
                 tx,
@@ -436,10 +424,7 @@ pub(super) async fn close_agents(
                     op_id: &origin.op_id,
                     op_fence: fence,
                 },
-                CommandCutoff {
-                    event_cursor: next.conversation.last_seq,
-                    at,
-                },
+                CommandCutoff { event_cursor, at },
                 Interrupted,
             )
             .await
