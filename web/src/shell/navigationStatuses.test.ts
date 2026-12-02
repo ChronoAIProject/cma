@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { SandboxLifecycle, SandboxStatus } from '../api/types';
-import { sandboxFixture } from '../test/hierarchy';
+import { parkedRuntimeResultFixture, sandboxFixture } from '../test/hierarchy';
 import { sandboxStatusPresentation } from '../sandbox/presentation';
 import { sandboxNavigation } from './navigationStatuses';
 
@@ -52,31 +52,8 @@ for (const status of Object.keys(statuses) as SandboxStatus[]) {
 }
 
 it('excludes parked runtime updates from rotating and reviving filters while keeping them under failed', () => {
-  const parked = (status: 'rotating' | 'reviving', id: string) => {
-    const sandbox = sandboxFixture(status);
-    const opId = 'parked-operation';
-    return {
-      ...sandbox,
-      id,
-      lifecycle: {
-        ...sandbox.lifecycle!,
-        operation: {
-          opId,
-          opKind: status === 'rotating' ? 'update_sandbox_image' : 'revive_sandbox',
-          phase: 'executing',
-        },
-        result: {
-          state: 'failed',
-          code: 'runtime_update_parked',
-          operationId: opId,
-          continuing: false,
-          actions: ['observe'],
-        },
-      } satisfies SandboxLifecycle,
-    };
-  };
-  const parkedRotation = parked('rotating', 'sbx-parked-rot');
-  const parkedRevive = parked('reviving', 'sbx-parked-rev');
+  const parkedRotation = { ...parkedRuntimeResultFixture('active'), id: 'sbx-parked-rot' };
+  const parkedRevive = { ...parkedRuntimeResultFixture('paused'), id: 'sbx-parked-rev' };
   const activeRotation = {
     ...sandboxFixture('rotating'),
     id: 'sbx-active-rot',
