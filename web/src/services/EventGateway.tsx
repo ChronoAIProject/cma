@@ -17,7 +17,7 @@ import { PageStatus } from './data';
 import { ChannelEditor, type Channel } from './ChannelEditor';
 import { GatewayWelcome } from './GatewayWelcome';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { GatewayRecordMeta } from './GatewayRecordMeta';
+import { compactRecordDate, GatewayRecordMeta } from './GatewayRecordMeta';
 import { ChannelDetail } from './ChannelDetail';
 import { ChannelLifecycleStatus } from './ChannelLifecycleStatus';
 import { channelEvidenceState } from './channelEvidence';
@@ -266,39 +266,42 @@ function EventGatewayBody({
           aria-label="Channels"
           selectedKey={!creating && current ? `channel:${current.record_id}` : undefined}
         >
-          {items.map((channel) => (
-            <TreeRow
-              key={channel.record_id}
-              nodeId={`channel:${channel.record_id}`}
-              level={1}
-              layout="line"
-              label={labels.get(channel.record_id) ?? channel.definition.name}
-              icon={null}
-              selected={!creating && current?.record_id === channel.record_id}
-              onNavigate={() => {}}
-              onActivate={() => select(channel.record_id)}
-              meta={
-                <>
-                  <ChannelLifecycleStatus
-                    compact
-                    state={channelEvidenceState(evidence.records.get(channel.record_id)!)}
-                    addressAvailable={hasChannelAddress(channel)}
-                    stale={stale || Boolean(evidence.records.get(channel.record_id)!.stale)}
-                  />
-                  <GatewayRecordMeta
-                    compact
-                    createdAt={
-                      channel.created_at ??
-                      (typeof channel.definition.created_at === 'string'
-                        ? channel.definition.created_at
-                        : undefined)
-                    }
-                    owner={channel.owner ?? channel.definition.owner}
-                  />
-                </>
-              }
-            />
-          ))}
+          {items.map((channel) => {
+            const createdAt =
+              channel.created_at ??
+              (typeof channel.definition.created_at === 'string'
+                ? channel.definition.created_at
+                : undefined);
+            return (
+              <TreeRow
+                key={channel.record_id}
+                nodeId={`channel:${channel.record_id}`}
+                level={1}
+                layout="line"
+                label={labels.get(channel.record_id) ?? channel.definition.name}
+                description={`Created ${compactRecordDate(createdAt)}`}
+                icon={null}
+                selected={!creating && current?.record_id === channel.record_id}
+                onNavigate={() => {}}
+                onActivate={() => select(channel.record_id)}
+                meta={
+                  <>
+                    <ChannelLifecycleStatus
+                      compact
+                      state={channelEvidenceState(evidence.records.get(channel.record_id)!)}
+                      addressAvailable={hasChannelAddress(channel)}
+                      stale={stale || Boolean(evidence.records.get(channel.record_id)!.stale)}
+                    />
+                    <GatewayRecordMeta
+                      compact
+                      createdAt={createdAt}
+                      owner={channel.owner ?? channel.definition.owner}
+                    />
+                  </>
+                }
+              />
+            );
+          })}
         </Tree>
       </div>
       {channels.value?.next_cursor ? (

@@ -8,7 +8,7 @@ import '../shell/Tree.css';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { GatewayRecordMeta } from './GatewayRecordMeta';
+import { compactRecordDate, GatewayRecordMeta } from './GatewayRecordMeta';
 
 export function GatewayConsumers({
   client,
@@ -62,6 +62,7 @@ export function GatewayConsumers({
             level={1}
             layout="line"
             label={item.name}
+            description={`Created ${compactRecordDate(item.created_at)}`}
             icon={null}
             selected={selected === item.bot_id}
             onNavigate={onNavigate}

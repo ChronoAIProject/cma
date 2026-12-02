@@ -1,5 +1,16 @@
 import { object } from './channelTopology';
 
+function recordDate(createdAt?: string) {
+  return createdAt && Number.isFinite(Date.parse(createdAt)) ? new Date(createdAt) : undefined;
+}
+
+export function compactRecordDate(createdAt?: string) {
+  return (
+    recordDate(createdAt)?.toLocaleDateString([], { month: 'short', day: 'numeric' }) ??
+    'Not reported'
+  );
+}
+
 /** Metadata comes from the resource response, never from a local clock. */
 export function GatewayRecordMeta({
   createdAt,
@@ -15,23 +26,25 @@ export function GatewayRecordMeta({
     typeof identity.display_name === 'string'
       ? identity.display_name.trim() || undefined
       : undefined;
-  const timestamp = createdAt && Number.isFinite(Date.parse(createdAt)) ? createdAt : undefined;
-  const date = timestamp ? new Date(timestamp) : undefined;
-  const formattedDate = date
-    ? compact
-      ? date.toLocaleDateString([], { month: 'short', day: 'numeric' })
-      : date.toLocaleString([], {
+  const date = recordDate(createdAt);
+  const timestamp = date ? createdAt : undefined;
+  const formattedDate = compact
+    ? compactRecordDate(createdAt)
+    : date
+      ? date.toLocaleString([], {
           month: 'short',
           day: 'numeric',
           hour: '2-digit',
           minute: '2-digit',
         })
-    : 'Not reported';
+      : 'Not reported';
   if (compact)
     return (
       <>
-        <span className="sr-only">{`, Created ${formattedDate}`}</span>
+        {' '}
+        <span className="sr-only">{formattedDate}</span>
         <span className="tree-row__age" aria-hidden="true" title={`Created ${formattedDate}`}>
+          {' '}
           {timestamp ? <time dateTime={timestamp}>{formattedDate}</time> : formattedDate}
         </span>
       </>

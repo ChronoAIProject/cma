@@ -21,7 +21,7 @@ it('lists authoritative consumer names and short creation dates', async () => {
   expect(row).toHaveAttribute('aria-current', 'page');
   expect(row.querySelector('time')).toHaveAttribute('datetime', bot.created_at);
   expect(row).toHaveAccessibleName(
-    `${bot.name}, Created ${new Date(bot.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}`,
+    `${bot.name} ${new Date(bot.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}`,
   );
   expect(row.closest('[role=treeitem]')).toHaveAttribute('data-layout', 'line');
   await userEvent.click(row);
@@ -69,11 +69,12 @@ it('keeps same-name consumers selectable without reading internal owner IDs', as
   const rows = await screen.findAllByRole('treeitem');
   const date = new Date(created_at).toLocaleDateString([], { month: 'short', day: 'numeric' });
   for (const row of rows) {
-    expect(row).toHaveAccessibleName(`${bot.name}, Created ${date}`);
+    expect(row).toHaveAccessibleName(`${bot.name} ${date}`);
+    expect(row).toHaveAccessibleDescription(`Created ${date}`);
     expect(row.textContent).not.toContain(owner);
     expect(row.textContent).not.toContain(created_at);
     expect(row.querySelector('time')).toHaveTextContent(date);
-    expect(row.querySelector('.sr-only')).toHaveTextContent(`, Created ${date}`);
+    expect(row.querySelector('.sr-only')).toHaveTextContent(date);
     expect(row).not.toHaveAttribute('aria-label');
     for (const title of row.querySelectorAll('[title]')) {
       expect(title.getAttribute('title')).not.toContain(owner);

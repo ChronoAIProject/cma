@@ -230,6 +230,7 @@ function TreeItem({
             role="treeitem"
             aria-label={row['aria-label']}
             aria-labelledby={row['aria-labelledby']}
+            aria-description={row['aria-description']}
             aria-level={row['aria-level']}
             aria-expanded={row['aria-expanded']}
             aria-selected={row['aria-selected']}
