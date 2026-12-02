@@ -433,6 +433,7 @@ mod identity;
 mod quota;
 mod row_state;
 mod settlement;
+mod stored_identity;
 mod worker;
 mod writer;
 

@@ -1,4 +1,5 @@
 use super::row_state::{guard_resolution, linked_guard_matches, source_guard, validate_state};
+pub(super) use super::stored_identity::verify_stored_identity;
 use super::worker::kind;
 use super::writer::reference_matches_retirement;
 use super::*;
@@ -278,34 +279,6 @@ pub(super) fn native_origin(row: &Document) -> Result<Option<Origin>, WriterErro
     };
     origin.validate()?;
     Ok(Some(origin))
-}
-
-pub(super) fn verify_stored_identity(row: &Document) -> Result<(), WriterError> {
-    let sandbox = string(row, "sandbox_id")?;
-    string(row, "owner_id")?;
-    let debt_kind = kind(row)?;
-    let origin_fence = fence(row)?;
-    let key = if let Some(origin) = native_origin(row)? {
-        origin.debt_key(debt_kind)
-    } else {
-        // A historical row has a defined debt key but no admitted operation ID.
-        cma_service_migrations::atomic_lifecycle::debt_key(
-            sandbox,
-            debt_kind.as_str(),
-            origin_fence,
-        )
-    };
-    if string(row, "_id")? != key
-        || string(row, "debt_key")? != key
-        || integer(row, "shard_id")? != i64::from(sandbox_shard_id(sandbox))
-        || integer(row, "attempts")? < 0
-    {
-        return Err(WriterError::Invalid("stored debt envelope"));
-    }
-    integer(row, "created_at_ms")?;
-    integer(row, "next_attempt_at_ms")?;
-    status(row)?;
-    Ok(())
 }
 
 impl OutboxDebtStore {
