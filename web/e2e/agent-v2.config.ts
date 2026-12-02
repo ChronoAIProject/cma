@@ -52,6 +52,7 @@ export default defineConfig({
     'agent-short-viewport.check.ts',
     'agent-recovery-consistency.check.ts',
     'agent-navigation-focus.check.ts',
+    'assistant-avatar.check.ts',
     'agent-computer-close-focus.check.ts',
     'usage-explanation.check.ts',
     'file-preview.check.ts',

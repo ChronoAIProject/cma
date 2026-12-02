@@ -7,6 +7,7 @@ import { insideViewport, rail, routeHead, routePolicy, settleShell } from './she
 import { registerNavigationFocusCases } from './shell-navigation-focus.cases';
 import { registerNewAgentAccessibilityCases } from './shell-new-agent-a11y.cases';
 import './shell-skip-navigation.cases';
+import './agent-status-copy.cases';
 
 registerNavigationFocusCases();
 registerNewAgentAccessibilityCases();

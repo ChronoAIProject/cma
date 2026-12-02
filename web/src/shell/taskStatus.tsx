@@ -3,7 +3,7 @@ import type { ActivityStatus } from '../agent/activityStatus';
 import { sameAgent } from '../agent/status';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
 import { toneDot } from '../ui/Badge';
-import { statusTone } from '../vocabulary/status';
+import { statusLabel, statusTone } from '../vocabulary/status';
 import { acceptanceForTurn, taskAcceptanceStatus } from '../agent/taskAcceptance';
 
 export const taskWords = {
@@ -15,7 +15,8 @@ export const taskWords = {
   working: 'Working',
   waiting_approval: 'Waiting for approval',
   starting: 'Preparing',
-  paused: 'Paused',
+  pausing: statusLabel('pausing'),
+  paused: statusLabel('paused'),
   interrupted: 'Response interrupted',
   stopped: 'Stopped',
   failed: 'Failed',
@@ -74,10 +75,10 @@ export function taskStatus(
       agent.taskStatus === 'completed' ? taskAcceptanceStatus(agent.taskAcceptance) : undefined;
     return verdict ?? agent.taskStatus ?? 'unknown';
   }
-  if (status === 'pausing') return 'paused';
   if (
     status === 'working' ||
     status === 'waiting_approval' ||
+    status === 'pausing' ||
     status === 'paused' ||
     status === 'stopped' ||
     status === 'failed'
