@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/usage/metrics/view",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_metrics/view.rs# Latest view uses current authority and explicit typed retained-admission failures.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "not_found",
+    "invalid_query",
+    "reporting_budget_exceeded",
+    "usage_unavailable",
+    "report_view_disabled"
+  ],
+  "documentation": {
+    "section": "measured-sandbox-usage",
+    "cells": " - | window, from, to, step_seconds, filters, refresh | 200/202 UsageMetricView |"
+  },
+  "isolation": {
+    "positive": "metrics-0-view-ready",
+    "negative": "metrics-0-view-forbidden",
+    "proof": "contract"
+  }
+}

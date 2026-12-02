@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/provenance",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_provenance.rs# Immutable creation categories and authorized attribution, fenced after IO.",
+  "required_problems": [
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_access_changed",
+    "resource_access_unavailable",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 AgentProvenanceView |"
+  },
+  "isolation": {
+    "positive": "agent-provenance-owner",
+    "negative": "agent-provenance-revoked",
+    "proof": "contract"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/event_context.rs# Binding lifecycle or immutable context is exercised through real handlers and both SDKs.",
+  "required_problems": [
+    "authentication_required",
+    "binding_key_required",
+    "event_context_not_found"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " - | - | 200 EventContext; 401/403/404/503 Responses error |"
+  },
+  "isolation": {
+    "positive": "binding-event-get",
+    "negative": "binding-event-owner-refused",
+    "proof": "binding-contract"
+  }
+}

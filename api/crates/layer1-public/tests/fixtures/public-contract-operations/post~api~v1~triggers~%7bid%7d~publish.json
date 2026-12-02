@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/triggers/{id}/publish",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/triggers.rs# The publish handler calls the real TriggerService and projects typed Core-store errors. trigger_revision_overflow is emitted by Trigger::publish in layer2-core/src/trigger_domain/mod.rs when its retained-revision count cannot increment as u32; the corpus proves this exact Core-port error projection, not dynamic execution of a four-billion-entry model boundary.",
+  "required_problems": [
+    "idempotency_in_flight",
+    "idempotency_recovery_required",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "json_content_type_required",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "store_failed",
+    "trigger_draft_changed",
+    "trigger_not_found",
+    "trigger_reference_not_public",
+    "trigger_reference_unavailable",
+    "trigger_retired",
+    "trigger_revision_overflow",
+    "trigger_service_unavailable"
+  ],
+  "documentation": {
+    "section": "triggers",
+    "cells": " PublishTriggerRequest; key | - | 201 PublishedTriggerRevisionView |"
+  }
+}

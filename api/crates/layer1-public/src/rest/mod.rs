@@ -110,6 +110,8 @@ pub use desktop::{
 };
 mod documents;
 pub use documents::documents_router;
+#[cfg(test)]
+mod contract_operations;
 pub mod create_refusal;
 mod embed;
 #[cfg(test)]

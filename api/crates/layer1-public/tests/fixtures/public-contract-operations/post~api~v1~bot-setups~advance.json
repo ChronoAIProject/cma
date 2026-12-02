@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/bot-setups/advance",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/bot_setups.rs# Binding-authenticated setup workflow returns the real core view and maps all BotError outcomes. Gateway attestation dependencies are fixture ports.",
+  "required_problems": [
+    "setup_authority_required",
+    "setup_not_found",
+    "setup_changed",
+    "setup_unavailable",
+    "invalid_setup"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " AdvanceSetup (compatibility) | - | 200 SetupView; 400/403/404/409/503 ProblemDocument |"
+  }
+}

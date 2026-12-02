@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/.well-known/agent-card.json",
+  "classification": "supplemental_asset",
+  "source": "api/crates/layer1-public/src/a2a/mod.rs# Public provider card is anonymous discovery outside the REST OpenAPI document.",
+  "required_problems": []
+}

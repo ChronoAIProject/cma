@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v2/agents/{agent_id}/responses/receipt",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/input_receipt.rs# Current authorization and the exact original input identify a retained command without admission.",
+  "required_problems": [
+    "response_not_found",
+    "authentication_required"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " CreateV2ResponseRequest / required Idempotency-Key | - | 200 V2CommandStatus or null |"
+  },
+  "isolation": {
+    "positive": "responses-v2-input-receipt-unknown",
+    "negative": "responses-v2-input-receipt-foreign",
+    "proof": "contract"
+  }
+}

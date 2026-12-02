@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "DELETE",
+  "path": "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/bindings.rs# Binding lifecycle or immutable context is exercised through real handlers and both SDKs.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "binding_not_found"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " - | - | 204 empty; 400/401/403/404/409/503 ProblemDocument |"
+  },
+  "isolation": {
+    "positive": "binding-conversation-delete",
+    "negative": "binding-delete-conversation-forbidden",
+    "proof": "binding-contract"
+  }
+}

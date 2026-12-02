@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/profile-authoring/skills",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/profile_authoring.rs# Skill query validation and owner-scoped source failures are projected through Core.",
+  "required_problems": [
+    "forbidden",
+    "invalid_profile_authoring_query",
+    "not_authenticated",
+    "profile_skills_unavailable",
+    "skill_catalog_authorization_required"
+  ],
+  "documentation": {
+    "section": "profile-authoring",
+    "cells": " - | q, limit, cursor | 200 AuthoringSkillPage |"
+  }
+}

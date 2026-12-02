@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/responses/{response_id}/retained-output",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/routes_retained_output.rs# pub(in crate::responses::v2) async fn read(",
+  "required_problems": [
+    "authentication_required",
+    "response_not_found",
+    "invalid_retained_output_cursor"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | cursor | 200 RetainedOutputPageView |"
+  },
+  "isolation": {
+    "positive": "responses-v2-retained-output-success",
+    "negative": "responses-v2-retained-output-foreign",
+    "proof": "contract"
+  }
+}

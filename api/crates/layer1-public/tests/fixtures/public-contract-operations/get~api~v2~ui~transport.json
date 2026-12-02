@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/ui/transport",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/agent_v2/eligibility.rs# Current process flag and complete composition select new tabs only; authenticated no-store discovery is not command authority.",
+  "required_problems": [
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 200 UiTransportView |"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/launches/{id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/launches.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "launch_not_found",
+    "launch_service_unavailable",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "trigger-launches",
+    "cells": " - | - | 200 LaunchView |"
+  }
+}

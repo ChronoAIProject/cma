@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/control_receipt.rs# Cancellation receipt observation uses the original intent and current resource authorization.",
+  "required_problems": [
+    "authentication_required",
+    "response_not_found",
+    "invalid_idempotency_key",
+    "invalid_control_request"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " V2ResponseControlRequest (cancel only) / required original Idempotency-Key | - | 200 V2ControlReceiptObservation (admitted or unknown) |"
+  },
+  "isolation": {
+    "positive": "stop-receipt-v2-unknown",
+    "negative": "stop-receipt-v2-foreign-submit",
+    "proof": "contract"
+  }
+}

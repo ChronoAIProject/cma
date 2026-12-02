@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/documents/{id}/share-links",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/documents/writes.rs# Authenticated persistent document operation, bounded policy and source access.",
+  "required_problems": [
+    "document_capacity",
+    "document_not_found",
+    "document_revision_conflict",
+    "document_unavailable",
+    "idempotency_key_reused",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "json_content_type_required",
+    "missing_idempotency_key",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "personal-document-artifacts",
+    "cells": " Register authenticated token link. |"
+  },
+  "isolation": {
+    "positive": "document-link-success",
+    "negative": "document-link-foreign",
+    "proof": "probe"
+  }
+}

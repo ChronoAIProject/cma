@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/resource-access/{kind}/{id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/resource_access.rs# Authenticated service checks current ancestry, ownership and fresh organization evidence; permanent share receipts preserve CAS and retry outcomes.",
+  "required_problems": [
+    "invalid_share_command",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_access_unavailable",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " - | - | 200 EffectiveAccessView |"
+  },
+  "isolation": {
+    "positive": "share-effective-success",
+    "negative": "share-effective-not-found",
+    "proof": "contract"
+  }
+}

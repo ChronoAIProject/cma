@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/settings/runtime-switches/changes/{operation_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+  "required_problems": [
+    "not_authenticated",
+    "runtime_switch_forbidden",
+    "runtime_switch_invalid_change",
+    "runtime_switch_receipt_unconfirmed",
+    "runtime_switch_unavailable",
+    "runtime_switch_incompatible"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " - | ConfigurePlatform | Read a confirmed operation receipt |"
+  }
+}

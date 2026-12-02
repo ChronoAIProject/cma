@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v2/triggers/public/{public_id}/launches",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/launch_subject.rs# Bound admission adds a mandatory subject condition before the existing engine.",
+  "required_problems": [
+    "command_subject_condition_invalid",
+    "command_subject_mismatch"
+  ],
+  "documentation": {
+    "section": "trigger-launches",
+    "cells": " Require canonical `X-CMA-Expected-Subject` matching the authenticated caller before operation or quota access. Preserve v1 key/body/receipts and verify `X-CMA-Verified-Subject` before accepting terminal results. |"
+  }
+}

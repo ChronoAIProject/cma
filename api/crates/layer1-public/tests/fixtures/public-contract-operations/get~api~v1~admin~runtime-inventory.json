@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/runtime-inventory",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "not_authenticated",
+    "operator_service_unavailable"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " - | - | 200 RuntimeInventoryView |"
+  },
+  "isolation": {
+    "positive": "admin-runtime-inventory",
+    "negative": "admin-runtime-inventory-denied",
+    "proof": "operator"
+  }
+}

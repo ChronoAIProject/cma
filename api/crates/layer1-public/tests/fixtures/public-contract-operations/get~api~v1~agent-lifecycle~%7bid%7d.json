@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agent-lifecycle/{id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agents.rs# Typed lifecycle migration handlers preserve authenticated admission and owner-visible recovery.",
+  "required_problems": [
+    "not_authenticated",
+    "not_found",
+    "temporarily_unavailable"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 AgentLifecycleOperationView |"
+  },
+  "isolation": {
+    "positive": "lifecycle-read-owner",
+    "negative": "lifecycle-read-foreign",
+    "proof": "mongo-lifecycle"
+  }
+}

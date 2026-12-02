@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/documents/{id}/share-recipients",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/documents/reads.rs# Owner-authorized bounded search returns public document recipient identities.",
+  "required_problems": [
+    "account_deletion_in_progress",
+    "document_not_found",
+    "document_unavailable",
+    "invalid_document_request",
+    "not_authenticated",
+    "recipient_directory_unavailable"
+  ],
+  "documentation": {
+    "section": "personal-document-artifacts",
+    "cells": " Owner search for eligible direct recipients. |"
+  },
+  "isolation": {
+    "positive": "document-share-recipients-success",
+    "negative": "document-share-recipients-foreign",
+    "proof": "probe"
+  }
+}

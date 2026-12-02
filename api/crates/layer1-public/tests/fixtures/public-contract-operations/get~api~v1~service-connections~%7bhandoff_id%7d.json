@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/service-connections/{handoff_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/service_connections.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "not_authenticated",
+    "service_connection_changed",
+    "service_connection_not_found",
+    "service_connection_unavailable"
+  ],
+  "documentation": {
+    "section": "service-connections",
+    "cells": " - | - | 200 ServiceConnectionStatusView |"
+  }
+}

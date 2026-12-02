@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/channel-usage",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_channel_usage.rs# Current resource authority fences explicit channel facts; private binding history requires management authority.",
+  "required_problems": [
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_access_changed",
+    "resource_access_unavailable",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "agent-channel-usage",
+    "cells": " - | - | 200 AgentChannelUsageView |"
+  },
+  "isolation": {
+    "positive": "channel-usage-owner",
+    "negative": "channel-usage-revoked",
+    "proof": "contract"
+  }
+}

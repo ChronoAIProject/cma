@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/admin/warm-pools",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/warm_pools.rs# Authenticated native pool handlers and typed service errors define the wire contract.",
+  "required_problems": [
+    "forbidden",
+    "invalid_admin_request",
+    "not_authenticated",
+    "operator_conflict",
+    "operator_service_unavailable"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " ConfigureWarmPoolBody; key | - | 202 WarmPoolView |"
+  }
+}

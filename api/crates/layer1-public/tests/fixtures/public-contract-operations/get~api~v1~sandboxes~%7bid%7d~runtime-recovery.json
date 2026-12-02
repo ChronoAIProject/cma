@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/sandboxes/{id}/runtime-recovery",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_retained_recovery.rs# Owner-only bounded read-only assessment; explicit POST repeats stronger admission proof.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "sandbox_not_found",
+    "hierarchy_service_unavailable"
+  ],
+  "documentation": {
+    "section": "sandboxes",
+    "cells": " - | - | 200 RetainedRecoveryView |"
+  },
+  "isolation": {
+    "positive": "retained-recovery-owner",
+    "negative": "retained-recovery-foreign",
+    "proof": "probe"
+  }
+}

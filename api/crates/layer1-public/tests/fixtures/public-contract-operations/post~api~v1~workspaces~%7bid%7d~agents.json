@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/workspaces/{id}/agents",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agents.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "agent_capability_unsupported",
+    "agent_limit_reached",
+    "agent_profile_not_found",
+    "forbidden",
+    "idempotency_in_flight",
+    "idempotency_key_reused",
+    "idempotency_recovery_required",
+    "instance_service_unavailable",
+    "invalid_agent_request",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "json_content_type_required",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "store_failed",
+    "workspace_not_found",
+    "workspace_not_ready"
+  ],
+  "unreachable_problems": {
+    "agent_operation_in_flight": "api/crates/layer2-core/src/sandbox/agent_service.rs# REST create supplies Manual origin and generates a fresh AgentId, yielding manual:{agent_id}; admission creation-key reuse is reachable through repeated Trigger origin, not a manual request under the generated-identity invariant. Agent input/control concurrency remains independently required on its operations."
+  },
+  "documentation": {
+    "section": "agents",
+    "cells": " CreateAgentRequest; key | - | 201 AgentView |"
+  },
+  "isolation": {
+    "positive": "agent-create",
+    "negative": "agent-create-denied",
+    "proof": "probe"
+  }
+}

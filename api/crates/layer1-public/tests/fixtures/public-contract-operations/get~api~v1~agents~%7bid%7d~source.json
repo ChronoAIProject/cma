@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/source",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_source.rs# Current-authority personal provenance and safe shared creation categories, fenced after IO.",
+  "required_problems": [
+    "agent_not_found",
+    "forbidden",
+    "instance_service_unavailable",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_access_changed",
+    "resource_access_unavailable",
+    "trigger_service_unavailable"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 AccessibleAgentSourceView |"
+  },
+  "isolation": {
+    "positive": "source-manual",
+    "negative": "source-foreign",
+    "proof": "probe"
+  }
+}

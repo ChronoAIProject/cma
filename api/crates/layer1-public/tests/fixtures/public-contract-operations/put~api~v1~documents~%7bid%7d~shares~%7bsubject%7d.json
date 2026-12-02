@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/documents/{id}/shares/{subject}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/documents/writes.rs# Authenticated persistent document operation, bounded policy and source access.",
+  "required_problems": [
+    "document_capacity",
+    "document_not_found",
+    "document_revision_conflict",
+    "document_unavailable",
+    "idempotency_key_reused",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "invalid_share_recipient",
+    "json_content_type_required",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "recipient_directory_unavailable",
+    "share_recipient_unavailable"
+  ],
+  "documentation": {
+    "section": "personal-document-artifacts",
+    "cells": " Grant/update read or comment access. |"
+  },
+  "isolation": {
+    "positive": "document-grant-success",
+    "negative": "document-grant-foreign",
+    "proof": "probe"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/launches",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/launches.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "invalid_launch_cursor",
+    "launch_service_unavailable",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "trigger-launches",
+    "cells": " - | trigger, state, cursor, limit | 200 LaunchPageView |"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agui/agents/{id}/sandbox",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/agui/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "instance_service_unavailable",
+    "not_authenticated",
+    "thread_not_found"
+  ],
+  "documentation": {
+    "section": "ag-ui",
+    "cells": " - | - | 200 JSON |"
+  },
+  "isolation": {
+    "positive": "agui-sandbox-context",
+    "negative": "agui-context-foreign",
+    "proof": "contract"
+  }
+}

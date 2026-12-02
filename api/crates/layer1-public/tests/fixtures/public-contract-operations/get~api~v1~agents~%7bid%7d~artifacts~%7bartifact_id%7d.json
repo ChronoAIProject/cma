@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/artifacts/{artifact_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_artifacts.rs# Explicit approved artifacts preserve current publication and viewing authority across durable storage and downloads.",
+  "required_problems": [
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_not_found"
+  ],
+  "documentation": {
+    "section": "approved-agent-artifacts",
+    "cells": " - | - | 200 AgentArtifactView |"
+  },
+  "isolation": {
+    "positive": "artifact-owner-read",
+    "negative": "artifact-revoked-read",
+    "proof": "contract"
+  }
+}

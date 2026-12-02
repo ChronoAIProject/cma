@@ -1,19 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { loadContractOperations } from '../../../../../.github/scripts/public-contract-operations.mjs';
 import { expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, createClient } from '../../index.js';
-import { record } from '../../schema.js';
 import { context, type ContractCase, type Dispatch } from './context.js';
 import { deliveryExchange } from './deliverables.js';
 import { expectation, expectedRequestUrl, problemBody } from './expectations.js';
 import { isReceiptRead } from './metrics.js';
 import { browserOperations } from './navigation.js';
-
-const inventoryFile = new URL(
-  '../../../../../api/crates/layer1-public/tests/fixtures/public-contract-inventory.json',
-  import.meta.url,
-);
-
-export { inventoryFile };
 
 const refusalOnly = new Set([
   'GET /api/v1/agents/{id}/terminal',
@@ -56,8 +48,7 @@ export function registerReplayMatrix(
   }
 
   it('has a typed replay for each inventoried SDK operation', () => {
-    const inventory = record(JSON.parse(readFileSync(inventoryFile, 'utf8')));
-    const operations = Object.keys(record(inventory.operations));
+    const operations = [...loadContractOperations().keys()];
     expect(operations.sort()).toEqual(
       [...wire.keys(), ...browserOperations, ...restOnlyOperations].sort(),
     );

@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agui/run",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/agui/mod.rs# Public handler and typed error projection define the operation contract. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
+  "required_problems": [
+    "agent_approval_not_pending",
+    "agent_command_observation_timeout",
+    "agent_not_ready",
+    "agent_operation_in_flight",
+    "forbidden",
+    "instance_service_unavailable",
+    "invalid_agent_request",
+    "invalid_json",
+    "invalid_run_request",
+    "not_authenticated",
+    "thread_not_found",
+    "relay_observer_capacity_exhausted"
+  ],
+  "required_protocol_failures": [
+    "agent_turn_failed",
+    "failed",
+    "operator",
+    "owner",
+    "runtime_lost",
+    "sandbox_retired"
+  ],
+  "unreachable_protocol_failures": {
+    "agent_deleted": "api/crates/layer1-public/src/agui/replay.rs# Following::queue ends an admitted run at its first terminal turn or Stopped event. Core deletion requires Stopped or Failed, and startup failure cannot follow run admission, so a later Deleted event cannot be the admitted run's terminal outcome.",
+    "provisioning_timeout": "api/crates/layer1-public/src/conversation/commands.rs# Unbound readiness observation timeout is HTTP agent_command_observation_timeout and cannot invent a failed turn.",
+    "response_unavailable": "api/crates/layer1-public/src/responses/stream.rs# Loss of current read or authorization evidence closes the stream without fabricating a durable outcome.",
+    "input_not_written": "api/crates/layer2-core/src/sandbox/agent_failure_projection.rs# Retained input_not_written failures project as agent_turn_failed. The internal send disposition and no-replay policy remain unchanged."
+  },
+  "unreachable_problems": {
+    "agent_capability_unsupported": "api/crates/layer1-public/src/conversation/commands/errors.rs# Common admission rejects an Agent without Conversation as agent_not_ready; later worker capability refusal is a committed agent_command_execution_failed.",
+    "agent_delivery_ambiguous": "api/crates/layer1-public/src/conversation/commands.rs# A retained dispatch binding opens the original turn stream while the common command stays unresolved; ambiguous runtime delivery is not fabricated as an HTTP failure.",
+    "sandbox_checkpoint_in_progress": "api/crates/layer1-public/src/conversation/commands.rs# Ordinary input reserves queued work during checkpoint; the observer can return agent_command_observation_timeout while the receipt remains retained.",
+    "provisioning_timeout": "api/crates/layer1-public/src/conversation/commands.rs# The common worker owns readiness; HTTP observation reports agent_command_observation_timeout with its retained receipt."
+  },
+  "documentation": {
+    "section": "ag-ui",
+    "cells": " RunRequest | - | 200 SSE |"
+  },
+  "isolation": {
+    "positive": "agui-run-stopped-owner",
+    "negative": "agui-run-foreign",
+    "proof": "contract"
+  }
+}

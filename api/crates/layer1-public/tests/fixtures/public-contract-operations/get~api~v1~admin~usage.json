@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/usage",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_usage.rs# Owner and administrator lifecycle usage handlers project retained allocation intervals and typed store failures.",
+  "required_problems": [
+    "forbidden",
+    "invalid_query",
+    "not_authenticated",
+    "usage_unavailable"
+  ],
+  "documentation": {
+    "section": "sandbox-allocation-usage",
+    "cells": " - | owner | 200 UsageSummaryView |"
+  },
+  "isolation": {
+    "positive": "usage-admin-summary-success",
+    "negative": "usage-admin-summary-forbidden",
+    "proof": "operator"
+  }
+}

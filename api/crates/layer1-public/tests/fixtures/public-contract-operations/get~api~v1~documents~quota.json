@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/documents/quota",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/documents/quota.rs# Authenticated account quota and optional owned deletion status.",
+  "required_problems": [
+    "account_deletion_in_progress",
+    "document_not_found",
+    "document_unavailable",
+    "invalid_document_request",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "personal-document-artifacts",
+    "cells": " Read the signed-in account's charged document slots, retained bytes and objects. Usage is omitted when accounting is disabled or not ready. An owned deletion can be checked for quota release. |"
+  },
+  "isolation": {
+    "positive": "document-quota-reclaim-pending",
+    "negative": "document-quota-foreign-deletion",
+    "proof": "contract"
+  }
+}

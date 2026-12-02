@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/admin/runtime-canary-policy",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/runtime_canary.rs# Compare-and-set of admission policy by a platform operator.",
+  "required_problems": [
+    "not_authenticated",
+    "runtime_canary_closed",
+    "runtime_canary_conflict",
+    "runtime_canary_forbidden",
+    "runtime_canary_invalid",
+    "runtime_canary_unavailable"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " CanaryPolicyRequest | - | 200 CanaryPolicyView; 401/403/409/422/503 ProblemDocument |"
+  }
+}

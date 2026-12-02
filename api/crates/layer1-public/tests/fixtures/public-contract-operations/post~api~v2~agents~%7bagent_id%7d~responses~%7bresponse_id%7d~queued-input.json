@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/public_contract_tests/queued_input_cases.rs# Real queued input handlers share the durable source fixture with queued_input/tests.rs and cover current authority, exact edit replay, and revision refusal.",
+  "required_problems": [
+    "agent_command_key_conflict",
+    "authentication_required",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "invalid_queued_input_request",
+    "queued_input_conflict",
+    "queued_input_not_admitted",
+    "response_not_found"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " V2QueuedInputRequest / required Idempotency-Key | - | 200 V2QueuedInput |"
+  },
+  "isolation": {
+    "positive": "queued-input-v2-owner-edit",
+    "negative": "queued-input-v2-foreign-submit",
+    "proof": "contract"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/documents/{id}/share-links",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/documents/reads.rs# Authenticated persistent document operation, bounded policy and source access.",
+  "required_problems": [
+    "document_not_found",
+    "document_unavailable",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "personal-document-artifacts",
+    "cells": " Owner link metadata, never secrets. |"
+  },
+  "isolation": {
+    "positive": "document-links-success",
+    "negative": "document-links-foreign",
+    "proof": "probe"
+  }
+}

@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashSet};
 
+use super::super::contract_operations::{declared_openapi, exported_openapi, operations};
 use super::identity::operation_id;
 use super::*;
 
@@ -153,61 +154,68 @@ fn event_worker_retire_documents_required_revision_query_and_id_path() {
 
 #[test]
 fn every_exported_operation_appears_in_the_rest_documentation_inventory() {
-    let markdown = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/openapi-operation-inventory.md"
-    ));
-    let inventory = markdown
-        .split_once("<!-- openapi-operations:start -->")
-        .and_then(|(_, rest)| rest.split_once("<!-- openapi-operations:end -->"))
-        .map(|(inventory, _)| inventory)
-        .expect("REST documentation has a checked operation inventory");
+    // The loader requires an authored documentation row for every OpenAPI declaration.
     let document = serde_json::to_value(document()).expect("OpenAPI serializes");
-    let paths = document["paths"].as_object().expect("OpenAPI paths object");
-    assert!(!paths.is_empty());
-    for (path, item) in paths {
-        for method in [
-            "get", "post", "put", "patch", "delete", "head", "options", "trace",
-        ] {
-            if item.get(method).is_some() {
-                let row = format!("| `{} {path}` |", method.to_ascii_uppercase());
-                assert!(inventory.contains(&row), "undocumented operation {row}");
-            }
-        }
+    assert_eq!(exported_openapi(&document), declared_openapi(operations()));
+}
+
+#[test]
+fn detects_an_exported_operation_without_a_declaration() {
+    let mut document = serde_json::to_value(document()).unwrap();
+    document["paths"]["/example"] = serde_json::json!({"options": {}});
+    let declared = declared_openapi(operations());
+    let exported = exported_openapi(&document);
+    assert_eq!(
+        exported
+            .difference(&declared)
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["OPTIONS /example"]
+    );
+}
+
+fn assert_authenticated_inventory_subset(
+    document: &serde_json::Value,
+    in_scope: impl Fn(&str) -> bool,
+) {
+    let scoped = |key: &String| in_scope(key.split_once(' ').unwrap().1);
+    let documented: BTreeSet<_> = exported_openapi(document)
+        .into_iter()
+        .filter(scoped)
+        .collect();
+    let declared: BTreeSet<_> = declared_openapi(operations())
+        .into_iter()
+        .filter(scoped)
+        .collect();
+    assert!(!documented.is_empty());
+    assert_eq!(documented, declared);
+
+    let mut operation_ids = HashSet::new();
+    for key in documented {
+        let (method, path) = key.split_once(' ').unwrap();
+        let entry = operation(document, &method.to_ascii_lowercase(), path);
+        assert!(operation_ids.insert(entry["operationId"].as_str().expect("operation ID")));
+        assert_eq!(
+            entry["security"],
+            serde_json::json!([{"bearerAuth": []}, {"sessionCookie": []}]),
+            "{key}"
+        );
     }
 }
 
 #[test]
 fn every_profile_and_marketplace_route_is_documented_and_authenticated() {
     let document = document();
-    let mut operation_ids = HashSet::new();
-    let profiles: Vec<_> = document
-        .paths
-        .paths
-        .iter()
-        .filter(|(path, _)| {
-            path.starts_with("/api/v1/agent-profiles")
-                || path.starts_with("/api/v1/workspace-profiles")
-                || path.starts_with("/api/v1/sandbox-profiles")
-                || path.starts_with("/api/v1/marketplace")
-        })
-        .collect();
-    assert_eq!(profiles.len(), 21);
-    for (_, item) in profiles {
-        for operation in [
-            item.get.as_ref(),
-            item.put.as_ref(),
-            item.post.as_ref(),
-            item.delete.as_ref(),
-            item.patch.as_ref(),
+    assert_authenticated_inventory_subset(&serde_json::to_value(&document).unwrap(), |path| {
+        [
+            "/api/v1/agent-profiles",
+            "/api/v1/workspace-profiles",
+            "/api/v1/sandbox-profiles",
+            "/api/v1/marketplace",
         ]
-        .into_iter()
-        .flatten()
-        {
-            assert!(operation_ids.insert(operation.operation_id.as_deref().unwrap()));
-            assert_eq!(operation.security.as_ref().map(Vec::len), Some(2));
-        }
-    }
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+    });
     for path in [
         "/api/v1/agent-profiles",
         "/api/v1/workspace-profiles/{id}/revisions/{revision}",

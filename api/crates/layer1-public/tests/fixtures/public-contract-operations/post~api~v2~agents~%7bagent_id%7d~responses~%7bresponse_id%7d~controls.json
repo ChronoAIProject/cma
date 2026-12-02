@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/controls.rs# Additive response controls and safe command polling use core authorization and exact retained intent.",
+  "required_problems": [
+    "authentication_required",
+    "response_not_found",
+    "agent_command_key_conflict",
+    "response_control_conflict",
+    "response_control_not_admitted",
+    "capability_unsupported",
+    "invalid_control_request",
+    "invalid_control_observation",
+    "invalid_idempotency_key",
+    "invalid_json"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " V2ResponseControlRequest / required Idempotency-Key | - | 202 V2ResponseControl |"
+  },
+  "isolation": {
+    "positive": "response-controls-v2-cancel",
+    "negative": "response-controls-v2-foreign-submit",
+    "proof": "contract"
+  }
+}

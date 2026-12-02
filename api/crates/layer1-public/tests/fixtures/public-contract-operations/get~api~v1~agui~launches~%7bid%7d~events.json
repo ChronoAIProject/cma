@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agui/launches/{id}/events",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/agui/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "cursor_beyond_end",
+    "invalid_launch_event_query",
+    "launch_not_found",
+    "launch_store_unavailable",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "trigger-launches",
+    "cells": " - | starting_after, after, limit, follow | 200 SSE |"
+  },
+  "isolation": {
+    "positive": "launch-review-stream",
+    "negative": "launch-missing-stream",
+    "proof": "probe"
+  }
+}

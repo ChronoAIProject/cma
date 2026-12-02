@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/cmaeg/bindings/{binding_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/bindings.rs# Binding lifecycle or immutable context is exercised through real handlers and both SDKs.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "invalid_binding",
+    "binding_skill_version_update_unsupported",
+    "sandbox_capacity_unavailable"
+  ],
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " PutBindingRequest | - | 200 BindingView; 400/401/403/409/503 ProblemDocument |"
+  }
+}

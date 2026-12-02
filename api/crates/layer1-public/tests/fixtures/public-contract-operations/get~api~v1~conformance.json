@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/conformance",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [],
+  "documentation": {
+    "section": "discovery",
+    "cells": " - | - | 200 ConformanceDocument |"
+  }
+}

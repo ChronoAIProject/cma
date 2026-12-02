@@ -1,33 +1,21 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
-use super::{document, operation};
+use super::{assert_authenticated_inventory_subset, document, operation};
+
+#[test]
+#[should_panic(expected = "GET /api/v1/admin/runtime-inventory")]
+fn rejects_weakened_admin_operation_authentication() {
+    let mut spec = serde_json::to_value(document()).unwrap();
+    spec["paths"]["/api/v1/admin/runtime-inventory"]["get"]["security"] = serde_json::json!([]);
+    assert_authenticated_inventory_subset(&spec, |path| path.starts_with("/api/v1/admin/"));
+}
 
 #[test]
 fn every_admin_route_is_documented_and_authenticated() {
     let document = document();
-    let mut operation_ids = HashSet::new();
-    let admin: Vec<_> = document
-        .paths
-        .paths
-        .iter()
-        .filter(|(path, _)| path.starts_with("/api/v1/admin/"))
-        .collect();
-    assert_eq!(admin.len(), 55);
-    for (_, item) in admin {
-        for operation in [
-            item.get.as_ref(),
-            item.put.as_ref(),
-            item.post.as_ref(),
-            item.patch.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            assert!(operation_ids.insert(operation.operation_id.as_deref().unwrap()));
-            assert_eq!(operation.security.as_ref().map(Vec::len), Some(2));
-        }
-    }
-    assert_eq!(operation_ids.len(), 59);
+    assert_authenticated_inventory_subset(&serde_json::to_value(&document).unwrap(), |path| {
+        path.starts_with("/api/v1/admin/")
+    });
     let runtime_switches = &document.paths.paths["/api/v1/admin/settings/runtime-switches"];
     assert!(runtime_switches.get.is_some() && runtime_switches.patch.is_some());
     for path in [

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/admin/profiles",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "invalid_admin_request",
+    "not_authenticated",
+    "operator_service_unavailable"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " - | kind, visibility, owner, cursor, limit | 200 ProfilePageView |"
+  }
+}

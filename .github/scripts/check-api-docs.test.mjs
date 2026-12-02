@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { missingOperations } from "./check-api-docs.mjs";
+import { missingOperations, renderOperationInventory } from "./check-api-docs.mjs";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { loadContractOperations } from "./public-contract-operations.mjs";
 
 const document = { paths: { "/api/v1/agents/{id}": { get: {}, delete: {} } } };
 const inventory = (rows) =>
@@ -67,4 +68,31 @@ test("fails closed on missing inventory or an unusable OpenAPI export", () => {
   ]) {
     assert.throws(() => missingOperations(value, inventory("")));
   }
+});
+
+test("renders authored rows under their headings without changing prose", () => {
+  const template = "Intro\n<!-- contract-operations:example -->\nMore prose";
+  const entries = new Map([
+    ["POST /example", { documentation: { section: "example", cells: " Write | - | 200 |" } }],
+    ["GET /example", { documentation: { section: "example", cells: " Read |" } }],
+  ]);
+  assert.equal(
+    renderOperationInventory(template, entries),
+    "Intro\n| `GET /example` | Read |\n| `POST /example` | Write | - | 200 |\nMore prose",
+  );
+  assert.throws(() => renderOperationInventory("Intro", entries), /Missing documentation section example/);
+});
+
+test("renders every authored Agent Manager row inside the checked inventory", () => {
+  const result = spawnSync(process.execPath, [
+    ".github/scripts/check-api-docs.mjs", "--render",
+  ], { cwd: new URL("../../", import.meta.url), encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+
+  // Rust compares the declarations with the independently exported OpenAPI spec.
+  const paths = {};
+  for (const { method, path, documentation } of loadContractOperations().values()) {
+    if (documentation) (paths[path] ??= {})[method.toLowerCase()] = {};
+  }
+  assert.deepEqual(missingOperations({ paths }, result.stdout), []);
 });

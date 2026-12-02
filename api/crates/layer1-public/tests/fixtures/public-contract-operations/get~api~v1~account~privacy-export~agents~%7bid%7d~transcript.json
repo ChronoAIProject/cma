@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/account/privacy-export/agents/{id}/transcript",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/privacy_export.rs# Verified, personal account export and bounded retained history.",
+  "required_problems": [
+    "privacy_export_owner_session_required",
+    "privacy_export_source_unavailable",
+    "privacy_export_page_too_large"
+  ],
+  "documentation": {
+    "section": "legal-consent",
+    "cells": " Deliver a bounded, verified retained-conversation page with a SHA-256 manifest and source-bound continuation. |"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agent-share-links/{share_id}/redeem",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_share_links.rs # Authenticated Agent link management, audience redemption, and canonical recipient search use the resource access service.",
+  "required_problems": [
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_not_found",
+    "share_recipient_unavailable"
+  ],
+  "documentation": {
+    "section": "agent-sharing-links",
+    "cells": " RedeemLinkBody | - | 200 ShareLinkView |"
+  },
+  "isolation": {
+    "positive": "typed-link-redeem",
+    "negative": "typed-link-redeem-wrong-recipient",
+    "proof": "contract"
+  }
+}

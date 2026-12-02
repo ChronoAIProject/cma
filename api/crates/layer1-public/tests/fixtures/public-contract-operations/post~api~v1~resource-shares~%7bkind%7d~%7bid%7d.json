@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/resource-shares/{kind}/{id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/resource_access.rs# Authenticated service checks current ancestry, ownership and fresh organization evidence; permanent share receipts preserve CAS and retry outcomes.",
+  "required_problems": [
+    "idempotency_key_reused",
+    "invalid_share_command",
+    "not_authenticated",
+    "organization_authority_unavailable",
+    "resource_access_unavailable",
+    "resource_forbidden",
+    "resource_not_found",
+    "share_capacity",
+    "unsafe_interactive_share"
+  ],
+  "unreachable_problems": {
+    "share_recipient_unavailable": "api/crates/layer2-core/src/resource_access/sharing_service.rs# Organization-only share creation does not treat an organization ID as a personal account recipient; personal recipient refusals belong to selected-user links and redemption."
+  },
+  "documentation": {
+    "section": "resource-access-and-share-management",
+    "cells": " CreateShareBody; key | - | 200 ShareReceiptView |"
+  },
+  "isolation": {
+    "positive": "share-create-success",
+    "negative": "share-create-not-found",
+    "proof": "contract"
+  }
+}

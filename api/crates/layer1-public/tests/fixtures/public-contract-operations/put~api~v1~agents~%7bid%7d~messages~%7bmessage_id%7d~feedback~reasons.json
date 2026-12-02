@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/agents/{id}/messages/{message_id}/feedback/reasons",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/message_feedback_reasons.rs# Conditional owner feedback metadata.",
+  "required_problems": [
+    "agent_not_found",
+    "forbidden",
+    "not_authenticated",
+    "instance_service_unavailable",
+    "invalid_agent_request",
+    "feedback_version_conflict",
+    "invalid_json"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " SetFeedbackReasonsRequest | - | 200 FeedbackDetailsView; 409 stale version; 422 invalid reasons |"
+  },
+  "isolation": {
+    "positive": "feedback-reasons-save",
+    "negative": "feedback-reasons-put-foreign",
+    "proof": "contract"
+  }
+}

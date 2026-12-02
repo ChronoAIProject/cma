@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/original-request",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_original_request.rs# async fn read(",
+  "required_problems": [
+    "agent_capability_unsupported",
+    "agent_not_found",
+    "forbidden",
+    "instance_service_unavailable",
+    "not_authenticated",
+    "organization_authority_unavailable"
+  ],
+  "documentation": {
+    "section": "additional-operations",
+    "cells": " Read the current owner’s exact admitted Task request without scanning history. |"
+  },
+  "isolation": {
+    "positive": "original-request-owner",
+    "negative": "original-request-agent_not_found",
+    "proof": "probe"
+  }
+}

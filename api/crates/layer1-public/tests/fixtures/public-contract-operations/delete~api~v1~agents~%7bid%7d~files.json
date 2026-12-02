@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "method": "DELETE",
+  "path": "/api/v1/agents/{id}/files",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_filesystem.rs # Current Agent file authority and bound runtime validate persistent home reads, writes, deletes and downloads.",
+  "required_problems": [
+    "file_conflict",
+    "file_not_found",
+    "file_runtime_not_ready",
+    "file_runtime_unsupported",
+    "file_unavailable",
+    "invalid_file_request",
+    "not_authenticated",
+    "resource_forbidden",
+    "resource_not_found",
+    "runtime_request_capacity_exhausted"
+  ],
+  "documentation": {
+    "section": "agent-home-files",
+    "cells": " - | path*, recursive | 200 FileMutationView |"
+  },
+  "isolation": {
+    "positive": "filesystem-directory-delete",
+    "negative": "filesystem-delete-foreign",
+    "proof": "contract"
+  }
+}

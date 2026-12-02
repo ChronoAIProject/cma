@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/desktop/ws",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/desktop.rs# Owner-authenticated desktop WebSocket admission and binary relay.",
+  "required_problems": [
+    "desktop_busy",
+    "desktop_runtime_unavailable",
+    "desktop_unavailable",
+    "not_authenticated",
+    "runtime_stream_capacity_exhausted"
+  ],
+  "non_problem_statuses": {
+    "400": "api/crates/layer1-public/src/rest/desktop.rs# The Axum extractor refuses a request without an HTTP WebSocket upgrade.",
+    "403": "api/crates/layer1-public/src/rest/desktop.rs# Origin checks refuse foreign origins and cookie requests without Origin before runtime access."
+  },
+  "documentation": {
+    "section": "agents",
+    "cells": " WebSocket upgrade; browser Origin | - | 101 RFB stream; 400/403 refusal; 404/409/503 ProblemDocument |"
+  },
+  "isolation": {
+    "positive": "desktop-production-origin-owner",
+    "negative": "desktop-production-origin-foreign-owner",
+    "proof": "contract"
+  }
+}

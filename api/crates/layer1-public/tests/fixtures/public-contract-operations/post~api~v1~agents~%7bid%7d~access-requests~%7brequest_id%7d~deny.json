@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/agents/{id}/access-requests/{request_id}/deny",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_access_requests.rs# Authenticated transport projects injected Core durable access decisions and their typed failures.",
+  "required_problems": [
+    "not_authenticated",
+    "agent_access_invalid",
+    "agent_access_forbidden",
+    "agent_access_not_found",
+    "agent_access_conflict",
+    "agent_access_unavailable",
+    "missing_idempotency_key",
+    "invalid_idempotency_key",
+    "invalid_json",
+    "json_content_type_required"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " DenyAgentAccessRequest; key | - | 200 AgentAccessRequestView |"
+  },
+  "isolation": {
+    "positive": "agent-access-deny-success",
+    "negative": "agent-access-deny-forbidden",
+    "proof": "mongo-service-access"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/messages/{message_id}/feedback",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/message_feedback_reasons.rs# Conditional owner feedback metadata.",
+  "required_problems": [
+    "agent_not_found",
+    "forbidden",
+    "not_authenticated",
+    "instance_service_unavailable",
+    "invalid_agent_request"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " - | - | 200 FeedbackDetailsView |"
+  },
+  "isolation": {
+    "positive": "feedback-reasons-empty",
+    "negative": "feedback-reasons-get-foreign",
+    "proof": "contract"
+  }
+}

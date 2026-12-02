@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/profile-authoring/bounds",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/profile_authoring.rs# Fixed deployment bounds require profile management authority and perform no upstream read.",
+  "required_problems": [
+    "forbidden",
+    "not_authenticated"
+  ],
+  "documentation": {
+    "section": "profile-authoring",
+    "cells": " - | - | 200 ProfileCapacityBoundsView |"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v2/agents/{agent_id}/events/head",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/agent_v2/head.rs# Current Agent head reads at most one active turn and revalidates held history authority before publication.",
+  "required_problems": [
+    "not_authenticated",
+    "agent_not_found",
+    "invalid_agent_events_query",
+    "agent_history_unavailable",
+    "agent_read_unavailable"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 200 EventHead |"
+  },
+  "isolation": {
+    "positive": "agent-events-v2-head-rich",
+    "negative": "agent-events-v2-head-foreign",
+    "proof": "contract"
+  }
+}

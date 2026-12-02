@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/sandboxes/{id}/always-on",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/sandbox_always_on.rs# Owners may only relinquish Always on; approval requires an administrator. Disable retains revision and idempotency checks.",
+  "required_problems": [
+    "forbidden",
+    "not_authenticated",
+    "always_on_approval_required"
+  ],
+  "documentation": {
+    "section": "sandboxes",
+    "cells": " AlwaysOnRequest | - | 200 SandboxView |"
+  },
+  "isolation": {
+    "positive": "auto-pause-owner-disable-unset",
+    "negative": "auto-pause-owner-forbidden",
+    "proof": "probe"
+  }
+}

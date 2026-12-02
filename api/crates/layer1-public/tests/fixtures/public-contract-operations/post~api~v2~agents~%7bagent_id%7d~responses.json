@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v2/agents/{agent_id}/responses",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+  "required_problems": [
+    "conversation_alias_mismatch",
+    "authentication_required",
+    "response_not_found"
+  ],
+  "required_protocol_failures": [
+    "agent_command_authority_revoked"
+  ],
+  "documentation": {
+    "section": "responses",
+    "cells": " CreateV2ResponseRequest | - | 200 SSE |"
+  },
+  "isolation": {
+    "positive": "responses-v2-alias-retry",
+    "negative": "responses-v2-alias-foreign",
+    "proof": "contract"
+  }
+}

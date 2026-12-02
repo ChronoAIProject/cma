@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "DELETE",
+  "path": "/api/v1/responses/{response_id}",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "not_authenticated",
+    "responses_field_unsupported"
+  ],
+  "unsupported_success": "api/crates/layer1-public/src/responses/retrieve.rs# Delete always calls field_refusal(delete); durable Agent history cannot be deleted as a separate Response resource.",
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 422 ProblemDocument |"
+  },
+  "isolation": {
+    "positive": "responses-delete-refused",
+    "negative": "",
+    "proof": "unsupported"
+  }
+}

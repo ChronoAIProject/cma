@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/triggers",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/triggers.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "forbidden",
+    "invalid_trigger_page",
+    "not_authenticated",
+    "trigger_service_unavailable"
+  ],
+  "documentation": {
+    "section": "triggers",
+    "cells": " - | cursor, limit | 200 TriggerPageView |"
+  }
+}

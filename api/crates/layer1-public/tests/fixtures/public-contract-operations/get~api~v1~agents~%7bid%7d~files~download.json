@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/agents/{id}/files/download",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/agent_filesystem.rs # Current Agent file authority and bound runtime validate persistent home reads, writes, deletes and downloads.",
+  "required_problems": [
+    "file_conflict",
+    "file_not_found",
+    "file_runtime_not_ready",
+    "file_runtime_unsupported",
+    "file_too_large",
+    "file_unavailable",
+    "invalid_file_request",
+    "not_authenticated",
+    "resource_not_found",
+    "runtime_request_capacity_exhausted"
+  ],
+  "documentation": {
+    "section": "agent-home-files",
+    "cells": " - | path* | 200 application/octet-stream |"
+  },
+  "isolation": {
+    "positive": "filesystem-download-owner-success",
+    "negative": "filesystem-download-foreign",
+    "proof": "contract"
+  }
+}

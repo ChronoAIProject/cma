@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/runtime-canary-redemptions",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/runtime_canary.rs# Create one durable lifecycle operation, with exact owner-scoped replay by idempotency key.",
+  "required_problems": [
+    "invalid_idempotency_key",
+    "missing_idempotency_key",
+    "not_authenticated",
+    "runtime_canary_closed",
+    "runtime_canary_conflict",
+    "runtime_canary_forbidden",
+    "runtime_canary_invalid",
+    "runtime_canary_unavailable"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " CanaryRedeemRequest; Idempotency-Key | - | 202 AgentLifecycleCreateReceipt; 400/401/403/409/422/503 ProblemDocument |"
+  }
+}

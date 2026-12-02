@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/responses/{response_id}/cancel",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "not_authenticated",
+    "responses_field_unsupported"
+  ],
+  "unsupported_success": "api/crates/layer1-public/src/responses/retrieve.rs# Cancel always calls field_refusal(background); background execution and cancellation are outside the supported Responses subset.",
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 422 ProblemDocument |"
+  },
+  "isolation": {
+    "positive": "responses-cancel-refused",
+    "negative": "",
+    "proof": "unsupported"
+  }
+}

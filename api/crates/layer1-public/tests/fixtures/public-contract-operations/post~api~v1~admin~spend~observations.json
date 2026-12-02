@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v1/admin/spend/observations",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/admin/spend.rs# Existing operator spend handlers preserve capability, availability, validation and write-gate precedence.",
+  "required_problems": [
+    "not_authenticated",
+    "forbidden",
+    "invalid_request",
+    "model_budget_writes_unavailable",
+    "platform_spend_unavailable"
+  ],
+  "documentation": {
+    "section": "administration",
+    "cells": " ConfigurePlatform; CHRONO_MODEL_BUDGET_WRITES_ENABLED and CHRONO_PLATFORM_SPEND_WRITES_ENABLED; ObservationRequest | - | 200 SpendView; 401 not_authenticated; 403 forbidden (not-an-operator); 422 invalid_request; 503 model_budget_writes_unavailable or platform_spend_unavailable. Identical observations at the same instant are idempotent; conflicting units return 422. |"
+  }
+}

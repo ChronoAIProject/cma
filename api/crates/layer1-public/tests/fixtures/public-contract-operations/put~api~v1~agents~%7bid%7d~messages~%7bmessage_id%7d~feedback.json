@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "PUT",
+  "path": "/api/v1/agents/{id}/messages/{message_id}/feedback",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/message_feedback.rs# Owner message metadata, separate from Agent conversation commands.",
+  "required_problems": [
+    "agent_not_found",
+    "forbidden",
+    "not_authenticated",
+    "instance_service_unavailable"
+  ],
+  "documentation": {
+    "section": "agents",
+    "cells": " SetMessageFeedbackRequest | - | 200 MessageFeedbackView |"
+  },
+  "isolation": {
+    "positive": "feedback-reasons-down",
+    "negative": "message-feedback-set-foreign",
+    "proof": "contract"
+  }
+}

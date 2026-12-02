@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/v2/responses/{response_id}/cancel",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/responses/v2/cancel.rs# SDK cancellation returns a typed refusal after checking current response history access.",
+  "required_problems": [
+    "authentication_required",
+    "response_not_found",
+    "response_cancel_unsupported"
+  ],
+  "unsupported_success": "api/crates/layer1-public/src/responses/v2/cancel.rs# This method only returns refusals. The advertised CMA control admits cancellation.",
+  "documentation": {
+    "section": "responses",
+    "cells": " - | - | 422 `response_cancel_unsupported` for readable responses |"
+  },
+  "isolation": {
+    "positive": "responses-v2-sdk-cancel-owner",
+    "negative": "responses-v2-sdk-cancel-foreign",
+    "proof": "unsupported"
+  }
+}

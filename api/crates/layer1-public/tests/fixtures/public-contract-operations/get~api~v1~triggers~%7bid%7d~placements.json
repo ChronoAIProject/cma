@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "method": "GET",
+  "path": "/api/v1/triggers/{id}/placements",
+  "classification": "openapi",
+  "source": "api/crates/layer1-public/src/rest/triggers.rs# Public handler and typed error projection define the operation contract.",
+  "required_problems": [
+    "invalid_placement_query",
+    "not_authenticated",
+    "trigger_not_found",
+    "trigger_service_unavailable"
+  ],
+  "documentation": {
+    "section": "trigger-placements",
+    "cells": " - | include_retired | 200 array<PlacementView> |"
+  }
+}
