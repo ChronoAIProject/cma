@@ -154,6 +154,7 @@ pub(super) async fn exercise_startup_write_readback() {
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, OperationContext, OperationResource, QuiescenceTarget,
     };
+    use crate::store::agent_log_segments::startup_failure::tests::open_pin;
     use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
     use crate::store::agent_ownership::MongoAgentOwnership;
     use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -175,8 +176,12 @@ pub(super) async fn exercise_startup_write_readback() {
             .await
             .unwrap(),
     );
-    let writer =
-        AgentStartupWrites::new(client.clone(), agents.clone(), custody.clone(), ownership);
+    let writer = AgentStartupWrites::new(
+        client.clone(),
+        agents.clone(),
+        custody.clone(),
+        ownership.clone(),
+    );
     let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
     let placement = WorkScope {
         member_instance_id: "fixture-member",
@@ -197,6 +202,12 @@ pub(super) async fn exercise_startup_write_readback() {
     let fault_rows = fault_client
         .database(fixture.database.name())
         .collection::<Document>("agents");
+    let fault_writer = AgentStartupWrites::new(
+        fault_client.clone(),
+        fault_rows.clone(),
+        custody.clone(),
+        ownership,
+    );
     let admin = client.database("admin");
     authority
         .run(async {
@@ -221,13 +232,47 @@ pub(super) async fn exercise_startup_write_readback() {
                 attempt: 0,
                 quiescence_target: QuiescenceTarget::AgentSlot {
                     runtime_id: fixture.harness.runtime.0.clone(),
-                    boot_id: state.boot_id,
+                    boot_id: state.boot_id.clone(),
                     slot: agent.id.to_string(),
                     authority_fence: claim.lease.op_fence,
                 },
             };
             let current = || authority.is_current();
             let row_filter = doc! {"_id": agent.id.as_str()};
+            let worktree = layer3_adapter::wire::v4::WorktreeTarget {
+                workspace: claim.workspace.name.clone(),
+                name: claim.worktree.name.clone(),
+            };
+            let (payload, _) = open_pin(&claim, &state, &worktree);
+            let payload = mongodb::bson::deserialize_from_document(payload).unwrap();
+            writer
+                .pin_fixture_startup_open(&claim, &payload)
+                .await
+                .unwrap();
+            admin
+                .run_command(doc! {
+                    "configureFailPoint": "failCommand", "mode": "alwaysOn",
+                    "data": {"failCommands": ["commitTransaction"], "appName": &app,
+                        "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                            "errmsg": "injected identical Open replay acknowledgement loss"}},
+                })
+                .await
+                .unwrap();
+            let replay = fault_writer
+                .pin_fixture_startup_open(&claim, &payload)
+                .await;
+            admin
+                .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+                .await
+                .unwrap();
+            assert!(
+                matches!(replay, Err(SandboxStoreError::Unavailable(_))),
+                "{replay:?}"
+            );
+            writer
+                .pin_fixture_startup_open(&claim, &payload)
+                .await
+                .unwrap();
             let expected = doc! {
                 "startup_open_payload": {"rt_op_id": "fixture-open"},
                 "startup_open_provenance": {"originating_fence": 1_i64},
