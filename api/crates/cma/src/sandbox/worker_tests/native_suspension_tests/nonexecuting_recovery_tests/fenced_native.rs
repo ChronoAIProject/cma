@@ -148,6 +148,14 @@ impl FencedNativeFixture {
         self.provider.adapter(image)
     }
 
+    pub(in crate::sandbox::worker_tests) fn backend(&self) -> &NativeBackend {
+        &self.provider.backend
+    }
+
+    pub(in crate::sandbox::worker_tests) fn policy(&self) -> SandboxPolicy {
+        self.provider.harness.policy.clone()
+    }
+
     pub(in crate::sandbox::worker_tests) fn worker(&self, image: &str) -> Arc<SandboxWorker> {
         self.worker_for(image, "fixture-member")
     }

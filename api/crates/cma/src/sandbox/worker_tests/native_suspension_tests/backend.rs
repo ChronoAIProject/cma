@@ -26,7 +26,7 @@ struct Row {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct NativeBackend {
+pub(in crate::sandbox::worker_tests) struct NativeBackend {
     pub retirement_records: Arc<super::retirement_case6::records::FixtureRecords>,
     pub retirement_receiver_url: Arc<Mutex<Option<String>>>,
     pub retirement_incarnation: Arc<AtomicUsize>,
