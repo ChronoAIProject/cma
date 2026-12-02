@@ -147,3 +147,26 @@ it('keeps loading and failed reads distinct from an empty authorized list', () =
   );
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
+
+it.each([
+  [{ title: undefined }, 'Untitled task'],
+  [{ title: '  ' }, 'Untitled task'],
+  [{ title: 'Agent agt_1' }, 'Untitled task'],
+  [{ title: 'Untitled agent' }, 'Untitled task'],
+  [{ title: ' ', runtimeMetadata: { description: 'Generated title' } }, 'Generated title'],
+  [{ title: 'Configured title', ownerTitle: 'My task' }, 'My task'],
+])('uses the same preparing task name in the crew and sidebar: %j', (names, title) => {
+  const items = navigationFixture('active', 'starting').map((item) => ({
+    ...item,
+    workspaces: item.workspaces.map((workspace) => ({
+      ...workspace,
+      agents: workspace.agents.map((agent) => ({ ...agent, ...names })),
+    })),
+  }));
+  const crew = render(<TaskCrew navigation={{ status: 'ready', items }} onNavigate={vi.fn()} />);
+  renderTree({ view: 'agent', items });
+  expect(within(crew.container).getByRole('button', { name: title + ', Preparing' })).toBeVisible();
+  expect(
+    screen.getByRole('treeitem', { name: new RegExp('^' + title + ', Preparing') }),
+  ).toBeVisible();
+});
