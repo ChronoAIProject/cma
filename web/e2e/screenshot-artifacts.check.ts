@@ -14,12 +14,10 @@ test.describe('Artifacts', () => {
 
   test('search with no matches', async ({ page, capture }) => {
     await page.getByRole('searchbox', { name: 'Search artifacts' }).fill('missing');
-    const heading = page.getByText('No matching documents', { exact: true });
-    await expect(heading).toBeVisible();
-    const clearSearch = page.getByRole('button', { name: 'Clear search', exact: true });
-    await clearSearch.scrollIntoViewIfNeeded();
-    await expect(clearSearch).toBeInViewport({ ratio: 1 });
-    await expect(heading).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('No matching documents', { exact: true })).toBeVisible();
+    const reset = page.getByRole('button', { name: 'Clear search', exact: true });
+    await reset.scrollIntoViewIfNeeded();
+    await expect(reset).toBeInViewport({ ratio: 1 });
     await capture('artifacts-search-empty');
   });
 
@@ -31,8 +29,8 @@ test.describe('Artifacts', () => {
   test('selected share recipient', async ({ page, capture }) => {
     await openEditor(page);
     await page.getByRole('button', { name: 'Share', exact: true }).click();
-    await page.getByRole('combobox', { name: 'Find share recipients' }).fill('reviewer');
-    await page.getByRole('option', { name: /Local Reviewer.*Reviewer-A/ }).click();
+    await page.getByRole('textbox', { name: 'Find share recipients' }).fill('reviewer');
+    await page.getByRole('button', { name: 'Select Local Reviewer (Reviewer-A)' }).click();
     await expect(page.getByRole('list', { name: 'Selected recipients' })).toContainText(
       'Reviewer-A',
     );

@@ -1,6 +1,7 @@
 import { routePath } from '../routing/routes';
 import {
   clearAgentShareHandoff,
+  claimAgentShareHandoff,
   isAgentShareToken,
   readAgentShareHandoff,
   writeAgentShareHandoff,
@@ -18,18 +19,22 @@ export function agentShareUrl(id: string, token: string): string {
 }
 
 /** Reading does not change the URL, including React's repeated initial render. */
-export function readAgentShareToken(id: string): string | undefined {
+export function readAgentShareToken(id: string, owner?: string): string | undefined {
   const fragment = window.location.hash.slice(1);
   if (isAgentShareToken(fragment)) return fragment;
-  return readAgentShareHandoff(id);
+  return readAgentShareHandoff(id, owner);
 }
 
 /** Keep the bearer fragment out of OAuth URLs, HTTP requests and browser history. */
-export function retainAgentShareToken(id: string, requireStorage = false): string | undefined {
+export function retainAgentShareToken(
+  id: string,
+  requireStorage = false,
+  owner?: string,
+): string | undefined {
   const token = window.location.hash.slice(1);
   if (isAgentShareToken(token)) {
     try {
-      writeAgentShareHandoff(id, token);
+      writeAgentShareHandoff(id, token, owner);
     } catch {
       if (requireStorage) {
         throw new Error('Allow session storage, then reopen the share link to sign in.');
@@ -42,9 +47,7 @@ export function retainAgentShareToken(id: string, requireStorage = false): strin
     );
     return token;
   }
-  const retained = readAgentShareToken(id);
-  if (!retained) clearAgentShareToken(id);
-  return retained;
+  return owner === undefined ? readAgentShareHandoff(id) : claimAgentShareHandoff(id, owner);
 }
 
 export function clearAgentShareToken(id: string): void {

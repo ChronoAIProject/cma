@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { LocalDocuments, documentId } from './documents.fixture';
@@ -297,8 +298,31 @@ test('LOCAL unsaved document survives Usage and same-owner session renewal witho
   const metrics = new LocalUsageMetrics();
   await metrics.route(page);
   await titleOf(page).fill('Usage draft');
+  await editorOf(page).press('ControlOrMeta+a');
+  await page.keyboard.insertText('Draft body');
+  await expect(editorOf(page)).toHaveText('Draft body');
+  await expect(page.locator('.document-workspace__save-status')).toHaveText('Unsaved changes');
   const editor = await editorOf(page).elementHandle();
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.ok(editor);
+  let allowRecheck!: () => void;
+  const recheck = new Promise<void>((resolve) => {
+    allowRecheck = resolve;
+  });
+  await page.route('**/auth/session', async (route) => {
+    await recheck;
+    await route.fallback();
+  });
+  const renewal = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/auth/session',
+  );
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(editorOf(page)).toHaveCount(0);
+    expect(await editor.evaluate((node) => node.isConnected)).toBe(true);
+  } finally {
+    allowRecheck();
+  }
+  await renewal;
   await expect(titleOf(page)).toHaveValue('Usage draft');
   await page.getByRole('button', { name: /Account menu for/ }).click();
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
@@ -310,32 +334,57 @@ test('LOCAL unsaved document survives Usage and same-owner session renewal witho
   await expect(confirm(page)).toHaveCount(0);
   await usage.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(titleOf(page)).toHaveValue('Usage draft');
+  await expect(editorOf(page)).toHaveText('Draft body');
   expect(await editorOf(page).evaluate((node, original) => node === original, editor)).toBe(true);
   await page.getByRole('button', { name: 'Back to artifacts' }).click();
   await stay(page);
   expect(fixture.writes).toEqual([]);
 });
 
-test('LOCAL unsaved Back restores an older entry without the app history marker', async ({
+test('LOCAL a session renewal discards the old editor after document access is refused', async ({
   page,
   baseURL,
 }) => {
-  const fixture = new LocalDocuments();
-  fixture.markdown = '# Saved body';
-  await fixture.route(page, baseURL!);
-  await page.goto('/artifacts');
-  await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
-  await page.evaluate(() => window.history.replaceState({ legacy: 'preserved' }, '', '/artifacts'));
-  await page.getByRole('link', { name: /Product brief/ }).click();
-  await titleOf(page).fill('Legacy history draft');
-  await page.evaluate(() => window.history.back());
-  await expect(confirm(page)).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/artifacts/${documentId}$`));
-  await stay(page);
-  await expect(titleOf(page)).toHaveValue('Legacy history draft');
-  await page.evaluate(() => window.history.back());
-  await leave(page);
-  await expect(page).toHaveURL(/\/artifacts$/);
-  expect(await page.evaluate(() => window.history.state.legacy)).toBe('preserved');
-  expect(fixture.writes).toEqual([]);
+  const fixture = await openDocument(page, baseURL!);
+  const editor = await editorOf(page).elementHandle();
+  assert.ok(editor);
+  fixture.exists = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { name: 'Document unavailable' })).toBeVisible();
+  await expect(editorOf(page)).toHaveCount(0);
+  expect(await editor.evaluate((node) => node.isConnected)).toBe(false);
 });
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL unsaved Back restores an older entry without the app history marker at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const fixture = new LocalDocuments();
+      fixture.markdown = '# Saved body';
+      await fixture.route(page, baseURL!);
+      await page.goto('/artifacts');
+      await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
+      await page.evaluate(() =>
+        window.history.replaceState({ legacy: 'preserved' }, '', '/artifacts'),
+      );
+      await page.getByRole('link', { name: /Product brief/ }).click();
+      await titleOf(page).fill('Legacy history draft');
+      await page.evaluate(() => window.history.back());
+      await expect(confirm(page)).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/artifacts/${documentId}$`));
+      await stay(page);
+      await expect(titleOf(page)).toHaveValue('Legacy history draft');
+      await page.evaluate(() => window.history.back());
+      await leave(page);
+      await expect(page).toHaveURL(/\/artifacts$/);
+      expect(await page.evaluate(() => window.history.state.legacy)).toBe('preserved');
+      expect(fixture.writes).toEqual([]);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+    });
+  }
+}

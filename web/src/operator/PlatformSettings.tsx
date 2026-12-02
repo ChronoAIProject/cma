@@ -29,6 +29,7 @@ import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spen
 import { SettingCard, SettingsOverview } from './SettingCard';
 import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
+import { SettingsDraftGuard } from './SettingsDraftGuard';
 import { AutoPauseControls } from './AutoPauseControls';
 import { spendAvailability, type SpendAvailability } from './spendAvailability';
 
@@ -330,8 +331,8 @@ function SettingsEditor({
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasSpendFieldAlert =
     hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
-  if (!authority.ready) return null;
-  return (
+  const hasUnconfirmedSave = (busy && !refreshing) || needsReview === 'write';
+  const editor = (
     <Form
       invalidSubmit={validationAttempt}
       noValidate
@@ -456,5 +457,18 @@ function SettingsEditor({
         </Presence>
       </div>
     </Form>
+  );
+  return (
+    <>
+      <SettingsDraftGuard
+        protectedChanges={isDirty || hasUnconfirmedSave}
+        unconfirmed={hasUnconfirmedSave}
+        discard={() => {
+          form.reset({ settings: base });
+          setNeedsReview(undefined);
+        }}
+      />
+      {authority.ready && editor}
+    </>
   );
 }

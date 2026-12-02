@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
 import { WIRE_AGENT, WIRE_SANDBOX_DETAIL } from '../test/rest';
@@ -260,7 +261,7 @@ it('resumes shared desktop and repository only on explicit connection action wit
   fireEvent.click(screen.getByRole('button', { name: 'Continue original task' }));
   await screen.findByRole('dialog', { name: 'Connect your accounts' });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus());
-  fireEvent.keyDown(document, { key: 'Escape' });
+  await userEvent.keyboard('{Escape}');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(screen.queryByRole('button', { name: /^Cloud computer/ })).not.toBeInTheDocument();
   expect(screen.getByText('Shared desktop')).toBeInTheDocument();

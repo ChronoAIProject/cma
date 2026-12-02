@@ -28,15 +28,6 @@ afterEach(() => {
 
 it('times out hung transports, cancels each request, and stops at the total observation bound', async () => {
   clock();
-  // Drive the native timeout signal from the same fake clock as the retry delays.
-  vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
-    const controller = new AbortController();
-    setTimeout(
-      () => controller.abort(new DOMException('Request timed out', 'TimeoutError')),
-      milliseconds,
-    );
-    return controller.signal;
-  });
   const api = metricsClient();
   api.create.mockImplementation(() => new Promise(() => {}));
   const hook = renderHook(() => useUsageReport(api, defaultSelection, false));
@@ -47,8 +38,10 @@ it('times out hung transports, cancels each request, and stops at the total obse
   await act(async () => vi.advanceTimersByTimeAsync(1001));
   expect(api.create.mock.calls[0]![1].signal.aborted).toBe(true);
   expect(api.create).toHaveBeenCalledTimes(2);
-  await act(async () => vi.advanceTimersByTimeAsync(89000));
+  await act(async () => vi.advanceTimersByTimeAsync(88_999));
   expect(api.create).toHaveBeenCalledTimes(4);
+  expect(api.create.mock.calls[3]![1].signal.aborted).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(api.create.mock.calls.every(([, options]) => options.signal.aborted)).toBe(true);
   expect(hook.result.current.error?.title).toContain('taking longer');
   await act(async () => vi.advanceTimersByTimeAsync(120000));

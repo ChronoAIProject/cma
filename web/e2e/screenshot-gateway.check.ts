@@ -27,16 +27,18 @@ test.describe('Event Gateway', () => {
     await capture('gateway-channel-settings');
   });
 
-  test('Activity delivery', async ({ page, capture, viewport }) => {
+  test('Activity delivery', async ({ page, capture }) => {
     await page
       .getByRole('region', { name: 'Delivery map' })
       .getByRole('button', { name: 'Activity', exact: true })
       .click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog.getByText('event-fixture', { exact: true })).toBeVisible();
-    const outcome = dialog.getByText('Delivery confirmed', { exact: true });
-    if (viewport!.width === 1600) await outcome.scrollIntoViewIfNeeded();
-    await expect(outcome).toBeInViewport({ ratio: 1 });
+    const activity = page.getByRole('dialog');
+    await expect(activity.getByText('event-fixture', { exact: true })).toBeVisible();
+    const receipt = activity
+      .getByRole('list', { name: 'Delivery receipts for Nyxbot reviewer' })
+      .getByText('Delivery confirmed', { exact: true });
+    await receipt.scrollIntoViewIfNeeded();
+    await expect(receipt).toBeInViewport({ ratio: 1 });
     await capture('gateway-activity');
   });
 });

@@ -168,9 +168,9 @@ export function TriggerWizard({
     },
   );
   useEffect(() => {
-    onLock(command.locked || placementLocked);
+    onLock(command.hasIntent || placementLocked);
     return () => onLock(false);
-  }, [command.locked, placementLocked, onLock]);
+  }, [command.hasIntent, placementLocked, onLock]);
   const profileBusy =
     useProfileReconciliation(
       client,
