@@ -33,6 +33,7 @@ export interface TreeProps {
   readonly currentTask?: CurrentTask;
   readonly selectedRetired?: AgentDetail;
   readonly onShowAll?: () => void;
+  readonly showAllRef?: import('react').Ref<HTMLButtonElement>;
   readonly attention?: RuntimeAttention;
   readonly showDeletionProgress?: boolean;
   readonly active?: boolean;
