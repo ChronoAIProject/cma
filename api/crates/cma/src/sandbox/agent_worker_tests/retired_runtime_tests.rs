@@ -15,6 +15,66 @@ mod paused_stop;
 mod public_api;
 mod stopped_worktree;
 
+async fn assert_preparing_physical_stop_refused(
+    fixture: &ScopedDeleteFixture,
+    source: &Harness,
+    scope: &layer2_core::agent_ownership::WorkScope<'_>,
+    candidate: &layer2_core::agent_ownership::ScopedCandidate<AgentId>,
+) {
+    use layer2_core::sandbox::store::{
+        AgentWorkPublicationLineage, AgentWorkPublicationParents, SandboxStoreError,
+    };
+    use mongodb::bson::{doc, Document};
+    let store = &fixture.harness.store;
+    let agent = fixture.harness.stored(&candidate.id).await;
+    let workspaces = fixture.database.collection::<Document>("workspaces");
+    assert_eq!(workspaces.update_one(doc! {"_id": agent.workspace_id.as_str()}, doc! {"$set": {"status": "preparing", "record.status": "preparing", "work_pending": true}}).await.unwrap().matched_count, 1);
+    let lease = store
+        .claim_before_local_settlement_for_test(candidate, scope.member_instance_id)
+        .await;
+    let claimed = fixture.harness.stored(&candidate.id).await;
+    assert_eq!(claimed.operation_lease(), Some(&lease));
+    let parent = store
+        .get_sandbox(&claimed.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = store
+        .get_workspace(&claimed.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let tree = store
+        .get_worktree(&claimed.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(workspace.status, WorkspaceStatus::Preparing);
+    let before = fixture.row(&claimed.id).await;
+    let history = store.agent_log(&claimed.id, 0, 32).await.unwrap();
+    let (_, ack) = public_api::bootstrap_stop_ack(source, &claimed.id, &workspace.id, &lease).await;
+    assert_eq!(
+        store
+            .settle_scoped_owner_stop(
+                &claimed,
+                &lease,
+                &ack,
+                &AgentWorkPublicationParents {
+                    sandbox_revision: parent.revision,
+                    workspace_revision: workspace.revision,
+                    worktree_revision: tree.revision,
+                    lineage: AgentWorkPublicationLineage::Authorized,
+                },
+                layer2_core::now_rfc3339()
+            )
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(fixture.row(&claimed.id).await, before);
+    assert_eq!(store.agent_log(&claimed.id, 0, 32).await.unwrap(), history);
+    assert_eq!(fixture.harness.stored(&claimed.id).await, claimed);
+}
+
 use paused_stop::{
     park_parent, publish_retirement, release_original_home, seal_retirement, stop_lease,
     stop_request,
@@ -101,16 +161,14 @@ async fn retired_sandbox_agent_delete_removes_records_without_recreating_runtime
         let fixture = ScopedDeleteFixture::new().await;
         let harness = &fixture.harness;
         let mut stopped = admit_stopped(&fixture, "retired-delete").await;
-        if retained_turn {
-            let revision = stopped.revision;
-            stopped.conversation.active_turn = Some(9);
-            stopped.revision += 1;
-            harness
-                .store
-                .save_agent(revision, stopped.clone())
-                .await
-                .unwrap();
-        }
+        let retained_turn_sequence = if retained_turn {
+            let turn = retain_retirement_history(&fixture, &stopped).await;
+            stopped = harness.stored(&stopped.id).await;
+            assert_eq!(stopped.conversation.active_turn, Some(turn));
+            Some(turn)
+        } else {
+            None
+        };
         let before = harness.store.agent_log(&stopped.id, 0, 40).await.unwrap();
         park_parent(harness, &stopped, false).await;
         if remove_runtime {
@@ -130,15 +188,16 @@ async fn retired_sandbox_agent_delete_removes_records_without_recreating_runtime
         assert_eq!(deleted.conversation.active_turn, None);
         let after = harness.store.agent_log(&stopped.id, 0, 40).await.unwrap();
         assert!(after.starts_with(&before));
+        let interrupted = after[before.len()..]
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                AgentLogKind::TurnInterrupted { turn_sequence } => Some(turn_sequence),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
-            after[before.len()..]
-                .iter()
-                .filter(|entry| matches!(
-                    entry.kind,
-                    AgentLogKind::TurnInterrupted { turn_sequence: 9 }
-                ))
-                .count(),
-            usize::from(retained_turn),
+            interrupted,
+            retained_turn_sequence.into_iter().collect::<Vec<_>>()
         );
         let replay = harness
             .store
@@ -164,6 +223,56 @@ async fn retired_sandbox_agent_delete_removes_records_without_recreating_runtime
         }
         fixture.database.drop().await.unwrap();
     }
+}
+
+async fn retain_retirement_history(fixture: &ScopedDeleteFixture, stopped: &Agent) -> u64 {
+    use layer2_core::sandbox::AgentLogEntry;
+    use mongodb::bson::{doc, serialize_to_document, Document};
+
+    // Model a historical Stop that retained an unfinished turn and its exact history.
+    let turn = stopped.conversation.last_seq + 1;
+    let history = fixture.database.collection::<Document>("agent_log");
+    for (seq, kind) in [
+        (
+            turn,
+            AgentLogKind::TurnStarted {
+                model: None,
+                turn_sequence: turn,
+                origin_key: None,
+            },
+        ),
+        (
+            turn + 1,
+            AgentLogKind::OwnerMessage {
+                content: "Retained retirement test turn".into(),
+            },
+        ),
+    ] {
+        let entry = AgentLogEntry {
+            agent_id: stopped.id.clone(),
+            seq,
+            appended_at: stopped.stopped_at.clone().unwrap(),
+            kind,
+        };
+        history
+            .insert_one(doc! {
+                "_id": format!("{}:{seq:020}", stopped.id), "document_schema_version": 1_i64,
+                "agent_id": stopped.id.as_str(), "seq": i64::try_from(seq).unwrap(),
+                "record": serialize_to_document(&entry).unwrap(),
+            })
+            .await
+            .unwrap();
+    }
+    let end = i64::try_from(turn + 1).unwrap();
+    let revision = i64::try_from(stopped.revision + 1).unwrap();
+    assert_eq!(fixture.database.collection::<Document>("agents").update_one(
+        doc! {"_id": stopped.id.as_str(), "revision": i64::try_from(stopped.revision).unwrap()},
+        doc! {"$set": {"revision": revision, "record.revision": revision,
+            "last_seq": end, "record.conversation.last_seq": end,
+            "record.conversation.active_turn": i64::try_from(turn).unwrap()},
+            "$unset": {"agent_log_integrity_v1": "", "agent_message_checkpoint": ""}},
+    ).await.unwrap().matched_count, 1);
+    turn
 }
 
 #[tokio::test]
