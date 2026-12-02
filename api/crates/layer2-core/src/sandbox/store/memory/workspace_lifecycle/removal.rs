@@ -60,7 +60,42 @@ pub(super) fn workspace_victims(
     (agents, worktrees)
 }
 
-pub(super) fn stage_active_child_controls(
+pub(super) fn advance_active_removal(
+    state: &mut State,
+    claimed: &Workspace,
+    parent: &Sandbox,
+    lease: &ActiveOpLease,
+    at: &str,
+) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+    let now = workspace_clock_ms()?;
+    let effect = check_memory_operation(state, claimed, lease, now)?;
+    if lease.op_kind != MajorOpKind::RemoveWorkspace
+        || lease.phase != OpExecPhase::Executing
+        || lease.deadline_at_ms <= now
+        || parent.status != SandboxStatus::Active
+        || parent.id != claimed.sandbox_id
+        || parent.owner != claimed.owner
+        || parent.lifecycle.checkpoint_capture.is_some()
+        || state.sandboxes.get(&parent.id) != Some(parent)
+        || workspace_victims(state, claimed) != (effect.agents.clone(), effect.worktrees.clone())
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let children: Vec<_> = effect
+        .agents
+        .iter()
+        .map(|id| state.agents[id].clone())
+        .collect();
+    if victims_are_terminal(state, claimed, effect) {
+        return Ok(Some(children));
+    }
+    let mut candidate = state.clone();
+    stage_active_child_controls(&mut candidate, claimed, &children, at)?;
+    *state = candidate;
+    Ok(None)
+}
+
+fn stage_active_child_controls(
     state: &mut State,
     workspace: &Workspace,
     children: &[Agent],
