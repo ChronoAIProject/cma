@@ -28,8 +28,8 @@ export function useProfileRead<Value>(
   const cache = useResourceQueryClient();
   const ready = verified && enabled;
   // Domain callers supply the semantic inputs in key. The function can change with the session signal.
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useQuery(
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps
     {
       queryKey,
       queryFn: ({ signal }) => read(session ? AbortSignal.any([signal, session]) : signal),
@@ -64,8 +64,8 @@ export function useProfilePages<Item extends { readonly id: string }>(
   const cache = useResourceQueryClient();
   const ready = verified && enabled;
   // Domain callers supply the semantic inputs in key, and the cursor is part of the page context.
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useInfiniteQuery(
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps
     {
       queryKey,
       queryFn: async ({ pageParam, signal }) => {
