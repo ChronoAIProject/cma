@@ -23,7 +23,7 @@ export interface FileExplorerProps {
 }
 
 export function FileExplorer(props: FileExplorerProps) {
-  const reads = useAgentFileReads(props.client, props.agentId, props.viewerId, props.readOnly);
+  const reads = useAgentFileReads(props.client, props.agentId, props.viewerId);
   return (
     <FileWorkspace
       key={reads.key}

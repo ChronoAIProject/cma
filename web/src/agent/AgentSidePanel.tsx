@@ -156,10 +156,11 @@ export function AgentSidePanel({
   const terminalAvailable = operations?.toolCalls.some((tool) => tool.kind === 'execute') === true;
   const historyLoaded =
     !historyLoading && (conversation !== undefined || observed?.historyLoaded === true);
+  const operationsUnavailable = historyLoaded && panel === 'activity' && !terminalAvailable;
+  // Keep the Screen fallback consistent with the guarded route update while Operations disappears.
   useEffect(() => {
-    if (historyLoaded && panel === 'activity' && !terminalAvailable)
-      onSelect?.('browser', 'activity');
-  }, [historyLoaded, panel, terminalAvailable, onSelect]);
+    if (operationsUnavailable) onSelect?.('browser', 'activity');
+  }, [operationsUnavailable, onSelect]);
   const lastScreen = [...(operations?.toolCalls ?? [])]
     .reverse()
     .map(screenApplication)
@@ -298,7 +299,7 @@ export function AgentSidePanel({
         }}
       >
         <Tabs<'browser' | 'activity' | 'files'>
-          selected={computerOpen ? panel : null}
+          selected={computerOpen ? (operationsUnavailable ? 'browser' : panel) : null}
           onSelect={(tab) => {
             // The mounted tab list can choose a default while the computer is closed.
             if (computerOpen) onSelect?.(tab);

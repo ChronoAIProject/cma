@@ -7,13 +7,28 @@ import { useDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
 
-export function useUnsavedFormNavigation(dirty: boolean) {
+interface NavigationPromptCopy {
+  readonly title: string;
+  readonly description: string;
+  readonly leaveLabel: string;
+}
+
+const unsavedPrompt: NavigationPromptCopy = {
+  title: 'Leave without saving?',
+  description: 'Your changes have not been submitted.',
+  leaveLabel: 'Leave without saving',
+};
+
+export function useUnsavedFormNavigation(
+  shouldWarn: boolean,
+  prompt: NavigationPromptCopy = unsavedPrompt,
+) {
   const [confirmation, setConfirmation] = useState<NavigationConfirmation>();
   const active = useRef<(() => void) | undefined>(undefined);
-  useDraftReloadWarning(dirty);
+  useDraftReloadWarning(shouldWarn);
 
   useLayoutEffect(() => {
-    if (!dirty) return;
+    if (!shouldWarn) return;
     const source = new URL(window.location.href);
     const unregister = registerNavigationGuard({
       leaves: ({ url }) => {
@@ -32,7 +47,7 @@ export function useUnsavedFormNavigation(dirty: boolean) {
       active.current = undefined;
       unregister();
     };
-  }, [dirty]);
+  }, [shouldWarn]);
 
   return {
     // Confirmed submission can navigate in the same event, before the form rerenders.
@@ -43,9 +58,9 @@ export function useUnsavedFormNavigation(dirty: boolean) {
     },
     navigationPrompt: (
       <Modal
-        open={dirty && confirmation !== undefined}
-        title="Leave without saving?"
-        description="Your changes have not been submitted."
+        open={shouldWarn && confirmation !== undefined}
+        title={prompt.title}
+        description={prompt.description}
         onClose={() => confirmation?.stay()}
         footer={
           <>
@@ -53,7 +68,7 @@ export function useUnsavedFormNavigation(dirty: boolean) {
               Stay
             </Button>
             <Button type="button" variant="primary" onClick={() => confirmation?.leave()}>
-              Leave without saving
+              {prompt.leaveLabel}
             </Button>
           </>
         }

@@ -1,7 +1,7 @@
 import { ApiError } from '@cma/client';
 import { connectionClient } from './connections/client';
 import { useEffect } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
@@ -80,7 +80,10 @@ it.each([false, true])(
         />
       </CmaClientProvider>,
     );
-    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(0);
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
     const panel = screen.getByTestId('desktop');
     expect(panel).toHaveTextContent('Desktop ready');
@@ -94,10 +97,10 @@ it.each([false, true])(
     fireEvent.click(screen.getByRole('button', { name: 'Options for Borealis' }));
     await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Pause' })));
     expect(pauseSandbox).toHaveBeenCalledOnce();
-    expect(screen.getByText('Pause request accepted.')).toBeVisible();
+    expect(within(screen.getByRole('main')).getByText('Pause request accepted.')).toBeVisible();
     status = 'paused';
     await act(() => vi.advanceTimersByTimeAsync(250));
-    expect(screen.getByText('Sandbox paused.')).toBeVisible();
+    expect(within(screen.getByRole('main')).getByText('Sandbox paused.')).toBeVisible();
     expect(readAgent).toHaveBeenCalledOnce();
     expect(readAgentTranscript).toHaveBeenCalledOnce();
     expect(readAgentUsage).toHaveBeenCalledOnce();
@@ -166,7 +169,10 @@ it('keeps the desktop mounted while its own Sandbox pauses and resumes, includin
       />
     </CmaClientProvider>,
   );
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(0);
+  });
   fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
   const panel = screen.getByTestId('desktop');
   const message = screen.getByRole('textbox', { name: 'Message' });
@@ -179,7 +185,7 @@ it('keeps the desktop mounted while its own Sandbox pauses and resumes, includin
   status = 'paused';
   await act(() => vi.advanceTimersByTimeAsync(250));
   expect(readAgent).toHaveBeenCalledTimes(3);
-  expect(screen.getByText('Sandbox paused.')).toBeVisible();
+  expect(within(screen.getByRole('main')).getByText('Sandbox paused.')).toBeVisible();
   // Finishing the old history request must not restore its opening Active metadata.
   await act(async () => finish({ items: [] }));
   expect(panel).toHaveTextContent('Desktop waiting');
@@ -202,7 +208,6 @@ it('keeps the desktop mounted while its own Sandbox pauses and resumes, includin
 });
 
 it('leaves the existing unavailable state after deleting the current Workspace', async () => {
-  vi.useFakeTimers();
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   let removed = false;
   const removeWorkspace = vi.fn(async () => {
@@ -227,14 +232,14 @@ it('leaves the existing unavailable state after deleting the current Workspace',
       />
     </CmaClientProvider>,
   );
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await screen.findByRole('heading', { name: AGENT_DETAIL.title });
   fireEvent.click(screen.getByRole('button', { name: 'Environments' }));
   fireEvent.click(screen.getByRole('button', { name: /Options for.*chrono-bot/ }));
   await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' })));
   fireEvent.click(screen.getByRole('checkbox'));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Delete Workspace' })));
   expect(removeWorkspace).toHaveBeenCalledOnce();
-  expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('This Agent is no longer available.');
   expect(screen.getByRole('button', { name: 'Back to Agents' })).toBeVisible();
   view.unmount();

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import ts from 'typescript';
 
 const webRoot = fileURLToPath(new URL('../', import.meta.url));
 const baselinePath = 'scripts/migration-counts-baseline.json';
+const ownerSitesPath = 'scripts/migration-counts-owner-sites.json';
 const metrics = [
   'focus',
   'statusRole',
@@ -20,6 +21,11 @@ const widgetRoles = new Set(['tree', 'tablist', 'tooltip', 'listbox', 'combobox'
 const storageNames = new Set(['sessionStorage', 'localStorage']);
 const globalObjects = new Set(['window', 'globalThis', 'self']);
 const busyNames = new Set(['busy', 'pending', 'saving']);
+const ownerMetrics = {
+  'api-client': ['abortController'],
+  data: ['abortController', 'busyState'],
+  ui: ['focus', 'widgetRole'],
+};
 
 function emptyCounts() {
   return Object.fromEntries(metrics.map((metric) => [metric, 0]));
@@ -108,8 +114,36 @@ function countFile(file, counts) {
   visit(source);
 }
 
-function countSource(root) {
+function readOwnerSites(content) {
+  const entries = JSON.parse(content);
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries))
+    throw new Error('Owner sites must be keyed by source file.');
+  const sites = new Map();
+  for (const [file, entry] of Object.entries(entries)) {
+    const [directory] = file.split('/');
+    if (
+      !Object.hasOwn(ownerMetrics, directory) ||
+      !/^[\w-]+\/(?:[\w-]+\/)*[\w-]+\.tsx?$/.test(file) ||
+      typeof entry?.reason !== 'string' ||
+      !entry.reason.trim() ||
+      !entry.counts ||
+      typeof entry.counts !== 'object' ||
+      Array.isArray(entry.counts) ||
+      !Object.keys(entry.counts).length ||
+      Object.entries(entry.counts).some(
+        ([metric, count]) =>
+          !ownerMetrics[directory].includes(metric) || !Number.isSafeInteger(count) || count <= 0,
+      )
+    )
+      throw new Error(`Invalid owner contract for ${file}.`);
+    sites.set(file, entry.counts);
+  }
+  return sites;
+}
+
+function countSource(root, ownerSites) {
   const directories = new Map();
+  const missingSites = new Set(ownerSites.keys());
   for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !/\.tsx?$/.test(entry.name) || entry.name.includes('.test.')) continue;
     const file = join(entry.parentPath, entry.name);
@@ -117,8 +151,30 @@ function countSource(root) {
     const directory = segments.length === 1 ? '.' : segments[0];
     if (directory === 'test') continue;
     if (!directories.has(directory)) directories.set(directory, emptyCounts());
-    countFile(file, directories.get(directory));
+    const totals = directories.get(directory);
+    const path = segments.join('/');
+    const owned = ownerSites.get(path);
+    if (!owned) {
+      countFile(file, totals);
+      continue;
+    }
+    missingSites.delete(path);
+    const counts = emptyCounts();
+    countFile(file, counts);
+    // Shared infrastructure is measured at its implementation. Other patterns
+    // in the file still contribute to the ordinary per-directory ceiling.
+    for (const metric of metrics) {
+      const count = counts[metric];
+      if (Object.hasOwn(owned, metric)) {
+        if (count !== owned[metric])
+          throw new Error(
+            `${path} ${metric} is ${count}, owner contract records ${owned[metric]}.`,
+          );
+      } else totals[metric] += count;
+    }
   }
+  if (missingSites.size)
+    throw new Error(`Missing owner contract files: ${[...missingSites].join(', ')}.`);
   return Object.fromEntries(
     [...directories.keys()].sort().map((key) => [key, directories.get(key)]),
   );
@@ -141,10 +197,20 @@ function countRevision(revision) {
       maxBuffer: 64 * 1024 * 1024,
     });
     execFileSync('tar', ['-xf', '-', '-C', directory], { input: archive });
-    return countSource(join(directory, 'web/src'));
+    const path = `web/${ownerSitesPath}`;
+    const ownerSites = git(['ls-tree', revision, '--', path]).trim()
+      ? readOwnerSites(git(['show', `${revision}:${path}`]))
+      : new Map();
+    return countSource(join(directory, 'web/src'), ownerSites);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+function countWorktree() {
+  const path = join(webRoot, ownerSitesPath);
+  const ownerSites = existsSync(path) ? readOwnerSites(readFileSync(path, 'utf8')) : new Map();
+  return countSource(join(webRoot, 'src'), ownerSites);
 }
 
 function parseBaseline(content, label) {
@@ -207,7 +273,7 @@ function checkCounts(actual, recorded, base) {
 function main(args) {
   if (args[0] === '--print' && args.length <= 2) {
     if (args[1]) verifyRevision(args[1]);
-    const counts = args[1] ? countRevision(args[1]) : countSource(join(webRoot, 'src'));
+    const counts = args[1] ? countRevision(args[1]) : countWorktree();
     console.log(JSON.stringify(counts, null, 2));
     return;
   }
@@ -215,7 +281,7 @@ function main(args) {
   const recorded = parseBaseline(readFileSync(join(webRoot, baselinePath), 'utf8'), 'Baseline');
   const revision = process.env.CMA_MIGRATION_COUNTS_BASE;
   const base = revision ? readBase(revision) : recorded;
-  const problems = checkCounts(countSource(join(webRoot, 'src')), recorded, base);
+  const problems = checkCounts(countWorktree(), recorded, base);
   if (problems.length) {
     throw new Error(problems.join('\n'));
   }

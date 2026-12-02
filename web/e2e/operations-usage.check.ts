@@ -161,6 +161,7 @@ test.describe('Operations custom Usage range', () => {
         await new LocalUsageFilterOptions().route(page);
         await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
         await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.clock.setFixedTime(new Date('2026-11-30T00:01:00+08:00'));
         await page.goto('/operations?tab=sandboxes');
         const dashboard = page.getByRole('region', { name: 'Operations resource dashboard' });
@@ -184,8 +185,29 @@ test.describe('Operations custom Usage range', () => {
         const apply = form.getByRole('button', { name: 'Apply usage filters' });
         const originalFrom = '2026-11-29T10:00';
         const originalTo = '2026-11-29T11:00';
-        await form.getByRole('button', { name: 'Usage time range' }).click();
-        await page.getByRole('option', { name: 'Custom (up to 30 days)' }).click();
+        const range = form.getByRole('button', { name: 'Usage time range' });
+        const popup = page.locator('.picker__popup');
+        const custom = popup.getByRole('option', { name: 'Custom (up to 30 days)', exact: true });
+        await range.scrollIntoViewIfNeeded();
+        await range.press('Enter');
+        await expect(custom).toBeVisible();
+        if (width === 390) {
+          const scrolled = await range.evaluate(async (anchor) => {
+            const panel = anchor.closest('.operator-scroll');
+            if (!panel) throw new Error('Missing Operations scroll panel');
+            const before = panel.scrollTop;
+            const direction = before > 28 ? -1 : 1;
+            panel.scrollTop += direction * 28;
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            );
+            return panel.scrollTop !== before;
+          });
+          expect(scrolled).toBe(true);
+          await expect(range).toBeInViewport({ ratio: 1 });
+          await expect(custom).toBeVisible();
+        }
+        await custom.click();
 
         // A browser helper may assign the DOM value before dispatching change.
         // The next date edit must preserve that value even if React suppresses onChange.

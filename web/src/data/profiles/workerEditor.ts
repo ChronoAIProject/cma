@@ -9,13 +9,13 @@ export function useWorkerEditorRead(
   profiles: CreationClient,
   profileId: string,
   viewerId: string,
-  revision: number,
+  reload: number,
   retainedBody: () => EventWorkerProfileInput | undefined,
 ) {
   return useProfileRead(
     viewerId,
     client,
-    ['worker-editor', profileId, revision, resourceScopeId(profiles)],
+    ['worker-editor', profileId, reload, resourceScopeId(profiles)],
     async (signal) => {
       const record = await client.get(profileId, { signal });
       signal.throwIfAborted();
@@ -41,6 +41,7 @@ export function useWorkerEditorRead(
         }
       }
       return {
+        reload,
         record,
         draft,
         missingSources: choices.some((choice) => choice.status === 'rejected'),

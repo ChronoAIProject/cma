@@ -25,6 +25,8 @@ export default defineConfig({
     'focus-recovery-pages.check.ts',
     'agents-inventory-accessibility.check.ts',
     'artifacts-settings-focus.check.ts',
+    'account-session-continuity.check.ts',
+    'documents-unsaved.check.ts',
     'migration/*.check.ts',
   ],
   workers: 1,

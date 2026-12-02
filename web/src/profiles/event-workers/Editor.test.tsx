@@ -9,6 +9,7 @@ import {
   CREATION_SANDBOX,
   CREATION_WORKSPACE,
 } from '../../test/creation';
+import { renderWithQueryClient } from '../../test/query';
 import { EventWorkerEditor } from './Editor';
 import { needsNavigationConfirmation, requestNavigation } from '../../routing/navigationGuard';
 import { routePath, type AppRoute } from '../../routing/routes';
@@ -206,6 +207,45 @@ it('requires reloading a saved revision after a conflict', async () => {
   ]);
 });
 
+it('keeps edits when reload fails and resets them on a successful reload of equal saved values', async () => {
+  const user = userEvent.setup();
+  const client = {
+    create: vi.fn(),
+    get: vi
+      .fn()
+      .mockResolvedValueOnce(record)
+      .mockRejectedValueOnce(new ApiError(503, 'Reload temporarily unavailable'))
+      .mockResolvedValue(record),
+    update: vi.fn().mockRejectedValueOnce(new ApiError(409, 'Revision conflict')),
+    retire: vi.fn(),
+  };
+  render(
+    <EventWorkerEditor
+      client={client}
+      profiles={creationClient()}
+      profileId={record.id}
+      viewerId="owner"
+      onNavigate={vi.fn()}
+    />,
+  );
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'My worker');
+  await user.click(screen.getByRole('button', { name: 'Save new revision' }));
+
+  expect(reloadIsPrevented()).toBe(true);
+  await user.click(await screen.findByRole('button', { name: 'Reload saved profile' }));
+  await screen.findByText('Reload temporarily unavailable');
+  expect(name).toHaveValue('My worker');
+  expect(screen.getByRole('button', { name: 'Save new revision' })).toBeDisabled();
+
+  await user.click(screen.getByRole('button', { name: 'Reload saved profile' }));
+  await waitFor(() => expect(name).toHaveValue(record.source.name));
+  expect(client.get).toHaveBeenCalledTimes(3);
+  expect(reloadIsPrevented()).toBe(false);
+  expect(screen.getByRole('button', { name: 'Save new revision' })).toBeEnabled();
+});
+
 it('keeps a delayed save and its recovery scoped to the viewer who started it', async () => {
   const user = userEvent.setup();
   let complete!: (value: EventWorkerProfileRecord) => void;
@@ -243,6 +283,95 @@ it('keeps a delayed save and its recovery scoped to the viewer who started it', 
   view.rerender(editor('first-owner'));
   expect(screen.getByRole('button', { name: 'Retry the same save' })).toBeEnabled();
   expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('First worker');
+});
+
+it('preserves the dirty fields and revision basis until the owner explicitly reloads', async () => {
+  const user = userEvent.setup();
+  const latest = {
+    ...record,
+    revision: record.revision + 1,
+    source: { ...record.source, name: 'Background worker' },
+  };
+  const client = {
+    create: vi.fn(),
+    get: vi.fn().mockResolvedValueOnce(record).mockResolvedValue(latest),
+    update: vi.fn().mockResolvedValue(latest),
+    retire: vi.fn(),
+  };
+  const { queryClient } = renderWithQueryClient(
+    <EventWorkerEditor
+      client={client}
+      profiles={creationClient()}
+      profileId={record.id}
+      viewerId="owner"
+      onNavigate={vi.fn()}
+    />,
+  );
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'Unsaved worker');
+
+  await act(() => queryClient.invalidateQueries());
+  const reload = await screen.findByRole('button', { name: 'Reload saved profile' });
+  expect(name).toHaveValue('Unsaved worker');
+  expect(reloadIsPrevented()).toBe(true);
+  expect(screen.getByText(new RegExp(`Saved revision ${record.revision} ·`))).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save new revision' })).toBeDisabled();
+  expect(client.update).not.toHaveBeenCalled();
+
+  await user.click(reload);
+  await waitFor(() => expect(name).toHaveValue('Background worker'));
+  await user.click(screen.getByRole('button', { name: 'Save new revision' }));
+  await waitFor(() =>
+    expect(client.update).toHaveBeenCalledExactlyOnceWith(
+      record.id,
+      latest.revision,
+      expect.objectContaining({ name: 'Background worker' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ),
+  );
+});
+
+it('retries an uncertain save with its original draft and revision after a background read', async () => {
+  const user = userEvent.setup();
+  const latest = {
+    ...record,
+    revision: record.revision + 1,
+    source: { ...record.source, name: 'Background worker' },
+  };
+  const client = {
+    create: vi.fn(),
+    get: vi.fn().mockResolvedValueOnce(record).mockResolvedValue(latest),
+    update: vi.fn().mockRejectedValueOnce(new TypeError('Lost response')).mockResolvedValue(latest),
+    retire: vi.fn(),
+  };
+  const { queryClient } = renderWithQueryClient(
+    <EventWorkerEditor
+      client={client}
+      profiles={creationClient()}
+      profileId={record.id}
+      viewerId="owner"
+      onNavigate={vi.fn()}
+    />,
+  );
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'Retained worker');
+  await user.click(screen.getByRole('button', { name: 'Save new revision' }));
+  const retry = await screen.findByRole('button', { name: 'Retry the same save' });
+
+  await act(() => queryClient.invalidateQueries());
+  expect(name).toHaveValue('Retained worker');
+  expect(screen.getByText(new RegExp(`Saved revision ${record.revision} ·`))).toBeVisible();
+  await user.click(retry);
+  await waitFor(() => expect(client.update).toHaveBeenCalledTimes(2));
+  const [original, replay] = client.update.mock.calls;
+  expect(original?.slice(0, 3)).toEqual([
+    record.id,
+    record.revision,
+    expect.objectContaining({ name: 'Retained worker' }),
+  ]);
+  expect(replay?.slice(0, 3)).toEqual(original?.slice(0, 3));
 });
 
 it('cancels source hydration when the viewer changes and ignores late choices', async () => {

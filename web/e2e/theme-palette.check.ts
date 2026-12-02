@@ -34,6 +34,59 @@ async function expectUnclippedFocus(control: Locator) {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [1600, 390]) {
+    test(`Account choices fit Large text in ${theme} at ${width}px`, async ({ page, baseURL }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((appearance) => {
+        localStorage.setItem('cma:appearance', appearance);
+        localStorage.setItem('cma:system-text-size', 'large');
+      }, theme);
+      await new LocalStartup().route(page, baseURL!);
+      await page.goto('/');
+      if (width === 390) await page.getByRole('button', { name: 'Show navigation' }).click();
+      await page.getByRole('button', { name: /Account menu for/ }).click();
+      const account = page.getByRole('menu', { name: 'Account' });
+      await page.evaluate(() => document.fonts.ready);
+      for (const group of ['Appearance', 'System text size']) {
+        const choices = account.getByRole('group', { name: group }).getByRole('menuitemradio');
+        await expect(choices).toHaveCount(3);
+        const layout = await choices.evaluateAll((items) =>
+          items.map((item) => {
+            const bounds = item.getBoundingClientRect();
+            const label = item.querySelector('.menu__itemlabel');
+            if (!label) throw new Error('Expected a visible choice label');
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const text = range.getBoundingClientRect();
+            return {
+              left: bounds.left,
+              right: bounds.right,
+              width: bounds.width,
+              top: bounds.top,
+              centerDelta: Math.abs((text.left + text.right - bounds.left - bounds.right) / 2),
+              fits:
+                label.scrollWidth <= label.clientWidth &&
+                label.scrollHeight <= label.clientHeight &&
+                text.left >= bounds.left &&
+                text.right <= bounds.right &&
+                text.top >= bounds.top &&
+                text.bottom <= bounds.bottom,
+            };
+          }),
+        );
+        for (const [index, item] of layout.entries()) {
+          expect(item.width).toBeCloseTo(layout[0]!.width, 0);
+          expect(item.top).toBe(layout[0]!.top);
+          if (index > 0) expect(item.left).toBeGreaterThan(layout[index - 1]!.right);
+          expect(item.centerDelta).toBeLessThan(1);
+          expect(item.fits).toBe(true);
+        }
+      }
+      await expect(
+        account.getByRole('menuitemradio', { name: 'Large', exact: true }),
+      ).toHaveAttribute('aria-checked', 'true');
+    });
+
     test(`LOCAL theme palette ${theme} at ${width}px preserves canonical account and Usage`, async ({
       page,
       baseURL,

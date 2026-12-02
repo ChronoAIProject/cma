@@ -1,7 +1,7 @@
 import { useStore } from 'zustand';
 import { persist, type PersistStorage } from 'zustand/middleware';
 import { createStore } from 'zustand/vanilla';
-import { browserStorage, tabStorage } from './persisted';
+import { browserStorage } from './persisted';
 
 interface Preference<Value> {
   readonly value: Value;
@@ -45,19 +45,19 @@ export function browserPreference<Value extends string>(
     read,
     set: (value: Value) => store.setState({ value }),
     useValue: () => useStore(store, (state) => state.value),
-    start: (apply: (value: Value) => void) => {
+    start: (apply?: (value: Value) => void) => {
       const refresh = () => void store.persist.rehydrate();
-      const unsubscribe = store.subscribe(({ value }) => apply(value));
+      const unsubscribe = apply && store.subscribe(({ value }) => apply(value));
       const sync = (event: StorageEvent) => {
-        if ((event.key === key || event.key === null) && event.storageArea !== tabStorage()) {
-          transient = undefined;
-          refresh();
-        }
+        if (event.key !== key && event.key !== null) return;
+        if (event.storageArea !== null && event.storageArea !== browserStorage()) return;
+        transient = undefined;
+        refresh();
       };
       window.addEventListener('storage', sync);
       refresh();
       return () => {
-        unsubscribe();
+        unsubscribe?.();
         window.removeEventListener('storage', sync);
       };
     },

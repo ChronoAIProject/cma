@@ -63,6 +63,7 @@ it.each([
         />
       </CmaClientProvider>,
     );
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole('heading', { name: expected })).toBeVisible();
     expect(screen.getByRole('link', { name: new RegExp(expected) })).toBeVisible();
@@ -131,6 +132,7 @@ it('keeps the owner rename after a late provider title in navigation, header, br
       </CmaClientProvider>,
     );
   let view = draw();
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   const composer = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(composer, { target: { value: 'Keep my draft' } });
@@ -211,6 +213,7 @@ it('keeps the first task preview through resumed setup, blank and unknown metada
       />
     </CmaClientProvider>,
   );
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   const composer = screen.getByRole('textbox', { name: 'Message' });
   composer.focus();

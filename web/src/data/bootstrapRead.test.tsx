@@ -1,7 +1,10 @@
 import { isCancelledError } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { useBootstrapRead } from './bootstrapRead';
+import { QueryAuthorityEpoch, QueryIdentityReady } from './queryIdentity';
+import { deferred } from './testing/deferred.test-support';
 
 it('runs explicit reads independently and returns an empty result as a success', async () => {
   const hook = renderHook(useBootstrapRead);
@@ -42,4 +45,39 @@ it('cancels the caller-owned read and discards a late response after unmount', a
   expect(read.mock.calls[0]?.[0].aborted).toBe(true);
   await act(async () => respond('late fixture'));
   await rejected;
+});
+
+it('keeps bootstrap reads independent during an authority refresh', async () => {
+  let epoch = 1;
+  const first = deferred<string>();
+  const second = deferred<string>();
+  const firstRead = vi.fn<(_signal: AbortSignal) => Promise<string>>(() => first.promise);
+  const secondRead = vi.fn<(_signal: AbortSignal) => Promise<string>>(() => second.promise);
+  function Wrapper({ children }: { children: ReactNode }) {
+    return (
+      <QueryAuthorityEpoch value={epoch}>
+        <QueryIdentityReady value={false}>{children}</QueryIdentityReady>
+      </QueryAuthorityEpoch>
+    );
+  }
+  const hook = renderHook(useBootstrapRead, { wrapper: Wrapper });
+  const discarded = hook.result.current(firstRead);
+  const retained = hook.result.current(secondRead);
+  const rejected = expect(discarded.result).rejects.toSatisfy(isCancelledError);
+
+  epoch += 1;
+  hook.rerender();
+  expect(firstRead.mock.calls[0]?.[0].aborted).toBe(false);
+  expect(secondRead.mock.calls[0]?.[0].aborted).toBe(false);
+
+  discarded.cancel();
+  expect(firstRead.mock.calls[0]?.[0].aborted).toBe(true);
+  expect(secondRead.mock.calls[0]?.[0].aborted).toBe(false);
+
+  await act(async () => {
+    first.resolve('late fixture');
+    second.resolve('bootstrap fixture');
+  });
+  await rejected;
+  await expect(retained.result).resolves.toBe('bootstrap fixture');
 });
