@@ -323,7 +323,19 @@ async fn paused_workspace_removal_requires_original_worktree_materialization() {
     let command = reserve_offline_command(store, &materialized, &active).await;
     let command_id = &command.receipt.envelope.command_id;
     assert_eq!(command.status, AgentResponseStatus::Queued);
-    let (binding, conversation) = local_route::seed(store, &materialized).await;
+    let (binding, conversation) =
+        local_route::seed(store, &materialized, "offline-memory-target").await;
+    let other = Harness::with_store_services_home(
+        store.clone(),
+        Arc::new(EmptyAgentSkillResolver),
+        2,
+        None,
+        true,
+    )
+    .await;
+    let other_agent = settlement_fixture::admit_ready_agent(&other, "other-route").await;
+    let (other_binding, other_conversation) =
+        local_route::seed(store, &other_agent, "offline-memory-other").await;
     let read_binding = || store.binding(&binding.binding_id);
     let read_conversation = || {
         store.binding_conversation(
@@ -454,6 +466,26 @@ async fn paused_workspace_removal_requires_original_worktree_materialization() {
     );
     assert_eq!(read_binding().await.unwrap(), Some(retired));
     assert_eq!(read_conversation().await.unwrap(), Some(retiring));
+    assert_eq!(other.stored(&other_agent.id).await, other_agent);
+    assert_eq!(
+        store
+            .binding(&other_binding.binding_id)
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(&other_binding)
+    );
+    assert_eq!(
+        store
+            .binding_conversation(
+                &other_binding.binding_id,
+                other_binding.generation,
+                &other_conversation.conversation_id,
+            )
+            .await
+            .unwrap(),
+        Some(other_conversation)
+    );
     assert_eq!(harness.backend.requests().await.len(), requests);
 }
 

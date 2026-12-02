@@ -9,6 +9,7 @@ use layer2_core::SubjectId;
 pub(super) async fn seed(
     store: &InMemorySandboxStore,
     agent: &Agent,
+    id: &str,
 ) -> (ProviderBinding, BindingConversation) {
     let provider = AgentProvider::default();
     let profile = serde_json::json!({
@@ -34,10 +35,10 @@ pub(super) async fn seed(
     .unwrap();
     let at = layer2_core::now_rfc3339();
     let mut binding = ProviderBinding::new(
-        "offline-memory-binding".into(),
+        id.into(),
         SubjectId::new("fixture-manager"),
         plan,
-        "e".repeat(64),
+        content_digest(&id).unwrap(),
         at.clone(),
     )
     .unwrap();
