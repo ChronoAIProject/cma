@@ -1,4 +1,4 @@
-import { firstOpen, persisted } from './persisted';
+import { firstOpen, persisted, tabStorage } from './persisted';
 
 const draftStore = 'channel-draft';
 
@@ -7,15 +7,15 @@ export function channelDraftStorageKey(owner: string) {
 }
 
 export function readChannelRecord(key: string) {
-  return sessionStorage.getItem(key);
+  return tabStorage().getItem(key);
 }
 
 export function writeChannelRecord(key: string, value: unknown) {
-  sessionStorage.setItem(key, JSON.stringify(value));
+  tabStorage().setItem(key, JSON.stringify(value));
 }
 
 export function clearChannelRecord(key: string) {
-  sessionStorage.removeItem(key);
+  tabStorage().removeItem(key);
 }
 
 interface DraftState<Draft> {

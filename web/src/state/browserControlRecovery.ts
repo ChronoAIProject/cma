@@ -1,3 +1,4 @@
+import { tabStorage } from './persisted';
 import type { BrowserControlScope } from '@cma/client';
 
 export function controlRecovery(
@@ -9,7 +10,7 @@ export function controlRecovery(
   const key = `cma-browser-control:${JSON.stringify([accountId, agentId, incarnation, contextId])}`;
   const read = (): BrowserControlScope | undefined => {
     try {
-      const saved = sessionStorage.getItem(key);
+      const saved = tabStorage().getItem(key);
       if (!saved || saved.length > 2048) return;
       const value: unknown = JSON.parse(saved);
       if (!value || typeof value !== 'object') return;
@@ -40,7 +41,7 @@ export function controlRecovery(
     read,
     save(value: BrowserControlScope) {
       try {
-        sessionStorage.setItem(
+        tabStorage().setItem(
           key,
           JSON.stringify({
             runtime_incarnation: incarnation,
@@ -56,7 +57,7 @@ export function controlRecovery(
     },
     clear(operationId?: string) {
       try {
-        if (read()?.operation_id === operationId) sessionStorage.removeItem(key);
+        if (read()?.operation_id === operationId) tabStorage().removeItem(key);
       } catch {
         return;
       }

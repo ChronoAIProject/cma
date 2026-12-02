@@ -164,7 +164,9 @@ it('copies the selected absolute path without writing file contents', async () =
   await user.click(await screen.findByRole('button', { name: 'hello.txt' }));
   await user.click(screen.getByRole('button', { name: 'Copy path' }));
   expect(clipboard).toHaveBeenCalledExactlyOnceWith('/home/hello.txt');
-  expect(await screen.findByText('Path copied.')).toBeInTheDocument();
+  expect(
+    await within(screen.getByRole('region', { name: 'File preview' })).findByText('Path copied.'),
+  ).toBeVisible();
   expect(client.write).not.toHaveBeenCalled();
   expect(client.remove).not.toHaveBeenCalled();
 });

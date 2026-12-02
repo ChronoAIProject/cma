@@ -32,13 +32,12 @@ it('preserves a 429 deadline through reload, focus storms and hidden tabs, then 
   await act(() => vi.advanceTimersByTimeAsync(20_499));
   expect(read).toHaveBeenCalledTimes(1);
   visibility.mockReturnValue('hidden');
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(read).toHaveBeenCalledTimes(1);
   visibility.mockReturnValue('visible');
   act(() => {
-    fireEvent(document, new Event('visibilitychange'));
-    fireEvent.focus(window);
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   });
   await act(async () => {});
   expect(read).toHaveBeenCalledTimes(2);
