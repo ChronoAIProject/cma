@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentEnvironment } from '@cma/client';
 import { CmaClientProvider } from '../../api/context';
@@ -168,6 +168,7 @@ function fixture() {
   return { environment, prepare, draw };
 }
 
+const recovery = () => within(screen.getByRole('region', { name: 'Browser recovery' }));
 const checkAgain = () => screen.getByRole('button', { name: 'Check again' });
 const settle = () => act(async () => {});
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -179,7 +180,7 @@ it.each([true, false])(
     environment.mockImplementation(async () => observation({ control }));
     render(draw());
     await settle();
-    expect(screen.getByText('CMA Screen availability has not been confirmed.')).toBeVisible();
+    expect(recovery().getByText('CMA Screen availability has not been confirmed.')).toBeVisible();
     expect(screen.queryByLabelText('Browser view')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /Take control|Enable browser/ }),
@@ -213,7 +214,7 @@ it('uses the short refresh on both cold reads and withholds control while the ca
   expect(environment).toHaveBeenCalledTimes(3);
   expect(screen.getByLabelText('Browser view')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Take control' })).not.toBeInTheDocument();
-  expect(screen.getByText('Browser control is currently unavailable.')).toBeVisible();
+  expect(recovery().getByText('Browser control is currently unavailable.')).toBeVisible();
   expect(checkAgain()).toBeEnabled();
   await advance(2000);
   expect(environment).toHaveBeenCalledTimes(4);
