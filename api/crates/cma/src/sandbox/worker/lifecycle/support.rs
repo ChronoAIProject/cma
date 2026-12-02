@@ -175,7 +175,7 @@ pub(super) fn retained_store_error(error: SandboxStoreError) -> RetainedEffectEr
 pub(super) fn retained_scope_error(error: PhaseBError) -> RetainedEffectError {
     match error {
         PhaseBError::CustodyLost => RetainedEffectError::CustodyLost,
-        PhaseBError::RetryAfter(_) => {
+        PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. } => {
             AdapterError::Unavailable("provider scope temporarily unavailable".into()).into()
         }
         PhaseBError::Fatal => AdapterError::Rejected("provider scope refused".into()).into(),
