@@ -87,7 +87,7 @@ pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
                 .work
                 .original_open
                 .as_ref()
-                .is_some_and(|receipt| !pin.matches_offline_receipt(receipt))
+                .is_some_and(|receipt| !pin.matches_offline_receipt(agent, receipt))
             {
                 return Err(Conflict);
             }

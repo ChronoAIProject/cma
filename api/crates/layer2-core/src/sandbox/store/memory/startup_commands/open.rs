@@ -117,9 +117,16 @@ impl StartupOpen {
 
     pub(in crate::sandbox::store::memory) fn matches_offline_receipt(
         &self,
+        agent: &Agent,
         receipt: &crate::sandbox::agent_work::OriginalOpenReceipt,
     ) -> bool {
-        receipt.operation_id == self.payload.rt_op_id && receipt.request_sha256 == self.digest
+        receipt.operation_id == self.payload.rt_op_id
+            && receipt.request_sha256 == self.digest
+            && agent
+                .conversation
+                .conversation_id
+                .as_deref()
+                .is_some_and(|conversation| receipt.matches(&agent.id, conversation))
     }
 
     pub(in crate::sandbox::store::memory) fn matches_ready(

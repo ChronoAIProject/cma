@@ -101,6 +101,28 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
     state.agent_startup.get_mut(id).unwrap().open = pin;
     assert_eq!(materialization(state, id), expected);
 
+    let original = state.agents[id].work.original_open.clone().unwrap();
+    for (field, replacement) in [
+        ("operation_id", serde_json::json!("other-startup")),
+        ("originating_fence", serde_json::json!(u64::MAX)),
+        ("conversation_id", serde_json::json!("other-conversation")),
+    ] {
+        let mut record = serde_json::to_value(&original).unwrap();
+        record["startup"][field] = replacement;
+        let changed: crate::sandbox::agent_work::OriginalOpenReceipt =
+            serde_json::from_value(record).unwrap();
+        assert_eq!(changed.operation_id, original.operation_id);
+        assert_eq!(changed.request_sha256, original.request_sha256);
+        state.agents.get_mut(id).unwrap().work.original_open = Some(changed);
+        assert_eq!(
+            materialization(state, id),
+            Err(SandboxStoreError::Conflict),
+            "{field}"
+        );
+    }
+    state.agents.get_mut(id).unwrap().work.original_open = Some(original);
+    assert_eq!(materialization(state, id), expected);
+
     let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
     tree.branch.push_str("-other");
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
