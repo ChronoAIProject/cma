@@ -2,6 +2,7 @@ import {
   binding,
   functionName,
   imported,
+  initializer,
   isFunction,
   member,
   resolveAlias,
@@ -103,9 +104,9 @@ function visit(context, node, predicate) {
 
 function dispatches(context, expression, bypassesHandle, seen = new Set()) {
   const callback = resolveAlias(context, expression);
+  if (bypassesHandle(expression)) return true;
   if (!callback || seen.has(callback)) return false;
   seen.add(callback);
-  if (bypassesHandle(callback)) return true;
   if (callback.type === 'ConditionalExpression')
     return [callback.consequent, callback.alternate].some((branch) =>
       dispatches(context, branch, bypassesHandle, seen),
@@ -125,6 +126,16 @@ function dispatches(context, expression, bypassesHandle, seen = new Set()) {
   );
 }
 
+function callbackBindings(context, expression) {
+  const variables = new Set();
+  let variable = binding(context, unwrap(expression));
+  while (variable && !variables.has(variable)) {
+    variables.add(variable);
+    variable = binding(context, unwrap(initializer(variable)));
+  }
+  return variables;
+}
+
 function adapterTargets(context, options) {
   const object = resolveAlias(context, options);
   if (object?.type !== 'ObjectExpression') return [];
@@ -135,16 +146,11 @@ function adapterTargets(context, options) {
       !['execute', 'reconcile'].includes(prop.key.name ?? prop.key.value)
     )
       continue;
+    targets.push(...callbackBindings(context, prop.value));
     const adapter = resolveAlias(context, prop.value);
-    if (adapter?.type === 'Identifier') {
-      const target = binding(context, adapter);
-      if (target) targets.push(target);
-    } else if (/FunctionExpression$/.test(adapter?.type)) {
+    if (isFunction(adapter)) {
       visit(context, adapter.body, (node) => {
-        if (node.type === 'CallExpression' && node.callee.type === 'Identifier') {
-          const target = binding(context, node.callee);
-          if (target) targets.push(target);
-        }
+        if (node.type === 'CallExpression') targets.push(...callbackBindings(context, node.callee));
         return false;
       });
     }
@@ -264,7 +270,8 @@ export default {
           for (const { node, expression, nativeClick } of state.controls) {
             function bypassesHandle(original) {
               const callee = resolveAlias(context, original);
-              if (state.adapters.has(binding(context, callee))) return true;
+              for (const variable of callbackBindings(context, original))
+                if (state.adapters.has(variable)) return true;
               if (!dispatchMethods.includes(member(callee)) || !isHandle(context, callee.object))
                 return false;
               const handle = resolveAlias(context, callee.object);

@@ -21,9 +21,11 @@ function render(name: string, controls: string, setup = '') {
     code: `
       import { ActionButton } from '../ui/actions/ActionButton';
       import { useAsyncAction } from '../ui/actions/useAsyncAction';
-      import { refresh, close } from './records';
+      import { useCallback } from 'react';
+      import { readRecords, close } from './records';
 
       export function Refresh({ rows }) {
+        const refresh = useCallback(readRecords, []);
         const handle = useAsyncAction({ execute: () => refresh() });
         ${setup}
         return <><ActionButton action={handle} />${controls}</>;
@@ -62,7 +64,7 @@ tester.run('require-action-handle', rule, {
     render(
       'aliased nested JSX spread',
       '<form {...forwarded} />',
-      'const props = { onSubmit: refresh }; const forwarded = { ...props };',
+      'const retry = refresh; const props = { onSubmit: retry }; const forwarded = { ...props };',
     ),
     render('later spread adds the bypass', '<button onClick={close} {...{ onClick: refresh }} />'),
     render(

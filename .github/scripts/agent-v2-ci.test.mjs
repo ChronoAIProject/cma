@@ -146,25 +146,46 @@ test("Usage shards include the Activity, inventory sort and account deletion acc
   );
 });
 
-test("ESLint rejects a local button and a missing action handle on a migrated refresh", async () => {
+test("ESLint guards the action handle on a migrated refresh", async () => {
   const { ESLint } = require("eslint");
   const cwd = new URL("../../web/", import.meta.url);
   const filePath = "src/operator/BindingHolds.tsx";
   const eslint = new ESLint({ cwd: decodeURIComponent(cwd.pathname) });
   const source = readFileSync(new URL(filePath, cwd), "utf8");
-  const [valid] = await eslint.lintText(source, { filePath });
-  assert.equal(valid.errorCount, 0);
-  for (const [changed, messageId] of [
-    [source.replaceAll("ActionButton", "Button"), "missing"],
-    [source.replace("action={refreshAction}", ""), "missing"],
+  const anchor = "</ActionButton>";
+  assert.equal(source.split(anchor).length, 2);
+  const addControl = (control) => source.replace(anchor, anchor + control);
+  const guard = "ui-contracts/require-action-handle";
+  for (const [changed, expected] of [
+    [source, []],
+    [source.replaceAll("ActionButton", "Button"), ["missing"]],
+    [source.replace("action={refreshAction}", ""), ["missing", "handle"]],
+    [
+      addControl(
+        "<button type='button' {...{ onClick: () => void refresh(true) }} />",
+      ),
+      ["bypass"],
+    ],
+    [
+      addControl(
+        "{[1].map(key => <button type='button' key={key} onClick={() => void refresh(true)} />)}",
+      ),
+      ["bypass"],
+    ],
+    [
+      addControl(
+        "<button type='button' onClick={async () => { await Promise.resolve(); }} />",
+      ),
+      [],
+    ],
   ]) {
     const [result] = await eslint.lintText(changed, { filePath });
-    assert(
-      result.messages.some(
-        (message) =>
-          message.ruleId === "ui-contracts/require-action-handle" &&
-          message.messageId === messageId,
-      ),
+    assert.equal(result.fatalErrorCount, 0);
+    assert.deepEqual(
+      result.messages
+        .filter((message) => message.ruleId === guard)
+        .map((message) => message.messageId),
+      expected,
     );
   }
 });
