@@ -36,14 +36,6 @@ struct RestartPredecessor {
     stop: Option<ControlReceipt>,
 }
 
-pub(super) fn encode_predecessor(
-    stop: &ControlReceipt,
-    stopped_at: &str,
-    acceptance: &AgentRestartAcceptance,
-) -> Result<Document, AgentControlStoreError> {
-    encode(Some(stop), stopped_at, acceptance)
-}
-
 impl ControlSnapshot {
     pub(in crate::store) fn restart_predecessor_fields(
         &self,
@@ -151,16 +143,6 @@ fn ordered_stop(stopped_at: &str, completed_at: &str, accepted_at: &str) -> bool
         .is_some_and(|((stopped, completed), accepted)| completed <= stopped && stopped <= accepted)
 }
 
-pub(in crate::store) fn restore_owner_stop(
-    row: &Document,
-) -> Result<(String, mongodb::bson::Bson), AgentControlStoreError> {
-    let invalid = || corrupt("stored Agent restart predecessor cannot restore the owner Stop");
-    let predecessor = row.get_document(FIELD).map_err(|_| invalid())?;
-    let stopped_at = predecessor.get_str("stopped_at").map_err(|_| invalid())?;
-    let receipt = predecessor.get_document("stop").map_err(|_| invalid())?;
-    Ok((stopped_at.to_owned(), receipt.clone().into()))
-}
-
 pub(super) fn validate_predecessor(
     row: &Document,
     agent: &Agent,
@@ -199,12 +181,12 @@ pub(super) fn validate_predecessor(
                     .stop
                     .as_ref()
                     .is_some_and(|receipt| receipt.operation_id != evidence.operation_id)
-                || !predecessor
+                || predecessor
                     .stopped_at
                     .as_deref()
                     .and_then(seconds_from_rfc3339)
                     .zip(seconds_from_rfc3339(&evidence.completed_at))
-                    .is_some_and(|(stopped, completed)| completed <= stopped)
+                    .is_none_or(|(stopped, completed)| completed > stopped)
             {
                 return Err(invalid());
             }
@@ -346,7 +328,7 @@ mod tests {
         assert!(taken_over.op_fence > taken_over.originating_fence());
         agent.status = AgentStatus::Restarting;
         agent.revision = accepted.revision;
-        agent.conversation.runtime_generation = Some(accepted.next_incarnation);
+        agent.conversation.runtime_generation = accepted.next_incarnation.checked_sub(1);
         accepted.agent_id = agent.id.clone();
         accepted.worktree_id = agent.worktree_id.clone();
         let source = accepted.source.as_mut().unwrap();

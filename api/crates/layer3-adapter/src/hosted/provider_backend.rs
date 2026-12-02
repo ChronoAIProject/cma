@@ -131,6 +131,24 @@ impl ProviderHostedBackend {
 
 #[async_trait::async_trait]
 impl HostedBackend for ProviderHostedBackend {
+    async fn challenge_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &crate::owner_protocol::SandboxTransportOwner,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
+        self.transport.challenge_sandbox_owner(handle, owner).await
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+        self.transport
+            .confirm_sandbox_owner(handle, confirmation)
+            .await
+    }
+
     fn desktop_ownership(
         &self,
         _: &RuntimeHandle,
@@ -273,6 +291,14 @@ impl HostedBackend for ProviderHostedBackend {
         self.transport.retire(&observation.handle).await?;
         self.client.delete_captured(target).await?;
         Ok(())
+    }
+
+    async fn read_open_agent_notice(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        self.transport.read_open_agent_notice(handle, request).await
     }
 
     async fn exchange_mutation(

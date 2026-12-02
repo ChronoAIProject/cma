@@ -14,7 +14,7 @@ async fn cleanup_respects_extended_and_legacy_recorded_upload_deadlines() {
         1_200_000
     );
     for stage in [&legacy, &current] {
-        super::publication::admit(&store, stage).await.unwrap();
+        seed_manifest(&store, stage).await;
         store
             .objects
             .upload(&stage.object_key, upload(archive.to_vec()))
@@ -70,9 +70,6 @@ async fn cleanup_respects_extended_and_legacy_recorded_upload_deadlines() {
                     .await
                     .unwrap()
                     .is_some());
-                assert!(super::publication::publish(&store, stage, &identity)
-                    .await
-                    .is_err());
             }
         }
     }
@@ -88,7 +85,7 @@ async fn purge_preserves_early_deletion_intent_and_reclaims_a_late_upload() {
         ArchiveIdentity::from_input(object_reference.clone(), sha256, archive.len() as u64)
             .unwrap();
     let manifest = ManifestDoc::new("sbx_orphan", &identity, DateTime::now());
-    super::publication::admit(&store, &manifest).await.unwrap();
+    seed_manifest(&store, &manifest).await;
     store.purge_sandbox("sbx_orphan").await.unwrap();
     assert!(store
         .tombstones
@@ -102,13 +99,10 @@ async fn purge_preserves_early_deletion_intent_and_reclaims_a_late_upload() {
         .upload(&manifest.object_key, upload(archive.to_vec()))
         .await
         .unwrap();
-    assert!(super::publication::publish(&store, &manifest, &identity)
-        .await
-        .is_err());
     assert!(store
-        .for_snapshot_export("sbx_orphan", 1, 1)
+        .for_sandbox("sbx_orphan")
         .unwrap()
-        .upload(upload(archive.to_vec()))
+        .download(&object_reference)
         .await
         .is_err());
     let after_client_deadline =
@@ -179,7 +173,7 @@ async fn uncertain_external_deletion_retains_durable_work_for_retry() {
     let (reference, sha256) = sealed(archive);
     let identity = ArchiveIdentity::from_input(reference, sha256, archive.len() as u64).unwrap();
     let stage = ManifestDoc::new("sbx_delete_retry", &identity, DateTime::now());
-    super::publication::admit(&store, &stage).await.unwrap();
+    seed_manifest(&store, &stage).await;
     store
         .objects
         .upload(&stage.object_key, upload(archive.to_vec()))
@@ -257,7 +251,8 @@ async fn uncertain_external_deletion_retains_durable_work_for_retry() {
 async fn publication_keeps_latest_archive_and_prunes_all_parts_of_evicted_generations() {
     let (client, _, database) = test_store("retention").await;
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
-    let mut current = active_sandbox("sbx_checkpoint_retention");
+    let mut current =
+        frozen_publication::checkpoint_publication_sandbox("sbx_checkpoint_retention");
     store.create_sandbox(current.clone()).await.unwrap();
 
     let first = stored_checkpoint(&store, &current, 1, b"shared generation").await;
@@ -287,6 +282,17 @@ async fn publication_keeps_latest_archive_and_prunes_all_parts_of_evicted_genera
         downloaded.extend(chunk.unwrap());
     }
     assert_eq!(downloaded, b"fourth generation");
+    let mut mismatched = fourth.clone();
+    mismatched.sha256 = "0".repeat(64);
+    assert!(matches!(
+        layer2_core::sandbox::HierarchyReadStore::read_snapshot_archive(
+            &store,
+            &current.id,
+            &mismatched
+        )
+        .await,
+        Err(layer2_core::sandbox::store::SandboxStoreError::Corrupt(_)),
+    ));
     store
         .checkpoint_objects
         .cleanup_due(std::time::SystemTime::now())
@@ -320,7 +326,7 @@ async fn cleanup_reclaims_legacy_deleted_snapshots_without_purging_retained_reco
     let live = stored_checkpoint(&store, &active, 1, b"live snapshot").await;
     let old_key = object_key(&store, &retired, &first.object_reference).await;
     let latest_key = object_key(&store, &retired, &second.object_reference).await;
-    round_trip(
+    let missing = seed_legacy_archive(
         &store.checkpoint_objects,
         "sbx_missing_parent",
         b"unclassified archive",
@@ -351,21 +357,19 @@ async fn cleanup_reclaims_legacy_deleted_snapshots_without_purging_retained_reco
         .unwrap()
         .is_none());
     assert_eq!(
-        round_trip(
-            &store.checkpoint_objects,
-            "sbx_missing_parent",
-            b"unclassified archive"
+        bytes(
+            store
+                .checkpoint_objects
+                .for_sandbox("sbx_missing_parent")
+                .unwrap()
+                .download(&missing.object_reference)
+                .await
+                .unwrap()
         )
-        .await,
+        .await
+        .unwrap(),
         b"unclassified archive"
     );
-    assert!(store
-        .checkpoint_objects
-        .for_snapshot_export(retired.id.as_str(), 2, 1)
-        .unwrap()
-        .upload(upload(b"late publication".to_vec()))
-        .await
-        .is_err());
     assert_eq!(store.checkpoint_objects.cleanup_due(now).await.unwrap(), 0);
     client.database(&database).drop().await.unwrap();
 }

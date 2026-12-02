@@ -18,7 +18,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     AgentOperationService, CreateSandbox, DurableAgentUpdateRecorder, InMemorySandboxStore,
     Sandbox, SandboxEventKind, SandboxOrigin, SandboxPolicy, SandboxPolicySource,
-    SandboxReviveCause, SandboxRotationIdentity, SandboxService, SandboxStatus, SandboxWorkState,
+    SandboxReviveCause, SandboxService, SandboxStatus, SandboxWorkState,
 };
 use layer2_core::{
     rfc3339_at, seconds_from_rfc3339, Authorization, Caller, Capability, SandboxId,
@@ -35,16 +35,11 @@ use crate::auth::persistence::SecretValue;
 use super::credential::{CredentialError, CredentialMaterial, SandboxCredentialController};
 use super::live_agents::LiveAgentRegistry;
 use super::worker::{
-    LiveAgentStopper, ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker,
-    SandboxWorkerConfig, SandboxWorkerDependencies, CREDENTIAL_EXPIRY_MARGIN,
-    CREDENTIAL_ROTATION_AGE,
+    ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker, SandboxWorkerConfig,
+    SandboxWorkerDependencies, CREDENTIAL_EXPIRY_MARGIN, CREDENTIAL_ROTATION_AGE,
 };
 
-mod background_checkpoint_tests;
 mod binding_tests;
-mod checkpoint_consistency_tests;
-mod checkpoint_lease_tests;
-mod checkpoint_maintenance_tests;
 mod execution_tests;
 mod funding_tests;
 mod home_restore_reader_tests;
@@ -60,9 +55,7 @@ mod native_pool_tests;
 mod native_suspension_tests;
 pub(crate) use native_suspension_tests::exercise_native_retirement_finality;
 pub(crate) use native_suspension_tests::exercise_runtime_update_reopen_http;
-pub(crate) use native_suspension_tests::{
-    restart_retirement_capture_fixture, restart_retirement_fixture,
-};
+pub(crate) use native_suspension_tests::restart_retirement_capture_fixture;
 mod owned_reopen_tests;
 mod pause_cancellation_tests;
 mod provided_credential_tests;
@@ -133,10 +126,9 @@ impl SandboxPolicySource for MutablePolicy {
 
 mod credential_fixture;
 pub(crate) use credential_fixture::MemoryCredentials;
-use credential_fixture::*;
 pub(super) mod harness;
+pub(crate) use harness::WorkspaceRecorder;
 use harness::*;
-pub(crate) use harness::{AgentStopRecorder, WorkspaceRecorder};
 mod profile_fixtures;
 pub(crate) use profile_fixtures::seed_sandbox_profile_with_capacity;
 use profile_fixtures::*;

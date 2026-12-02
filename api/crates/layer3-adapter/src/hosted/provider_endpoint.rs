@@ -175,6 +175,10 @@ impl RuntimeEndpoint {
         self.with_path(&["runtime", "control"], false)
     }
 
+    pub(super) fn open_notice(&self) -> crate::Result<Url> {
+        self.with_path(&["runtime", "agents", "open-notice"], false)
+    }
+
     pub(super) fn v4_mutation(&self, mutation: &super::HostedMutation) -> crate::Result<Url> {
         use super::HostedMutation::*;
         use crate::wire::v4::{

@@ -7,6 +7,8 @@ use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{doc, Document};
 
+const STARTUP_PROMPT: &str = "Wait for input";
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary() {
@@ -79,7 +81,7 @@ pub(super) async fn pending_startup_command(
     let harness = &fixture.harness;
     configure_funding(&fixture.database, &harness.workspace.owner).await;
     let agent = harness
-        .admit_with_first_message(key, vec![], Some("Wait for input"))
+        .admit_with_first_message(key, vec![], Some(STARTUP_PROMPT))
         .await;
     let command = fixture
         .database
@@ -116,6 +118,7 @@ async fn failed_open_settles_the_undispatched_first_message_and_retains_creation
     let failed = harness.stored(&agent.id).await;
     assert_eq!(failed.status, AgentStatus::Failed);
     assert!(failed.failure.is_some());
+    assert_eq!(receiver.count(ReceiverEffect::Purge), 1);
     let settled = harness
         .store
         .get_command(&command_id)
@@ -131,7 +134,7 @@ async fn failed_open_settles_the_undispatched_first_message_and_retains_creation
     assert!(harness.backend.prompt_acceptances().is_empty());
     let replay = harness
         .store
-        .admit_agent_reusing_profile(AgentAdmission {
+        .admit_agent(AgentAdmission {
             binding: None,
             created_by: None,
             owner: agent.owner.clone(),
@@ -141,7 +144,10 @@ async fn failed_open_settles_the_undispatched_first_message_and_retains_creation
             profile: agent.profile.clone(),
             capabilities: agent.capabilities.clone(),
             title: None,
-            first_message: agent.conversation.first_message.clone(),
+            first_message: Some(
+                FirstMessageRecord::new(&agent.creation_key, STARTUP_PROMPT, &agent.created_at)
+                    .unwrap(),
+            ),
             origin: agent.origin.clone(),
             creation_key: agent.creation_key.clone(),
             event_at: agent.created_at.clone(),
@@ -242,7 +248,7 @@ async fn unavailable_open_keeps_the_first_message_queued_until_successful_retry(
         .iter()
         .filter_map(|request| match request {
             layer3_adapter::hosted::HostedMutation::OpenComplete(_) => {
-                Some(super::ledger_hold_tests::request_identity(&request))
+                Some(super::ledger_hold_tests::request_identity(request))
             }
             _ => None,
         })

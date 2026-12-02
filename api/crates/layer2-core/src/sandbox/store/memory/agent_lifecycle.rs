@@ -2,13 +2,13 @@ use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::store::{
-    apply_agent_sign_in, validate_agent_cleanup_capacity_log_with_retry,
-    validate_agent_work_mutation_with_sandbox, AgentAdmission, AgentConnectionRecoveryCandidate,
-    AgentStartupClaim, AgentStartupPublication, AgentStartupReady, AgentWorkClaimError,
-    AgentWorkDiscovery, AgentWorkMutation, AgentWorkerStore, PendingAgentWork,
+    AgentAdmission, AgentConnectionRecoveryCandidate, AgentStartupClaim, AgentStartupPublication,
+    AgentStartupReady, AgentWorkClaimError, AgentWorkDiscovery, AgentWorkMutation,
+    AgentWorkerStore, PendingAgentWork,
 };
 use crate::sandbox::{AgentStatus, WorkspaceStatus};
 
+mod commit;
 pub(super) mod startup;
 
 fn due_control<'a>(agent: &'a Agent, now: &str, now_ms: i64) -> Option<&'a ActiveOpLease> {
@@ -39,7 +39,9 @@ fn work_time_ms(now: &str) -> Result<i64, SandboxStoreError> {
     crate::seconds_from_rfc3339(now)
         .and_then(|seconds| i64::try_from(seconds).ok())
         .and_then(|seconds| seconds.checked_mul(1_000))
-        .ok_or_else(|| SandboxStoreError::InvalidTransaction("invalid Agent work time".into()))
+        .ok_or(SandboxStoreError::InvalidTransaction(
+            "invalid Agent work time",
+        ))
 }
 
 pub(super) fn verify_startup_replay(
@@ -72,9 +74,17 @@ pub(super) fn verify_startup_replay(
     }
     if let Some(first) = &startup.first_command {
         let id = &first.record.receipt.envelope.command_id;
-        if state.agent_commands.get(id).map(|command| &command.receipt)
-            != Some(&first.record.receipt)
-        {
+        let exact = state.agent_commands.get(id).is_some_and(|command| {
+            command.receipt == first.record.receipt
+                && first.interruption.as_ref().is_none_or(|interruption| {
+                    command.status == crate::sandbox::agent_io::AgentResponseStatus::Cancelled
+                        && state
+                            .agents
+                            .get(agent)
+                            .is_some_and(|agent| interruption.matches(agent))
+                })
+        });
+        if !exact {
             return Err(SandboxStoreError::Corrupt(
                 "startup command custody disagrees with admission".into(),
             ));
@@ -263,6 +273,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
             if !receiver_matches
                 || !startup::lease_matches(lease, &claim.lease)
                 || lease.lease_until_ms <= now
+                || lease.deadline_at_ms <= now
             {
                 return None;
             }
@@ -270,6 +281,26 @@ impl AgentWorkerStore for InMemorySandboxStore {
                 *lease = (expected == &*lease).then(|| lease.renew(now)).flatten()?;
             }
             Some(lease.clone())
+        })())
+    }
+
+    async fn startup_recovery_custody(
+        &self,
+        claim: &AgentStartupClaim,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        let state = self.lock();
+        Ok((|| {
+            if !startup::current_hierarchy(&state, claim) {
+                return None;
+            }
+            let custody = state.agent_startup.get(&claim.agent.id)?;
+            let lease = custody.lease.as_ref()?;
+            let now = startup::millis(std::time::SystemTime::now());
+            (lease.op_kind == MajorOpKind::StartAgent
+                && custody.receiver_matches(claim)
+                && startup::same_custody(lease, &claim.lease)
+                && lease.lease_until_ms > now)
+                .then(|| lease.clone())
         })())
     }
 
@@ -373,7 +404,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let now_ms = work_time_ms(&now)?;
         if holder.trim().is_empty() || holder == "unclaimed" {
             return Err(SandboxStoreError::InvalidTransaction(
-                "invalid Agent work holder".into(),
+                "invalid Agent work holder",
             ));
         }
         let mut state = self.lock();
@@ -448,160 +479,4 @@ impl AgentWorkerStore for InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         self.commit_work(retry.mutation, Some(&retry.marker), None)
     }
-}
-
-impl InMemorySandboxStore {
-    fn commit_work(
-        &self,
-        mutation: AgentWorkMutation,
-        marker: Option<&AgentLogEntry>,
-        skill_guard: Option<&crate::sandbox::store::AgentSkillResultGuard>,
-    ) -> Result<(), SandboxStoreError> {
-        if mutation.agent_logs.len() > MAX_AGENT_LOG_BATCH_SIZE {
-            return Err(SandboxStoreError::AgentLogCapacityExceeded);
-        }
-        let mut state = self.lock();
-        let mut candidate = state.clone();
-        validate_mutation(&candidate, &mutation, marker)?;
-
-        let current = candidate
-            .agents
-            .get(&mutation.agent.id)
-            .ok_or(SandboxStoreError::NotFound)?;
-        let sandbox = candidate
-            .sandboxes
-            .get(&current.sandbox_id)
-            .ok_or(SandboxStoreError::NotFound)?;
-        let needs_guard =
-            crate::sandbox::store::requires_agent_skill_result_guard(current, &mutation);
-        if needs_guard != skill_guard.is_some() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if let Some(guard) = skill_guard {
-            guard.validate(
-                current,
-                sandbox,
-                candidate
-                    .workspaces
-                    .get(&current.workspace_id)
-                    .ok_or(SandboxStoreError::NotFound)?,
-                candidate
-                    .worktrees
-                    .get(&current.worktree_id)
-                    .ok_or(SandboxStoreError::NotFound)?,
-            )?;
-        }
-        if let Some(next) = apply_agent_sign_in(sandbox, current, &mutation)? {
-            candidate.sandboxes.insert(next.id.clone(), next);
-        }
-
-        let agent_id = mutation.agent.id.clone();
-        let sandbox_id = mutation.agent.sandbox_id.clone();
-        if let Some(checkpoint) = candidate.agent_message_checkpoints.get(&agent_id) {
-            let current = candidate
-                .agents
-                .get(&agent_id)
-                .ok_or(SandboxStoreError::NotFound)?;
-            if let Some(carried) = checkpoint.advance(current, &mutation.agent) {
-                candidate
-                    .agent_message_checkpoints
-                    .insert(agent_id.clone(), carried);
-            }
-        }
-        save_record!(
-            candidate,
-            agents,
-            agent_id.clone(),
-            mutation.expected_agent_revision,
-            mutation.agent
-        )?;
-        if let Some(versioned) = mutation.worktree {
-            let worktree_id = versioned.worktree.id.clone();
-            save_record!(
-                candidate,
-                worktrees,
-                worktree_id,
-                versioned.expected_revision,
-                versioned.worktree
-            )?;
-        }
-        for kind in mutation.agent_logs {
-            append_agent_log(
-                &mut candidate,
-                &agent_id,
-                mutation.appended_at.clone(),
-                kind,
-            )?;
-        }
-        if let Some(kind) = mutation.sandbox_event {
-            append_sandbox_event(&mut candidate, &sandbox_id, mutation.appended_at, kind)?;
-        }
-        *state = candidate;
-        Ok(())
-    }
-}
-
-fn validate_mutation(
-    state: &State,
-    mutation: &AgentWorkMutation,
-    marker: Option<&AgentLogEntry>,
-) -> Result<(), SandboxStoreError> {
-    let current = state
-        .agents
-        .get(&mutation.agent.id)
-        .ok_or(SandboxStoreError::NotFound)?;
-    validate_agent_cleanup_capacity_log_with_retry(
-        current,
-        mutation,
-        state
-            .agent_logs
-            .get(&current.id)
-            .and_then(|entries| entries.last()),
-        marker,
-    )?;
-    let current_worktree = state
-        .worktrees
-        .get(&current.worktree_id)
-        .ok_or(SandboxStoreError::NotFound)?;
-    let actual_last_seq = state
-        .agent_logs
-        .get(&mutation.agent.id)
-        .and_then(|entries| entries.last())
-        .map_or(0, |entry| entry.seq);
-    let sandbox = state
-        .sandboxes
-        .get(&current.sandbox_id)
-        .ok_or(SandboxStoreError::NotFound)?;
-    let workspace = state
-        .workspaces
-        .get(&current.workspace_id)
-        .ok_or(SandboxStoreError::NotFound)?;
-    crate::sandbox::store::validate_agent_workspace_binding(current, mutation, sandbox, workspace)?;
-    validate_agent_work_mutation_with_sandbox(
-        current,
-        current_worktree,
-        actual_last_seq,
-        mutation,
-        sandbox,
-    )
-}
-
-fn append_agent_log(
-    state: &mut State,
-    agent_id: &AgentId,
-    appended_at: String,
-    kind: AgentLogKind,
-) -> Result<(), SandboxStoreError> {
-    let log = state.agent_logs.entry(agent_id.clone()).or_default();
-    let seq = u64::try_from(log.len())
-        .map_err(|_| SandboxStoreError::SequenceConflict)?
-        .checked_add(1)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-    log.push(AgentLogEntry {
-        agent_id: agent_id.clone(),
-        seq,
-        appended_at,
-        kind,
-    });
-    Ok(())
 }

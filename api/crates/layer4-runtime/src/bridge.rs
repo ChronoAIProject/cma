@@ -197,6 +197,7 @@ impl Bridge {
                 stale_turn: stale_turn.clone(),
                 diagnostics: open_diagnostics.clone(),
                 startup: startup.clone(),
+                input: input.clone(),
             },
         );
         observation::spawn_diagnostics(stderr, open_diagnostics);

@@ -9,7 +9,7 @@ async fn response_admission_reads_durable_open_before_ready_publication_without_
         claim_memory_startup, memory_startup_receipt,
     };
     use tower::ServiceExt;
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = harness.admit("response-before-ready", vec![]).await;
     let claim = claim_memory_startup(&harness, &agent).await;
     let receipt = memory_startup_receipt(&harness, &claim).await;

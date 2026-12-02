@@ -12,6 +12,8 @@ use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::PreparedAgentOpenContext;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorktreeStatus};
 
+mod title_history;
+
 pub(in crate::store) struct StartupHierarchy {
     pub sandbox: Sandbox,
     pub sandbox_fence: Option<u64>,
@@ -291,10 +293,8 @@ pub(in crate::store) async fn verify_startup_source(
             {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
         ]},
     };
-    // Compare the durable Agent fields here. The operation check below
-    // independently allows a renewal to extend the writer's lease expiry.
-    if record_bson(&current).map_err(invalid)? != record_bson(&claim.agent).map_err(invalid)?
-        || current.requested_stop_reason.is_some()
+    // Numbered operation custody permits renewals independently of Agent writes.
+    if current.requested_stop_reason.is_some()
         || store
             .agents
             .find_one(now_filter)
@@ -313,6 +313,21 @@ pub(in crate::store) async fn verify_startup_source(
         || row.get("startup_receiver_epoch")
             != Some(&record_bson(&claim.receiver_epoch).map_err(invalid)?)
     {
+        return Ok(StartupSource::Refused(StartupOutcome::Superseded));
+    }
+    let record_matches = crate::store::agent_log_segments::startup_failure::matches_startup_record(
+        &row, &current, claim,
+    )
+    .map_err(invalid)?
+        || Box::pin(title_history::matches(
+            store,
+            &row,
+            &current,
+            &claim.agent,
+            session,
+        ))
+        .await?;
+    if !record_matches {
         return Ok(StartupSource::Refused(StartupOutcome::Superseded));
     }
     let first = match first_message::command_witness(store, &row, &current, session).await {
@@ -374,9 +389,11 @@ pub(super) fn same_startup_parents(
         && sandbox.created_at == claim.sandbox.created_at
         && sandbox.runtime.is_some()
         && sandbox.runtime == claim.sandbox.runtime
+        && sandbox.lifecycle.home == claim.sandbox.lifecycle.home
         && sandbox.lifecycle.runtime_generation_high_water
             == claim.sandbox.lifecycle.runtime_generation_high_water
         && workspace.id == claim.workspace.id
+        && workspace.name == claim.workspace.name
         && workspace.created_at == claim.workspace.created_at
         && workspace.resolved_commit == claim.workspace.resolved_commit
         && hierarchy.sandbox_fence == claim.sandbox_fence
@@ -390,7 +407,7 @@ pub(super) fn startup_write_filter(
     Ok(doc! {
         "_id": claim.agent.id.as_str(),
         "status": "starting",
-        "revision": i64::try_from(claim.agent.revision).map_err(invalid)?,
+        "revision": row.get("revision").ok_or_else(|| invalid("missing Agent revision"))?,
         "op_lease": row.get_document("op_lease").map_err(invalid)?,
         "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
         "$expr": {"$and": [

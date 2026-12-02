@@ -235,6 +235,26 @@ impl From<v4::ControlResponse> for HostedMutationReceipt {
 /// Runtime control-link implementation paired with the provider lifecycle.
 #[async_trait::async_trait]
 pub trait HostedControlTransport: Send + Sync {
+    async fn challenge_sandbox_owner(
+        &self,
+        _handle: &RuntimeHandle,
+        _owner: &crate::owner_protocol::SandboxTransportOwner,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
+        Err(crate::AdapterError::Unsupported(
+            "Sandbox ownership exchange is unavailable".into(),
+        ))
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        _handle: &RuntimeHandle,
+        _confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+        Err(crate::AdapterError::Unsupported(
+            "Sandbox ownership exchange is unavailable".into(),
+        ))
+    }
+
     async fn probe_retirement_receiver(
         &self,
         _handle: &RuntimeHandle,
@@ -311,6 +331,16 @@ pub trait HostedControlTransport: Send + Sync {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> crate::Result<ResponseFrame>;
+
+    async fn read_open_agent_notice(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        Err(crate::AdapterError::Unsupported(
+            "pre-Ready Open notices are unavailable".into(),
+        ))
+    }
 
     async fn exchange_mutation(
         &self,

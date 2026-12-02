@@ -402,8 +402,7 @@ impl HostedBackend for NativeBackend {
     ) -> layer3_adapter::Result<ConversationChannel> {
         self.attach_typed_agent(
             handle,
-            slot,
-            authority_fence,
+            (slot, authority_fence),
             conversation_id,
             worktree_path,
             settings,

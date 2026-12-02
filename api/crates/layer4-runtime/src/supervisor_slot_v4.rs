@@ -21,6 +21,9 @@ use crate::workspace_removal_paths::{self, Presence};
 #[cfg(target_os = "linux")]
 use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 
+#[path = "supervisor_slot_open_notice.rs"]
+mod open_notice;
+
 const OPEN_TIMEOUT: Duration = Duration::from_secs(55);
 const REOPEN_TIMEOUT: Duration = Duration::from_secs(40);
 #[cfg(target_os = "linux")]
@@ -30,6 +33,7 @@ pub(in crate::supervisor) struct SlotProcess {
     pub launch: AgentLaunch,
     pub bridge: Arc<Bridge>,
     confirmed: OnceLock<ConversationId>,
+    opening: OnceLock<MutationPermit>,
     published_operation: Mutex<Option<String>>,
     sealed: AtomicBool,
     #[cfg(target_os = "linux")]
@@ -52,6 +56,7 @@ impl SlotProcess {
             launch,
             bridge,
             confirmed: OnceLock::new(),
+            opening: OnceLock::new(),
             published_operation: Mutex::new(None),
             sealed: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
@@ -435,6 +440,9 @@ impl Supervisor {
             );
             process
         };
+        if conversation.is_none() {
+            let _ = process.opening.set(permit.clone());
+        }
         let confirmed = match process.confirm(conversation).await {
             Ok(confirmed) => confirmed,
             Err(error) => {

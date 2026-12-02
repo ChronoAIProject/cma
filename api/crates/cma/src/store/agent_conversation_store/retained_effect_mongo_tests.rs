@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::binding_lifecycle_test_support::{
-    drain_connection_output, drain_reopen_output, spawn_update_task, LiveAgentAttachmentIdentity,
+    drain_reopen_output, spawn_update_task, LiveAgentAttachmentIdentity,
 };
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{insert_agent, ready_agent};
@@ -283,14 +283,25 @@ async fn admitted_retained_effect_commits_retries_and_acks_across_live_connectio
         .iter()
         .any(|entry| matches!(entry.kind, AgentLogKind::TurnCompleted { turn_sequence } if turn_sequence == turn)));
 
-    // 2. Connection output drain (agent_worker/connection_output.rs): retry + durable commit + ACK.
+    // 2. Quiet output on a Ready Agent must survive a retry before acknowledgement.
     let (_parent2, ready) = fixture(&store, "sbx_retained_conn").await;
     let ready_native = ready.conversation.conversation_id.clone().unwrap();
     let conn_stream = uuid::Uuid::new_v4().to_string();
     let conn_recorder =
         TransientOnceRecorder::new(DurableAgentUpdateRecorder::new(store.clone()), 1);
-    let (conn_tx, mut conn_rx) = mpsc::channel(4);
+    let (activate, activated) = tokio::sync::oneshot::channel();
+    let (conn_tx, conn_rx) = mpsc::channel(4);
     let (conn_ack_tx, mut conn_ack_rx) = mpsc::channel(4);
+    let task = spawn_update_task(Weak::new(), activated, conn_rx, conn_recorder.clone());
+    activate
+        .send(LiveAgentAttachmentIdentity {
+            agent_id: ready.id.clone(),
+            conversation_id: ready_native.clone(),
+            runtime_generation: ready.conversation.runtime_generation.unwrap(),
+            authority_fence: 1,
+            nonce: 1,
+        })
+        .unwrap();
     conn_tx
         .send(admitted_frame(
             &policy,
@@ -302,29 +313,12 @@ async fn admitted_retained_effect_commits_retries_and_acks_across_live_connectio
         ))
         .await
         .unwrap();
-    let (finish_conn, conn_finished) = tokio::sync::oneshot::channel();
-    let waiter = tokio::spawn(async move {
-        let acked = tokio::time::timeout(Duration::from_secs(10), conn_ack_rx.recv())
-            .await
-            .expect("connection output ACKed after retry")
-            .unwrap();
-        assert_eq!(acked.cursor, 1);
-        finish_conn.send(()).unwrap();
-    });
-    drain_connection_output(
-        async {
-            conn_finished.await.unwrap();
-            Ok(())
-        },
-        &mut conn_rx,
-        conn_recorder.as_ref(),
-        &ready.id,
-        1,
-        &ready_native,
-    )
-    .await
-    .unwrap();
-    waiter.await.unwrap();
+    let acked = tokio::time::timeout(Duration::from_secs(10), conn_ack_rx.recv())
+        .await
+        .expect("connection output ACKed after retry")
+        .unwrap();
+    assert_eq!(acked.cursor, 1);
+    task.abort();
     assert!(conn_recorder.failed_once.load(Ordering::SeqCst));
     assert_eq!(
         store

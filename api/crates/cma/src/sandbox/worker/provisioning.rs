@@ -3,12 +3,45 @@
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::SandboxStoreError;
 
-use super::fenced_timeout::{ExecError, OperationContext, QuiescenceProof};
+use super::fenced_timeout::{
+    ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+};
 use super::native_create::CreateRollbackReceipt;
 use super::SandboxWorker;
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
+    /// A cold create can complete rollback locally if R1 closed dispatch
+    /// before a provider request was possible.
+    pub(crate) async fn fence_create_allocation(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+    ) -> Result<Option<QuiescenceProof>, ExecError> {
+        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
+            || !store.confirm_undispatched_create_rollback(ctx).await?
+        {
+            // Prepared or dispatched compute requires positive provider
+            // finality. An inventory miss cannot exclude an in-flight create.
+            return Ok(None);
+        }
+        let evidence = QuiescenceEvidence::Allocation {
+            authority: QuiescenceAuthority {
+                action_key: ctx.quiescence_key().to_string(),
+                runtime_generation: ctx.runtime_generation,
+                owner_member: ctx.lease.owner_member.clone(),
+                owner_epoch: ctx.owner_epoch,
+            },
+            target: ctx.quiescence_target.clone(),
+            late_requests_fenced: true,
+            inventory_complete: true,
+            surviving_pods: 0,
+        };
+        QuiescenceProof::confirm(ctx, evidence)
+            .map(Some)
+            .ok_or(ExecError::MismatchedProof)
+    }
+
     /// Qualify the storage allocation after the provider has fenced compute.
     /// A lost home-prepare reply is recoverable from the original storage scope.
     pub(crate) async fn capture_create_rollback(

@@ -58,7 +58,7 @@ async fn budget_cancel_requires_current_attachment_and_rechecked_turn_before_wri
             authority_fence: 1,
             manager_authority: None,
             capabilities: layer2_core::RuntimeCapabilities::default(),
-            input: super::super::AttachmentInput::Connected {
+            input: super::super::AttachmentInput {
                 input: input.clone(),
                 activation: None,
             },
@@ -149,18 +149,6 @@ async fn exhausted_recovery_waits_for_publication_before_interrupting() {
     };
     let recorder = Arc::new(Recorder(Mutex::new(Ok(Some(stop)))));
     let (_send, received) = tokio::sync::mpsc::channel(1);
-    let recovery = registry
-        .begin_recovery(
-            &target,
-            2,
-            layer2_core::RuntimeCapabilities::default(),
-            received,
-            recorder,
-        )
-        .unwrap();
-    tokio::task::yield_now().await;
-    tokio::time::advance(Duration::from_secs(2)).await;
-    tokio::task::yield_now().await;
     let (cancel, mut cancelled) = tokio::sync::mpsc::channel(1);
     let input = ConversationInputSender::spawn(1, move |input| {
         let cancel = cancel.clone();
@@ -170,7 +158,25 @@ async fn exhausted_recovery_waits_for_publication_before_interrupting() {
             Ok(())
         }
     });
-    let attachment = recovery.finish(input).unwrap();
+    let attachment = registry
+        .attach(
+            target.agent_id.clone(),
+            target.conversation_id.clone(),
+            target.runtime_generation,
+            2,
+            layer2_core::RuntimeCapabilities::default(),
+            input,
+            received,
+            recorder,
+        )
+        .unwrap();
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(2)).await;
+    tokio::task::yield_now().await;
+    assert!(matches!(
+        cancelled.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
     registry.publish_and_activate(&attachment).unwrap();
     tokio::time::timeout(Duration::from_secs(3), cancelled.recv())
         .await

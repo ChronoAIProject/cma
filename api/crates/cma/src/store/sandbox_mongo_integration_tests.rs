@@ -25,7 +25,7 @@ use layer2_core::sandbox::store::{
     WorkspaceAdmissionStore, WorkspaceStore, WorkspaceWorkerStore, WorktreeStore, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::{
-    Agent, AgentEffect, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
+    Agent, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
     AgentWorkReceipt, AgentWorkState, ConversationState, CreateWorkspace, Sandbox,
     SandboxCredentialAuthority, SandboxCredentialState, SandboxEvent, SandboxEventKind,
     SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
@@ -49,7 +49,6 @@ use super::agent_control_receipt::{
     read_control_receipts, ControlOperation, ControlRequest, DELETE_RECEIPT_FIELD,
     STOP_RECEIPT_FIELD,
 };
-use super::agent_control_store::{plan_delete, plan_stop};
 use super::agent_control_transaction::{
     control_snapshot_matches, reconciliation_error, same_agent_incarnation,
 };

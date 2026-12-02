@@ -97,7 +97,6 @@ async fn observe_takeover(
         first_manager.clone(),
         runtime.transport.clone(),
         home.clone(),
-        None,
     );
     let before = first.get_agent(&agent.id).await.unwrap().unwrap();
     let admitted = stored_operation(&first, &agent.id).await;
@@ -181,7 +180,6 @@ async fn observe_takeover(
         second_manager.clone(),
         runtime.transport.clone(),
         home.clone(),
-        None,
     );
     let healthy = ready_conversation_fixture(&standalone, "healthy").await;
     for _ in 0..3 {
@@ -387,13 +385,7 @@ async fn observe_takeover(
             member("first-restarted"),
         )
         .await?;
-        let worker = build_worker(
-            successor.clone(),
-            manager,
-            runtime.transport.clone(),
-            home,
-            None,
-        );
+        let worker = build_worker(successor.clone(), manager, runtime.transport.clone(), home);
         assert!(run_inspection(inspection, &worker, &successor, &agent, "first-restarted").await);
         assert_stop_finality(&successor, &agent.id, admitted.as_ref().unwrap()).await;
         runtime.assert_close_replayed();

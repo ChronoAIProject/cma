@@ -1,4 +1,8 @@
 use super::*;
+use crate::owner_protocol::{
+    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
+    SandboxTransportOwner,
+};
 use crate::wire::v4;
 use crate::{
     desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result,
@@ -10,6 +14,24 @@ impl SandboxAdapter for HostedAdapter {
     fn stale_turn_producer(&self, handle: &RuntimeHandle) -> Option<&dyn StaleTurnProducer> {
         self.backend.stale_turn_producer(handle)
     }
+    async fn challenge_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &SandboxTransportOwner,
+    ) -> Result<SandboxOwnerChallenge> {
+        self.backend.challenge_sandbox_owner(handle, owner).await
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &SandboxOwnerConfirmation,
+    ) -> Result<SandboxOwnerAcknowledgement> {
+        self.backend
+            .confirm_sandbox_owner(handle, confirmation)
+            .await
+    }
+
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         self.backend.startup_binding_headroom(handles)
     }
@@ -302,6 +324,15 @@ impl SandboxAdapter for HostedAdapter {
         request: &v4::PrepareAgentResourcesRequest,
     ) -> Result<v4::PrepareAgentResourcesResponse> {
         agent_resources::prepare(self, handle, request).await
+    }
+
+    async fn read_open_agent_notice(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        self.verify_mutation_target(handle, request).await?;
+        self.backend.read_open_agent_notice(handle, request).await
     }
 
     async fn open_agent_complete(

@@ -21,6 +21,8 @@ use mongodb::options::{ReadConcern, WriteConcern};
 use mongodb::{Client, ClientSession, Collection};
 
 #[cfg(test)]
+mod fixture;
+#[cfg(test)]
 mod fixture_pin;
 mod persistence;
 
@@ -35,6 +37,14 @@ pub(crate) trait AgentStartupWriteCustody: Send + Sync {
         rollback: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<AgentPurgePlan>, SandboxStoreError>;
+
+    async fn publish_open_notice(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        notice: layer3_adapter::wire::v4::OpenAgentSignInNotice,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError>;
 
     async fn schedule_startup_hold(
         &self,
@@ -62,9 +72,7 @@ pub(crate) struct AgentStartupWrites {
     ownership: std::sync::Arc<MongoAgentOwnership>,
 }
 
-pub(in crate::sandbox::agent_worker) trait AgentStartupPersistence:
-    Send + Sync
-{
+pub(in crate::sandbox) trait AgentStartupPersistence: Send + Sync {
     fn scope<'a>(
         &'a self,
         claim: &'a AgentStartupClaim,
@@ -73,12 +81,18 @@ pub(in crate::sandbox::agent_worker) trait AgentStartupPersistence:
 }
 
 #[async_trait::async_trait]
-pub(in crate::sandbox::agent_worker) trait StartupAttemptPersistence:
+pub(in crate::sandbox) trait StartupAttemptPersistence:
     TimeoutPersistence
 {
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError>;
 
     fn observe_startup_hold(&self, retry_not_before_ms: i64);
+
+    async fn publish_open_notice(
+        &self,
+        context: &OperationContext,
+        notice: layer3_adapter::wire::v4::OpenAgentSignInNotice,
+    ) -> Result<Confirmed<()>, SandboxStoreError>;
 
     async fn confirmed_rollback_lease(
         &self,
@@ -210,9 +224,9 @@ struct ScopedTimeout<'a> {
     startup_hold: std::sync::OnceLock<i64>,
 }
 
-pub(in crate::sandbox::agent_worker) struct StartupOpenMaterial {
-    pub(super) originating_fence: u64,
-    pub(super) payload: Option<OpenAgentCompletePayload>,
+pub(in crate::sandbox) struct StartupOpenMaterial {
+    pub(in crate::sandbox) originating_fence: u64,
+    pub(in crate::sandbox) payload: Option<OpenAgentCompletePayload>,
 }
 
 #[derive(Clone, Copy)]
@@ -243,6 +257,31 @@ pub(in crate::sandbox) fn startup_origin_predicate(
     Ok(fields
         .remove("admitted_fence")
         .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})))
+}
+
+fn open_fields_match(row: &Document, witness: &Document) -> bool {
+    ["startup_open_payload", "startup_open_provenance"]
+        .into_iter()
+        .all(|field| {
+            witness
+                .get(field)
+                .is_none_or(|expected| row.get(field) == Some(expected))
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn ambiguous_open_readback_rejects_array_wrapped_fields() {
+    let identity = doc! {
+        "startup_open_payload": {"rt_op_id": "fixture-open"},
+        "startup_open_provenance": {"originating_fence": 1_i64},
+    };
+    assert!(open_fields_match(&identity, &identity));
+    for field in ["startup_open_payload", "startup_open_provenance"] {
+        let mut wrapped = identity.clone();
+        wrapped.insert(field, vec![identity[field].clone()]);
+        assert!(!open_fields_match(&wrapped, &identity), "{field}");
+    }
 }
 
 fn unconfirmed_startup_write() -> SandboxStoreError {
@@ -317,7 +356,7 @@ impl AgentOperationClaim {
         let custody = worker
             .dependencies
             .store
-            .startup_custody(&startup, None)
+            .startup_recovery_custody(&startup)
             .await?;
         if custody.is_none() {
             return Ok(Some(Confirmed::StaleFence));
@@ -404,6 +443,17 @@ impl AgentStartupWriteCustody
                     provenance: reserved.provenance,
                 })
             })
+    }
+
+    async fn publish_open_notice(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        notice: layer3_adapter::wire::v4::OpenAgentSignInNotice,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        self.publish_open_notice(claim, context, notice, scope_is_current)
+            .await
     }
 
     async fn schedule_startup_hold(

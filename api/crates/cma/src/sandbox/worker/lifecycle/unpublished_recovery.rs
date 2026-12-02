@@ -1,12 +1,8 @@
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use layer2_core::{
     rfc3339_at,
-    sandbox::{
-        store::SandboxLifecycleAgentScope,
-        work_retry::{WorkRetryFailure, WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET},
-        Sandbox, SandboxEventKind, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence,
-    },
+    sandbox::{Sandbox, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence},
 };
 use layer3_adapter::{
     AdapterError, RecoveryConversation, RuntimeAdoptionRequest, RuntimeHandle,
@@ -14,9 +10,9 @@ use layer3_adapter::{
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
-use super::super::{support::WorkerFailure, SandboxWorker};
+use super::super::SandboxWorker;
 use super::home_recovery::retained_revive_successor;
-use super::support::{lifecycle_lease, model_error};
+use super::support::model_error;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, OperationResource};
 use crate::store::MongoSandboxStore;
@@ -24,64 +20,11 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::SandboxStatus;
 
 impl SandboxWorker {
-    /// This phase records the provider's durable receipt before the existing
-    /// retained-home lifecycle is allowed to suspend or replace any runtime.
-    pub(super) async fn quiesce_unpublished_runtime(
-        &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let started = Instant::now();
-        let result = self.quiescence_receipt(&sandbox, now).await;
-        let completed = now + started.elapsed();
-        let receipt = match result {
-            Ok(mut receipt) => {
-                receipt.completed_at = rfc3339_at(completed);
-                receipt
-            }
-            Err(error) => {
-                if error == SandboxStoreError::Conflict {
-                    return Err(error);
-                }
-                // The ordinary parked-update transition preserves the admitted
-                // recovery plan, source binding, and any unverified history.
-                let failure = quiescence_failure(&error, sandbox.work.attempts);
-                return self
-                    .handle_lifecycle_failure(sandbox, failure, completed)
-                    .await;
-            }
-        };
-        if !self.lifecycle_state_matches(&sandbox).await? {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
-        let stamp = rfc3339_at(completed);
-        let mut next = sandbox.clone();
-        let event = SandboxEventKind::RuntimeRecoveryQuiesced {
-            receipt: Box::new(receipt.clone()),
-        };
-        next.complete_unpublished_runtime_quiescence(
-            receipt,
-            &lease.holder,
-            lease.fence,
-            stamp.clone(),
-        )
-        .map_err(model_error)?;
-        self.commit_lifecycle_phase(
-            &sandbox,
-            next,
-            vec![],
-            SandboxLifecycleAgentScope::Touched,
-            stamp,
-            vec![event],
-        )
-        .await
-    }
-
     async fn quiescence_receipt(
         &self,
         sandbox: &Sandbox,
         now: SystemTime,
+        custody: Option<(&MongoSandboxStore, &OperationContext)>,
     ) -> Result<SandboxUnpublishedRecoveryQuiescence, SandboxStoreError> {
         let state = sandbox
             .lifecycle
@@ -95,6 +38,9 @@ impl SandboxWorker {
         let proof = &state.proof;
         if proof.boot_id.is_none() {
             let request = self.nonexecuting_recovery_request(sandbox).await?;
+            if let Some((store, ctx)) = custody {
+                confirm_quiescence_claim(store, ctx).await?;
+            }
             self.dependencies
                 .adapter
                 .runtime_recovery()
@@ -141,6 +87,9 @@ impl SandboxWorker {
         .map_err(|error| observed_recovery_failure(sandbox, error))?;
         if !self.lifecycle_state_matches(sandbox).await? {
             return Err(SandboxStoreError::Conflict);
+        }
+        if let Some((store, ctx)) = custody {
+            confirm_quiescence_claim(store, ctx).await?;
         }
         let evidence = self
             .dependencies
@@ -214,6 +163,10 @@ impl SandboxWorker {
     }
 }
 
+#[path = "unpublished_recovery_numbered.rs"]
+mod numbered;
+use numbered::confirm_quiescence_claim;
+
 fn unavailable() -> SandboxStoreError {
     SandboxStoreError::Unavailable("original runtime quiescence is incomplete".into())
 }
@@ -235,23 +188,6 @@ fn observed_recovery_failure(sandbox: &Sandbox, error: AdapterError) -> SandboxS
     recovery_failure(error)
 }
 
-fn quiescence_failure(error: &SandboxStoreError, attempts: u32) -> WorkerFailure {
-    let (kind, budget) = if matches!(error, SandboxStoreError::Corrupt(_)) {
-        (WorkRetryFailure::ExternalAction, WORK_RETRY_EXTERNAL_BUDGET)
-    } else {
-        (WorkRetryFailure::Transient, WORK_RETRY_BUDGET)
-    };
-    if attempts >= budget {
-        return WorkerFailure::terminal_validation(
-            "original conversation persistence could not be verified; original runtime and home retained",
-        );
-    }
-    WorkerFailure::retryable(
-        "original conversation persistence is not yet verified; recovery will retry with all data retained",
-    )
-    .with_retry_kind(kind)
-}
-
 // A refused original-history or identity proof uses the smaller retry budget.
 fn recovery_failure(error: AdapterError) -> SandboxStoreError {
     match error {
@@ -266,53 +202,6 @@ fn recovery_failure(error: AdapterError) -> SandboxStoreError {
         _ => SandboxStoreError::Corrupt(
             "original runtime recovery evidence requires external action".into(),
         ),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn work_retry_original_history_refusal_keeps_external_and_transient_failures_distinct() {
-        assert!(matches!(
-            recovery_failure(AdapterError::Rejected("original history refused".into())),
-            SandboxStoreError::Corrupt(_)
-        ));
-        for error in [
-            AdapterError::Unavailable("network".into()),
-            AdapterError::RuntimeLedgerHold("hold".into()),
-        ] {
-            assert!(matches!(
-                recovery_failure(error),
-                SandboxStoreError::Unavailable(_)
-            ));
-        }
-    }
-
-    #[test]
-    fn original_quiescence_retry_budget_ends_in_a_retained_hold() {
-        for (error, budget, kind) in [
-            (
-                recovery_failure(AdapterError::Rejected("fixture refusal".into())),
-                WORK_RETRY_EXTERNAL_BUDGET,
-                WorkRetryFailure::ExternalAction,
-            ),
-            (
-                recovery_failure(AdapterError::Unavailable("fixture timeout".into())),
-                WORK_RETRY_BUDGET,
-                WorkRetryFailure::Transient,
-            ),
-        ] {
-            let retry = quiescence_failure(&error, budget - 1);
-            assert!(retry.is_retryable());
-            assert_eq!(retry.retry_kind(), kind);
-            for attempts in [budget, u32::MAX] {
-                let hold = quiescence_failure(&error, attempts);
-                assert!(!hold.is_retryable());
-                assert_eq!(hold.typed().class, "terminal_validation");
-            }
-        }
     }
 }
 
@@ -473,6 +362,62 @@ impl SandboxWorker {
         {
             Confirmed::Applied(permit) | Confirmed::Replayed(permit) => Ok(permit),
             Confirmed::StaleFence | Confirmed::Superseded => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::numbered::{quiescence_failure, quiescence_failure_kind};
+    use super::*;
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    use layer2_core::sandbox::work_retry::WorkRetryFailure;
+    use layer2_core::sandbox::work_retry::{WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET};
+    use std::time::Duration;
+
+    #[test]
+    fn work_retry_original_history_refusal_keeps_external_and_transient_failures_distinct() {
+        assert!(matches!(
+            recovery_failure(AdapterError::Rejected("original history refused".into())),
+            SandboxStoreError::Corrupt(_)
+        ));
+        for error in [
+            AdapterError::Unavailable("network".into()),
+            AdapterError::RuntimeLedgerHold("hold".into()),
+        ] {
+            assert!(matches!(
+                recovery_failure(error),
+                SandboxStoreError::Unavailable(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn original_quiescence_retry_budget_ends_in_a_retained_hold() {
+        for (error, budget, kind) in [
+            (
+                recovery_failure(AdapterError::Rejected("fixture refusal".into())),
+                WORK_RETRY_EXTERNAL_BUDGET,
+                WorkRetryFailure::ExternalAction,
+            ),
+            (
+                recovery_failure(AdapterError::Unavailable("fixture timeout".into())),
+                WORK_RETRY_BUDGET,
+                WorkRetryFailure::Transient,
+            ),
+        ] {
+            assert_eq!(quiescence_failure_kind(&error), kind);
+            let delay = Duration::from_secs(1);
+            assert!(matches!(
+                quiescence_failure(error.clone(), budget - 1, delay),
+                PhaseBError::RetryAfter(_)
+            ));
+            for attempts in [budget, u32::MAX] {
+                assert!(matches!(
+                    quiescence_failure(error.clone(), attempts, delay),
+                    PhaseBError::Fatal
+                ));
+            }
         }
     }
 }

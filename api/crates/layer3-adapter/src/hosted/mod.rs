@@ -125,7 +125,10 @@ mod cleanup_tests;
 mod recovery_tests;
 
 mod access_tools;
-pub use access_tools::{HostedAccessToolBinding, HostedAccessToolSource};
+pub use access_tools::{
+    with_numbered_access_tool_request, HostedAccessToolBinding, HostedAccessToolSource,
+    NumberedAccessToolOpen,
+};
 
 /// Derive the same permission identity used by the ACP bridge and durable replies.
 /// Runtime observations use this contract rather than inventing an approval ID.

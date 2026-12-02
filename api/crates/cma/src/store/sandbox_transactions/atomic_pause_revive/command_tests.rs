@@ -4,7 +4,6 @@ use crate::store::agent_log_segments::read_format;
 use crate::store::agents::read_agent;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, ready_agent};
 use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::active_pause_fixture;
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentLogStore, SandboxEventStore, SandboxLifecycleCommandStore, SandboxStore,
@@ -317,4 +316,10 @@ async fn retained_pause_command_parks_settled_ready_agents_in_both_log_formats()
         );
     }
     client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn revive_receiver_readback_requires_current_attempt_and_resume_permit() {
+    super::super::dispatch::verify_revive_receiver_readback().await;
 }

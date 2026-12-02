@@ -1,6 +1,6 @@
 //! Bind an admitted retry to the new work fence in the claim transaction.
 use super::*;
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{lifecycle::MajorOpKind, Sandbox};
 
 pub(in crate::store) enum ClaimPark {
     Proceed,
@@ -44,7 +44,7 @@ pub(in crate::store) async fn for_claim(
         || successor.op_kind != incumbent.op_kind
         || successor.originating_fence() != incumbent.originating_fence()
         || successor.deadline_at_ms != incumbent.deadline_at_ms
-        || successor.op_fence <= incumbent.op_fence
+        || successor.op_fence < incumbent.op_fence
         || marker
             .get_document("binding")
             .ok()
@@ -55,6 +55,18 @@ pub(in crate::store) async fn for_claim(
             != parent.runtime.as_ref()
     {
         return Ok(ClaimPark::Proceed);
+    }
+    if successor.op_fence == incumbent.op_fence {
+        return Ok(
+            if matches!(
+                incumbent.op_kind,
+                MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+            ) {
+                ClaimPark::Hold
+            } else {
+                ClaimPark::Proceed
+            },
+        );
     }
     if !marker.get_bool("retry").unwrap_or(false) {
         let Ok(probe_at) = marker.get_datetime("probe_at") else {

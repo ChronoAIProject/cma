@@ -12,12 +12,14 @@ use tokio::sync::mpsc;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_mongo_integration_tests::sandbox;
 
-use super::model::{sha256_hex, ArchiveIdentity, ManifestDoc};
+use super::model::{manifest_document, sha256_hex, ArchiveIdentity, ArchiveState, ManifestDoc};
 use super::MongoCheckpointObjectStore;
 #[path = "channel_retention_tests.rs"]
 mod channel_retention;
 #[path = "deletion_fence_tests.rs"]
 mod deletion_fence_tests;
+#[path = "mongo_integration_tests/frozen_publication.rs"]
+mod frozen_publication;
 #[path = "legacy_history_tests.rs"]
 mod legacy_history_tests;
 
@@ -105,18 +107,33 @@ async fn bytes(download: CheckpointArchiveDownload) -> AdapterResult<Vec<u8>> {
     Ok(result)
 }
 
-async fn round_trip(
+async fn seed_manifest(store: &MongoCheckpointObjectStore, manifest: &ManifestDoc) {
+    store
+        .manifests
+        .insert_one(manifest_document(manifest).unwrap())
+        .await
+        .unwrap();
+}
+
+async fn seed_legacy_archive(
     store: &MongoCheckpointObjectStore,
     sandbox_id: &str,
-    archive: &[u8],
-) -> Vec<u8> {
-    let authority = store.for_snapshot_export(sandbox_id, 1, 1).unwrap();
-    let receipt = authority.upload(upload(archive.to_vec())).await.unwrap();
-    let download = authority.download(&receipt.object_reference).await.unwrap();
-    assert_eq!(download.sha256, receipt.sha256);
-    assert_eq!(download.size_bytes, receipt.size_bytes);
-    bytes(download).await.unwrap()
+    bytes: &[u8],
+) -> ManifestDoc {
+    let (reference, sha256) = sealed(bytes);
+    let identity = ArchiveIdentity::from_input(reference, sha256, bytes.len() as u64).unwrap();
+    let mut manifest = ManifestDoc::new(sandbox_id, &identity, DateTime::now());
+    manifest.state = ArchiveState::Published;
+    manifest.upload_confirmed = true;
+    store
+        .objects
+        .upload(&manifest.object_key, upload(bytes.to_vec()))
+        .await
+        .unwrap();
+    seed_manifest(store, &manifest).await;
+    manifest
 }
+
 fn active_sandbox(id: &str) -> Sandbox {
     let mut value = sandbox(id);
     value.runtime = Some(RuntimeBinding {
@@ -148,18 +165,20 @@ async fn stored_checkpoint(
     epoch: u64,
     bytes: &[u8],
 ) -> SandboxCheckpointRef {
-    let receipt = store
-        .checkpoint_objects
-        .for_snapshot_export(sandbox.id.as_str(), epoch, 1)
-        .unwrap()
-        .upload(upload(bytes.to_vec()))
+    let objects = &store.checkpoint_objects;
+    let (reference, _) = sealed(bytes);
+    let manifest = match super::model::find_manifest(objects, sandbox.id.as_str(), &reference)
         .await
-        .unwrap();
+        .unwrap()
+    {
+        Some(existing) => existing,
+        None => seed_legacy_archive(objects, sandbox.id.as_str(), bytes).await,
+    };
     SandboxCheckpointRef::seal(
         &CheckpointReceipt {
             epoch,
-            object_reference: receipt.object_reference,
-            sha256: receipt.sha256,
+            object_reference: manifest.object_reference,
+            sha256: manifest.sha256,
             writers: WriterState::Held,
         },
         &[],
@@ -173,28 +192,10 @@ async fn publish(
     current: &mut Sandbox,
     checkpoint: SandboxCheckpointRef,
 ) {
-    *current = publish_result(store, current, checkpoint).await.unwrap();
-}
-
-async fn publish_result(
-    store: &MongoSandboxStore,
-    current: &Sandbox,
-    checkpoint: SandboxCheckpointRef,
-) -> Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
-    let mut next = current.clone();
-    next.publish_opportunistic_checkpoint(checkpoint.clone(), "2026-09-05T00:00:00Z".into())
-        .unwrap();
-    store
-        .publish_sandbox_checkpoint(SandboxCheckpointMutation {
-            guard: SandboxMutationGuard::capture(current),
-            agents: Vec::new(),
-            nonblocking: false,
-            checkpoint,
-            sandbox: next.clone(),
-            appended_at: "2026-09-05T00:00:00Z".into(),
-        })
-        .await?;
-    Ok(next)
+    let mutation = frozen_publication::prepare(store, current, checkpoint).await;
+    let next = mutation.sandbox.clone();
+    store.publish_sandbox_checkpoint(mutation).await.unwrap();
+    *current = next;
 }
 
 async fn object_key(store: &MongoSandboxStore, sandbox: &Sandbox, reference: &str) -> String {

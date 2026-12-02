@@ -28,7 +28,6 @@ pub(crate) mod capture;
 mod child_write;
 mod parent_write;
 pub(super) use parent_write::preserve_custody;
-mod reconciliation;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
@@ -65,9 +64,11 @@ pub(in crate::store) async fn advance_past_migrated_debt(
         let Some(occupied) = occupied else {
             return Ok(lease);
         };
-        let proof = has_predecessor
-            .then(|| doc! { "$push": { "retirement_preemption.reserved_debts": occupied } })
-            .unwrap_or_default();
+        let proof = if has_predecessor {
+            doc! { "$push": { "retirement_preemption.reserved_debts": occupied } }
+        } else {
+            Document::default()
+        };
         let encoded =
             mongodb::bson::serialize_to_document(&lease).map_err(transaction::child_error)?;
         let reserved = transaction::preempt_resource(
@@ -115,7 +116,6 @@ pub(in crate::store) async fn seal_children_and_inventory(
 
 pub(super) const OBSERVATION: &str = "native_retirement_receiver_v1";
 const CHILD_WRITE_FENCE: &str = "native_retirement_writer_fence";
-const WORKSPACE_ADMISSION_FENCE: &str = "workspace_admission_fence";
 
 pub(crate) type RetirementFences = [Option<i64>; 2];
 

@@ -1,51 +1,108 @@
-use super::*;
-use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
-use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use super::{receiver_fixture::RetryStopBackend, *};
 
-struct RetryStopBackend(InMemoryHostedBackend);
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn public_paused_delete_accepts_positive_bson_integer_fences() {
+    use super::{
+        boundaries::{assert_paused_tombstones, seed_paused_delete_parent},
+        ScopedDeleteFixture,
+    };
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use axum::http::StatusCode;
+    use mongodb::bson::{Bson, Document};
 
-#[async_trait::async_trait]
-impl HostedBackend for RetryStopBackend {
-    async fn provision(
-        &self,
-        request: ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<RuntimeHandle> {
-        self.0.provision(request).await
-    }
+    for (fence, expected) in [
+        (Bson::Int32(1), StatusCode::ACCEPTED),
+        (Bson::Int64(1), StatusCode::ACCEPTED),
+        (Bson::Int32(0), StatusCode::SERVICE_UNAVAILABLE),
+        (Bson::Int64(-1), StatusCode::SERVICE_UNAVAILABLE),
+        (Bson::String("1".into()), StatusCode::SERVICE_UNAVAILABLE),
+        (Bson::Double(1.0), StatusCode::SERVICE_UNAVAILABLE),
+        (
+            Bson::Array(vec![Bson::Int32(1)]),
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+    ] {
+        let fixture = ScopedDeleteFixture::new().await;
+        let harness = &fixture.harness;
+        let admitted = harness.admit("paused-delete-fence", Vec::new()).await;
+        assert_eq!(
+            fixture.run(&fixture.candidate(&admitted.id).await).await,
+            ScheduleOutcome::Completed
+        );
+        let ready = harness.stored(&admitted.id).await;
+        let home = seed_paused_delete_parent(&fixture, &ready).await;
+        let sandboxes = fixture.database.collection::<Document>("sandboxes");
+        let parent = doc! {"_id": ready.sandbox_id.as_str()};
+        assert_eq!(
+            sandboxes
+                .update_one(parent.clone(), doc! {"$set": {"op_lease.op_fence": &fence}})
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
 
-    async fn adopt(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeObservation>> {
-        self.0.adopt(handle, request).await
-    }
-
-    async fn exchange(
-        &self,
-        handle: &RuntimeHandle,
-        request: RequestFrame,
-    ) -> layer3_adapter::Result<ResponseFrame> {
-        self.0.exchange(handle, request).await
-    }
-
-    async fn exchange_mutation(
-        &self,
-        handle: &RuntimeHandle,
-        request: &HostedMutation,
-    ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        if matches!(request, HostedMutation::Stop(_)) {
-            return Err(AdapterError::Unavailable(
-                "fixture Stop receiver refusal".into(),
-            ));
+        let ledger =
+            MongoOperationStore::open_for_test(fixture.database.client(), fixture.database.name())
+                .await
+                .unwrap();
+        let routes = crate::projections::AgentProjectionServices::new(
+            layer1_public::agent_page::AgentPageOrigin::new("http://localhost").unwrap(),
+            harness.store.clone(),
+            Arc::new(layer2_core::profiles::store::InMemoryProfileStore::default()),
+            harness.registry.clone(),
+            Arc::new(Resources),
+            RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+        )
+        .router(Arc::new(ledger));
+        let before = fixture.row(&ready.id).await;
+        let parent_before = sandboxes.find_one(parent.clone()).await.unwrap().unwrap();
+        let requests_before = harness.backend.requests().await.len();
+        let result = delete_paused_agent(&routes, &ready, "paused-delete").await;
+        assert_eq!(result, expected, "stored fence {fence:?}");
+        if expected == StatusCode::ACCEPTED {
+            assert_eq!(harness.stored(&ready.id).await.status, AgentStatus::Deleted);
+            let settled = fixture.row(&ready.id).await;
+            let finality = settled.get_document("agent_delete_finality").unwrap();
+            assert_eq!(finality.get_str("kind").unwrap(), "offline");
+            assert_eq!(finality.get_i64("sandbox_fence").unwrap(), 1);
+            for key in ["paused-delete", "paused-delete-retry"] {
+                assert_eq!(delete_paused_agent(&routes, &ready, key).await, expected);
+            }
+            assert_eq!(fixture.row(&ready.id).await, settled);
+            assert_paused_tombstones(&fixture, &ready, &home).await;
+        } else {
+            assert_eq!(fixture.row(&ready.id).await, before);
+            assert_eq!(
+                sandboxes.find_one(parent).await.unwrap().unwrap(),
+                parent_before
+            );
         }
-        self.0.exchange_mutation(handle, request).await
+        assert_eq!(harness.backend.requests().await.len(), requests_before);
+        fixture.database.drop().await.unwrap();
     }
+}
 
-    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        self.0.teardown(handle).await
-    }
+async fn delete_paused_agent(routes: &Router, agent: &Agent, key: &str) -> axum::http::StatusCode {
+    use axum::{body::Body, http::Request};
+    use layer2_core::{Authorization, Capability};
+    use tower::ServiceExt;
+
+    let mut request = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/api/v1/agents/{}", agent.id))
+        .header("content-type", "application/json")
+        .header("idempotency-key", key)
+        .body(Body::from("{}"))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(layer1_public::AuthenticatedSubject(agent.owner.clone()));
+    request
+        .extensions_mut()
+        .insert(Authorization::new([Capability::UseOwnSandboxes]));
+    routes.clone().oneshot(request).await.unwrap().status()
 }
 
 #[tokio::test]
@@ -89,6 +146,10 @@ async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
     let retry_lease = fixture.lease(&agent.id).await;
     let row = fixture.row(&agent.id).await;
     let retry = row.get_document("agent_control_retry").unwrap();
+    assert_eq!(
+        retry.get_str("failure_class").unwrap(),
+        "agent_cleanup_unavailable"
+    );
     assert_eq!(next.status, AgentStatus::Stopping);
     assert_eq!(next.revision, stopping.revision + 1);
     assert_eq!(next.work.attempts, stopping.work.attempts + 1);
@@ -124,78 +185,15 @@ async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
     fixture.database.drop().await.unwrap();
 }
 
+#[path = "restart_history.rs"]
+mod restart_history;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn scoped_restart_publishes_one_sandbox_ready_event() {
-    use super::ScopedDeleteFixture;
-    use crate::sandbox::agent_process_proof::RestartObservation;
-    use crate::sandbox::agent_worker::ScheduleOutcome;
-    use layer2_core::sandbox::store::{AgentStopRequest, SandboxEventStore as _};
-    use layer2_core::sandbox::{AgentRestartControl, AgentRestartService, SandboxEventKind};
-    use layer2_core::{Authorization, Caller, Capability};
-
-    let fixture = ScopedDeleteFixture::new().await;
-    let harness = &fixture.harness;
-    let agent = harness.admit("restart-ready-event", Vec::new()).await;
-    let candidate = fixture.candidate(&agent.id).await;
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    let ready = harness.stored(&agent.id).await;
-    harness
-        .store
-        .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&ready),
-            reason: AgentStopReason::Owner,
-            requested_at: layer2_core::now_rfc3339(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Stopped);
-
-    let service = AgentRestartService::new(
-        harness.store.clone(),
-        Arc::new(RestartObservation {
-            store: harness.store.clone(),
-        }),
-    );
-    let caller = Caller {
-        subject: agent.owner.clone(),
-        authorization: Authorization::new([Capability::UseOwnSandboxes]),
-    };
-    let accepted = service
-        .restart(&caller, &agent.id, "ready-event")
-        .await
-        .unwrap();
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Ready);
-    assert_eq!(
-        service
-            .restart(&caller, &agent.id, "ready-event")
-            .await
-            .unwrap(),
-        accepted
-    );
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
-    let events = harness
-        .store
-        .sandbox_events(&agent.sandbox_id, 0, 100)
-        .await
-        .unwrap();
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| matches!(
-                &event.kind,
-                SandboxEventKind::AgentStatusChanged {
-                    agent_id,
-                    from: AgentStatus::Restarting,
-                    to: AgentStatus::Ready,
-                } if agent_id == &agent.id
-            ))
-            .count(),
-        1
-    );
-    fixture.database.drop().await.unwrap();
+    for segmented in [false, true] {
+        Box::pin(restart_history::exercise(segmented)).await;
+    }
 }
 
 #[tokio::test]

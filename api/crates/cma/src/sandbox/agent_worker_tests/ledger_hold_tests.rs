@@ -13,28 +13,14 @@ use layer3_adapter::{AgentSlot, ConversationChannel, RuntimeAdoptionRequest, Run
 mod skills;
 mod slow;
 
+use layer3_adapter::wire::v4::{
+    OpenAgentCompleteRequest, OpenAgentSignInNotice, ReadOpenAgentNoticeReceipt,
+    ReadOpenAgentNoticeRequest, ReadOpenAgentNoticeResponse,
+};
+
 pub(super) fn due(agent: &Agent) -> SystemTime {
     SystemTime::UNIX_EPOCH
         + Duration::from_secs(layer2_core::seconds_from_rfc3339(&agent.work.ready_at).unwrap())
-}
-
-pub(super) fn worker<S: FixtureStore>(
-    h: &Harness<S>,
-    store: Arc<S>,
-    holder: &str,
-) -> Arc<AgentWorker> {
-    let registry = Arc::new(LiveAgentRegistry::default());
-    AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter: h.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: registry.clone(),
-            updates: h.updates.clone(),
-            operations: AgentOperationService::new(store, registry),
-        },
-        AgentWorkerConfig::new(holder, DEPLOYMENT_ID),
-    )
 }
 
 pub(super) async fn prepare_control(
@@ -86,21 +72,6 @@ pub(super) async fn prepare_control(
     (current, lease)
 }
 
-pub(super) fn preserved(before: &Agent, after: &Agent) {
-    assert_eq!(after.status, before.status);
-    assert_eq!(after.operation_fence(), before.operation_fence());
-    assert_eq!(after.work.receipts, before.work.receipts);
-    assert_eq!(after.work.cleanup_debt, before.work.cleanup_debt);
-    assert_eq!(after.work.resolved_skills, before.work.resolved_skills);
-    assert_eq!(after.requested_stop_reason, before.requested_stop_reason);
-    assert_eq!(after.failure, before.failure);
-    assert_eq!(after.stopped_at, before.stopped_at);
-    assert_eq!(after.deleted_at, before.deleted_at);
-    let mut expected = before.conversation.clone();
-    expected.last_seq = after.conversation.last_seq;
-    assert_eq!(after.conversation, expected);
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReceiverEffect {
     Open,
@@ -135,6 +106,7 @@ pub(super) struct ReceiverBackend {
     replies: Mutex<VecDeque<(ReceiverEffect, Reply)>>,
     calls: Mutex<Vec<ReceiverCall>>,
     mutations: Mutex<Vec<HostedMutation>>,
+    sign_in: std::sync::OnceLock<BlockedOpen>,
 }
 
 impl ReceiverBackend {
@@ -144,7 +116,28 @@ impl ReceiverBackend {
             replies: Mutex::default(),
             calls: Mutex::default(),
             mutations: Mutex::default(),
+            sign_in: std::sync::OnceLock::new(),
         }
+    }
+
+    pub(super) fn require_sign_in(
+        &self,
+        notice: OpenAgentSignInNotice,
+        lose_notice_reply: bool,
+        visible: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Arc<tokio::sync::Notify> {
+        let release = Arc::new(tokio::sync::Notify::new());
+        assert!(self
+            .sign_in
+            .set(BlockedOpen {
+                notice,
+                visible,
+                request: Mutex::default(),
+                lose_notice_reply: lose_notice_reply.into(),
+                release: release.clone(),
+            })
+            .is_ok());
+        release
     }
 
     pub(super) fn refuse(&self, effect: ReceiverEffect, error: AdapterError) {
@@ -203,6 +196,14 @@ impl ReceiverBackend {
         let index = replies.iter().position(|(pending, _)| *pending == effect)?;
         replies.remove(index).map(|(_, reply)| reply)
     }
+}
+
+struct BlockedOpen {
+    notice: OpenAgentSignInNotice,
+    visible: Arc<std::sync::atomic::AtomicBool>,
+    request: Mutex<Option<OpenAgentCompleteRequest>>,
+    lose_notice_reply: std::sync::atomic::AtomicBool,
+    release: Arc<tokio::sync::Notify>,
 }
 
 fn mutation_call(request: &HostedMutation) -> Option<ReceiverCall> {
@@ -268,6 +269,11 @@ impl HostedBackend for ReceiverBackend {
             }
             return Err(error);
         }
+        if let (Some(sign_in), HostedMutation::OpenComplete(open)) = (self.sign_in.get(), request) {
+            *sign_in.request.lock().unwrap() = Some(open.clone());
+            sign_in.release.notified().await;
+            sign_in.request.lock().unwrap().take();
+        }
         let receipt = self.backend.exchange_mutation(handle, request).await?;
         if matches!(reply, Some(Reply::Lost)) {
             return Err(AdapterError::Unavailable(
@@ -275,6 +281,40 @@ impl HostedBackend for ReceiverBackend {
             ));
         }
         Ok(receipt)
+    }
+
+    async fn read_open_agent_notice(
+        &self,
+        _: &RuntimeHandle,
+        request: &ReadOpenAgentNoticeRequest,
+    ) -> layer3_adapter::Result<ReadOpenAgentNoticeResponse> {
+        let notice = self.sign_in.get().and_then(|blocked| {
+            let opening = blocked.request.lock().unwrap();
+            let open = opening.as_ref()?;
+            (blocked.visible.load(Ordering::Acquire)
+                && request.authority_fence == open.authority_fence
+                && request.provenance == open.provenance
+                && request.request.slot == open.request.resources.agent_id
+                && request.request.rt_op_id == open.request.rt_op_id)
+                .then(|| blocked.notice.clone())
+        });
+        if notice.is_some()
+            && self
+                .sign_in
+                .get()
+                .is_some_and(|blocked| blocked.lose_notice_reply.swap(false, Ordering::SeqCst))
+        {
+            return Err(AdapterError::Unavailable(
+                "receiver notice reply lost".into(),
+            ));
+        }
+        Ok(layer3_adapter::wire::FencedReceipt::new(
+            request.authority_fence,
+            ReadOpenAgentNoticeReceipt {
+                rt_op_id: request.request.rt_op_id.clone(),
+                notice,
+            },
+        ))
     }
 
     async fn attach_agent(
@@ -316,9 +356,9 @@ impl HostedBackend for ReceiverBackend {
     }
 }
 
-async fn receiver_adapter<S: FixtureStore>(
+pub(super) async fn receiver_adapter<S: FixtureStore>(
     harness: &Harness<S>,
-    receiver: Arc<ReceiverBackend>,
+    receiver: Arc<dyn HostedBackend>,
 ) -> Arc<dyn SandboxAdapter> {
     let sandbox = harness
         .store
@@ -361,28 +401,6 @@ pub(super) async fn scoped_receiver() -> (ScopedDeleteFixture, Arc<ReceiverBacke
         fixture,
         captured.get().expect("scoped receiver installed").clone(),
     )
-}
-
-pub(super) async fn observe_receiver<S: FixtureStore>(h: &mut Harness<S>) -> Arc<ReceiverBackend> {
-    let receiver = Arc::new(ReceiverBackend::new(h.backend.clone()));
-    let adapter = receiver_adapter(h, receiver.clone()).await;
-    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
-    config.lease_duration = Duration::from_secs(30);
-    config.retry_delay = Duration::from_secs(1);
-    config.open_timeout = Duration::from_secs(2);
-    h.worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: h.store.clone(),
-            adapter: adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: h.registry.clone(),
-            updates: h.updates.clone(),
-            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
-        },
-        config,
-    );
-    h.adapter = adapter;
-    receiver
 }
 
 pub(super) async fn expire_custody_for_takeover(

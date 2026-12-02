@@ -1,5 +1,9 @@
 //! The kernel-neutral sandbox adapter contract.
 use crate::desktop_ownership::{challenge, open, DesktopOwnedRuntime};
+use crate::owner_protocol::{
+    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
+    SandboxTransportOwner,
+};
 use crate::stale_turn::StaleTurnProducer;
 use tokio::sync::mpsc;
 mod runtime_inspection;
@@ -19,6 +23,22 @@ pub trait SandboxAdapter: Send + Sync {
     fn stale_turn_producer(&self, _: &RuntimeHandle) -> Option<&dyn StaleTurnProducer> {
         None
     }
+    async fn challenge_sandbox_owner(
+        &self,
+        _handle: &RuntimeHandle,
+        _owner: &SandboxTransportOwner,
+    ) -> Result<SandboxOwnerChallenge> {
+        Err(unsupported("Sandbox ownership exchange is unavailable"))
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        _handle: &RuntimeHandle,
+        _confirmation: &SandboxOwnerConfirmation,
+    ) -> Result<SandboxOwnerAcknowledgement> {
+        Err(unsupported("Sandbox ownership exchange is unavailable"))
+    }
+
     fn browser(&self) -> Option<&dyn crate::BrowserAdapter> {
         None
     }
@@ -315,6 +335,16 @@ pub trait SandboxAdapter: Send + Sync {
         _request: &v4::RemoveWorkspaceRequest,
     ) -> Result<v4::RemoveWorkspaceResponse> {
         Err(unsupported("workspace removal is unavailable"))
+    }
+
+    async fn read_open_agent_notice(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        Err(crate::AdapterError::Unsupported(
+            "pre-Ready Open notices are unavailable".into(),
+        ))
     }
 
     async fn open_agent_complete(

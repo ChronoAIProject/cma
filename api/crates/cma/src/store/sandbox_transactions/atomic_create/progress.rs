@@ -1,99 +1,6 @@
 //! Guarded observations and dispatch markers for a cold create.
 use super::*;
 #[cfg(test)]
-mod create_authority_tests {
-    use crate::sandbox::worker::fenced_timeout::{
-        OperationContext, OperationResource, QuiescenceTarget,
-    };
-    use crate::store::sandbox_admission::atomic_create::{
-        cold_allocation_dispatch, create_slot_release,
-    };
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-    use layer2_core::SandboxId;
-    use mongodb::bson::doc;
-
-    fn cold_create() -> OperationContext {
-        let sandbox_id = SandboxId("sbx_fixture_create".into());
-        OperationContext {
-            lease: ActiveOpLease::successor(
-                None,
-                "fixture-create".into(),
-                MajorOpKind::ProvisionSandbox,
-                "fixture-member".into(),
-                0,
-            )
-            .unwrap(),
-            quiescence_target: QuiescenceTarget::Allocation {
-                allocation_id: format!("sbx-{sandbox_id}"),
-                claim: None,
-                controller: None,
-            },
-            sandbox_id,
-            resource: OperationResource::Sandbox,
-            owner_epoch: 1,
-            runtime_generation: 1,
-            attempt: 0,
-        }
-    }
-
-    #[test]
-    fn prepared_workspace_rejects_a_foreign_operation_at_the_same_fence() {
-        let ctx = cold_create();
-        let expected = ctx.keys().supervisor_operation_key("prepared-workspace");
-        let mut lease = ActiveOpLease::successor(
-            None,
-            expected.to_string(),
-            MajorOpKind::CreateWorkspace,
-            "fixture-member".into(),
-            0,
-        )
-        .unwrap();
-        assert!(super::matches_prepared_workspace(&ctx, &lease));
-        lease.op_id = "foreign-workspace-operation".into();
-        assert!(!super::matches_prepared_workspace(&ctx, &lease));
-        lease.op_id = expected.to_string();
-        lease.phase = OpExecPhase::FencingRollback;
-        assert!(!super::matches_prepared_workspace(&ctx, &lease));
-        lease.phase = OpExecPhase::Executing;
-        let taken_over = lease.take_over("fixture-successor".into(), 6_000).unwrap();
-        assert!(!super::matches_prepared_workspace(&ctx, &taken_over));
-    }
-
-    #[test]
-    fn create_dispatch_and_slot_release_keep_the_original_fence() {
-        let original = cold_create();
-        let dispatch = cold_allocation_dispatch(&original).unwrap();
-        assert_eq!(
-            dispatch,
-            doc! {
-                "op_id": "fixture-create",
-                "origin_fence": 1_i64,
-                "allocation_id": "sbx-sbx_fixture_create",
-                "runtime_generation": 1_i64,
-            }
-        );
-        let mut successor = original.clone();
-        successor.lease = original
-            .lease
-            .take_over("fixture-successor".into(), 6_000)
-            .unwrap();
-        assert_eq!(cold_allocation_dispatch(&successor).unwrap(), dispatch);
-        assert!(create_slot_release(&successor).is_err());
-        successor.lease.phase = OpExecPhase::FencingRollback;
-        let release = create_slot_release(&successor).ok().unwrap();
-        assert_eq!(
-            release,
-            doc! {
-                "owner_slot_released": true,
-                "owner_slot_release_origin": {"op_id": "fixture-create", "op_fence": 1_i64},
-            }
-        );
-        successor.sandbox_id = SandboxId("sbx_other".into());
-        assert!(cold_allocation_dispatch(&successor).is_err());
-    }
-}
-
-#[cfg(test)]
 impl MongoSandboxStore {
     pub(crate) async fn stage_prepared_create_fixture(
         &self,
@@ -167,6 +74,42 @@ pub(in crate::store) fn retirement_slot_release() -> mongodb::bson::Document {
 }
 
 impl MongoSandboxStore {
+    /// Once R1 wins, Phase B can no longer record a new dispatch. A missing
+    /// marker under that exact lease proves the original cold create never sent.
+    pub(crate) async fn confirm_undispatched_create_rollback(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<bool, SandboxStoreError> {
+        cold_allocation_dispatch(ctx)?;
+        if ctx.lease.phase != OpExecPhase::FencingRollback {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let authority =
+            sandbox_phase_filter("provisioning", ctx, OpExecPhase::FencingRollback, true)?;
+        let origin = signed(ctx.lease.originating_fence(), "originating_fence")
+            .map_err(SandboxStoreError::Corrupt)?;
+        let dispatch = format!("${ALLOCATION_DISPATCH}");
+        Ok(self
+            .sandboxes
+            .find_one(doc! {"$and": [
+                authority,
+                {"$expr": {"$and": [
+                    {"$eq": [
+                        {"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]},
+                        origin,
+                    ]},
+                    {"$eq": [{"$type": dispatch}, "missing"]},
+                    {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
+                    {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
+                ]}},
+            ]})
+            .projection(doc! {"_id": 1})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .is_some())
+    }
+
     /// A single majority-acknowledged CAS records possible provider dispatch.
     pub(crate) async fn begin_cold_create_allocation(
         &self,
@@ -416,4 +359,97 @@ pub(in crate::store) fn matches_prepared_agent(
         && lease.op_fence == 1
         && lease.originating_fence() == 1
         && lease.phase == OpExecPhase::Executing
+}
+
+#[cfg(test)]
+mod create_authority_tests {
+    use crate::sandbox::worker::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use crate::store::sandbox_admission::atomic_create::{
+        cold_allocation_dispatch, create_slot_release,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use layer2_core::SandboxId;
+    use mongodb::bson::doc;
+
+    fn cold_create() -> OperationContext {
+        let sandbox_id = SandboxId("sbx_fixture_create".into());
+        OperationContext {
+            lease: ActiveOpLease::successor(
+                None,
+                "fixture-create".into(),
+                MajorOpKind::ProvisionSandbox,
+                "fixture-member".into(),
+                0,
+            )
+            .unwrap(),
+            quiescence_target: QuiescenceTarget::Allocation {
+                allocation_id: format!("sbx-{sandbox_id}"),
+                claim: None,
+                controller: None,
+            },
+            sandbox_id,
+            resource: OperationResource::Sandbox,
+            owner_epoch: 1,
+            runtime_generation: 1,
+            attempt: 0,
+        }
+    }
+
+    #[test]
+    fn prepared_workspace_rejects_a_foreign_operation_at_the_same_fence() {
+        let ctx = cold_create();
+        let expected = ctx.keys().supervisor_operation_key("prepared-workspace");
+        let mut lease = ActiveOpLease::successor(
+            None,
+            expected.to_string(),
+            MajorOpKind::CreateWorkspace,
+            "fixture-member".into(),
+            0,
+        )
+        .unwrap();
+        assert!(super::matches_prepared_workspace(&ctx, &lease));
+        lease.op_id = "foreign-workspace-operation".into();
+        assert!(!super::matches_prepared_workspace(&ctx, &lease));
+        lease.op_id = expected.to_string();
+        lease.phase = OpExecPhase::FencingRollback;
+        assert!(!super::matches_prepared_workspace(&ctx, &lease));
+        lease.phase = OpExecPhase::Executing;
+        let taken_over = lease.take_over("fixture-successor".into(), 6_000).unwrap();
+        assert!(!super::matches_prepared_workspace(&ctx, &taken_over));
+    }
+
+    #[test]
+    fn create_dispatch_and_slot_release_keep_the_original_fence() {
+        let original = cold_create();
+        let dispatch = cold_allocation_dispatch(&original).unwrap();
+        assert_eq!(
+            dispatch,
+            doc! {
+                "op_id": "fixture-create",
+                "origin_fence": 1_i64,
+                "allocation_id": "sbx-sbx_fixture_create",
+                "runtime_generation": 1_i64,
+            }
+        );
+        let mut successor = original.clone();
+        successor.lease = original
+            .lease
+            .take_over("fixture-successor".into(), 6_000)
+            .unwrap();
+        assert_eq!(cold_allocation_dispatch(&successor).unwrap(), dispatch);
+        assert!(create_slot_release(&successor).is_err());
+        successor.lease.phase = OpExecPhase::FencingRollback;
+        let release = create_slot_release(&successor).ok().unwrap();
+        assert_eq!(
+            release,
+            doc! {
+                "owner_slot_released": true,
+                "owner_slot_release_origin": {"op_id": "fixture-create", "op_fence": 1_i64},
+            }
+        );
+        successor.sandbox_id = SandboxId("sbx_other".into());
+        assert!(cold_allocation_dispatch(&successor).is_err());
+    }
 }

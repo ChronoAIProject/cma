@@ -5,6 +5,7 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
+use layer2_core::ids::AgentId;
 use layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
@@ -215,6 +216,13 @@ async fn apply_startup(
         return Ok(StartupOutcome::Superseded);
     }
     let attachment = super::startup_open::startup_attachment(claim, proof, &provenance)?;
+    let at = if layer2_core::seconds_from_rfc3339(&current.updated_at)
+        > layer2_core::seconds_from_rfc3339(at)
+    {
+        current.updated_at.as_str()
+    } else {
+        at
+    };
     let worktree = &hierarchy.worktree;
     let mut tree = worktree.clone();
     tree.branch.clone_from(&proof.worktree_branch);
@@ -237,7 +245,8 @@ async fn apply_startup(
         )
         .ok_or_else(|| invalid("invalid original Agent Open receipt"))?,
     );
-    let logs = ready_logs(&current, proof, at)?;
+    let source_log_head = current.conversation.last_seq;
+    let logs = ready_logs(&current.id, source_log_head, proof, at)?;
     next.conversation.last_seq = logs[1].seq;
     next.validate_conversation().map_err(invalid)?;
     let witness = doc! {
@@ -253,6 +262,8 @@ async fn apply_startup(
         "worktree": record_bson(&tree).map_err(invalid)?,
         "first_command": record_bson(&claim.first_command).map_err(invalid)?,
         "first_command_hold": record_bson(&claim.first_command_hold).map_err(invalid)?,
+        "claim_log_head": signed(claim.agent.conversation.last_seq, "claimed log head").map_err(invalid)?,
+        "source_log_head": signed(source_log_head, "Ready source log head").map_err(invalid)?,
         "logs": record_bson(&logs).map_err(invalid)?,
     };
     let status = super::segmented::write_startup_ready(
@@ -275,6 +286,15 @@ async fn apply_startup(
             _ => StartupOutcome::Superseded,
         });
     }
+    crate::store::agent_log_segments::startup_failure::record_startup_sign_in_complete(
+        store,
+        scope,
+        &hierarchy.sandbox,
+        &current,
+        &next,
+        &claim.lease,
+    )
+    .await?;
     admission::finish_startup(store, claim, worktree, &tree, &next, at, scope).await
 }
 
@@ -394,19 +414,18 @@ async fn reconcile_startup(
 }
 
 pub(super) fn ready_logs(
-    agent: &Agent,
+    agent_id: &AgentId,
+    source_log_head: u64,
     proof: &AgentStartupReady,
     at: &str,
 ) -> Result<[AgentLogEntry; 2], GuardedWriteError> {
     use layer2_core::sandbox::AgentLogKind;
     let entry = |offset: u64, kind| -> Result<AgentLogEntry, GuardedWriteError> {
-        let seq = agent
-            .conversation
-            .last_seq
+        let seq = source_log_head
             .checked_add(offset)
             .ok_or_else(|| invalid("Agent log sequence overflow"))?;
         Ok(AgentLogEntry {
-            agent_id: agent.id.clone(),
+            agent_id: agent_id.clone(),
             seq,
             appended_at: at.to_owned(),
             kind,

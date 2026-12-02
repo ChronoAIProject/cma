@@ -88,75 +88,6 @@ pub(super) fn seed_retained_retirement_predecessor(
     }
 }
 
-pub(super) async fn failed_revive() -> (Fixture, Sandbox, layer2_core::sandbox::Agent, SystemTime) {
-    let mut fixture = Fixture::new().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
-    let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
-        .await;
-    fixture.harness.adapter = fixture.adapter(&runtime_image());
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        fixture.harness.adapter.as_ref(),
-        &active,
-        "test",
-    )
-    .await
-    .unwrap();
-    let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
-    fixture
-        .harness
-        .store
-        .create_workspace(lifecycle_recovery_tests::workspace_for(&agent, now))
-        .await
-        .unwrap();
-    let paused = fixture.pause(&active, &mut now).await;
-    fixture
-        .harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            paused.id.clone(),
-            paused.owner.clone(),
-            rfc3339_at(now),
-            SandboxReviveCause::ExplicitRequest,
-        ))
-        .await
-        .unwrap();
-    fixture
-        .backend
-        .reject_credential
-        .store(true, Ordering::SeqCst);
-    let failed = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Failed,
-            &runtime_image(),
-        )
-        .await;
-    assert!(failed.runtime.is_some());
-    assert!(failed.lifecycle.suspended_runtime.is_none());
-    // This durable flag records the old process's credential delivery.
-    assert!(failed.credential.delivered);
-    assert_eq!(
-        fixture
-            .harness
-            .store
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        AgentStatus::Paused
-    );
-    (fixture, failed, agent, now)
-}
-
 pub(super) async fn assert_seal_rollback(
     database: &mongodb::Database,
     store: &crate::store::MongoSandboxStore,
@@ -425,7 +356,7 @@ mod b5_mongo_contracts {
         else {
             panic!("expected a fresh retirement seal");
         };
-        assert_eq!(wakes, [parent.id.clone()]);
+        assert_eq!(wakes.as_slice(), std::slice::from_ref(&parent.id));
         let retained = store.get_sandbox(&parent.id).await.unwrap().unwrap();
         assert_eq!(
             retained.status,
@@ -499,7 +430,7 @@ mod b5_mongo_contracts {
                     mongodb::bson::Bson::Array(targets.clone()),
                 )
                 .unwrap();
-                assert_eq!(targets, [route.clone()]);
+                assert_eq!(targets.as_slice(), std::slice::from_ref(&route));
             }
         }
         assert_eq!(

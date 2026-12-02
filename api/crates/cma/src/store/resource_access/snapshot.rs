@@ -4,15 +4,26 @@ use layer2_core::resource_access::{
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
-use super::super::{sandbox_mongo::MongoSandboxStore, snapshot_collection::collection};
-use super::{records, snapshot_lineage, ReadError};
+use super::super::{
+    sandbox_mongo::MongoSandboxStore, sandboxes::read_sandbox, snapshot_collection::collection,
+};
+use super::{records, snapshot_lineage, snapshot_lineage::SandboxReader, ReadError};
 
 pub(super) async fn read(
     store: &MongoSandboxStore,
     target: &ResourceTarget,
     session: &mut ClientSession,
 ) -> Result<ResourceAccessSnapshot, ReadError> {
-    read_with_concern(store, target, session, false, false).await
+    read_in_transaction(store, target, session, read_sandbox).await
+}
+
+pub(in crate::store) async fn read_in_transaction(
+    store: &MongoSandboxStore,
+    target: &ResourceTarget,
+    session: &mut ClientSession,
+    read_parent: SandboxReader,
+) -> Result<ResourceAccessSnapshot, ReadError> {
+    read_with_sandbox(store, target, session, false, false, read_parent).await
 }
 
 pub(super) async fn read_with_concern(
@@ -22,12 +33,32 @@ pub(super) async fn read_with_concern(
     snapshot_session: bool,
     observe_absence: bool,
 ) -> Result<ResourceAccessSnapshot, ReadError> {
+    read_with_sandbox(
+        store,
+        target,
+        session,
+        snapshot_session,
+        observe_absence,
+        read_sandbox,
+    )
+    .await
+}
+
+async fn read_with_sandbox(
+    store: &MongoSandboxStore,
+    target: &ResourceTarget,
+    session: &mut ClientSession,
+    snapshot_session: bool,
+    observe_absence: bool,
+    read_parent: SandboxReader,
+) -> Result<ResourceAccessSnapshot, ReadError> {
     let (lineage, policy) = snapshot_lineage::read_initial(
         store.into(),
         target,
         session,
         snapshot_session,
         observe_absence,
+        read_parent,
     )
     .await?;
     let sandbox_id = lineage.sandbox.id.clone();

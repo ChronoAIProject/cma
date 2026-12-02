@@ -351,7 +351,17 @@ impl Failure<'_> {
             appended_at: failure.at,
             ..*self
         };
-        let projection = FailedProjection::new(&claim.agent, &claim.worktree, &original)?;
+        let persisted = read_agent(&row)?;
+        let starting = super::notice::starting_agent_for_failed_readback(
+            store,
+            scope,
+            &row,
+            &persisted,
+            claim,
+            bound_reservation,
+        )
+        .await?;
+        let mut projection = FailedProjection::new(&starting, &claim.worktree, &original)?;
         let mut expected = projection.witness(&original, bound_reservation)?;
         let Some(event) = witness
             .get("sandbox_event")
@@ -362,9 +372,17 @@ impl Failure<'_> {
         expected.insert("sandbox_event", record_bson(&event).map_err(invalid)?);
         if witness != &expected
             || row.get(SETTLED_OPERATION) != expected.get(SETTLED_OPERATION)
-            || read_agent(&row)? != projection.agent
-            || !projection.side_writes_match(store, scope, &event).await?
+            || !super::matches_agent_record(store, scope, &persisted, &projection.agent).await?
         {
+            return Ok(None);
+        }
+        self.rollback
+            .check_startup_command(store, scope, &row, &persisted)
+            .await?;
+        // The transaction fence and witness prove custody. History readers
+        // must use the decoded persisted record without the in-memory fence.
+        projection.agent = persisted;
+        if !projection.side_writes_match(store, scope, &event).await? {
             return Ok(None);
         }
         if let Some(command) = &claim.first_command {
@@ -389,6 +407,26 @@ impl Failure<'_> {
             }
         }
         Ok(Some(Confirmed::Replayed(())))
+    }
+}
+
+impl super::Rollback<'_> {
+    pub(super) async fn check_startup_command(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &mut TransactionScope<'_>,
+        row: &Document,
+        agent: &Agent,
+    ) -> Result<(), ApplyError> {
+        use crate::store::agent_log_segments::admission::first_message::command_witness;
+
+        let durable = command_witness(store, row, agent, scope.session()).await?;
+        if durable.receipt != self.claim.first_command
+            || durable.hold != self.claim.first_command_hold
+        {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        Ok(())
     }
 }
 

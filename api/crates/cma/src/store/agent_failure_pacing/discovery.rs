@@ -51,6 +51,10 @@ pub(in crate::store) async fn due_startup(
         let row: Document = cursor.deserialize_current().map_err(unavailable)?;
         let id = AgentId(row.get_str("_id").map_err(corrupt_candidate)?.to_owned());
         let ready_at = row.get_str("work_ready_at").map_err(corrupt_candidate)?;
+        // Numbered retry writes retain millisecond precision in UTC.
+        let valid_ready_at = ready_at.ends_with('Z')
+            && mongodb::bson::DateTime::parse_rfc3339_str(ready_at)
+                .is_ok_and(|timestamp| timestamp.timestamp_millis() >= 0);
         next_key = Some((ready_at.to_owned(), id.clone()));
         let sandbox_id = row
             .get_str("sandbox_id")
@@ -64,7 +68,7 @@ pub(in crate::store) async fn due_startup(
         let candidate = sandbox_id.and_then(|sandbox_id| {
             let shard_id = sandbox_shard_id(sandbox_id.as_str());
             (!id.as_str().is_empty()
-                && layer2_core::seconds_from_rfc3339(ready_at).is_some()
+                && valid_ready_at
                 && stored == Some(i64::from(shard_id))
                 && scope.buckets.binary_search(&shard_id).is_ok())
             .then_some(ScopedCandidate {
@@ -396,7 +400,7 @@ pub(super) fn startup_candidate() -> Document {
     doc! {
         "record.status": "starting",
         "op_lease.op_kind": "start_agent",
-        "op_lease.op_fence": 1_i64,
+        "op_lease.op_fence": {"$gt": 0_i64},
         "op_lease.phase": "executing",
         "op_lease.owner_member": crate::store::agents::STARTUP_UNCLAIMED,
         "record.requested_stop_reason": Bson::Null,

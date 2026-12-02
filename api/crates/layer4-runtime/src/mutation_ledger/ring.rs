@@ -50,6 +50,18 @@ impl MutationPermit {
         self.fence
     }
 
+    pub(crate) fn matches_open_notice(
+        &self,
+        operation: &str,
+        origin: u64,
+        scope: &MutationScope,
+    ) -> bool {
+        self.mutation.action == "open_agent_complete"
+            && self.mutation.rt_op_id == operation
+            && self.mutation.originating_fence == origin
+            && &self.mutation.scope == scope
+    }
+
     pub(crate) fn scope(&self) -> &MutationScope {
         &self.mutation.scope
     }

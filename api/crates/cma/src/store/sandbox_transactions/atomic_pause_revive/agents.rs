@@ -1,3 +1,4 @@
+use crate::store::agent_log_segments::read_format;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome, TransitionOutcome};
@@ -333,8 +334,8 @@ impl MongoSandboxStore {
         change: &layer2_core::sandbox::store::SandboxLifecycleAgentMutation,
         pause: &ActiveOpLease,
         at: &str,
-        segmented: bool,
     ) -> Result<u64, ApplyError> {
+        let segmented = read_format(row).map_err(ApplyError::Domain)?.is_some();
         let publication = match pause.op_kind {
             MajorOpKind::PauseSandbox => RetainedAgentPublication::PauseAdmission,
             MajorOpKind::UpdateSandboxImage => RetainedAgentPublication::UpdateAdmission,

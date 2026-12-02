@@ -2,7 +2,8 @@ use super::super::first_message_contention_tests::scoped_startup::Fixture;
 use super::*;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::AgentCommandStore;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Document};
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::ClientOptions;
@@ -140,8 +141,12 @@ async fn verify_publication_handoff(fault: PublicationFault) {
         .await
         .unwrap();
     let attempt = attempt.expect("bounded startup attempt");
-    if matches!(fault, PublicationFault::Exhausted) {
-        assert!(attempt.is_err());
+    let retry_bound = if matches!(fault, PublicationFault::Exhausted) {
+        assert!(matches!(
+            attempt.expect_err("publication retries must be exhausted").into_compatibility(),
+            SandboxStoreError::Unavailable(reason)
+                if reason == "Agent startup publication was not confirmed"
+        ));
         assert!(fixture.wake.is_empty());
         let pending = harness.stored(&agent.id).await;
         assert_eq!(pending.status, AgentStatus::Starting);
@@ -151,8 +156,16 @@ async fn verify_publication_handoff(fault: PublicationFault) {
         assert_eq!(remaining.op_id, admitted.op_id);
         assert_eq!(remaining.originating_fence(), admitted.originating_fence());
         assert!(remaining.lease_until_ms <= remaining.deadline_at_ms);
-    }
-    let ready = tokio::time::timeout(Duration::from_secs(20), async {
+        let now = mongodb::bson::DateTime::now().timestamp_millis();
+        let live_millis =
+            u64::try_from(remaining.lease_until_ms.saturating_sub(now)).unwrap_or_default();
+        let live_for = Duration::from_millis(live_millis);
+        assert!(live_for <= ActiveOpLease::LEASE_DURATION);
+        live_for + ActiveOpLease::LEASE_DURATION
+    } else {
+        Duration::from_secs(20)
+    };
+    let ready = tokio::time::timeout(retry_bound, async {
         loop {
             let current = harness.stored(&agent.id).await;
             if current.status == AgentStatus::Ready {

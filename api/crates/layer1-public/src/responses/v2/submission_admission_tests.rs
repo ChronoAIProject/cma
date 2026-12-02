@@ -7,6 +7,9 @@ use layer2_core::sandbox::{
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 use std::sync::atomic::Ordering;
 
+#[path = "submission_admission_tests/startup_fixture.rs"]
+mod startup_fixture;
+
 #[derive(Clone, Copy)]
 pub(super) enum AdmissionFailure {
     KnownAborted,
@@ -65,8 +68,13 @@ impl AgentCommandStore for AdmissionFailureStore {
                 .await
                 .unwrap();
             let revision = agent.revision;
+            assert_eq!(
+                agent.work.warm_conversation_id.as_ref(),
+                Some(&conversation_id)
+            );
             agent.conversation.conversation_id = Some(conversation_id);
             agent.conversation.runtime_generation = Some(1);
+            agent.work.settle(at.clone());
             agent.transition(AgentStatus::Ready, at, None).unwrap();
             agent.conversation.last_seq = event.seq;
             self.inner.save_agent(revision, agent).await.unwrap();
@@ -126,11 +134,7 @@ async fn admission_fixture(
 ) {
     let (state, store) = fixtures::conversation_fixture().await;
     let (agent, logs) = if matches!(first, AdmissionFailure::PublishConnection) {
-        let mut agent = fixtures::seeded_agent("agt_fixture", AgentStatus::Starting, 1, None);
-        agent.ready_at = None;
-        agent.conversation.conversation_id = None;
-        agent.conversation.runtime_generation = None;
-        (agent, vec![])
+        (startup_fixture::prepared_agent(&store).await, vec![])
     } else {
         (
             fixtures::seeded_agent("agt_fixture", AgentStatus::Working, 3, Some(1)),
@@ -141,12 +145,9 @@ async fn admission_fixture(
             }],
         )
     };
+    let sandbox_id = agent.sandbox_id.clone();
     fixtures::insert_agent(&store, agent, logs).await;
-    let mut parent = store
-        .get_sandbox(&layer2_core::SandboxId("sbx_route".into()))
-        .await
-        .unwrap()
-        .unwrap();
+    let mut parent = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
     let mut home = SandboxHome::reserve(
         &parent.id,
         HomeVolumePolicy {
@@ -295,7 +296,13 @@ async fn first_responses_post_refreshes_after_connection_publication() {
         ))
         .await
         .unwrap();
-    assert_eq!(changed.status(), StatusCode::CONFLICT);
+    // A changed ordinary message under an admitted key returns 422 (#4945).
+    assert_eq!(changed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bytes = axum::body::to_bytes(changed.into_body(), 4096)
+        .await
+        .unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
     assert_eq!(
         store
             .command_work_page(&PageRequest::default())

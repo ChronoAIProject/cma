@@ -70,7 +70,7 @@ pub struct HostedAdapter {
     native_runtime_images: BTreeMap<String, crate::RuntimeImage>,
     home_volumes: Option<Arc<dyn crate::HomeVolumeStore>>,
     channel_tools: Option<Arc<dyn super::HostedChannelToolSource>>,
-    access_tools: Option<Arc<dyn super::HostedAccessToolSource>>,
+    pub(super) access_tools: Option<Arc<dyn super::HostedAccessToolSource>>,
     provider_tools: Option<Arc<dyn super::HostedProviderToolSource>>,
     states: Mutex<BTreeMap<RuntimeHandle, RuntimeState>>,
 }
@@ -200,6 +200,22 @@ macro_rules! hosted_backend {
                     }
                 }
             )*
+            async fn challenge_sandbox_owner(
+                &self,
+                _handle: &RuntimeHandle,
+                _owner: &$crate::owner_protocol::SandboxTransportOwner,
+            ) -> Result<$crate::owner_protocol::SandboxOwnerChallenge> {
+                Err($crate::AdapterError::Unsupported("Sandbox ownership exchange is unavailable".into()))
+            }
+
+            async fn confirm_sandbox_owner(
+                &self,
+                _handle: &RuntimeHandle,
+                _confirmation: &$crate::owner_protocol::SandboxOwnerConfirmation,
+            ) -> Result<$crate::owner_protocol::SandboxOwnerAcknowledgement> {
+                Err($crate::AdapterError::Unsupported("Sandbox ownership exchange is unavailable".into()))
+            }
+
             /// Resolve the original provider for a fenced transition.
             fn transition_backend(&self, _handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
                 Err(crate::AdapterError::Rejected(

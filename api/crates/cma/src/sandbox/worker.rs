@@ -10,8 +10,6 @@ use std::time::SystemTime;
 
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::profiles::WorkspaceProfileRef;
-#[cfg(test)]
-use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{SandboxLifecycleStore, SandboxStoreError};
 use layer2_core::sandbox::{
     AgentOperationService, AgentUpdateRecorder, Sandbox, SandboxPolicySource,
@@ -302,8 +300,6 @@ pub(crate) struct SandboxWorker {
     dependencies: SandboxWorkerDependencies,
     config: SandboxWorkerConfig,
     funding: Arc<dyn SandboxFundingAdapter>,
-    reopen_relay: std::sync::OnceLock<std::sync::Weak<crate::agent_manager::relay::Relay>>,
-    reopen_agents: std::sync::OnceLock<Arc<dyn layer2_core::sandbox::store::AgentStore>>,
 }
 
 impl SandboxWorker {
@@ -331,18 +327,7 @@ impl SandboxWorker {
             dependencies,
             config,
             funding,
-            reopen_relay: std::sync::OnceLock::new(),
-            reopen_agents: std::sync::OnceLock::new(),
         })
-    }
-
-    pub(crate) fn install_reopen_relay(
-        &self,
-        relay: &Arc<crate::agent_manager::relay::Relay>,
-        agents: Arc<dyn layer2_core::sandbox::store::AgentStore>,
-    ) {
-        assert!(self.reopen_agents.set(agents).is_ok());
-        assert!(self.reopen_relay.set(Arc::downgrade(relay)).is_ok());
     }
 }
 

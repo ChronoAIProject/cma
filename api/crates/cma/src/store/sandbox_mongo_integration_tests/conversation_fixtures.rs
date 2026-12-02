@@ -58,48 +58,6 @@ pub(super) async fn begin_stored_conversation_turn(
     mutation
 }
 
-pub(super) async fn claim_interaction_fence(store: &MongoSandboxStore, id: &AgentId) -> Agent {
-    use layer2_core::agent_ownership::{
-        Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
-    };
-    use layer2_core::sandbox::lifecycle::MajorOpKind;
-    use std::time::{Duration, SystemTime};
-
-    let agent = store.get_agent(id).await.unwrap().unwrap();
-    let candidate = ScopedCandidate {
-        id: id.clone(),
-        shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
-        sandbox_id: agent.sandbox_id,
-        placement_revision: 1,
-    };
-    let buckets = [candidate.shard_id];
-    let scope = WorkScope {
-        member_instance_id: "worker",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: candidate.placement_revision,
-    };
-    let mut authority = Authority::new(
-        OwnershipToken {
-            agent_id: id.clone(),
-            instance_id: scope.member_instance_id.into(),
-            epoch: 1,
-            protocol: PROTOCOL_VERSION,
-        },
-        tokio::time::Instant::now() + Duration::from_secs(60),
-    );
-    let (claimed, _, _, _, lease, _, _) = authority
-        .run(store.claim_scoped_agent_control(&scope, &candidate, SystemTime::now()))
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
-    assert_eq!(claimed.status, AgentStatus::Stopping);
-    assert_eq!(claimed.operation_lease(), Some(&lease));
-    claimed
-}
-
 pub(in crate::store) async fn ready_conversation_fixture(
     store: &MongoSandboxStore,
     suffix: &str,
