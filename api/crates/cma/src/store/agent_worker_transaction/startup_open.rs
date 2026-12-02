@@ -1,3 +1,6 @@
+use crate::sandbox::worker::fenced_timeout::{
+    OperationContext, QuiescenceProof, RollbackConfirmation,
+};
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::{Agent, ResolvedAgentSkill, TypedFailure};
@@ -37,6 +40,56 @@ impl StartupSkillFailure {
         TypedFailure {
             class: class.into(),
             detail: detail.into(),
+        }
+    }
+}
+
+pub(crate) enum StartupRollbackProof {
+    Purged(QuiescenceProof),
+    Worktree(StartupWorktreeRefusal),
+}
+
+impl RollbackConfirmation for StartupRollbackProof {
+    fn matches(&self, context: &OperationContext) -> bool {
+        match self {
+            Self::Purged(proof) => proof.matches(context),
+            Self::Worktree(refusal) => refusal.matches(context),
+        }
+    }
+}
+
+pub(crate) const WORKTREE_REFUSAL: &str = "startup_worktree_refusal";
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StartupWorktreeRefusal {
+    pub(crate) effect_key: String,
+    pub(crate) request_sha256: String,
+    pub(crate) detail: String,
+}
+
+impl StartupWorktreeRefusal {
+    pub(crate) fn matches(&self, context: &OperationContext) -> bool {
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        context.lease.op_kind == MajorOpKind::StartAgent
+            && context.lease.phase == OpExecPhase::FencingRollback
+            && self.effect_key
+                == context
+                    .keys()
+                    .supervisor_operation_key("open_agent_complete")
+                    .as_str()
+            && self.request_sha256.len() == 64
+            && self
+                .request_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            && !self.detail.is_empty()
+    }
+
+    pub(crate) fn failure(&self) -> TypedFailure {
+        TypedFailure {
+            class: "agent_runtime_rejected".into(),
+            detail: format!("agent_worktree_checkout_retained: {}", self.detail),
         }
     }
 }

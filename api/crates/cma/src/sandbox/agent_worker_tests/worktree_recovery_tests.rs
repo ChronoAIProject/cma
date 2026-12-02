@@ -17,7 +17,7 @@ async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_start
     receiver.refuse(
         ReceiverEffect::Open,
         AdapterError::Rejected(
-            "worktree addition left partial or mismatched Git state; explicit recovery is required"
+            "agent_worktree_checkout_retained: worktree addition left partial or mismatched Git state; explicit recovery is required"
                 .into(),
         ),
     );
@@ -28,12 +28,21 @@ async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_start
         failed.failure.as_ref().unwrap().class,
         "agent_runtime_rejected"
     );
+    assert_eq!(failed.work.resolved_skills, Some(vec![]));
     let original_worktree = harness
         .store
         .get_worktree(&failed.worktree_id)
         .await
         .unwrap()
         .unwrap();
+    let workspace = harness
+        .store
+        .get_workspace(&failed.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let debt = layer2_core::sandbox::worktree_add_cleanup_debt(&workspace, &original_worktree);
+    assert_eq!(failed.work.cleanup_debt, [debt.clone()]);
     let old_logs = harness.store.agent_log(&failed.id, 0, 100).await.unwrap();
     let owner = Caller::new(
         failed.owner.clone(),
@@ -56,6 +65,14 @@ async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_start
         next.work.worktree_recoveries[0].original_worktree,
         original_worktree
     );
+    assert_eq!(
+        next.work.worktree_recoveries[0].original_failure,
+        *failed.failure.as_ref().unwrap()
+    );
+    let archived = &next.work.worktree_recoveries[0].original_cleanup_debt;
+    assert_eq!(archived.operation_id, debt.operation_id);
+    assert_eq!(archived.request_sha256, debt.request_sha256);
+    assert_eq!(next.work.resolved_skills, failed.work.resolved_skills);
     let recovery = fixture.lease(&original.id).await;
     assert_eq!(recovery.op_kind, MajorOpKind::StartAgent);
     assert_eq!(recovery.phase, OpExecPhase::Executing);

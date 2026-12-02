@@ -6,7 +6,10 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
-use crate::store::startup_open::{StartupSkillFailure, RECORD_SKILLS, SKILL_FAILURE};
+use crate::store::startup_open::{
+    StartupRollbackProof, StartupSkillFailure, StartupWorktreeRefusal, RECORD_SKILLS,
+    SKILL_FAILURE, WORKTREE_REFUSAL,
+};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
@@ -22,6 +25,7 @@ use mongodb::bson::{doc, serialize_to_document, Bson, Document};
 use mongodb::options::{ReadConcern, WriteConcern};
 use mongodb::{Client, ClientSession, Collection};
 
+mod custody;
 #[cfg(test)]
 mod fixture;
 #[cfg(test)]
@@ -62,7 +66,7 @@ pub(crate) trait AgentStartupWriteCustody: Send + Sync {
         &self,
         claim: &AgentStartupClaim,
         context: &OperationContext,
-        proof: &QuiescenceProof,
+        proof: &StartupRollbackProof,
         cause: RollbackCause,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Confirmed<()>, SandboxStoreError>;
@@ -87,6 +91,13 @@ pub(in crate::sandbox) trait AgentStartupPersistence: Send + Sync {
 pub(in crate::sandbox) trait StartupAttemptPersistence:
     TimeoutPersistence
 {
+    async fn read_worktree_refusal(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<StartupWorktreeRefusal>, SandboxStoreError>;
+
+    fn observe_worktree_refusal(&self, refusal: StartupWorktreeRefusal);
+
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError>;
 
     fn observe_startup_hold(&self, retry_not_before_ms: i64);
@@ -121,7 +132,7 @@ pub(in crate::sandbox) trait StartupAttemptPersistence:
     async fn publish_failed(
         &self,
         context: &OperationContext,
-        proof: QuiescenceProof,
+        proof: StartupRollbackProof,
         cause: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 }
@@ -138,6 +149,7 @@ impl AgentStartupPersistence for AgentStartupWrites {
             scope_is_current,
             startup_hold: std::sync::OnceLock::new(),
             startup_skill_failure: std::sync::OnceLock::new(),
+            worktree_refusal: std::sync::OnceLock::new(),
         })
     }
 }
@@ -229,6 +241,7 @@ struct ScopedTimeout<'a> {
     scope_is_current: &'a (dyn Fn() -> bool + Sync),
     startup_hold: std::sync::OnceLock<i64>,
     startup_skill_failure: std::sync::OnceLock<StartupSkillFailure>,
+    worktree_refusal: std::sync::OnceLock<StartupWorktreeRefusal>,
 }
 
 pub(in crate::sandbox) struct StartupOpenMaterial {
@@ -272,6 +285,7 @@ fn open_fields_match(row: &Document, witness: &Document) -> bool {
         "startup_open_provenance",
         crate::store::startup_open::RESOLVED_SKILLS,
         SKILL_FAILURE,
+        WORKTREE_REFUSAL,
     ]
     .into_iter()
     .all(|field| {
@@ -437,59 +451,5 @@ pub(in crate::sandbox) fn purge_refusal(error: AdapterError) -> Option<Confirmed
         AdapterError::StaleFence { .. } => Some(Confirmed::StaleFence),
         AdapterError::AccessRevoked => Some(Confirmed::Superseded),
         _ => None,
-    }
-}
-#[async_trait::async_trait]
-impl AgentStartupWriteCustody
-    for crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody
-{
-    async fn reserve_startup_purge(
-        &self,
-        claim: &AgentStartupClaim,
-        rollback: &OperationContext,
-        scope_is_current: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Option<AgentPurgePlan>, SandboxStoreError> {
-        self.reserve_startup_purge(claim, rollback, scope_is_current)
-            .await
-            .map(|reserved| {
-                reserved.map(|reserved| AgentPurgePlan {
-                    authority_fence: reserved.authority_fence,
-                    provenance: reserved.provenance,
-                })
-            })
-    }
-
-    async fn publish_open_notice(
-        &self,
-        claim: &AgentStartupClaim,
-        context: &OperationContext,
-        notice: layer3_adapter::wire::v4::OpenAgentSignInNotice,
-        scope_is_current: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        self.publish_open_notice(claim, context, notice, scope_is_current)
-            .await
-    }
-
-    async fn schedule_startup_hold(
-        &self,
-        claim: &AgentStartupClaim,
-        context: &OperationContext,
-        retry_not_before_ms: i64,
-        scope_is_current: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        self.schedule_startup_hold(claim, context, retry_not_before_ms, scope_is_current)
-            .await
-    }
-
-    async fn publish_failed_startup(
-        &self,
-        claim: &AgentStartupClaim,
-        context: &OperationContext,
-        proof: &QuiescenceProof,
-        cause: RollbackCause,
-        scope_is_current: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        self.publish_failed_startup(claim, context, proof, cause, scope_is_current)
-            .await
     }
 }

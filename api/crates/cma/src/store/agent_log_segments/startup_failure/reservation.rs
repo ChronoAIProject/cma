@@ -153,6 +153,9 @@ impl Rollback<'_> {
         if let Some(failure) = row.get(crate::store::startup_open::SKILL_FAILURE) {
             reservation.insert(crate::store::startup_open::SKILL_FAILURE, failure);
         }
+        if let Some(refusal) = row.get(WORKTREE_REFUSAL) {
+            reservation.insert(WORKTREE_REFUSAL, refusal);
+        }
         Ok(reservation)
     }
 
@@ -177,6 +180,9 @@ impl Rollback<'_> {
         let Some(row) = scope.find_one(&store.agents, filter.clone()).await? else {
             return Ok(TransitionOutcome::Superseded);
         };
+        if row.contains_key(WORKTREE_REFUSAL) {
+            return Ok(TransitionOutcome::Superseded);
+        }
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = read_agent(&row)?;
         if !self

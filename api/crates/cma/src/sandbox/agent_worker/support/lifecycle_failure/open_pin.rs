@@ -6,7 +6,7 @@ use mongodb::bson::serialize_to_bson;
 
 pub(super) fn fields() -> Document {
     doc! {"startup_open_payload": 1, "startup_open_provenance": 1, (RESOLVED_SKILLS): 1,
-    (RECORD_SKILLS): 1, (SKILL_FAILURE): 1}
+    (RECORD_SKILLS): 1, (SKILL_FAILURE): 1, (super::WORKTREE_REFUSAL): 1}
 }
 
 impl ScopedTimeout<'_> {

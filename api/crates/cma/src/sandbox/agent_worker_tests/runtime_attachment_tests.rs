@@ -8,7 +8,7 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::{
 };
 use crate::sandbox::agent_worker::ConnectionSweep;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, QuiescenceProof, RollbackCause, TimeoutPersistence,
+    Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
 };
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
@@ -205,6 +205,17 @@ impl StartupAttemptPersistence for RetryableMemoryAttempt<'_> {
         Ok(Confirmed::Applied(()))
     }
 
+    fn observe_worktree_refusal(&self, _: crate::store::startup_open::StartupWorktreeRefusal) {
+        unreachable!()
+    }
+
+    async fn read_worktree_refusal(
+        &self,
+        _: &OperationContext,
+    ) -> Result<Option<crate::store::startup_open::StartupWorktreeRefusal>, SandboxStoreError> {
+        Ok(None)
+    }
+
     async fn reserve_purge(
         &self,
         _: &OperationContext,
@@ -215,7 +226,7 @@ impl StartupAttemptPersistence for RetryableMemoryAttempt<'_> {
     async fn publish_failed(
         &self,
         _: &OperationContext,
-        _: QuiescenceProof,
+        _: crate::store::startup_open::StartupRollbackProof,
         _: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         panic!("absent-runtime fixture must remain retryable")

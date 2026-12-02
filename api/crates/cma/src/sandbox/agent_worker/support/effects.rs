@@ -44,6 +44,7 @@ pub(crate) struct AgentPurgePlan {
 pub(crate) enum AgentOpenError {
     Effect(PhaseBError),
     StartupHold,
+    Worktree(crate::store::startup_open::StartupWorktreeRefusal),
     Skill(crate::store::startup_open::StartupSkillFailure),
     Write(SandboxStoreError),
     StaleFence,
@@ -309,6 +310,7 @@ impl AgentOperationClaim {
                     .is_some_and(|claim| claim.lease.lease_until_ms > clock())
         };
         let persistence = registered.startup_writes.scope(startup, &may_act);
+        use crate::store::startup_open::StartupRollbackProof;
         let timeout = FencedTimeoutGuard::new(persistence.as_ref(), &clock);
         let published = OnceLock::new();
         let outcome = timeout.run(
@@ -330,6 +332,10 @@ impl AgentOperationClaim {
                     Err(AgentOpenError::Effect(error)) => Err(error),
                     Err(AgentOpenError::Skill(failure)) => {
                         persistence.observe_startup_skill_failure(failure);
+                        Err(PhaseBError::Fatal)
+                    }
+                    Err(AgentOpenError::Worktree(refusal)) => {
+                        persistence.observe_worktree_refusal(refusal);
                         Err(PhaseBError::Fatal)
                     }
                     Err(AgentOpenError::StartupHold) => {
@@ -369,6 +375,9 @@ impl AgentOperationClaim {
                     };
                     let _ = rollback_watch.set(tracked);
                 }
+                if let Some(refusal) = persistence.read_worktree_refusal(rollback).await? {
+                    return Ok(Some(StartupRollbackProof::Worktree(refusal)));
+                }
                 let tracked = rollback_watch.get().unwrap_or(&executing_watch);
                 let purged = tokio::select! {
                     biased;
@@ -380,7 +389,7 @@ impl AgentOperationClaim {
                 };
                 match purged {
                     None => Ok(None),
-                    Some(Confirmed::Applied(proof) | Confirmed::Replayed(proof)) => Ok(Some(proof)),
+                    Some(Confirmed::Applied(proof) | Confirmed::Replayed(proof)) => Ok(Some(StartupRollbackProof::Purged(proof))),
                     Some(Confirmed::StaleFence) => {
                         let _ = stopped.set(Ok(Outcome::StaleFence));
                         Ok(None)

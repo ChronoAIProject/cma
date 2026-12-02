@@ -283,9 +283,45 @@ impl Supervisor {
             }
         };
         if binding.registration.is_none() {
-            binding = match self.prepare_worktree_stage(permit, binding).await? {
-                Ok(binding) => binding,
-                Err(refusal) => return Ok(Err(refusal)),
+            binding = match self.prepare_worktree_stage(permit, binding.clone()).await {
+                Ok(Ok(binding)) => binding,
+                Ok(Err(refusal)) => return Ok(Err(refusal)),
+                Err(error) if error.code == "worktree_add_indeterminate" && !error.retryable => {
+                    let config = self.config.clone();
+                    let detached = self
+                        .mutations
+                        .mutation_ledger()?
+                        .publish_mutation(permit, move || {
+                            let current = SlotBinding::read(&config, &binding.slot)?
+                                .ok_or_else(invalid_slot_record)?;
+                            if current.operation != binding.operation
+                                || current.workspace != binding.workspace
+                                || current.worktree != binding.worktree
+                                || current.registration.is_some()
+                                || current.home_identity.is_some()
+                                || current.home_adoption.is_some()
+                                || current.conversation.is_some()
+                                || current.writer.is_some()
+                                || DirectoryIdentity::inspect(
+                                    &config.agent_home(current.slot.as_str()),
+                                )?
+                                .is_some()
+                            {
+                                return Err(invalid_slot_record());
+                            }
+                            // Only the slot record is released. Leave the disputed Git state in place.
+                            SlotBinding::remove(&config, &current.slot)
+                        })
+                        .await?;
+                    return match detached {
+                        Ok(()) => Err(RuntimeError::rejected(
+                            "agent_worktree_checkout_retained",
+                            error.detail,
+                        )),
+                        Err(refusal) => Ok(Err(refusal)),
+                    };
+                }
+                Err(error) => return Err(error),
             };
         }
         if let Err(refusal) = self.publish_slot_worktree(permit, &binding).await? {
