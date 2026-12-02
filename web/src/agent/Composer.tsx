@@ -139,7 +139,7 @@ export function Composer({
   const inputBlocked = !inputAvailability.allowed || draft?.recoveryBlocked === true;
   const preparing = status === 'starting' && queueWhileStarting;
   const notice = inputAvailability.notice ?? pausedNotice;
-  const hasNotice = notice !== undefined || inputAvailability.savingStartedAt !== undefined;
+  const hasNotice = notice !== undefined;
   const usable = canMessage(status) || preparing;
   const attachmentEnabled =
     (status === 'ready' || status === 'working') && !inputBlocked && !starting && !busy;
@@ -365,11 +365,7 @@ export function Composer({
           </p>
         ) : null}
       </Presence>
-      <ComposerStatusNotice
-        id={noticeId}
-        notice={notice}
-        savingStartedAt={inputAvailability.savingStartedAt}
-      />
+      <ComposerStatusNotice id={noticeId} notice={notice} />
       <form
         className="agent-composer__form"
         aria-label="Message Agent"

@@ -1,4 +1,5 @@
 import type { AgentDetail, SandboxDetail } from '../api/types';
+import { sandboxCheckpointCaptureHeld } from '../sandbox/lifecycle';
 
 /** The server proves admission; the browser also checks its exact observed lineage and owner. */
 export function bootstrapInputAllowed(
@@ -45,6 +46,7 @@ export function revivalInputAllowed(
     ['paused', 'starting', 'ready'].includes(agent.status) &&
     agent.stopReason === undefined &&
     parent.status === 'reviving' &&
+    !sandboxCheckpointCaptureHeld(parent) &&
     parent.lifecycle?.operation?.opKind === 'revive_sandbox' &&
     parent.lifecycle.operation.phase === 'executing'
   );
