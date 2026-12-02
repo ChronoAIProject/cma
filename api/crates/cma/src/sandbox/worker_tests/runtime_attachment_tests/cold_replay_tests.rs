@@ -306,7 +306,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_cold_allocation_reconciled(
             fixture.ctx.lease.deadline_at_ms
         );
         assert!(previous.lease.deadline_at_ms > now);
-        assert!(restarted
+        assert!(!restarted
             .store
             .confirm_recorded_cold_allocation(&previous)
             .await

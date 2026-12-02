@@ -194,15 +194,30 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     let Some((receiver, committed)) = scope.confirm_receiver(claim, handle, identity).await? else {
         return Ok(None);
     };
-    Ok(run_until(receiver.valid_until, async {
-        if !scope.accepts_claim(&committed) {
+    Ok(send_while_authorized(
+        receiver.valid_until,
+        || scope.accepts_claim(&committed),
+        || scope.custody.dispatch_confirmed(&committed),
+        with_acknowledged_sandbox_owner(handle, &receiver.acknowledgement, effect),
+    )
+    .await)
+}
+
+async fn send_while_authorized<F: Future>(
+    valid_until: Instant,
+    accepts_placement: impl FnOnce() -> bool,
+    accepted: impl FnOnce(),
+    effect: F,
+) -> Option<F::Output> {
+    run_until(valid_until, async {
+        if !accepts_placement() || Instant::now() >= valid_until {
             return None;
         }
-        scope.custody.dispatch_confirmed(&committed);
-        Some(with_acknowledged_sandbox_owner(handle, &receiver.acknowledgement, effect).await)
+        accepted();
+        Some(effect.await)
     })
     .await
-    .flatten())
+    .flatten()
 }
 
 impl SandboxDispatchAuthority {
@@ -376,6 +391,21 @@ mod tests {
         })
         .await;
         assert_eq!(output, None::<()>);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refused_receiver_send_emits_no_dispatch_witness() {
+        let now = Instant::now();
+        for (expires, placed) in [(now, true), (now + Duration::from_secs(1), false)] {
+            let output = send_while_authorized(
+                expires,
+                || placed,
+                || panic!("refused receiver emitted an acceptance witness"),
+                async { panic!("refused receiver polled its effect") },
+            )
+            .await;
+            assert_eq!(output, None::<()>);
+        }
     }
 
     #[tokio::test(start_paused = true)]
