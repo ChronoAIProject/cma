@@ -50,9 +50,7 @@ test('Consumers connection picker', async ({ page, baseURL, capture }) => {
   await wizard
     .getByRole('button', { name: 'Event Gateway connection', exact: true })
     .press('Enter');
-  await expect(
-    page.getByRole('menuitemradio', { name: 'Research channel', exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Research channel', exact: true })).toBeVisible();
   await capture('consumer-connection');
 });
 
