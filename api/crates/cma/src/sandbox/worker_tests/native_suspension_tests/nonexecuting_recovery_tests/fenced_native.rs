@@ -329,7 +329,11 @@ impl FencedNativeFixture {
         };
         // Use the existing typed provider setup to obtain its real conversation
         // and Worktree receipts, then persist the represented topology in Mongo.
-        self.provider.harness.adapter = self.adapter(&runtime_image());
+        let adapter = self.adapter(&active.runtime.as_ref().unwrap().runtime_version);
+        crate::sandbox::runtime_attachment::adopt_bound_runtime(adapter.as_ref(), active, "test")
+            .await
+            .unwrap();
+        self.provider.harness.adapter = adapter;
         let mut agent =
             lifecycle_recovery_tests::prepare_agent(&self.provider.harness, active, now, number)
                 .await;
