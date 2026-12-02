@@ -40,11 +40,10 @@ import './Console.css';
 import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
 import { AgentSharePage } from './resources/AgentSharePage';
-import { AgentInventory } from './resources/AgentInventory';
+import { ConsoleInventory } from './ConsoleInventory';
 import { ArtifactPublicationScope } from './resources/artifactRecovery';
 import { SandboxAccessPage } from './resources/SandboxAccessPage';
 import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
-import { scopeValue } from './resources/scope';
 import { useNavigationScope } from './resources/NavigationScope';
 import { useConsoleScope } from './resources/useConsoleScope';
 import type { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
@@ -182,27 +181,12 @@ export function ConsoleContent({
         onNavigate={onNavigate}
       />
     ) : route.kind === 'inventory' ? (
-      client.resourceViews === undefined ? (
-        <UnavailableView
-          title="Agent inventory unavailable"
-          reason="This CMA deployment does not offer the Agents list. Your Agents are still listed in the sidebar."
-        />
-      ) : (
-        <AgentInventory
-          client={client.resourceViews}
-          organization={route.organization}
-          shared={route.shared}
-          personalStatus={route.status}
-          onPersonalStatusChange={(status) =>
-            onNavigate({ kind: 'inventory', status }, { replace: true })
-          }
-          onNavigate={(next) => {
-            if (next.kind === 'inventory')
-              setNavigationScope(scopeValue(next.organization, next.shared));
-            onNavigate(next);
-          }}
-        />
-      )
+      <ConsoleInventory
+        client={client.resourceViews}
+        route={route}
+        onScope={setNavigationScope}
+        onNavigate={onNavigate}
+      />
     ) : route.kind === 'agent' && shared !== undefined && client.resourceViews !== undefined ? (
       <SharedAgent
         key={shared.id}
