@@ -219,26 +219,4 @@ export default tseslint.config(
     languageOptions: { parserOptions: { projectService: true } },
     rules: { 'ui-contracts/no-wire-enum-in-ui': 'error' },
   },
-  {
-    files: [
-      'src/resources/**/*.{ts,tsx}',
-      'src/agent/{previewRead,environment/availability}.{ts,tsx}',
-    ],
-    ignores: ['**/*.test.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            ...importBoundaries.map(({ restriction }) => restriction),
-            {
-              group: ['**/useAuthorizedRead'],
-              allowTypeImports: true,
-              message: 'Use the authorized resource hooks in src/data.',
-            },
-          ],
-        },
-      ],
-    },
-  },
 );

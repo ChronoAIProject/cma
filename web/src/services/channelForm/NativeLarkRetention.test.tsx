@@ -127,22 +127,13 @@ it.each(['lark', 'feishu'])(
         ],
       },
     };
-    render(
-      <>
-        <ChannelMap
-          channel={current}
-          selection={{ kind: 'producer', index: 0 }}
-          onSelect={vi.fn()}
-          inspectorId="lark-inspector"
-        />
-        <NodeInspector
-          channel={current}
-          selection={{ kind: 'producer', index: 0 }}
-          id="lark-inspector"
-        >
-          <span>Settings</span>
-        </NodeInspector>
-      </>,
+    const view = render(
+      <ChannelMap
+        channel={current}
+        selection={{ kind: 'producer', index: 0 }}
+        onSelect={vi.fn()}
+        inspectorId="lark-inspector"
+      />,
     );
     const direct = await screen.findByRole('button', {
       name: new RegExp(`^Producer: ${platform}, Direct ${platform} app,`),
@@ -151,6 +142,16 @@ it.each(['lark', 'feishu'])(
     expect(
       screen.getByRole('button', { name: new RegExp(`^Producer: ${platform}, NyxID relay,`) }),
     ).toBeVisible();
+    // The inspector is modal and hides the map from the accessibility tree.
+    view.rerender(
+      <NodeInspector
+        channel={current}
+        selection={{ kind: 'producer', index: 0 }}
+        id="lark-inspector"
+      >
+        <span>Settings</span>
+      </NodeInspector>,
+    );
     const inspector = screen.getByRole('region', { name: platform });
     expect(within(inspector).getByText(identity.tenant_key)).toBeVisible();
     expect(

@@ -1,3 +1,4 @@
+import { focusElement } from '../ui/focus/focusElement';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
@@ -165,10 +166,10 @@ export function TriggerWizard({
       setProfilesKey,
     ) || reconciling;
   useLayoutEffect(() => {
-    heading.current?.focus();
+    focusElement(heading.current);
   }, [step]);
   useEffect(() => {
-    if (command.pending || placementLocked) heading.current?.focus();
+    if (command.pending || placementLocked) focusElement(heading.current);
   }, [command.pending, placementLocked]);
   const fieldFailure =
     command.failure?.field && !command.failure.uncertain && !command.failure.conflict
@@ -176,7 +177,9 @@ export function TriggerWizard({
       : undefined;
   useEffect(() => {
     if (invalidAttempt > 0 || fieldFailure) {
-      wizard.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)')?.focus();
+      focusElement(
+        wizard.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)'),
+      );
     }
   }, [step, invalidAttempt, fieldFailure]);
   const update = (next: SetStateAction<TriggerContent>) => {

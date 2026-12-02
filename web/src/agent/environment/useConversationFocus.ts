@@ -1,3 +1,4 @@
+import { focusTarget } from '../../ui/focus';
 import { useContext, useEffect, type RefObject } from 'react';
 import { ComputerContext } from './context';
 
@@ -8,6 +9,6 @@ export function useConversationFocus(
   const observation = useContext(ComputerContext);
   useEffect(() => {
     if (available && observation)
-      return observation.offerConversationFocus(() => input.current?.focus());
+      return observation.offerConversationFocus(() => focusTarget(input.current));
   }, [available, input, observation]);
 }

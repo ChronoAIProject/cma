@@ -1,0 +1,10 @@
+[
+  {
+    "issue": 5385,
+    "source": "src/agent/draftStorage.ts",
+    "primitive": "state",
+    "browserSpec": "migration/s3s-05.check.ts",
+    "scenario": "Agent draft survives reload",
+    "status": "migrated"
+  }
+]

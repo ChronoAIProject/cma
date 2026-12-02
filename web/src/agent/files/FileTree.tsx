@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { absoluteFilePath } from './filePath';
 import { FileChangeStats } from './FileChangeStats';
 import { useId, type Ref } from 'react';
@@ -126,7 +127,7 @@ export function FileTree({
               {folder && open ? (
                 <div className="agent-files__children">
                   {loading.has(file.path) ? (
-                    <p role="status">Loading…</p>
+                    <AsyncStatus kind="loading" message="Loading…" />
                   ) : (
                     rows(file.path, level + 1)
                   )}

@@ -1,4 +1,4 @@
-import type { AuthorizedRead } from '../resources/useAuthorizedRead';
+import type { AuthorizedRead } from '../data/authorizedTypes';
 import type { AppRoute } from '../routing/routes';
 import { SkeletonRows } from '../ui/Skeleton';
 import { AgentDetailFailure } from './AgentDetailFailure';

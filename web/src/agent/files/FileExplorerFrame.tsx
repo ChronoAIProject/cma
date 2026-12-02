@@ -1,4 +1,6 @@
 import { useEffect, useRef, type ReactNode, type Ref } from 'react';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusTarget } from '../../ui/focus';
 import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import { IconCloseOutline16 } from '../../ui/icons';
@@ -23,7 +25,7 @@ export function FileExplorerFrame({
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (panel && !embedded) heading.current?.focus({ preventScroll: true });
+    if (panel && !embedded) focusTarget(heading.current, { preventScroll: true });
   }, [panel, embedded]);
   const imageDialog = expanded ? (
     <Modal
@@ -143,7 +145,7 @@ export function FileExplorerAlerts({
       {renameRefreshFailed ? (
         <Alert tone="error">Directory refresh failed. Use Refresh files to try again.</Alert>
       ) : null}
-      {downloading ? <p role="status">Downloading file…</p> : null}
+      {downloading ? <AsyncStatus kind="loading" message="Downloading file…" /> : null}
       {confirm ? (
         <Alert
           tone="warning"

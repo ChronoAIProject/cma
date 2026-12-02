@@ -1,3 +1,7 @@
+import { useCommand } from '../data/command';
+import { useTransientRead } from '../data/transientRead';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { observeRead } from './transport/readObserver';
 import { retrySchedule } from './transport/readRetry';
 import { useEffect, useRef, useState } from 'react';
@@ -32,15 +36,33 @@ export function ScopeSettings({
   const intent = saved.intent;
   const [granted, setGranted] = useState(() => scopes(detail.reach));
   const [selected, setSelected] = useState<readonly string[]>(intent?.services ?? granted);
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<AgentAccessRequest>();
   const [conflict, setConflict] = useState(false);
   const [connecting, setConnecting] = useState(false);
-  const inFlight = useRef<AbortController | undefined>(undefined);
+  const inFlight = useRef<object | undefined>(undefined);
+  const cancelReload = useRef<(() => void) | undefined>(undefined);
+  const read = useTransientRead();
+  const write = useCommand({
+    send: (retained: ScopeUpdateIntent, { signal, idempotencyKey }) =>
+      accessRequests.replace(
+        detail.id,
+        retained.services,
+        retained.expectedServices,
+        idempotencyKey,
+        signal,
+      ),
+  });
   const changed = !same(selected, granted);
   const connections = useScopeConnections(detail.id, owner, selected, active && changed && !intent);
-  useEffect(() => () => inFlight.current?.abort(), []);
+  useEffect(
+    () => () => {
+      inFlight.current = undefined;
+      cancelReload.current?.();
+      cancelReload.current = undefined;
+    },
+    [detail.id, owner, read],
+  );
 
   const remember = (value?: ScopeUpdateIntent) => {
     if (!owner) throw new Error('Your account could not be verified. Open the Agent again.');
@@ -103,59 +125,69 @@ export function ScopeSettings({
       );
       return;
     }
-    const controller = new AbortController();
-    inFlight.current = controller;
-    setPending(true);
+    const operation = {};
+    inFlight.current = operation;
     setError(undefined);
     try {
-      const request = await accessRequests.replace(
-        detail.id,
-        retained.services,
-        retained.expectedServices,
-        retained.key,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
+      const request = await write.run(retained, retained.key);
+      if (inFlight.current !== operation) return;
       remember({ ...retained, requestId: request.id });
       observe(request);
     } catch (cause) {
-      if (!controller.signal.aborted) {
-        setConflict(cause instanceof AgentAccessError && cause.status === 409);
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'The update could not be confirmed. Retry the same request.',
-        );
-      }
-    } finally {
-      inFlight.current = undefined;
-      if (!controller.signal.aborted) setPending(false);
-    }
-  };
-  const reload = async () => {
-    if (inFlight.current) return;
-    const controller = new AbortController();
-    inFlight.current = controller;
-    setPending(true);
-    try {
-      const current = await readDetail('scope', controller.signal, (active) =>
-        client.readAgent(detail.id, { signal: active }),
+      if (
+        inFlight.current !== operation ||
+        (cause instanceof DOMException && cause.name === 'AbortError')
+      )
+        return;
+      setConflict(cause instanceof AgentAccessError && cause.status === 409);
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'The update could not be confirmed. Retry the same request.',
       );
-      if (controller.signal.aborted) return;
-      remember();
-      setGranted(scopes(current.reach));
-      setSelected(scopes(current.reach));
-      setResult(undefined);
-      setConflict(false);
-      setError(undefined);
-    } catch (cause) {
-      if (!controller.signal.aborted)
-        setError(cause instanceof Error ? cause.message : 'Current access could not be checked.');
     } finally {
-      inFlight.current = undefined;
-      if (!controller.signal.aborted) setPending(false);
+      if (inFlight.current === operation) inFlight.current = undefined;
     }
   };
+
+  const reloadAction = useAsyncAction({
+    availability: { allowed: true },
+    pendingLabel: 'Checking current scope…',
+    unknownMessage: 'Current access could not be checked.',
+    reportUnexpectedError: (cause) =>
+      console.warn('Could not reload Agent scope.', {
+        reason: cause instanceof Error ? cause.name : 'unknown',
+      }),
+    async execute() {
+      if (inFlight.current) return { kind: 'rejected', message: 'An update is in progress.' };
+      const request = read(owner, (signal) => client.readAgent(detail.id, { signal }));
+      inFlight.current = request;
+      cancelReload.current = request.cancel;
+      try {
+        const current = await request.result;
+        if (inFlight.current !== request)
+          return { kind: 'rejected', message: 'The Agent changed.' };
+        remember();
+        setGranted(scopes(current.reach));
+        setSelected(scopes(current.reach));
+        setResult(undefined);
+        setConflict(false);
+        setError(undefined);
+        return { kind: 'succeeded', message: 'Current access checked.' };
+      } catch (cause) {
+        const message =
+          cause instanceof Error ? cause.message : 'Current access could not be checked.';
+        if (inFlight.current === request) setError(message);
+        return { kind: 'rejected', message };
+      } finally {
+        if (inFlight.current === request) {
+          inFlight.current = undefined;
+          cancelReload.current = undefined;
+        }
+      }
+    },
+  });
+  const pending = write.isPending || reloadAction.busy;
   return (
     <div className="agent-settings">
       <ScopePicker
@@ -171,7 +203,11 @@ export function ScopeSettings({
       {detail.sandbox.status === 'paused' ? (
         <p>The Sandbox is paused. Saved access will be applied when you resume it.</p>
       ) : null}
-      {connections.checking ? <p role="status">Checking service connections…</p> : null}
+      {connections.checking ? (
+        <AsyncStatus as="p" live="polite">
+          Checking service connections…
+        </AsyncStatus>
+      ) : null}
       {connections.error ? (
         <>
           <p role="alert">{connections.error}</p>
@@ -181,11 +217,11 @@ export function ScopeSettings({
       {connections.needsConnection ? (
         <>
           {connections.missingServices?.length ? (
-            <p role="status">
+            <AsyncStatus as="p" live="polite">
               Verify connections for{' '}
               {connections.missingServices.map((service) => service.display_name).join(', ')} before
               saving.
-            </p>
+            </AsyncStatus>
           ) : null}
           <Button onClick={() => setConnecting(true)}>Connect services before saving</Button>
           <Button onClick={connections.retry}>Check connections again</Button>
@@ -214,16 +250,20 @@ export function ScopeSettings({
             {result?.error ??
               'Access could not be updated. Reload current access before trying again.'}
           </p>
-          <Button disabled={pending} onClick={() => void reload()}>
+          <Button disabled={pending} onClick={() => void reloadAction.run()}>
             Reload current scope
           </Button>
         </>
       ) : null}
       {result?.status === 'succeeded' ? (
-        <p role="status">Agent key updated. Your Agent has been notified.</p>
+        <AsyncStatus as="p" live="polite">
+          Agent key updated. Your Agent has been notified.
+        </AsyncStatus>
       ) : null}
       {intent?.requestId && result?.status !== 'failed' ? (
-        <p role="status">Updating the key and notifying your Agent…</p>
+        <AsyncStatus as="p" live="polite">
+          Updating the key and notifying your Agent…
+        </AsyncStatus>
       ) : null}
       <Button
         variant="primary"

@@ -8,6 +8,10 @@ afterEach(() => {
 import { AgentFileError, type AgentFilesClient } from '../../api/agentFiles';
 import { FileExplorer } from './FileExplorer';
 
+// Preview pacing assertions count request timers. The shared announcer owns
+// a separate document-wide lifetime for screen reader messages.
+vi.mock('@react-aria/live-announcer', () => ({ announce: vi.fn() }));
+
 const file = { path: 'a.txt', name: 'a.txt', kind: 'file' as const, size_bytes: 2, hidden: false };
 const content = { path: file.path, size_bytes: 2, sha256: 'a'.repeat(64), content_base64: 'aGk=' };
 

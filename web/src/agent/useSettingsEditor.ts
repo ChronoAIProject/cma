@@ -1,3 +1,4 @@
+import { useConcurrentCommands } from '../data/command';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { settingsFailure, settingsWriteFailure, type SettingsFailure } from './settingsFailure';
 import {
@@ -120,7 +121,8 @@ export function useSettingsEditor<View, Proposal, Body>(
     setState(current.current);
   }, []);
   const request = useRef<AbortSignal | undefined>(undefined);
-  const mutation = useRef<AbortController | undefined>(undefined);
+  const startWrite = useConcurrentCommands();
+  const mutation = useRef<{ cancel: () => void; signal: AbortSignal } | undefined>(undefined);
   const journal = useRef<SettingsIntentJournal<Body> | undefined>(undefined);
   const observer = useRef<ReturnType<typeof observeRead> | undefined>(undefined);
   useEffect(() => {
@@ -242,7 +244,7 @@ export function useSettingsEditor<View, Proposal, Body>(
       read.dispose();
       journal.current = undefined;
       const write = mutation.current;
-      write?.abort();
+      write?.cancel();
       if (request.current === readSignal || request.current === write?.signal)
         request.current = undefined;
       mutation.current = undefined;
@@ -260,7 +262,7 @@ export function useSettingsEditor<View, Proposal, Body>(
           : {}),
       }));
     };
-  }, [adapter, active, publish]);
+  }, [adapter, active, publish, startWrite]);
 
   const apply = async (): Promise<View | undefined> => {
     const previous = current.current;
@@ -277,9 +279,101 @@ export function useSettingsEditor<View, Proposal, Body>(
       Date.now() < previous.retryAt
     )
       return;
-    const controller = new AbortController();
-    mutation.current = controller;
-    request.current = controller.signal;
+    const operation = startWrite(async (signal): Promise<View | undefined> => {
+      try {
+        let retained: WriteIntent<Proposal, Body>;
+        try {
+          const intent = previous.intent;
+          const candidate = () => adapter.body(snapshot, proposal);
+          const body =
+            intent?.phase === 'reenter'
+              ? await intent.recover(candidate())
+              : (intent?.body ?? candidate());
+          if (signal.aborted) return;
+          if (body === undefined) {
+            const failure = {
+              kind: 'invalid',
+              message: 'Enter the original system prompt exactly to retry this request.',
+              retryAfterMs: 0,
+            } satisfies SettingsFailure;
+            publish((value) => ({ ...value, failure }));
+            return;
+          }
+          retained = {
+            key: intent?.key ?? crypto.randomUUID(),
+            startedAt: intent?.startedAt ?? Date.now(),
+            body,
+            proposal: intent && intent.phase !== 'reenter' ? intent.proposal : proposal,
+            phase: 'sending',
+          };
+          const reservation = journal.current?.reserve(
+            { key: retained.key, body: retained.body, startedAt: retained.startedAt },
+            signal,
+          );
+          if (reservation) await reservation;
+          if (signal.aborted) return;
+        } catch {
+          if (!signal.aborted) publish((value) => ({ ...value, storageBlocked: true }));
+          return;
+        }
+        publish((value) => ({ ...value, intent: retained }));
+        const next = await adapter.update(retained.body, {
+          signal: signal,
+          idempotencyKey: retained.key,
+        });
+        if (signal.aborted) return;
+        const pending = adapter.pending(next);
+        const storageBlocked = !pending && !completeStoredIntent(journal.current, retained.key);
+        publish((value) => ({
+          ...value,
+          snapshot: next,
+          proposal:
+            value.proposal !== undefined && adapter.equal(value.proposal, retained.proposal)
+              ? adapter.proposal(next)
+              : value.proposal,
+          intent: pending
+            ? { ...retained, proposal: adapter.proposal(next), phase: 'pending' }
+            : undefined,
+          confirmed: !pending,
+          storageBlocked,
+          retryAt: 0,
+        }));
+        if (pending) observer.current?.refresh();
+        return next;
+      } catch (cause) {
+        if (signal.aborted) return;
+        const retained = current.current.intent;
+        if (retained?.phase !== 'sending') return;
+        const failure = settingsWriteFailure(cause, previous.intent !== undefined);
+        const retryAt = failure.retryAfterMs ? Date.now() + failure.retryAfterMs : 0;
+        let storageBlocked = false;
+        if (failure.outcome === 'rejected') {
+          storageBlocked = !completeStoredIntent(journal.current, retained.key);
+        } else if (retryAt) {
+          try {
+            journal.current?.defer(retained.key, retryAt);
+          } catch {
+            storageBlocked = true;
+          }
+        }
+        publish((value) => {
+          const next: EditorState<View, Proposal, Body> = {
+            ...value,
+            failure,
+            storageBlocked,
+            intent:
+              failure.outcome === 'unconfirmed' ? { ...retained, phase: 'uncertain' } : undefined,
+            refreshRequired: failure.refreshRequired,
+            retryAt,
+          };
+          return failure.kind === 'denied' && adapter.retention?.emptyReentry !== undefined
+            ? hideDeniedContent(next, journal.current)
+            : next;
+        });
+      }
+    });
+    mutation.current = operation;
+    request.current = operation.signal;
     publish((value) => ({
       ...value,
       saving: true,
@@ -287,99 +381,14 @@ export function useSettingsEditor<View, Proposal, Body>(
       confirmed: false,
     }));
     try {
-      let retained: WriteIntent<Proposal, Body>;
-      try {
-        const intent = previous.intent;
-        const candidate = () => adapter.body(snapshot, proposal);
-        const body =
-          intent?.phase === 'reenter'
-            ? await intent.recover(candidate())
-            : (intent?.body ?? candidate());
-        if (controller.signal.aborted) return;
-        if (body === undefined) {
-          const failure = {
-            kind: 'invalid',
-            message: 'Enter the original system prompt exactly to retry this request.',
-            retryAfterMs: 0,
-          } satisfies SettingsFailure;
-          publish((value) => ({ ...value, failure }));
-          return;
-        }
-        retained = {
-          key: intent?.key ?? crypto.randomUUID(),
-          startedAt: intent?.startedAt ?? Date.now(),
-          body,
-          proposal: intent && intent.phase !== 'reenter' ? intent.proposal : proposal,
-          phase: 'sending',
-        };
-        const reservation = journal.current?.reserve(
-          { key: retained.key, body: retained.body, startedAt: retained.startedAt },
-          controller.signal,
-        );
-        if (reservation) await reservation;
-        if (controller.signal.aborted) return;
-      } catch {
-        if (!controller.signal.aborted) publish((value) => ({ ...value, storageBlocked: true }));
-        return;
-      }
-      publish((value) => ({ ...value, intent: retained }));
-      const next = await adapter.update(retained.body, {
-        signal: controller.signal,
-        idempotencyKey: retained.key,
-      });
-      if (controller.signal.aborted) return;
-      const pending = adapter.pending(next);
-      const storageBlocked = !pending && !completeStoredIntent(journal.current, retained.key);
-      publish((value) => ({
-        ...value,
-        snapshot: next,
-        proposal:
-          value.proposal !== undefined && adapter.equal(value.proposal, retained.proposal)
-            ? adapter.proposal(next)
-            : value.proposal,
-        intent: pending
-          ? { ...retained, proposal: adapter.proposal(next), phase: 'pending' }
-          : undefined,
-        confirmed: !pending,
-        storageBlocked,
-        retryAt: 0,
-      }));
-      if (pending) observer.current?.refresh();
-      return next;
-    } catch (cause) {
-      if (controller.signal.aborted) return;
-      const retained = current.current.intent;
-      if (retained?.phase !== 'sending') return;
-      const failure = settingsWriteFailure(cause, previous.intent !== undefined);
-      const retryAt = failure.retryAfterMs ? Date.now() + failure.retryAfterMs : 0;
-      let storageBlocked = false;
-      if (failure.outcome === 'rejected') {
-        storageBlocked = !completeStoredIntent(journal.current, retained.key);
-      } else if (retryAt) {
-        try {
-          journal.current?.defer(retained.key, retryAt);
-        } catch {
-          storageBlocked = true;
-        }
-      }
-      publish((value) => {
-        const next: EditorState<View, Proposal, Body> = {
-          ...value,
-          failure,
-          storageBlocked,
-          intent:
-            failure.outcome === 'unconfirmed' ? { ...retained, phase: 'uncertain' } : undefined,
-          refreshRequired: failure.refreshRequired,
-          retryAt,
-        };
-        return failure.kind === 'denied' && adapter.retention?.emptyReentry !== undefined
-          ? hideDeniedContent(next, journal.current)
-          : next;
-      });
+      return await operation.result;
+    } catch (error) {
+      if (!operation.signal.aborted) throw error;
+      return undefined;
     } finally {
-      if (request.current === controller.signal) request.current = undefined;
-      if (mutation.current === controller) mutation.current = undefined;
-      if (!controller.signal.aborted) publish((value) => ({ ...value, saving: false }));
+      if (request.current === operation.signal) request.current = undefined;
+      if (mutation.current === operation) mutation.current = undefined;
+      if (!operation.signal.aborted) publish((value) => ({ ...value, saving: false }));
     }
   };
   const edit = (proposal: Proposal) => {
