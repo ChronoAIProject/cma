@@ -199,8 +199,16 @@ impl ScopedDeleteFixture {
         candidate: &ScopedCandidate<AgentId>,
     ) -> Result<ScheduleOutcome, crate::sandbox::lifecycle_failure::LifecycleTaskFailure> {
         let attempt = LifecycleAttempt::new(Phase::Execution, Some(&candidate.id));
+        self.try_run_attempt(candidate, &attempt).await
+    }
+
+    pub(super) async fn try_run_attempt(
+        &self,
+        candidate: &ScopedCandidate<AgentId>,
+        attempt: &LifecycleAttempt,
+    ) -> Result<ScheduleOutcome, crate::sandbox::lifecycle_failure::LifecycleTaskFailure> {
         self.worker
-            .run_scheduled_outcome_in(candidate, SystemTime::now(), &attempt, &self.routing)
+            .run_scheduled_outcome_in(candidate, SystemTime::now(), attempt, &self.routing)
             .await
     }
 }
