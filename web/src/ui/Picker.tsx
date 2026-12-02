@@ -1,8 +1,21 @@
 import { Autocomplete } from 'react-aria-components/Autocomplete';
 import { Input as SearchInput } from 'react-aria-components/Input';
 import { TextField } from 'react-aria-components/TextField';
-import { Button as SelectButton, ListBox, ListBoxItem, Select } from 'react-aria-components/Select';
-import { useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
+import {
+  Button as SelectButton,
+  ListBox,
+  ListBoxItem,
+  Select,
+  SelectStateContext,
+} from 'react-aria-components/Select';
+import {
+  useContext,
+  useRef,
+  useState,
+  type ComponentPropsWithRef,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { AsyncStatus } from './AsyncStatus';
 import type { ButtonSize } from './Button';
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
@@ -133,7 +146,7 @@ export function Picker<Value extends string>({
         id={field ? field.id : id}
         aria-describedby={field ? field['aria-describedby'] : describedBy}
         render={(domProps) => (
-          <button
+          <PickerAnchor
             {...domProps}
             aria-invalid={invalidField}
             title={`${label}: ${visibleValue ?? value}`}
@@ -154,6 +167,44 @@ export function Picker<Value extends string>({
         )}
       </PickerPopup>
     </Select>
+  );
+}
+
+function PickerAnchor(props: ComponentPropsWithRef<'button'>) {
+  const select = useContext(SelectStateContext);
+  const enterPressed = useRef(false);
+
+  return (
+    <button
+      {...props}
+      onBlurCapture={() => {
+        enterPressed.current = false;
+      }}
+      onKeyDownCapture={(event) => {
+        if (
+          !select ||
+          event.key !== 'Enter' ||
+          event.nativeEvent.isComposing ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) enterPressed.current = true;
+      }}
+      onKeyUpCapture={(event) => {
+        if (event.key !== 'Enter' || !enterPressed.current) return;
+        enterPressed.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+        // Finish the opening press before focusing an option so the same key
+        // cannot select it. The popup tracks any subsequent anchor scroll.
+        if (!event.currentTarget.disabled) select?.toggle('first');
+      }}
+    />
   );
 }
 

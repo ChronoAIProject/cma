@@ -26,6 +26,7 @@ import {
   type WorkerDraft,
 } from './Editor.validation';
 import { problem, definiteRefusal } from '../../bots/model';
+import { useProfileDraftNavigation } from '../ProfileDraftNavigation';
 import '../Profiles.css';
 import '../../create/Create.css';
 
@@ -89,8 +90,14 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
   });
   const {
     control,
-    formState: { errors, submitCount },
+    getValues,
+    reset,
+    formState: { errors, isDirty, submitCount },
   } = form;
+  const draftNavigation = useProfileDraftNavigation(
+    isDirty,
+    'Your Event Worker Profile draft has unsaved changes.',
+  );
   const name = useWatch({ control, name: 'name' });
   const fieldPrefix = useId();
   const activeRequest = useRef(false);
@@ -159,6 +166,9 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
         if (!mounted.current) return;
         setRecord(value);
         setUncertain(false);
+        reset(getValues());
+        // The router checks guards synchronously before React commits the reset.
+        draftNavigation.release();
         onNavigate({ kind: 'event_worker_profile', profileId: value.id });
       } catch (failure) {
         if (definiteRefusal(failure)) {
@@ -201,8 +211,11 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
     activeRequest.current = true;
     setError(undefined);
     try {
-      await retireCommand.run(record);
-      if (mounted.current) onNavigate({ kind: 'event_worker_profiles' });
+      const retired = await retireCommand.run(record);
+      if (mounted.current) {
+        setRecord(retired);
+        onNavigate({ kind: 'event_worker_profiles' });
+      }
     } catch (failure) {
       if (mounted.current) setError(problem(failure));
     } finally {
@@ -219,6 +232,7 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
           Back to profiles
         </Button>
       </header>
+      {draftNavigation.prompt}
       <p>
         Choose published CMA profiles. Each save pins their complete configuration; existing Bots
         keep their selected revision.

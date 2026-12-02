@@ -1,19 +1,23 @@
 import { useEffect, useId, useRef, useState, type Ref } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { IconCopyOutline16, IconRefreshOutline16, IconWarningOutline16 } from '../ui/icons';
 import './DocumentSaveNotice.css';
 
 export function DocumentSaveButton({
+  ref,
   unavailable,
   pending,
   onSave,
 }: {
+  readonly ref?: Ref<HTMLButtonElement>;
   readonly unavailable: boolean;
   readonly pending: boolean;
   readonly onSave: () => Promise<void>;
 }) {
   return (
     <Button
+      ref={ref}
       size="sm"
       variant="primary"
       disabled={unavailable && !pending}
@@ -24,6 +28,46 @@ export function DocumentSaveButton({
     >
       Save
     </Button>
+  );
+}
+
+export function DocumentSaveStatus({
+  busy,
+  conflict,
+  pending,
+  dirty,
+  preview,
+}: {
+  readonly busy: boolean;
+  readonly conflict: boolean;
+  readonly pending: boolean;
+  readonly dirty: boolean;
+  readonly preview: boolean;
+}) {
+  return (
+    <AsyncStatus
+      as="span"
+      live="polite"
+      className="document-workspace__save-status document-page__save-status"
+      data-dirty={dirty || undefined}
+      data-unconfirmed={(pending && !busy) || undefined}
+    >
+      {busy
+        ? 'Saving…'
+        : conflict
+          ? 'Version changed'
+          : pending
+            ? 'Save not confirmed'
+            : dirty
+              ? 'Unsaved changes'
+              : 'Saved'}
+      {preview && dirty && !busy && !conflict ? (
+        <>
+          {' · '}
+          <span>Switch to Edit to save</span>
+        </>
+      ) : null}
+    </AsyncStatus>
   );
 }
 

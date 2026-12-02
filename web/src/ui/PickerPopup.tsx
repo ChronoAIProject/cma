@@ -74,8 +74,11 @@ function OpenPickerPopup({
     };
   }, [triggerRef, updatePosition]);
 
+  // A modal hides body-level siblings from assistive technology. Give its
+  // Picker a portal inside the modal wrapper, outside the scrolling card.
+  const modal = triggerRef.current?.closest<HTMLElement>('.react-aria-Modal');
   return (
-    <Overlay>
+    <Overlay portalContainer={modal ?? undefined}>
       <div
         {...interaction}
         ref={popup}
