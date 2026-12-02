@@ -49,8 +49,8 @@ it('preserves key server sorts in the compact table and hides all measured sort 
     expect.objectContaining({ sort: 'allocated_cpu_core_hours', order: 'asc' }),
   );
   await actor.click(screen.getByRole('button', { name: 'Sort usage inventory' }));
-  expect(screen.queryByRole('menuitemradio', { name: /Measured/ })).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Status' }));
+  expect(screen.queryByRole('option', { name: /Measured/ })).not.toBeInTheDocument();
+  await actor.click(screen.getByRole('option', { name: 'Status' }));
   expect(onSelection).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'status' }));
 });
 

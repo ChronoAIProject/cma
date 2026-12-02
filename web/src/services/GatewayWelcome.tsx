@@ -1,4 +1,5 @@
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { DeliveryFlow } from './DeliveryFlow';
 import type { ChannelNode } from './channelTopology';
 import './ChannelMap.css';
@@ -69,7 +70,7 @@ export function GatewayWelcome({
             New {kind}
           </Button>
         ) : null}
-        {loading ? <p role="status">Loading {kind}s…</p> : null}
+        {loading ? <AsyncStatus kind="loading" message={`Loading ${kind}s…`} /> : null}
       </div>
       <div className="gateway-welcome__diagram" aria-label="Illustrative event journey">
         <DeliveryFlow groups={illustration} illustrative />

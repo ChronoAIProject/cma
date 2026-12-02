@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@novnc/novnc": "1.7.0",
+    "@react-aria/live-announcer": "3.5.1",
     "@tanstack/react-query": "5.108.0",
     "@tiptap/core": "3.32.0",
     "@tiptap/extension-code-block": "3.32.0",
@@ -49,6 +50,7 @@
     "mermaid": "12.2.0",
     "micromark-extension-cjk-friendly-util": "3.0.1",
     "react": "^19.2.0",
+    "react-aria-components": "1.22.1",
     "react-dom": "^19.2.0",
     "react-hook-form": "7.92.0",
     "react-markdown": "^10.1.0",

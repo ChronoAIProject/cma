@@ -24,7 +24,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 function select(label: string, value: string) {
   fireEvent.click(screen.getByRole('button', { name: label }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: (name) => name === value }));
+  fireEvent.click(screen.getByRole('option', { name: (name) => name === value }));
 }
 
 function fill(label: string, value: string) {

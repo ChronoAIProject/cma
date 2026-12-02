@@ -27,16 +27,14 @@ describe('operator public default picker', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'More profiles' }));
     await user.click(screen.getByRole('button', { name: 'Default agent profile' }));
-    await screen.findByRole('menuitemradio', { name: 'Public agent / revision 8 / Owner' });
-    expect(screen.getAllByRole('menuitemradio')).toHaveLength(3);
+    await screen.findByRole('option', { name: 'Public agent / revision 8 / Owner' });
+    expect(screen.getAllByRole('option')).toHaveLength(3);
     expect(change).not.toHaveBeenCalled();
     expect(client.listPublicProfiles).toHaveBeenLastCalledWith(
       'agent',
       expect.objectContaining({ cursor: 'page-2' }),
     );
-    await user.click(
-      screen.getByRole('menuitemradio', { name: 'Public agent / revision 8 / Owner' }),
-    );
+    await user.click(screen.getByRole('option', { name: 'Public agent / revision 8 / Owner' }));
     expect(change).toHaveBeenCalledWith({ id: 'second', revision: 8 });
     await user.click(screen.getByRole('button', { name: 'Refresh agent profiles' }));
     await waitFor(() =>

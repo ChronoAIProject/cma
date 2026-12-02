@@ -42,9 +42,7 @@ for (const width of [390, 1600]) {
       const permissions = page.getByRole('button', { name: 'Permission level', exact: true });
       await expect(permissions).toHaveText('Guarded');
       await reasoning.press('Enter');
-      const choices = page
-        .getByRole('menu', { name: 'Reasoning effort' })
-        .getByRole('menuitemradio');
+      const choices = page.getByRole('listbox', { name: 'Reasoning effort' }).getByRole('option');
       await expect(choices).toHaveText(['Minimal', 'Low', 'Medium', 'High', 'Very high']);
       await choices.last().press('Enter');
       await expect(reasoning).toBeFocused();
@@ -94,7 +92,7 @@ for (const width of [390, 1600]) {
       await expect(reasoning).toHaveText('Very high');
       await expect(permissions).toHaveText('Guarded');
       await permissions.press('Enter');
-      await page.getByRole('menuitemradio', { name: 'Autonomous', exact: true }).press('Enter');
+      await page.getByRole('option', { name: 'Autonomous', exact: true }).press('Enter');
       await expect(permissions).toBeFocused();
       await expect(permissions).toHaveText('Autonomous');
       for (let index = 0; index < 4; index += 1) await next.press('Enter');

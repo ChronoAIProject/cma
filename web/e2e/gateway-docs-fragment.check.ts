@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 
+const eventGatewayDocsModule =
+  /\/(?:assets\/EventGatewayDocs-[^/]+\.js|src\/services\/EventGatewayDocs\.tsx)(?:\?.*)?$/;
+
 for (const [width, height] of [
   [390, 844],
   [1600, 1000],
@@ -65,5 +68,79 @@ for (const [width, height] of [
       expect(fixture.unexpected).toEqual([]);
       expect(fixture.errors).toEqual([]);
     });
+
+    test(`LOCAL RouteBoundary reloads a failed module by keyboard at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      const fixture = new LocalStartup();
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await fixture.route(page, baseURL!);
+      await page.route('**/api/v1/telemetry/browser', (route) => route.fulfill({ status: 204 }));
+      let requests = 0;
+      await page.route(eventGatewayDocsModule, (route) => {
+        requests += 1;
+        return requests === 1 ? route.abort('failed') : route.continue();
+      });
+
+      await page.goto('/docs');
+      await page.getByRole('link', { name: /^Event Gateway Protocol/ }).press('Enter');
+      const fallback = page.getByRole('heading', { level: 1, name: 'This page couldn’t open' });
+      await expect(fallback).toBeFocused();
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      expect(requests).toBe(1);
+
+      const reload = page.getByRole('button', { name: 'Reload page' });
+      const restingShadow = await reload.evaluate((button) => getComputedStyle(button).boxShadow);
+      await page.keyboard.press('Tab');
+      await expect(reload).toBeFocused();
+      await expect(reload).not.toHaveCSS('box-shadow', restingShadow);
+      expect(await reload.evaluate((button) => button.matches(':focus-visible'))).toBe(true);
+      await page.keyboard.press('Enter');
+
+      await expect(
+        page.getByRole('heading', { level: 1, name: 'Event Gateway Protocol' }),
+      ).toBeVisible();
+      await expect(page).toHaveURL('/docs/event-gateway');
+      await expect(page).toHaveTitle('Event Gateway Protocol · CMA');
+      await expect(fallback).toHaveCount(0);
+      expect(requests).toBe(2);
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.unexpected).toEqual([]);
+    });
   }
 }
+
+test('LOCAL RouteBoundary waits for the documentation chunk before moving keyboard focus', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalStartup();
+  await fixture.route(page, baseURL!);
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(eventGatewayDocsModule, async (route) => {
+    await pending;
+    await route.continue();
+  });
+  await page.goto('/docs');
+  const destination = page.getByRole('link', { name: /^Event Gateway Protocol/ });
+  try {
+    await destination.press('Enter');
+    await expect(page.getByText('Loading documentation', { exact: true })).toBeVisible();
+    await expect(page.locator('[data-route-announcement]')).toBeEmpty();
+  } finally {
+    release();
+  }
+  const heading = page.getByRole('heading', { level: 1, name: 'Event Gateway Protocol' });
+  await expect(heading).toBeFocused();
+  await expect(page).toHaveTitle('Event Gateway Protocol · CMA');
+  await expect(page.locator('[data-route-announcement]')).toHaveText('Event Gateway Protocol');
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'Docs' })).toBeFocused();
+  expect(fixture.writes).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+});

@@ -41,7 +41,7 @@ test('reads available startup configuration and preserves focus through a refusa
   const picker = panel.getByRole('button', { name: 'Configuration service' });
   await picker.focus();
   await picker.press('Enter');
-  await page.getByRole('menuitemradio', { name: 'Event Gateway' }).press('Enter');
+  await page.getByRole('option', { name: 'Event Gateway' }).press('Enter');
   const table = panel.getByRole('table', { name: 'Event Gateway settings' });
   await expect(table.getByText('Standalone override')).toBeVisible();
   await expect(table.getByText('9007199254740993')).toBeVisible();

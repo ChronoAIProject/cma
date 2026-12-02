@@ -210,7 +210,7 @@ it('creates from the visible producer after switching types without submitting h
   enter('Provider agent key', 'provider-private');
   const select = (label: string) => {
     fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: label }));
+    fireEvent.click(screen.getByRole('option', { name: label }));
   };
   select('Direct Telegram bot');
   enter('Telegram bot token', 'hidden-telegram-private');
