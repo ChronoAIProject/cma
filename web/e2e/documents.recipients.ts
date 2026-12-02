@@ -9,7 +9,7 @@ for (const width of [390, 1600]) {
     }) => {
       const fixture = new LocalDocuments();
       fixture.markdown = '# Product brief';
-      await page.setViewportSize({ width, height: 1000 });
+      await page.setViewportSize({ width, height: 900 });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await fixture.route(page, baseURL!);
       await page.goto(`/artifacts/${documentId}`);
@@ -18,7 +18,7 @@ for (const width of [390, 1600]) {
       await share.focus();
       await page.keyboard.press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Share Product brief' });
-      const search = dialog.getByRole('textbox', { name: 'Find share recipients' });
+      const search = dialog.getByRole('combobox', { name: 'Find share recipients' });
       const add = dialog.getByRole('button', { name: 'Add person' });
       const grants = dialog.getByRole('list', { name: 'People with access' }).getByRole('listitem');
       await expect(search).toBeEnabled();
@@ -46,14 +46,35 @@ for (const width of [390, 1600]) {
       expect(fixture.writes).toEqual([]);
 
       await search.fill('reviewer');
-      const select = dialog.getByRole('button', { name: 'Select Local Reviewer (Reviewer-A)' });
+      await expect(dialog.getByRole('listbox', { name: 'Matching people' })).toBeVisible();
+      await search.press('Escape');
+      await expect(dialog).toBeVisible();
+      await expect(search).toHaveValue('reviewer');
+      await expect(search).toHaveAttribute('aria-expanded', 'false');
+      await search.fill('review');
+      const select = dialog.getByRole('option', { name: /Local Reviewer.*Reviewer-A/ });
       await expect(select).toBeVisible();
-      await page.keyboard.press('Tab');
-      await expect(select).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(search).toBeFocused();
+      await expect(search).toHaveAttribute(
+        'aria-activedescendant',
+        (await select.getAttribute('id'))!,
+      );
       await page.keyboard.press('Enter');
       await expect(dialog.getByRole('list', { name: 'Selected recipients' })).toContainText(
         'Reviewer-A',
       );
+      await expect(search).toBeFocused();
+      await expect(dialog.getByRole('listbox', { name: 'Matching people' })).toHaveCount(0);
+      await search.press('Tab');
+      const remove = dialog.getByRole('button', { name: 'Remove Local Reviewer' });
+      await expect(remove).toBeFocused();
+      await remove.press('Enter');
+      await expect(search).toBeFocused();
+      await expect(add).toBeDisabled();
+      await search.fill('reviewer');
+      await select.click();
+      await expect(search).toBeFocused();
       await add.focus();
       await page.keyboard.press('Enter');
       await expect(grants).toHaveCount(1);

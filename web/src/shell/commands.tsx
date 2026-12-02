@@ -57,6 +57,7 @@ export function shellCommands({
       meta: sandbox.id,
       hint: sandboxLifecycleLabel(sandbox),
       icon: <IconDataOutline16 />,
+      navigates: true,
       run: () => onNavigate({ kind: 'sandbox', sandboxId: sandbox.id }),
     });
     for (const workspace of children) {
@@ -74,6 +75,7 @@ export function shellCommands({
           ) : (
             <IconFolderOpenOutline16 />
           ),
+        navigates: true,
         run: () => onNavigate({ kind: 'workspace', workspaceId: workspace.id }),
       });
       for (const agent of workspace.agents) {
@@ -88,6 +90,7 @@ export function shellCommands({
             meta: `${workspace.name} · ${sandbox.name}`,
             hint: statusLabel(sandboxChildStatus(sandbox, agent.status)),
             icon: <IconAgentPresetOutline16 />,
+            navigates: true,
             run: () => onNavigate({ kind: 'agent', agentId: agent.id }),
           },
         });
@@ -99,6 +102,7 @@ export function shellCommands({
     group: 'Go to',
     label,
     icon: <IconRightUpOutline16 />,
+    navigates: true,
     run: () => onNavigate(route),
   });
   const actions: Command[] = [

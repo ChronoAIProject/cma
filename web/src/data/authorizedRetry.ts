@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import { focusManager, type QueryClient } from '@tanstack/react-query';
 
 interface RetryFloor {
   readonly retryAt: number;
@@ -32,4 +32,39 @@ export function rememberRetryFloor(client: QueryClient, scope: string, floor?: R
 
 export function clearAuthorizedRetries(client: QueryClient) {
   floors.delete(client);
+}
+
+export async function waitForRetryFloor(client: QueryClient, scope: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const delay = (retryFloor(client, scope)?.retryAt ?? 0) - Date.now();
+  if (delay <= 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, delay);
+    function abort() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  signal.throwIfAborted();
+  // A poll queued in the foreground can reach its deadline after the page hides.
+  if (!focusManager.isFocused()) {
+    await new Promise<void>((resolve, reject) => {
+      const unsubscribe = focusManager.subscribe((focused) => {
+        if (!focused) return;
+        unsubscribe();
+        signal.removeEventListener('abort', abort);
+        resolve();
+      });
+      function abort() {
+        unsubscribe();
+        reject(signal.reason);
+      }
+      signal.addEventListener('abort', abort, { once: true });
+    });
+    signal.throwIfAborted();
+  }
 }
