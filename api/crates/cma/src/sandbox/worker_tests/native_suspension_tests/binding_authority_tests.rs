@@ -1,5 +1,7 @@
 //! Full native authority races on the production due reserved binding path.
 use super::*;
+use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+use crate::store::MongoSandboxStore;
 use serde_json::json;
 use std::sync::atomic::AtomicUsize;
 
@@ -10,7 +12,9 @@ mod failed_child_retirement;
 mod startup_native_order;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn due_reserved_native_status_rechecks_every_authority_and_protects_cleanup() {
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     for fresh in [false, true] {
         for boundary in [false, true] {
             for change in [
@@ -23,18 +27,21 @@ async fn due_reserved_native_status_rechecks_every_authority_and_protects_cleanu
                 "image",
                 "generation",
             ] {
-                let (original, mut active, now) = active_fixture().await;
+                let (client, name, store) = database().await;
+                let store = Arc::new(store);
+                let mut active = MongoSandboxStore::retained_pause_fixture_sandbox();
+                let now = SystemTime::now();
+                active.updated_at = rfc3339_at(now);
                 let native = fixture::NativeFixture::new(&mut active).await;
-                let store = Arc::new(InMemorySandboxStore::default());
-                active.revision = 1; // The independent store starts from this native record.
                 store.create_sandbox(active.clone()).await.unwrap();
+                let active = store.get_sandbox(&active.id).await.unwrap().unwrap();
                 let mut agent = lifecycle_queue_tests::ready_agent(&active, now);
                 agent.conversation.runtime_generation = Some(1);
                 store.create_agent(agent.clone()).await.unwrap();
                 let reconciler = SandboxReconciler::new(
                     store.clone(),
                     native.adapter.clone(),
-                    Arc::new(original.harness.policy.clone()),
+                    Arc::new(harness.policy.clone()),
                     "test".into(),
                 );
                 let first = reconciler.run_due(now);
@@ -131,16 +138,19 @@ async fn due_reserved_native_status_rechecks_every_authority_and_protects_cleanu
                 );
                 assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
                 assert_eq!(reconciler.binding_is_held(&active.id), change != "none");
-                let state = native.api.state.lock().unwrap();
-                assert_eq!(state.assignments.len(), assignments + usize::from(fresh));
-                assert_eq!(state.rows, expected);
-                assert!(state.calls.iter().all(|(method, _)| method != "DELETE"));
-                assert!(state.calls[calls..]
-                    .iter()
-                    .all(|(method, _)| method == "GET"));
-                for path in [&native.claim_path, api::MEMBER, api::POD, api::VOLUME] {
-                    assert!(state.rows.contains_key(path));
+                {
+                    let state = native.api.state.lock().unwrap();
+                    assert_eq!(state.assignments.len(), assignments + usize::from(fresh));
+                    assert_eq!(state.rows, expected);
+                    assert!(state.calls.iter().all(|(method, _)| method != "DELETE"));
+                    assert!(state.calls[calls..]
+                        .iter()
+                        .all(|(method, _)| method == "GET"));
+                    for path in [&native.claim_path, api::MEMBER, api::POD, api::VOLUME] {
+                        assert!(state.rows.contains_key(path));
+                    }
                 }
+                client.database(&name).drop().await.unwrap();
             }
         }
     }
