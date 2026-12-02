@@ -1,6 +1,7 @@
 use super::lifecycle_queue_tests::b3_mongo_contracts::RetainedRuntimeObservation;
 use super::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::funding::{FundingError, SandboxFundingAdapter};
 use crate::sandbox::native_image_update::NativeImageUpdate;
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
@@ -264,6 +265,26 @@ impl ReviveFixture {
             .unwrap()
             .unwrap()
     }
+
+    async fn read_when_due(&self) -> OperationContext {
+        let id = &self.sandbox.id;
+        let shard = layer2_core::sandbox_shard_id(id.as_str());
+        tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                if let Some(claim) = self
+                    .store
+                    .read_admitted_sandbox_operation(id, shard)
+                    .await
+                    .unwrap()
+                {
+                    break claim;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("Op 7 must be eligible at its persisted retry time")
+    }
 }
 
 async fn database() -> (mongodb::Client, mongodb::Database) {
@@ -308,6 +329,7 @@ async fn home_restore_pin_waits_before_revive_execution_and_rollback_effects() {
             .await
             .unwrap();
         let original_record = fixture.persisted_row().await;
+        let mut ready_at = 0;
         for attempt in (exhausted + 1)..=(exhausted + 2) {
             let (outcome, started_at_ms) = fixture.execute(&ctx).await;
             assert_eq!(outcome, Outcome::RetryScheduled);
@@ -331,24 +353,14 @@ async fn home_restore_pin_waits_before_revive_execution_and_rollback_effects() {
             for field in ["op_runtime_transition_permit", "op_revive_dispatch"] {
                 assert_eq!(row.get(field), original_record.get(field), "{field}");
             }
-            let ready_at = row.get_i64("op_retry_at_ms").unwrap();
+            ready_at = row.get_i64("op_retry_at_ms").unwrap();
             assert!(started_at_ms < ready_at && ready_at <= ctx.lease.deadline_at_ms);
             assert_eq!(row.get_i64("op_attempt").unwrap(), i64::from(attempt));
-            let next = tokio::time::timeout(Duration::from_secs(4), async {
-                loop {
-                    if let Some(next) = fixture
-                        .store
-                        .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
-                        .await
-                        .unwrap()
-                    {
-                        break next;
-                    }
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
-            })
-            .await
-            .expect("Op 7 is eligible again after its persisted retry time");
+            if attempt == exhausted + 2 {
+                ctx.attempt = attempt;
+                break;
+            }
+            let next = fixture.read_when_due().await;
             assert_eq!(next.lease, ctx.lease);
             assert_eq!(next.attempt, attempt);
             ctx = next;
@@ -364,34 +376,53 @@ async fn home_restore_pin_waits_before_revive_execution_and_rollback_effects() {
                 .unwrap(),
             Confirmed::Applied(RollbackCause::EffectRefused)
         );
-        let rollback = fixture
+        // Entering R1 preserves the pending wake. The same discovery query
+        // used by the scheduler must withhold the claim before that instant.
+        let routing = DispatchRouting::fixture();
+        let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = view.work_scope().unwrap();
+        assert!(fixture
             .store
-            .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
+            .due_sandbox_operations(&scope, ready_at - 1, None, 1)
             .await
             .unwrap()
+            .candidates
+            .is_empty());
+        let due = fixture
+            .store
+            .due_sandbox_operations(&scope, ready_at, None, 1)
+            .await
             .unwrap();
+        let [candidate] = due.candidates.as_slice() else {
+            panic!("the first due rollback sweep must discover the pinned Op 7");
+        };
+        assert_eq!(candidate.id, ctx.sandbox_id);
+        assert_eq!(candidate.shard_id, shard);
+        let rollback = fixture.read_when_due().await;
         assert_eq!(
             rollback.lease.phase,
             layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
         );
         let waiting = fixture.readback().await;
         let before_rollback = fixture.persisted_row().await;
-        assert_eq!(
-            fixture.execute(&rollback).await.0,
-            Outcome::AwaitingQuiescence
-        );
-        assert_eq!(fixture.readback().await, waiting);
-        assert_eq!(fixture.harness.actions.snapshot(), actions);
-        fixture.adapter.assert_no_runtime_work();
-        assert_eq!(fixture.persisted_row().await, before_rollback);
-        assert_eq!(
-            fixture
-                .store
-                .sandbox_events(&ctx.sandbox_id, 0, 100)
-                .await
-                .unwrap(),
-            original_events
-        );
+        assert_eq!(before_rollback.get_i64("op_retry_at_ms").unwrap(), ready_at);
+        for _ in 0..2 {
+            let due = fixture.read_when_due().await;
+            assert_eq!(due, rollback);
+            assert_eq!(fixture.execute(&due).await.0, Outcome::AwaitingQuiescence);
+            assert_eq!(fixture.readback().await, waiting);
+            assert_eq!(fixture.harness.actions.snapshot(), actions);
+            fixture.adapter.assert_no_runtime_work();
+            assert_eq!(fixture.persisted_row().await, before_rollback);
+            assert_eq!(
+                fixture
+                    .store
+                    .sandbox_events(&ctx.sandbox_id, 0, 100)
+                    .await
+                    .unwrap(),
+                original_events
+            );
+        }
         database.drop().await.unwrap();
     }
 }
