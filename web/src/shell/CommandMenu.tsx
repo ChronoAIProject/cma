@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { ComboBox } from '../ui/ComboBox';
 import { Modal } from '../ui/Modal';
 import { usePresenceExiting } from '../ui/Presence';
@@ -20,6 +20,8 @@ export interface Command {
   /** Lowercase queries that select this command first when they match in full. */
   readonly preferredQueries?: readonly string[];
   readonly icon?: ReactNode;
+  /** Route changes wait for the dialog to release its focus scope. */
+  readonly navigates?: boolean;
   readonly run: () => void;
 }
 
@@ -50,7 +52,7 @@ export function filterCommands(commands: readonly Command[], query: string): Com
 }
 
 /**
- * The command menu — the shared style contractsand §15.
+ * The command menu — the shared style contracts and §15.
  *
  * It only ever shows what the shell has already read: opening it starts no
  * request and no work, so it can be summoned as often as somebody likes.
@@ -66,19 +68,59 @@ export function CommandMenu({
   readonly onClose: () => void;
   readonly commands: readonly Command[];
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState<{ command: Command; dialog: Element }>();
+  const [previousOpen, setPreviousOpen] = useState(open);
+  if (previousOpen !== open) {
+    setPreviousOpen(open);
+    if (open) setPending(undefined);
+  }
+
+  useEffect(() => {
+    if (open || !pending) return;
+    let frame: number | undefined;
+    const afterExit = () => {
+      if (pending.dialog.isConnected) return;
+      observer.disconnect();
+      // React Aria restores focus on the next frame after removing its focus scope.
+      frame = requestAnimationFrame(() => {
+        setPending(undefined);
+        pending.command.run();
+      });
+    };
+    const observer = new MutationObserver(afterExit);
+    observer.observe(document.body, { childList: true, subtree: true });
+    afterExit();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [open, pending]);
+
   return (
     <Modal open={open} onClose={onClose} title="Command menu" headless placement="command-menu">
-      <CommandList commands={commands} onClose={onClose} />
+      <CommandList
+        commands={commands}
+        inputRef={input}
+        onChoose={(command) => {
+          const dialog = input.current?.closest('[role="dialog"]');
+          if (command.navigates && dialog) setPending({ command, dialog });
+          onClose();
+          if (!command.navigates || !dialog) command.run();
+        }}
+      />
     </Modal>
   );
 }
 
 function CommandList({
   commands,
-  onClose,
+  inputRef,
+  onChoose,
 }: {
   readonly commands: readonly Command[];
-  readonly onClose: () => void;
+  readonly inputRef: RefObject<HTMLInputElement | null>;
+  readonly onChoose: (command: Command) => void;
 }) {
   const [query, setQuery] = useState('');
   const exiting = usePresenceExiting();
@@ -123,12 +165,11 @@ function CommandList({
       label="Search commands"
       listLabel="Results"
       query={query}
+      inputRef={inputRef}
       onQueryChange={setQuery}
       onChoose={(id) => {
         const command = results.find((entry) => entry.id === id);
-        if (!command) return;
-        onClose();
-        command.run();
+        if (command) onChoose(command);
       }}
       options={groups.flatMap((group) => group.options)}
       groups={groups}
@@ -147,11 +188,8 @@ function CommandList({
           <kbd className="command-menu__esc">Esc</kbd>
         </div>
       )}
-      empty={
-        <p className="command-menu__empty" role="status">
-          No results.
-        </p>
-      }
+      empty="No results."
+      emptyClassName="command-menu__empty"
     />
   );
 }

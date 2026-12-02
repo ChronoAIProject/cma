@@ -47,18 +47,23 @@ interface ComboBoxProps {
   readonly groupClassName?: string;
   readonly field: (input: ReactNode) => ReactNode;
   readonly beforeOptions?: ReactNode;
-  readonly empty?: ReactNode;
+  readonly empty?: string;
+  readonly emptyClassName?: string;
 }
 
 export function ComboBox({ inputRef, ...props }: ComboBoxProps) {
   const root = useRef<HTMLDivElement>(null);
+  const movedRef = useRef(false);
   return (
     <AriaComboBox
       ref={root}
       aria-label={props.label}
       className={props.className}
       inputValue={props.query}
-      onInputChange={props.onQueryChange}
+      onInputChange={(query) => {
+        if (query !== props.query) movedRef.current = false;
+        props.onQueryChange(query);
+      }}
       selectedKey={null}
       onSelectionChange={(key) => {
         if (
@@ -72,7 +77,6 @@ export function ComboBox({ inputRef, ...props }: ComboBoxProps) {
       }}
       isDisabled={props.disabled}
       allowsCustomValue
-      allowsEmptyCollection={props.commandNavigation}
       menuTrigger="manual"
       shouldFocusWrap={props.commandNavigation}
       defaultFilter={() => true}
@@ -111,8 +115,13 @@ export function ComboBox({ inputRef, ...props }: ComboBoxProps) {
                 if (modified || event.key === 'ArrowLeft' || event.key === 'ArrowRight') return;
                 if (!props.commandNavigation && (event.key === 'Home' || event.key === 'End'))
                   return;
-                if (event.key === 'Enter') event.preventDefault();
-                if (!props.open || (!props.commandNavigation && !props.options.length)) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  if (!event.currentTarget.getAttribute('aria-activedescendant')) return;
+                }
+                if (!props.open || !props.options.length) return;
+                if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key))
+                  movedRef.current = true;
                 onKeyDown?.(event);
               }}
             />
@@ -120,13 +129,21 @@ export function ComboBox({ inputRef, ...props }: ComboBoxProps) {
         />,
       )}
       {props.beforeOptions}
-      <InlineOptions {...props} root={root} />
+      <InlineOptions {...props} root={root} movedRef={movedRef} />
+      {props.empty !== undefined && (
+        <div className={props.options.length ? 'sr-only' : props.listClassName}>
+          <p className={props.emptyClassName} role="status">
+            {props.options.length ? '' : props.empty}
+          </p>
+        </div>
+      )}
     </AriaComboBox>
   );
 }
 
 function InlineOptions({
   root,
+  movedRef,
   open,
   options,
   groups,
@@ -135,13 +152,15 @@ function InlineOptions({
   listClassName,
   optionClassName,
   groupClassName,
-  empty,
   disabled,
-}: Omit<ComboBoxProps, 'inputRef'> & { readonly root: RefObject<HTMLDivElement | null> }) {
+}: Omit<ComboBoxProps, 'inputRef'> & {
+  readonly root: RefObject<HTMLDivElement | null>;
+  readonly movedRef: RefObject<boolean>;
+}) {
   const state = useContext(ComboBoxStateContext);
   const exiting = usePresenceExiting();
   const [, popoverRef] = useContextProps({}, null, PopoverContext);
-  const visible = open && !disabled && !exiting && (commandNavigation || options.length > 0);
+  const visible = open && !disabled && !exiting && options.length > 0;
   useEffect(() => {
     // The list is inline in the surrounding plate. Keep its accessible scope
     // alongside the other controls in that plate while RAC manages virtual focus.
@@ -153,13 +172,29 @@ function InlineOptions({
   }, [root, popoverRef]);
   useEffect(() => {
     if (!state) return;
-    if (visible && !state.isOpen) state.open(commandNavigation ? 'first' : null);
-    else if (!visible && state.isOpen) state.close();
-    else if (visible && commandNavigation && state.selectionManager.focusedKey == null) {
-      const first = options[0];
-      if (first) state.selectionManager.setFocusedKey(first.id);
+    if (!visible) {
+      movedRef.current = false;
+      if (state.isOpen) state.close();
+      return;
     }
-  }, [state, visible, commandNavigation, options]);
+    if (!state.isOpen) {
+      state.open(commandNavigation ? 'first' : null);
+      return;
+    }
+    const first = options.find((option) => !option.disabled)?.id;
+    const focused = state.selectionManager.focusedKey;
+    if (
+      commandNavigation &&
+      first &&
+      state.collection.getItem(first) &&
+      focused !== first &&
+      (!movedRef.current || focused == null)
+    ) {
+      // Navigation can arrive after opening the palette. Follow the first row
+      // until the user explicitly moves virtual focus.
+      state.selectionManager.setFocusedKey(first);
+    }
+  }, [state, visible, commandNavigation, options, movedRef]);
 
   // RAC builds its collection in a separate hidden render without state.
   if (state && (!visible || !state.isOpen)) return null;
@@ -188,21 +223,27 @@ function InlineOptions({
       aria-label={listLabel}
       aria-labelledby={undefined}
       className={listClassName}
+      shouldFocusOnHover={false}
       render={({ children, onPointerMove, ...domProps }) => (
         <div
           {...domProps}
           onPointerMove={(event) => {
             onPointerMove?.(event);
-            if (!state || event.pointerType === 'touch' || !(event.target instanceof Element))
+            if (
+              !state ||
+              event.pointerType === 'touch' ||
+              !(event.target instanceof Element) ||
+              (event.movementX === 0 && event.movementY === 0)
+            )
               return;
             const key = event.target.closest('[role="option"]')?.getAttribute('data-key');
             if (key && options.some((option) => option.id === key && !option.disabled)) {
+              movedRef.current = true;
               state.selectionManager.setFocusedKey(key);
             }
           }}
         >
           {children}
-          {options.length ? null : empty}
         </div>
       )}
     >
