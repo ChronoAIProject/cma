@@ -1,5 +1,6 @@
 //! In-memory Workspace and removal admission.
 
+use super::removal::workspace_victims;
 use super::*;
 
 #[async_trait]
