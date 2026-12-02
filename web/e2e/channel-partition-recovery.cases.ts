@@ -109,9 +109,11 @@ export function registerChannelPartitionRecoveryCases() {
             });
           },
         );
-        await expect(view.getByText(/cannot accept input/)).toBeVisible();
-        await expect(view.getByText(/could not be found/)).toBeVisible();
-        await expect(view.getByText(/provider could not be reached/)).toBeVisible();
+        await expect(view.getByText(/cannot accept input/).filter({ visible: true })).toBeVisible();
+        await expect(view.getByText(/could not be found/).filter({ visible: true })).toBeVisible();
+        await expect(
+          view.getByText(/provider could not be reached/).filter({ visible: true }),
+        ).toBeVisible();
         if (theme === 'dark')
           await expect(page.locator('body')).toHaveAttribute('data-ds-dark-theme');
         else await expect(page.locator('body')).not.toHaveAttribute('data-ds-dark-theme');

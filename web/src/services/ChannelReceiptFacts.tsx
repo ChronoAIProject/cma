@@ -6,7 +6,8 @@ import {
 } from './ChannelActivityStatus';
 import { deliveryLabel, deliveryStepLabel, deliveryTime } from './activityDelivery';
 import { Button } from '../ui/Button';
-import { canInspectRefusal, partitionRefusal } from './partitionRecovery';
+import { canInspectRefusal } from './partitionRecovery';
+import { activityRefusal } from './channelActivityLabels';
 import { IconCheckOutline16, IconQuestionOutline14, IconWarningOutline16 } from '../ui/icons';
 
 function ReceiptIcon({ tone }: { readonly tone: 'confirmed' | 'unknown' | 'failed' }) {
@@ -69,8 +70,8 @@ export function ChannelReceiptFacts({
     eventTime;
   const consumerLabel = consumerDisambiguator ? `${name} (${consumerDisambiguator})` : name;
   const currentRefusal = consumer.state === 'refused' ? consumer.refusal_code : undefined;
-  const refusal = partitionRefusal(currentRefusal);
-  const previousRefusal = partitionRefusal(consumer.last_non_admission_code);
+  const refusal = activityRefusal(consumer.refusal_code);
+  const previousRefusal = activityRefusal(consumer.last_non_admission_code);
   const responseDetailsLabel = [
     `Response details for ${consumerLabel}`,
     eventId ? `event ${eventId}` : undefined,
@@ -88,7 +89,7 @@ export function ChannelReceiptFacts({
         <div>
           <strong>{produced ? 'Agent response produced' : 'Agent response not confirmed'}</strong>
           <p>
-            {name} · <span>{activityStateLabels[consumer.state] ?? consumer.state}</span>
+            {name} · <span>{activityStateLabels[consumer.state]}</span>
           </p>
           {produced ? (
             <p>
@@ -96,14 +97,16 @@ export function ChannelReceiptFacts({
               <ActivityTimestamp value={consumer.produced_at ?? consumer.produced_by} />
             </p>
           ) : null}
-          {refusal ? <p>{refusal}</p> : null}
-          {!refusal && previousRefusal ? <p>Earlier admission attempt: {previousRefusal}</p> : null}
+          {currentRefusal ? <p>{refusal}</p> : null}
+          {!currentRefusal && previousRefusal ? (
+            <p>Earlier admission attempt: {previousRefusal}</p>
+          ) : null}
           {onInspectPartition && canInspectRefusal(currentRefusal) ? (
             <Button variant="outline" size="sm" onClick={onInspectPartition}>
               Inspect partition
             </Button>
           ) : null}
-          {!produced && !refusal ? <p>No response production time is recorded.</p> : null}
+          {!produced && !currentRefusal ? <p>No response production time is recorded.</p> : null}
         </div>
       </div>
       {consumer.deliveries.length === 0 ? (
@@ -150,16 +153,16 @@ export function ChannelReceiptFacts({
       <details className="channel-activity__details">
         <summary aria-label={responseDetailsLabel}>Response details</summary>
         <dl>
-          {consumer.refusal_code ? (
+          {refusal ? (
             <div>
               <dt>Refusal reason</dt>
-              <dd>{consumer.refusal_code}</dd>
+              <dd>{refusal}</dd>
             </div>
           ) : null}
-          {consumer.last_non_admission_code ? (
+          {previousRefusal ? (
             <div>
               <dt>Last admission refusal</dt>
-              <dd>{consumer.last_non_admission_code}</dd>
+              <dd>{previousRefusal}</dd>
             </div>
           ) : null}
           <div>

@@ -141,55 +141,50 @@ export function SharedAgentNavigation({
                 aria-busy={accessPending || undefined}
                 onKeyDown={keyboardNavigation}
               >
-                {current.state.value.items.map((row) => (
-                  <TreeRow
-                    key={row.agent_id}
-                    nodeId={`agent:${row.agent_id}`}
-                    level={1}
-                    label={
-                      page?.titles.get(row.agent_id) ??
-                      taskTitle({
-                        id: row.agent_id,
-                        title: row.title === 'New Agent' ? undefined : row.title,
-                      })
-                    }
-                    icon={<IconAgentPresetOutline16 />}
-                    route={{ kind: 'agent', agentId: row.agent_id }}
-                    selected={route?.kind === 'agent' && route.agentId === row.agent_id}
-                    disabled={stale}
-                    meta={
-                      <>
-                        <span
-                          title={
-                            taskWords[
-                              taskStatus({ status: row.status, taskStatus: row.task_status })
-                            ]
-                          }
-                        >
-                          {taskStateMeta(
-                            taskStatus({ status: row.status, taskStatus: row.task_status }),
-                            stale,
-                          )}
-                        </span>
-                        <span title={creationLabels[row.creation_origin]}>
-                          {creationLabels[row.creation_origin]}
-                        </span>
-                        <span title={channelLabel(row.channel_usage)}>
-                          {channelLabel(row.channel_usage)}
-                        </span>
-                        <ResourceAccessSummary
-                          compact
-                          value={
-                            accessPending
-                              ? { status: 'pending' }
-                              : accessSummaries.get(row.agent_id)
-                          }
-                        />
-                      </>
-                    }
-                    onNavigate={onNavigate}
-                  />
-                ))}
+                {current.state.value.items.map((row) => {
+                  const status =
+                    row.status === 'unknown'
+                      ? row.status
+                      : taskStatus({ status: row.status, taskStatus: row.task_status });
+                  return (
+                    <TreeRow
+                      key={row.agent_id}
+                      nodeId={`agent:${row.agent_id}`}
+                      level={1}
+                      label={
+                        page?.titles.get(row.agent_id) ??
+                        taskTitle({
+                          id: row.agent_id,
+                          title: row.title === 'New Agent' ? undefined : row.title,
+                        })
+                      }
+                      icon={<IconAgentPresetOutline16 />}
+                      route={{ kind: 'agent', agentId: row.agent_id }}
+                      selected={route?.kind === 'agent' && route.agentId === row.agent_id}
+                      disabled={stale}
+                      meta={
+                        <>
+                          <span title={taskWords[status]}>{taskStateMeta(status, stale)}</span>
+                          <span title={creationLabels[row.creation_origin]}>
+                            {creationLabels[row.creation_origin]}
+                          </span>
+                          <span title={channelLabel(row.channel_usage)}>
+                            {channelLabel(row.channel_usage)}
+                          </span>
+                          <ResourceAccessSummary
+                            compact
+                            value={
+                              accessPending
+                                ? { status: 'pending' }
+                                : accessSummaries.get(row.agent_id)
+                            }
+                          />
+                        </>
+                      }
+                      onNavigate={onNavigate}
+                    />
+                  );
+                })}
               </div>
             </>
           )}

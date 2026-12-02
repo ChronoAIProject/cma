@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { ActivityPage } from '../src/services/useChannelActivity';
-import { receipt, responseConsumer, setupActivity } from './redesign-channel.fixture';
+import { activityPage, receipt, responseConsumer, setupActivity } from './redesign-channel.fixture';
 
 function multiRowActivityPage(): ActivityPage {
   const sameTimestamp = '2026-11-22T02:24:01Z';
@@ -97,6 +97,80 @@ function multiRowActivityPage(): ActivityPage {
 }
 
 export function registerChannelActivityAccessibilityCases() {
+  for (const width of [390, 1600]) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`LOCAL Activity keeps future states and explains refusal codes at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }) => {
+        await page.setViewportSize({ width, height: 1000 });
+        const known = { ...responseConsumer, deliveries: [receipt('confirmed')] };
+        const refusal = {
+          ...responseConsumer,
+          consumer_id: 'refusal',
+          display_name: 'Refused task',
+          state: 'refused' as const,
+          refusal_code: 'provider_unavailable',
+          last_non_admission_code: 'future_admission_reason',
+          produced_at: null,
+        };
+        const confirmed = activityPage([known, refusal]);
+        const { state, view } = await setupActivity(page, baseURL!, theme, confirmed);
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await expect(view.getByText('Delivery confirmed', { exact: true })).toBeVisible();
+        const event = confirmed.items[0]!;
+        const future = {
+          ...responseConsumer,
+          consumer_id: 'future',
+          display_name: 'Other task',
+          state: 'future_consumer_state',
+          produced_at: null,
+        };
+        const mixed = { ...event, consumers: [...event.consumers, future] };
+        state.followingSnapshots = [
+          { ...confirmed, cursor: 'mixed', items: [mixed] },
+          {
+            ...confirmed,
+            cursor: 'following',
+            items: [
+              {
+                ...mixed,
+                consumers: [{ ...known, display_name: 'Confirmed task' }, refusal, future],
+              },
+            ],
+          },
+        ];
+        const reads = state.reads.length;
+        await view.getByRole('button', { name: 'Refresh activity' }).click();
+        await expect(view.getByRole('status')).toHaveText('Live activity');
+        await expect(
+          view
+            .getByRole('region', { name: 'Response and delivery for Confirmed task' })
+            .getByText('Delivery confirmed'),
+        ).toBeVisible();
+        await expect(
+          view
+            .getByRole('region', { name: 'Response and delivery for Other task' })
+            .getByText('Outcome unknown'),
+        ).toBeVisible();
+        const refused = view.getByRole('region', {
+          name: 'Response and delivery for Refused task',
+        });
+        const details = refused.locator('details');
+        await details.locator('summary').press('Enter');
+        await expect(details.getByText(/The provider could not be reached/)).toBeVisible();
+        await expect(details.getByText('Refusal reason unknown.')).toBeVisible();
+        const rawCodes = /provider_unavailable|future_admission_reason|future_consumer_state/;
+        await expect(view).not.toContainText(rawCodes);
+        const accessibility = await view.ariaSnapshot();
+        expect(accessibility).toContain('Refusal reason unknown.');
+        expect(accessibility).not.toMatch(rawCodes);
+        expect(state.reads).toHaveLength(reads + 1);
+        expect(state.writes).toEqual([]);
+      });
+    }
+  }
+
   test('LOCAL Activity detail disclosures expose unique accessible names and expand independently', async ({
     page,
     baseURL,
