@@ -36,8 +36,8 @@ pub(in crate::store) use child_write::settle_retired_agent as record_agent_retir
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
 pub(in crate::store) use terminal_log::publish_legacy_agent_retirement;
 use transaction::unavailable;
-use transaction::RetirementTransactionStart;
 pub(in crate::store) use transaction::{close_workspaces_and_worktrees, slot_release_origin};
+use transaction::{RetirementAttemptError, RetirementTransactionStart};
 /// Reserve past occupied U4 identities and retain each reservation in the seal.
 pub(in crate::store) async fn advance_past_migrated_debt(
     store: &MongoSandboxStore,
@@ -347,8 +347,10 @@ impl MongoSandboxStore {
                     };
                     let mut scope = TransactionScope::start(tx)
                         .await
-                        .map_err(ApplyError::Driver)?;
-                    seal_in_transaction(&write_store, &mut scope, &request).await
+                        .map_err(RetirementAttemptError::Start)?;
+                    seal_in_transaction(&write_store, &mut scope, &request)
+                        .await
+                        .map_err(RetirementAttemptError::Body)
                 },
                 async move |result| verify_store.confirm_retirement_seal(result, None).await,
             )

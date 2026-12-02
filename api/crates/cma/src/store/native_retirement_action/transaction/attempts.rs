@@ -5,6 +5,17 @@ pub(in crate::store::native_retirement_action) enum RetirementTransactionStart {
     CallerScope,
 }
 
+pub(in crate::store::native_retirement_action) enum RetirementAttemptError {
+    Start(mongodb::error::Error),
+    Body(ApplyError),
+}
+
+impl From<ApplyError> for RetirementAttemptError {
+    fn from(error: ApplyError) -> Self {
+        Self::Body(error)
+    }
+}
+
 impl MongoSandboxStore {
     pub(in crate::store) async fn retirement_transaction<T>(
         &self,
@@ -15,21 +26,26 @@ impl MongoSandboxStore {
             .await
     }
 
-    pub(in crate::store::native_retirement_action) async fn retirement_transaction_attempts<T>(
+    pub(in crate::store::native_retirement_action) async fn retirement_transaction_attempts<T, E>(
         &self,
         start: RetirementTransactionStart,
-        apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
+        apply: impl AsyncFn(&mut ClientSession) -> Result<T, E>,
         confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
-    ) -> Result<T, SandboxStoreError> {
+    ) -> Result<T, SandboxStoreError>
+    where
+        E: Into<RetirementAttemptError>,
+    {
         let mut tx = self.client.start_session().await.map_err(unavailable)?;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             crate::store::contention::backoff(attempt).await;
             if matches!(start, RetirementTransactionStart::Runner) {
                 start_transaction(&mut tx).await.map_err(unavailable)?;
             }
-            let result = match apply(&mut tx).await {
+            let result = match apply(&mut tx).await.map_err(Into::into) {
                 Ok(result) => result,
-                Err(error) => {
+                // The starter owns cleanup for a failed snapshot barrier.
+                Err(RetirementAttemptError::Start(error)) => return Err(unavailable(error)),
+                Err(RetirementAttemptError::Body(error)) => {
                     let aborted = tx.abort_guarded().await;
                     match error {
                         ApplyError::Driver(error)
