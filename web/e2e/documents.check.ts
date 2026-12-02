@@ -320,7 +320,7 @@ test('LOCAL create, formatting commands and image paste survive save and reopen'
   await content.press('ControlOrMeta+A');
   await content.pressSequentially('Hello document');
   await page.getByRole('button', { name: 'Font', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Serif', exact: true }).click();
+  await page.getByRole('option', { name: 'Serif', exact: true }).click();
   await content.pressSequentially(' Serif text');
   await content.press('Enter');
   await page.getByRole('button', { name: 'Insert content', exact: true }).click();

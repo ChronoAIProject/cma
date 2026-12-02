@@ -9,7 +9,7 @@ import {
   type Ref,
 } from 'react';
 import { RetiredAgentRow } from './PersonalAgentTree';
-import { NavigationTree } from './NavigationTree';
+import { Tree as NavigationTree } from '../ui/Tree';
 import { DeletionProgressList } from './DeletionProgressList';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
@@ -238,7 +238,7 @@ function ViewerNavigation({
     const mode = root.current?.querySelector<HTMLButtonElement>(`[data-navigation-mode="${view}"]`);
     const task = taskPanel.current?.contains(taskFocus.current)
       ? taskFocus.current
-      : taskPanel.current?.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]');
+      : taskPanel.current?.querySelector<HTMLElement>('[data-node-id][aria-selected="true"]');
     // eslint-disable-next-line ui-contracts/no-local-focus-recovery -- An explicit navigation change restores the selected tree entry.
     (view === 'agent' ? (task ?? mode) : mode)?.focus({ preventScroll: true });
     if (scrollport.current)
@@ -316,6 +316,7 @@ function ViewerNavigation({
                 selectedRetired={retired}
                 onShowAll={() => filters.select('agent', 'all')}
                 showAllRef={panelView === 'agent' ? itemRef('show-all') : undefined}
+                focusFallbackRef={filtersOpen ? statusButtonRef : filterButtonRef}
                 attention={observedAttention}
                 showDeletionProgress={false}
                 currentTask={
@@ -377,7 +378,11 @@ function ViewerNavigation({
             </div>
           )}
           {panelView === 'agent' && navigation.status !== 'ready' && retired ? (
-            <NavigationTree aria-label="Personal Agents" className="agent-navigation">
+            <NavigationTree
+              aria-label="Personal Agents"
+              className="agent-navigation"
+              selectedKey={`agent:${retired.id}`}
+            >
               <RetiredAgentRow detail={retired} onNavigate={onNavigate} />
             </NavigationTree>
           ) : null}
@@ -437,7 +442,7 @@ function ViewerNavigation({
             ref={taskPanel}
             hidden={view !== 'agent'}
             onFocusCapture={(event) => {
-              const row = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]');
+              const row = (event.target as HTMLElement).closest<HTMLElement>('[data-node-id]');
               if (row) taskFocus.current = row;
             }}
           >

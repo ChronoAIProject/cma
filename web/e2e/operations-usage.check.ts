@@ -103,7 +103,7 @@ for (const theme of ['light', 'dark', 'system']) {
       animations: 'disabled',
     });
     await page.getByRole('button', { name: 'Usage Sandbox status' }).click();
-    await page.getByRole('menuitemradio', { name: 'Deleted', exact: true }).click();
+    await page.getByRole('option', { name: 'Deleted', exact: true }).click();
     await page.getByRole('button', { name: 'Apply usage filters' }).click();
     await expect(page.getByText('No Sandboxes match this selection.')).toBeVisible();
     metrics.failure = 503;
@@ -158,7 +158,7 @@ test.describe('Operations custom Usage range', () => {
         const originalFrom = '2026-11-29T10:00';
         const originalTo = '2026-11-29T11:00';
         await form.getByRole('button', { name: 'Usage time range' }).click();
-        await page.getByRole('menuitemradio', { name: 'Custom (up to 30 days)' }).click();
+        await page.getByRole('option', { name: 'Custom (up to 30 days)' }).click();
 
         // A browser helper may assign the DOM value before dispatching change.
         // The next date edit must preserve that value even if React suppresses onChange.

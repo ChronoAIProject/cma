@@ -107,10 +107,14 @@ describe('useFormDraft', () => {
   it('keeps initial values when a draft is malformed', () => {
     const store = createDraftsStore('owner-a');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    store.getState().save(scope, '{');
+    store.getState().save(scope, '{}');
     const initial = { name: 'Original' };
-    expect(formDraftDefaults(store, 'example-form', initial, () => ({}))).toEqual(initial);
-    expect(store.getState().byScope[scope]).toBe('{');
+    expect(
+      formDraftDefaults(store, 'example-form', initial, () => {
+        throw new Error('Missing form field');
+      }),
+    ).toEqual(initial);
+    expect(store.getState().byScope[scope]).toBe('{}');
     expect(warn).toHaveBeenCalledOnce();
   });
 });

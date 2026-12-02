@@ -11,7 +11,7 @@ const enter = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const choose = (label: string, option: string) => {
   fireEvent.click(screen.getByRole('button', { name: label }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: option }));
+  fireEvent.click(screen.getByRole('option', { name: option }));
 };
 const addCredential = (key = 'events', value = secret, row = 1) => {
   fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));

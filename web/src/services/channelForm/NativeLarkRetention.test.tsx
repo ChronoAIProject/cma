@@ -90,7 +90,7 @@ it('creates an exact separate app without submitting hidden relay credentials', 
   enter('Provider agent key', 'provider-private');
   enter('NyxID channel key', 'hidden-relay-private');
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /^Direct Lark \/ Feishu app/ }));
+  fireEvent.click(screen.getByRole('option', { name: /^Direct Lark \/ Feishu app/ }));
   enter('App ID', identity.app_id);
   enter('Tenant key', identity.tenant_key);
   enter('Bot open ID', identity.bot_open_id);

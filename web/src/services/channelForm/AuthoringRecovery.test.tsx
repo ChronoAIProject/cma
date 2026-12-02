@@ -5,7 +5,7 @@ import { channel } from './NativeLarkSourceFields.fixtures';
 
 const choose = (name: string, value: string) => {
   fireEvent.click(screen.getByRole('button', { name }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: value }));
+  fireEvent.click(screen.getByRole('option', { name: value }));
 };
 const change = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
