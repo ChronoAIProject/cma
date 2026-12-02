@@ -310,6 +310,7 @@ async fn publish_effect(
         {
             return Err(domain(SandboxStoreError::Conflict));
         }
+        children.lock(store, claimed, tx).await?;
     }
     initialized.work.reset_schedule(at.to_owned());
     if lease.op_kind == MajorOpKind::CreateWorkspace {

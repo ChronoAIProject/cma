@@ -59,6 +59,50 @@ impl RemovalChildren {
                 })
         })
     }
+
+    pub(in crate::store) async fn lock(
+        &self,
+        store: &MongoSandboxStore,
+        workspace: &Workspace,
+        session: &mut mongodb::ClientSession,
+    ) -> Result<(), ApplyError> {
+        let agents = self.agents.iter().map(|agent| {
+            (
+                &store.agents,
+                agent.id.as_str(),
+                agent.revision,
+                agent.status.name(),
+            )
+        });
+        let worktrees = self.worktrees.values().map(|tree| {
+            (
+                &store.worktrees,
+                tree.id.as_str(),
+                tree.revision,
+                tree.status.name(),
+            )
+        });
+        for (collection, id, revision, status) in agents.chain(worktrees) {
+            let filter = doc! {
+                "_id": id,
+                "owner": workspace.owner.as_str(),
+                "sandbox_id": workspace.sandbox_id.as_str(),
+                "workspace_id": workspace.id.as_str(),
+                "status": status,
+                "revision": signed(revision, "Workspace removal child revision")
+                    .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
+            };
+            let locked = collection
+                .update_one(filter, doc! {"$inc": {"removal_lock_fence": 1_i64}})
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?;
+            if locked.matched_count != 1 {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(in crate::store) async fn read_removal_children(

@@ -149,6 +149,13 @@ pub(in crate::store) async fn pin_effect_target(
             let _ = tx.abort_guarded().await;
             return Err(SandboxStoreError::Conflict);
         }
+        children
+            .lock(store, claimed, &mut tx)
+            .await
+            .map_err(|error| match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) | ApplyError::Retry(error) => unavailable(error),
+            })?;
         filters.push(doc! {"workspace_removal_victims": children.identities()});
     }
     let changed = store

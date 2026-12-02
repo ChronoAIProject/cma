@@ -295,33 +295,7 @@ async fn lock_offline_removal_records(
         );
     }
     lock_removal_record(&store.sandboxes, parent_filter, session).await?;
-    let agent_revisions = children.agents.iter().map(|agent| {
-        (
-            &store.agents,
-            agent.id.as_str(),
-            agent.revision,
-            agent.status.name(),
-        )
-    });
-    let worktree_revisions = children.worktrees.values().map(|worktree| {
-        (
-            &store.worktrees,
-            worktree.id.as_str(),
-            worktree.revision,
-            worktree.status.name(),
-        )
-    });
-    for (collection, id, revision, status) in agent_revisions.chain(worktree_revisions) {
-        let filter = doc! {
-            "_id": id, "owner": parent.owner.as_str(), "sandbox_id": parent.id.as_str(),
-            "workspace_id": workspace.id.as_str(),
-            "status": status,
-            "revision": signed(revision, "offline removal child revision")
-                .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
-        };
-        lock_removal_record(collection, filter, session).await?;
-    }
-    Ok(())
+    children.lock(store, workspace, session).await
 }
 
 async fn lock_removal_record(
