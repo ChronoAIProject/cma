@@ -27,7 +27,7 @@ impl RetainedHomes {
         home.bind(HomeVolumeReceipt {
             volume_id: home.request.volume_id.clone(),
             request_sha256: home.request.computed_sha256(),
-            storage_reference: format!("fixture-home-{}", home.request.volume_id),
+            storage_reference: format!("fixture-{}", home.request.volume_id.replace('_', "-")),
             storage_generation: "original-generation".into(),
             native_authority: None,
         })
