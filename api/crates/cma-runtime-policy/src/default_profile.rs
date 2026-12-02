@@ -30,8 +30,9 @@ impl From<EnvironmentContext> for DefaultProfile {
     fn from(context: EnvironmentContext) -> Self {
         match context.environment() {
             Environment::Staging => Self::Staging,
-            Environment::Production => Self::Production,
-            Environment::Development | Environment::Unknown => Self::Startup,
+            // An unknown marker gets the same rollout defaults as production.
+            Environment::Production | Environment::Unknown => Self::Production,
+            Environment::Development => Self::Startup,
         }
     }
 }
@@ -68,13 +69,13 @@ mod tests {
     const DEFAULTS: Option<EnvironmentDefaults> = Some(EnvironmentDefaults { staging: true });
 
     #[test]
-    fn only_qualified_staging_and_production_use_environment_defaults() {
+    fn qualified_rollout_defaults_follow_the_selected_profile() {
         for (marker, expected, source) in [
             (Some("staging"), true, DefaultSource::EnvironmentDefault),
             (Some("production"), false, DefaultSource::EnvironmentDefault),
             (Some("development"), false, DefaultSource::StartupDefault),
-            (Some("STAGING"), false, DefaultSource::StartupDefault),
-            (None, false, DefaultSource::StartupDefault),
+            (Some("STAGING"), false, DefaultSource::EnvironmentDefault),
+            (None, false, DefaultSource::EnvironmentDefault),
         ] {
             let profile = DefaultProfile::from(EnvironmentContext::from_marker(marker));
             assert_eq!(
@@ -91,6 +92,35 @@ mod tests {
                     source: DefaultSource::StartupDefault,
                 },
             );
+        }
+    }
+
+    #[test]
+    fn unknown_markers_use_production_rollout_defaults() {
+        let production = DefaultProfile::from(EnvironmentContext::from_marker(Some("production")));
+        for marker in [
+            None,
+            Some(""),
+            Some("Staging"),
+            Some(" staging"),
+            Some("staging "),
+            Some("staging\n"),
+            Some("other"),
+        ] {
+            let context = EnvironmentContext::from_marker(marker);
+            assert_eq!(context.environment(), Environment::Unknown);
+            let profile = DefaultProfile::from(context);
+            for startup_default in [true, false] {
+                for explicit in [None, Some(false), Some(true)] {
+                    for defaults in [DEFAULTS, None] {
+                        assert_eq!(
+                            profile.resolve(explicit, startup_default, defaults),
+                            production.resolve(explicit, startup_default, defaults),
+                            "marker={marker:?}, startup_default={startup_default}, explicit={explicit:?}, defaults={defaults:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 
