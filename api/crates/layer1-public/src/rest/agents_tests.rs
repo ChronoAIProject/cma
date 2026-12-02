@@ -21,7 +21,7 @@ pub(super) mod worktree_recovery;
 pub(crate) use conversation_fixtures::{
     authorized_conversation_fixture, conversation_fixture,
     conversation_fixture_with_context_defaults, conversation_fixture_with_historical_capture,
-    conversation_fixture_with_registry,
+    conversation_fixture_with_registry, seed_existing_historical_capture, seed_historical_capture,
 };
 
 use async_trait::async_trait;

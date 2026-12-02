@@ -17,6 +17,22 @@ pub(crate) async fn conversation_fixture_with_historical_capture(
     fixture_with_defaults(TestRegistry::new(), |defaults| Arc::new(defaults), Some(at)).await
 }
 
+pub(crate) fn seed_historical_capture(sandbox: &mut Sandbox, at: &str) {
+    InMemorySandboxStore::seed_historical_checkpoint_capture_fixture(sandbox, at).unwrap();
+}
+
+pub(crate) async fn seed_existing_historical_capture(
+    store: &InMemorySandboxStore,
+    id: &SandboxId,
+    at: &str,
+) {
+    let seeded = store
+        .seed_existing_historical_checkpoint_capture_fixture(id, at)
+        .unwrap();
+    assert!(seeded.lifecycle.checkpoint_capture.is_some());
+    assert_eq!(store.get_sandbox(id).await.unwrap(), Some(seeded));
+}
+
 pub(crate) async fn conversation_fixture_with_context_defaults(
     context_defaults: impl FnOnce(PlatformDefaults) -> Arc<dyn AgentContextDefaults>,
 ) -> (crate::AgentConversationState, Arc<InMemorySandboxStore>) {
@@ -53,7 +69,7 @@ async fn fixture_with_defaults<R: AgentRuntimeRegistry + 'static>(
     let profiles = Arc::new(InMemoryProfileStore::default());
     let mut sandbox = sandbox("sbx_route", OWNER);
     if let Some(at) = historical_capture_at {
-        InMemorySandboxStore::seed_historical_checkpoint_capture_fixture(&mut sandbox, at).unwrap();
+        seed_historical_capture(&mut sandbox, at);
     }
     let workspace = workspace("wks_route", "sbx_route", OWNER);
     let defaults = PlatformDefaults {

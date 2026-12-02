@@ -3,6 +3,7 @@ use serde_json::Value;
 
 #[tokio::test]
 async fn sandbox_detail_route_matches_shared_lifecycle_observations() {
+    use crate::rest::agents_tests::seed_historical_capture;
     use crate::rest::instances_tests::{
         authenticated, failed_runtime_update_sandbox, fixture, json_response,
         runtime_update_tests::{
@@ -117,7 +118,7 @@ async fn sandbox_detail_route_matches_shared_lifecycle_observations() {
         bound_at: AT.into(),
     });
     capturing.lifecycle.runtime_generation_high_water = 1;
-    capturing.begin_checkpoint_capture(AT.into()).unwrap();
+    seed_historical_capture(&mut capturing, AT);
     let detail = read_detail(&fixture, capturing).await;
     observed.push(json!({"status": detail["status"], "pause": detail["lifecycle"]["pause"]}));
 
