@@ -6,7 +6,6 @@ use crate::store::sandbox_transactions::atomic_retire::{publish_in_transaction, 
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::{store::SandboxStoreError, SandboxHome};
-use mongodb::options::ReadConcern;
 
 impl MongoSandboxStore {
     pub(crate) async fn publish_retirement(
@@ -40,8 +39,7 @@ impl MongoSandboxStore {
                     return Ok(None);
                 };
                 let row = verify_store
-                    .sandboxes
-                    .find_one(doc! {
+                    .read_terminal_retirement(doc! {
                         "_id": verify_id.as_str(),
                         "owner": verify_owner.as_str(),
                         "status": "retired",
@@ -50,9 +48,7 @@ impl MongoSandboxStore {
                             .map_err(SandboxStoreError::Corrupt)?,
                         "purge_after": purge_after,
                     })
-                    .read_concern(ReadConcern::majority())
-                    .await
-                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                    .await?;
                 let Some(row) = row else { return Ok(None) };
                 let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
                 if sandbox.id != verify_id
