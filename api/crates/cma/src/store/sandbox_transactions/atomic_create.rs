@@ -389,7 +389,8 @@ mod terminal;
 pub(in crate::store) use progress::retirement_slot_release;
 pub(in crate::store) use progress::{
     cold_allocation_dispatch, cold_home_dispatch, create_publication_at, matches_prepared_agent,
-    matches_prepared_workspace, matches_unpublished_prepared_agent, settle_create_work,
+    matches_prepared_workspace, matches_unpublished_prepared_agent,
+    read_prepared_publication_agent, settle_create_work,
 };
 
 #[cfg(test)]

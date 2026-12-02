@@ -373,6 +373,32 @@ pub(in crate::store) fn matches_unpublished_prepared_agent(
         && agent.conversation.runtime_generation.is_none()
 }
 
+pub(in crate::store) fn read_prepared_publication_agent(
+    row: &Document,
+    expected: &layer2_core::profiles::AgentProfileSnapshot,
+) -> Result<layer2_core::sandbox::Agent, SandboxStoreError> {
+    // The retained first-command binding still names the admitted profile.
+    // Check the publication's profile before the shared reader hydrates it.
+    let profile = row
+        .get_document("record")
+        .and_then(|record| record.get_document("profile"))
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let profile: layer2_core::profiles::AgentProfileSnapshot =
+        mongodb::bson::deserialize_from_document(profile.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    if &profile != expected {
+        let digest = layer2_core::profiles::content_digest(&profile.content)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if profile.digest != digest {
+            return Err(SandboxStoreError::Corrupt(
+                "Agent profile digest disagrees with its content".into(),
+            ));
+        }
+        return Err(SandboxStoreError::Conflict);
+    }
+    crate::store::agents::read_agent(row)
+}
+
 #[cfg(test)]
 mod create_authority_tests {
     use crate::sandbox::worker::fenced_timeout::{
