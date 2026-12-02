@@ -94,6 +94,13 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
     reset,
     formState: { errors, isDirty, submitCount },
   } = form;
+  const appliedReload = useRef(0);
+  useEffect(() => {
+    if (!applied || applied.reload === appliedReload.current) return;
+    appliedReload.current = applied.reload;
+    // The form's external values can be equal even when the owner asked to discard edits.
+    reset(applied.draft);
+  }, [applied, reset]);
   const draftNavigation = useProfileDraftNavigation(
     isDirty,
     'Your Event Worker Profile draft has unsaved changes.',
