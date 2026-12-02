@@ -1,4 +1,4 @@
-import type { AppRoute } from '../routing/routes';
+import type { AppRoute, BotRoute } from '../routing/routes';
 import type { CreationClient } from '../create/client';
 import type { BotClient } from './model';
 import type { AgentProfileContent, ProfileEditorClient } from '../profiles/client';
@@ -8,7 +8,6 @@ import { BotDetail } from './BotDetail';
 import { BotsList } from './BotsList';
 import './Bots.css';
 
-export type BotRoute = Extract<AppRoute, { kind: 'bots' | 'bot_new' | 'bot' }>;
 export function BotPage({
   client,
   viewer,

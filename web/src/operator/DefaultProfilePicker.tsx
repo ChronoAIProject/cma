@@ -2,6 +2,7 @@ import { Picker } from '../ui/Picker';
 import { useId, useState } from 'react';
 import type { ProfileKind, ProfileReference } from '@cma/client';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Input } from '../ui/Input';
 import { IconRefreshOutline16, IconSearchOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
@@ -113,7 +114,11 @@ export function DefaultProfilePicker({
           </Button>
         )}
       </div>
-      {state.loading ? <p role="status">Loading public {kind} profiles</p> : null}
+      {state.loading ? (
+        <AsyncStatus as="p" live="polite">
+          Loading public {kind} profiles
+        </AsyncStatus>
+      ) : null}
       <FailureNotice failure={state.error} />
     </div>
   );

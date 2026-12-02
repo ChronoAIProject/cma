@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef } from 'react';
 import {
   AgentLifecycleFollowup,
@@ -251,9 +252,9 @@ function PreparationHost(
             ) : null}
             {controller.actionError ? <p role="alert">{controller.actionError}</p> : null}
             {controller.progressObservation?.stale ? (
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 Environment updates interrupted. Showing the last confirmed observation.
-              </p>
+              </AsyncStatus>
             ) : null}
           </>
         }

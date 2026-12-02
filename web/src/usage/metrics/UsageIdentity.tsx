@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import './UsageIdentity.css';
 import { useState } from 'react';
 import { Button } from '../../ui/Button';
@@ -44,9 +45,9 @@ export function UsageIdentity({
         }}
       />
       {feedback && (
-        <span className="usage-identity__feedback" role="status">
+        <AsyncStatus as="span" live="polite" className="usage-identity__feedback">
           {feedback}
-        </span>
+        </AsyncStatus>
       )}
       {feedback.startsWith('Copy unavailable') && (
         <code className="usage-identity__full">{value}</code>

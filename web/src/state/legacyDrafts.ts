@@ -5,7 +5,7 @@ import { preparationDraftPrefix } from './preparationDraftIdentity';
 import { parsePreparationDraft } from './preparationDraftStorage';
 import { newChannelDraftKey, parseNewChannelDraft } from '../services/channelForm/newChannelDraft';
 
-import { tabStorage } from './tabStorage';
+import { tabStorage } from './persisted';
 
 /** Even an unreadable record identifies a previous personal draft on access loss. */
 export function hasLegacyAgentDraft(owner: string, agentId: string): boolean {

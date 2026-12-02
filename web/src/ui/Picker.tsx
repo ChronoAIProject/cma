@@ -1,13 +1,13 @@
+import { Autocomplete } from 'react-aria-components/Autocomplete';
+import { Input as SearchInput } from 'react-aria-components/Input';
+import { TextField } from 'react-aria-components/TextField';
 import {
-  Autocomplete,
   Button as SelectButton,
-  Input as SearchInput,
   ListBox,
   ListBoxItem,
   Popover,
   Select,
-  TextField,
-} from 'react-aria-components';
+} from 'react-aria-components/Select';
 import { useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import type { ButtonSize } from './Button';
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
