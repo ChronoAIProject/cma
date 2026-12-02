@@ -5,7 +5,8 @@ use crate::sandbox::CredentialMaterial;
 use crate::store::{
     finalize_retired_credential_custody,
     outbox_debts::{
-        DebtCandidate, SealedCredentialAuthority, WriterError, CREDENTIAL_ISSUANCE_AUTHORITY,
+        decode_sealed_credential_authority, DebtCandidate, SealedCredentialAuthority, WriterError,
+        CREDENTIAL_ISSUANCE_AUTHORITY,
     },
     MongoSandboxCredentialStore,
 };
@@ -14,6 +15,7 @@ use layer2_core::sandbox::SandboxCredentialAuthority;
 use mongodb::Database;
 
 const KEY: &str = "fixture-original-key";
+const CONNECTION: &str = "fixture-original-connection";
 
 pub(super) async fn seed(database: &Database, parent: &Sandbox) {
     let custody =
@@ -22,7 +24,12 @@ pub(super) async fn seed(database: &Database, parent: &Sandbox) {
     custody
         .seed_managed_material_fixture(&CredentialMaterial {
             source: parent.credential.source.clone(),
-            github_route: None,
+            github_route: Some(layer3_adapter::GithubCredentialRoute {
+                service_id: CONNECTION.into(),
+                catalog_id: "fixture-github-catalog".into(),
+                other_services: Vec::new(),
+                repository_scope: None,
+            }),
             sandbox_id: parent.id.clone(),
             owner: parent.owner.clone(),
             authority: SandboxCredentialAuthority {
@@ -44,15 +51,35 @@ pub(super) async fn reject_malformed_issuance(
     parent: &Sandbox,
     request: &RetireRequest<'_>,
 ) {
-    let rows = database.collection::<Document>("sandbox_credential_issuance");
-    let filter = doc! {"_id": parent.id.as_str()};
-    let original = rows.find_one(filter.clone()).await.unwrap().unwrap();
+    let issuance = database.collection::<Document>("sandbox_credential_issuance");
+    let materials = database.collection::<Document>("sandbox_credentials");
+    let issuance_filter = doc! {"_id": parent.id.as_str()};
+    let material_filter = doc! {"sandbox_id": parent.id.as_str(), "provider_key_id": KEY};
     let before = store.get_sandbox(&parent.id).await.unwrap();
     let events = store.sandbox_events(&parent.id, 0, 50).await.unwrap();
-    for change in [
-        doc! {"$unset": {"document_schema_version": ""}},
-        doc! {"$set": {"record.operation_id": "malformed-mint"}},
+    for (rows, filter, change) in [
+        (
+            &issuance,
+            &issuance_filter,
+            doc! {"$unset": {"document_schema_version": ""}},
+        ),
+        (
+            &issuance,
+            &issuance_filter,
+            doc! {"$set": {"record.operation_id": "malformed-mint"}},
+        ),
+        (
+            &materials,
+            &material_filter,
+            doc! {"$set": {"document_schema_version": -1_i64}},
+        ),
+        (
+            &materials,
+            &material_filter,
+            doc! {"$set": {"source": {"kind": "provided", "key_sha256": "a".repeat(64)}}},
+        ),
     ] {
+        let original = rows.find_one(filter.clone()).await.unwrap().unwrap();
         rows.update_one(filter.clone(), change).await.unwrap();
         assert!(store
             .seal_retirement_with_wake(request, |_, _| panic!("malformed issuance woke Outbox"))
@@ -92,6 +119,42 @@ pub(super) async fn prove_finalization(
     let credentials = database.collection::<Document>("sandbox_credentials");
     let filter = doc! {"sandbox_id": parent.id.as_str(), "provider_key_id": KEY};
     let original = credentials.find_one(filter.clone()).await.unwrap().unwrap();
+    let key_authority = authority
+        .targets
+        .iter()
+        .find(|entry| matches!(entry.target, CredentialTarget::Key { .. }))
+        .unwrap();
+    assert_eq!(key_authority.connection_ref.as_deref(), Some(CONNECTION));
+
+    credentials
+        .update_one(
+            filter.clone(),
+            doc! {
+                "$set": {"github_route.service_id": "fixture-unrelated-connection"},
+            },
+        )
+        .await
+        .unwrap();
+    let mut session = credential_transaction(database, parent).await;
+    assert!(matches!(
+        finalize_retired_credential_custody(&mut session, database, debt, Some(authority)).await,
+        Err(WriterError::Invalid("retired credential custody authority"))
+    ));
+    session.abort_transaction().await.unwrap();
+    let wrong_route = credentials.find_one(filter.clone()).await.unwrap().unwrap();
+    assert_eq!(
+        wrong_route
+            .get_document("github_route")
+            .unwrap()
+            .get_str("service_id")
+            .unwrap(),
+        "fixture-unrelated-connection"
+    );
+    credentials
+        .replace_one(filter.clone(), original.clone())
+        .await
+        .unwrap();
+
     let mut session = credential_transaction(database, parent).await;
     let mut unlinked = debt.clone();
     unlinked.debt_key = "unlinked-credential-debt".into();
@@ -118,6 +181,34 @@ pub(super) async fn prove_finalization(
     // An inherited row has the same immutable Key target but lacks the
     // additive per-generation authority. Its local issuance must still match.
     let debts = database.collection::<Document>("outbox_debts");
+    let immutable = debts
+        .find_one(doc! {"_id": debt_key})
+        .await
+        .unwrap()
+        .unwrap();
+    let mut duplicate = immutable.clone();
+    let targets = duplicate
+        .get_document_mut("payload")
+        .unwrap()
+        .get_array_mut("targets")
+        .unwrap();
+    targets.push(targets[0].clone());
+    assert!(decode_sealed_credential_authority(&duplicate).is_err());
+
+    let mut malformed = authority.clone();
+    let key_entry = malformed
+        .targets
+        .iter_mut()
+        .find(|entry| matches!(entry.target, CredentialTarget::Key { .. }))
+        .unwrap();
+    key_entry.issuance.as_mut().unwrap().mint_op_id = "malformed-mint".into();
+    let mut malformed_row = immutable;
+    malformed_row.insert(
+        CREDENTIAL_ISSUANCE_AUTHORITY,
+        bson::serialize_to_document(&malformed).unwrap(),
+    );
+    assert!(decode_sealed_credential_authority(&malformed_row).is_err());
+
     debts
         .update_one(
             doc! {"_id": debt_key},

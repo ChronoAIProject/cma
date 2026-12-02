@@ -307,6 +307,7 @@ pub(crate) async fn finalize_retired_credential_custody(
                 provider_key_id,
                 generation,
                 sealed_generation,
+                lineage.and_then(|entry| entry.connection_ref.as_deref()),
             )
             .await?;
         }

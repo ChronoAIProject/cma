@@ -3,6 +3,9 @@ use std::collections::BTreeSet;
 use layer2_core::sandbox::RetirementAuthorityVersion;
 
 use super::*;
+use crate::store::sandbox_credentials::retirement_identity::{
+    valid_issuance_digest, valid_issuance_mint_id,
+};
 
 pub(crate) const CREDENTIAL_ISSUANCE_AUTHORITY: &str = "credential_issuance_authority";
 
@@ -92,16 +95,15 @@ impl SealedCredentialIssuance {
             }
             CredentialTarget::Mint { .. } => return Err(invalid()),
         };
-        if self.generation == 0 || signed(self.generation).is_err() {
+        if self.generation == 0
+            || signed(self.generation).is_err()
+            || !valid_issuance_mint_id(&self.mint_op_id)
+            || !valid_issuance_digest(provider_identity)
+            || !valid_issuance_digest(&self.request_digest)
+        {
             return Err(invalid());
         }
-        nonempty(&self.mint_op_id).map_err(|_| invalid())?;
-        PreparedMintIdentity {
-            provider_identity: provider_identity.clone(),
-            request_digest: self.request_digest.clone(),
-        }
-        .validate()
-        .map_err(|_| invalid())
+        Ok(())
     }
 }
 
@@ -125,6 +127,13 @@ pub(crate) fn decode_sealed_credential_authority(
     else {
         return Err(invalid());
     };
+    let raw_targets = row
+        .get_document("payload")
+        .and_then(|payload| payload.get_array("targets"))
+        .map_err(|_| invalid())?;
+    if raw_targets.len() != targets.len() {
+        return Err(invalid());
+    }
     lineage.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
     Ok(Some(lineage))
 }
