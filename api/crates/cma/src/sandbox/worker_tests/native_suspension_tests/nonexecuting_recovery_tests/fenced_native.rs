@@ -241,6 +241,10 @@ impl FencedNativeFixture {
     }
 
     pub(in super::super) async fn retry_at(&self, id: &SandboxId) -> Option<SystemTime> {
+        self.retry_state(id).await.1
+    }
+
+    pub(in super::super) async fn retry_state(&self, id: &SandboxId) -> (u32, Option<SystemTime>) {
         let row = self
             .database
             .collection::<Document>("sandboxes")
@@ -248,9 +252,19 @@ impl FencedNativeFixture {
             .await
             .unwrap()
             .unwrap();
-        row.get_i64("op_retry_at_ms").ok().map(|stamp| {
+        let attempt = if row.contains_key("op_attempt") {
+            let value = row
+                .get_i64("op_attempt")
+                .or_else(|_| row.get_i32("op_attempt").map(i64::from))
+                .unwrap();
+            u32::try_from(value).unwrap()
+        } else {
+            0
+        };
+        let due = row.get_i64("op_retry_at_ms").ok().map(|stamp| {
             SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(stamp).unwrap())
-        })
+        });
+        (attempt, due)
     }
 
     pub(in super::super) async fn step(&self, id: &SandboxId, now: SystemTime, image: &str) {
