@@ -1,10 +1,15 @@
 //! Recovery snapshots, quota/cleanup fences and exact ambiguous-commit evidence.
 use super::{
-    agent_log_integrity::carry_integrity_for_revision,
+    agent_log_integrity::{carry_integrity_for_revision, AppendCapacity, TransactionLogError},
+    agent_log_segments::{
+        publication::{self, PublicationIdentity},
+        read_format,
+        transaction_scope::TransactionScope,
+        writer_commit::{self, AggregateUpdate, PublicationInput},
+    },
     agents::{agent_replacement_fields, read_agent},
     sandbox_mongo::{record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION},
     sandboxes::read_sandbox,
-    shared_child_capacity::CapacityError,
     workspaces::{read_workspace, workspace_replacement_fields},
     worktrees::{read_worktree, worktree_document, worktree_replacement_fields},
 };
@@ -17,7 +22,6 @@ use layer2_core::{AgentId, Caller, Capability};
 use mongodb::{
     bson::{doc, Document, Timestamp},
     options::ReadConcern,
-    ClientSession,
 };
 
 pub(super) enum ApplyError {
@@ -44,15 +48,17 @@ impl From<SandboxStoreError> for ApplyError {
         })
     }
 }
-impl From<CapacityError> for ApplyError {
-    fn from(error: CapacityError) -> Self {
+impl From<TransactionLogError> for ApplyError {
+    fn from(error: TransactionLogError) -> Self {
         match error {
-            CapacityError::Domain(error) => error.into(),
-            CapacityError::Driver(error) => error.into(),
+            TransactionLogError::Domain(error) => error.into(),
+            TransactionLogError::Driver(error) => error.into(),
         }
     }
 }
+
 pub(super) struct Snapshot {
+    row: Document,
     pub(super) agent: Agent,
     pub(super) worktree: Worktree,
     pub(super) workspace: Workspace,
@@ -63,12 +69,10 @@ pub(super) async fn load(
     store: &MongoSandboxStore,
     id: &AgentId,
     caller: &Caller,
-    session: &mut ClientSession,
+    scope: &mut TransactionScope<'_>,
 ) -> Result<Snapshot, ApplyError> {
-    let document = store
-        .agents
-        .find_one(doc! {"_id":id.as_str()})
-        .session(&mut *session)
+    let document = scope
+        .find_one(&store.agents, doc! {"_id":id.as_str()})
         .await?
         .ok_or(Domain::NotFound)?;
     let agent = read_agent(&document)?;
@@ -78,25 +82,20 @@ pub(super) async fn load(
     {
         return Err(Domain::NotFound.into());
     }
-    let worktree = store
-        .worktrees
-        .find_one(doc! {"_id":agent.worktree_id.as_str()})
-        .session(&mut *session)
+    let worktree = scope
+        .find_one(&store.worktrees, doc! {"_id":agent.worktree_id.as_str()})
         .await?
         .ok_or(Domain::WorktreeRecoveryConflict)?;
-    let workspace = store
-        .workspaces
-        .find_one(doc! {"_id":agent.workspace_id.as_str()})
-        .session(&mut *session)
+    let workspace = scope
+        .find_one(&store.workspaces, doc! {"_id":agent.workspace_id.as_str()})
         .await?
         .ok_or(Domain::WorktreeRecoveryConflict)?;
-    let sandbox = store
-        .sandboxes
-        .find_one(doc! {"_id":agent.sandbox_id.as_str()})
-        .session(&mut *session)
+    let sandbox = scope
+        .find_one(&store.sandboxes, doc! {"_id":agent.sandbox_id.as_str()})
         .await?
         .ok_or(Domain::WorktreeRecoveryConflict)?;
     Ok(Snapshot {
+        row: document,
         agent,
         worktree: read_worktree(&worktree)?,
         workspace: read_workspace(&workspace)?,
@@ -113,20 +112,19 @@ fn filter(id: &str, revision: u64) -> Result<Document, ApplyError> {
 pub(super) async fn fence_parents(
     store: &MongoSandboxStore,
     current: &Snapshot,
-    session: &mut ClientSession,
+    scope: &mut TransactionScope<'_>,
 ) -> Result<(), ApplyError> {
     let mut parent = filter(current.sandbox.id.as_str(), current.sandbox.revision)?;
     parent.insert(
         "owned_workspace_cleanup_admission_v1",
         doc! {"$exists":false},
     );
-    let result = store
-        .sandboxes
+    let result = scope
         .update_one(
+            &store.sandboxes,
             crate::store::work_schema::query(parent),
             doc! {"$inc":{"workspace_admission_fence":1_i64}},
         )
-        .session(&mut *session)
         .await?;
     if result.matched_count != 1 {
         return Err(Domain::Conflict.into());
@@ -136,13 +134,12 @@ pub(super) async fn fence_parents(
         "owned_workspace_cleanup_admission_v1",
         doc! {"$exists":false},
     );
-    let result = store
-        .workspaces
+    let result = scope
         .update_one(
+            &store.workspaces,
             crate::store::work_schema::query(parent),
             doc! {"$inc":{"removal_lock_fence":1_i64}},
         )
-        .session(session)
         .await?;
     if result.matched_count != 1 {
         return Err(Domain::Conflict.into());
@@ -153,25 +150,21 @@ pub(super) async fn replace(
     store: &MongoSandboxStore,
     current: &Snapshot,
     next: &AgentWorktreeRecoveryMutation,
-    session: &mut ClientSession,
+    scope: &mut TransactionScope<'_>,
 ) -> Result<(), ApplyError> {
     let mut agent = filter(current.agent.id.as_str(), current.agent.revision)?;
+    agent.remove("document_schema_version");
     let last_seq = signed(current.agent.conversation.last_seq, "agent log sequence")
         .map_err(Domain::Corrupt)?;
     agent.insert("last_seq", last_seq);
     agent.insert("record.conversation.last_seq", last_seq);
     agent.insert("channel_history_seal", doc! {"$exists":false});
-    let current_row = store
-        .agents
-        .find_one(doc! { "_id": current.agent.id.as_str() })
-        .session(&mut *session)
-        .await?
-        .ok_or(Domain::NotFound)?;
+    let current_row = &current.row;
     let predecessor_fence = current.agent.operation_fence();
     if let Some(lease) = current_row.get("op_lease") {
         agent.insert("op_lease", lease);
     }
-    let agent = lifecycle_admission_filter(
+    let mut agent = lifecycle_admission_filter(
         current.agent.id.as_str(),
         (predecessor_fence > 0).then_some(predecessor_fence),
         "failed",
@@ -181,24 +174,56 @@ pub(super) async fn replace(
     let successor = next.agent.operation_lease().ok_or(Domain::Conflict)?;
     let mut agent_fields = agent_replacement_fields(&next.agent)?;
     agent_fields.insert("op_lease", record_bson(successor).map_err(Domain::Corrupt)?);
-    carry_integrity_for_revision(&current_row, &current.agent, &next.agent, &mut agent_fields)?;
-    let result = store
-        .agents
-        .update_one(agent, doc! {"$set":agent_fields})
-        .session(&mut *session)
+    crate::store::agent_conversation_store::carry_checkpoint_fields(
+        current_row,
+        &current.agent,
+        &next.agent,
+        &mut agent_fields,
+    )?;
+    if read_format(current_row)?.is_some() {
+        let operation = PublicationIdentity {
+            key: successor
+                .effect_keys(next.agent.id.as_str())
+                .supervisor_operation_key("admit_agent_worktree_recovery")
+                .to_string(),
+            fingerprint: publication::request_digest(&(successor, &next.successor_worktree))?,
+            appended_at: next.agent.updated_at.clone(),
+        };
+        writer_commit::publish_existing(
+            store,
+            scope,
+            PublicationInput {
+                operation: &operation,
+                current: &current.agent,
+                next: &next.agent,
+                logs: &[],
+                capacity: AppendCapacity::Normal,
+                result_digest: publication::result_digest(&(&next.agent, successor))?,
+            },
+            AggregateUpdate {
+                filter: agent,
+                fields: agent_fields,
+            },
+        )
         .await?;
-    if result.matched_count != 1 {
-        return Err(Domain::Conflict.into());
+    } else {
+        agent.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
+        carry_integrity_for_revision(current_row, &current.agent, &next.agent, &mut agent_fields)?;
+        let result = scope
+            .update_one(&store.agents, agent, doc! {"$set":agent_fields})
+            .await?;
+        if result.matched_count != 1 {
+            return Err(Domain::Conflict.into());
+        }
     }
     let mut worktree = filter(current.worktree.id.as_str(), current.worktree.revision)?;
     worktree.insert("record.agent_id", current.agent.id.as_str());
-    let result = store
-        .worktrees
+    let result = scope
         .update_one(
+            &store.worktrees,
             worktree,
             doc! {"$set":worktree_replacement_fields(&next.retained_worktree)?},
         )
-        .session(&mut *session)
         .await?;
     if result.matched_count != 1 {
         return Err(Domain::Conflict.into());
@@ -213,23 +238,23 @@ pub(super) async fn replace(
         signed(current.workspace.next_worktree_number, "worktree number")
             .map_err(Domain::Corrupt)?,
     );
-    let result = store
-        .workspaces
+    let result = scope
         .update_one(
+            &store.workspaces,
             crate::store::work_schema::query(workspace),
             crate::store::work_lease_update::replacement(workspace_replacement_fields(
                 &next.workspace,
             )?),
         )
-        .session(&mut *session)
         .await?;
     if result.matched_count != 1 {
         return Err(Domain::Conflict.into());
     }
-    store
-        .worktrees
-        .insert_one(worktree_document(&next.successor_worktree)?)
-        .session(session)
+    scope
+        .insert_one(
+            &store.worktrees,
+            worktree_document(&next.successor_worktree)?,
+        )
         .await?;
     Ok(())
 }

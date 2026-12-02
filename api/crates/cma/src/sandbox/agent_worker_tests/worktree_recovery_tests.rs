@@ -117,12 +117,51 @@ async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_start
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_checkout_refusal_survives_deadline_and_preserves_the_original_command() {
+    for segmented in [false, true] {
+        Box::pin(recover_after_lost_checkout_refusal(segmented)).await;
+    }
+}
+
+async fn recover_after_lost_checkout_refusal(segmented: bool) {
     use super::startup_failure_tests::pending_startup_command;
+    use crate::store::skill_result_test_support::assert_format;
     use mongodb::bson::{doc, DateTime, Document};
 
     let (fixture, receiver) = scoped_receiver().await;
     let harness = &fixture.harness;
     let (original, command_id) = pending_startup_command(&fixture, "lost-checkout-refusal").await;
+    if segmented {
+        let admitted = fixture.row(&original.id).await;
+        harness
+            .store
+            .install_segmented_control_fixture(&original)
+            .await;
+        // This format fixture recreates the Agent record. Restore the exact
+        // admission fields it omits, including the original pending command.
+        let fields: Document = [
+            "op_lease",
+            "admission_first_input",
+            "startup_first_input",
+            "startup_command",
+            "startup_command_hold",
+            "startup_command_origin",
+        ]
+        .into_iter()
+        .map(|key| (key.to_owned(), admitted.get(key).unwrap().clone()))
+        .collect();
+        let update = fixture
+            .database
+            .collection::<Document>("agents")
+            .update_one(
+                doc! {"_id": original.id.as_str(), "document_schema_version": 2_i64},
+                doc! {"$set": fields},
+            )
+            .await
+            .unwrap();
+        assert_eq!(update.matched_count, 1);
+    }
+    assert_format(&harness.store, &original.id, segmented).await;
+    let before_open = harness.store.agent_log(&original.id, 0, 100).await.unwrap();
     receiver.refuse(
         ReceiverEffect::Open,
         AdapterError::Unavailable("lost Open reply".into()),
@@ -233,6 +272,9 @@ async fn lost_checkout_refusal_survives_deadline_and_preserves_the_original_comm
     fixture.run(&fixture.candidate(&original.id).await).await;
     let ready = harness.stored(&original.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
+    assert_format(&harness.store, &original.id, segmented).await;
+    let final_log = harness.store.agent_log(&original.id, 0, 100).await.unwrap();
+    assert_eq!(&final_log[..before_open.len()], &before_open);
     assert_eq!(ready.work.worktree_recoveries[0].original_failure, *failure);
     let command = commands.find_one(command_filter).await.unwrap().unwrap();
     assert_ne!(command.get_str("status").unwrap(), "pending_startup");
