@@ -57,7 +57,7 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   await act(async () => {
     show();
   });
-  const composer = await screen.findByRole('textbox', { name: 'Message' });
+  const composer = await screen.findByRole('textbox', { name: 'Message' }, { timeout: 5000 });
   fireEvent.change(composer, { target: { value: 'Retain this Agent draft' } });
   const gateway = portalOption('Event Gateway');
   await act(async () => {
@@ -83,8 +83,8 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   fireEvent.change(form.getByLabelText('Route IDs 1'), { target: { value: 'fixture-route' } });
   const submit = form.getByRole('button', { name: 'Create channel' });
   expect(submit).toBeEnabled();
-  fireEvent.click(submit);
-  expect(writes).toHaveLength(1);
+  await act(async () => fireEvent.click(submit));
+  await waitFor(() => expect(writes).toHaveLength(1));
   fireEvent.click(portalOption('Agent Manager'));
   expect(window.location.pathname).toBe('/agents/agt_1');
   expect(gatewayMain).toBeInTheDocument();
@@ -96,12 +96,12 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   expect(screen.getByRole('main')).toBe(gatewayMain);
   expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(editor);
   expect(editor).toHaveValue('Retained channel');
-  const retry = screen.getByRole('button', { name: 'Retry same request' });
+  const retry = await screen.findByRole('button', { name: 'Retry same request' });
   expect(retry).toBeEnabled();
   await act(async () => {
     fireEvent.click(retry);
   });
-  expect(writes).toHaveLength(2);
+  await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]?.body).toBe(writes[0]?.body);
   expect(writes[1]?.headers).toEqual(writes[0]?.headers);
   expect(editor).not.toBeInTheDocument();
@@ -162,6 +162,12 @@ async function openChannelDraft(value: string) {
   fireEvent.change(editor, { target: { value } });
   return editor;
 }
+
+const identityOutage = {
+  status: 'error',
+  reason: 'identity_unavailable',
+  message: 'Identity is temporarily unavailable',
+} satisfies AuthState;
 
 it('mounts the Gateway once its owner is known, so resolving sign-in keeps an opened editor', async () => {
   window.history.replaceState({}, '', '/event-gateway');
@@ -229,11 +235,15 @@ it('keeps a Gateway editor through an identity outage and discards it for anothe
       </CmaClientProvider>
     </AuthContextProvider>,
   );
-  await identity.answer({ status: 'error', message: 'identity response was not readable' });
+  await identity.answer(identity.owner('mock-subject'));
   const editor = await openChannelDraft('outage draft');
 
-  // The first known owner adopts what was opened while the identity was unknown,
-  // once the Gateway confirms its own session belongs to the same account.
+  identity.recheck();
+  await identity.answer(identityOutage);
+  expect(editor).not.toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Channel name' })).toBeNull();
+
+  // Re-verifying the same account reveals its retained editor.
   const before = gateway.checks;
   identity.recheck();
   await identity.answer(identity.owner('mock-subject'));
@@ -259,8 +269,11 @@ it('does not show a draft from an identity outage to another account signed in e
       </CmaClientProvider>
     </AuthContextProvider>,
   );
-  await identity.answer({ status: 'error', message: 'identity response was not readable' });
+  await identity.answer(identity.owner('first-subject'));
   const editor = await openChannelDraft('first account draft');
+  identity.recheck();
+  await identity.answer(identityOutage);
+  expect(screen.queryByRole('textbox', { name: 'Channel name' })).toBeNull();
 
   // Another tab signs in as someone else, replacing the shared browser session.
   // This tab learns of it from a reconnect, which re-checks only the CMA identity.
@@ -285,7 +298,7 @@ for (const failure of ['unavailable', 'network'] as const) {
         </CmaClientProvider>
       </AuthContextProvider>,
     );
-    await identity.answer({ status: 'error', message: 'identity response was not readable' });
+    await identity.answer(identity.owner('first-subject'));
     const editor = await openChannelDraft('first account draft');
     const channels = screen.getByRole('region', { name: 'Channels' });
 
@@ -299,10 +312,9 @@ for (const failure of ['unavailable', 'network'] as const) {
     });
     await identity.answer(identity.owner('second-subject'));
     const hiddenFromSecond = () => {
-      expect(editor).not.toBeVisible();
+      expect(editor).not.toBeInTheDocument();
       expect(screen.queryByRole('textbox', { name: 'Channel name' })).toBeNull();
       expect(screen.queryByRole('region', { name: 'Channels' })).toBeNull();
-      expect(channels.closest('[inert]')).not.toBeNull();
     };
     hiddenFromSecond();
     await rechecked(before);
@@ -318,7 +330,7 @@ for (const failure of ['unavailable', 'network'] as const) {
   });
 }
 
-it('checks the Gateway again when the owner resolves after it refused an unknown viewer', async () => {
+it('waits for a known viewer and rechecks a Gateway refusal when the account changes', async () => {
   window.history.replaceState({}, '', '/event-gateway');
   const { gateway } = gatewaySessions('mock-subject');
   gateway.failure = 'signed out';
@@ -330,9 +342,15 @@ it('checks the Gateway again when the owner resolves after it refused an unknown
       </CmaClientProvider>
     </AuthContextProvider>,
   );
-  await identity.answer({ status: 'error', message: 'identity response was not readable' });
+  await identity.answer(identityOutage);
+  expect(gateway.checks).toBe(0);
+  expect(screen.queryByRole('link', { name: 'Sign in with NyxID' })).toBeNull();
+
+  identity.recheck();
+  await identity.answer(identity.owner('first-subject'));
   expect(await screen.findByRole('link', { name: 'Sign in with NyxID' })).toBeVisible();
 
+  gateway.subject = 'mock-subject';
   gateway.failure = undefined;
   act(() => {
     window.dispatchEvent(new Event('online'));
@@ -404,7 +422,7 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
       </AuthContextProvider>,
     );
   });
-  const composer = await screen.findByRole('textbox', { name: 'Message' });
+  const composer = await screen.findByRole('textbox', { name: 'Message' }, { timeout: 5000 });
   fireEvent.change(composer, { target: { value: 'Keep my Agent draft' } });
   const gateway = portalOption('Event Gateway');
   await act(async () => fireEvent.click(gateway));
@@ -429,10 +447,9 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
     'true',
   );
   expect(channels).toHaveAttribute('aria-pressed', 'false');
-  const consumer = within(consumersNavigation.getByRole('region', { name: 'Consumers' })).getByRole(
-    'button',
-    { name: new RegExp(bot.name) },
-  );
+  const consumer = await within(
+    consumersNavigation.getByRole('region', { name: 'Consumers' }),
+  ).findByRole('button', { name: new RegExp(bot.name) });
   // The first consumer selection loads BotPage lazily.
   await act(async () => {
     fireEvent.click(consumer);

@@ -134,7 +134,7 @@ export function EventGatewayPortal({
               <EventGateway
                 session={session}
                 denied={denied}
-                active={visible && !consumers}
+                active={visible && !consumers && authority.ready}
                 onNavigate={() => {
                   if (window.innerWidth < SIDEBAR_AUTO_COLLAPSE) onSidebarCollapsedChange(true);
                 }}

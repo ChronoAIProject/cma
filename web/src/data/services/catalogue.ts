@@ -107,7 +107,8 @@ export function useServiceCatalogue<T>(
   }
   return {
     value: inScope && denial === undefined ? retained.value : undefined,
-    withdrawn: !ready || denial !== undefined,
+    // The portal hides the mounted workspace while identity is checked. A denial clears the workspace.
+    withdrawn: denial !== undefined,
     valueRevision: retained.valueRevision,
     error: inScope ? retained.failure?.cause.message : undefined,
     errorRevision: retained.errorRevision,
