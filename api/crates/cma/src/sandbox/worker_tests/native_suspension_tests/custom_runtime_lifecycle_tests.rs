@@ -285,6 +285,10 @@ impl CustomMongo {
             .await;
         assert_ne!(update.lease.op_id, revive.lease.op_id);
         assert!(update.lease.op_fence > revive.lease.op_fence);
+        let rotating = self.stored().await;
+        assert_executing(&rotating, &update, MajorOpKind::UpdateSandboxImage);
+        assert_eq!(self.admit(admission).await.unwrap(), rotating);
+        assert_eq!(self.claim().await, update);
         (active, update)
     }
 
@@ -563,7 +567,7 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
     // The admitted Op 8 is active work, so a second quiet observation cannot
     // qualify it. The request-key comparison must refuse a changed target
     // before consulting new activity evidence.
-    let mut retarget = original_admission;
+    let mut retarget = original_admission.clone();
     retarget.expected_current_revision = failed.revision;
     retarget.basis.identity = RuntimeMigrationIdentity::capture(&failed).unwrap();
     retarget.migration.target_image = image('d');
@@ -575,6 +579,7 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
         Err(SandboxStoreError::Conflict)
     ));
     assert_eq!(f.stored().await, failed);
+    assert_eq!(f.admit(original_admission).await.unwrap(), failed);
     let restarted = runtime.restart().await;
     let retry = restarted.retry(&claim).await;
     assert_executing(&failed, &retry, MajorOpKind::UpdateSandboxImage);
