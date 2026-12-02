@@ -116,7 +116,7 @@ impl SandboxWorker {
         );
         let failure = super::native_create::provider_failure(ctx, observed);
         if !matches!(failure, PhaseBError::RetryAfter(_))
-            || !initial_native_home(sandbox).is_some_and(|home| home.receipt.is_none())
+            || initial_native_home(sandbox).is_none_or(|home| home.receipt.is_some())
         {
             return failure;
         }
