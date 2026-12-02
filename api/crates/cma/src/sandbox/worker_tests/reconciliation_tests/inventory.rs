@@ -13,6 +13,30 @@ use tokio::sync::mpsc;
 #[derive(Default)]
 pub(super) struct RetainedHomes(pub(super) Mutex<Vec<HomeVolumeAttachment>>);
 
+impl RetainedHomes {
+    pub(super) fn retained_home(&self, id: &SandboxId) -> layer2_core::sandbox::SandboxHome {
+        let mut home =
+            layer2_core::sandbox::SandboxHome::reserve(id, home_tests::home_policy()).unwrap();
+        home.request.scope = Some(
+            layer3_adapter::HomeVolumeScope::from_authority(
+                "fixture-storage",
+                &["fixture-controller"],
+            )
+            .unwrap(),
+        );
+        home.bind(HomeVolumeReceipt {
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "fixture-home".into(),
+            storage_generation: "original-generation".into(),
+            native_authority: None,
+        })
+        .unwrap();
+        self.0.lock().unwrap().push(home.attachment().unwrap());
+        home
+    }
+}
+
 #[async_trait::async_trait]
 impl HomeVolumeStore for RetainedHomes {
     fn allocation_scope(&self) -> Option<layer3_adapter::HomeVolumeScope> {
@@ -55,10 +79,10 @@ async fn stale_inventory_is_refetched_before_declaring_a_bound_runtime_missing()
     let (active, now) = fixture.active().await;
     let backend = InventoryProbe::new(harness.backend.clone(), vec![Ok(Vec::new())]);
     let calls = backend.calls.clone();
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::with_backend(
-        backend,
-        CodexSandboxSpec::default(),
-    ));
+    let adapter: Arc<dyn SandboxAdapter> = Arc::new(
+        CodexAdapter::with_backend(backend, CodexSandboxSpec::default())
+            .with_home_volumes(fixture.homes.clone()),
+    );
     fixture
         .reconciler(adapter.clone())
         .initialize(now)
@@ -85,10 +109,10 @@ async fn incomplete_provider_inventory_cannot_recover_or_reclaim_anything() {
             "inventory page unavailable".into(),
         ))],
     );
-    let adapter = Arc::new(CodexAdapter::with_backend(
-        backend,
-        CodexSandboxSpec::default(),
-    ));
+    let adapter = Arc::new(
+        CodexAdapter::with_backend(backend, CodexSandboxSpec::default())
+            .with_home_volumes(fixture.homes.clone()),
+    );
     assert!(fixture.reconciler(adapter).initialize(now).await.is_err());
     assert_eq!(fixture.stored(&active.id).await, active);
     assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
@@ -130,7 +154,7 @@ async fn bound_runtime_with_conflicting_sandbox_identity_is_not_adopted_or_recla
     active.runtime.as_mut().unwrap().runtime_id = other.0.clone();
     fixture.seed(&active).await;
     assert!(fixture
-        .reconciler(fresh_adapter(harness, None))
+        .reconciler(fixture.adapter(&pinned_runtime_image()))
         .initialize(now)
         .await
         .is_err());
