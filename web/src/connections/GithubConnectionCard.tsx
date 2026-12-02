@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
 import type { ConnectionTarget, GitHubScopeRequest } from './client';
@@ -123,22 +124,28 @@ function ConnectionCard({
         <p>The current GitHub connection could not be confirmed.</p>
       ) : null}
       {applyingId ? (
-        <p role="status">Approved, waiting to apply · {reference(applyingId)}</p>
+        <AsyncStatus region="p">Approved, waiting to apply · {reference(applyingId)}</AsyncStatus>
       ) : null}
       {decision?.kind === 'confirming' &&
       decision.id !== applyingId &&
       decision.id !== binding.appliedId ? (
-        <p role="status">Waiting to confirm the access decision · {reference(decision.id)}</p>
+        <AsyncStatus region="p">
+          Waiting to confirm the access decision · {reference(decision.id)}
+        </AsyncStatus>
       ) : null}
-      {report.kind === 'loading' ? <p role="status">Checking GitHub connections…</p> : null}
+      {report.kind === 'loading' ? (
+        <AsyncStatus region="p">Checking GitHub connections…</AsyncStatus>
+      ) : null}
       {report.kind === 'unavailable' ? (
-        <p role="status">
+        <AsyncStatus region="p">
           Connection details are unavailable. In NyxID, open External Services to manage the
           connection, then check again.
-        </p>
+        </AsyncStatus>
       ) : null}
       {report.kind === 'limit_exceeded' ? (
-        <p role="status">Too many GitHub connections to show here. Review them in NyxID.</p>
+        <AsyncStatus region="p">
+          Too many GitHub connections to show here. Review them in NyxID.
+        </AsyncStatus>
       ) : null}
       {report.kind === 'available' && rows.length === 0 ? (
         <p>No GitHub connections were found for this task.</p>
