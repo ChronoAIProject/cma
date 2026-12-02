@@ -16,12 +16,16 @@ test('component catalogue', async ({ page, appearance, viewport, capture }) => {
   await expect(lastIcon).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(viewport!.height);
   await page.evaluate(() => window.scrollTo(0, 0));
-  const { width, height, contentHeight } = await page.getByRole('main').evaluate((main) => ({
-    width: document.documentElement.scrollWidth,
-    height: document.documentElement.scrollHeight,
-    contentHeight: main.scrollHeight,
-  }));
+  const { width, height, contentWidth, contentHeight } = await page
+    .getByRole('main')
+    .evaluate((main) => ({
+      width: document.documentElement.scrollWidth,
+      height: document.documentElement.scrollHeight,
+      contentWidth: main.scrollWidth,
+      contentHeight: main.scrollHeight,
+    }));
   expect(width).toBe(viewport!.width);
+  expect(contentWidth).toBe(width);
   expect(height).toBeGreaterThanOrEqual(contentHeight);
   await capture('component-catalogue', { fullPage: true, audit: false });
 });

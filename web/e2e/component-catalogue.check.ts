@@ -49,8 +49,12 @@ for (const width of [390, 1600]) {
         const trigger = examples.getByRole('button', {
           name: searchable ? /^Find a sort order/ : /^Sort order/,
         });
-        const list = page.getByRole('listbox');
-        const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
+        const popup = page.locator('.picker__popup');
+        const list = popup.getByRole('listbox');
+        const search = popup.getByRole('textbox', {
+          name: 'Search find a sort order',
+          exact: true,
+        });
         const open = async () => {
           await trigger.scrollIntoViewIfNeeded();
           await trigger.press('Enter');
@@ -72,7 +76,6 @@ for (const width of [390, 1600]) {
         }
 
         await open();
-        const popup = page.locator('.picker__popup');
         await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(popup).toHaveCSS('border-top-width', '1px');
         await expect(popup).toHaveCSS('padding-top', '4px');
@@ -164,7 +167,9 @@ for (const width of [390, 1600]) {
       await expect(menu).toBeFocused();
 
       const search = page.locator('#ShareRecipientSearch');
-      const query = search.getByRole('textbox').and(search.locator('input:enabled'));
+      const query = search
+        .getByRole('combobox', { name: 'Find share recipients', exact: true })
+        .and(search.locator('input:enabled'));
       await query.fill('pending');
       await expect(search.getByText('Finding people…')).toBeVisible();
       await query.fill('failed');

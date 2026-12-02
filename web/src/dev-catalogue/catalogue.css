@@ -76,6 +76,11 @@
   margin-bottom: var(--space-2);
 }
 
+/* Let the table scroller contain visually hidden labels in its wide columns. */
+.catalogue-section .table {
+  position: relative;
+}
+
 .catalogue-icons {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
