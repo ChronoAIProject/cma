@@ -221,10 +221,10 @@ async fn restored_connection_does_not_admit_unrestored_or_foreign_identity() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn connection_recovery_still_waits_for_checkpoint_writer_resumption() {
     use super::connection_recovery_cases::RetainedConnectionFixture;
-    use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
+    use super::ledger_hold_tests::{scoped_receiver_with_home, ReceiverEffect};
     use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 
-    let (scope, receiver) = scoped_receiver().await;
+    let (scope, receiver) = scoped_receiver_with_home(true).await;
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let harness = &fixture.scope.harness;
     let ready = fixture.ready("connection-during-retained-pause").await;

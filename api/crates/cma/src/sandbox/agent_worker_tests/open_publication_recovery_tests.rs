@@ -317,7 +317,7 @@ async fn completed_open_recovery_cannot_use_changed_authority_or_lost_channel() 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn completed_open_receipt_never_bypasses_a_paused_parents_readiness_check() {
-    let fixture = Arc::new(ScopedDeleteFixture::with_client(mongo().await, None).await);
+    let fixture = Arc::new(ScopedDeleteFixture::with_runtime_home(None, true).await);
     let harness = &fixture.harness;
     let agent = harness
         .admit("pause-during-open-publication", Vec::new())
