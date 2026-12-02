@@ -9,12 +9,12 @@
     "widgetRole": 0
   },
   "agent": {
-    "focus": 30,
-    "statusRole": 123,
-    "busyState": 10,
-    "abortController": 54,
-    "visibilityListener": 20,
-    "storage": 27,
+    "focus": 25,
+    "statusRole": 62,
+    "busyState": 6,
+    "abortController": 35,
+    "visibilityListener": 11,
+    "storage": 12,
     "widgetRole": 0
   },
   "api": {
@@ -50,7 +50,7 @@
     "busyState": 1,
     "abortController": 3,
     "visibilityListener": 1,
-    "storage": 10,
+    "storage": 0,
     "widgetRole": 0
   },
   "bots": {
@@ -83,10 +83,10 @@
   "connections": {
     "focus": 1,
     "statusRole": 12,
-    "busyState": 2,
-    "abortController": 5,
-    "visibilityListener": 1,
-    "storage": 8,
+    "busyState": 1,
+    "abortController": 2,
+    "visibilityListener": 0,
+    "storage": 0,
     "widgetRole": 0
   },
   "create": {
@@ -99,9 +99,9 @@
     "widgetRole": 0
   },
   "documents": {
-    "focus": 11,
-    "statusRole": 8,
-    "busyState": 5,
+    "focus": 0,
+    "statusRole": 0,
+    "busyState": 0,
     "abortController": 0,
     "visibilityListener": 0,
     "storage": 0,
@@ -117,10 +117,10 @@
     "widgetRole": 0
   },
   "operator": {
-    "focus": 13,
+    "focus": 12,
     "statusRole": 19,
-    "busyState": 10,
-    "abortController": 8,
+    "busyState": 9,
+    "abortController": 0,
     "visibilityListener": 0,
     "storage": 0,
     "widgetRole": 0
@@ -144,12 +144,12 @@
     "widgetRole": 0
   },
   "profiles": {
-    "focus": 9,
-    "statusRole": 17,
-    "busyState": 3,
-    "abortController": 15,
+    "focus": 5,
+    "statusRole": 11,
+    "busyState": 1,
+    "abortController": 5,
     "visibilityListener": 0,
-    "storage": 3,
+    "storage": 0,
     "widgetRole": 0
   },
   "public": {
@@ -158,16 +158,16 @@
     "busyState": 4,
     "abortController": 7,
     "visibilityListener": 0,
-    "storage": 12,
+    "storage": 0,
     "widgetRole": 0
   },
   "resources": {
-    "focus": 3,
-    "statusRole": 26,
+    "focus": 0,
+    "statusRole": 1,
     "busyState": 3,
-    "abortController": 17,
+    "abortController": 16,
     "visibilityListener": 2,
-    "storage": 15,
+    "storage": 0,
     "widgetRole": 0
   },
   "routing": {
@@ -176,7 +176,7 @@
     "busyState": 0,
     "abortController": 0,
     "visibilityListener": 0,
-    "storage": 3,
+    "storage": 0,
     "widgetRole": 0
   },
   "sandbox": {
@@ -204,7 +204,7 @@
     "abortController": 3,
     "visibilityListener": 4,
     "storage": 0,
-    "widgetRole": 3
+    "widgetRole": 1
   },
   "theme": {
     "focus": 0,
@@ -236,9 +236,9 @@
   "usage": {
     "focus": 14,
     "statusRole": 23,
-    "busyState": 1,
-    "abortController": 9,
-    "visibilityListener": 2,
+    "busyState": 0,
+    "abortController": 0,
+    "visibilityListener": 0,
     "storage": 0,
     "widgetRole": 0
   },
