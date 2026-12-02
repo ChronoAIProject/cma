@@ -1,6 +1,7 @@
 //! Order fixed-pin activation and runtime publication on one durable lane fence.
 use super::*;
 use crate::store::released_runtimes::{BootWriter, MongoReleasedRuntimes};
+use crate::store::sandbox_mongo::{confirm_precommit_abort, is_transaction_write_conflict};
 use crate::store::{
     commit_transaction, is_confirmed_body_retry, start_transaction,
     transaction_terminal::GuardedTerminal as _, CommitOutcome,
@@ -11,6 +12,26 @@ use mongodb::ClientSession;
 use std::time::Duration;
 
 const ATTEMPTS: usize = 5;
+
+enum AgentActivationError {
+    Domain(WarmPoolError),
+    TargetWrite(mongodb::error::Error),
+}
+
+impl From<WarmPoolError> for AgentActivationError {
+    fn from(error: WarmPoolError) -> Self {
+        Self::Domain(error)
+    }
+}
+
+impl From<AgentActivationError> for WarmPoolError {
+    fn from(error: AgentActivationError) -> Self {
+        match error {
+            AgentActivationError::Domain(error) => error,
+            AgentActivationError::TargetWrite(_) => Self::Unavailable,
+        }
+    }
+}
 
 impl MongoNativeWarmPools {
     fn cutover_authority(&self, epoch: uuid::Uuid, writer: &BootWriter) -> Document {
@@ -159,11 +180,22 @@ impl MongoNativeWarmPools {
             }
             let mut session = self.ordered_activation_session(false).await?;
             let result = self.activate_agent_in(candidate, &mut session).await;
-            if let Err(error) = result {
-                if let Err(abort) = session.abort_guarded().await {
-                    tracing::warn!(%abort, "Agent runtime activation abort was not acknowledged");
+            match result {
+                Ok(()) => {}
+                Err(AgentActivationError::TargetWrite(error))
+                    if is_transaction_write_conflict(&error) =>
+                {
+                    if confirm_precommit_abort(&mut session).await && attempt + 1 < ATTEMPTS {
+                        continue;
+                    }
+                    return Err(WarmPoolError::Unavailable);
                 }
-                return Err(error);
+                Err(error) => {
+                    if let Err(abort) = session.abort_guarded().await {
+                        tracing::warn!(%abort, "Agent runtime activation abort was not acknowledged");
+                    }
+                    return Err(error.into());
+                }
             }
             match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => return Ok(()),
@@ -194,7 +226,7 @@ impl MongoNativeWarmPools {
         &self,
         candidate: &PoolTarget,
         session: &mut ClientSession,
-    ) -> Result<(), WarmPoolError> {
+    ) -> Result<(), AgentActivationError> {
         let image = &candidate.plan.spec.image.uri;
         self.verify_activation_floor(false, image, session).await?;
         let mut filter = self.scope();
@@ -207,7 +239,7 @@ impl MongoNativeWarmPools {
             .map_err(|_| WarmPoolError::Unavailable)?
             .ok_or(WarmPoolError::Conflict)?;
         if row.plan != candidate.plan || row.machine {
-            return Err(WarmPoolError::Conflict);
+            return Err(WarmPoolError::Conflict.into());
         }
         if row.agent_plan_activated_at.is_some() {
             return Ok(());
@@ -243,7 +275,7 @@ impl MongoNativeWarmPools {
                 .map_err(|_| WarmPoolError::Unavailable)?
                 .is_some()
             {
-                return Err(WarmPoolError::Conflict);
+                return Err(WarmPoolError::Conflict.into());
             }
         }
         let previous = self
@@ -276,13 +308,17 @@ impl MongoNativeWarmPools {
             }
         }
         filter.insert("agent_plan_activated_at", mongodb::bson::Bson::Null);
-        self.check_fenced_write(
-            self.targets
-                .update_one(filter, vec![doc! {"$set": fields}])
-                .session(session)
-                .await,
-        )
-        .await
+        let updated = self
+            .targets
+            .update_one(filter, vec![doc! {"$set": fields}])
+            .session(session)
+            .await
+            .map_err(AgentActivationError::TargetWrite)?;
+        if updated.matched_count == 1 {
+            Ok(())
+        } else {
+            Err(WarmPoolError::Conflict.into())
+        }
     }
 
     pub(crate) async fn publish_bootstrap(
