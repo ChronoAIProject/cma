@@ -128,6 +128,8 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
       (await sdk.readOpenApi(options))['x-cma-task-templates-v1'] === true,
     readTaskTemplateV2Support: async (options) =>
       (await sdk.readOpenApi(options))['x-cma-task-templates-v2'] === true,
+    readWebsiteTemplateV3Support: async (options) =>
+      (await sdk.readOpenApi(options))['x-cma-website-template-v3'] === true,
     readTaskRepositorySupport: async (options) =>
       (await sdk.readOpenApi(options))['x-cma-task-repository'] === true,
     readTaskTitleModeSupport: async (options) =>

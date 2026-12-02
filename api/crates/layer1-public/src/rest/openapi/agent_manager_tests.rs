@@ -185,6 +185,7 @@ fn public_contract_preserves_optional_task_and_desktop_creation_contracts() {
         assert_eq!(contract["x-cma-agent-title-mode"], json!(true));
         assert_eq!(contract["x-cma-task-templates-v1"], json!(true));
         assert_eq!(contract["x-cma-task-templates-v2"], json!(true));
+        assert_eq!(contract["x-cma-website-template-v3"], json!(true));
         let schema = &contract["components"]["schemas"]["AgentLifecycleCreateRequest"];
         assert!(schema["properties"].get("title_mode").is_some());
         assert!(!schema["required"]
