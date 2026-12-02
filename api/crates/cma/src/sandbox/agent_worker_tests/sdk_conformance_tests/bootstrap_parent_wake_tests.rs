@@ -16,8 +16,10 @@ async fn bootstrap_parent_hint_does_not_grant_readiness_or_reset_the_wait_budget
     let fixture = BootstrapHarness::with_readiness(Some(readiness.clone())).await;
     let h = &fixture.harness;
     let agent = fixture.admit(None).await;
-    let initial = h.stored(&agent.id).await;
-    let original = initial.operation_lease().expect("persisted startup lease");
+    let original = h
+        .store
+        .startup_lease_for_test(&agent.id)
+        .expect("persisted startup lease");
     let before = h.backend.requests().await.len();
     let started = tokio::time::Instant::now();
 
@@ -27,7 +29,10 @@ async fn bootstrap_parent_hint_does_not_grant_readiness_or_reset_the_wait_budget
         assert!(try_claim_memory_startup(h, &agent).await.is_none());
         let waiting = h.stored(&agent.id).await;
         assert_eq!(waiting.status, AgentStatus::Starting);
-        assert_eq!(waiting.operation_lease(), Some(original));
+        assert_eq!(
+            h.store.startup_lease_for_test(&agent.id).as_ref(),
+            Some(&original)
+        );
         assert_eq!(waiting.work.ready_at, agent.work.ready_at);
         assert!(waiting.has_no_runtime_effects());
     }
