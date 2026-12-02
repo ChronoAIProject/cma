@@ -150,6 +150,10 @@ impl CustomMongo {
             .unwrap()
     }
 
+    async fn child(&self) -> Agent {
+        self.store.get_agent(&self.agent.id).await.unwrap().unwrap()
+    }
+
     async fn claim(&self) -> OperationContext {
         self.store
             .read_admitted_sandbox_operation(
@@ -270,9 +274,16 @@ impl CustomMongo {
             Some(admission.migration.expected_image.as_str())
         );
         assert_eq!(self.admit(admission.clone()).await.unwrap(), reviving);
+        let parked = self.child().await;
+        assert_eq!(parked.status, AgentStatus::Paused);
+        assert!(parked.operation_fence() > 0);
         runtime.accept_batch_reply();
         let active = runtime.revive(&revive).await;
         assert_eq!(active.status, SandboxStatus::Active);
+        let reopened = self.child().await;
+        assert_eq!(reopened.status, AgentStatus::Ready);
+        assert!(reopened.work.is_settled());
+        assert_eq!(reopened.operation_fence(), parked.operation_fence());
         assert_eq!(
             active.runtime.as_ref().unwrap().runtime_version,
             admission.migration.expected_image
@@ -307,7 +318,7 @@ impl CustomMongo {
             binding.runtime_id,
             self.original.runtime.as_ref().unwrap().runtime_id
         );
-        let restored = self.store.get_agent(&self.agent.id).await.unwrap().unwrap();
+        let restored = self.child().await;
         assert_eq!(restored.status, AgentStatus::Ready);
         assert_eq!(
             restored.conversation.conversation_id,
@@ -605,6 +616,10 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
     assert_eq!(rollback.lease.op_id, retry.lease.op_id);
     assert_eq!(rollback.lease.op_fence, retry.lease.op_fence);
     assert_eq!(rollback.lease.phase, OpExecPhase::FencingRollback);
+    let parked = f.child().await;
+    let child_lease = parked.operation_lease().unwrap();
+    assert_eq!(child_lease.op_id, rollback.lease.op_id);
+    assert_eq!(child_lease.op_kind, MajorOpKind::UpdateSandboxImage);
     let phases = f.store.sandbox_phases("rotating");
     assert_eq!(
         phases.mark_fencing_rollback(&rollback, None).await.unwrap(),
@@ -635,6 +650,9 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
     assert_eq!(settlement.request_id, target.request_id);
     assert_eq!(settlement.target_image, target.target_image);
     assert_eq!(settlement.actual_image, image('a'));
+    let reopened = f.child().await;
+    assert!(reopened.work.is_settled());
+    assert_eq!(reopened.operation_fence(), parked.operation_fence());
     f.assert_lineage(&recovered, 'a').await;
 
     let mut restart = f.admission(&recovered, 'b').await;
