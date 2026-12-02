@@ -1,4 +1,6 @@
-import { useLayoutEffect, useId, useRef, useState, type RefObject } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useId, useRef, useState, type RefCallback } from 'react';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import type { AccountQuota } from '@cma/client';
 import { useAccountQuota, type QuotaReader } from '../data/usage';
 import { Button } from '../ui/Button';
@@ -6,11 +8,18 @@ import './AccountLimits.css';
 
 export function AccountLimits({ api, active }: { api: QuotaReader; active: boolean }) {
   const panel = useId();
+  const root = useRef<HTMLDivElement>(null);
   const disclosure = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
 
+  const { itemRef } = useFocusRecovery({
+    rootRef: root,
+    keys: ['retry'],
+    fallbackRef: disclosure,
+    active: active && expanded,
+  });
   return (
-    <div className="account-limits">
+    <div ref={root} className="account-limits">
       <div className="account-limits__bar">
         <p className="usage-section-description">Usage only, not a bill</p>
         <button
@@ -25,7 +34,7 @@ export function AccountLimits({ api, active }: { api: QuotaReader; active: boole
         </button>
       </div>
       <section id={panel} aria-label="Account limits" hidden={!expanded}>
-        {active && expanded && <AccountLimitsRead api={api} disclosure={disclosure} />}
+        {active && expanded && <AccountLimitsRead api={api} retryRef={itemRef('retry')} />}
       </section>
     </div>
   );
@@ -33,19 +42,17 @@ export function AccountLimits({ api, active }: { api: QuotaReader; active: boole
 
 function AccountLimitsRead({
   api,
-  disclosure,
+  retryRef,
 }: {
   api: QuotaReader;
-  disclosure: RefObject<HTMLButtonElement | null>;
+  retryRef: RefCallback<HTMLElement>;
 }) {
-  const retry = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
   const query = useAccountQuota(api);
   const pending = query.isPending || query.isFetching;
   const retrying = pending && attempt > 0;
   const quota = !pending && !query.isError ? query.data : undefined;
   const ready = quota !== undefined;
-  const restoreFocus = useRef(false);
   let status = '';
   if (ready) {
     if (attempt > 0) status = 'Account limits updated.';
@@ -54,27 +61,24 @@ function AccountLimitsRead({
   } else {
     status = 'Account limits are temporarily unavailable.';
   }
-  useLayoutEffect(() => {
-    if (ready && restoreFocus.current && document.activeElement === document.body) {
-      disclosure.current?.focus({ preventScroll: true });
-    }
-    if (!pending) restoreFocus.current = false;
-  }, [disclosure, pending, ready]);
-
   return (
     <>
-      <p role="status" aria-atomic="true" className={ready ? 'sr-only' : undefined}>
+      <AsyncStatus
+        as="p"
+        live="polite"
+        aria-atomic="true"
+        className={ready ? 'sr-only' : undefined}
+      >
         {status}
-      </p>
+      </AsyncStatus>
       {ready && <Limits quota={quota} />}
       {(retrying || query.isError) && (
         <Button
-          ref={retry}
+          ref={retryRef}
           size="sm"
           aria-disabled={pending}
           onClick={() => {
             if (!pending) {
-              restoreFocus.current = document.activeElement === retry.current;
               setAttempt(attempt + 1);
               void query.refetch();
             }
