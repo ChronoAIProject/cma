@@ -16,6 +16,8 @@ mod outbox_fixture;
 mod native_prepared_tests;
 pub(super) use native_prepared_tests::assert_prepared_terminal_transactions;
 
+pub(super) const NATIVE_POOL_FIXTURE_IMAGE: &str = "registry.example/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 pub(super) struct Pools {
     store: Arc<dyn SandboxStore>,
     claim: Mutex<Option<NativePoolClaim>>,
@@ -68,7 +70,7 @@ impl Pools {
             spec: NativePoolSpec {
                 cold_canary: false,
                 image: layer3_adapter::RuntimeImage {
-                    uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
+                    uri: NATIVE_POOL_FIXTURE_IMAGE.into(),
                     labels: BTreeMap::from([
                         (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "4".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
@@ -183,10 +185,10 @@ impl NativePoolControl for Pools {
         &self,
         original: &NativePoolClaim,
     ) -> layer3_adapter::Result<NativePoolClaim> {
-        let _read = self.observation.start();
         // Capture server state before response latency; a later assignment
         // requires another observation rather than changing an in-flight reply.
         let pending = self.pending_claim.load(Ordering::SeqCst);
+        let _read = self.observation.start(pending);
         self.observation.respond().await;
         if self.stall_observe.load(Ordering::SeqCst) {
             return std::future::pending().await;
