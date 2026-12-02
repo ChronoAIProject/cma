@@ -227,6 +227,7 @@ pub(super) async fn exercise(interruption: &'static str) {
             pools.require_home_debt_checkpoint(
                 database.collection("outbox_debts"),
                 debt.debt_key.clone(),
+                fixture.harness.backend.clone(),
             );
         }
         let holder = if attempt == 0 {
