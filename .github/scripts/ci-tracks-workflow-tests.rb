@@ -274,6 +274,8 @@ mutations = [
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Vulnerability scan' }['with'].delete('cache') },
   ->(d) { d['ci'][true].delete('push') },
   ->(d) { d['ci'][true].delete('schedule') },
+  ->(d) { d['ci'][true]['schedule'] = [{'cron' => '17 */2 * * *'}] },
+  ->(d) { d['ci'][true]['schedule'][1]['cron'] = '47 2-23/3 * * *' },
   ->(d) { d['ci'][true]['workflow_dispatch'] = {'inputs' => {'commit' => {'type' => 'string'}}} },
   ->(d) { d['ci'][true]['push']['paths'] = ['web/**'] },
   ->(d) { d['ci-pr-repo'][true]['pull_request']['branches'].delete('main') },
