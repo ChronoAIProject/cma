@@ -13,6 +13,7 @@ pub(crate) struct UnavailableSandboxCredentials;
 
 #[async_trait::async_trait]
 impl SandboxCredentialController for UnavailableSandboxCredentials {
+    #[cfg(test)]
     async fn settle_revocations(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
         Err(unavailable())
     }
@@ -35,6 +36,7 @@ impl SandboxCredentialController for UnavailableSandboxCredentials {
         Ok(None)
     }
 
+    #[cfg(test)]
     async fn custodied(
         &self,
         _sandbox_id: &SandboxId,
@@ -42,6 +44,7 @@ impl SandboxCredentialController for UnavailableSandboxCredentials {
         Ok(Vec::new())
     }
 
+    #[cfg(test)]
     async fn forget(
         &self,
         _sandbox_id: &SandboxId,

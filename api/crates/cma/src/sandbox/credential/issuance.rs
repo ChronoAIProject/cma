@@ -469,7 +469,7 @@ impl ManagedSandboxCredentials {
                     .await
             }
         };
-        self.reconcile_mint_result(custody, &intent, material, &token, accepted)
+        self.reconcile_mint_result(&grant, &intent, material, &token, accepted)
             .await
     }
 }

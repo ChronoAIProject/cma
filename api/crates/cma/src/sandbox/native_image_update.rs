@@ -103,7 +103,11 @@ impl NativeImageUpdate {
     ) -> Result<Option<(QuiescenceProof, ImageUpdateRollbackReceipt)>, ExecError> {
         match self.recover(ctx).await {
             Ok(result) => Ok(result),
-            Err(PhaseBError::CustodyLost | PhaseBError::RetryAfter(_)) => Ok(None),
+            Err(
+                PhaseBError::CustodyLost
+                | PhaseBError::RetryAfter(_)
+                | PhaseBError::RetryNativeHomeAt { .. },
+            ) => Ok(None),
             Err(PhaseBError::Fatal) => Err(SandboxStoreError::Unavailable(
                 "retained image rollback requires exact provider finality".into(),
             )

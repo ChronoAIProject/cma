@@ -376,6 +376,9 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_foreign_runtime_ali
         })
         .expect("fixture needs a foreign Sandbox shard");
     let mut owner = super::policy_tests::active(index, false);
+    // This case covers runtime aliases only; keep the row without a Home.
+    owner.lifecycle.home = None;
+    owner.runtime.as_mut().unwrap().boot_id = None;
     let shard = sandbox_shard_id(owner.id.as_str());
     assert!(leader_view
         .my_assigned_buckets()
@@ -430,6 +433,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_foreign_runtime_ali
     let mut settled = super::policy_tests::active(index + 128, false);
     settled.status = SandboxStatus::Paused;
     settled.runtime = None;
+    settled.lifecycle.home = None;
     settled.lifecycle.checkpoints.latest = Some(
         SandboxCheckpointRef::seal(
             &layer3_adapter::CheckpointReceipt {

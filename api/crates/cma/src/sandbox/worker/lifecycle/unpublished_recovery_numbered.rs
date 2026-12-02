@@ -140,48 +140,4 @@ impl SandboxWorker {
             .await
             .map_err(failure)
     }
-    #[cfg(test)]
-    pub(in crate::sandbox) async fn quiesce_numbered_fixture(
-        &self,
-        store: &layer2_core::sandbox::store::InMemorySandboxStore,
-        sandbox: &Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        use layer2_core::sandbox::store::{SandboxLifecycleExecutionStore, SandboxStore};
-        let lease = sandbox
-            .in_flight_operation()
-            .filter(|lease| {
-                lease.op_kind == MajorOpKind::UpdateSandboxImage
-                    && lease.phase == OpExecPhase::Executing
-                    && lease.owner_member == self.config.holder
-            })
-            .ok_or(SandboxStoreError::Conflict)?;
-        let now_ms = now
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .ok()
-            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-            .ok_or(SandboxStoreError::Conflict)?;
-        if now_ms >= lease.lease_until_ms
-            || now_ms >= lease.deadline_at_ms
-            || store.get_sandbox(&sandbox.id).await?.as_ref() != Some(sandbox)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let started = tokio::time::Instant::now();
-        let receipt = self.quiescence_receipt(sandbox, now, None).await?;
-        let completed = now + started.elapsed();
-        let completed_ms = completed
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .ok()
-            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-            .ok_or(SandboxStoreError::Conflict)?;
-        if completed_ms >= lease.lease_until_ms
-            || completed_ms >= lease.deadline_at_ms
-            || store.get_sandbox(&sandbox.id).await?.as_ref() != Some(sandbox)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let mutation = quiescence_mutation(sandbox, receipt, rfc3339_at(completed))?;
-        store.commit_sandbox_lifecycle(mutation).await
-    }
 }

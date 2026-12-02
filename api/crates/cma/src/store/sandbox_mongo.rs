@@ -1,8 +1,8 @@
 //! Shared MongoDB boundary for the fresh sandbox-model schema.
-use layer2_core::{sandbox::SandboxStoreError, StoreError};
+use layer2_core::StoreError;
 use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
-use mongodb::{Client, ClientSession, Collection};
+use mongodb::{Client, Collection};
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -79,7 +79,6 @@ use collections::SANDBOX_COLLECTIONS;
 pub struct MongoSandboxStore {
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
     pub(crate) missing_runtime_stop_enabled: bool,
-    pub(crate) retirement_wake_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
     pub(super) startup_document_containment: bool,
@@ -180,6 +179,7 @@ pub struct MongoSandboxStore {
     pub(super) warm_agent_revisions: Collection<Document>,
     pub(super) warm_sandboxes: Collection<Document>,
     pub(super) native_prepared: Collection<Document>,
+    #[cfg(test)]
     pub(super) warm_runtime_version: Option<String>,
     pub(super) managed_runtime_version: Option<String>,
     pub(crate) default_pool_holds: std::sync::Arc<crate::warm_pools::DefaultPoolHolds>,
@@ -193,6 +193,7 @@ pub struct MongoSandboxStore {
     /// two fixed pins above, which remain only for store fixtures.
     pub(super) released: Option<std::sync::Arc<dyn layer3_adapter::ReleasedRuntimeSource>>,
     pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
+    #[cfg(test)]
     pub(super) warm_home_policy: Option<layer3_adapter::HomeVolumePolicy>,
     pub(crate) warmup_changed: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) native_prepared_changed: std::sync::Arc<tokio::sync::Notify>,
@@ -264,28 +265,6 @@ impl MongoSandboxStore {
             None => self.managed_runtime_version.clone(),
         };
         release.filter(|image| !self.default_pool_holds.image(image))
-    }
-
-    pub(super) async fn managed_resume_destination(
-        &self,
-        sandbox: &layer2_core::sandbox::Sandbox,
-        session: &mut ClientSession,
-    ) -> Result<Option<String>, SandboxStoreError> {
-        use layer2_core::sandbox::store::SandboxStore;
-        if sandbox.status != layer2_core::sandbox::SandboxStatus::Paused
-            || sandbox
-                .runtime_update_request()
-                .is_some_and(|request| request.completed_at.is_none())
-        {
-            return Ok(None);
-        }
-        let release = self.released_runtime();
-        let Some((lane, version)) = self.managed_runtime_for_release(sandbox, &release) else {
-            return Ok(None);
-        };
-        self.fence_released_admission(&release, lane, session)
-            .await?;
-        Ok(Some(version.into()))
     }
 
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {
@@ -380,12 +359,12 @@ impl MongoSandboxStore {
         let store = self;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;
-        super::sandbox_usage::ensure_indexes(&store).await?;
+        super::sandbox_usage::ensure_indexes(store).await?;
         super::sandbox_billing::ensure_indexes(&store.sandbox_billing).await?;
         super::workspaces::ensure_indexes(&store.workspaces).await?;
         super::worktrees::ensure_indexes(&store.worktrees).await?;
         super::agents::ensure_indexes(&store.agents).await?;
-        super::agent_access_requests::ensure_indexes(&store).await?;
+        super::agent_access_requests::ensure_indexes(store).await?;
         crate::store::schema::startup_indexes(
             &store.agent_access_tools,
             [mongodb::IndexModel::builder()
@@ -394,7 +373,7 @@ impl MongoSandboxStore {
         )
         .await
         .map_err(|error| unavailable("Agent access tool index", error))?;
-        super::trigger_first_messages::ensure_indexes(&store).await?;
+        super::trigger_first_messages::ensure_indexes(store).await?;
         super::agent_log::ensure_indexes(&store.agent_log).await?;
         super::agent_task_status::ensure_indexes(&store.agent_log).await?;
         super::suggestions::ensure_indexes(&store.suggestions).await?;
@@ -402,7 +381,7 @@ impl MongoSandboxStore {
         super::agent_commands::ensure_indexes(&store.agent_commands).await?;
         super::sandbox_controls::ensure_indexes(&store.sandbox_controls).await?;
         super::agent_commands::audit::ensure_indexes(&store.command_authorization_audits).await?;
-        super::resource_access::ensure_indexes(&store).await?;
+        super::resource_access::ensure_indexes(store).await?;
         super::resource_access::ensure_artifact_indexes(&store.agent_artifacts).await?;
         super::sandbox_events::ensure_indexes(&store.sandbox_events).await?;
         super::checkpoints::ensure_indexes(&store.checkpoints).await?;

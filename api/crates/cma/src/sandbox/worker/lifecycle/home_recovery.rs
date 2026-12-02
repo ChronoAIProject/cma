@@ -357,9 +357,9 @@ fn rollback_scope_result(
     match result {
         Ok(valid) => Ok(valid),
         Err(PhaseBError::CustodyLost) => Ok(false),
-        Err(PhaseBError::RetryAfter(_)) => Err(AdapterError::Unavailable(
-            "retained provider scope temporarily unavailable".into(),
-        )),
+        Err(PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. }) => Err(
+            AdapterError::Unavailable("retained provider scope temporarily unavailable".into()),
+        ),
         Err(PhaseBError::Fatal) => Err(AdapterError::Rejected(
             "retained provider scope refused".into(),
         )),

@@ -19,8 +19,8 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::profiles::WorkspaceProfileRef;
 use layer2_core::sandbox::{
-    store::SandboxStore, AgentOperationService, DurableAgentUpdateRecorder, Sandbox,
-    SandboxCredentialAuthority, SandboxCredentialSource, SandboxPolicy, SandboxStatus,
+    store::SandboxStore, Sandbox, SandboxCredentialAuthority, SandboxCredentialSource,
+    SandboxPolicy, SandboxStatus,
 };
 use layer2_core::OutboxStatus;
 use layer3_adapter::{
@@ -59,8 +59,6 @@ fn retirement_worker(store: Arc<MongoSandboxStore>) -> Arc<SandboxWorker> {
             credentials: Arc::new(UnavailableSandboxCredentials),
             workspaces: Arc::new(NoWorkspace),
             registry: registry.clone(),
-            operations: AgentOperationService::new(store.clone(), registry),
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
         },
         SandboxWorkerConfig::new(
             "fixture-member",

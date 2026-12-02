@@ -42,9 +42,9 @@ impl HostedBackend for NativeBackend {
             permit,
             layer3_adapter::RuntimeTransitionAction::Resume,
         )?;
-        if !home
+        if home
             .and_then(|attachment| attachment.receipt.native_authority.as_ref())
-            .is_some_and(|origin| origin.sandbox_uid == permit.controller_uid)
+            .is_none_or(|origin| origin.sandbox_uid != permit.controller_uid)
         {
             return Err(absent());
         }

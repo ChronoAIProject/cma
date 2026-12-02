@@ -1,6 +1,7 @@
 use super::*;
 
 impl WorkspaceWorker {
+    #[cfg(test)]
     pub(in crate::sandbox) async fn run_until_ready_observing_bootstrap(
         &self,
         id: &WorkspaceId,
@@ -47,6 +48,7 @@ impl WorkspaceWorker {
         }
     }
 
+    #[cfg(test)]
     pub async fn run_until_ready(
         &self,
         id: &WorkspaceId,

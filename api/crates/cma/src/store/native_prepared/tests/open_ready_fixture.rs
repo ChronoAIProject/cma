@@ -326,10 +326,3 @@ async fn prepared_open_hierarchy_claims_the_admitted_startup_operation() {
     assert!(claim.first_command.is_none());
     client.database(&database).drop().await.unwrap();
 }
-
-pub(super) fn retained_step_completed(step: &str) -> AgentLogKind {
-    AgentLogKind::Historical {
-        payload: serde_json::json!({"type": "work_step_completed", "step": step}),
-        preparation_failure: None,
-    }
-}

@@ -6,7 +6,7 @@ use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 async fn agent_writer_claims_preserve_concurrent_log_and_title_updates() {
     use layer2_core::sandbox::{AgentTitle, AgentTitleStore};
 
-    use crate::store::child_writer_claims::{persist, ChildWriterClaim};
+    use crate::store::child_writer_claims::persist;
 
     let (client, name) = database("capture_claim_agent_cas").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -50,7 +50,7 @@ async fn agent_writer_claims_preserve_concurrent_log_and_title_updates() {
         let current = store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(current.revision, revision + u64::from(kind == "title"));
         assert_eq!(
-            persist(&store, revision, ChildWriterClaim::Agent(Box::new(agent))).await,
+            persist(&store, revision, Box::new(agent)).await,
             Err(SandboxStoreError::Conflict)
         );
         assert_eq!(store.get_agent(&current.id).await.unwrap(), Some(current));

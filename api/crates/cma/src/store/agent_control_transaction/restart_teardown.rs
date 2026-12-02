@@ -17,7 +17,10 @@ use crate::store::{
     agents::read_agent,
     sandbox_mongo::record_bson,
 };
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+use cma_am_mongo_primitives::guarded::{
+    check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
+    GuardedWriteError, TransitionOutcome,
+};
 use layer2_core::{
     sandbox::{
         lifecycle::OpExecPhase,
@@ -273,11 +276,9 @@ async fn apply(
         &mut fields,
     )?;
     let number = |value, name| signed(value, name).map_err(SandboxStoreError::Corrupt);
-    let mut filter = doc! {
-        "_id": current.agent.id.as_str(),
+    let mut predicate = doc! {
         "revision": number(current.agent.revision, "Agent revision")?,
         "last_seq": number(current.agent.conversation.last_seq, "Agent log head")?,
-        "status": AgentStatus::Restarting.as_str(),
         "op_lease": record_bson(&teardown.lease).map_err(SandboxStoreError::Corrupt)?,
         TEARDOWN: current.row.get(TEARDOWN).ok_or_else(conflict)?.clone(),
         ACTIVE_RESTART_FIELD: current.row.get(ACTIVE_RESTART_FIELD).ok_or_else(conflict)?.clone(),
@@ -287,7 +288,18 @@ async fn apply(
         "channel_reuse_cleanup_execution": {"$exists": false},
         "$expr": live_lease_expression(),
     };
-    let segmented = if crate::store::agent_log_segments::read_format(&current.row)?.is_some() {
+    let segmented_format = crate::store::agent_log_segments::read_format(&current.row)?.is_some();
+    if !segmented_format {
+        predicate.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
+    }
+    let filter = lifecycle_admission_filter(
+        current.agent.id.as_str(),
+        Some(teardown.lease.op_fence),
+        AgentStatus::Restarting.as_str(),
+        predicate,
+    )
+    .map_err(guarded_error)?;
+    let segmented = if segmented_format {
         let identity = PublicationIdentity {
             key: format!("{}:settled", operation.id()),
             fingerprint: publication::request_digest(&settled)?,
@@ -310,7 +322,6 @@ async fn apply(
             .await?,
         )
     } else {
-        filter.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
         carry_integrity_for_revision(&current.row, &current.agent, &next, &mut fields)?;
         let updated = scope
             .update_one(&store.agents, filter, doc! {"$set": fields})
@@ -329,10 +340,8 @@ async fn apply(
         teardown.lease.op_fence,
     )
     .await
-    .map_err(|error| match error {
-        GuardedWriteError::Mongo(error) => TransactionLogError::Driver(error),
-        GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail).into(),
-    })? != FenceCheck::Current
+    .map_err(guarded_error)?
+        != FenceCheck::Current
     {
         return Err(conflict());
     }
@@ -348,14 +357,26 @@ async fn apply(
     fence_control_lineage(store, &current, operation.id(), session)
         .await
         .map_err(lineage)?;
-    let unset = store.agents.update_one(
-        doc! {"_id": current.agent.id.as_str(), FINISHED: &settled},
+    let unset = transition_with_fence_where(
+        &store.agents,
+        session,
+        current.agent.id.as_str(),
+        teardown.lease.op_fence,
+        next.status.as_str(),
+        doc! {FINISHED: &settled, "revision": number(next.revision, "restart teardown revision")?},
         doc! {"$unset": {ACTIVE_RESTART_FIELD: "", DISPATCH_FIELD: "", TEARDOWN: "", RESTART_PREDECESSOR_FIELD: ""}},
-    ).session(session).await.map_err(TransactionLogError::Driver)?;
-    if unset.matched_count != 1 {
+    ).await.map_err(guarded_error)?;
+    if unset != TransitionOutcome::Applied {
         return Err(conflict());
     }
     Ok((settled, next, segmented))
+}
+
+fn guarded_error(error: GuardedWriteError) -> TransactionLogError {
+    match error {
+        GuardedWriteError::Mongo(error) => TransactionLogError::Driver(error),
+        GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail).into(),
+    }
 }
 
 fn settled_agent(

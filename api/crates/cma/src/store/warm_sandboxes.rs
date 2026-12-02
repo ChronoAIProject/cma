@@ -11,7 +11,6 @@ use super::sandbox_mongo::{
     read_record, record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
-mod admission;
 mod adoption;
 #[cfg(test)]
 mod hierarchy;

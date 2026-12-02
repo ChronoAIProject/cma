@@ -1,16 +1,22 @@
+#[cfg(test)]
 use std::time::SystemTime;
 
+#[cfg(test)]
 use layer2_core::rfc3339_at;
+#[cfg(test)]
 use layer2_core::sandbox::store::{
     SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionError,
     SandboxTransactionOutcome,
 };
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
+#[cfg(test)]
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkState, TypedFailure,
 };
+#[cfg(test)]
 use layer3_adapter::RuntimeHandle;
 
+#[cfg(test)]
 use super::{SandboxDependencyError, SandboxWorker};
 use crate::sandbox::credential::CredentialError;
 use crate::sandbox::funding::FundingError;
@@ -21,6 +27,7 @@ pub(super) use credential_policy::{
     credential_rotation_at, credential_valid_for_delivery, material_matches,
 };
 
+#[cfg(test)]
 impl SandboxWorker {
     pub(super) async fn handle_failure(
         &self,
@@ -88,7 +95,7 @@ impl SandboxWorker {
             .store
             .save_sandbox(expected_revision, sandbox)
             .await?;
-        super::retry::native_retry_published(native_retry);
+        super::fenced_timeout::native_retry_published(native_retry);
         if let Some(telemetry) = telemetry {
             telemetry.published();
         }
@@ -106,6 +113,7 @@ impl SandboxWorker {
     }
 }
 
+#[cfg(test)]
 async fn commit_advance(
     store: &std::sync::Arc<dyn SandboxLifecycleStore>,
     expected_revision: u64,
@@ -128,6 +136,7 @@ async fn commit_advance(
         .await
 }
 
+#[cfg(test)]
 pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {
     sandbox
         .runtime
@@ -159,6 +168,7 @@ impl WorkerFailure {
         self
     }
 
+    #[cfg(test)]
     pub(super) fn retry_kind(&self) -> WorkRetryFailure {
         self.retry_kind
     }
@@ -198,14 +208,17 @@ impl WorkerFailure {
         self.retryable
     }
 
+    #[cfg(test)]
     pub(super) fn is_stale_fence(&self) -> bool {
         self.class == "stale_fence"
     }
 
+    #[cfg(test)]
     pub(super) fn detail(&self) -> &str {
         &self.detail
     }
 
+    #[cfg(test)]
     pub(super) fn typed(&self) -> TypedFailure {
         TypedFailure {
             class: self.class.into(),
@@ -239,6 +252,7 @@ pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
     }
 }
 
+#[cfg(test)]
 pub(super) fn dependency_failure(error: SandboxDependencyError) -> WorkerFailure {
     match error {
         SandboxDependencyError::AgentsStopping => {

@@ -2,12 +2,16 @@
 
 use std::{sync::Arc, time::Duration};
 
+#[cfg(test)]
+use layer2_core::sandbox::WorkspaceService;
 use layer2_core::sandbox::{
     AgentOperationService, AgentService, AgentTitleService, AgentUpdateRecorder,
-    DurableAgentUpdateRecorder, SandboxPolicySource, WorkspaceService,
+    DurableAgentUpdateRecorder, SandboxPolicySource,
 };
 use layer3_adapter::SandboxAdapter;
 
+#[cfg(test)]
+use super::workspace_worker::DurableProfileWorkspaceProvisioner;
 use super::{
     agent_scheduler::AgentScheduler,
     agent_skills::AgentSkillResolver,
@@ -26,10 +30,7 @@ use super::{
     worker::{
         SandboxReceiverCustody, SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies,
     },
-    workspace_worker::{
-        DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
-        WorkspaceWorkerDependencies,
-    },
+    workspace_worker::{WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies},
     LiveAgentRegistry,
 };
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
@@ -47,6 +48,7 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub credential_store: Arc<MongoSandboxCredentialStore>,
     pub sandbox_receiver: Arc<dyn SandboxReceiverCustody>,
     pub registry: Arc<LiveAgentRegistry>,
+    #[cfg(test)]
     pub workspaces: Arc<WorkspaceService>,
     pub agents: Arc<AgentService>,
     pub operations: Arc<AgentOperationService>,
@@ -69,7 +71,6 @@ pub(crate) struct SandboxLifecycleConfig {
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
-    pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
@@ -321,8 +322,6 @@ impl SandboxLifecycleComposition {
         .with_home_policy(config.home_policy);
         sandbox_config.native_home_readiness_recheck_enabled =
             config.native_home_readiness_recheck_enabled;
-        sandbox_config.native_publisher_reopen_fallback_enabled =
-            config.native_publisher_reopen_fallback_enabled;
         sandbox_config.reopen_output_refusal_enabled = config.reopen_output_refusal_enabled;
         sandbox_config.park_runtime_update_sandbox = config.park_runtime_update_sandbox;
         let sandbox_worker = SandboxWorker::new_with_funding(
@@ -330,13 +329,12 @@ impl SandboxLifecycleComposition {
                 store: dependencies.store.clone(),
                 adapter: dependencies.adapter,
                 credentials: dependencies.credentials,
+                #[cfg(test)]
                 workspaces: Arc::new(DurableProfileWorkspaceProvisioner::new(
                     dependencies.workspaces,
                     Arc::clone(&workspace_worker),
                 )),
                 registry,
-                updates: updates.clone(),
-                operations: dependencies.operations,
             },
             sandbox_config,
             dependencies.funding,

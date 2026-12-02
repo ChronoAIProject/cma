@@ -22,15 +22,42 @@ fn member(id: &str) -> Member {
     }
 }
 
+/// Start the Agent through the scoped worker path under this case's owner.
+fn scope_startup(harness: &mut Harness, owner: &Arc<OwnershipCoordinator>) {
+    let mut config = AgentWorkerConfig::new(owner.instance_id.clone(), DEPLOYMENT_ID)
+        .with_ownership(Some(owner.clone()));
+    config.lease_duration = Duration::from_secs(30);
+    config.retry_delay = Duration::from_secs(1);
+    config.open_timeout = Duration::from_secs(2);
+    harness.worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: harness.store.clone(),
+            adapter: harness.adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            registry: harness.registry.clone(),
+            updates: harness.updates.clone(),
+            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
+        },
+        config,
+    );
+    super::super::startup_scheduling_tests::install_memory_startup(
+        &harness.worker,
+        harness.store.clone(),
+    );
+}
+
 #[tokio::test]
 async fn claimed_response_recovers_missing_receiver_after_owner_handoff_once() {
     let owners = Arc::new(MemoryOwnershipStore::default());
     let old = OwnershipCoordinator::register(owners.clone(), member("first-manager"))
         .await
         .unwrap();
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    harness.now = SystemTime::now();
     let admitted_agent = harness.admit("receiver-handoff", vec![]).await;
+    owners.set_parent(admitted_agent.id.clone(), admitted_agent.sandbox_id.clone());
     harness.registry.install_ownership(old.clone());
+    scope_startup(&mut harness, &old);
     let first_owner = old.acquire(&admitted_agent.id).await.unwrap().unwrap();
     let agent = first_owner
         .run(harness.drive_ready(&admitted_agent.id))
@@ -56,16 +83,17 @@ async fn claimed_response_recovers_missing_receiver_after_owner_handoff_once() {
 async fn queued_message_recovers_closed_writer_without_binding_twice() {
     use layer2_core::sandbox::agent_io::AgentCommandStore;
 
-    let coordinator = OwnershipCoordinator::register(
-        Arc::new(MemoryOwnershipStore::default()),
-        member("closed-writer-manager"),
-    )
-    .await
-    .unwrap();
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let owners = Arc::new(MemoryOwnershipStore::default());
+    let coordinator =
+        OwnershipCoordinator::register(owners.clone(), member("closed-writer-manager"))
+            .await
+            .unwrap();
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     harness.now = SystemTime::now();
     let admitted_agent = harness.admit("closed-writer", vec![]).await;
+    owners.set_parent(admitted_agent.id.clone(), admitted_agent.sandbox_id.clone());
     harness.registry.install_ownership(coordinator.clone());
+    scope_startup(&mut harness, &coordinator);
     let owner = coordinator
         .acquire(&admitted_agent.id)
         .await

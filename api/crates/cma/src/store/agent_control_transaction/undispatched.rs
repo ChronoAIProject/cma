@@ -110,7 +110,7 @@ pub(in crate::store) type ClaimedControl = (
 
 enum LocalPublication {
     Stop {
-        expected: Agent,
+        expected: Box<Agent>,
         history: RecordedRestart,
     },
     Delete {
@@ -136,7 +136,10 @@ pub(in crate::store) async fn finish_claim(
     let local = if status == AgentStatus::Stopping && undispatched {
         let result = stage_stop(store, &mut scope, &snapshot, &lease, &at).await;
         match result {
-            Ok(Some((expected, history))) => Some(LocalPublication::Stop { expected, history }),
+            Ok(Some((expected, history))) => Some(LocalPublication::Stop {
+                expected: Box::new(expected),
+                history,
+            }),
             Ok(None) => {
                 scope
                     .release()

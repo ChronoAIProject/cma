@@ -1,95 +1,10 @@
 mod rollback_fence;
 
 use super::*;
-use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
-use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::v4::{
-    OpenAgentCompleteRequest, OpenAgentCompleteResponse, RestartAgentRequest, RestartAgentResponse,
-};
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use tokio::sync::oneshot;
 
-struct HeldRestartReply {
-    observed: oneshot::Sender<RestartAgentResponse>,
-    release: oneshot::Receiver<()>,
-    delivered: oneshot::Sender<bool>,
-}
-
-struct ControlFixtureBackend {
-    inner: InMemoryHostedBackend,
-    hold: Mutex<Option<HeldRestartReply>>,
-    refuse_open: bool,
-}
-
-#[async_trait::async_trait]
-impl HostedBackend for ControlFixtureBackend {
-    async fn provision(
-        &self,
-        request: ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<RuntimeHandle> {
-        self.inner.provision(request).await
-    }
-
-    async fn adopt(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeObservation>> {
-        self.inner.adopt(handle, request).await
-    }
-
-    async fn exchange(
-        &self,
-        handle: &RuntimeHandle,
-        request: RequestFrame,
-    ) -> layer3_adapter::Result<ResponseFrame> {
-        self.inner.exchange(handle, request).await
-    }
-
-    async fn exchange_mutation(
-        &self,
-        handle: &RuntimeHandle,
-        request: &HostedMutation,
-    ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        self.inner.exchange_mutation(handle, request).await
-    }
-
-    async fn restart_agent(
-        &self,
-        handle: &RuntimeHandle,
-        request: &RestartAgentRequest,
-    ) -> layer3_adapter::Result<RestartAgentResponse> {
-        let reply = self.inner.restart_agent(handle, request).await?;
-        let hold = self.hold.lock().unwrap().take();
-        let Some(hold) = hold else { return Ok(reply) };
-        let (send, receive) = oneshot::channel();
-        hold.observed.send(reply.clone()).unwrap();
-        // The receiver can retain an acknowledgement after the caller times out.
-        tokio::spawn(async move {
-            if hold.release.await.is_ok() {
-                let _ = hold.delivered.send(send.send(reply).is_ok());
-            }
-        });
-        receive
-            .await
-            .map_err(|_| AdapterError::Unavailable("fixture reply abandoned".into()))
-    }
-
-    async fn open_agent_complete(
-        &self,
-        handle: &RuntimeHandle,
-        request: &OpenAgentCompleteRequest,
-    ) -> layer3_adapter::Result<OpenAgentCompleteResponse> {
-        if self.refuse_open {
-            return Err(AdapterError::Rejected("fixture refused startup".into()));
-        }
-        self.inner.open_agent_complete(handle, request).await
-    }
-
-    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        self.inner.teardown(handle).await
-    }
-}
+mod control_fixture_backend;
+use control_fixture_backend::{ControlFixtureBackend, HeldRestartReply};
 
 pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     use super::cleanup_scheduling_tests::ScopedDeleteFixture;
@@ -218,6 +133,14 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
         .unwrap());
     assert_eq!(harness.stored(&agent.id).await, stopped);
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+    rollback_fence::assert_subsequent_restart(
+        &fixture,
+        &service,
+        &caller,
+        &stopped,
+        &rollback_lease,
+    )
+    .await;
     maintenance.abort();
     fixture.database.drop().await.unwrap();
 }

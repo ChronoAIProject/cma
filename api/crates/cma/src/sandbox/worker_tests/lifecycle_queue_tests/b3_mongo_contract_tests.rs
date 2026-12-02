@@ -9,6 +9,8 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 mod provider_replay_tests;
 #[path = "ready_settlement_tests.rs"]
 mod ready_settlement_tests;
+#[path = "rule_d_replay_tests.rs"]
+mod rule_d_replay_tests;
 
 pub(in crate::sandbox::worker_tests) async fn retained_worker(
     store: Arc<MongoSandboxStore>,
@@ -33,8 +35,6 @@ async fn retained_worker_for(
                 actions: harness.actions.clone(),
             }),
             registry: registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store, registry),
         },
         SandboxWorkerConfig::new(holder, "test", runtime_image(), harness.policy),
     )
@@ -207,7 +207,6 @@ async fn native_lifecycle_sweep_respects_active_lease_and_rejects_stale_completi
     use crate::sandbox::worker::fenced_timeout::Outcome;
     use crate::sandbox::worker::SandboxReceiverCustody;
     use mongodb::bson::{doc, Document};
-
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let database = format!("b3_pause_sweep_{}", uuid::Uuid::new_v4().simple());
@@ -711,7 +710,6 @@ async fn supplied_credential_survives_pause_and_revive_without_a_managed_issuer(
     use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
     use layer3_adapter::{RuntimeCredential, RuntimeStatus};
     use mongodb::bson::{doc, Document};
-
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let database = format!("b3_provided_credential_{}", uuid::Uuid::new_v4().simple());
@@ -856,7 +854,6 @@ async fn supplied_credential_survives_pause_and_revive_without_a_managed_issuer(
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn pause_waits_for_pod_absence_and_keeps_bound_home() {
     use crate::sandbox::worker::fenced_timeout::{Outcome, PhaseBError};
-
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
     let database = format!("b3_pause_absence_{}", uuid::Uuid::new_v4().simple());
@@ -938,7 +935,6 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart(
     use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
     use layer2_core::sandbox::store::AgentLogStore;
     use mongodb::bson::{doc, Document};
-
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let database = format!("b3_pause_cancel_{}", uuid::Uuid::new_v4().simple());
@@ -1134,7 +1130,6 @@ async fn revive_timeout_fences_before_failing_wake_command() {
         AgentCommandStore, AgentResponseStatus, CommandFailureCode,
     };
     use mongodb::bson::{doc, Document};
-
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let database = format!("b3_revive_timeout_{}", uuid::Uuid::new_v4().simple());
@@ -1399,7 +1394,6 @@ async fn b3_late_batch_c_loses_to_same_fence_rollback() {
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer3_adapter::wire::v4::RuntimeIdentity;
     use mongodb::bson::{doc, Bson, Document};
-
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let database = format!("b3_late_batch_{}", uuid::Uuid::new_v4().simple());
@@ -1584,7 +1578,6 @@ async fn old_tombstone_cannot_remove_recreated_directory() {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
     use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
     use mongodb::bson::{doc, Bson, Document};
-
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let database = format!("b3_recreated_directory_{}", uuid::Uuid::new_v4().simple());
@@ -1706,7 +1699,6 @@ async fn verify_mixed_reopen(failed_index: usize) {
         AgentSlot, ConversationId, RuntimeCredential, RuntimeOutputSource, RuntimeStatus,
     };
     use mongodb::bson::{doc, Document};
-
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let database = format!("b3_reopen_slots_{}", uuid::Uuid::new_v4().simple());
@@ -1893,16 +1885,15 @@ async fn verify_mixed_reopen(failed_index: usize) {
     .await
     .unwrap();
     assert_eq!(resumed, observed);
-    let result = retained_dispatch_fixture_scope(
+    let receipt = retained_dispatch_fixture_scope(
         &store,
         &ctx,
         worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &resumed, batch),
     )
     .await
-    .unwrap()
-    .publish(&store, &ctx, now_ms, &at)
-    .await
     .unwrap();
+    let identity = receipt.fixture_replay_identity().unwrap();
+    let result = receipt.publish(&store, &ctx, now_ms, &at).await.unwrap();
     assert_eq!(result, Confirmed::Applied(()));
     let active = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
     assert_eq!(active.status, SandboxStatus::Active);
@@ -1995,5 +1986,13 @@ async fn verify_mixed_reopen(failed_index: usize) {
         );
         assert_eq!(published.conversation.last_seq, status_entry.seq);
     }
+    rule_d_replay_tests::assert_single_retained_publication(
+        &store,
+        &reader.database(&database),
+        &ctx,
+        &first.id,
+        identity,
+    )
+    .await;
     client.database(&database).drop().await.unwrap();
 }

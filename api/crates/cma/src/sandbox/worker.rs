@@ -9,13 +9,14 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use layer2_core::agent_ownership::WorkScope;
+#[cfg(test)]
 use layer2_core::profiles::WorkspaceProfileRef;
 use layer2_core::sandbox::store::{SandboxLifecycleStore, SandboxStoreError};
-use layer2_core::sandbox::{
-    AgentOperationService, AgentUpdateRecorder, Sandbox, SandboxPolicySource,
-};
+use layer2_core::sandbox::{Sandbox, SandboxPolicySource};
 use layer2_core::SandboxId;
-use layer3_adapter::{RuntimeHandle, SandboxAdapter};
+#[cfg(test)]
+use layer3_adapter::RuntimeHandle;
+use layer3_adapter::SandboxAdapter;
 
 use crate::agent_manager::takeover::SandboxOperationAuthority;
 
@@ -59,8 +60,10 @@ pub(crate) const CREDENTIAL_EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60
 const DEFAULT_LEASE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const WORK_BATCH_SIZE: u16 = 50;
+#[cfg(test)]
 pub(crate) const AGENTS_STOPPING_DETAIL: &str = "sandbox agents are still stopping";
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum SandboxDependencyError {
     #[error("sandbox agents are still stopping")]
@@ -75,6 +78,7 @@ pub(crate) enum SandboxDependencyError {
     Security(String),
 }
 
+#[cfg(test)]
 #[async_trait::async_trait]
 pub(crate) trait ProfileWorkspaceProvisioner: Send + Sync {
     /// The durable workspace worker validates current parent and runtime
@@ -89,16 +93,6 @@ pub(crate) trait ProfileWorkspaceProvisioner: Send + Sync {
         runtime: &RuntimeHandle,
         profile: &WorkspaceProfileRef,
         index: u16,
-        operation_id: &str,
-    ) -> Result<(), SandboxDependencyError>;
-}
-
-#[async_trait::async_trait]
-pub(crate) trait LiveAgentStopper: Send + Sync {
-    async fn stop_live_agents(
-        &self,
-        sandbox: &Sandbox,
-        runtime: Option<&RuntimeHandle>,
         operation_id: &str,
     ) -> Result<(), SandboxDependencyError>;
 }
@@ -133,10 +127,9 @@ pub(crate) struct SandboxWorkerDependencies {
     pub store: Arc<dyn SandboxLifecycleStore>,
     pub adapter: Arc<dyn SandboxAdapter>,
     pub credentials: Arc<dyn SandboxCredentialController>,
+    #[cfg(test)]
     pub workspaces: Arc<dyn ProfileWorkspaceProvisioner>,
     pub registry: Arc<LiveAgentRegistry>,
-    pub updates: Arc<dyn AgentUpdateRecorder>,
-    pub operations: Arc<AgentOperationService>,
 }
 
 #[derive(Clone)]
@@ -145,7 +138,6 @@ pub(crate) struct SandboxWorkerConfig {
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
-    pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<SandboxId>,
     pub home_policy: Option<layer3_adapter::HomeVolumePolicy>,
@@ -184,7 +176,6 @@ impl SandboxWorkerConfig {
             work_retry_policy_enabled: false,
             native_create_retry_enabled: false,
             native_home_readiness_recheck_enabled: false,
-            native_publisher_reopen_fallback_enabled: false,
             reopen_output_refusal_enabled: false,
             park_runtime_update_sandbox: None,
             execution: Default::default(),

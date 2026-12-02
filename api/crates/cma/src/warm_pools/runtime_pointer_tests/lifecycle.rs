@@ -11,9 +11,8 @@ use layer2_core::sandbox::{
         SandboxImageRotationRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
         SandboxStore,
     },
-    AgentOperationService, CreateSandbox, DurableAgentUpdateRecorder,
-    FixedSandboxCredentialPrerequisite, SandboxOrigin, SandboxPolicy, SandboxRuntimeUpdateService,
-    SandboxService, SandboxStatus,
+    CreateSandbox, FixedSandboxCredentialPrerequisite, SandboxOrigin, SandboxPolicy,
+    SandboxRuntimeUpdateService, SandboxService, SandboxStatus,
 };
 use layer2_core::{Authorization, Caller, Capability, SandboxProfileId, SubjectId};
 use layer3_adapter::{
@@ -139,8 +138,6 @@ impl Lifecycle {
                     actions: actions.clone(),
                 }),
                 registry: registry.clone(),
-                updates: DurableAgentUpdateRecorder::new(store.clone()),
-                operations: AgentOperationService::new(store.clone(), registry),
             },
             config,
         );

@@ -13,6 +13,7 @@ struct Execution {
     error: Option<PhaseBError>,
     pending: bool,
     lost: Option<Confirmed<RollbackCause>>,
+    expected_retry_at_ms: Option<i64>,
 }
 
 impl Execution {
@@ -25,6 +26,12 @@ impl Execution {
         match &self.error {
             None => Ok(()),
             Some(PhaseBError::RetryAfter(delay)) => Err(PhaseBError::RetryAfter(*delay)),
+            Some(PhaseBError::RetryNativeHomeAt { ready_at, class }) => {
+                Err(PhaseBError::RetryNativeHomeAt {
+                    ready_at: *ready_at,
+                    class: *class,
+                })
+            }
             Some(PhaseBError::Fatal) => Err(PhaseBError::Fatal),
             Some(PhaseBError::CustodyLost) => Err(PhaseBError::CustodyLost),
         }
@@ -49,7 +56,7 @@ impl TimeoutPersistence for Execution {
         _: &OperationContext,
         ready_at_ms: i64,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        assert_eq!(ready_at_ms, 100);
+        assert_eq!(ready_at_ms, self.expected_retry_at_ms.unwrap_or(100));
         self.record("retry");
         Ok(Confirmed::Applied(()))
     }
@@ -160,6 +167,46 @@ fn operation(op_kind: MajorOpKind) -> OperationContext {
             claim: None,
             controller: None,
         },
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn native_home_retry_keeps_the_original_due_time_when_mint_finishes_later() {
+    use tokio::time::{sleep, Instant};
+
+    let mut ctx = operation(MajorOpKind::ProvisionSandbox);
+    ctx.lease.deadline_at_ms = 60_000;
+    for (ready_after, class) in [(30, None), (6, Some("plain"))] {
+        let started = Instant::now();
+        let clock = || i64::try_from(started.elapsed().as_millis()).unwrap();
+        let execution = Execution {
+            expected_retry_at_ms: Some(i64::try_from(ready_after).unwrap() * 1_000),
+            ..Execution::default()
+        };
+        let effect = async {
+            let home = async {
+                sleep(Duration::from_secs(5)).await;
+                Err::<(), _>(PhaseBError::RetryNativeHomeAt {
+                    ready_at: started + Duration::from_secs(ready_after),
+                    class,
+                })
+            };
+            let (result, ()) = tokio::join!(home, sleep(Duration::from_secs(15)));
+            result
+        };
+        let result = FencedTimeoutGuard::new(&execution, &clock)
+            .run::<(), QuiescenceProof>(
+                &ctx,
+                effect,
+                async |_| panic!("retry must not attempt provider rollback"),
+                async |()| panic!("a pending Home must not publish success"),
+                async |_, _| panic!("a pending Home must not publish rollback"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result, Outcome::RetryScheduled);
+        assert_eq!(execution.steps.into_inner().unwrap(), ["retry"]);
+        assert_eq!(started.elapsed(), Duration::from_secs(15));
     }
 }
 

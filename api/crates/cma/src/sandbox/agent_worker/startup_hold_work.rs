@@ -122,10 +122,10 @@ impl AgentWorker {
             .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok());
         // The durable deadline makes this attempt eligible for rollback.
         if !StartupWorkFilter::can_hold(&agent)
-            || !agent
+            || agent
                 .operation_lease()
                 .zip(now_ms)
-                .is_some_and(|(lease, now)| now < lease.deadline_at_ms)
+                .is_none_or(|(lease, now)| now >= lease.deadline_at_ms)
         {
             return Admission::Proceed;
         }

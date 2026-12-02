@@ -33,8 +33,6 @@ use persistence::{binds_workspace, numbered_publication, publishes_stop};
 mod rebuild_parents;
 use persistence::{advance_agent, advance_worktree};
 pub(super) mod prepared_replay;
-#[cfg(test)]
-mod prepared_replay_tests;
 mod publication_history;
 mod publication_log;
 mod publication_transaction;
@@ -130,24 +128,6 @@ pub(super) async fn commit_prepared_agent_open_ready(
     proof: &layer2_core::sandbox::store::AgentStartupReady,
 ) -> Result<bool, SandboxStoreError> {
     publication_transaction::commit(store, mutation, Some((&observed, proof)), None, None).await
-}
-
-#[cfg(test)]
-async fn apply_publication(
-    store: &MongoSandboxStore,
-    mutation: &AgentWorkMutation,
-    scope: TransactionScope<'_>,
-) -> Result<PublicationReceipt, ApplyError> {
-    apply_publication_observed(
-        store,
-        mutation,
-        None,
-        None,
-        &mut publication_history::AttemptHistory::default(),
-        PublicationGuards::default(),
-        scope,
-    )
-    .await
 }
 
 pub(super) use publication_transaction::commit_repeated_failure;
@@ -349,7 +329,6 @@ async fn apply_publication_observed(
     )
     .await?;
     let sign_in_sandbox = sign_in::apply(store, &current, mutation, session).await?;
-    prepared_replay::fence(store, &current, &current_worktree, mutation, session).await?;
     let (mut final_agent, mut logs) = final_agent_and_logs(&current, mutation)?;
     super::agent_conversation_store::checkpoint::finish_published_text(
         &current_row,

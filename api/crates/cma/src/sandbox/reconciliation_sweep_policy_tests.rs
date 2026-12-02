@@ -77,14 +77,22 @@ async fn disabled_and_grace_sweeps_finish_without_scanning_pause_candidates() {
     let at = now();
     assert!(reconciler.run_due(at).await.unwrap());
     assert!(!store.keys("authority").is_empty());
-    assert!(store.keys("candidates").is_empty());
+    // With automatic pause off, the sweep still pages candidates once so a
+    // queued explicit update is found, but it never schedules a pause.
+    assert_eq!(store.keys("candidates"), ["start", "sbx_001"]);
     assert!(store.keys("pause").is_empty());
+    assert!(store.pauses.lock().unwrap().is_empty());
     enable(&settings, at, 900);
     assert!(reconciler
         .run_due(at + Duration::from_secs(899))
         .await
         .unwrap());
-    assert!(store.keys("candidates").is_empty());
+    assert_eq!(
+        store.keys("candidates"),
+        ["start", "sbx_001", "start", "sbx_001"]
+    );
+    assert!(store.keys("pause").is_empty());
+    assert!(store.pauses.lock().unwrap().is_empty());
     assert!(reconciler.progress.lock().await.is_none());
 
     let eligible_at = at + Duration::from_secs(900);
@@ -236,25 +244,49 @@ async fn platform_spend_is_evaluated_even_when_an_earlier_sweep_phase_keeps_fail
 }
 
 /// An Active, bound copy of a fixture candidate, valid for the pause store.
+/// Pausing requires a retained persistent Home and the bound boot identity, so
+/// the copy carries both.
 pub(in crate::sandbox::reconciliation::sweep) fn active(
     index: usize,
     always_on: bool,
 ) -> layer2_core::sandbox::Sandbox {
     use layer2_core::sandbox::{
-        RuntimeBinding, SandboxCredentialAuthority, SandboxStatus, SandboxWorkState,
+        RuntimeBinding, SandboxCredentialAuthority, SandboxHome, SandboxStatus, SandboxWorkState,
     };
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
     let mut value = fixtures::sandbox(index);
     let at = value.created_at.clone();
     value.status = SandboxStatus::Active;
     value.hydrate_operation_lease(None);
     value.profile.always_on = always_on.then_some(true);
     value.runtime = Some(RuntimeBinding {
-        boot_id: None,
+        boot_id: Some("b".repeat(32)),
         runtime_id: format!("runtime-{index}"),
         runtime_version: "image-v1".into(),
         provision_generation: Some(1),
         bound_at: at.clone(),
     });
+    let mut home = SandboxHome::reserve(
+        &value.id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 8,
+            template_name: "fixture-template".into(),
+            template_generation: "fixture-seed".into(),
+        },
+    )
+    .unwrap();
+    home.request.scope = Some(HomeVolumeScope::from_authority("fixture", &["launch"]).unwrap());
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-home".into(),
+        storage_generation: "fixture-home-generation".into(),
+    })
+    .unwrap();
+    value.lifecycle.home = Some(Box::new(home));
     value.lifecycle.runtime_generation_high_water = 1;
     value.credential.key_generation = 1;
     value.credential.delivered = true;

@@ -36,6 +36,7 @@ pub struct MongoProfileStore {
 }
 
 impl MongoProfileStore {
+    #[cfg(test)]
     pub(crate) async fn open(client: &Client, name: &str) -> Result<Self, StoreError> {
         let database = client.database(name);
         Self::prepare_schema(&database).await?;

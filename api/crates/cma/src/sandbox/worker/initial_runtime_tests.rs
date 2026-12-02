@@ -12,8 +12,8 @@ use layer2_core::profiles::{
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::store::InMemorySandboxStore;
 use layer2_core::sandbox::{
-    AgentOperationService, DurableAgentUpdateRecorder, SandboxCredentialState, SandboxLimits,
-    SandboxOrigin, SandboxPolicy, SandboxRuntimeImageOrigin, SandboxSignInState, SandboxWorkState,
+    SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxPolicy, SandboxRuntimeImageOrigin,
+    SandboxSignInState, SandboxWorkState,
 };
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::InMemoryHostedBackend;
@@ -316,8 +316,6 @@ fn test_worker(
         credentials: Arc::new(NoopCreds),
         workspaces: Arc::new(NoopWorkspaces),
         registry: registry.clone(),
-        updates: DurableAgentUpdateRecorder::new(store.clone()),
-        operations: AgentOperationService::new(store, registry),
     };
     SandboxWorker::new(
         deps,

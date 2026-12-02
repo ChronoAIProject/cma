@@ -1,18 +1,12 @@
 //! One bounded advisory field; strict domain records and work custody are unchanged.
-use crate::sandbox::ownership_retry_hint::{
-    AdvisoryDecision, CapturedOwnershipProbe, HintWriteResult, OwnershipRetryHints,
-};
+use crate::sandbox::ownership_retry_hint::{AdvisoryDecision, OwnershipRetryHints};
 use crate::store::{agents::read_agent, sandbox_mongo::MongoSandboxStore, sandboxes::read_sandbox};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{
-    agent_ownership::OwnershipToken,
     sandbox::{Agent, Sandbox, SandboxStatus},
     AgentId,
 };
-use layer3_adapter::owner_protocol::{
-    FirstOwnershipFailure, OwnershipFailureReason, OwnershipPhase, OWNER_PROTOCOL_VERSION,
-    RECEIVER_LEASE_MS,
-};
+use layer3_adapter::owner_protocol::{OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS};
 use mongodb::{
     bson::{doc, Bson, DateTime, Document},
     ClientSession,
@@ -21,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub(in crate::store) mod discovery;
+#[cfg(test)]
 pub(in crate::store) mod record;
 #[cfg(test)]
 mod tests;
@@ -41,6 +36,7 @@ pub(super) fn policy_now(store: &MongoSandboxStore) -> Bson {
 
 pub(in crate::store) const SETTLED_OPERATION: &str = "agent_settled_operation";
 
+#[cfg(test)]
 fn observation_operation(
     row: &Document,
     historical_creation: &str,
@@ -431,28 +427,6 @@ impl OwnershipRetryHints for MongoSandboxStore {
             _ => {
                 emit("unavailable", None);
                 AdvisoryDecision::Unavailable
-            }
-        }
-    }
-
-    async fn capture(
-        &self,
-        claimed: &Agent,
-        owner: &OwnershipToken,
-    ) -> Option<Arc<dyn CapturedOwnershipProbe>> {
-        if !self.ownership_retry_hints_active()
-            || owner.agent_id != claimed.id
-            || !eligible_agent(claimed)
-        {
-            return None;
-        }
-        match tokio::time::timeout(BUDGET, record::capture(self, claimed, owner)).await {
-            Ok(Ok(observation)) => {
-                observation.map(|o| Arc::new(o) as Arc<dyn CapturedOwnershipProbe>)
-            }
-            _ => {
-                emit("unavailable", None);
-                None
             }
         }
     }

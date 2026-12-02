@@ -16,7 +16,6 @@ impl MongoSandboxStore {
         Self {
             sandbox_admission_routing: Default::default(),
             missing_runtime_stop_enabled: false,
-            retirement_wake_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             creation_writer_epoch: None,
             usage_capture: None,
             initial_settings,
@@ -124,6 +123,7 @@ impl MongoSandboxStore {
             warm_agent_revisions: majority_collection(&database, AGENT_PROFILE_REVISIONS),
             warm_sandboxes: majority_collection(&database, WARM_SANDBOXES),
             native_prepared: majority_collection(&database, store::native_prepared::COLLECTION),
+            #[cfg(test)]
             warm_runtime_version: None,
             managed_runtime_version: None,
             default_pool_holds: Default::default(),
@@ -135,6 +135,7 @@ impl MongoSandboxStore {
             released_lanes: None,
             managed_machine_runtime_version: None,
             released: None,
+            #[cfg(test)]
             warm_home_policy: None,
             warmup_changed: std::sync::Arc::new(tokio::sync::Notify::new()),
             native_prepared_changed: std::sync::Arc::new(tokio::sync::Notify::new()),

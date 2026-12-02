@@ -18,6 +18,7 @@ pub(super) async fn save(
 
 /// Connection recovery changes only the durable work schedule. Its exact
 /// predecessor can be either a legacy or an adopted Agent.
+#[cfg(test)]
 pub(in crate::store) async fn save_connection_recovery(
     store: &MongoSandboxStore,
     current: &Agent,

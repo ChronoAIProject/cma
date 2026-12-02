@@ -403,6 +403,16 @@ pub(super) fn retired_sandbox_fence(
     row: &Document,
     sandbox: &layer2_core::sandbox::Sandbox,
 ) -> Result<Document, Error> {
+    if sandbox.status != SandboxStatus::Retired {
+        return Err(Error::InvalidRecord("retired Sandbox status"));
+    }
+    retirement_sandbox_fence(row, sandbox)
+}
+
+pub(super) fn retirement_sandbox_fence(
+    row: &Document,
+    sandbox: &layer2_core::sandbox::Sandbox,
+) -> Result<Document, Error> {
     // Match the exact lease whose expiry passed the parsed-instant check.
     let lease = super::context::value(row, "record.work.lease")
         .cloned()
@@ -418,8 +428,8 @@ pub(super) fn retired_sandbox_fence(
         "owner": sandbox.owner.as_str(),
         "revision": revision,
         "record.revision": record_revision,
-        "status": SandboxStatus::Retired.as_str(),
-        "record.status": SandboxStatus::Retired.as_str(),
+        "status": sandbox.status.as_str(),
+        "record.status": sandbox.status.as_str(),
         "record.work.lease": {"$eq": lease},
         "op_lease": {"$eq": row.get("op_lease").cloned().unwrap_or(Bson::Null)},
     }))

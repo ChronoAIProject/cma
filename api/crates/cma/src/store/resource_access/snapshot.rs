@@ -1,3 +1,4 @@
+use futures_util::future::BoxFuture;
 use layer2_core::resource_access::{
     ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget,
 };
@@ -44,7 +45,26 @@ pub(super) async fn read_with_concern(
     .await
 }
 
-async fn read_with_sandbox(
+fn read_with_sandbox<'a>(
+    store: &'a MongoSandboxStore,
+    target: &'a ResourceTarget,
+    session: &'a mut ClientSession,
+    snapshot_session: bool,
+    observe_absence: bool,
+    read_parent: SandboxReader,
+) -> BoxFuture<'a, Result<ResourceAccessSnapshot, ReadError>> {
+    // Keep the lineage and share query future out of the authorization frames.
+    Box::pin(read_lineage_and_shares(
+        store,
+        target,
+        session,
+        snapshot_session,
+        observe_absence,
+        read_parent,
+    ))
+}
+
+async fn read_lineage_and_shares(
     store: &MongoSandboxStore,
     target: &ResourceTarget,
     session: &mut ClientSession,

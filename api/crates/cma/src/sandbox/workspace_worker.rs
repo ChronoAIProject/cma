@@ -1,4 +1,5 @@
 use std::future::Future;
+#[cfg(test)]
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -26,11 +27,13 @@ mod execution;
 mod failure_settlement;
 mod observations;
 mod prepared;
+#[cfg(test)]
 mod profile;
 mod removal;
 mod setup;
 mod support;
 
+#[cfg(test)]
 pub(crate) use profile::DurableProfileWorkspaceProvisioner;
 
 const WORK_BATCH_SIZE: u16 = 50;
@@ -61,10 +64,12 @@ pub(crate) use config::WorkspaceWorkerConfig;
 pub(crate) struct WorkspaceWorker {
     dependencies: WorkspaceWorkerDependencies,
     config: WorkspaceWorkerConfig,
+    #[cfg(test)]
     due_after: tokio::sync::Mutex<Option<WorkspaceDueKey>>,
     scoped_due_after: tokio::sync::Mutex<Option<ScopedCursor<WorkspaceDueKey>>>,
 }
 
+#[cfg(test)]
 pub(crate) struct WorkspaceDrain {
     pub workspace: Workspace,
     pub executed_work: bool,
@@ -78,11 +83,13 @@ impl WorkspaceWorker {
         Arc::new(Self {
             dependencies,
             config,
+            #[cfg(test)]
             due_after: tokio::sync::Mutex::new(None),
             scoped_due_after: tokio::sync::Mutex::new(None),
         })
     }
 
+    #[cfg(test)]
     pub async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
         let started = tokio::time::Instant::now();
         let due = {
@@ -116,6 +123,7 @@ impl WorkspaceWorker {
 
     /// Run one claimed workspace behind a boxed boundary so the scheduler and
     /// test callers do not inherit the full execution/renewal state machine.
+    #[cfg(test)]
     pub fn run_one(
         &self,
         id: &WorkspaceId,
@@ -125,6 +133,7 @@ impl WorkspaceWorker {
         Box::pin(async move { self.run_one_inner(&id, now).await })
     }
 
+    #[cfg(test)]
     async fn run_one_inner(
         &self,
         id: &WorkspaceId,

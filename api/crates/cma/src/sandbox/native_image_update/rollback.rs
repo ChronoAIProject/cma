@@ -211,7 +211,12 @@ impl NativeImageUpdate {
                     )));
                 }
                 Ok(Err(PhaseBError::CustodyLost)) => return Ok(None),
-                Ok(Err(PhaseBError::RetryAfter(_) | PhaseBError::Fatal)) | Err(_) => {
+                Ok(Err(
+                    PhaseBError::RetryAfter(_)
+                    | PhaseBError::RetryNativeHomeAt { .. }
+                    | PhaseBError::Fatal,
+                ))
+                | Err(_) => {
                     if self
                         .remaining_rollback_time(leg.deadline_at_ms)
                         .await?

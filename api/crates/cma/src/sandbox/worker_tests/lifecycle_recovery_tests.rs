@@ -245,8 +245,6 @@ pub(super) async fn restarted_worker(harness: &Harness, now: SystemTime) -> Arc<
                 actions: harness.actions.clone(),
             }),
             registry: registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
-            operations: AgentOperationService::new(harness.store.clone(), registry),
         },
         SandboxWorkerConfig::new("restarted-worker", "test", image(), harness.policy.clone()),
     )
