@@ -9,13 +9,14 @@ use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };
 use layer2_core::sandbox::store::{
-    AgentStore as _, WorkspaceAdmissionStore as _, WorkspaceStore as _, WorkspaceWorkerStore as _,
+    AgentStore as _, SandboxTransaction, SandboxTransactionStore as _,
+    WorkspaceAdmissionStore as _, WorkspaceStore as _, WorkspaceWorkerStore as _,
     WorktreeStore as _,
 };
 use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, CreateInlineWorkspace,
-    InlineWorkspaceSource, ProvisioningExecution, SandboxHome, Workspace, WorkspaceService,
-    WorkspaceServiceError, WorkspaceStatus, Worktree, WorktreeStatus,
+    InlineWorkspaceSource, ProvisioningExecution, SandboxHome, TypedFailure, Workspace,
+    WorkspaceService, WorkspaceServiceError, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use layer2_core::{AgentId, AgentProfileId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::RemoveWorkspaceRequest;
@@ -229,6 +230,7 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
     let f = Fixture::new(true).await;
     let alpha = f.create_ready("alpha").await;
     let sibling = f.create_ready("sibling").await;
+    let mut historical = f.create("historical-removal").await.unwrap();
     let removing = f.remove(&alpha.id).await.unwrap();
     assert_removal_pending(&removing);
     let original = f.removal_lease(&alpha.id).await;
@@ -248,9 +250,72 @@ async fn pause_following_removal_admission_fails_durably_reserves_name_and_recov
     assert_eq!(paused.status, SandboxStatus::Paused);
     assert_eq!(paused.workspace_offline_pause_fence(), None);
 
+    // Persist the predecessor's terminal record and event as a historical
+    // fixture. The numbered admission above follows the pending replay path.
+    let historical_failure = TypedFailure {
+        class: Workspace::REMOVAL_SANDBOX_PAUSED_CLASS.into(),
+        detail: Workspace::PAUSED_REMOVAL_RECOVERY.into(),
+    };
+    let at = rfc3339_at(SystemTime::now());
+    let revision = historical.revision;
+    historical.work.reset_schedule(at.clone());
+    historical
+        .transition(
+            WorkspaceStatus::Failed,
+            at.clone(),
+            Some(historical_failure.clone()),
+        )
+        .unwrap();
+    f.store
+        .commit(SandboxTransaction::SaveWorkspaceAndAppend {
+            repository_runtime: None,
+            expected_revision: revision,
+            workspace: Box::new(historical.clone()),
+            event_at: at,
+            event: SandboxEventKind::WorkspaceFailed {
+                workspace_id: historical.id.clone(),
+                failure: historical_failure.clone(),
+            },
+        })
+        .await
+        .unwrap();
+    let failed = f.stored_workspace(&historical.id).await;
+    assert_eq!(failed.status, WorkspaceStatus::Failed);
+    assert!(failed.work_is_settled());
+    assert!(failed.work.lease.is_none());
+    assert!(failed.removed_at.is_none());
+    assert_eq!(failed.failed, Some(historical_failure.clone()));
+    assert_eq!(
+        f.remove(&historical.id).await,
+        Err(WorkspaceServiceError::RemovalSandboxPaused)
+    );
+    assert_eq!(
+        f.create("historical-removal").await,
+        Err(WorkspaceServiceError::NameConflict)
+    );
+
     let worker = f.worker("remove-worker");
     let run_at = SystemTime::now();
     let events = f.events().await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.kind,
+                SandboxEventKind::WorkspaceFailed { workspace_id, failure }
+                    if workspace_id == &historical.id && failure == &historical_failure
+            ))
+            .count(),
+        1
+    );
+    let later = run_at + Duration::from_secs(3_600);
+    assert!(!f
+        .store
+        .due_workspace_work(&rfc3339_at(later), 50)
+        .await
+        .unwrap()
+        .contains(&historical.id));
+    assert!(!worker.run_one(&historical.id, later).await.unwrap());
     assert!(worker.run_one(&alpha.id, run_at).await.unwrap());
     let pending = f.stored_workspace(&alpha.id).await;
     assert_removal_pending(&pending);
