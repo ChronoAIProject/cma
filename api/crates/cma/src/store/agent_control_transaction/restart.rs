@@ -118,7 +118,7 @@ async fn apply(
         return Ok((acceptance, None, false));
     }
 
-    let (mut next, acceptance, logs) = plan(&current, request).map_err(ApplyError::Domain)?;
+    let (mut next, acceptance, logs) = plan(store, &current, request, &mut scope).await?;
     let stop_lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
         current
             .row
@@ -291,6 +291,19 @@ async fn apply(
         AggregateUpdate { filter, fields },
     )
     .await?;
+    crate::store::agent_commands::reconcile::settle_interrupted_first_message(
+        store,
+        &current.agent,
+        &logs,
+        session,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+        crate::store::agent_commands::ApplyError::Domain(_) => {
+            ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
+        }
+    })?;
     // Keep the existing parent write-conflict fence shared with Agent creation.
     fence_restart_lineage(store, &current, &acceptance.operation_id, session).await?;
     let removed = transition_with_fence_where(
