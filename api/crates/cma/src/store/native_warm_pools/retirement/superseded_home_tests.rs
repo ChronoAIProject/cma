@@ -105,6 +105,13 @@ fn parked_sandbox_with_superseded_home_on_pool_b() -> (Sandbox, PoolTarget, Pool
         OpExecPhase::FencingRollback
     );
     sandbox.validate().unwrap();
+    sandbox.lifecycle.home_recovery = None;
+    sandbox.lifecycle.rollback_image = None;
+    sandbox
+        .transition(SandboxStatus::Active, "2026-11-29T00:01:04Z".into(), None)
+        .unwrap();
+    assert!(sandbox.in_flight_operation().is_none());
+    sandbox.validate().unwrap();
     (sandbox, pool_a, pool_b, current_image)
 }
 
