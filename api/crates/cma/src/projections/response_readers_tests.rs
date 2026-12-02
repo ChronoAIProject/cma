@@ -35,6 +35,9 @@ use fixture_support::{request, Fixture};
 #[path = "sse_observation_tests.rs"]
 mod sse_observation_tests;
 
+#[path = "eg_goaway_tests.rs"]
+mod eg_goaway_tests;
+
 const AT: &str = "2026-09-05T00:00:00Z";
 
 struct Defaults;

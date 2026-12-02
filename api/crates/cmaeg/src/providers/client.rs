@@ -40,6 +40,21 @@ pub struct ProviderClient {
 }
 
 impl ProviderClient {
+    /// Route a test provider to a loopback listener without changing system DNS.
+    #[cfg(feature = "test-support")]
+    pub fn with_test_response_address(
+        mut self,
+        provider: &ProviderSlug,
+        address: std::net::SocketAddr,
+    ) -> Self {
+        assert!(address.ip().is_loopback());
+        let handle = self.providers.get_mut(provider).expect("test provider");
+        Arc::get_mut(&mut handle.responses)
+            .expect("configure the test provider before its first request")
+            .set_test_address(address);
+        self
+    }
+
     pub fn new(
         registry: ProviderRegistry,
         connect_timeout: Duration,

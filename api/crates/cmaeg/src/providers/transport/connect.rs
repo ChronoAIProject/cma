@@ -36,13 +36,13 @@ impl ResponseTransport {
             .origin
             .port_or_known_default()
             .ok_or_else(super::unavailable)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let tcp = if let Some(address) = self.address {
             TcpStream::connect(address).await
         } else {
             TcpStream::connect((host, port)).await
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let tcp = TcpStream::connect((host, port)).await;
         let tcp = tcp.map_err(|_| super::unavailable())?;
         tcp.set_nodelay(true).map_err(|_| super::unavailable())?;
