@@ -1,7 +1,7 @@
 {
   ".": {
     "focus": 2,
-    "statusRole": 7,
+    "statusRole": 6,
     "busyState": 1,
     "abortController": 5,
     "visibilityListener": 3,
@@ -118,7 +118,7 @@
   },
   "operator": {
     "focus": 14,
-    "statusRole": 20,
+    "statusRole": 19,
     "busyState": 10,
     "abortController": 8,
     "visibilityListener": 0,
@@ -190,7 +190,7 @@
   },
   "services": {
     "focus": 21,
-    "statusRole": 40,
+    "statusRole": 39,
     "busyState": 13,
     "abortController": 12,
     "visibilityListener": 0,
@@ -225,8 +225,8 @@
     "widgetRole": 1
   },
   "ui": {
-    "focus": 13,
-    "statusRole": 6,
+    "focus": 12,
+    "statusRole": 5,
     "busyState": 0,
     "abortController": 1,
     "visibilityListener": 0,

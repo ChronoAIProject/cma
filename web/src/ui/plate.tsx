@@ -48,6 +48,10 @@ export function canRecoverFocusWithin(root: HTMLElement): boolean {
   return isFocusAvailable(root) && (plate === undefined || plate.panel.contains(root));
 }
 
+export function focusElement(element: HTMLElement | null, options?: FocusOptions): void {
+  element?.focus(options);
+}
+
 function topEscapeDismiss(platePanel?: HTMLElement): EscapeDismissEntry | undefined {
   for (let index = activeEscapeDismisses.length - 1; index >= 0; index -= 1) {
     const entry = activeEscapeDismisses[index]!;
@@ -65,7 +69,7 @@ function focusInitial(panel: HTMLElement) {
   const reachable = focusable(panel);
   const first =
     reachable.find((element) => element.dataset.initialFocus === 'true') ?? reachable[0];
-  (first ?? panel).focus();
+  focusElement(first ?? panel);
 }
 
 /**
@@ -177,7 +181,7 @@ export function usePlateFocus(
       const active = document.activeElement;
       if (active === edge || !reachable.some((element) => element === active)) {
         event.preventDefault();
-        (wrap ?? panel).focus();
+        focusElement(wrap ?? panel);
       }
     };
 
@@ -191,7 +195,7 @@ export function usePlateFocus(
       const remaining = topPlate();
       const target = getReturnFocus?.() ?? opener;
       if (remaining && !remaining.panel.contains(target)) focusInitial(remaining.panel);
-      else target?.focus();
+      else focusElement(target);
     };
   }, [panelRef, enabled, getReturnFocus, layer, recoverFocusOnContentChange]);
 }

@@ -12,7 +12,8 @@ import {
 } from 'react';
 import { RouteQueryReset } from '../data/RouteQueryReset';
 import { Button } from '../ui/Button';
-import { canRecoverFocusWithin, isFocusAvailable } from '../ui/plate';
+import { canRecoverFocusWithin, focusElement, isFocusAvailable } from '../ui/plate';
+import { LoadingStatus } from '../ui/Skeleton';
 import { CMA_DOCUMENT_TITLE, DocumentTitleScope } from '../ui/useDocumentTitle';
 import { RouteModuleLoadError } from './lazyRoute';
 import { RouteNavigationContext } from './RouteNavigation';
@@ -22,11 +23,7 @@ import { routePath, type AppRoute } from './routes';
 const headingSelector = 'h1, [role="heading"][aria-level="1"]';
 
 export function RouteLoading({ label }: { readonly label: string }) {
-  return (
-    <section className="console__empty" role="status">
-      {label}
-    </section>
-  );
+  return <LoadingStatus className="console__empty">{label}</LoadingStatus>;
 }
 
 type RouteErrorProps = {
@@ -155,7 +152,7 @@ function RouteArrival({
             document.activeElement === heading)
         ) {
           if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1;
-          heading.focus({ preventScroll: true });
+          focusElement(heading, { preventScroll: true });
         }
       }
       return true;

@@ -1,4 +1,21 @@
 import './Skeleton.css';
+import type { ReactNode } from 'react';
+
+export function LoadingStatus({
+  className,
+  label,
+  children,
+}: {
+  readonly className: string;
+  readonly label?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className={className} role="status" aria-label={label}>
+      {children}
+    </div>
+  );
+}
 
 /**
  * A placeholder in the shape of what is loading — the shared style contracts
@@ -34,14 +51,14 @@ export function SkeletonRows({
   readonly label: string;
 }) {
   return (
-    <div className="skeleton-rows" role="status" aria-label={label}>
+    <LoadingStatus className="skeleton-rows" label={label}>
       {Array.from({ length: rows }, (_, index) => (
         <div className="skeleton-rows__row" key={index}>
           <Skeleton width={`${String(72 - ((index * 13) % 30))}%`} height={12} />
           <Skeleton width={`${String(40 - ((index * 7) % 15))}%`} height={10} />
         </div>
       ))}
-    </div>
+    </LoadingStatus>
   );
 }
 
@@ -51,7 +68,7 @@ export function SkeletonRows({
  */
 export function ShellLoading({ label }: { readonly label: string }) {
   return (
-    <div className="shell-loading" role="status" aria-label={label}>
+    <LoadingStatus className="shell-loading" label={label}>
       <div className="shell-loading__rail" aria-hidden="true">
         <Skeleton height={32} radius={8} />
         <Skeleton height={36} radius={8} />
@@ -65,6 +82,6 @@ export function ShellLoading({ label }: { readonly label: string }) {
         <Skeleton width="80%" />
         <Skeleton width="66%" />
       </div>
-    </div>
+    </LoadingStatus>
   );
 }
