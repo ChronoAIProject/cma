@@ -1,9 +1,12 @@
 // @vitest-environment node
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { expect, test } from 'vitest';
 
-const eslint = new ESLint({ cwd: fileURLToPath(new URL('../../', import.meta.url)) });
+const cwd = fileURLToPath(new URL('../../', import.meta.url));
+const eslint = new ESLint({ cwd });
 
 async function expectDiagnostics(filePath, source, ruleIds) {
   const [result] = await eslint.lintText(source, { filePath });
@@ -30,14 +33,8 @@ test('checks query-key dependencies in the data layer', async () => {
       return useQuery({ queryKey: ['record'], queryFn: async () => id });
     }
   `;
-  await expectDiagnostics('src/data/nested/lintExample.ts', query, [
-    '@tanstack/query/exhaustive-deps',
-  ]);
-  await expectDiagnostics(
-    'src/data/nested/lintExample.ts',
-    query.replace("['record']", "['record', id]"),
-    [],
-  );
+  await expectDiagnostics('src/data/bots.ts', query, ['@tanstack/query/exhaustive-deps']);
+  await expectDiagnostics('src/data/bots.ts', query.replace("['record']", "['record', id]"), []);
 });
 
 test.each([
@@ -87,5 +84,62 @@ test('allows each component and state library at its implementation boundary', a
     'src/state/lintExample.ts',
     "export { create } from 'zustand'; export { persist } from 'zustand/middleware';",
     [],
+  );
+});
+
+test('typed query analysis rejects void and undefined returns on disk', async () => {
+  const directory = await mkdtemp(join(cwd, 'src/data/query-lint-'));
+  try {
+    const filePath = join(directory, 'example.ts');
+    const source = (body) =>
+      `import { useQuery } from '@tanstack/react-query';
+       export function useExample() {
+         return useQuery({ queryKey: ['example'], queryFn: async () => ${body} });
+       }`;
+    for (const [body, expected] of [
+      ['{ console.debug("read"); }', ['@tanstack/query/no-void-query-fn']],
+      ['undefined', ['@tanstack/query/no-void-query-fn']],
+      ['({ count: 4 })', []],
+    ]) {
+      await writeFile(filePath, source(body));
+      const [result] = await new ESLint({ cwd }).lintFiles([filePath]);
+      expect(result.fatalErrorCount).toBe(0);
+      expect(result.messages.map(({ ruleId }) => ruleId)).toEqual(expected);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ['react-aria-components', 'src/ui/example.ts'],
+  ['@react-aria/live-announcer', 'src/ui/example.ts'],
+  ['zustand', 'src/state/example.ts'],
+  ['zustand/middleware', 'src/state/example.ts'],
+  ['@tanstack/react-query', 'src/data/bots.ts'],
+  ['react-hook-form', 'src/ui/forms/example.ts'],
+])('enforces the %s boundary on dynamic imports', async (library, owner) => {
+  const code = `export const load = () => import('${library}');`;
+  await expectDiagnostics('src/bots/example.ts', code, [
+    'ui-contracts/no-restricted-dynamic-imports',
+  ]);
+  await expectDiagnostics(owner, code, []);
+});
+
+test('permits only the named Query provider at the application root', async () => {
+  await expectDiagnostics(
+    'src/App.tsx',
+    "export const load = async () => (await import('@tanstack/react-query')).QueryClientProvider;",
+    [],
+  );
+  await expectDiagnostics(
+    'src/App.tsx',
+    "export const load = async () => (await import(`@tanstack/react-query`))['useQuery'];",
+    ['ui-contracts/no-restricted-dynamic-imports'],
+  );
+  await expectDiagnostics(
+    'src/App.tsx',
+    "export const load = () => import('@tanstack/react-query');",
+    ['ui-contracts/no-restricted-dynamic-imports'],
   );
 });
