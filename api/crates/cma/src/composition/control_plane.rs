@@ -77,12 +77,8 @@ impl ControlPlaneComposition {
             ownership.as_ref(),
             &stores.sandbox_model,
         )?;
-        let (workspace_service, workspace_admitted) = workspace_recovery::compose(
-            stores.sandbox_model.clone(),
-            stores.sandbox_profiles.clone(),
-            connection_prerequisite.clone(),
-            workspace_admitted,
-        );
+        let workspace_service =
+            workspace_recovery::compose(&stores, &connection_prerequisite, &workspace_admitted);
         let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
         stores
             .sandbox_model
