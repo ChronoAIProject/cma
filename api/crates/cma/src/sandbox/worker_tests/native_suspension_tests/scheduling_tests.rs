@@ -223,12 +223,12 @@ async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
 }
 
 async fn settle_native_retirement_home(fixture: &FencedNativeFixture, paused: &Sandbox) {
-    use crate::outbox::home::tests::settle_claimed_home;
+    use crate::outbox::authority::StoredHomeAuthority;
+    use crate::outbox::home::{tests::settle_claimed_home, HomeRelease};
     use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
     use layer2_core::{sandbox_shard_id, OutboxStatus};
     use layer3_adapter::agent_sandbox::NativePoolControl;
     use layer3_adapter::HomeVolumeStore;
-    use retirement_case6::faults::RecordingRetirementProvider;
 
     let adapter = fixture.adapter(&runtime_image());
     let source = paused.retained_runtime_binding().unwrap();
@@ -273,7 +273,14 @@ async fn settle_native_retirement_home(fixture: &FencedNativeFixture, paused: &S
     else {
         panic!("expected numbered Home debt claim");
     };
-    let release = RecordingRetirementProvider::home_release_for(adapter, debt);
+    pools.require_home_debt_checkpoint(
+        fixture
+            .database()
+            .collection(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS),
+        debt.debt_key.clone(),
+        fixture.provider.harness.backend.clone(),
+    );
+    let release = HomeRelease::new(adapter, Arc::new(StoredHomeAuthority::new(writer.clone())));
     let result = settle_claimed_home(&release, debt, &claim, &|| true)
         .await
         .unwrap();
