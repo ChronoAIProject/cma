@@ -23,21 +23,22 @@ export function useDocumentQuery<Value>(
   const key = [...observerScope, enabled && read !== undefined, ...scope];
   const hash = hashKey(key);
   const cache = queryClient.getQueryCache();
+  const readInSession =
+    enabled && read
+      ? async ({ signal }: { signal: AbortSignal }) => {
+          const scoped = session.signal ? AbortSignal.any([signal, session.signal]) : signal;
+          scoped.throwIfAborted();
+          const result = await read(scoped);
+          scoped.throwIfAborted();
+          return result;
+        }
+      : skipToken;
   useQuery(
     {
       // The observer isolates reads carrying an optional share token without keying on the token.
       queryKey: key,
       queryKeyHashFn: hashKey,
-      queryFn:
-        enabled && read
-          ? async ({ signal }) => {
-              const scoped = session.signal ? AbortSignal.any([signal, session.signal]) : signal;
-              scoped.throwIfAborted();
-              const result = await read(scoped);
-              scoped.throwIfAborted();
-              return result;
-            }
-          : skipToken,
+      queryFn: readInSession,
       gcTime: 0,
       notifyOnChangeProps: [],
       retry: false,
