@@ -1,6 +1,8 @@
 use super::*;
+use crate::sandbox::native_retire::original_native_runtime_id;
 use crate::store::bindings::insert_retained_binding_fixture;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{insert_agent, ready_agent};
+use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use crate::store::sandbox_operator_mongo_integration_tests::sandbox;
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::binding::{
@@ -38,6 +40,21 @@ async fn binding_retirement_refuses_changed_custody_and_replays_the_exact_seal()
         "fixture-image",
     );
     parent.credential.source = binding.credential_source();
+    // The seal checks that the recorded Home covers the active runtime.
+    let home = native_home(&parent.id);
+    let runtime = parent.runtime.as_mut().unwrap();
+    runtime.runtime_id = original_native_runtime_id(&home).unwrap();
+    runtime.runtime_version = home
+        .native_pool
+        .as_ref()
+        .unwrap()
+        .request
+        .pool
+        .spec
+        .image
+        .uri
+        .clone();
+    parent.lifecycle.home = Some(Box::new(home));
     store.create_sandbox(parent.clone()).await.unwrap();
     let child = ready_agent(&parent, "agt_binding_retirement");
     insert_agent(&store, &child, &at).await;
