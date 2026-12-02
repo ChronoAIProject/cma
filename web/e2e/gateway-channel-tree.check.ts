@@ -63,10 +63,18 @@ for (const width of [390, 1600]) {
       await page.keyboard.press('ArrowDown');
       await expect(second).toBeFocused();
       await page.keyboard.press('Enter');
-      await expect(
-        page.getByRole('heading', { name: 'Review workspace', exact: true }),
-      ).toBeVisible();
-      if (width === 390) await toggle.press('Enter');
+      const destination = page.getByRole('heading', { name: 'Review workspace', exact: true });
+      await expect(destination).toBeVisible();
+      if (width === 390) {
+        await expect(destination).toBeFocused();
+        await toggle.press('Enter');
+        await expect(tree).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(toggle).toBeFocused();
+        await toggle.press('Enter');
+      } else {
+        await expect(second).toBeFocused();
+      }
       await expect(second).toHaveAttribute('aria-selected', 'true');
       await expect(first).toHaveAttribute('aria-selected', 'false');
       await info.attach('populated-channels', {
