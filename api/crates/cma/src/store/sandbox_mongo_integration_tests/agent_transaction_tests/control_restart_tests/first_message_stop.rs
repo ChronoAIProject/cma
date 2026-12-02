@@ -53,13 +53,18 @@ async fn check_repair(segmented: bool, stale: bool) {
         .unwrap();
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let (mut stopped, source) = stopped_agent(&store).await;
+    // Keep the full numbered startup prefix, including its Ready transition.
+    let startup_tail = stopped.conversation.last_seq;
+    let first_turn_sequence = startup_tail + 1;
     let mut first = FirstMessageRecord::new(&stopped.creation_key, "first prompt", NOW).unwrap();
-    first.fence_dispatch_for(3, 3, 1, NOW.into()).unwrap();
+    first
+        .fence_dispatch_for(first_turn_sequence, first_turn_sequence, 1, NOW.into())
+        .unwrap();
     first.mark_write_confirmed(NOW.into()).unwrap();
     stopped.conversation.first_message = Some(first);
     let mut log = vec![
         AgentLogKind::TurnStarted {
-            turn_sequence: 3,
+            turn_sequence: first_turn_sequence,
             origin_key: None,
             model: None,
         },
@@ -70,31 +75,36 @@ async fn check_repair(segmented: bool, stale: bool) {
             state: FirstMessageDelivery::WriteConfirmed,
             recovery_generation: 0,
         },
-        AgentLogKind::TurnInterrupted { turn_sequence: 3 },
+        AgentLogKind::TurnInterrupted {
+            turn_sequence: first_turn_sequence,
+        },
     ];
     if stale {
+        let later_turn_sequence = first_turn_sequence + log.len() as u64;
         log.extend([
             AgentLogKind::TurnStarted {
-                turn_sequence: 7,
+                turn_sequence: later_turn_sequence,
                 origin_key: None,
                 model: None,
             },
             AgentLogKind::OwnerMessage {
                 content: "later prompt".into(),
             },
-            AgentLogKind::TurnInterrupted { turn_sequence: 7 },
+            AgentLogKind::TurnInterrupted {
+                turn_sequence: later_turn_sequence,
+            },
         ]);
     }
     let stop = AgentLogKind::Stopped {
         reason: "owner".into(),
     };
-    stopped.conversation.last_seq = 2 + log.len() as u64;
+    stopped.conversation.last_seq = startup_tail + log.len() as u64;
     store
         .agent_log
         .insert_many(log.into_iter().enumerate().map(|(index, kind)| {
             crate::store::agent_log::log_document(&AgentLogEntry {
                 agent_id: stopped.id.clone(),
-                seq: index as u64 + 3,
+                seq: first_turn_sequence + index as u64,
                 appended_at: MINUTE.into(),
                 kind,
             })
@@ -174,22 +184,26 @@ async fn check_repair(segmented: bool, stale: bool) {
             accepted
         );
         let now = store.get_agent(&stopped.id).await.unwrap().unwrap();
-        assert_eq!(now.status, AgentStatus::Starting);
+        assert_eq!(now.status, AgentStatus::Restarting);
         let first = now.conversation.first_message.unwrap();
         assert_eq!(first.state, FirstMessageDelivery::Failed);
-        assert_eq!(first.turn_sequence, Some(3));
+        assert_eq!(first.turn_sequence, Some(first_turn_sequence));
         assert_eq!(first.write_confirmed_at.as_deref(), Some(NOW));
-        let appended = store.agent_log(&stopped.id, 7, 10).await.unwrap();
+        let stopped_at_sequence = stopped.conversation.last_seq;
+        let appended = store
+            .agent_log(&stopped.id, stopped_at_sequence, 10)
+            .await
+            .unwrap();
         assert!(matches!(
             appended.as_slice(),
             [AgentLogEntry {
-                seq: 8,
+                seq,
                 kind: AgentLogKind::FirstMessageChanged {
                     state: FirstMessageDelivery::Failed,
                     ..
                 },
                 ..
-            }]
+            }] if *seq == stopped_at_sequence + 1
         ));
         assert_eq!(proof.observations.load(Ordering::SeqCst), 1);
     } else {
