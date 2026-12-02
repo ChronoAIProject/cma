@@ -49,11 +49,14 @@ impl Fixture {
     async fn open_with_key_material(retain_material: bool) -> Self {
         let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
         let peer = Peer::start().await;
-        let provider = Arc::new(Provider(Arc::new(KeyIssuer::new(
-            reqwest::Client::new(),
-            &peer.origin,
-            "fixture",
-        ))));
+        let provider = Arc::new(Provider(
+            Arc::new(KeyIssuer::new(
+                reqwest::Client::new(),
+                &peer.origin,
+                "fixture",
+            )),
+            KEY,
+        ));
         let now = SystemTime::now();
         let mut parent = MongoSandboxStore::retained_pause_fixture_sandbox();
         let native = native_suspension_tests::RecordingRetirementProvider::new(&mut parent).await;

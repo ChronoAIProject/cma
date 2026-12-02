@@ -36,16 +36,21 @@ pub(super) async fn seed_key_material(database: &Database, sandbox: &Sandbox) {
         .unwrap();
 }
 
-async fn settle_at_provider(fixture: &mut Fixture, debt: &DebtCandidate) -> AttemptResult {
+async fn settle_at_provider(
+    fixture: &mut Fixture,
+    debt: &DebtCandidate,
+    expected_key: &'static str,
+) -> AttemptResult {
     let DebtPayload::Credentials(targets) = &debt.payload else {
         panic!("expected numbered credential targets");
     };
     let owner = &fixture.parent.owner;
     let grants = Grant(owner.clone());
+    let provider = Provider(fixture.provider.0.clone(), expected_key);
     let service = CredentialRetirement {
         issuer: fixture.provider.0.as_ref(),
         grants: &grants,
-        exact_keys: Some(fixture.provider.as_ref()),
+        exact_keys: Some(&provider),
         settlement: CredentialSettlement::Receipts,
     };
     let send = async {
@@ -81,7 +86,7 @@ async fn settle_at_provider(fixture: &mut Fixture, debt: &DebtCandidate) -> Atte
                     request.json(json!({
                         "operation_id": mint_op_id, "owner": owner.as_str(),
                         "request_sha256": request_digest, "receipt_id": "fixture-mint-revoked",
-                        "revision": 1, "state": "revoked", "key_id": KEY,
+                        "revision": 1, "state": "revoked", "key_id": expected_key,
                     }));
                 }
                 CredentialTarget::Key {
@@ -162,7 +167,7 @@ async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
     let rows = fixture.database.collection::<Document>("outbox_debts");
     let row_filter = doc! {"_id": &debt.debt_key};
     let before = rows.find_one(row_filter.clone()).await.unwrap().unwrap();
-    let evidence = settle_at_provider(&mut fixture, debt).await;
+    let evidence = settle_at_provider(&mut fixture, debt, KEY).await;
     let admin = fixture.database.client().database("admin");
     admin
         .run_command(doc! {
@@ -305,6 +310,24 @@ async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked()
         .await
         .unwrap();
 
+    let target = RetireTarget {
+        sandbox_id: &fixture.receipt.sandbox_id,
+        owner: &fixture.receipt.owner,
+        op_id: &fixture.receipt.op_id,
+        write_fence: fixture.receipt.op_fence,
+    };
+    assert!(fixture
+        .store
+        .check_retirement_removal(&target, Some(purge_at))
+        .await
+        .unwrap());
+    assert!(fixture
+        .store
+        .due_sandbox_work(purge_at, 8)
+        .await
+        .unwrap()
+        .contains(&retired.id));
+
     let mut late = fixture.parent.clone();
     let authority = late.credential.current.as_mut().unwrap();
     authority.generation = 2;
@@ -391,7 +414,7 @@ async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked()
         &[Bson::String(supplemental.debt_key.clone())]
     );
     let claim = claim(&fixture, supplemental).await;
-    let evidence = settle_at_provider(&mut fixture, supplemental).await;
+    let evidence = settle_at_provider(&mut fixture, supplemental, LATE_KEY).await;
     assert_eq!(
         fixture
             .store
