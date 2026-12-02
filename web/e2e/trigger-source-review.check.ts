@@ -34,6 +34,47 @@ async function expectReadableSource(review: Locator, label: string, url: string)
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Trigger Picker typeahead waits for confirmation at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await publisherFixture(page, baseURL!, 'owner');
+      await page.goto('/triggers/manage');
+      for (const [label, initial, key, match] of [
+        ['Reasoning effort', 'Medium', 'h', 'High'],
+        ['Permission level', 'Guarded', 'a', 'Autonomous'],
+      ] as const) {
+        const picker = page.getByRole('button', { name: label, exact: true });
+        const choices = page.getByRole('listbox', { name: label, exact: true });
+        await expect(picker).toHaveText(initial);
+        await picker.focus();
+        await page.keyboard.press('Enter');
+        await page.keyboard.press(key);
+        await expect(choices.getByRole('option', { name: match, exact: true })).toBeFocused();
+        await expect(choices.getByRole('option', { name: initial, exact: true })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
+        await page.keyboard.press('Escape');
+        await expect(choices).toBeHidden();
+        await expect(picker).toBeFocused();
+        await expect(picker).toHaveText(initial);
+        await page.keyboard.press('Enter');
+        await page.keyboard.press(key);
+        await expect(choices.getByRole('option', { name: match, exact: true })).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(picker).toBeFocused();
+        await expect(picker).toHaveText(match);
+      }
+    });
+  }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL keeps the pending Trigger source through Review and Back at ${width}px in ${theme}`, async ({
       page,
       baseURL,
@@ -179,4 +220,90 @@ for (const width of [390, 1600]) {
       expect(boundary.unexpected).toEqual([]);
     });
   }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL first draft save preserves the originating step at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
+      await page.goto('/triggers/manage');
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      await expect(page.getByRole('heading', { name: 'What it opens' })).toBeVisible();
+      const repository = harness.fixture.publicJourneys.repository;
+      await page.getByLabel('GitHub repository (optional)').fill(repository.url);
+      await page.getByLabel('GitHub repository ref').fill(repository.reference);
+      await next.press('Enter');
+      await next.press('Enter');
+      await page.getByRole('textbox', { name: 'title', exact: true }).fill('Saved draft');
+      await next.press('Enter');
+      const heading = page.getByRole('heading', { name: 'Where it lives', exact: true });
+      await expect(heading).toBeFocused();
+      await page.getByRole('button', { name: 'Save draft', exact: true }).press('Enter');
+      await expect(page).toHaveURL(/\/triggers\/manage\/.+/);
+      await expect(heading).toBeFocused();
+      expect(
+        harness.commands.filter((command) => command.path === '/api/v1/triggers'),
+      ).toHaveLength(1);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`LOCAL mobile Trigger navigation keeps keyboard focus across a session recheck in ${theme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    const { harness } = await publisherFixture(page, baseURL!, 'owner');
+    await page.goto('/triggers/manage');
+    const heading = page.getByRole('heading', { name: 'What it opens', exact: true });
+    const picker = page.getByRole('button', { name: 'Your Triggers', exact: true });
+    await expect(heading).toBeFocused();
+    await expect(picker).toBeEnabled();
+    await page.getByRole('button', { name: 'New Trigger', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(picker).toBeFocused();
+
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === '/auth/session',
+    );
+    await page.route('**/auth/session', async (route) => {
+      await waiting;
+      await route.fallback();
+    });
+    const refreshed = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/auth/session',
+    );
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await started;
+      await expect(heading).toBeVisible();
+      await expect(picker).toBeFocused();
+    } finally {
+      release();
+    }
+    await refreshed;
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('Enter');
+    const choices = page.getByRole('listbox', { name: 'Your Triggers', exact: true });
+    await expect(choices.getByRole('option', { name: 'New Trigger', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(choices).toBeHidden();
+    await expect(picker).toBeFocused();
+    expect(harness.commands).toEqual([]);
+  });
 }

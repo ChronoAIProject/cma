@@ -55,6 +55,7 @@ export default defineConfig({
     'agent-tree-keyboard.check.ts',
     'navigation-tree.check.ts',
     'migration/s3s-02.check.ts',
+    'migration/s2b-10d.check.ts',
     'assistant-avatar.check.ts',
     'agent-computer-close-focus.check.ts',
     'file-preview.check.ts',

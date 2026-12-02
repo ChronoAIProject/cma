@@ -29,6 +29,50 @@ const cases = [
   { label: 'clear and apply', query: '', rows: [target, other] },
 ] as const;
 
+test('LOCAL empty personal Sandbox search keeps the query available for keyboard recovery', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page);
+  await page.goto('/usage');
+
+  const usage = page.getByRole('dialog', { name: 'Your usage' });
+  const discovery = usage.getByRole('button', { name: 'Sandbox: All my Sandboxes' });
+  await discovery.press('Enter');
+  const search = usage.getByRole('textbox', { name: 'Search sandbox choices', exact: true });
+  const submitSearch = usage.getByRole('button', { name: 'Search sandbox choices', exact: true });
+  await search.fill('empty');
+  await page.keyboard.press('Tab');
+  await expect(submitSearch).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(usage.getByText('No matching sandbox choices.', { exact: true })).toBeVisible();
+  const picker = usage.getByRole('button', { name: 'Choose sandbox', exact: true });
+  await expect(picker).toBeDisabled();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(picker).not.toBeFocused();
+  await expect(page.getByRole('listbox', { name: 'Choose sandbox' })).toHaveCount(0);
+  await expect(discovery).toHaveAttribute('aria-expanded', 'true');
+  await expect(search).toHaveValue('empty');
+
+  await search.clear();
+  await submitSearch.press('Enter');
+  await expect(picker).toBeEnabled();
+  await picker.press('Enter');
+  const list = page.getByRole('listbox', { name: 'Choose sandbox', exact: true });
+  const option = list.getByRole('option', { name: /^Research Sandbox \(/ });
+  await expect(option).toBeVisible();
+  await expect(list.getByRole('option', { name: 'Select a choice' })).toHaveCount(0);
+  await option.press('Enter');
+  await expect(usage.getByRole('button', { name: 'Sandbox: Research Sandbox' })).toBeVisible();
+  expect(boundary.writes).toEqual([]);
+});
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [width, height] of [
     [375, 812],

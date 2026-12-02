@@ -33,7 +33,11 @@ describe('Form', () => {
             <input aria-label="Hidden" aria-invalid />
           </div>
           <input aria-label="Disabled" aria-invalid disabled />
-          <input aria-label="First error" aria-invalid />
+          <div aria-disabled="true">
+            <input aria-label="Disabled group field" aria-invalid />
+          </div>
+          <input aria-label="Semantically disabled" aria-invalid aria-disabled="true" />
+          <input aria-label="First error" aria-invalid aria-disabled="false" />
           <input aria-label="Second error" aria-invalid />
         </Form>
       </>

@@ -1,22 +1,23 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
-import type { CommandOptions } from '../api/client';
 import { useCommand } from '../data/command';
 import { useResourceAuthority } from '../data/resourceQuery';
+import {
+  createPublisherIntents,
+  type PublisherFailure,
+  type PublisherIntent,
+  type PublisherIntents,
+  type PublisherOperation,
+} from '../state/publisherCommands';
 
-export interface PublisherFailure {
-  readonly message: string;
-  readonly field?: string;
-  readonly uncertain: boolean;
-  readonly conflict: boolean;
-}
+const interrupted: PublisherFailure = {
+  message: 'The outcome could not be confirmed. Retry the original request.',
+  uncertain: true,
+  conflict: false,
+};
+
 export function publisherFailure(error: unknown): PublisherFailure {
-  if (!(error instanceof ApiError))
-    return {
-      message: 'The outcome could not be confirmed. Retry the original request.',
-      uncertain: true,
-      conflict: false,
-    };
+  if (!(error instanceof ApiError)) return interrupted;
   const conflict = error.code === 'trigger_draft_changed';
   const uncertain =
     error.status >= 500 ||
@@ -33,85 +34,97 @@ export function publisherFailure(error: unknown): PublisherFailure {
     trigger_retired: 'This Trigger is retired.',
   };
   return {
-    message:
-      messages[error.code ?? ''] ??
-      (uncertain
-        ? 'The outcome could not be confirmed. Retry the original request.'
-        : error.message),
+    message: messages[error.code ?? ''] ?? (uncertain ? interrupted.message : error.message),
     field: error.field,
     uncertain,
     conflict,
   };
 }
 
-type PublisherOperation<Result> = (options: CommandOptions) => Promise<Result>;
-
 /** The retained closure pins both the original payload and every key in a multi-step command. */
-export function usePublisherCommand<Result>(
+export function usePublisherCommand<Result, Progress = never>(
   onSuccess: (result: Result) => void,
   onFailure?: (failure: PublisherFailure) => void,
+  retention?: {
+    readonly intents?: PublisherIntents<Result, Progress>;
+    readonly key: string;
+    readonly owner: string;
+    readonly onProgress: (progress: Progress) => void;
+  },
 ) {
-  const { subject, epoch, enabled } = useResourceAuthority();
-  const scope = useMemo(() => ({ subject, epoch }), [subject, epoch]);
-  const committed = useRef<typeof scope | undefined>(undefined);
-  const retained = useRef<{ operation: PublisherOperation<Result>; key: string } | undefined>(
-    undefined,
+  const { subject, epoch, enabled, session } = useResourceAuthority();
+  const localIntents = useMemo(() => createPublisherIntents<Result, Progress>(subject), [subject]);
+  const owner = subject ?? retention?.owner;
+  const retained = retention?.intents;
+  const allowed = enabled && (retention === undefined || owner === retention.owner);
+  const intents = retained?.owner === owner && retained ? retained : localIntents;
+  const key = retention?.key ?? '';
+  const scope = useMemo(
+    () => ({ subject, epoch, session, allowed, intents, key }),
+    [subject, epoch, session, allowed, intents, key],
   );
-  const active = useRef(false);
-  const [state, setState] = useState<{
-    scope: typeof scope;
-    pending: boolean;
-    failure?: PublisherFailure;
-  }>();
-  const command = useCommand<PublisherOperation<Result>, Result>({
-    send: (operation, context) => operation(context),
+  const committed = useRef<typeof scope | undefined>(undefined);
+  const [rejected, setRejected] = useState<{ scope: typeof scope; failure: PublisherFailure }>();
+  const saved = intents.useIntent(key);
+  const isCurrent = () => committed.current === scope && !session?.aborted;
+  const command = useCommand<PublisherOperation<Result, Progress>, Result>({
+    send: (operation, context) =>
+      operation(context, (progress) => {
+        if (isCurrent() && !context.signal.aborted) retention?.onProgress(progress);
+      }),
   });
 
   useLayoutEffect(() => {
     committed.current = scope;
     return () => {
       committed.current = undefined;
-      retained.current = undefined;
-      active.current = false;
     };
   }, [scope]);
 
-  const submit = async (operation: PublisherOperation<Result>) => {
-    if (!enabled || active.current || committed.current !== scope) return;
-    const intent = (retained.current ??= { operation, key: crypto.randomUUID() });
-    active.current = true;
-    setState({ scope, pending: true });
+  const run = async (intent: PublisherIntent<Result, Progress>) => {
+    intents.write(key, intent);
+    setRejected(undefined);
     let result: Result;
     try {
       result = await command.run(intent.operation, intent.key);
     } catch (error) {
-      if (committed.current !== scope) return;
-      // A same-owner authority pause can interrupt an accepted write. Retain
-      // the original intent until its outcome is confirmed or rejected.
+      if (!isCurrent()) return;
       const failure = publisherFailure(error);
-      if (!failure.uncertain) retained.current = undefined;
-      active.current = false;
-      setState({ scope, pending: false, failure });
+      intents.write(key, failure.uncertain ? { ...intent, failure } : undefined);
+      if (!failure.uncertain) setRejected({ scope, failure });
       onFailure?.(failure);
       return;
     }
-    if (committed.current !== scope) return;
-    retained.current = undefined;
-    active.current = false;
-    setState({ scope, pending: false });
+    if (!isCurrent()) return;
+    intents.write(key, undefined);
     onSuccess(result);
   };
-  const current = state?.scope === scope ? state : undefined;
-  const pending = current?.pending ?? false;
-  const failure = current?.failure;
+  // An earlier view or authorization may have sent the request before it was
+  // cancelled. Its owner must explicitly retry the original operation.
+  const pending = saved?.attempt === scope && saved.failure === undefined;
+  const failure =
+    saved === undefined
+      ? rejected?.scope === scope
+        ? rejected.failure
+        : undefined
+      : (saved.failure ?? (pending ? undefined : interrupted));
+  const canRun = () => allowed && isCurrent();
   return {
     pending,
     failure,
-    locked: !enabled || pending || failure?.uncertain === true,
-    submit,
-    clearFailure: () => setState({ scope, pending }),
+    hasIntent: saved !== undefined,
+    locked: !allowed || saved !== undefined,
+    submit: async (operation: PublisherOperation<Result, Progress>) => {
+      if (!canRun() || intents.read(key)) return;
+      await run({ operation, key: crypto.randomUUID(), attempt: scope });
+    },
+    clearFailure: () => {
+      if (canRun() && intents.read(key) === undefined) setRejected(undefined);
+    },
     retry: () => {
-      if (retained.current !== undefined) void submit(retained.current.operation);
+      const intent = intents.read(key);
+      if (canRun() && intent && (intent.attempt !== scope || intent.failure !== undefined))
+        void run({ operation: intent.operation, key: intent.key, attempt: scope });
     },
   };
 }

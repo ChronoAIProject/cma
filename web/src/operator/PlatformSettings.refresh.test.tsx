@@ -1,73 +1,79 @@
 import { openSettingsEditors } from './settingsTestSupport';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { ApiError } from '@cma/client';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { PlatformSettings } from './PlatformSettings';
 import { operatorClient, settings, stored } from './testFixtures';
-import { ApiError } from '@cma/client';
 
-async function reconnect() {
-  await act(async () => fireEvent(window, new Event('offline')));
-  await act(async () => fireEvent(window, new Event('online')));
-}
-
-it('retains the draft through a failed reconnect and reviews it against the recovered revision', async () => {
+it('retains a dirty Platform Settings draft after a reconnect outage until explicit review', async () => {
   const client = operatorClient();
-  const recovered = {
-    ...stored,
-    revision: 9,
-    settings: { ...settings, retention: { agent_log_days: 35 } },
-  };
+  const latest = { ...stored, revision: 9, settings: { ...settings, future: 'newer' } };
   client.admin.readSettings
     .mockResolvedValueOnce(stored)
-    .mockRejectedValueOnce(new ApiError(503, 'Settings temporarily unavailable'))
-    .mockResolvedValue(recovered);
+    .mockRejectedValueOnce(new ApiError(503, 'Settings unavailable'))
+    .mockResolvedValue(latest);
   render(<PlatformSettings client={client} />);
   await openSettingsEditors();
-  const input = await screen.findByLabelText('Agent log retention (days)');
-  fireEvent.change(input, { target: { value: '45' } });
+  const label = 'Agent log retention (days)';
+  fireEvent.change(screen.getByLabelText(label, { selector: 'input' }), {
+    target: { value: '45' },
+  });
 
-  await reconnect();
-  const retry = await screen.findByRole('button', { name: 'Retry settings' });
-  expect(input).toHaveValue(45);
+  await act(async () => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Settings unavailable');
+  expect(screen.getByLabelText(label, { selector: 'input' })).toHaveValue(45);
   expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Retry settings' }));
 
-  await userEvent.click(retry);
-  await screen.findByText(/The current revision is 9\./);
-  expect(input).toHaveValue(45);
+  const review = screen.getByRole('button', { name: 'Review retained draft' });
+  await waitFor(() => expect(review).toBeEnabled());
+  expect(screen.getByLabelText(label, { selector: 'input' })).toHaveValue(45);
   expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
-  expect(client.admin.replaceSettings).not.toHaveBeenCalled();
-
-  await userEvent.click(screen.getByRole('button', { name: 'Review retained draft' }));
-  expect(input).toHaveValue(45);
+  await userEvent.click(review);
   await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
   await waitFor(() =>
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
-      {
-        expected_revision: 9,
-        settings: { ...recovered.settings, retention: { agent_log_days: 45 } },
-      },
+    expect(client.admin.replaceSettings).toHaveBeenCalledExactlyOnceWith(
+      { expected_revision: 9, settings: { ...latest.settings, retention: { agent_log_days: 45 } } },
       { signal: expect.any(AbortSignal) },
     ),
   );
 });
 
-it.each([401, 403])('withdraws cached settings after a reconnect returns %s', async (status) => {
+it('withdraws the settings draft after a refusal and keeps it withdrawn through a later outage', async () => {
   const client = operatorClient();
   client.admin.readSettings
     .mockResolvedValueOnce(stored)
-    .mockRejectedValue(new ApiError(status, 'Settings access denied'));
+    .mockRejectedValueOnce(new ApiError(403, 'Settings forbidden'))
+    .mockRejectedValueOnce(new ApiError(503, 'Settings unavailable'))
+    .mockResolvedValue(stored);
   render(<PlatformSettings client={client} />);
   await openSettingsEditors();
-  fireEvent.change(await screen.findByLabelText('Agent log retention (days)'), {
+  const label = 'Agent log retention (days)';
+  fireEvent.change(screen.getByLabelText(label, { selector: 'input' }), {
     target: { value: '45' },
   });
 
-  await reconnect();
-  await screen.findByRole('button', { name: 'Retry settings' });
-  expect(screen.queryByLabelText('Agent log retention (days)')).not.toBeInTheDocument();
+  await act(async () => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Settings forbidden');
   expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Retry settings' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Settings unavailable');
+  expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Retry settings' }));
+  await openSettingsEditors();
+  expect(screen.getByLabelText(label, { selector: 'input' })).toHaveValue(
+    stored.settings.retention.agent_log_days,
+  );
+  expect(screen.queryByRole('button', { name: 'Review retained draft' })).not.toBeInTheDocument();
   expect(client.admin.replaceSettings).not.toHaveBeenCalled();
 });
 

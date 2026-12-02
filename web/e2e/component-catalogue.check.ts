@@ -1,5 +1,29 @@
 import { expect, test } from '@playwright/test';
 
+for (const theme of ['light', 'dark'] as const) {
+  test(`table scrolls within the catalogue at 390px in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/_dev/components?theme=${theme}#Table`);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const table = page.getByRole('table', { name: 'Sample items', exact: true });
+    await expect(table).toBeVisible();
+    const widths = await table.evaluate((grid) => {
+      const scrollport = grid.parentElement!;
+      return {
+        screen: window.innerWidth,
+        document: document.documentElement.scrollWidth,
+        catalogue: document.querySelector('main')!.scrollWidth,
+        scrollport: scrollport.clientWidth,
+        grid: scrollport.scrollWidth,
+      };
+    });
+    expect(widths.document).toBeLessThanOrEqual(widths.screen);
+    expect(widths.catalogue).toBeLessThanOrEqual(widths.screen);
+    expect(widths.grid).toBeGreaterThan(widths.scrollport);
+  });
+}
+
 test('shared collection examples respond to keyboard and pointer input', async ({ page }) => {
   await page.goto('/_dev/components');
 
@@ -38,8 +62,92 @@ test('shared collection examples respond to keyboard and pointer input', async (
   await expect(page.getByRole('tooltip')).toHaveText('Only people with access can open this item.');
 });
 
+test('ActionButton demonstrates an unknown result and a separate reconciliation', async ({
+  page,
+}) => {
+  await page.goto('/_dev/components#ActionButton');
+  const sample = page.locator('#ActionButton');
+  const start = sample.getByRole('button', { name: 'Start save', exact: true });
+  await start.press('Enter');
+  await sample.getByRole('button', { name: 'Mark result unknown' }).press('Enter');
+  await expect(sample.getByRole('alert')).toHaveText('Sample result unknown');
+  await expect(start).toBeDisabled();
+  await sample.getByRole('button', { name: 'Reconcile sample' }).press('Enter');
+  const checking = sample.getByRole('button', { name: 'Checking result…' });
+  await expect(checking).toHaveAttribute('aria-busy', 'true');
+  await sample.getByRole('button', { name: 'Confirm saved result' }).press('Enter');
+  await expect(sample.getByRole('status')).toHaveText('Sample save confirmed');
+  await expect(start).toBeEnabled();
+});
+
+test('Form exposes a visible label and reports a native keyboard submission', async ({ page }) => {
+  await page.goto('/_dev/components#Form');
+  const sample = page.locator('#Form');
+  await expect(sample.locator('label')).toHaveText('Example project name');
+  await expect(sample.locator('label')).toBeVisible();
+  const field = sample.getByRole('textbox', { name: 'Example project name' });
+  await field.press('Enter');
+  await expect(sample.getByText(/^Saved sample project/)).toHaveCount(0);
+  await field.fill('Field notes');
+  await field.press('Enter');
+  await expect(sample.getByText('Saved sample project “Field notes”')).toBeVisible();
+});
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`Popover stays usable near the viewport edge at ${width}px in ${theme}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/_dev/components?theme=${theme}`);
+      const trigger = page.getByRole('button', { name: 'Toggle popover', exact: true });
+      const card = page.getByRole('dialog', { name: 'Example popover' });
+      const done = card.getByRole('button', { name: 'Done', exact: true });
+      const positioner = page.locator('.popover-positioner').filter({ has: card });
+
+      const openAt = async (top: number) => {
+        await trigger.evaluate(async (element, offset) => {
+          const scrollport = element.closest('main');
+          if (!scrollport) throw new Error('The Popover trigger must be inside the catalogue.');
+          element.focus({ preventScroll: true });
+          scrollport.scrollBy({
+            top: element.getBoundingClientRect().top - offset,
+            behavior: 'instant',
+          });
+          // Let the scroll event settle before opening an overlay that dismisses on scroll.
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }, top);
+        await expect.poll(async () => Math.round((await trigger.boundingBox())?.y ?? -1)).toBe(top);
+        await page.keyboard.press('Enter');
+        await expect(done).toBeFocused();
+      };
+      const expectUsableCard = async (side: 'top' | 'bottom') => {
+        await expect(positioner).toHaveAttribute('data-placement', side);
+        await expect
+          .poll(async () =>
+            done.evaluate((element) => {
+              const bounds = element.getBoundingClientRect();
+              const x = bounds.left + bounds.width / 2;
+              return [bounds.top + 1, bounds.bottom - 1].every((y) =>
+                element.contains(document.elementFromPoint(x, y)),
+              );
+            }),
+          )
+          .toBe(true);
+      };
+
+      await openAt(18);
+      await expectUsableCard('bottom');
+      await page.setViewportSize({ width, height: 640 });
+      await expectUsableCard('bottom');
+      await page.keyboard.press('Escape');
+      await expect(card).toBeHidden();
+      await expect(trigger).toBeFocused();
+      await openAt(240);
+      await expectUsableCard('top');
+    });
+
     test(`Picker dismissal and styles at ${width}px in ${theme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.setViewportSize({ width, height: 900 });
@@ -49,7 +157,8 @@ for (const width of [390, 1600]) {
         const trigger = examples.getByRole('button', {
           name: searchable ? /^Find a sort order/ : /^Sort order/,
         });
-        const list = page.getByRole('listbox');
+        const popup = page.locator('.picker__popup');
+        const list = popup.getByRole('listbox');
         const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
         const open = async () => {
           await trigger.scrollIntoViewIfNeeded();
@@ -72,10 +181,9 @@ for (const width of [390, 1600]) {
         }
 
         await open();
-        const popup = page.locator('.picker__popup');
         await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(popup).toHaveCSS('border-top-width', '1px');
-        await expect(popup).toHaveCSS('padding-top', '4px');
+        await expect(popup).toHaveCSS('padding-top', '6px');
         const disabled = list.getByRole('option', { name: /Priority/ });
         await expect(disabled).toHaveAttribute('aria-disabled', 'true');
         await expect(disabled).toHaveText('Priority No priorities assigned');
@@ -164,7 +272,9 @@ for (const width of [390, 1600]) {
       await expect(menu).toBeFocused();
 
       const search = page.locator('#ShareRecipientSearch');
-      const query = search.getByRole('textbox').and(search.locator('input:enabled'));
+      const query = search
+        .getByRole('combobox', { name: 'Find share recipients', exact: true })
+        .and(search.locator('input:enabled'));
       await query.fill('pending');
       await expect(search.getByText('Finding people…')).toBeVisible();
       await query.fill('failed');
@@ -177,3 +287,64 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+test('AsyncStatus announces the sample only after the demo action', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/_dev/components#AsyncStatus');
+  const sample = page.locator('#AsyncStatus');
+  await expect(sample.getByRole('heading', { name: 'AsyncStatus', exact: true })).toBeVisible();
+  await page.clock.runFor(100);
+  const announcement = page
+    .locator('[aria-live="polite"]')
+    .getByText('No sample items', { exact: true });
+  await expect(announcement).toHaveCount(0);
+
+  const show = sample.getByRole('button', { name: 'Announce sample empty state' });
+  await show.press('Enter');
+  await page.clock.runFor(100);
+  await expect(sample.getByText('No sample items', { exact: true })).toBeVisible();
+  await expect(announcement).toHaveCount(1);
+  await expect(show).toBeFocused();
+});
+
+test('catalogue menus stay open after keyboard navigation scrolls the trigger into view', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/_dev/components');
+  await page.locator('a[href="#Menu"]').press('Enter');
+
+  for (const [buttonLabel, menuLabel, choice] of [
+    ['Open menu', 'Example menu', 'Remove'],
+    ['Open menu rows', 'Example menu rows', 'Down'],
+  ]) {
+    const button = page.getByRole('button', { name: buttonLabel, exact: true });
+    const menu = page.getByRole('menu', { name: menuLabel, exact: true });
+    await button.evaluate((trigger) => {
+      trigger.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      // Queue the same ancestor scroll as keyboard focus, in the opening key's frame.
+      trigger.addEventListener(
+        'keydown',
+        () => trigger.scrollIntoView({ block: 'center', behavior: 'instant' }),
+        { once: true },
+      );
+    });
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await menu.getByRole('menuitemradio', { name: choice, exact: true }).click();
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(menu.getByRole('menuitemradio', { name: choice, exact: true })).toBeChecked();
+    await page.locator('#Menu').getByRole('heading', { name: 'Menu', exact: true }).click();
+    await expect(menu).toBeHidden();
+  }
+});

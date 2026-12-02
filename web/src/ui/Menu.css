@@ -206,10 +206,24 @@
   margin-block: 4px;
   padding: 6px 8px;
   border-radius: 6px;
+  text-align: center;
 }
 
-.menu__choice-group > .menu__label + .menu__choice {
+.menu__choice-group > :nth-child(1 of .menu__choice) {
   grid-column-start: 2;
+}
+
+.menu__choice-group > :nth-child(2 of .menu__choice) {
+  grid-column-start: 3;
+}
+
+.menu__choice-group > :nth-child(3 of .menu__choice) {
+  grid-column-start: 4;
+}
+
+.menu__choice .menu__itemlabel {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .menu__choice[data-selected] {

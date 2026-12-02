@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 export interface Example {
   readonly name: string;
+  readonly alsoCovers?: readonly string[];
   readonly render: () => ReactNode;
 }
 

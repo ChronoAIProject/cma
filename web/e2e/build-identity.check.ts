@@ -67,7 +67,15 @@ for (const clipboard of ['available', 'denied', 'absent'] as const) {
       await page.goto('/agents/agt_contract');
       const draft = page.getByRole('textbox', { name: 'Message', exact: true });
       await draft.fill('Unsent local fixture draft');
-      await page.getByRole('button', { name: /Account menu for/ }).click();
+      const account = page.getByRole('button', { name: /Account menu for/ });
+      const unusedAccountWidth = () =>
+        account.evaluate((trigger) => {
+          const footer = trigger.closest('.sidebar__account');
+          if (!footer) throw new Error('Account trigger requires the sidebar footer');
+          return footer.getBoundingClientRect().width - trigger.getBoundingClientRect().width;
+        });
+      const initialUnusedWidth = await unusedAccountWidth();
+      await account.click();
       const copy = page.getByRole('menuitem', { name: /Copy build version/ });
       const webLabel = identity.version + (identity.local ? ' (local)' : '');
       await expect(copy).toHaveAccessibleName(
@@ -85,6 +93,8 @@ for (const clipboard of ['available', 'denied', 'absent'] as const) {
         expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(expected);
         await expect(copy).toBeEnabled();
       }
+      expect(await unusedAccountWidth()).toBeCloseTo(initialUnusedWidth);
+      expect(initialUnusedWidth).toBeCloseTo(0);
       await page.keyboard.press('Escape');
       await expect(draft).toHaveValue('Unsent local fixture draft');
       expect(fixture.writes).toEqual([]);

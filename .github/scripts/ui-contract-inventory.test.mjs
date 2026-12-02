@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
@@ -9,7 +11,10 @@ import {
   contracts,
   validateInventory,
 } from "../../web/scripts/ui-contracts/inventory.mjs";
-import { verifyCoverageFloor } from "../../web/scripts/ui-contracts/coverage-floor.mjs";
+import {
+  loadCoverageBaseline,
+  verifyCoverageFloor,
+} from "../../web/scripts/ui-contracts/coverage-floor.mjs";
 import { verifyContractSources } from "../../web/scripts/ui-contracts/source-contracts.mjs";
 import { verifyBrowserReport } from "../../web/scripts/ui-contracts/browser-report.mjs";
 import { browserReport } from "../../web/scripts/ui-contracts/run-browser.mjs";
@@ -18,6 +23,42 @@ const root = fileURLToPath(new URL("../../web/", import.meta.url));
 const require = createRequire(
   new URL("../../web/package.json", import.meta.url),
 );
+
+test("session and history contracts register every viewport and theme", () => {
+  const config = "e2e/ui-primitives.config.ts";
+  const registered = browserCoordinates(config);
+  const scenarios = [
+    [
+      "account-session-continuity",
+      "LOCAL renewed browser session followed by revocation",
+    ],
+    [
+      "account-session-continuity",
+      "LOCAL renewed browser session followed by logout race",
+    ],
+    [
+      "documents-unsaved",
+      "LOCAL unsaved Back restores an older entry without the app history marker",
+    ],
+  ];
+  for (const [spec, title] of scenarios) {
+    for (const width of [390, 1600]) {
+      for (const theme of ["light", "dark"]) {
+        const fullTitle = `${title} at ${width}px in ${theme}`;
+        const key = JSON.stringify([
+          config,
+          "chromium",
+          `e2e/${spec}.check.ts`,
+          fullTitle,
+        ]);
+        assert.ok(
+          registered.has(key),
+          `Missing session or history browser contract: ${fullTitle}`,
+        );
+      }
+    }
+  }
+});
 
 test("migrated entries use the actual primitive in the registered source", () => {
   verifyContractSources(root);
@@ -67,18 +108,7 @@ test("missing source, missing entry and a removed primitive import fail validati
 
 test("PR inventory keeps existing coverage and bounded exceptions", () => {
   const base = process.env.CMA_UI_CONTRACT_BASE;
-  if (base) {
-    assert.match(base, /^[a-f0-9]{40}$/);
-    const previous = execFileSync(
-      "git",
-      ["show", `${base}:web/scripts/ui-contract-inventory.json`],
-      {
-        cwd: root,
-        encoding: "utf8",
-      },
-    );
-    verifyCoverageFloor(JSON.parse(previous));
-  }
+  if (base) verifyCoverageFloor(loadCoverageBaseline(base));
   for (const mutate of [
     (data) => data.entries.shift(),
     (data) => {
@@ -101,6 +131,126 @@ test("PR inventory keeps existing coverage and bounded exceptions", () => {
   const duplicate = structuredClone(contracts);
   duplicate.entries.push(duplicate.entries[0]);
   assert.throws(() => validateInventory(duplicate), /Duplicate contract ID/);
+});
+
+test("the historical floor protects migrated slice browser coverage", () => {
+  const revision = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  const base = loadCoverageBaseline(revision);
+  const historicalSlice = base.entries.find(
+    ({ id, status, browser }) =>
+      id.startsWith("slice-") &&
+      status === "migrated" &&
+      browser[0]?.cases.length > 1,
+  );
+  assert.ok(
+    historicalSlice,
+    "The baseline must include a migrated slice matrix",
+  );
+  const { id } = historicalSlice;
+  const removed = structuredClone(base);
+  removed.entries = removed.entries.filter((entry) => entry.id !== id);
+  assert.throws(() => verifyCoverageFloor(base, removed), /Removed or demoted/);
+
+  const demoted = structuredClone(base);
+  demoted.entries.find((entry) => entry.id === id).status = "planned";
+  assert.throws(() => verifyCoverageFloor(base, demoted), /Removed or demoted/);
+
+  const missingCell = structuredClone(base);
+  missingCell.entries.find((entry) => entry.id === id).browser[0].cases.pop();
+  assert.throws(
+    () => verifyCoverageFloor(base, missingCell),
+    /Removed browser matrix case/,
+  );
+
+  const expanded = structuredClone(base);
+  expanded.entries
+    .find((entry) => entry.id === id)
+    .browser[0].cases.push({ project: "chromium", suffix: " additional case" });
+  assert.doesNotThrow(() => verifyCoverageFloor(base, expanded));
+});
+
+test("the legacy floor protects slice descriptors alongside central entries", (t) => {
+  const cwd = mkdtempSync(join(root, ".contract-floor-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  const central = {
+    issue: 5023,
+    source: "src/Legacy.tsx",
+    primitive: "data",
+    status: "migrated",
+    browserSpec: "legacy.check.ts",
+    scenario: "legacy central scenario",
+  };
+  const descriptor = {
+    ...central,
+    issue: 5390,
+    source: "src/Slice.tsx",
+    browserSpec: "migration/example.check.ts",
+    scenario: "legacy slice scenario",
+    cases: [
+      { project: "chromium", suffix: " light" },
+      { project: "chromium", suffix: " dark" },
+    ],
+  };
+  for (const [file, contents] of [
+    ["scripts/ui-contract-inventory.json", JSON.stringify([central])],
+    ["scripts/ui-contracts/example-slice.json", JSON.stringify([descriptor])],
+    ["src/Slice.tsx", ""],
+    ["e2e/migration/example.check.ts", ""],
+  ]) {
+    const path = join(cwd, "web", file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, contents);
+  }
+  git("init", "--quiet");
+  git("add", "web");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.test",
+    "-c",
+    "commit.gpgSign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "commit",
+    "--quiet",
+    "-m",
+    "Register synthetic UI coverage",
+  );
+  const base = loadCoverageBaseline(git("rev-parse", "HEAD").trim(), cwd);
+  const entries = [central, descriptor].map((row) => ({
+    ...row,
+    browser: [
+      {
+        config: "e2e/ui-primitives.config.ts",
+        spec: `e2e/${row.browserSpec}`,
+        title: row.scenario,
+        cases: row.cases ?? [{ project: "chromium", suffix: "" }],
+      },
+    ],
+  }));
+  const [centralEntry, sliceEntry] = entries;
+  assert.doesNotThrow(() => verifyCoverageFloor(base, { entries }));
+  assert.throws(
+    () => verifyCoverageFloor(base, { entries: [centralEntry] }),
+    /Removed original contract/,
+  );
+  assert.throws(
+    () =>
+      verifyCoverageFloor(base, {
+        entries: [centralEntry, { ...sliceEntry, status: "planned" }],
+      }),
+    /Removed original contract/,
+  );
+  sliceEntry.browser[0].cases = sliceEntry.browser[0].cases.slice(0, 1);
+  assert.throws(
+    () => verifyCoverageFloor(base, { entries }),
+    /Removed browser matrix case/,
+  );
 });
 
 function registeredCase(report, config) {

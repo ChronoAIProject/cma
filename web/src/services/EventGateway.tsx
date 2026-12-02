@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { TreeRow } from '../shell/TreeRow';
 import { NavigationTree } from '../shell/NavigationTree';
 import type { SidebarNewAgent } from '../shell/Sidebar';
@@ -55,8 +55,16 @@ export function EventGateway(props: EventGatewayProps) {
 
 function ChannelRegistry(props: EventGatewayProps) {
   const channels = useChannelCatalogue(props.session, props.denied);
-  if (channels.withdrawn) return null;
-  return <EventGatewayBody {...props} channels={channels} />;
+  if (channels.refused) return null;
+  // A same-owner identity recheck withdraws observations temporarily. Keep
+  // the editor mounted under the withheld service session until it settles.
+  return (
+    <EventGatewayBody
+      {...props}
+      active={props.active !== false && !channels.withdrawn}
+      channels={channels}
+    />
+  );
 }
 
 function EventGatewayBody({
@@ -78,7 +86,9 @@ function EventGatewayBody({
   const [createOrigin, setCreateOrigin] = useState<HTMLElement | null>(null);
   const [restoreRevision, setRestoreRevision] = useState(0);
   const restoredRevision = useRef(0);
-  useLayoutEffect(() => {
+  useEffect(() => {
+    // The drawer restores its opener during passive cleanup. Move focus after
+    // it releases the main content so that creation owns the next focus.
     if (!active) return;
     const content = document.getElementById(contentId);
     if (creating) {
@@ -201,7 +211,13 @@ function EventGatewayBody({
     active,
   });
   const sidebar = (
-    <section ref={sidebarRoot} className="gateway-sidebar" aria-label="Channels">
+    <section
+      ref={sidebarRoot}
+      className="gateway-sidebar"
+      aria-label="Channels"
+      hidden={channels.withdrawn}
+      inert={channels.withdrawn || undefined}
+    >
       <div className="gateway-sidebar__heading">
         <button
           ref={refreshButton}
@@ -275,7 +291,13 @@ function EventGatewayBody({
   );
   const createActive = active && creating;
   const content = (
-    <div ref={contentRoot} className="gateway-content" id={contentId}>
+    <div
+      ref={contentRoot}
+      className="gateway-content"
+      id={contentId}
+      hidden={channels.withdrawn}
+      inert={channels.withdrawn || undefined}
+    >
       {createStarted ? (
         <section className="gateway-detail gateway-detail--create" hidden={!createActive}>
           <PageHeader
@@ -370,12 +392,17 @@ function EventGatewayBody({
     children({
       sidebar,
       content,
-      createAction: canCreate
-        ? { label: 'New channel', icon: <IconBranchOutline16 />, onCreate: startCreate }
-        : undefined,
+      createAction:
+        canCreate && !channels.withdrawn
+          ? { label: 'New channel', icon: <IconBranchOutline16 />, onCreate: startCreate }
+          : undefined,
     })
   ) : (
-    <div className="gateway-layout">
+    <div
+      className="gateway-layout"
+      hidden={channels.withdrawn}
+      inert={channels.withdrawn || undefined}
+    >
       <div>
         {canCreate ? (
           <button type="button" className="sidebar__new" onClick={startCreate}>

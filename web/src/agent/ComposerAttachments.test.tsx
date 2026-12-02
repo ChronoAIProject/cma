@@ -1,4 +1,12 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { Composer } from './Composer';
@@ -63,7 +71,9 @@ it('pastes an image, blocks sending until persisted, and hands its preview to th
   const field = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.paste(field, { clipboardData: { files: [file] } });
   await waitFor(() => expect(upload).toHaveBeenCalledOnce());
-  expect(screen.getByText('Uploading…')).toBeInTheDocument();
+  expect(
+    screen.getByText('Uploading…', { selector: '.composer-attachments__list *' }),
+  ).toBeInTheDocument();
   fireEvent.change(field, { target: { value: 'Explain this image' } });
   fireEvent.keyDown(field, { key: 'Enter' });
   expect(send).not.toHaveBeenCalled();
@@ -93,7 +103,9 @@ it('drops files, retains failed uploads and retries the identical file with the 
   expect(await screen.findByText('Connection lost. Retry this upload.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByText('Ready')).toBeInTheDocument();
+  expect(
+    await screen.findByText('Ready', { selector: '.composer-attachments__list *' }),
+  ).toBeInTheDocument();
   expect(upload.mock.calls[1]![0]).toBe(file);
   expect(upload.mock.calls[1]![1].idempotencyKey).toBe(upload.mock.calls[0]![1].idempotencyKey);
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
@@ -118,7 +130,9 @@ it('reads screenshot file items when the clipboard file list is empty', async ()
   });
   expect(consumed).toBe(false);
   expect(screen.getByText('image.png')).toBeInTheDocument();
-  expect(await screen.findByText('Ready')).toBeInTheDocument();
+  expect(
+    await screen.findByText('Ready', { selector: '.composer-attachments__list *' }),
+  ).toBeInTheDocument();
   expect(upload).toHaveBeenCalledExactlyOnceWith(file, expect.any(Object));
   expect(create).toHaveBeenCalledWith(file);
 });
@@ -133,7 +147,7 @@ it('uploads each transferred file once when both files and items expose it', asy
       items: [{ kind: 'file', getAsFile: () => file }],
     },
   });
-  await screen.findByText('Ready');
+  await screen.findByText('Ready', { selector: '.composer-attachments__list *' });
   expect(upload).toHaveBeenCalledOnce();
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 });
@@ -214,14 +228,16 @@ it('dismisses a rejected oversized selection while preserving the draft and read
   const field = screen.getByRole('textbox');
   fireEvent.change(field, { target: { value: 'Keep my message' } });
   fireEvent.drop(field, { dataTransfer: { files: [file] } });
-  await screen.findByText('Ready');
+  await screen.findByText('Ready', { selector: '.composer-attachments__list *' });
   fireEvent.drop(field, { dataTransfer: { files: [huge] } });
   expect(screen.getByRole('alert')).toHaveTextContent('20 MiB');
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss attachment notice' }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(field).toHaveValue('Keep my message');
   expect(screen.getByText('notes.txt')).toBeInTheDocument();
-  expect(screen.getByText('Ready')).toBeInTheDocument();
+  expect(
+    screen.getByText('Ready', { selector: '.composer-attachments__list *' }),
+  ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
   expect(upload).toHaveBeenCalledExactlyOnceWith(file, expect.any(Object));
   fireEvent.drop(field, { dataTransfer: { files: [huge] } });
@@ -322,7 +338,7 @@ it('retains ready attachments and text across visits, aborts pending uploads, an
   fireEvent.drop(screen.getByRole('textbox'), {
     dataTransfer: { files: [new File(['a'], 'ready.txt')] },
   });
-  await screen.findByText('Ready');
+  await screen.findByText('Ready', { selector: '.composer-attachments__list *' });
   fireEvent.drop(screen.getByRole('textbox'), {
     dataTransfer: { files: [new File(['b'], 'pending.txt')] },
   });
@@ -353,7 +369,9 @@ it('limits concurrent uploads to two and drains the queue after completion', asy
     dataTransfer: { files: [1, 2, 3].map((id) => new File(['a'], `${String(id)}.txt`)) },
   });
   await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
-  expect(screen.getByText('Queued')).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('list', { name: 'Attachments' })).getByText('Queued'),
+  ).toBeVisible();
   await act(async () => finish[0]!());
   await waitFor(() => expect(upload).toHaveBeenCalledTimes(3));
 });

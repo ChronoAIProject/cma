@@ -1,21 +1,74 @@
 import assert from 'node:assert/strict';
-import { contracts, migrated, validateInventory } from './inventory.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { contracts, loadInventory, migrated, validateInventory } from './inventory.mjs';
+import { loadUiDescriptors } from './load.mjs';
+
+export function loadCoverageBaseline(
+  revision,
+  cwd = fileURLToPath(new URL('../../../', import.meta.url)),
+) {
+  assert.match(revision, /^[a-f0-9]{40}$/);
+  const central = JSON.parse(
+    execFileSync('git', ['show', `${revision}:web/scripts/ui-contract-inventory.json`], {
+      cwd,
+      encoding: 'utf8',
+    }),
+  );
+  // Historical descriptors reference sources, lint coverage, and browser cases
+  // from their own revision. Validate them together in a temporary snapshot.
+  const directory = mkdtempSync(join(tmpdir(), 'cma-ui-coverage-'));
+  try {
+    const archive = join(directory, 'web.tar');
+    execFileSync(
+      'git',
+      ['archive', '--output', archive, revision, 'web/scripts', 'web/src', 'web/e2e'],
+      { cwd },
+    );
+    execFileSync('tar', ['-xf', archive, '-C', directory]);
+    const web = pathToFileURL(join(directory, 'web') + sep);
+    if (Array.isArray(central)) {
+      const descriptors = loadUiDescriptors(web, central).map((row) => ({
+        ...row,
+        browserConfig: 'e2e/ui-primitives.config.ts',
+        cases: row.cases ?? [{ project: 'chromium', suffix: '' }],
+      }));
+      return [...central, ...descriptors];
+    }
+    return loadInventory(web, central);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
 
 export function verifyCoverageFloor(base, current = contracts) {
   if (Array.isArray(base)) {
-    // Bootstrap from the pre-versioned inventory. Runtime and ESLint consume v2 exclusively.
+    // Legacy central entries match by source and scenario. Slice descriptors
+    // also register the browser config and individual matrix cases.
     for (const old of base.filter(({ status }) => status === 'migrated')) {
+      const matches = migrated(current).flatMap((entry) =>
+        entry.issue === old.issue &&
+        entry.source === old.source &&
+        entry.primitive === old.primitive
+          ? entry.browser.filter(
+              (ref) =>
+                ref.spec === `e2e/${old.browserSpec}` &&
+                ref.title === old.scenario &&
+                (old.browserConfig === undefined || ref.config === old.browserConfig),
+            )
+          : [],
+      );
+      assert.ok(matches.length, `Removed original contract for ${old.issue} in ${old.source}`);
       assert.ok(
-        migrated(current).some(
-          (entry) =>
-            entry.issue === old.issue &&
-            entry.source === old.source &&
-            entry.primitive === old.primitive &&
-            entry.browser.some(
-              (ref) => ref.spec === `e2e/${old.browserSpec}` && ref.title === old.scenario,
-            ),
+        matches.some((ref) =>
+          (old.cases ?? []).every(({ project, suffix }) =>
+            ref.cases.some((next) => next.project === project && next.suffix === suffix),
+          ),
         ),
-        `Removed original contract for ${old.issue} in ${old.source}`,
+        `Removed browser matrix case for ${old.issue} in ${old.source}`,
       );
     }
     return;

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
 import { LocalStartup, localTime } from '../agent-startup-fixtures';
 
 for (const width of [390, 1600]) {
@@ -31,7 +32,8 @@ for (const width of [390, 1600]) {
         const close = page.getByRole('dialog', { name: 'Agent panel' }).getByRole('button', {
           name: 'Close computer',
         });
-        await close.click();
+        await expect(field.or(close).first()).toBeVisible();
+        if (await close.isVisible()) await close.click();
       }
       await field.fill('/');
       const list = page.getByRole('listbox', { name: 'Agent commands' });
@@ -57,10 +59,28 @@ for (const width of [390, 1600]) {
       await goal.click();
       await expect(field).toHaveValue('/goal ');
       await expect(field).toBeFocused();
-      await field.fill('/');
-      await field.press('Escape');
+      await field.fill('/no-match');
+      await expect(page.locator('.composer-commands__empty')).toHaveText('No matching commands.');
       await expect(list).toHaveCount(0);
+      await expect(field).not.toHaveAttribute('aria-controls');
+      await expect(field).not.toHaveAttribute('aria-activedescendant');
       await expect(field).toBeFocused();
+      await page.addScriptTag({ content: axe.source });
+      const violations = await page.evaluate(async () =>
+        (
+          await (window as unknown as { axe: typeof axe }).axe.run('.composer-commands', {
+            runOnly: ['aria-required-children'],
+          })
+        ).violations.map(({ id }) => id),
+      );
+      expect(violations).toEqual([]);
+      await field.press('Escape');
+      await expect(page.locator('.composer-commands')).toHaveCount(0);
+      await expect(field).toBeFocused();
+      await field.fill('/');
+      await expect(goal).toBeVisible();
+      await expect(field).toHaveAttribute('aria-controls', (await list.getAttribute('id'))!);
+      await field.press('Escape');
       expect(boundary.writes).toEqual([]);
     });
   }

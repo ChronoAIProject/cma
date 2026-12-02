@@ -96,6 +96,29 @@ test('LOCAL consumer creation uses the same request after an uncertain response'
   await wizard.getByRole('button', { name: 'Create consumer' }).press('Enter');
   await expect(wizard.getByRole('button', { name: 'Recover creation' })).toBeVisible();
   expect(commands).toHaveLength(1);
+
+  const consumers = page.getByRole('link', { name: 'Consumers', exact: true });
+  const prompt = page.getByRole('dialog', { name: 'Leave with creation unconfirmed?' });
+  await consumers.click();
+  await expect(prompt).toBeVisible();
+  await prompt.getByRole('button', { name: 'Stay' }).click();
+  await expect(wizard.getByRole('button', { name: 'Recover creation' })).toBeEnabled();
+
+  const reloadWarning = page.waitForEvent('dialog');
+  const reloading = page.reload();
+  const warning = await reloadWarning;
+  expect(warning.type()).toBe('beforeunload');
+  await warning.accept();
+  await reloading;
+  await expect(wizard.getByRole('button', { name: 'Recover creation' })).toBeEnabled();
+
+  await consumers.click();
+  await prompt.getByRole('button', { name: 'Leave', exact: true }).click();
+  await expect(page).toHaveURL(/\/bots$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/bots\/new$/);
+  expect(commands).toHaveLength(1);
+
   await wizard.getByRole('button', { name: 'Recover creation' }).click();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
   expect(commands).toHaveLength(2);

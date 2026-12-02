@@ -2,7 +2,7 @@ import { useCommand } from '../data/command';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { focusElement } from '../ui/focus/focusElement';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm, useWatch, type UseFormSetValue } from 'react-hook-form';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { CreateBot } from '@cma/client';
@@ -16,6 +16,7 @@ import { Picker } from '../ui/Picker';
 import { FormField } from '../ui/forms/FormField';
 import { fieldState } from '../ui/forms/fieldBinding';
 import { triggerFormStep } from '../ui/forms/structuredResolver';
+import { useUnsavedFormNavigation } from '../ui/forms/useUnsavedFormNavigation';
 import { definiteRefusal, problem, type BotClient } from './model';
 import { BotPolicy } from './BotPolicy';
 import {
@@ -34,7 +35,13 @@ import { SkillPicker } from '../profiles/pickers/SkillPicker';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { connectionTargetFrom } from './connectionTarget';
 import type { ConnectionTarget } from '../connections/client';
+
 const SYSTEM_IMAGE_NAME = 'System default image';
+const unconfirmedCreationPrompt = {
+  title: 'Leave with creation unconfirmed?',
+  description: 'The request is saved in this browser tab. Return to New consumer to recover it.',
+  leaveLabel: 'Leave',
+};
 
 export interface CreationIntent {
   readonly body: CreateBot;
@@ -86,7 +93,16 @@ export function BotCreate({
       ackSeconds: '2',
     },
   });
-  const { control, setValue } = form;
+  const {
+    control,
+    formState: { isDirty },
+  } = form;
+  const setValue: UseFormSetValue<BotCreationDraft> = (path, value) =>
+    form.setValue(path, value, { shouldDirty: true });
+  const navigation = useUnsavedFormNavigation(
+    isDirty || intent !== undefined,
+    intent === undefined ? undefined : unconfirmedCreationPrompt,
+  );
   const draft = useWatch({ control, compute: (values) => values });
   const { name, botId, repository, model, effort, permission, systemPrompt, scopes, skills } =
     draft;
@@ -163,6 +179,7 @@ export function BotCreate({
       const bot = await creation.run(command.body, command.key);
       if (!authority.canRead()) return;
       if (retain(undefined) === false) return;
+      navigation.release();
       onNavigate({ kind: 'bot', botId: bot.bot_id });
     } catch (error) {
       if (!authority.canRead() || (error instanceof DOMException && error.name === 'AbortError'))
@@ -199,6 +216,7 @@ export function BotCreate({
         />
       </div>
       <div className="bots__body">
+        {navigation.navigationPrompt}
         <Form
           className="bots__form"
           noValidate

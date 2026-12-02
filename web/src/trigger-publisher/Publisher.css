@@ -119,6 +119,9 @@
   font: var(--dsw-font-xxs-strong-12);
   color: var(--dsw-alias-label-secondary);
 }
+.trigger-rail__mobile .picker__anchor {
+  font-weight: 500;
+}
 .trigger-publisher select,
 .trigger-publisher textarea {
   width: 100%;
@@ -408,6 +411,9 @@
   }
   .trigger-rail__mobile select {
     min-height: 40px;
+  }
+  .trigger-rail__mobile .picker__anchor {
+    font-weight: var(--dsw-font-xxs-strong-12-font-weight);
   }
   .trigger-picker__controls,
   .trigger-field-pair {

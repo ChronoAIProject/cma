@@ -328,7 +328,7 @@ it('counts visible exposure and confirmed send separately from the bound task ou
       intersect!();
       expect(metrics).toEqual([]);
       visibility.mockReturnValue('visible');
-      fireEvent(document, new Event('visibilitychange'));
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
     });
     await waitFor(() =>
       expect(metrics).toEqual([expect.objectContaining({ kind: 'exposure', setId: 'metric-set' })]),

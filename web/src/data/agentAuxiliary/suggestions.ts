@@ -1,3 +1,4 @@
+import { ApiError } from '@cma/client';
 import { useEffect, useMemo, useState } from 'react';
 import type { SuggestedReplySet } from '../../agent/suggestions';
 import { observeRead } from '../../agent/transport/readObserver';
@@ -41,6 +42,7 @@ export function useSuggestedReplyRead(
       } catch (error) {
         if (!signal.aborted) {
           setSaved({ scope, set: null });
+          if (error instanceof ApiError && [401, 403, 404].includes(error.status)) return;
           if (reads < 50) return retrySchedule(error, ++failures);
         }
       }
