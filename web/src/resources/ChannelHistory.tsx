@@ -134,7 +134,9 @@ export function ChannelHistory({
         Refresh channel history
       </Button>
       {current.state.status === 'loading' ? (
-        <AsyncStatus region="p">Loading channel history</AsyncStatus>
+        <AsyncStatus as="p" live="polite">
+          Loading channel history
+        </AsyncStatus>
       ) : current.state.status === 'error' ? (
         <p role="alert">{current.state.message}</p>
       ) : (

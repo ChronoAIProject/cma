@@ -344,9 +344,15 @@ export function DocumentSharing({
           </ul>
         </section>
         {!inventoryReady && !error ? (
-          <AsyncStatus region="p">Refreshing access…</AsyncStatus>
+          <AsyncStatus as="p" live="polite">
+            Refreshing access…
+          </AsyncStatus>
         ) : null}
-        {notice ? <AsyncStatus region="p">{notice}</AsyncStatus> : null}
+        {notice ? (
+          <AsyncStatus as="p" live="polite">
+            {notice}
+          </AsyncStatus>
+        ) : null}
         {error ? (
           <Alert
             tone="error"

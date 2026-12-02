@@ -202,7 +202,7 @@ function Inventory({
             : ` · ${selected.role === 'admin' ? 'Organization admin' : selected.role === 'member' ? 'Organization member' : 'Organization viewer'}`}
         </p>
         {organizations.state.status === 'error' ? (
-          <AsyncStatus region="p">
+          <AsyncStatus as="p" live="polite">
             Organization choices are unavailable.{' '}
             <Button size="sm" onClick={organizations.reload}>
               Retry choices
@@ -212,10 +212,9 @@ function Inventory({
       </div>
       <div className="agent-inventory__body">
         <AsyncStatus
-          region="p"
+          as="p"
+          live="polite"
           className={emptyPage ? undefined : 'sr-only'}
-
-          aria-live="polite"
           aria-atomic="true"
         >
           {resultStatus}
@@ -236,7 +235,7 @@ function Inventory({
             {emptyPage ? null : (
               <>
                 {accessSummaries.pending ? (
-                  <AsyncStatus region="p" className="sr-only">
+                  <AsyncStatus as="p" live="polite" className="sr-only">
                     Checking Agent access…
                   </AsyncStatus>
                 ) : null}

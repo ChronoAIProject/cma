@@ -25,7 +25,9 @@ export function ChannelUsage({
   return (
     <>
       {current.state.status === 'loading' ? (
-        <AsyncStatus region="p">Checking channel activity</AsyncStatus>
+        <AsyncStatus as="p" live="polite">
+          Checking channel activity
+        </AsyncStatus>
       ) : null}
       {current.state.status === 'error' ? <p>Channel activity unavailable.</p> : null}
       {value === undefined ? null : (

@@ -103,7 +103,7 @@ function SandboxChildren({
   const current = useSandboxHierarchy(client, id, onAccessChanged);
   if (current.state.status === 'loading')
     return (
-      <AsyncStatus region="p" className="resource-tree__notice">
+      <AsyncStatus as="p" live="polite" className="resource-tree__notice">
         Loading Workspaces
       </AsyncStatus>
     );
@@ -214,7 +214,7 @@ function WorkspaceChildren({
   );
   if (current.state.status === 'loading')
     return (
-      <AsyncStatus region="p" className="resource-tree__notice">
+      <AsyncStatus as="p" live="polite" className="resource-tree__notice">
         Loading Agents
       </AsyncStatus>
     );

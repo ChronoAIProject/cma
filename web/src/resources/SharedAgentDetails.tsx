@@ -63,7 +63,9 @@ export function SharedAgentDetails({
       </header>
       <div className="agent-details__scroll">
         {current.state.status === 'loading' ? (
-          <AsyncStatus region="p">Checking Agent access</AsyncStatus>
+          <AsyncStatus as="p" live="polite">
+            Checking Agent access
+          </AsyncStatus>
         ) : null}
         {current.state.status === 'error' ? <p role="alert">{current.state.message}</p> : null}
         {client === undefined || detail === undefined || ready?.access === undefined ? null : (

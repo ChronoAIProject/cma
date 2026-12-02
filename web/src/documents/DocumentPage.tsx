@@ -285,7 +285,8 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         {loaded ? (
           <div className="document-page__controls">
             <AsyncStatus
-              region="span"
+              as="span"
+              live="polite"
               className="document-workspace__save-status document-page__save-status"
               data-dirty={dirty || undefined}
               data-unconfirmed={(intent !== undefined && !busy) || undefined}
@@ -371,10 +372,10 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       </header>
       {exportEnabled ? (
         <AsyncStatus
-          region="p"
+          as="p"
+          live="polite"
           className="sr-only"
           aria-label="Saved document export"
-          aria-live="polite"
           aria-atomic="true"
         >
           {announcement}

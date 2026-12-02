@@ -110,10 +110,16 @@ export function ExportInventoryPage({
         Export this page
       </Button>
       {status?.status === 'loading' ? (
-        <AsyncStatus region="span">Checking access for export</AsyncStatus>
+        <AsyncStatus as="span" live="polite">
+          Checking access for export
+        </AsyncStatus>
       ) : null}
       {status?.status === 'error' ? <span role="alert">{status.message}</span> : null}
-      {status?.status === 'done' ? <AsyncStatus region="span">Page exported</AsyncStatus> : null}
+      {status?.status === 'done' ? (
+        <AsyncStatus as="span" live="polite">
+          Page exported
+        </AsyncStatus>
+      ) : null}
     </div>
   );
 }

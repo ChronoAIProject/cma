@@ -62,7 +62,7 @@ export function RevocationStatus({
   }, [client, owner, kind, id, expected, intent, onEffective, retry]);
   return (
     <div aria-label="Revocation status">
-      <AsyncStatus region="p">
+      <AsyncStatus as="p" live="polite">
         {status?.state === 'effective'
           ? expected?.revoked === false
             ? 'Access change confirmed.'

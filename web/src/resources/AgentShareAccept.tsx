@@ -55,7 +55,9 @@ export function AgentShareAccept({
       {error || !token ? (
         <p role="alert">{error ?? 'Open the complete share link supplied by the Agent owner.'}</p>
       ) : (
-        <AsyncStatus region="p">Checking your access…</AsyncStatus>
+        <AsyncStatus as="p" live="polite">
+          Checking your access…
+        </AsyncStatus>
       )}
       {error && !terminal ? (
         <Button

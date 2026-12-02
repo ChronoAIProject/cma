@@ -227,7 +227,11 @@ function PublicationForm({
       ) : (
         <Button disabled>{label}</Button>
       )}
-      {message === undefined ? null : <AsyncStatus region="p">{message}</AsyncStatus>}
+      {message === undefined ? null : (
+        <AsyncStatus as="p" live="polite">
+          {message}
+        </AsyncStatus>
+      )}
     </div>
   );
 }
