@@ -9,16 +9,30 @@ use super::{
 
 mod identity;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn composed_http_create_and_get_use_default_tokio_stack() {
-    const CHILD: &str = "CMA_E1_DEFAULT_STACK_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        assert!(std::env::var_os("RUST_MIN_STACK").is_none());
-        crate::startup::serve().await.unwrap();
-        return;
-    }
+fn composed_http_create_and_get_use_default_tokio_stack() {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(Box::pin(exercise_composed_http()));
+}
 
+fn production_binary() -> std::ffi::OsString {
+    std::env::var_os("CMA_E1_PRODUCTION_BIN")
+        .or_else(|| std::env::var_os("NEXTEST_BIN_EXE_cma"))
+        .unwrap_or_else(|| {
+            // Cargo builds this profile's executable alongside its test targets.
+            let test = std::env::current_exe().unwrap();
+            let profile = test.parent().unwrap().parent().unwrap();
+            profile
+                .join(format!("cma{}", std::env::consts::EXE_SUFFIX))
+                .into_os_string()
+        })
+}
+
+async fn exercise_composed_http() {
     let fixture = Box::pin(Fixture::start(0, false)).await;
     let sandboxes = fixture.db.collection::<Document>("sandboxes");
     assert_eq!(sandboxes.count_documents(doc! {}).await.unwrap(), 0);
@@ -44,13 +58,8 @@ async fn composed_http_create_and_get_use_default_tokio_stack() {
     let bind = bind_test_address();
     let origin = format!("http://{bind}");
     let started = Instant::now();
-    let binary = std::env::current_exe().unwrap().into_os_string();
-    let module = module_path!().split_once("::").unwrap().1;
-    let selector = format!("{module}::composed_http_create_and_get_use_default_tokio_stack");
     let mut child = fixture
-        .configured_command(binary, &bind, &inventory_addr, "isolated")
-        .args(["--exact", &selector, "--ignored", "--nocapture"])
-        .env(CHILD, "1")
+        .configured_command(production_binary(), &bind, &inventory_addr, "isolated")
         .env_remove("RUST_MIN_STACK")
         .env("CHRONO_AUTH_MODE", "provider")
         .env("CHRONO_NYXID_BASE_URL", &identity_origin)
@@ -63,7 +72,15 @@ async fn composed_http_create_and_get_use_default_tokio_stack() {
         .stderr(Stdio::inherit())
         .spawn()
         .unwrap();
-    super::until_ready(&super::http(), &origin, "/readyz", &mut child, started).await;
+    super::until_ready_with_budget(
+        &super::http(),
+        &origin,
+        "/readyz",
+        &mut child,
+        started,
+        Duration::from_secs(20),
+    )
+    .await;
 
     let http = reqwest::Client::builder()
         .no_proxy()
