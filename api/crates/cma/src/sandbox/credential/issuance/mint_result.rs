@@ -41,7 +41,9 @@ impl ManagedSandboxCredentials {
                 // no custody. Revoke only the exact key returned by this mint.
                 let retained = match grant {
                     IssuanceGrant::Admitted { custody, .. } => {
-                        custody.retain_rejected_mint(intent, &material).await
+                        custody
+                            .prepare_rejected_mint_revocation(intent, &material)
+                            .await
                     }
                     #[cfg(test)]
                     IssuanceGrant::Legacy { .. } => Ok(()),

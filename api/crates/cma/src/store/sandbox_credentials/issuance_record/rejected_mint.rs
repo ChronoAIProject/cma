@@ -8,7 +8,7 @@ use mongodb::options::ReadConcern;
 const KEY_ID: &str = "late_provider_key_id";
 
 impl MongoSandboxCredentialStore {
-    pub(crate) async fn retain_rejected_mint(
+    pub(crate) async fn prepare_rejected_mint_revocation(
         &self,
         intent: &CredentialIssuance,
         material: &CredentialMaterial,
@@ -29,6 +29,36 @@ impl MongoSandboxCredentialStore {
             .github_route
             .as_ref()
             .map(|route| route.service_id.as_str());
+        let Err(error) = self.retain_rejected_mint(intent, key, connection).await else {
+            return Ok(());
+        };
+
+        // A handoff that could not be stored should still get the existing
+        // inline cleanup when a single durable snapshot proves no acceptance.
+        let mut snapshot = self
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(unavailable)?;
+        if self
+            .read_unaccepted_mint(&mut snapshot, intent, key)
+            .await?
+            .is_none()
+        {
+            return Err(error);
+        }
+        tracing::warn!(sandbox_id = %intent.sandbox_id, operation_id = %intent.operation_id, error = %error,
+            "late credential handoff failed; attempting inline revocation after custody verification");
+        Ok(())
+    }
+
+    async fn retain_rejected_mint(
+        &self,
+        intent: &CredentialIssuance,
+        key: &str,
+        connection: Option<&str>,
+    ) -> Result<(), CredentialCustodyError> {
         for attempt in 0..TRANSACTION_ATTEMPTS {
             if attempt > 0 {
                 tokio::time::sleep(transient_retry_delay(attempt)).await;
@@ -101,28 +131,10 @@ impl MongoSandboxCredentialStore {
             // No Retire seal can own a supplemental debt for this refusal.
             return Ok(None);
         }
-        let row = self
-            .intents
-            .find_one(doc! { "_id": intent.sandbox_id.as_str() })
-            .session(&mut *session)
-            .await
-            .map_err(IssuanceWriteError::Driver)?
+        let (record, retained) = self
+            .read_unaccepted_mint(session, intent, key)
+            .await?
             .ok_or_else(corrupt)?;
-        let record = row.get_document("record").map_err(|_| corrupt())?.clone();
-        let retained = decode(row)?;
-        let mut original = intent.clone();
-        original.next_check_at.clone_from(&retained.next_check_at);
-        if retained != original
-            || self
-                .collection
-                .find_one(doc! { "_id": credential_id(&intent.sandbox_id, intent.generation) })
-                .session(&mut *session)
-                .await
-                .map_err(IssuanceWriteError::Driver)?
-                .is_some()
-        {
-            return Err(corrupt().into());
-        }
         let expected = doc! {
             "_id": intent.sandbox_id.as_str(), "document_schema_version": 1_i64,
             "$expr": { "$eq": ["$record", { "$literal": record }] },
@@ -154,6 +166,42 @@ impl MongoSandboxCredentialStore {
             return Err(corrupt().into());
         }
         Ok(Some(expected))
+    }
+
+    async fn read_unaccepted_mint(
+        &self,
+        session: &mut ClientSession,
+        intent: &CredentialIssuance,
+        key: &str,
+    ) -> Result<Option<(Document, CredentialIssuance)>, IssuanceWriteError> {
+        let Some(row) = self
+            .intents
+            .find_one(doc! { "_id": intent.sandbox_id.as_str() })
+            .session(&mut *session)
+            .await
+            .map_err(IssuanceWriteError::Driver)?
+        else {
+            return Ok(None);
+        };
+        if row.contains_key(KEY_ID) && row.get_str(KEY_ID).ok() != Some(key) {
+            return Ok(None);
+        }
+        let record = row.get_document("record").map_err(|_| corrupt())?.clone();
+        let retained = decode(row)?;
+        let mut original = intent.clone();
+        original.next_check_at.clone_from(&retained.next_check_at);
+        if retained != original
+            || self
+                .collection
+                .find_one(doc! { "_id": credential_id(&intent.sandbox_id, intent.generation) })
+                .session(&mut *session)
+                .await
+                .map_err(IssuanceWriteError::Driver)?
+                .is_some()
+        {
+            return Ok(None);
+        }
+        Ok(Some((record, retained)))
     }
 }
 
