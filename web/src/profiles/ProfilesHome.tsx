@@ -1,19 +1,15 @@
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useProfilePages } from '../data/profiles/queries';
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import type { AppRoute, ProfileKind } from '../routing/routes';
 import { Button } from '../ui/Button';
 import { IconPlusOutline16 } from '../ui/icons';
-import type { ProfilesClient, ProfileSummary } from './client';
+import type { ProfilesClient } from './client';
 import { PROFILE_KINDS, ProfileTabs } from './ProfileTabs';
 import { ProfileCard } from './ProfileCard';
 import './Profiles.css';
-
-interface ListState {
-  readonly items: readonly ProfileSummary[];
-  readonly next?: string;
-  readonly loading: boolean;
-  readonly error?: string;
-}
 
 export function ProfilesHome({
   client,
@@ -29,53 +25,19 @@ export function ProfilesHome({
   readonly canManage?: boolean;
 }) {
   const [kind, setKind] = useState(initialKind);
-  const [cursor, setCursor] = useState<string>();
-  const [revision, setRevision] = useState(0);
-  const [state, setState] = useState<ListState>({ items: [], loading: true });
+  const { items, error, loading, hasMore, more, reload } = useProfilePages(
+    client,
+    ['owned', kind],
+    (cursor, signal) => client.listProfiles(kind, { cursor, signal }),
+  );
   const heading = useRef<HTMLHeadingElement>(null);
-  const request = useRef<AbortController | undefined>(undefined);
-  const cursors = useRef(new Set<string>());
   useEffect(() => {
     document.title = 'Profiles · CMA';
-    heading.current?.focus();
+    focusWhenUnclaimed(heading.current);
     return () => {
       document.title = 'CMA';
     };
   }, []);
-  useEffect(() => {
-    const abort = new AbortController();
-    request.current = abort;
-    void client
-      .listProfiles(kind, { cursor, signal: abort.signal })
-      .then((page) => {
-        if (abort.signal.aborted) return;
-        if (page.next !== undefined && (page.next === cursor || cursors.current.has(page.next)))
-          throw new Error('Nonadvancing profile page');
-        if (page.next !== undefined) cursors.current.add(page.next);
-        setState((previous) => ({
-          items:
-            cursor === undefined
-              ? page.items
-              : [
-                  ...previous.items,
-                  ...page.items.filter(
-                    (item) => !previous.items.some((current) => current.id === item.id),
-                  ),
-                ],
-          next: page.next,
-          loading: false,
-        }));
-      })
-      .catch(() => {
-        if (!abort.signal.aborted)
-          setState((previous) => ({
-            ...previous,
-            loading: false,
-            error: 'Profiles could not be loaded.',
-          }));
-      });
-    return () => abort.abort();
-  }, [client, kind, cursor, revision]);
   const label = PROFILE_KINDS.find((entry) => entry.kind === kind)?.label ?? 'Agent';
   return (
     <section className="profiles-home">
@@ -89,20 +51,9 @@ export function ProfilesHome({
           </Button>
         ) : null}
       </header>
-      <ProfileTabs
-        kind={kind}
-        onChange={(next) => {
-          if (next === kind) return;
-          request.current?.abort();
-          cursors.current.clear();
-          setKind(next);
-          setCursor(undefined);
-          setState({ items: [], loading: true });
-        }}
-        loading={state.loading}
-      >
+      <ProfileTabs kind={kind} onChange={setKind} loading={loading}>
         <ul className="profile-card-grid">
-          {state.items.map((profile) => {
+          {items.map((profile) => {
             const route: AppRoute = { kind: 'profile', profileKind: kind, profileId: profile.id };
             return (
               <li key={profile.id}>
@@ -122,37 +73,24 @@ export function ProfilesHome({
             );
           })}
         </ul>
-        {state.loading ? <p role="status">Loading profiles</p> : null}
+        {loading ? <AsyncStatus kind="loading" message="Loading profiles" /> : null}
         <>
-          {state.error === undefined ? (
-            !state.loading && state.items.length === 0 ? (
+          {error === undefined ? (
+            !loading && items.length === 0 ? (
               <p>No {label.toLowerCase()} profiles yet.</p>
             ) : null
           ) : null}
           <Presence>
-            {state.error === undefined ? null : (
+            {error === undefined ? null : (
               <div role="alert">
-                <p>{state.error}</p>
-                <Button
-                  onClick={() => {
-                    setState((previous) => ({ ...previous, loading: true, error: undefined }));
-                    setRevision((value) => value + 1);
-                  }}
-                >
-                  Try again
-                </Button>
+                <p>Profiles could not be loaded.</p>
+                <Button onClick={reload}>Try again</Button>
               </div>
             )}
           </Presence>
         </>
-        {state.next === undefined ? null : (
-          <Button
-            disabled={state.loading}
-            onClick={() => {
-              setCursor(state.next);
-              setState((previous) => ({ ...previous, loading: true }));
-            }}
-          >
+        {!hasMore ? null : (
+          <Button disabled={loading} onClick={more}>
             More profiles
           </Button>
         )}

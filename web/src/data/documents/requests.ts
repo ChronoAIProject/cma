@@ -1,8 +1,24 @@
 import { useEffect, useRef } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import type { CommandOptions } from '../../api/client';
 import type { DocumentsClient } from '../../api/documents';
 import { useQuerySession } from '../queryIdentity';
 import { useCommand } from '../command';
+import { useResourceQueryClient } from '../resourceQuery';
+
+/** Keep controls pending through request processing and same-intent recovery. */
+export function useDocumentOperation() {
+  const client = useResourceQueryClient();
+  return useMutation(
+    {
+      mutationFn: (operation: () => Promise<void>) => operation(),
+      networkMode: 'always',
+      gcTime: 0,
+      retry: false,
+    },
+    client,
+  );
+}
 
 /** Keep cancellation and duplicate dispatch tied to the current document view. */
 export function useDocumentRequest(client: DocumentsClient, ...scope: (string | undefined)[]) {

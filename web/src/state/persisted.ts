@@ -1,5 +1,6 @@
 import { persist, type PersistStorage } from 'zustand/middleware';
 import { createStore } from 'zustand/vanilla';
+import { tabStorage } from './tabStorage';
 
 // Persist only calls migrate when it sees a record with a different version.
 export const firstOpen = -1;
@@ -20,7 +21,7 @@ interface Persistence<State, Snapshot extends Partial<State>> {
 
 function clearSessionRecords() {
   try {
-    const storage = window.sessionStorage;
+    const storage = tabStorage();
     const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
     for (const key of keys) {
       if (
@@ -68,7 +69,7 @@ export function persisted<State, Snapshot extends Partial<State>>(
   const storage: PersistStorage<unknown> = {
     getItem(name) {
       if (!readable) return null;
-      const raw = window.sessionStorage.getItem(name);
+      const raw = tabStorage().getItem(name);
       observedRaw = raw;
       if (raw === null) return { version: firstOpen, state: undefined };
       const data: unknown = JSON.parse(raw);
@@ -91,7 +92,7 @@ export function persisted<State, Snapshot extends Partial<State>>(
     setItem(name, value) {
       if (closed || !readable) return;
       try {
-        const storage = window.sessionStorage;
+        const storage = tabStorage();
         if (storage.getItem(name) !== observedRaw) throw new Error('Persisted tab state changed.');
         const raw = JSON.stringify({ ...value, owner: options.owner });
         storage.setItem(name, raw);
@@ -103,7 +104,7 @@ export function persisted<State, Snapshot extends Partial<State>>(
       }
     },
     removeItem(name) {
-      window.sessionStorage.removeItem(name);
+      tabStorage().removeItem(name);
     },
   };
 
@@ -118,7 +119,7 @@ export function persisted<State, Snapshot extends Partial<State>>(
         version: options.version,
         storage,
         partialize: options.partialize,
-        migrate: (stored, version) => options.migrate(stored, version, window.sessionStorage),
+        migrate: (stored, version) => options.migrate(stored, version, tabStorage()),
         merge: (stored, initial) =>
           stored === undefined ? initial : { ...initial, ...options.decode(stored) },
         onRehydrateStorage: () => (_state, error) => {

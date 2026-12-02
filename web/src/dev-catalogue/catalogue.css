@@ -102,3 +102,31 @@
   background: var(--dsw-alias-bg-mask-1);
   z-index: 10;
 }
+
+.catalogue-search,
+.catalogue-options {
+  max-width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--radius-md);
+}
+
+.catalogue-options [role='option'],
+.catalogue-options [role='treeitem'],
+.catalogue-tabs button {
+  padding: var(--space-2);
+}
+
+.catalogue-options [data-focused],
+.catalogue-options [aria-selected='true'],
+.catalogue-tabs [aria-selected='true'] {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.catalogue-tooltip {
+  max-width: 16rem;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--dsw-alias-label-primary-inverted);
+  background: var(--dsw-alias-tooltip-bg);
+}

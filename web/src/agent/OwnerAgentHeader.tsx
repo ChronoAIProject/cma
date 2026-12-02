@@ -6,8 +6,8 @@ import { Modal } from '../ui/Modal';
 import { SkillsSettings } from './SkillsSettings';
 import { AgentHeader } from './AgentHeader';
 import { AgentPreferencesDialog } from './AgentPreferencesDialog';
-import { usePromptAvailability } from './usePromptAvailability';
-import { readRetainedPromptIntent } from './transport/journal';
+import { usePromptAvailability } from '../data/agentAuxiliary/promptAvailability';
+import { hasRetainedPromptIntent } from '../state/retainedPrompt';
 import { statusLabel } from '../vocabulary/status';
 
 /** Owner-only tools reuse the same public authorization as their Details controls. */
@@ -40,14 +40,11 @@ export function OwnerAgentHeader({
   });
   const configBusy = configReason !== undefined;
   const [menuOpen, setMenuOpen] = useState(false);
-  const canInspectPrompt = () => {
-    if (readOnly || !header.viewerId || !client.readAgentPreferences) return false;
-    try {
-      return !!readRetainedPromptIntent(sessionStorage, header.viewerId, detail.id);
-    } catch {
-      return false;
-    }
-  };
+  const canInspectPrompt = () =>
+    !readOnly &&
+    !!header.viewerId &&
+    !!client.readAgentPreferences &&
+    hasRetainedPromptIntent(header.viewerId, detail.id);
   const canReviewPrompt = menuOpen && canInspectPrompt();
   const promptReason = usePromptAvailability(
     client,

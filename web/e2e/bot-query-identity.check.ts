@@ -84,6 +84,52 @@ for (const transition of ['account', 'capability'] as const) {
   });
 }
 
+test('LOCAL a new account can open Consumer detail while the previous account is rate limited', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  const original = recorded<Bot>('bots.json', 'bots-get-success');
+  const next = { ...original, owner: 'fixture-next', name: 'Next account consumer' };
+  const endpoint = `/api/v1/bots/${original.bot_id}`;
+  let switched = false;
+  let previousReads = 0;
+  await page.route('**/auth/session', (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        subject: switched ? next.owner : 'fixture-previous',
+        capabilities: ['manage_own_bots'],
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/bots\?/, (route) =>
+    route.fulfill({ json: { items: [], next_after: null } }),
+  );
+  await page.route(`**${endpoint}`, (route) => {
+    if (switched) return route.fulfill({ json: next });
+    previousReads++;
+    return route.fulfill({
+      status: 429,
+      headers: { 'Retry-After': '60' },
+      json: { code: 'rate_limited', message: 'Try again later' },
+    });
+  });
+
+  const limited = page.waitForResponse(
+    (response) => response.url().endsWith(endpoint) && response.status() === 429,
+  );
+  await page.goto(`/bots/${original.bot_id}`);
+  await limited;
+  switched = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { name: next.name, exact: true })).toBeVisible();
+  expect(previousReads).toBe(1);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
 test('LOCAL consumer reads pause during an auth outage and resume after verification', async ({
   page,
   baseURL,

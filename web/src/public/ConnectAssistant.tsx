@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -252,7 +253,11 @@ export function ConnectAssistant({
       ) : (
         <>
           <Presence>
-            {state === undefined ? null : <p role="status">{connectionStates[state]}</p>}
+            {state === undefined ? null : (
+              <AsyncStatus as="p" live="polite">
+                {connectionStates[state]}
+              </AsyncStatus>
+            )}
           </Presence>
           {pending ? (
             <>
@@ -271,7 +276,11 @@ export function ConnectAssistant({
             </>
           ) : null}
           <Presence>
-            {notConnected ? <p role="status">{connectionCopy.notConnected}</p> : null}
+            {notConnected ? (
+              <AsyncStatus as="p" live="polite">
+                {connectionCopy.notConnected}
+              </AsyncStatus>
+            ) : null}
           </Presence>
           {state === 'satisfied' ? null : (
             <div className="public-actions">

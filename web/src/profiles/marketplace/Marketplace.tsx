@@ -1,13 +1,15 @@
+import { focusWhenUnclaimed } from '../../ui/focusWhenUnclaimed';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useProfilePages } from '../../data/profiles/queries';
 import { Presence } from '../../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import type { AppRoute, ProfileKind } from '../../routing/routes';
-import type { ResourcePage } from '../../api/types';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { IconSearchOutline16 } from '../../ui/icons';
 import { ProfileTabs } from '../ProfileTabs';
 import { ProfileCard } from '../ProfileCard';
-import type { MarketplaceClient, MarketplaceSummary } from './client';
+import type { MarketplaceClient } from './client';
 import '../Profiles.css';
 import './Marketplace.css';
 
@@ -22,69 +24,28 @@ export function Marketplace({
 }) {
   const [kind, setKind] = useState(initialKind);
   const [query, setQuery] = useState('');
-  const [cursor, setCursor] = useState<string>();
-  const [reload, setReload] = useState(0);
-  const [state, setState] = useState<
-    ResourcePage<MarketplaceSummary> & { loading: boolean; error?: string }
-  >({ items: [], loading: true });
-  const seen = useRef(new Set<string>());
+  const [search, setSearch] = useState(query);
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query), 200);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const { items, error, loading, hasMore, more, reload } = useProfilePages(
+    client,
+    ['marketplace', kind, search],
+    (cursor, signal) => client.listMarketplace(kind, search, { cursor, signal }),
+  );
+  const searching = query !== search;
+  const visibleItems = searching ? [] : items;
+  const busy = searching || loading;
+  const readError = searching ? undefined : error;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     document.title = 'Marketplace · CMA';
-    heading.current?.focus();
+    focusWhenUnclaimed(heading.current);
     return () => {
       document.title = 'CMA';
     };
   }, []);
-  useEffect(() => {
-    const request = new AbortController();
-    const timer = setTimeout(() => {
-      void client
-        .listMarketplace(kind, query, { cursor, signal: request.signal })
-        .then((page) => {
-          if (request.signal.aborted) return;
-          if (page.next !== undefined && (page.next === cursor || seen.current.has(page.next)))
-            throw new Error('Nonadvancing marketplace page');
-          if (page.next !== undefined) seen.current.add(page.next);
-          setState((previous) => ({
-            items:
-              cursor === undefined
-                ? page.items
-                : [
-                    ...previous.items,
-                    ...page.items.filter(
-                      (entry) => !previous.items.some((item) => item.id === entry.id),
-                    ),
-                  ],
-            next: page.next,
-            loading: false,
-          }));
-        })
-        .catch((error: unknown) => {
-          if (!request.signal.aborted)
-            setState((previous) => ({
-              ...previous,
-              loading: false,
-              error:
-                typeof error === 'object' &&
-                error !== null &&
-                'code' in error &&
-                error.code === 'marketplace_disabled'
-                  ? 'The marketplace is currently unavailable.'
-                  : 'Marketplace profiles could not be loaded.',
-            }));
-        });
-    }, 200);
-    return () => {
-      clearTimeout(timer);
-      request.abort();
-    };
-  }, [client, kind, query, cursor, reload]);
-  const reset = () => {
-    seen.current.clear();
-    setCursor(undefined);
-    setState({ items: [], loading: true });
-  };
   return (
     <section className="marketplace">
       <header className="profiles-home__header">
@@ -102,27 +63,15 @@ export function Marketplace({
           icon={<IconSearchOutline16 />}
           placeholder="Search profiles"
           aria-describedby="marketplace-search-help"
-          onChange={(event) => {
-            setQuery(event.target.value);
-            reset();
-          }}
+          onChange={(event) => setQuery(event.target.value)}
         />
         <p id="marketplace-search-help" className="profile-field__help">
           Search the names and descriptions of public profiles.
         </p>
       </div>
-      <ProfileTabs
-        kind={kind}
-        onChange={(next) => {
-          if (next !== kind) {
-            setKind(next);
-            reset();
-          }
-        }}
-        loading={state.loading}
-      >
+      <ProfileTabs kind={kind} onChange={setKind} loading={busy}>
         <ul className="profile-card-grid">
-          {state.items.map((entry) => {
+          {visibleItems.map((entry) => {
             const route: AppRoute = {
               kind: 'marketplace_profile',
               profileKind: entry.kind,
@@ -146,37 +95,30 @@ export function Marketplace({
             );
           })}
         </ul>
-        {state.loading ? <p role="status">Loading profiles</p> : null}
+        {busy ? <AsyncStatus kind="loading" message="Loading profiles" /> : null}
         <>
-          {state.error === undefined ? (
-            !state.loading && state.items.length === 0 ? (
+          {readError === undefined ? (
+            !busy && visibleItems.length === 0 ? (
               <p>No matching profiles</p>
             ) : null
           ) : null}
           <Presence>
-            {state.error === undefined ? null : (
+            {readError === undefined ? null : (
               <div role="alert">
-                <p>{state.error}</p>
-                <Button
-                  onClick={() => {
-                    setState((previous) => ({ ...previous, loading: true, error: undefined }));
-                    setReload((version) => version + 1);
-                  }}
-                >
-                  Try again
-                </Button>
+                <p>
+                  {typeof readError === 'object' &&
+                  'code' in readError &&
+                  readError.code === 'marketplace_disabled'
+                    ? 'The marketplace is currently unavailable.'
+                    : 'Marketplace profiles could not be loaded.'}
+                </p>
+                <Button onClick={reload}>Try again</Button>
               </div>
             )}
           </Presence>
         </>
-        {state.next === undefined ? null : (
-          <Button
-            disabled={state.loading}
-            onClick={() => {
-              setCursor(state.next);
-              setState((previous) => ({ ...previous, loading: true }));
-            }}
-          >
+        {!hasMore ? null : (
+          <Button disabled={busy} onClick={more}>
             More profiles
           </Button>
         )}

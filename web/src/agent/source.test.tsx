@@ -138,7 +138,11 @@ it('does not leak an earlier Agent source while the selected Agent is changing',
     initialProps: { id: 'agt_one' },
     wrapper,
   });
+  await waitFor(() => expect(readAgentSource).toHaveBeenCalledOnce());
   rerender({ id: 'agt_two' });
+  expect(readAgentSource).toHaveBeenNthCalledWith(1, 'agt_one', {
+    signal: expect.objectContaining({ aborted: true }),
+  });
   await waitFor(() => expect(result.current.status).toBe('ready'));
   await act(async () => release(value));
   expect(result.current.agentId).toBe('agt_two');

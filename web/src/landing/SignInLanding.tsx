@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AgentMascot } from '../brand/AgentMascot';
@@ -100,9 +101,9 @@ export function SignInLanding({
                 See how it works
               </a>
             </div>
-            <p className="sign-in-landing__note" role="status">
+            <AsyncStatus as="p" live="polite" className="sign-in-landing__note">
               {busy ? 'Opening NyxID sign-in…' : 'Sign in with NyxID. You’ll come straight back.'}
-            </p>
+            </AsyncStatus>
             {legalTerms === undefined ? null : (
               <LegalNotice terms={legalTerms} className="sign-in-landing__note" />
             )}

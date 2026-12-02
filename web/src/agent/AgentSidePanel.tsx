@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { SandboxResourceAvailability } from './sandboxInput';
 import type { PrepareComputerReview } from './environment/ComputerRecoveryActions';
 import { ComputerScreen } from './environment/ComputerScreen';
@@ -346,7 +347,7 @@ export function AgentSidePanel({
               />
             </div>
           </header>
-          {screenError ? <p role="status">{screenError}</p> : null}
+          {screenError ? <AsyncStatus kind="error" message={screenError} /> : null}
           <TabPanel
             id="files"
             className="agent-computer__page agent-computer__files"
@@ -402,13 +403,16 @@ export function AgentSidePanel({
           >
             {shared && authorized?.capabilities.includes('view_history') !== true ? (
               <>
-                <p role="status">
-                  {access.state.status === 'loading'
-                    ? 'Checking operation output access…'
-                    : access.state.status === 'error'
-                      ? 'Operation output access could not be checked. Try again.'
-                      : 'Operation output access is not permitted.'}
-                </p>
+                <AsyncStatus
+                  kind={access.state.status === 'ready' ? 'empty' : access.state.status}
+                  message={
+                    access.state.status === 'loading'
+                      ? 'Checking operation output access…'
+                      : access.state.status === 'error'
+                        ? 'Operation output access could not be checked. Try again.'
+                        : 'Operation output access is not permitted.'
+                  }
+                />
                 {access.state.status === 'error' ? (
                   <Button size="sm" onClick={access.reload}>
                     Check output access again

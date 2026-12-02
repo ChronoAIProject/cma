@@ -176,7 +176,7 @@ it('preserves the server retry floor and never automatically retries the retaine
     .mockResolvedValue(AGENT_TRANSCRIPT);
   const client = agentClient({ readAgentTranscript: read });
   const hook = renderHook(() => useRetainedHistory(client, presentation));
-  await act(async () => {});
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(hook.result.current.status).toBe('error');
   act(() => hook.result.current.retry());
   expect(read).toHaveBeenCalledTimes(1);
@@ -186,7 +186,7 @@ it('preserves the server retry floor and never automatically retries the retaine
     hook.result.current.retry();
     hook.result.current.retry();
   });
-  await act(async () => {});
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(read).toHaveBeenCalledTimes(2);
   expect(hook.result.current.status).toBe('ready');
 });
@@ -196,7 +196,7 @@ it('times out a stalled read and preserves a separate explicit history retry', a
   const read = vi.fn().mockImplementation(() => new Promise(() => {}));
   const client = agentClient({ readAgentTranscript: read });
   const hook = renderHook(() => useRetainedHistory(client, presentation));
-  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  await act(() => vi.advanceTimersByTimeAsync(120_001));
   expect(hook.result.current).toMatchObject({
     status: 'error',
     message: 'The retained conversation read timed out.',
