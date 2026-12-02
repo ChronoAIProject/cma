@@ -11,6 +11,8 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::ServiceId;
 use serde::{Deserialize, Serialize};
 
+mod mint_result;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum IssuanceState {
@@ -443,42 +445,19 @@ impl ManagedSandboxCredentials {
             value: minted.value,
         };
         let accepted = match &grant {
-            IssuanceGrant::Legacy { .. } => {
-                self.custody
-                    .accept_issuance(sandbox, &intent, &material)
-                    .await
-            }
+            IssuanceGrant::Legacy { .. } => self
+                .custody
+                .accept_issuance(sandbox, &intent, &material)
+                .await
+                .map(|()| true),
             IssuanceGrant::Admitted { custody, fence } => {
                 custody
                     .accept_issued_credential(sandbox, *fence, &intent, &material)
                     .await
             }
         };
-        match accepted {
-            Ok(()) => Ok(material),
-            Err(error) => {
-                tracing::warn!(sandbox_id = %sandbox.id, operation_id = %intent.operation_id, error = %error,
-                    "credential result persistence requires exact reconciliation");
-                // This is read-only exact-result reconciliation. It never
-                // invokes mint or revokes a possibly committed accepted result.
-                let stored = custody
-                    .get(&sandbox.id, generation)
-                    .await
-                    .map_err(custody_error)?;
-                match stored {
-                    Some(stored)
-                        if stored.owner == material.owner
-                            && stored.source == material.source
-                            && stored.authority == material.authority
-                            && stored.github_route == material.github_route
-                            && stored.value.expose() == material.value.expose() =>
-                    {
-                        Ok(stored)
-                    }
-                    _ => Err(CredentialError::Uncertain),
-                }
-            }
-        }
+        self.reconcile_mint_result(custody, &intent, material, &token, accepted)
+            .await
     }
 }
 
