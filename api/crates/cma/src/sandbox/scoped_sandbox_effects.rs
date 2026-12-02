@@ -8,7 +8,7 @@ use std::{
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
-        lifecycle::MajorOpKind,
+        lifecycle::{MajorOpKind, OpExecPhase},
         store::{SandboxStore, SandboxStoreError},
         Sandbox,
     },
@@ -22,7 +22,8 @@ use super::{
         credential_rotation::CredentialReceiverProof,
         execution::{CreatePath, SandboxOperationEffects},
         fenced_timeout::{
-            Confirmed, ExecError, OperationContext, PhaseBError, QuiescenceProof, RollbackCause,
+            Confirmed, ExecError, OperationContext, PhaseBError, QuiescenceProof, QuiescenceTarget,
+            RollbackCause,
         },
         lifecycle::native_pause_revive::{
             RetainedPauseReceipt, RetainedReviveBatch, RetainedReviveRollback,
@@ -73,6 +74,25 @@ impl SandboxReceiverCustody for SandboxReceiver {
             {
                 trace_dispatch(claim, "custody_confirmed");
             }
+        } else if claim.lease.op_kind == MajorOpKind::ProvisionSandbox
+            && claim.lease.phase == OpExecPhase::Executing
+            && claim.owner_epoch > 0
+            && claim.lease.owner_member == scope.member_instance_id
+            && matches!(
+                &claim.quiescence_target,
+                QuiescenceTarget::Allocation {
+                    claim: None,
+                    controller: None,
+                    ..
+                }
+            )
+            && matches!(
+                &authority,
+                Some(SandboxOperationAuthority::UndispatchedCreate { valid_until })
+                    if tokio::time::Instant::now() < *valid_until
+            )
+        {
+            trace_dispatch(claim, "undispatched_create_confirmed");
         }
         Ok(authority)
     }
