@@ -50,7 +50,7 @@ function fixture(count = 400, pageSize = 200) {
 async function select(value: string) {
   const actor = userEvent.setup();
   await actor.click(screen.getByRole('button', { name: 'Owners shown' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: value }));
+  await actor.click(screen.getByRole('option', { name: value }));
 }
 
 it.each([

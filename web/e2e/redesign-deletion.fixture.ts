@@ -118,7 +118,10 @@ export class RedesignDeletionFixture {
     const target = resourceRow(page, 'sandbox', this.boundary.sandbox.id);
     await target.hover();
     await target.getByRole('button', { name: /^Options for / }).click();
+    // React Aria waits for animation frames before revealing a touch overlay.
+    await page.clock.runFor(250);
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    await page.clock.runFor(250);
     const dialog = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
     await expect(dialog.getByText('Sample notes', { exact: true })).toBeVisible();
     return dialog;
@@ -130,6 +133,7 @@ export class RedesignDeletionFixture {
     await page
       .getByRole('button', { name: 'View Sandbox deletion status (1)', exact: true })
       .click();
+    await page.clock.runFor(250);
     const dialog = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
     await expect(dialog).toBeVisible();
     return dialog;

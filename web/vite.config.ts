@@ -7,6 +7,7 @@ import {
   recoveryEvidence,
 } from './build/recovery';
 import { systemText } from './build/systemText';
+import { componentCatalogue } from './build/componentCatalogue';
 import { devFixtures } from './build/devFixtures';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +19,7 @@ export default defineConfig(({ command, mode }) => {
     // `npm run dev:fixtures` only: answers /auth and /api locally (build/devFixtures.ts).
     plugins: [
       react(),
+      componentCatalogue(),
       buildIdentityEvidence(identity),
       recoveryEvidence(identity, recovery, inputRefusal),
       ...(command === 'serve' && mode === 'fixtures' ? [devFixtures()] : []),
@@ -54,7 +56,10 @@ export default defineConfig(({ command, mode }) => {
       globals: true,
       // Components under test render real DOM and use browser focus behavior.
       environment: 'jsdom',
-      setupFiles: ['./src/test/setup.ts'],
+      setupFiles: [
+        './src/test/setup.ts',
+        ...(mode === 'authorized-query' ? ['./src/test/authorizedReadAdapter.ts'] : []),
+      ],
       coverage: {
         provider: 'v8',
         // CLAUDE.md and the global engineering rules require >= 80%.

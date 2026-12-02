@@ -145,3 +145,66 @@ test('LOCAL approved artifacts preserve personal work, publish once and revoke c
   await expect(composer).toHaveValue('Keep this draft while reviewing files');
   expect(boundary.unexpected).toEqual([]);
 });
+
+test('LOCAL shared Agent artifact read announces through the application announcer', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/api/v1/agents/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        id: 'agt_contract',
+        access: 'shared',
+        title: 'Shared investigation',
+        status: 'ready',
+        created_at: localTime,
+        updated_at: localTime,
+      },
+    }),
+  );
+  await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        owner: { kind: 'person', is_current_person: false },
+        capabilities: ['view_details', 'view_history', 'view_artifacts'],
+        revalidate_at: null,
+        policy_revision: 1,
+      },
+    }),
+  );
+  let releaseRead!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  await page.route('**/api/v1/agents/agt_contract/artifacts**', async (route) => {
+    expect(route.request().method()).toBe('GET');
+    await pending;
+    return route.fulfill({ json: { items: [] } });
+  });
+  const announcer = page.locator('[data-live-announcer]');
+  const polite = announcer.locator('[aria-live="polite"]');
+  try {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.goto('/agents/agt_contract');
+    await page.getByRole('button', { name: 'Show Agent details' }).press('Enter');
+    await page.getByRole('button', { name: 'Artifacts', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Agent artifacts' });
+    await expect(dialog.getByText('Loading approved artifacts')).toBeVisible();
+    await expect(polite.getByRole('img', { name: 'Loading approved artifacts' })).toHaveCount(1);
+    releaseRead();
+    await expect(dialog.getByText('No published artifacts on this page.')).toBeVisible();
+    await expect(
+      polite.getByRole('img', { name: 'No published artifacts on this page.' }),
+    ).toHaveCount(1);
+    await expect(announcer).toHaveCount(1);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      polite.getByRole('img', { name: 'No published artifacts on this page.' }),
+    ).toHaveCount(0);
+  } finally {
+    releaseRead();
+  }
+});

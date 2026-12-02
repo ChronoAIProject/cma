@@ -39,7 +39,7 @@ test('LOCAL Tasks clear and Show all recover the filter keyboard position', asyn
   const status = navigation.getByRole('button', { name: 'Agent status filter' });
   const selectWorking = async () => {
     await status.press('Enter');
-    await page.getByRole('menuitemradio', { name: 'Working', exact: true }).press('Enter');
+    await page.getByRole('option', { name: 'Working', exact: true }).press('Enter');
   };
   await selectWorking();
   const clear = navigation.getByRole('button', { name: 'Clear filters', exact: true });
@@ -73,7 +73,7 @@ test('LOCAL Environments clear restores the status filter keyboard position', as
   await navigation.getByRole('button', { name: 'Filter', exact: true }).press('Enter');
   const status = navigation.getByRole('button', { name: 'Sandbox status filter' });
   await status.press('Enter');
-  await page.getByRole('menuitemradio', { name: 'Paused', exact: true }).press('Enter');
+  await page.getByRole('option', { name: 'Paused', exact: true }).press('Enter');
   const clear = navigation.getByRole('button', { name: 'Clear filters', exact: true });
   await clear.press('Enter');
   await expect(clear).toHaveCount(0);
@@ -420,7 +420,7 @@ for (const width of [390, 1600]) {
           await expect(links).toHaveCount(2);
           const length = await page.evaluate(() => history.length);
           await filter.press('Enter');
-          await page.getByRole('menuitemradio', { name: label, exact: true }).press('Enter');
+          await page.getByRole('option', { name: label, exact: true }).press('Enter');
           await expect(filter).toBeFocused();
           await expect(links).toHaveText([agent.title]);
           expect(await page.evaluate(() => history.length)).toBe(length);

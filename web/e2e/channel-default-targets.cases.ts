@@ -179,10 +179,10 @@ export function registerChannelDefaultTargetsCases() {
     // Picker menu disables already-targeted and pending consumers so duplicates and pending picks are prevented.
     await second.click();
     await expect(
-      page.getByRole('menuitemradio', { name: /CMA Agent \(default\).*Already targeted/ }),
+      page.getByRole('option', { name: /CMA Agent \(default\).*Already targeted/ }),
     ).toHaveAttribute('aria-disabled', 'true');
     await expect(
-      page.getByRole('menuitemradio', {
+      page.getByRole('option', {
         name: new RegExp(`Pending Bot \\(${pendingId}, pending\\).*Pending setup`),
       }),
     ).toHaveAttribute('aria-disabled', 'true');
@@ -217,7 +217,7 @@ export function registerChannelDefaultTargetsCases() {
     // A rejected save maps the server error to the field and preserves the saved valid list on reload.
     fixture.rejectNext('/routing/default_targets: must name 1 to max_targets ready consumers');
     await second.click();
-    await page.getByRole('menuitemradio', { name: `Triage (${triageId})`, exact: true }).click();
+    await page.getByRole('option', { name: `Triage (${triageId})`, exact: true }).click();
     await save.click();
     await expect(dialog.getByRole('alert')).toContainText(
       'Default consumer IDs: must name 1 to max_targets ready consumers',
@@ -322,7 +322,7 @@ export function registerChannelDefaultTargetsCases() {
           .click();
       } else {
         await offending.click();
-        await page.getByRole('menuitemradio', { name: 'CMA Agent (default)', exact: true }).click();
+        await page.getByRole('option', { name: 'CMA Agent (default)', exact: true }).click();
       }
       await expect(group.getByText(draft.error, { exact: true })).toHaveCount(0);
       await expect(save).toBeEnabled();

@@ -14,7 +14,7 @@ import {
 import { useTaskClock } from './useTaskClock';
 import type { TreeProps } from './Tree';
 import { TreeRow } from './TreeRow';
-import { NavigationTree } from './NavigationTree';
+import { Tree as NavigationTree, TreeGroup } from '../ui/Tree';
 import { agentActions } from './treeActions';
 import { agentListAction, agentSignal } from './treePresentation';
 import { taskPresentation } from './taskPresentation';
@@ -149,6 +149,7 @@ export function PersonalAgentTree({
     active && refreshError === undefined && filterLabel && statusFilter !== 'all'
       ? `${filterLabel}: ${String(matchCount)} matching ${matchCount === 1 ? 'agent' : 'agents'}.`
       : '';
+  const selectedKey = route.kind === 'agent' ? `agent:${route.agentId}` : undefined;
   const renderCard = ({ sandbox, agent, presentation }: (typeof cards)[number]) => {
     const title = taskTitle(agent);
     const setupRoute = setupEnvironmentRoute(
@@ -258,13 +259,16 @@ export function PersonalAgentTree({
             const rows = collapsedCards.filter((card) => card.sandbox.id === sandboxId);
             if (rows.length === 0) return null;
             return (
-              <NavigationTree aria-label={`Agents in ${rows[0]?.sandbox.name || 'Environment'}`}>
+              <NavigationTree
+                selectedKey={selectedKey}
+                aria-label={`Agents in ${rows[0]?.sandbox.name || 'Environment'}`}
+              >
                 {rows.map(renderCard)}
               </NavigationTree>
             );
           }}
         />
-        <NavigationTree aria-label="Personal Agents">
+        <NavigationTree selectedKey={selectedKey} aria-label="Personal Agents">
           {TASK_GROUPS.map((heading) => {
             const rows = normalCards.filter(
               ({ presentation, agent }) =>
@@ -273,12 +277,9 @@ export function PersonalAgentTree({
             );
             if (!rows.length) return null;
             return (
-              <div role="group" aria-label={heading} key={heading}>
-                <p className="task-group__heading" aria-hidden="true">
-                  {heading}
-                </p>
+              <TreeGroup label={heading} key={heading}>
                 {rows.map(renderCard)}
-              </div>
+              </TreeGroup>
             );
           })}
           {selectedRetired ? (
@@ -311,22 +312,18 @@ export function RetiredAgentRow({
   readonly detail: AgentDetail;
   readonly onNavigate: TreeProps['onNavigate'];
 }) {
-  return (
-    <div role="group" aria-label="Retired">
-      <p className="task-group__heading" aria-hidden="true">
-        Retired
-      </p>
-      <TreeRow
-        nodeId={`agent:${detail.id}`}
-        level={1}
-        label={taskTitle(detail)}
-        accessibleLabel={`${taskTitle(detail)}, Retired`}
-        icon={agentSignal('rest', 'Retired', 16)}
-        route={{ kind: 'agent', agentId: detail.id }}
-        selected
-        meta={<span>Shown because you’re viewing it.</span>}
-        onNavigate={onNavigate}
-      />
-    </div>
+  const row = (
+    <TreeRow
+      nodeId={`agent:${detail.id}`}
+      level={1}
+      label={taskTitle(detail)}
+      accessibleLabel={`${taskTitle(detail)}, Retired`}
+      icon={agentSignal('rest', 'Retired', 16)}
+      route={{ kind: 'agent', agentId: detail.id }}
+      selected
+      meta={<span>Shown because you’re viewing it.</span>}
+      onNavigate={onNavigate}
+    />
   );
+  return <TreeGroup label="Retired">{row}</TreeGroup>;
 }

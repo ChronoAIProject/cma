@@ -1,15 +1,83 @@
+import { URL } from 'node:url';
 import js from '@eslint/js';
+import query from '@tanstack/eslint-plugin-query';
+import jsxA11y from 'eslint-plugin-jsx-a11y';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import requireActionHandle, { actionEntries } from './scripts/eslint/require-action-handle.mjs';
+import {
+  migrationRules,
+  migratedDirectoryConfig,
+} from './scripts/eslint/migrated-ui-contracts.mjs';
+import { loadMigrationCoverage } from './scripts/ui-contracts/load.mjs';
 import { noWireEnumInUi } from './scripts/no-wire-enum-in-ui.mjs';
 
 const manualFieldAria = 'JSXAttribute[name.name=/^aria-(invalid|describedby)$/]';
 const fieldBindingMessage = 'Spread the FormField binding onto the validated control.';
+const appSource = 'src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
+const layerSource = (layer) => appSource.replace('src/', `src/${layer}/`);
+const importBoundaries = [
+  {
+    layer: 'ui',
+    restriction: {
+      regex: '^(?:react-aria-components|@react-aria/live-announcer)(?:/|$)',
+      message: 'Use the shared components from src/ui.',
+    },
+  },
+  {
+    layer: 'state',
+    restriction: {
+      regex: '^zustand(?:/|$)',
+      message: 'Use the shared stores from src/state.',
+    },
+  },
+  {
+    layer: 'data',
+    restriction: {
+      regex: '^@tanstack/react-query(?:/|$)',
+      message: 'Use a data-layer adapter from src/data.',
+    },
+  },
+  {
+    layer: 'form',
+    restriction: {
+      regex: '^react-hook-form(?:/|$)',
+      message: 'Use React Hook Form in an approved form owner or shared form adapter.',
+    },
+  },
+];
+const formOwners = [
+  'src/ui/forms/**/*.{ts,tsx}',
+  'src/trigger-publisher/**/*.{ts,tsx}',
+  'src/services/{ChannelEditor.tsx,channelForm/**/*.{ts,tsx}}',
+  'src/connections/{ConnectionWizard*,RepositoryConnectionRepair*,GithubScopeAssessment*}.{ts,tsx}',
+  'src/bots/{BotCreate*,BotPolicy*}.{ts,tsx}',
+  'src/profiles/{AgentProfileEditor*,EditorActions*,Field*,ChoiceGroup*,validation*,pickers/**/*,event-workers/Editor*}.{ts,tsx}',
+  'src/operator/{PlatformSettings*,SettingsFields*,settingsDraft*,settingsEditors*,settingsInventory*,SettingCard*,OwnerPolicyFields*,ValidatedNumberInput*,SpendControls*,SpendField*,SpendPolicyLists*,SpendStatus*,spendAvailability*,spendBudget*,spendValidation*,DefaultProfilePicker*}.{ts,tsx}',
+];
+const queryProviderWiring = ['src/App.tsx', 'src/test/query.tsx'];
+
+function withoutBoundary(layer) {
+  return importBoundaries.filter((boundary) => boundary.layer !== layer);
+}
+
+function restrictImports(files, boundaries) {
+  return {
+    files,
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: boundaries.map(({ restriction }) => restriction) },
+      ],
+    },
+  };
+}
+
 const uiContracts = {
   rules: {
     'no-wire-enum-in-ui': noWireEnumInUi,
+    ...migrationRules,
     'no-local-focus-recovery': {
       meta: {
         type: 'problem',
@@ -45,10 +113,13 @@ const uiContracts = {
   },
 };
 
+const migrationCoverage = loadMigrationCoverage(new URL('./', import.meta.url));
+
 export default tseslint.config(
   { ignores: ['dist', 'node_modules', 'coverage'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  { plugins: { 'ui-contracts': uiContracts } },
   {
     /*
      * Build-time scripts run in node, and the callbacks they hand to a browser
@@ -76,6 +147,41 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
     },
   },
+  ...migrationCoverage.flatMap(({ files, rules }) => [
+    ...(rules.includes('accessibility') ? [{ ...jsxA11y.flatConfigs.recommended, files }] : []),
+    ...migratedDirectoryConfig(files, rules),
+  ]),
+  {
+    files: [layerSource('data')],
+    extends: query.configs['flat/recommended'],
+  },
+  restrictImports([appSource], importBoundaries),
+  // Flat config replaces rule options on overlap, so preserve the other restrictions.
+  ...['ui', 'state', 'data'].map((layer) =>
+    restrictImports([layerSource(layer)], withoutBoundary(layer)),
+  ),
+  restrictImports(formOwners, withoutBoundary('form')),
+  restrictImports(
+    [formOwners[0]],
+    withoutBoundary('form').filter(({ layer }) => layer !== 'ui'),
+  ),
+  // The root and test harness mount the existing query provider.
+  restrictImports(queryProviderWiring, [
+    ...withoutBoundary('data'),
+    {
+      restriction: {
+        regex: '^@tanstack/react-query$',
+        allowImportNames: ['QueryClientProvider'],
+        message: 'Use a data-layer adapter from src/data.',
+      },
+    },
+    {
+      restriction: {
+        regex: '^@tanstack/react-query/',
+        message: 'Use a data-layer adapter from src/data.',
+      },
+    },
+  ]),
   {
     files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep,Placements,ProfilePicker}.tsx'],
     rules: {
@@ -116,7 +222,6 @@ export default tseslint.config(
       'src/shell/ManagerNavigation.tsx',
       'src/shell/NavigationFilters.tsx',
     ],
-    plugins: { 'ui-contracts': uiContracts },
     rules: { 'ui-contracts/no-local-focus-recovery': 'error' },
   },
   {
@@ -130,7 +235,6 @@ export default tseslint.config(
       'src/usage/metrics/MetricSummary.tsx',
     ],
     languageOptions: { parserOptions: { projectService: true } },
-    plugins: { 'ui-contracts': uiContracts },
     rules: { 'ui-contracts/no-wire-enum-in-ui': 'error' },
   },
   {

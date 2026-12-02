@@ -110,14 +110,14 @@ it('uses one persistent polite status for successful filters and keeps focus on 
 
   await chooseOption(user, 'Agent status', 'Starting');
   expect(await screen.findByText('No Agents match this scope and these filters.')).toBe(status);
-  expect(filter).toHaveFocus();
+  await waitFor(() => expect(filter).toHaveFocus());
   await chooseOption(user, 'Agent status', 'Deleted');
   expect(await screen.findByText('Showing 1 Agent on this page.')).toBe(status);
-  expect(filter).toHaveFocus();
+  await waitFor(() => expect(filter).toHaveFocus());
   await chooseOption(user, 'Agent status', 'Needs attention');
   expect(await screen.findByRole('alert')).toBeVisible();
   expect(status).toBeEmptyDOMElement();
-  expect(filter).toHaveFocus();
+  await waitFor(() => expect(filter).toHaveFocus());
 });
 
 it('continues through an empty filtered page, preserves the filter, and opens a retained Agent', async () => {
@@ -147,7 +147,9 @@ it('continues through an empty filtered page, preserves the filter, and opens a 
   expect(queries.at(-1)?.get('channel_active')).toBe('true');
   expect(queries.at(-1)?.get('cursor')).toBe('agt_0');
   expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
-  expect(screen.getByText('Deleted')).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('list', { name: 'Agents in this scope' })).getByText('Deleted'),
+  ).toBeInTheDocument();
   expect(screen.getByText('Linked to a channel')).toBeInTheDocument();
   await user.click(screen.getByRole('link', { name: row.title }));
   expect(navigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_1' });

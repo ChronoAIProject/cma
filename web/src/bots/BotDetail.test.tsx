@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { expect, it, vi } from 'vitest';
@@ -54,7 +55,7 @@ it('shows synthetic test evidence and waits for explicit deletion confirmation a
       return value;
     }),
   });
-  render(<BotDetail client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
+  render(<BotDetail viewer="owner" client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Run synthetic test' }));
   await screen.findByText('Accepted after 42 ms · Provider level L2');
@@ -82,7 +83,7 @@ it('carries the consumer state as a badge beside its title', async () => {
       return value;
     }),
   });
-  render(<BotDetail client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
+  render(<BotDetail viewer="owner" client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
   expect(screen.getByRole('status', { name: 'Loading consumer' })).toBeInTheDocument();
   const header = (await screen.findByRole('heading', { name: bot.name })).closest('header')!;
   expect(within(header).getByText('Active').closest('.badge')).toHaveAttribute(
@@ -102,6 +103,7 @@ it('shows a recorded failure as an error alert', async () => {
   const failed = { ...bot, state: 'failed' as const, failure: 'The channel rejected the key.' };
   render(
     <BotDetail
+      viewer="owner"
       client={botClient({ get: vi.fn(async () => failed) })}
       id={bot.bot_id}
       onNavigate={vi.fn()}
@@ -128,7 +130,7 @@ it('uses explicit disable, enable and rotation actions, with no automatic retry 
     }),
     rotateKeys: vi.fn().mockRejectedValue(new TypeError('connection lost')),
   });
-  render(<BotDetail client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
+  render(<BotDetail viewer="owner" client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Disable consumer' }));
   await user.click(await screen.findByRole('button', { name: 'Enable consumer' }));
@@ -139,4 +141,54 @@ it('uses explicit disable, enable and rotation actions, with no automatic retry 
   await user.click(screen.getByRole('button', { name: 'Refresh status' }));
   expect(client.bots.rotateKeys).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button', { name: 'Rotate keys' })).toBeDisabled();
+});
+
+it('cancels an in-flight observation before publishing an accepted command', async () => {
+  let finishOldRead!: (value: typeof bot) => void;
+  let finishPostCommandRead!: (value: typeof bot) => void;
+  let finishCommand!: (value: typeof bot) => void;
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(bot)
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishOldRead = resolve;
+      }),
+    )
+    .mockReturnValue(
+      new Promise((resolve) => {
+        finishPostCommandRead = resolve;
+      }),
+    );
+  const disable = vi.fn(
+    () =>
+      new Promise<typeof bot>((resolve) => {
+        finishCommand = resolve;
+      }),
+  );
+  render(
+    <BotDetail
+      viewer="owner"
+      client={botClient({ get, disable })}
+      id={bot.bot_id}
+      onNavigate={vi.fn()}
+    />,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Disable consumer' }));
+  await user.click(screen.getByRole('button', { name: 'Refresh status' }));
+  expect(get).toHaveBeenCalledTimes(2);
+  const oldSignal: AbortSignal = get.mock.calls[1]![1].signal;
+
+  const disabled: typeof bot = { ...bot, state: 'disabled' };
+  await act(async () => finishCommand(disabled));
+  expect(oldSignal.aborted).toBe(true);
+  await screen.findByText('Disabled', { exact: true });
+  await act(async () => finishOldRead(bot));
+  expect(screen.queryByText('Active', { exact: true })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Enable consumer' })).toBeDisabled();
+  await act(async () => finishPostCommandRead(disabled));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Enable consumer' })).toBeEnabled(),
+  );
 });

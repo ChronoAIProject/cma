@@ -113,11 +113,21 @@ for (const width of [390, 1600]) {
           await page.keyboard.press('Shift+Tab');
           await expectFocusRing(refresh, name);
         } else if (outcome === 'failure') {
-          await expect(sidebar.getByRole('alert')).toContainText('Channel list unavailable');
+          await expect(sidebar.getByText('Channel list unavailable')).toBeVisible();
+          await expect(
+            page
+              .locator('[data-live-announcer] [aria-live="assertive"]')
+              .getByRole('img', { name: 'Channel list unavailable' }),
+          ).toHaveCount(1);
           await expect(sidebar.getByRole('treeitem')).toHaveCount(1);
         } else {
           await expect(sidebar.getByText('No channels yet.')).toBeVisible();
-          await expect(sidebar.getByRole('alert')).toHaveCount(0);
+          await expect(sidebar.getByText('Channel list unavailable')).toHaveCount(0);
+          await expect(
+            page
+              .locator('[data-live-announcer] [aria-live="polite"]')
+              .getByRole('img', { name: 'No channels yet.' }),
+          ).toHaveCount(1);
         }
       }
       expect(reads).toBe(3);
