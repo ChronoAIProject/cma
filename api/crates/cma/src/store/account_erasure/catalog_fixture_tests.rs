@@ -73,6 +73,12 @@ fn fixtures(subject: &str, suffix: &str) -> Vec<(&'static str, Document)> {
     ] {
         rows.push((collection, doc! {"_id":&id,"owner":subject}));
     }
+    rows.push((
+        "agent_legacy_answer_proofs_v1",
+        doc! {"_id":format!("incarnation-{suffix}:7"),"owner":subject,
+        "answer":{"seq":7_i64,"digest":"a".repeat(64)},
+        "phase":{"state":"prefix","before":6_i64}},
+    ));
     // Profile revisions intentionally carry no owner: only their parent profile ID.
     for (profiles, revisions, prefix) in [
         ("agent_profiles", "agent_profile_revisions", "ap"),
