@@ -38,12 +38,11 @@ export function PrivacyExportDialog({
         if (request.signal.aborted) return;
         morePending.current = false;
         setPage((previous) =>
-          result.agents.length === 0 && cursor !== undefined && previous
-            ? { ...result, agents: previous.agents }
+          cursor !== undefined && previous
+            ? { ...result, agents: [...previous.agents, ...result.agents] }
             : result,
         );
-        if (result.agents.length > 0 || cursor === undefined)
-          setSelected(result.agents[0]?.id ?? '');
+        if (cursor === undefined) setSelected(result.agents[0]?.id ?? '');
         setLoading(false);
       },
       () => {

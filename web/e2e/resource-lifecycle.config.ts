@@ -35,6 +35,7 @@ export default defineConfig({
     'parked-task-deletion.check.ts',
     'home-navigation-simplification.check.ts',
     'retired-agent.check.ts',
+    'dialog-focus.check.ts',
   ],
   workers: 1,
   retries: 0,

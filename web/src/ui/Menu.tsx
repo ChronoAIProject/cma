@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { MenuRow } from './MenuRow';
 import { Input } from './Input';
@@ -128,6 +128,7 @@ interface MenuProps {
   readonly matchAnchorWidth?: boolean;
   /** The list's accessible name. */
   readonly label?: string;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 export function Menu({
@@ -146,6 +147,7 @@ export function Menu({
   placement,
   matchAnchorWidth = false,
   label,
+  returnFocusRef,
   search,
   footer,
 }: MenuProps) {
@@ -223,7 +225,7 @@ export function Menu({
     panelRef: listRef,
     active: interactive,
     onClose,
-    returnTo: () => rootRef.current?.querySelector('button') ?? null,
+    returnTo: () => returnFocusRef?.current ?? rootRef.current?.querySelector('button') ?? null,
   });
 
   useEffect(() => {

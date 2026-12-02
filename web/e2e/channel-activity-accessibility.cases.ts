@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { ActivityPage } from '../src/services/useChannelActivity';
-import { receipt, responseConsumer, setupActivity } from './redesign-channel.fixture';
+import { activityPage, receipt, responseConsumer, setupActivity } from './redesign-channel.fixture';
 
 function multiRowActivityPage(): ActivityPage {
   const sameTimestamp = '2026-11-22T02:24:01Z';
@@ -97,6 +97,60 @@ function multiRowActivityPage(): ActivityPage {
 }
 
 export function registerChannelActivityAccessibilityCases() {
+  for (const width of [390, 1600]) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`LOCAL Activity announces the history boundary at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }, info) => {
+        await page.setViewportSize({ width, height: 900 });
+        const { state, view, boundary, browserErrors } = await setupActivity(page, baseURL!, theme);
+        const history = view.getByRole('status', { name: 'Activity history boundary' });
+        const refresh = view.getByRole('button', { name: 'Refresh activity' });
+        const end = 'End of available activity. Activity is retained for up to 7 days.';
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await expect(history).toHaveText(end);
+        await expect(history).toMatchAriaSnapshot(`
+          - status "Activity history boundary": ${end}
+        `);
+        await history.scrollIntoViewIfNeeded();
+        await expect(history).toBeInViewport({ ratio: 1 });
+        expect(
+          await history.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        ).toBe(true);
+        await history.screenshot({ path: info.outputPath('activity-history-boundary.png') });
+
+        state.snapshot = { ...activityPage(), has_more: true };
+        let resume!: () => void;
+        state.hold = new Promise<void>((resolve) => {
+          resume = resolve;
+        });
+        await refresh.click();
+        try {
+          await expect(refresh).toBeDisabled();
+          await expect(history).toHaveText(end);
+          const details = view.getByLabel(/^Event details for event/);
+          await details.focus();
+          resume();
+          state.hold = undefined;
+          await expect(history).toHaveText('Earlier activity is unavailable in this view.');
+          await expect(details).toBeFocused();
+          await page.keyboard.press('Enter');
+          await expect(details.locator('..')).toHaveAttribute('open', '');
+        } finally {
+          resume();
+        }
+
+        state.snapshot = { ...activityPage(), items: [] };
+        await refresh.click();
+        await expect(history).toHaveText('No events recorded in the last 7 days.');
+        expect(state.writes).toEqual([]);
+        expect(boundary.writes).toEqual([]);
+        expect(browserErrors).toEqual([]);
+      });
+    }
+  }
+
   test('LOCAL Activity detail disclosures expose unique accessible names and expand independently', async ({
     page,
     baseURL,

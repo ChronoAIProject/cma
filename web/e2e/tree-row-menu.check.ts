@@ -139,9 +139,11 @@ for (const touch of [true, false]) {
       await expect(button).toBeFocused();
       await row.focus();
       await page.keyboard.press('Tab');
-      await expect(button).toBeFocused();
+      await expect(row.locator(':focus')).toHaveCount(0);
+      await page.keyboard.press('Shift+Tab');
+      await expect(row).toBeFocused();
+      await page.keyboard.press('Shift+F10');
       await visibleButton(button);
-      await page.keyboard.press('Enter');
       await expect(menu.getByRole('menuitem', { name: 'Stop', exact: true })).toBeFocused();
       await page.keyboard.press('Enter');
       const confirmation = page.getByRole('dialog', { name: 'Stop Agent', exact: true });
