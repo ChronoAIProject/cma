@@ -47,6 +47,7 @@ impl AgentControlStore for MongoSandboxStore {
     }
 }
 
+#[cfg(test)]
 pub(super) fn plan_stop(
     current: Agent,
     request: &AgentStopRequest,
@@ -76,6 +77,7 @@ pub(super) fn plan_stop(
     Ok(AgentControlResult::Scheduled(next))
 }
 
+#[cfg(test)]
 pub(super) fn plan_delete(
     current: Agent,
     request: &AgentDeleteRequest,
@@ -100,6 +102,7 @@ pub(super) fn plan_delete(
     Ok(AgentControlResult::Scheduled(next))
 }
 
+#[cfg(test)]
 fn require_exact_target(
     agent: &Agent,
     target: &AgentControlTarget,
