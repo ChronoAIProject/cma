@@ -11,6 +11,7 @@ import { useSettingsEditor, type SettingsEditorAdapter } from './useSettingsEdit
 import { unconfirmedSettingsWarning, useUnconfirmedSettings } from './useUnconfirmedSettings';
 import { parsePreferencesIntentBody } from './settingsIntent';
 import { agentTransportJournal } from './transport/journal';
+import { tabStorage } from '../state/persisted';
 import './AgentPreferencesDialog.css';
 
 interface AgentPreferencesProps {
@@ -58,7 +59,7 @@ function PreferencesForm({
       retention: viewerId
         ? {
             journal: () => {
-              const journal = agentTransportJournal(sessionStorage, viewerId, agentId);
+              const journal = agentTransportJournal(tabStorage(), viewerId, agentId);
               return mode === 'prompt'
                 ? journal.promptSettingsIntent()
                 : journal.settingsIntent('rename', (value) =>

@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { toneDot } from '../ui/Badge';
 import { statusLabel, statusTone } from '../vocabulary/status';
@@ -108,7 +109,7 @@ export function keyboardNavigation(event: KeyboardEvent<HTMLDivElement>) {
   const at = rows.indexOf(row);
   const move = (index: number) => {
     event.preventDefault();
-    rows[index]?.focus();
+    focusTarget(rows[index]);
   };
   if (event.key === 'ArrowDown') move(at + 1);
   else if (event.key === 'ArrowUp') move(at - 1);
@@ -117,13 +118,13 @@ export function keyboardNavigation(event: KeyboardEvent<HTMLDivElement>) {
   else if (event.key === 'ArrowRight') {
     const disclosure = row.querySelector<HTMLButtonElement>('.tree-row__disclosure');
     if (row.getAttribute('aria-expanded') === 'false') disclosure?.click();
-    else rows.find((candidate) => candidate.dataset.parentId === row.dataset.nodeId)?.focus();
+    else focusTarget(rows.find((candidate) => candidate.dataset.parentId === row.dataset.nodeId));
     event.preventDefault();
   } else if (event.key === 'ArrowLeft') {
     if (row.getAttribute('aria-expanded') === 'true') {
       row.querySelector<HTMLButtonElement>('.tree-row__disclosure')?.click();
     } else {
-      rows.find((candidate) => candidate.dataset.nodeId === row.dataset.parentId)?.focus();
+      focusTarget(rows.find((candidate) => candidate.dataset.nodeId === row.dataset.parentId));
     }
     event.preventDefault();
   } else if (event.key === 'Enter' || event.key === ' ') {

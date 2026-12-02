@@ -69,22 +69,22 @@ export function CommandMenu({
   readonly commands: readonly Command[];
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const [pending, setPending] = useState<{ command: Command; dialog: Element }>();
-  const [previousOpen, setPreviousOpen] = useState(open);
-  if (previousOpen !== open) {
-    setPreviousOpen(open);
-    if (open) setPending(undefined);
-  }
+  const navigationRef = useRef<{ command: Command; dialog: Element } | undefined>(undefined);
 
   useEffect(() => {
-    if (open || !pending) return;
+    if (open) {
+      navigationRef.current = undefined;
+      return;
+    }
+    const pending = navigationRef.current;
+    if (!pending) return;
     let frame: number | undefined;
     const afterExit = () => {
       if (pending.dialog.isConnected) return;
       observer.disconnect();
       // React Aria restores focus on the next frame after removing its focus scope.
       frame = requestAnimationFrame(() => {
-        setPending(undefined);
+        navigationRef.current = undefined;
         pending.command.run();
       });
     };
@@ -95,7 +95,7 @@ export function CommandMenu({
       observer.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [open, pending]);
+  }, [open]);
 
   return (
     <Modal open={open} onClose={onClose} title="Command menu" headless placement="command-menu">
@@ -104,7 +104,7 @@ export function CommandMenu({
         inputRef={input}
         onChoose={(command) => {
           const dialog = input.current?.closest('[role="dialog"]');
-          if (command.navigates && dialog) setPending({ command, dialog });
+          if (command.navigates && dialog) navigationRef.current = { command, dialog };
           onClose();
           if (!command.navigates || !dialog) command.run();
         }}

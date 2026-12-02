@@ -1,3 +1,4 @@
+import { tabStorage } from './persisted';
 import { draftCountLimit, draftStorageLimit, draftTextLimit } from '../agent/draftStorage';
 import { preparationDraftPrefix, requirePreparationDraftOwner } from './preparationDraftIdentity';
 
@@ -91,7 +92,7 @@ export function parsePreparationDraft(
 }
 export function readPreparationDraft(
   scope: PreparationDraftScope,
-  storage: Storage = sessionStorage,
+  storage: Storage = tabStorage(),
 ) {
   requirePreparationDraftOwner(scope.owner, storage);
   const raw = storage.getItem(preparationDraftKey(scope));
@@ -112,7 +113,7 @@ export function savePreparationDraft(
   expected: PreparationDraftRecord | undefined,
   text: string,
   binding = expected?.binding,
-  storage: Storage = sessionStorage,
+  storage: Storage = tabStorage(),
 ) {
   compare(scope, expected, storage);
   if (expected?.binding && !samePreparationBinding(expected.binding, binding))
@@ -146,7 +147,7 @@ export function savePreparationDraft(
 export function removePreparationDraft(
   scope: PreparationDraftScope,
   expected: PreparationDraftRecord,
-  storage: Storage = sessionStorage,
+  storage: Storage = tabStorage(),
 ) {
   compare(scope, expected, storage);
   storage.removeItem(preparationDraftKey(scope));
@@ -157,7 +158,7 @@ export function removePreparationDraft(
 export function preparationDraftsForAgent(
   owner: string,
   agentId: string,
-  storage: Storage = sessionStorage,
+  storage: Storage = tabStorage(),
 ) {
   requirePreparationDraftOwner(owner, storage);
   const result: PreparationDraftRecord[] = [];

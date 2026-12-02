@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../../api-client/cancellation';
 import { useEffect, useRef } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import type { CommandOptions } from '../../api/client';
@@ -35,7 +36,7 @@ export function useDocumentRequest(client: DocumentsClient, ...scope: (string | 
   return {
     begin() {
       if (active.current || !ready || signal?.aborted) return undefined;
-      const controller = new AbortController();
+      const controller = createRequestCancellation();
       active.current = controller;
       return {
         signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,

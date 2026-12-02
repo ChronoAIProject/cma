@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { FileExplorer } from './FileExplorer';
 import { changedFiles } from '../fileChanges';
+import { ChangedFiles } from './ChangedFiles';
+import type { AgentFileEntry, AgentFilesClient } from '../../api/agentFiles';
 
 it('exposes nested changes before expansion, marks ancestors, and opens the authorized file', async () => {
   const file = {
@@ -90,4 +92,48 @@ it('keeps unknown counts unknown when exact edits later touch the same file', ()
     },
   ]);
   expect(changes.get('a')).toEqual({ path: 'a', added: undefined, removed: undefined });
+});
+
+it('cancels an inactive changed-file lookup and ignores its late result', async () => {
+  const file: AgentFileEntry = {
+    path: 'src/app.js',
+    name: 'app.js',
+    kind: 'file',
+    size_bytes: 8,
+    hidden: false,
+  };
+  let finish!: (files: AgentFileEntry[]) => void;
+  let signal: AbortSignal | undefined;
+  const list = vi
+    .fn<AgentFilesClient['list']>()
+    .mockImplementationOnce((_agent, _path, options) => {
+      signal = options?.signal;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+  list.mockResolvedValue([file]);
+  const onSelect = vi.fn();
+  const onError = vi.fn();
+  const props = {
+    changes: new Map([[file.path, { path: file.path, added: 1 }]]),
+    directory: '',
+    client: { list, read: vi.fn(), download: vi.fn(), write: vi.fn(), remove: vi.fn() },
+    agentId: 'agent',
+    busy: false,
+    onSelect,
+    onError,
+  };
+  const { rerender } = render(<ChangedFiles {...props} active />);
+  const open = () => screen.getByRole('button', { name: 'Open changed file src/app.js' });
+  fireEvent.click(open());
+  expect(open()).toBeDisabled();
+  rerender(<ChangedFiles {...props} active={false} />);
+  expect(signal?.aborted).toBe(true);
+
+  rerender(<ChangedFiles {...props} active />);
+  await act(async () => fireEvent.click(open()));
+  await act(async () => finish([file]));
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(file);
+  expect(onError).not.toHaveBeenCalled();
 });

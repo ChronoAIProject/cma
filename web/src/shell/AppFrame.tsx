@@ -1,3 +1,5 @@
+import { subscribeToPageFocus } from '../data/pageFocus';
+import { focusTarget } from '../ui/focus';
 import { DragHandle } from './ColumnDragHandle';
 import { SidebarContext } from './sidebarContext';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
@@ -191,12 +193,12 @@ export function AppFrame({
     // avoids a stale desktop-width frame clipped inside a narrowed viewport.
     window.addEventListener('resize', measureNow);
     window.addEventListener('focus', measureOnForeground);
-    document.addEventListener('visibilitychange', measureOnForeground);
+    const unsubscribe = subscribeToPageFocus(measureOnForeground);
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', measureNow);
       window.removeEventListener('focus', measureOnForeground);
-      document.removeEventListener('visibilitychange', measureOnForeground);
+      unsubscribe();
       cancelScheduledMeasure();
     };
   }, []);
@@ -344,7 +346,7 @@ export function AppFrame({
           event.preventDefault();
           // Commit the drawer close and its focus restoration before entering main.
           if (sidebarOverlay) flushSync(toggleSidebar);
-          main.focus();
+          focusTarget(main);
         }}
       >
         Skip to main content
