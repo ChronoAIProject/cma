@@ -23,6 +23,35 @@ function Harness({ search, onClose = vi.fn() }: { search: Search; onClose?: () =
 }
 
 describe('ShareRecipientSearch keyboard behavior', () => {
+  it('cancels a superseded lookup and announces the current result in the same region', async () => {
+    let resolveOld!: (items: readonly Person[]) => void;
+    const search = vi
+      .fn<Search>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([]);
+    const actor = userEvent.setup();
+    render(<Harness search={search} />);
+    const input = screen.getByRole('combobox', { name: 'Find share recipients' });
+    await actor.type(input, 'ex');
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('Finding people…');
+    await waitFor(() => expect(search).toHaveBeenCalledOnce());
+    const oldSignal = search.mock.calls[0]?.[1];
+    expect(oldSignal?.aborted).toBe(false);
+
+    await actor.type(input, 'a');
+    expect(oldSignal?.aborted).toBe(true);
+    await act(async () => resolveOld(people));
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+    await waitFor(() => expect(status).toHaveTextContent('No matching people.'));
+    expect(screen.getByRole('status')).toBe(status);
+  });
+
   it('selects once, keeps input focus, skips disabled identities and recovers Remove focus', async () => {
     const search = vi.fn<Search>().mockResolvedValue(people);
     const actor = userEvent.setup();

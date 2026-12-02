@@ -1,4 +1,5 @@
 import { Children, createContext, useContext, type ReactNode } from 'react';
+import { AsyncStatus } from './AsyncStatus';
 import { Skeleton } from './Skeleton';
 import { Button } from './Button';
 import { revealHorizontalItem } from './revealHorizontalItem';
@@ -133,9 +134,9 @@ export function Table({
         </tbody>
       </table>
       {loading ? (
-        <p className="sr-only" role="status">
+        <AsyncStatus as="p" live="polite" className="sr-only">
           {loadingLabel ?? `Loading ${label}`}
-        </p>
+        </AsyncStatus>
       ) : null}
     </div>
   );
