@@ -182,7 +182,29 @@ pub(super) async fn qualify_offline_delete<'a>(
         .map_err(|error| offline_error(error, workspace_control))
 }
 
-pub(super) async fn settle_offline_delete(
+pub(super) fn settle_offline_delete<'a>(
+    store: &'a MongoSandboxStore,
+    scope: &'a mut TransactionScope<'_>,
+    agent: &'a Agent,
+    lease: &'a ActiveOpLease,
+    finality: delete::ChildDeleteFinality<'a>,
+    at: &'a str,
+    workspace_control: bool,
+) -> BoxFuture<'a, Result<(Agent, RecordedRestart), ApplyError>> {
+    // Agent control admission still owns the transaction when Delete publishes
+    // its retained history. Keep the settlement future off that caller's stack.
+    Box::pin(apply_offline_delete(
+        store,
+        scope,
+        agent,
+        lease,
+        finality,
+        at,
+        workspace_control,
+    ))
+}
+
+async fn apply_offline_delete(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
     agent: &Agent,

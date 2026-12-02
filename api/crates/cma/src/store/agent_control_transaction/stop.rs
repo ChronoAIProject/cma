@@ -11,6 +11,7 @@ use crate::store::agent_log_segments::{
 };
 use crate::store::sandbox_mongo::record_bson;
 use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     lifecycle::{
         admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
@@ -89,7 +90,25 @@ pub(super) async fn schedule(
     Err(AgentControlStoreError::Conflict)
 }
 
-async fn admit_control(
+fn admit_control<'a>(
+    store: &'a MongoSandboxStore,
+    operation: &'a ControlOperation,
+    scope: &'a mut TransactionScope<'_>,
+    current: ControlSnapshot,
+    workspace_control: bool,
+) -> BoxFuture<'a, Result<(AgentControlResult, Vec<RecordedRestart>), ApplyError>> {
+    // Construct the control future outside its callers' poll frames. An
+    // offline Delete can publish Agent history within Workspace removal.
+    Box::pin(apply_control(
+        store,
+        operation,
+        scope,
+        current,
+        workspace_control,
+    ))
+}
+
+async fn apply_control(
     store: &MongoSandboxStore,
     operation: &ControlOperation,
     scope: &mut TransactionScope<'_>,
