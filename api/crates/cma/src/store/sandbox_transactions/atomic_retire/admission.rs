@@ -10,6 +10,7 @@ use crate::store::native_retirement_action::{
     advance_past_migrated_debt, seal_children_and_inventory, slot_release_origin,
     RetirementInventory,
 };
+use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 
 pub(in crate::store) struct PendingSeal {
     previous: Document,
@@ -111,7 +112,7 @@ pub(in crate::store) async fn prepare_seal(
             doc! { "_id": request.owner.as_str() },
             doc! {
                 "$inc": { "fence": 1_i64 },
-                "$setOnInsert": { "document_schema_version": super::DOCUMENT_SCHEMA_VERSION },
+                "$setOnInsert": { "document_schema_version": DOCUMENT_SCHEMA_VERSION },
             },
         )
         .upsert(true)
