@@ -119,7 +119,7 @@ it.each([
       'Failed',
       'Status unavailable',
     ]);
-    await user.click(screen.getByRole('menuitemradio', { name: /^Paused$/ }));
+    await user.click(screen.getByRole('option', { name: /^Paused$/ }));
     await waitFor(() => expect(queries.at(-1)?.get('task_status')).toBe('paused'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
@@ -345,7 +345,7 @@ it.each(['{Enter}', ' '])(
 
     const statusPicker = screen.getByRole('button', { name: 'Sandbox status filter' });
     const clear = screen.getByRole('button', { name: 'Clear filters' });
-    expect(statusPicker).toHaveFocus();
+    await waitFor(() => expect(statusPicker).toHaveFocus());
     await user.tab();
     expect(clear).toHaveFocus();
 
@@ -361,7 +361,7 @@ it.each(['{Enter}', ' '])(
     expect(screen.getByRole('button', { name: 'Navigation scope' })).toHaveTextContent('Personal');
     expect(statusPicker).toHaveTextContent('All statuses');
     expect(document.activeElement).not.toBe(document.body);
-    expect(statusPicker).toHaveFocus();
+    await waitFor(() => expect(statusPicker).toHaveFocus());
   },
 );
 
@@ -373,7 +373,7 @@ it('keeps keyboard focus on the Tasks status filter when Clear filters unmounts 
 
   const statusPicker = screen.getByRole('button', { name: 'Agent status filter' });
   const clear = screen.getByRole('button', { name: 'Clear filters' });
-  expect(statusPicker).toHaveFocus();
+  await waitFor(() => expect(statusPicker).toHaveFocus());
   await user.tab();
   expect(clear).toHaveFocus();
 
@@ -385,5 +385,5 @@ it('keeps keyboard focus on the Tasks status filter when Clear filters unmounts 
   expect(screen.getByRole('group', { name: 'Navigation filters' })).toBeVisible();
   expect(statusPicker).toHaveTextContent('All statuses');
   expect(document.activeElement).not.toBe(document.body);
-  expect(statusPicker).toHaveFocus();
+  await waitFor(() => expect(statusPicker).toHaveFocus());
 });

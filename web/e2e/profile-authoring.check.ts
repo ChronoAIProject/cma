@@ -144,10 +144,10 @@ for (const viewport of [
     await version.scrollIntoViewIfNeeded();
     await layout(page);
     await version.click();
-    await expect(page.getByRole('menuitemradio', { name: '1.1' })).toBeVisible();
+    await expect(page.getByRole('option', { name: '1.1' })).toBeVisible();
     await layout(page);
     await page.screenshot({ path: info.outputPath('release-menu.png'), fullPage: true });
-    await page.getByRole('menuitemradio', { name: '1.1' }).click();
+    await page.getByRole('option', { name: '1.1' }).click();
     await expect(version).toHaveText('1.1');
     await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Pinned research');
     await page.goto('/profiles/sandbox-profiles/new');

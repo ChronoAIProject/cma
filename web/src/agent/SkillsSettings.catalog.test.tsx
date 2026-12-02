@@ -262,7 +262,7 @@ it('retains search and a chosen version across catalog page failure and retry', 
   const picker = await screen.findByRole('button', { name: 'Version for TypeScript' });
   await waitFor(() => expect(picker).toBeEnabled());
   await userEvent.click(picker);
-  await userEvent.click(screen.getByRole('menuitemradio', { name: '1.1' }));
+  await userEvent.click(screen.getByRole('option', { name: '1.1' }));
   f.search.mockRejectedValueOnce(new ApiError(503, privateBody));
   await userEvent.click(screen.getByRole('button', { name: 'More Ornn skills' }));
   expect(

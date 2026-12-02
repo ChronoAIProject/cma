@@ -102,7 +102,7 @@ it('uses distinct Channel HMAC and Agent provider credential groups for managed 
   fireEvent.click(screen.getByLabelText('Use an existing CMA-managed Telegram connection'));
   await screen.findByText(/No saved CMA connections/);
   fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Result webhook' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Result webhook' }));
 
   expect(screen.queryByRole('group', { name: 'Private credentials' })).not.toBeInTheDocument();
   expect(screen.queryByRole('group', { name: 'Producer credentials' })).not.toBeInTheDocument();
@@ -120,7 +120,7 @@ it('keeps credential group names unique when combining direct and HMAC producers
   render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
 
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Direct Telegram bot' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Direct Telegram bot' }));
   fireEvent.click(screen.getByRole('button', { name: 'Add producer' }));
 
   expect(screen.queryByRole('group', { name: 'Private credentials' })).not.toBeInTheDocument();

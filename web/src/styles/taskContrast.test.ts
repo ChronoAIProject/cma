@@ -98,9 +98,9 @@ it('uses primary text and selected weight without link styling for menu choices 
   const menu = readFileSync('src/ui/Menu.css', 'utf8');
   const sidebar = readFileSync('src/shell/Sidebar.css', 'utf8');
   expect(menu).toMatch(
-    /\.menu__choice\[aria-checked='true'\]\s*\{[^}]*color: var\(--dsw-alias-label-primary\)[^}]*font-weight: 600/,
+    /\.menu__choice\[data-selected\]\s*\{[^}]*color: var\(--dsw-alias-label-primary\)[^}]*font-weight: 600/,
   );
-  const selectedChoice = /\.menu__choice\[aria-checked='true'\]\s*\{([^}]*)\}/.exec(menu)?.[1];
+  const selectedChoice = /\.menu__choice\[data-selected\]\s*\{([^}]*)\}/.exec(menu)?.[1];
   expect(selectedChoice).not.toMatch(/text-decoration/);
   expect(sidebar).toMatch(
     /\.sidebar__link\[aria-current='page'\]\s*\{[^}]*color: var\(--dsw-alias-label-primary\)/,

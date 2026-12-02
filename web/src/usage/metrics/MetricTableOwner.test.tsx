@@ -23,10 +23,10 @@ it('keeps owner ranking and loaded totals while inventory pages and sorts change
   const view = render(<MetricTable {...props} />);
   const actor = userEvent.setup();
   await actor.click(screen.getByRole('button', { name: 'Allocation chart grouping' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'By owner' }));
+  await actor.click(screen.getByRole('option', { name: 'By owner' }));
   await screen.findByText(/1 of 1 owners · largest allocation first/);
   await actor.click(screen.getByRole('button', { name: 'Owners shown' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'All' }));
+  await actor.click(screen.getByRole('option', { name: 'All' }));
   await actor.click(screen.getByRole('button', { name: 'Next usage page' }));
   await waitFor(() =>
     expect(api.sandboxes).toHaveBeenLastCalledWith(

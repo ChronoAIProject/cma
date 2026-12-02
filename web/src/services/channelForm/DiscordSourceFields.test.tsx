@@ -143,10 +143,8 @@ it('exposes a direct Discord producer choice separately from NyxID and a passwor
   expect(token).toHaveAttribute('type', 'password');
   expect(token).toHaveValue('');
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  expect(screen.getByRole('menuitemradio', { name: 'Direct Discord bot' })).toBeInTheDocument();
-  expect(
-    screen.getByRole('menuitemradio', { name: 'NyxID messaging connection' }),
-  ).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'Direct Discord bot' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'NyxID messaging connection' })).toBeInTheDocument();
 });
 it('sends token replacement once, clears it after success, and displays capacity refusal', async () => {
   const saved = {

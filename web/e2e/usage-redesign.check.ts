@@ -213,7 +213,7 @@ for (const admin of [false, true]) {
       history.getByText(/Missing intervals are excluded.*does not mean zero/),
     ).toBeVisible();
     await surface.getByRole('button', { name: 'Usage time range' }).click();
-    await page.getByRole('menuitemradio', { name: 'Last 7 days', exact: true }).click();
+    await page.getByRole('option', { name: 'Last 7 days', exact: true }).click();
     await surface.getByRole('button', { name: 'Apply usage filters' }).click();
     await assertHistory(
       'Coverage unverified',

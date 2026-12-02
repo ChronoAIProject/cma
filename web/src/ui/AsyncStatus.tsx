@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import { announce } from '@react-aria/live-announcer';
 
 interface AsyncStatusProps {
-  readonly kind: 'loading' | 'error' | 'empty';
+  readonly kind: 'loading' | 'error' | 'empty' | 'refresh' | 'complete';
   readonly message: string;
   readonly className?: string;
   readonly as?: 'p' | 'span';

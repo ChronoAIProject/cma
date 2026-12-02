@@ -116,11 +116,11 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
       .getByRole('button', { name: 'Event tools', exact: true }),
   ).toBeVisible();
   const toolNavigation = page.getByRole('navigation', { name: 'Configuration sections' });
-  const toolPanel = page.locator('.modal:not([hidden]) .channel-inspector');
+  const toolPanel = page.locator('.react-aria-ModalOverlay:not([inert]) .channel-inspector');
   const connectedAgents = page.getByRole('group', { name: 'Connected agents', exact: true });
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.emulateMedia({ reducedMotion });
-    await expect(page.locator('.modal:not([hidden])')).toHaveCSS('opacity', '1');
+    await expect(page.locator('.react-aria-ModalOverlay:not([inert])')).toHaveCSS('opacity', '1');
     await toolNavigation.getByRole('button', { name: 'Connected agents' }).click();
     // Exercise the real browser's clamped last destination: its heading cannot
     // align with the scroll-spy's top threshold even after scrolling finishes.
@@ -170,7 +170,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.setViewportSize({ width: 1600, height: 5000 });
   await map.getByRole('button', { name: /^Toolsets: Event tools/ }).click();
-  await expect(page.locator('.modal:not([hidden])')).toHaveCSS('opacity', '1');
+  await expect(page.locator('.react-aria-ModalOverlay:not([inert])')).toHaveCSS('opacity', '1');
   await expect
     .poll(() => toolPanel.evaluate((panel) => panel.scrollHeight <= panel.clientHeight + 1))
     .toBe(true);
