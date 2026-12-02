@@ -1,6 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { needsNavigationConfirmation, releaseNavigationGuard } from '../routing/navigationGuard';
+import {
+  needsNavigationConfirmation,
+  registerNavigationGuard,
+  releaseNavigationGuard,
+} from '../routing/navigationGuard';
 import { clearPersistedOnSignOut } from '../state/persisted';
 import { draft } from './fixtures';
 import { useWizardForm } from './wizardForm';
@@ -49,6 +53,35 @@ it('clears submitted drafts and stores the next edit against the saved revision'
   const second = renderHook(() => useWizardForm('fixture-owner', updated, {}, 0));
   await waitFor(() => expect(second.result.current.content.presentation.title).toBe('Later edit'));
 });
+
+it.each(['save', 'discard'] as const)(
+  'releases only the Trigger navigation guard after %s',
+  (operation) => {
+    const otherTarget = { url: '/other-editor', state: null };
+    const triggerTarget = { url: '/trigger-list', state: null };
+    const unregister = registerNavigationGuard({
+      leaves: (target) => target.url === otherTarget.url,
+      showConfirmation: () => {},
+    });
+    const { result } = renderHook(() => useWizardForm('fixture-owner', draft, {}, 0));
+    act(() => {
+      result.current.form.setValue('content.presentation.title', 'Dirty Trigger', {
+        shouldDirty: true,
+      });
+    });
+    expect(needsNavigationConfirmation(triggerTarget)).toBe(true);
+    expect(needsNavigationConfirmation(otherTarget)).toBe(true);
+    act(() => {
+      if (operation === 'save')
+        result.current.resetSaved({ ...draft, draft_version: draft.draft_version + 1 });
+      else result.current.discardDraft();
+    });
+    expect(needsNavigationConfirmation(triggerTarget)).toBe(false);
+    expect(needsNavigationConfirmation(otherTarget)).toBe(true);
+    unregister();
+    expect(needsNavigationConfirmation(otherTarget)).toBe(false);
+  },
+);
 
 it('validates the content step independently and reports all fields in the second quick message', () => {
   const { result } = renderHook(() => useWizardForm('fixture-owner', undefined, {}, 0));
