@@ -9,13 +9,11 @@ mod config;
 mod execute;
 
 use layer2_core::agent_ownership::ScopedCursor;
-#[cfg(test)]
-use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkspaceLifecycleStore};
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, Workspace, WorkspaceSource, WorkspaceStatus,
 };
-use layer2_core::WorkspaceId;
+use layer2_core::{rfc3339_at, WorkspaceId};
 use layer3_adapter::{
     RuntimeHandle, SandboxAdapter, WorkspaceRequest, WorkspaceSetupRequest,
     WorkspaceSource as RuntimeWorkspaceSource,

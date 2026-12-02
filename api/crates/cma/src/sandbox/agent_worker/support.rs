@@ -1,5 +1,6 @@
 use layer2_core::sandbox::store::{
     AgentSkillResultGuard, AgentWorkPublicationLineage, AgentWorkPublicationParents,
+    SandboxStoreError,
 };
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 #[cfg(test)]
