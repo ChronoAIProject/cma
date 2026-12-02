@@ -69,6 +69,7 @@ it('protects path and query changes while allowing movement within the page', as
   await user.click(within(confirm).getByRole('button', { name: 'Stay' }));
 
   await user.click(screen.getByRole('button', { name: 'Save profile' }));
+  expect(blocksReload()).toBe(false);
   act(() => requestNavigation({ url: '/another-page', state: null }, leave));
   expect(leave).toHaveBeenCalledTimes(2);
 });

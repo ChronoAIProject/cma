@@ -31,13 +31,16 @@ it('protects existing edits, retains hidden drafts and lets the user confirm nav
   expect(proceed).not.toHaveBeenCalled();
   expect(name).toHaveValue('Unsubmitted channel name');
   rerender(view(false));
-  expect(needsNavigationConfirmation(destination)).toBe(false);
-  expect(reloadBlocked()).toBe(false);
-  rerender(view(true));
+  expect(needsNavigationConfirmation(destination)).toBe(true);
+  expect(reloadBlocked()).toBe(true);
   expect(name).toHaveValue('Unsubmitted channel name');
   act(() => requestNavigation(destination, proceed));
   fireEvent.click(screen.getByRole('button', { name: 'Leave without saving' }));
   expect(proceed).toHaveBeenCalledOnce();
+  expect(needsNavigationConfirmation(destination)).toBe(false);
+  expect(reloadBlocked()).toBe(false);
+  rerender(view(true));
+  expect(needsNavigationConfirmation(destination)).toBe(true);
   expect(sessionStorage.length).toBe(0);
 });
 

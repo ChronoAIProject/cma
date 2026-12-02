@@ -7,6 +7,7 @@ import { useOriginalRequestRead } from './agentAuxiliary/originalRequest';
 import { useBrowserControlPolling } from './agentDetails/browserControlPolling';
 import { useBrowserObservation } from './agentDetails/browserObservation';
 import { useBootstrapRead } from './bootstrapRead';
+import { useProfilePages as usePickerPages } from './profileReads';
 import { useProfilePages, useProfileRead } from './profiles/queries';
 import { QueryAuthorityEpoch, QueryIdentityReady } from './queryIdentity';
 import { useRetainedHistory } from './retainedAgentHistory';
@@ -54,6 +55,12 @@ const protectedReads = [
     name: 'profile list',
     useRead: () => {
       useProfilePages(client, ['owned'], list);
+    },
+  },
+  {
+    name: 'profile picker',
+    useRead: (viewerId: string) => {
+      usePickerPages(viewerId, client, ['owned'], list);
     },
   },
   {

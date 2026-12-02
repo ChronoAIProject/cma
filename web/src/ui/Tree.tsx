@@ -30,6 +30,7 @@ const nestedRenderer: CollectionRenderer = {
 };
 
 export function Tree({
+  'aria-busy': busy,
   children,
   expandedKeys,
   onExpandedChange,
@@ -37,6 +38,7 @@ export function Tree({
   ...props
 }: {
   readonly 'aria-label': string;
+  readonly 'aria-busy'?: boolean;
   readonly className?: string;
   readonly children: ReactNode;
   readonly expandedKeys?: ReadonlySet<string>;
@@ -62,7 +64,12 @@ export function Tree({
           selectionMode="single"
           selectedKeys={selectedKey === undefined ? [] : [selectedKey]}
           render={(tree, { state, isEmpty }) => (
-            <TreeRoot dom={tree} state={state} isEmpty={isEmpty} selectedKey={selectedKey} />
+            <TreeRoot
+              dom={{ ...tree, 'aria-busy': busy }}
+              state={state}
+              isEmpty={isEmpty}
+              selectedKey={selectedKey}
+            />
           )}
         >
           {children}
@@ -173,6 +180,7 @@ function TreeItem({
   controlsId,
   row,
   rowRef,
+  branchNotice,
   children,
 }: {
   readonly nodeId: string;
@@ -180,6 +188,7 @@ function TreeItem({
   readonly controlsId?: string;
   readonly row: Omit<ComponentPropsWithRef<'div'>, 'ref'>;
   readonly rowRef: Ref<HTMLDivElement>;
+  readonly branchNotice?: ReactNode;
   readonly children?: ReactNode;
 }) {
   return (
@@ -245,9 +254,12 @@ function TreeItem({
             {item}
             <div id={controlsId} hidden={!expanded}>
               {expanded ? (
-                <div id={`${controlsId}-group`} role="group">
-                  <TreeChildren nodeId={nodeId} />
-                </div>
+                <>
+                  <div id={`${controlsId}-group`} role="group">
+                    <TreeChildren nodeId={nodeId} />
+                  </div>
+                  {branchNotice}
+                </>
               ) : null}
             </div>
           </div>

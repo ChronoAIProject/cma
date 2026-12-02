@@ -1,9 +1,45 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
+import type { PropsWithChildren } from 'react';
 import { expect, it, vi } from 'vitest';
+import { useProfilePages as usePickerPages } from '../profileReads';
 import { createQueryClient } from '../queryClient';
 import { QueryAuthorityEpoch } from '../queryIdentity';
 import { useProfileRead, useProfilePages, useProfileScope } from './queries';
+
+it('uses the same authority prefix for picker and profile catalogue pages', async () => {
+  const cache = createQueryClient();
+  const source = {};
+  const browse = vi.fn().mockResolvedValue({ items: [{ id: 'catalogue' }] });
+  const pick = vi.fn().mockResolvedValue({ items: [{ id: 'picker' }] });
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={cache}>
+      <QueryAuthorityEpoch value={7}>{children}</QueryAuthorityEpoch>
+    </QueryClientProvider>
+  );
+  const { result } = renderHook(
+    () => ({
+      catalogue: useProfilePages(source, ['owned', 'agent'], browse),
+      picker: usePickerPages(undefined, source, ['owned', 'agent'], pick),
+      listKey: useProfileScope().listKey,
+    }),
+    { wrapper },
+  );
+  await waitFor(() => {
+    expect(result.current.catalogue.items).toEqual([{ id: 'catalogue' }]);
+    expect(result.current.picker.items).toEqual([{ id: 'picker' }]);
+  });
+  expect(
+    cache.getQueryCache().findAll({ queryKey: [null, 7, { lifetime: null }, 'profiles'] }),
+  ).toHaveLength(2);
+  browse.mockResolvedValue({ items: [{ id: 'updated catalogue' }] });
+  await act(() => cache.invalidateQueries({ queryKey: result.current.listKey }));
+  await waitFor(() =>
+    expect(result.current.catalogue.items).toEqual([{ id: 'updated catalogue' }]),
+  );
+  expect(result.current.picker.items).toEqual([{ id: 'picker' }]);
+  expect(pick).toHaveBeenCalledOnce();
+});
 
 it('withdraws an earlier profile read immediately when the authority epoch changes', async () => {
   const client = {};
@@ -42,7 +78,7 @@ it('withdraws an earlier profile read immediately when the authority epoch chang
   expect(screen.queryByText('earlier revision')).not.toBeInTheDocument();
 });
 
-it('invalidates current profile lists across sources while excluding other epochs and detail reads', async () => {
+it('invalidates current catalogue lists across sources while excluding other epochs and detail reads', async () => {
   const client = {};
   const secondSource = {};
   const cache = createQueryClient();
@@ -55,7 +91,7 @@ it('invalidates current profile lists across sources while excluding other epoch
   const read = vi.fn(async () => 'profile detail');
 
   function View() {
-    const scope = useProfileScope();
+    const { listKey } = useProfileScope();
     const { items } = useProfilePages(client, ['owned', 'agent'], list);
     const { items: second } = useProfilePages(secondSource, ['owned', 'agent'], otherList);
     useProfileRead(client, ['detail', 'profile'], read);
@@ -63,7 +99,9 @@ it('invalidates current profile lists across sources while excluding other epoch
       <>
         <p>{items.map(({ id }) => id).join(' ')}</p>
         <p>{second.map(({ id }) => id).join(' ')}</p>
-        <button onClick={() => void cache.invalidateQueries(scope.lists)}>Refresh lists</button>
+        <button onClick={() => void cache.invalidateQueries({ queryKey: listKey })}>
+          Refresh lists
+        </button>
       </>
     );
   }
@@ -91,37 +129,54 @@ it('invalidates current profile lists across sources while excluding other epoch
   expect(olderList).toHaveBeenCalledTimes(1);
 });
 
-it('retains a page during a failed continuation and retries the same cursor', async () => {
-  const client = {};
-  const cache = createQueryClient();
-  const cursor = 'next';
-  const request = vi
-    .fn()
-    .mockResolvedValueOnce({ items: [{ id: 'first' }], next: cursor })
-    .mockRejectedValueOnce(new Error('Fixture unavailable'))
-    .mockResolvedValueOnce({ items: [] });
-  function View() {
-    const result = useProfilePages(client, ['fixture'], request);
-    return (
-      <>
-        <p>{result.items.map(({ id }) => id).join(' ')}</p>
-        {result.error ? <p role="alert">Continuation failed</p> : null}
-        <button onClick={result.more}>More</button>
-        <button onClick={result.reload}>Reload</button>
-      </>
+function useResourcePages(
+  ...[source, key, request]: Parameters<typeof useProfilePages<{ id: string }>>
+) {
+  const { retry, ...pages } = usePickerPages(undefined, source, key, request);
+  return { ...pages, reload: retry, hasMore: pages.next };
+}
+
+it.each([
+  { family: 'catalogue', usePages: useProfilePages<{ id: string }> },
+  { family: 'picker', usePages: useResourcePages },
+])(
+  '$family rejects a cursor cycle and retries the same cursor with earlier pages intact',
+  async ({ usePages }) => {
+    const client = {};
+    const cache = createQueryClient();
+    const cursor = 'next';
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [{ id: 'first' }], next: cursor })
+      .mockResolvedValueOnce({ items: [{ id: 'discarded' }], next: cursor })
+      .mockResolvedValueOnce({ items: [{ id: 'first' }, { id: 'last' }] });
+    function View() {
+      const result = usePages(client, ['fixture'], request);
+      return (
+        <>
+          <p>{result.items.map(({ id }) => id).join(' ')}</p>
+          {result.error ? <p role="alert">Continuation failed</p> : null}
+          <button onClick={result.more} disabled={!result.hasMore}>
+            More
+          </button>
+          <button onClick={result.reload}>Reload</button>
+        </>
+      );
+    }
+    render(
+      <QueryClientProvider client={cache}>
+        <View />
+      </QueryClientProvider>,
     );
-  }
-  render(
-    <QueryClientProvider client={cache}>
-      <View />
-    </QueryClientProvider>,
-  );
-  await screen.findByText('first');
-  act(() => screen.getByRole('button', { name: 'More' }).click());
-  await screen.findByRole('alert');
-  expect(screen.getByText('first')).toBeVisible();
-  act(() => screen.getByRole('button', { name: 'Reload' }).click());
-  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-  expect(screen.getByText('first')).toBeVisible();
-  expect(request.mock.calls.map(([after]) => after)).toEqual([undefined, cursor, cursor]);
-});
+    await screen.findByText('first');
+    act(() => screen.getByRole('button', { name: 'More' }).click());
+    await screen.findByRole('alert');
+    expect(screen.getByText('first')).toBeVisible();
+    expect(screen.queryByText(/discarded/)).not.toBeInTheDocument();
+    act(() => screen.getByRole('button', { name: 'Reload' }).click());
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(await screen.findByText('first last')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'More' })).toBeDisabled();
+    expect(request.mock.calls.map(([after]) => after)).toEqual([undefined, cursor, cursor]);
+  },
+);

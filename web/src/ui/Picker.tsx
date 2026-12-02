@@ -20,6 +20,7 @@ import { AsyncStatus } from './AsyncStatus';
 import type { ButtonSize } from './Button';
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
 import { PickerPopup } from './PickerPopup';
+import { usePresenceExiting } from './Presence';
 import type { FieldBinding } from './forms/FormField';
 import './Button.css';
 import './Input.css';
@@ -78,6 +79,7 @@ export function Picker<Value extends string>({
   searchable,
   anchorRef,
 }: PickerProps<Value>) {
+  const ownerExiting = usePresenceExiting();
   const chosen = options.find((option) => option.value === value);
   const invalidField = field ? field['aria-invalid'] : invalid || undefined;
   const visibleValue = chosen?.label ?? unknownValueLabel;
@@ -131,12 +133,13 @@ export function Picker<Value extends string>({
     <Select
       aria-label={label}
       className={[filter ? 'picker--filter' : 'picker', placement].filter(Boolean).join(' ')}
-      isDisabled={disabled}
+      isDisabled={disabled || ownerExiting}
       isInvalid={invalidField}
       validationBehavior="aria"
       value={value}
       {...disabledOptions}
       onChange={(key) => {
+        if (ownerExiting) return;
         const option = options.find(({ value }) => value === key);
         if (option !== undefined && option.unavailable === undefined) onChange(option.value);
       }}

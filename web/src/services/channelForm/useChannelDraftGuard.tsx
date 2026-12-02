@@ -7,8 +7,16 @@ import { useDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import { Button } from '../../ui/Button';
 import { Modal } from '../../ui/Modal';
 
-export function useChannelDraftGuard(active: boolean, dirty: boolean, pending: boolean) {
-  const protectedDraft = active && (dirty || pending);
+export function useChannelDraftGuard(retained: boolean, pending: boolean, active: boolean) {
+  const [warning, setWarning] = useState({ active, retained, departureAccepted: false });
+  if (warning.active !== active || warning.retained !== retained) {
+    setWarning({
+      active,
+      retained,
+      departureAccepted: !active && retained && warning.departureAccepted,
+    });
+  }
+  const protectedDraft = retained && !warning.departureAccepted;
   const [confirmation, setConfirmation] = useState<NavigationConfirmation>();
   useDraftReloadWarning(protectedDraft);
   useLayoutEffect(() => {
@@ -24,6 +32,9 @@ export function useChannelDraftGuard(active: boolean, dirty: boolean, pending: b
         );
       },
       showConfirmation: setConfirmation,
+      // The portal can remain mounted after departure. Reopening the
+      // editor re-arms the warning without losing an unconfirmed request.
+      beforeLeave: () => setWarning((current) => ({ ...current, departureAccepted: true })),
     });
   }, [protectedDraft]);
   return (

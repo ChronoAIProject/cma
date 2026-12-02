@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { TreeRow } from '../shell/TreeRow';
-import { NavigationTree } from '../shell/NavigationTree';
+import { Tree } from '../ui/Tree';
+import { useTreeFocus } from '../shell/useTreeFocus';
 import type { SidebarNewAgent } from '../shell/Sidebar';
 import { useChannelCatalogue } from '../data/services/channels/catalogue';
 import { IconBranchOutline16, IconRefreshOutline16 } from '../ui/icons';
@@ -80,6 +81,8 @@ function EventGatewayBody({
     canCreate ? readNewChannelDraft(session.subject) : undefined,
   );
   const [selected, setSelected] = useState<string>();
+  const [selectionRevision, setSelectionRevision] = useState(0);
+  const focusedSelectionRevision = useRef(0);
   const [visited, setVisited] = useState<readonly string[]>([]);
   const [creating, setCreating] = useState(recovered?.open ?? false);
   const contentId = useId();
@@ -102,6 +105,13 @@ function EventGatewayBody({
       focusElement(welcome ?? heading);
     }
   }, [active, creating, restoreRevision, createOrigin, contentId]);
+  useEffect(() => {
+    if (!active || creating || selectionRevision === focusedSelectionRevision.current) return;
+    focusedSelectionRevision.current = selectionRevision;
+    // Like creation focus, this runs after the drawer has released the workspace.
+    const content = document.getElementById(contentId);
+    focusElement(content?.querySelector<HTMLElement>('.gateway-detail:not([hidden]) h1'));
+  }, [active, creating, selectionRevision, contentId]);
   const [createStarted, setCreateStarted] = useState(recovered !== undefined);
   const [createPending, setCreatePending] = useState(false);
   const [created, setCreated] = useState<Channel>();
@@ -138,6 +148,8 @@ function EventGatewayBody({
     if (current) setVisited((previous) => [...new Set([...previous, current.record_id])]);
   };
   const select = (id: string) => {
+    if (sidebarRoot.current?.closest('[role="dialog"][aria-modal="true"]'))
+      setSelectionRevision((value) => value + 1);
     retain();
     setVisited((previous) => [...new Set([...previous, id])]);
     setSelected(id);
@@ -198,6 +210,7 @@ function EventGatewayBody({
   const welcomeHeading = useRef<HTMLHeadingElement>(null);
   const sidebarRoot = useRef<HTMLElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
+  const channelFocus = useTreeFocus(active && !channels.withdrawn, refreshButton);
   const welcomeRecovery = useFocusRecovery({
     rootRef: contentRoot,
     keys: welcomeError ? ['retry'] : [],
@@ -247,41 +260,47 @@ function EventGatewayBody({
           revision={channels.valueRevision}
         />
       ) : null}
-      <NavigationTree className="agent-navigation" aria-label="Channels">
-        {items.map((channel) => (
-          <TreeRow
-            key={channel.record_id}
-            nodeId={`channel:${channel.record_id}`}
-            level={1}
-            layout="line"
-            label={labels.get(channel.record_id) ?? channel.definition.name}
-            icon={null}
-            selected={!creating && current?.record_id === channel.record_id}
-            onNavigate={() => {}}
-            onActivate={() => select(channel.record_id)}
-            meta={
-              <>
-                <ChannelLifecycleStatus
-                  compact
-                  state={channelEvidenceState(evidence.records.get(channel.record_id)!)}
-                  addressAvailable={hasChannelAddress(channel)}
-                  stale={stale || Boolean(evidence.records.get(channel.record_id)!.stale)}
-                />
-                <GatewayRecordMeta
-                  compact
-                  createdAt={
-                    channel.created_at ??
-                    (typeof channel.definition.created_at === 'string'
-                      ? channel.definition.created_at
-                      : undefined)
-                  }
-                  owner={channel.owner ?? channel.definition.owner}
-                />
-              </>
-            }
-          />
-        ))}
-      </NavigationTree>
+      <div {...channelFocus}>
+        <Tree
+          className="agent-navigation"
+          aria-label="Channels"
+          selectedKey={!creating && current ? `channel:${current.record_id}` : undefined}
+        >
+          {items.map((channel) => (
+            <TreeRow
+              key={channel.record_id}
+              nodeId={`channel:${channel.record_id}`}
+              level={1}
+              layout="line"
+              label={labels.get(channel.record_id) ?? channel.definition.name}
+              icon={null}
+              selected={!creating && current?.record_id === channel.record_id}
+              onNavigate={() => {}}
+              onActivate={() => select(channel.record_id)}
+              meta={
+                <>
+                  <ChannelLifecycleStatus
+                    compact
+                    state={channelEvidenceState(evidence.records.get(channel.record_id)!)}
+                    addressAvailable={hasChannelAddress(channel)}
+                    stale={stale || Boolean(evidence.records.get(channel.record_id)!.stale)}
+                  />
+                  <GatewayRecordMeta
+                    compact
+                    createdAt={
+                      channel.created_at ??
+                      (typeof channel.definition.created_at === 'string'
+                        ? channel.definition.created_at
+                        : undefined)
+                    }
+                    owner={channel.owner ?? channel.definition.owner}
+                  />
+                </>
+              }
+            />
+          ))}
+        </Tree>
+      </div>
       {channels.value?.next_cursor ? (
         <Button disabled={channels.busy} onClick={channels.more}>
           Load more channels

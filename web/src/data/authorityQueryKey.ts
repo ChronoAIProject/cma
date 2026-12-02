@@ -1,4 +1,4 @@
-import { resourceScopeId } from './resourceQuery';
+import { resourceScopeId } from './sourceIdentity';
 
 /** A source-free context also serves as a TanStack partial match across API sources. */
 export function authorityQueryKey(

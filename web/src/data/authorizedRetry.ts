@@ -46,12 +46,22 @@ export function clearAuthorizedRetries(client: QueryClient) {
 }
 
 export async function waitForRetryFloor(client: QueryClient, scope: string, signal: AbortSignal) {
+  for (;;) {
+    signal.throwIfAborted();
+    // Return the current floor so settlement can clear only the one this read observed.
+    const observed = retryFloor(client, scope);
+    const delay = (observed?.retryAt ?? 0) - Date.now();
+    if (delay <= 0) return observed;
+    await waitForRetryDeadline(delay, signal);
+    // A queued poll can reach its deadline after the page hides. Recheck the
+    // floor after returning to the foreground because it may have changed.
+    if (!focusManager.isFocused()) await waitForRetryFocus(signal);
+  }
+}
+
+function waitForRetryDeadline(delay: number, signal: AbortSignal) {
   signal.throwIfAborted();
-  // Return the floor that governed the wait so settlement cannot clear a concurrent update.
-  const observed = retryFloor(client, scope);
-  const delay = (observed?.retryAt ?? 0) - Date.now();
-  if (delay <= 0) return observed;
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', abort);
       resolve();
@@ -62,23 +72,21 @@ export async function waitForRetryFloor(client: QueryClient, scope: string, sign
     }
     signal.addEventListener('abort', abort, { once: true });
   });
+}
+
+function waitForRetryFocus(signal: AbortSignal) {
   signal.throwIfAborted();
-  // A poll queued in the foreground can reach its deadline after the page hides.
-  if (!focusManager.isFocused()) {
-    await new Promise<void>((resolve, reject) => {
-      const unsubscribe = focusManager.subscribe((focused) => {
-        if (!focused) return;
-        unsubscribe();
-        signal.removeEventListener('abort', abort);
-        resolve();
-      });
-      function abort() {
-        unsubscribe();
-        reject(signal.reason);
-      }
-      signal.addEventListener('abort', abort, { once: true });
+  return new Promise<void>((resolve, reject) => {
+    const unsubscribe = focusManager.subscribe((focused) => {
+      if (!focused) return;
+      unsubscribe();
+      signal.removeEventListener('abort', abort);
+      resolve();
     });
-    signal.throwIfAborted();
-  }
-  return observed;
+    function abort() {
+      unsubscribe();
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', abort, { once: true });
+  });
 }

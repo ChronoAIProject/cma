@@ -6,6 +6,7 @@ import { EventGateway } from './EventGateway';
 // Load the real graph module before exercising lifecycle and editor interactions.
 import './DeliveryFlowCanvas';
 import type { Channel, ChannelListItem } from './ChannelEditor';
+import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
 
 afterEach(() => vi.unstubAllGlobals());
 const session = {
@@ -191,9 +192,7 @@ it('retains an uncertain edit while switching channels and retries the original 
   });
   vi.stubGlobal('fetch', fetcher);
   vi.stubGlobal('EventSource', undefined);
-  await act(async () => {
-    render(<EventGateway session={session} denied={vi.fn()} />);
-  });
+  const view = await act(async () => render(<EventGateway session={session} denied={vi.fn()} />));
   const channels = () => within(screen.getByRole('region', { name: 'Channels' }));
   const details = (name: string) => within(screen.getByRole('region', { name: `${name} details` }));
   async function openSettings(name: string) {
@@ -206,6 +205,17 @@ it('retains an uncertain edit while switching channels and retries the original 
   fireEvent.change(alphaSettings.getByLabelText('Channel name'), {
     target: { value: 'Renamed Alpha' },
   });
+  const destination = { url: '/agents', state: null };
+  const proceed = vi.fn();
+  const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
+  fireEvent.click(alphaSettings.getByRole('button', { name: 'Close' }));
+  expect(reloadBlocked()).toBe(true);
+  act(() => requestNavigation(destination, proceed));
+  const unsaved = screen.getByRole('dialog', { name: 'Leave without saving?' });
+  expect(unsaved.closest('[inert], [hidden]')).toBeNull();
+  fireEvent.click(within(unsaved).getByRole('button', { name: 'Stay' }));
+  expect(proceed).not.toHaveBeenCalled();
+  await openSettings('Alpha');
   await clickAndSettle(alphaSettings.getByRole('button', { name: 'Save channel' }));
   const alphaRetry = alphaSettings.getByRole('button', { name: 'Retry same request' });
   expect(alphaRetry).toBeEnabled();
@@ -221,7 +231,15 @@ it('retains an uncertain edit while switching channels and retries the original 
     betaSettings.queryByRole('button', { name: 'Retry same request' }),
   ).not.toBeInTheDocument();
   expect(isInaccessible(alphaRetry)).toBe(true);
+  fireEvent.click(alphaRetry);
+  expect(saves).toBe(1);
   fireEvent.click(betaSettings.getByRole('button', { name: 'Close' }));
+  expect(reloadBlocked()).toBe(true);
+  act(() => requestNavigation(destination, proceed));
+  const uncertain = screen.getByRole('dialog', { name: 'Leave before confirming the save?' });
+  expect(uncertain.closest('[inert], [hidden]')).toBeNull();
+  fireEvent.click(within(uncertain).getByRole('button', { name: 'Stay' }));
+  expect(proceed).not.toHaveBeenCalled();
   const resumedSettings = await openSettings('Renamed Alpha');
   await clickAndSettle(resumedSettings.getByRole('button', { name: 'Retry same request' }));
   expect(renamedHeading).toBeVisible();
@@ -236,6 +254,17 @@ it('retains an uncertain edit while switching channels and retries the original 
   });
   expect(resumedSettings.getByRole('button', { name: 'Save channel' })).toBeEnabled();
   expect(resumedSettings.getByText('Changes saved.')).toBeVisible();
+  expect(reloadBlocked()).toBe(false);
+  expect(needsNavigationConfirmation(destination)).toBe(false);
+  fireEvent.change(resumedSettings.getByLabelText('Channel name'), {
+    target: { value: 'Older owner draft' },
+  });
+  expect(reloadBlocked()).toBe(true);
+  await act(async () =>
+    view.rerender(<EventGateway session={{ ...session, subject: 'other' }} denied={vi.fn()} />),
+  );
+  expect(needsNavigationConfirmation(destination)).toBe(false);
+  expect(reloadBlocked()).toBe(false);
 });
 
 it('retains an uncertain create across navigation and removes a freshly created channel after deletion', async () => {

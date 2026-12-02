@@ -181,6 +181,13 @@ for (const width of [390, 1600]) {
         }
 
         await open();
+        const triggerWidth = await trigger.evaluate(
+          (element) => element.getBoundingClientRect().width,
+        );
+        const popupTriggerWidth = await popup.evaluate((element) =>
+          Number.parseFloat(getComputedStyle(element).getPropertyValue('--trigger-width')),
+        );
+        expect(popupTriggerWidth).toBeCloseTo(triggerWidth);
         await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(popup).toHaveCSS('border-top-width', '1px');
         await expect(popup).toHaveCSS('padding-top', '6px');

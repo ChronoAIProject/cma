@@ -22,5 +22,10 @@ export default defineConfig({
     url: origin,
     reuseExistingServer: false,
   },
-  use: { baseURL: origin, browserName: 'chromium', serviceWorkers: 'block' },
+  use: {
+    baseURL: origin,
+    browserName: 'chromium',
+    serviceWorkers: 'block',
+    launchOptions: { executablePath: process.env.CMA_E2E_BROWSER_PATH },
+  },
 });

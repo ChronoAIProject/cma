@@ -1,69 +1,17 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CmaClientProvider } from '../api/context';
+import { expect, it, vi } from 'vitest';
 import { connectionClient, type ConnectionReport } from '../connections/client';
-import { accessRequests } from './accessRequests';
-import { AgentSurface } from './AgentSurface';
-import { useAgentController } from './controller';
-import { accepted, binding, harness, json, queuedPage } from './transport/controller.fixture';
-import { agentClient } from '../test/agent';
+import { accepted, binding, json, queuedPage } from './transport/controller.fixture';
 import { status } from './transport/queuedReconciliation.fixture';
+import {
+  bubbles,
+  click,
+  deferred,
+  optimisticSetup,
+  setup,
+} from './AgentSurface.optimistic.fixture';
 
-const connected: ConnectionReport = {
-  owner: 'alice',
-  ready: true,
-  checked_at: '2026-10-15T00:00:00Z',
-  services: [],
-};
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-beforeEach(() => {
-  sessionStorage.clear();
-  vi.spyOn(connectionClient, 'check').mockResolvedValue(connected);
-  vi.spyOn(accessRequests, 'list').mockResolvedValue([]);
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  sessionStorage.clear();
-});
-
-async function setup() {
-  const h = harness();
-  function Agent({ viewer = 'alice', agent = 'agt_1' }: { viewer?: string; agent?: string }) {
-    const controller = useAgentController(h.client, agent, { viewerId: viewer });
-    return (
-      <CmaClientProvider client={h.client}>
-        <AgentSurface
-          agentId={agent}
-          viewerId={viewer}
-          lifecycleClient={h.client}
-          controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
-          onNavigate={() => {}}
-        />
-      </CmaClientProvider>
-    );
-  }
-  const view = render(<Agent />);
-  await waitFor(() => expect(h.streaming).toBe(true));
-  const field = screen.getByRole('textbox', { name: 'Message' });
-  fireEvent.change(field, { target: { value: 'Immediate local message' } });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
-  return { h, view, field, Agent };
-}
-const click = () => fireEvent.click(screen.getByRole('button', { name: /^(Send|Queue) message$/ }));
-const bubbles = (text: string) =>
-  screen
-    .getAllByRole('article', { name: 'You' })
-    .filter((article) => within(article).queryByText(text) !== null);
+optimisticSetup();
 
 it('does not flash a queue card when discovery finishes before the idle Send receipt', async () => {
   const { h } = await setup();
@@ -381,133 +329,4 @@ it('hides a pending preview on account change without releasing the identity-gat
   expect(h.post).not.toHaveBeenCalled();
   expect(field).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
-});
-
-it('restores an untouched draft after definite refusal without presenting it as uncertain', async () => {
-  const { h, field } = await setup();
-  const response = deferred<Response>();
-  h.post.mockReturnValueOnce(response.promise);
-  click();
-  expect(field).toHaveValue('');
-  await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
-  await act(async () =>
-    response.resolve(
-      new Response(
-        JSON.stringify({
-          error: {
-            type: 'invalid_request_error',
-            message: 'Invalid input',
-            code: 'invalid_response_input',
-            param: 'input',
-          },
-        }),
-        { status: 422, headers: { 'content-type': 'application/json' } },
-      ),
-    ),
-  );
-  await waitFor(() =>
-    expect(screen.getByText('Not sent', { selector: '.message__delivery' })).toBeInTheDocument(),
-  );
-  expect(field).toHaveValue('Immediate local message');
-  expect(screen.queryByRole('button', { name: 'Recover pending request' })).not.toBeInTheDocument();
-  expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(h.post).toHaveBeenCalledOnce();
-});
-
-it('keeps a new draft when the outgoing input is refused and retains that input in its failure row', async () => {
-  const { h, field } = await setup();
-  const response = deferred<Response>();
-  h.post.mockReturnValueOnce(response.promise);
-  click();
-  expect(field).toHaveValue('');
-  fireEvent.change(field, { target: { value: 'My next draft' } });
-  await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
-  await act(async () =>
-    response.resolve(
-      new Response(
-        JSON.stringify({
-          error: {
-            type: 'invalid_request_error',
-            message: 'Invalid input',
-            code: 'invalid_response_input',
-            param: 'input',
-          },
-        }),
-        { status: 422, headers: { 'content-type': 'application/json' } },
-      ),
-    ),
-  );
-  await screen.findByText('Not sent', { selector: '.message__delivery' });
-  expect(field).toHaveValue('My next draft');
-  expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(h.post).toHaveBeenCalledOnce();
-  click();
-  await screen.findByText('Sent', { selector: '.message__delivery' });
-  expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(within(bubbles('Immediate local message')[0]!).getByText('Not sent')).toBeInTheDocument();
-  expect(bubbles('My next draft')).toHaveLength(1);
-  expect(h.post).toHaveBeenCalledTimes(2);
-});
-
-it('keeps a legacy ambiguous submission unconfirmed with its draft intact and no automatic retry', async () => {
-  const request = deferred<void>();
-  const runAgent = vi.fn(() => request.promise);
-  const client = agentClient({ runAgent });
-  function LegacyAgent() {
-    const controller = useAgentController(client, 'agt_1');
-    return (
-      <CmaClientProvider client={client}>
-        <AgentSurface
-          agentId="agt_1"
-          viewerId="alice"
-          lifecycleClient={client}
-          controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
-          onNavigate={() => {}}
-        />
-      </CmaClientProvider>
-    );
-  }
-  render(<LegacyAgent />);
-  const field = await screen.findByRole('textbox', { name: 'Message' });
-  fireEvent.change(field, { target: { value: 'Legacy input\nwith a second line' } });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
-  click();
-  const pending = screen.getAllByRole('article', { name: 'You' }).at(-1)!;
-  expect(pending.querySelector('p')?.textContent).toBe('Legacy input\nwith a second line');
-  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
-  await waitFor(() => expect(runAgent).toHaveBeenCalledOnce());
-  await act(async () => request.reject(new TypeError('Lost response before first event')));
-  expect(
-    screen.getByText('Awaiting confirmation', { selector: '.message__delivery' }),
-  ).toBeInTheDocument();
-  expect(
-    screen.queryByText('Not sent', { selector: '.message__delivery' }),
-  ).not.toBeInTheDocument();
-  expect(field).toHaveValue('Legacy input\nwith a second line');
-  expect(runAgent).toHaveBeenCalledOnce();
-});
-
-it('replaces a discovered then absent admitted message with its expiry explanation through the real controller', async () => {
-  const { h } = await setup();
-  h.listQueued.mockImplementation(async () => json(queuedPage('Immediate local message')));
-  click();
-  await screen.findByText('Sent', { selector: '.message__delivery' });
-  await waitFor(() => expect(h.listQueued.mock.calls.length).toBeGreaterThan(1));
-  expect(bubbles('Immediate local message')).toHaveLength(1);
-  h.listQueued.mockImplementation(async () =>
-    json({ object: 'cma.agent.queued_inputs', agent_id: 'agt_1', data: [], next_after: null }),
-  );
-  const originalFetch = h.fetch.getMockImplementation()!;
-  h.fetch.mockImplementation((url, init) =>
-    String(url).endsWith('/commands/cmd_1')
-      ? Promise.resolve(json(status(1, 'expired')))
-      : originalFetch(url, init),
-  );
-  fireEvent(window, new Event('focus'));
-  await screen.findByText('Expired before starting', {}, { timeout: 3000 });
-  expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
-  expect(h.post).toHaveBeenCalledOnce();
 });

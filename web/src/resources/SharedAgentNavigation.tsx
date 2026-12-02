@@ -2,7 +2,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { scopeValue } from './scope';
 import { useAccessSummaries } from './useAccessSummaries';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
 import { useSharedAgentList } from '../data/resourceLists';
@@ -12,7 +12,8 @@ import { Button } from '../ui/Button';
 import { creationLabels } from '../agent/provenance';
 import { TreeRow } from '../shell/TreeRow';
 import '../shell/Tree.css';
-import { NavigationTree } from '../shell/NavigationTree';
+import { Tree } from '../ui/Tree';
+import { useTreeFocus } from '../shell/useTreeFocus';
 import { taskStateMeta, taskStatus, taskWords } from '../shell/taskStatus';
 import { taskTitle } from '../shell/taskTitle';
 import { IconAgentPresetOutline16 } from '../ui/icons';
@@ -40,6 +41,8 @@ export function SharedAgentNavigation({
   const current = useSharedAgentList(client, cursor, organization, shared, statusFilter);
   const scope = scopeValue(organization, shared);
   const refresh = useAgentInventoryRefresh(scope, current.reload);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const focus = useTreeFocus(true, refreshButton);
   const page = current.state.status === 'ready' ? current.state.value : undefined;
   const stale = current.state.status === 'ready' && current.state.stale;
   const accessSummaries = useAccessSummaries(
@@ -56,11 +59,11 @@ export function SharedAgentNavigation({
       current.state.stale === true &&
       (current.refreshing || current.state.refreshError === undefined));
   return (
-    <div className="scoped-navigation__tree resource-tree">
+    <div className="scoped-navigation__tree resource-tree" {...focus}>
       <ResourceLink route={{ kind: 'inventory', shared, organization }} onNavigate={onNavigate}>
         All authorized Agents
       </ResourceLink>
-      <Button size="sm" onClick={refresh}>
+      <Button ref={refreshButton} size="sm" onClick={refresh}>
         Refresh Agents
       </Button>
       {current.state.status === 'loading' ? (
@@ -81,10 +84,11 @@ export function SharedAgentNavigation({
                   Checking Agent access…
                 </AsyncStatus>
               ) : null}
-              <NavigationTree
+              <Tree
                 className="agent-navigation shared-agent-navigation"
                 aria-label={label}
                 aria-busy={accessPending || undefined}
+                selectedKey={route?.kind === 'agent' ? `agent:${route.agentId}` : undefined}
               >
                 {current.state.value.items.map((row) => (
                   <TreeRow
@@ -135,7 +139,7 @@ export function SharedAgentNavigation({
                     onNavigate={onNavigate}
                   />
                 ))}
-              </NavigationTree>
+              </Tree>
             </>
           )}
           <div className="scoped-navigation__pages">

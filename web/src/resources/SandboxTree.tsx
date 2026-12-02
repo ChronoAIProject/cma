@@ -9,7 +9,7 @@ import { useSandboxList } from '../data/resourceLists';
 import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
 import { scopeValue } from './scope';
 import { SandboxBranch, type TreeExpansion } from './HierarchyTree';
-import { NavigationTree } from '../shell/NavigationTree';
+import { Tree } from '../ui/Tree';
 import '../shell/Tree.css';
 import { sandboxFilterEmpty, sandboxNavigation } from '../shell/navigationStatuses';
 import { DeletionProgressList } from '../shell/DeletionProgressList';
@@ -163,6 +163,32 @@ function SandboxGroup({
   const groupId = useId();
   const node = `group:${label}`;
   const open = !expansion.collapsed.has(node);
+  const [workspaceKeys, setWorkspaceKeys] = useState<ReadonlyMap<string, readonly string[]>>(
+    () => new Map(),
+  );
+  const registerWorkspaces = useCallback((sandboxId: string, keys: readonly string[]) => {
+    setWorkspaceKeys((previous) => new Map(previous).set(sandboxId, keys));
+    return () =>
+      setWorkspaceKeys((previous) => {
+        const next = new Map(previous);
+        next.delete(sandboxId);
+        return next;
+      });
+  }, []);
+  // Newly authorized Workspaces start expanded unless the user previously closed them.
+  const expandedKeys = new Set(
+    items
+      .flatMap(({ id }) => [`sandbox:${id}`, ...(workspaceKeys.get(id) ?? [])])
+      .filter((id) => !expansion.collapsed.has(id)),
+  );
+  const selectedKey =
+    route.kind === 'sandbox'
+      ? `sandbox:${route.sandboxId}`
+      : route.kind === 'workspace'
+        ? `workspace:${route.workspaceId}`
+        : route.kind === 'agent'
+          ? `agent:${route.agentId}`
+          : undefined;
   return (
     <section className="resource-tree__section" aria-label={`${label} sandboxes`}>
       <button
@@ -178,10 +204,19 @@ function SandboxGroup({
         <span className="resource-tree__count">{items.length}</span>
       </button>
       <div id={groupId} hidden={!open}>
-        {open ? (
-          <NavigationTree
+        {!open ? null : items.length === 0 ? (
+          <p className="resource-tree__empty">
+            {statusFilter === 'all'
+              ? `No ${label.toLowerCase()} sandboxes on this page.`
+              : sandboxFilterEmpty(statusFilter, true)}
+          </p>
+        ) : (
+          <Tree
             aria-label={`${label} sandboxes`}
             aria-busy={accessSummaries.pending || undefined}
+            expandedKeys={expandedKeys}
+            onExpandedChange={expansion.toggle}
+            selectedKey={selectedKey}
           >
             {items.map((sandbox) => (
               <SandboxBranch
@@ -193,17 +228,11 @@ function SandboxGroup({
                 accessSummary={accessSummaries.get(sandbox.id)}
                 onNavigate={onNavigate}
                 onAccessChanged={onAccessChanged}
+                registerWorkspaces={registerWorkspaces}
               />
             ))}
-            {items.length === 0 ? (
-              <p className="resource-tree__empty">
-                {statusFilter === 'all'
-                  ? `No ${label.toLowerCase()} sandboxes on this page.`
-                  : sandboxFilterEmpty(statusFilter, true)}
-              </p>
-            ) : null}
-          </NavigationTree>
-        ) : null}
+          </Tree>
+        )}
       </div>
     </section>
   );

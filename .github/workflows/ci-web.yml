@@ -201,6 +201,34 @@ jobs:
           CMA_USAGE_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-action"
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/usage.config.ts"
       -
+        name: "Component catalogue browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/component-catalogue.config.ts"
+      -
+        name: "Form foundation browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/form-foundation.config.ts"
+      -
+        name: "Query authority browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/authorized-query.config.ts"
+      -
+        name: "Structured validation browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/structured-validation.config.ts"
+      -
+        name: "Menu motion browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/s2a-02.config.ts"
+      -
+        name: "Nested Popover browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/s2a-03.config.ts"
+      -
+        name: "Tabs and Tooltip browser contracts"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/migration/tabs-tooltip-followup.config.ts"
+      -
         name: "UI primitive failure evidence"
         if: "failure() && steps.ui_primitives.outcome == 'failure'"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"

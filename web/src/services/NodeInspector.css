@@ -175,6 +175,7 @@
 .channel-value-field {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 8px;
   font-size: 14px;

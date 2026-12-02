@@ -137,6 +137,48 @@ function checkBoundary(boundary: LocalStartup) {
 }
 
 export function registerChannelDefaultTargetsCases() {
+  test('LOCAL long Consumer labels fit the narrow routing inspector', async ({ page, baseURL }) => {
+    const label = 'Regional incident review and escalation coordination team';
+    const fixture = await openChannelRouting(page, baseURL!, {
+      consumers: [consumer(reviewerId, 'reviewer', label)],
+      defaultTargets: ['default', reviewerId],
+    });
+    await page.setViewportSize({ width: 390, height: 1000 });
+    const dialog = page.getByRole('dialog', { name: 'Channel settings' });
+    const group = dialog.getByRole('group', { name: 'Default consumer IDs', exact: true });
+    const picker = group.getByRole('button', { name: 'Default consumer IDs 2', exact: true });
+    const remove = group.getByRole('button', {
+      name: 'Remove Default consumer IDs 2',
+      exact: true,
+    });
+    const option = `${label} (${reviewerId})`;
+
+    await expect(picker).toHaveText(option);
+    await expect
+      .poll(() =>
+        dialog
+          .locator('.channel-inspector')
+          .evaluate((panel) => panel.scrollWidth - panel.clientWidth),
+      )
+      .toBeLessThanOrEqual(1);
+
+    await picker.focus();
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('option', { name: option, exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(remove).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(picker).toHaveCount(0);
+    await expect(
+      group.getByRole('button', { name: 'Default consumer IDs 1', exact: true }),
+    ).toHaveText('CMA Agent (default)');
+    expect(fixture.writes).toEqual([]);
+    checkBoundary(fixture.boundary);
+  });
+
   test('LOCAL default consumer IDs enforce valid, empty, pending, duplicate, over-limit, and rejected-save preservation', async ({
     page,
     baseURL,
