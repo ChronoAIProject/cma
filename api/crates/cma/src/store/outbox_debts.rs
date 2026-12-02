@@ -1,7 +1,5 @@
 //! Transaction-local persistence for lifecycle compensation debts.
 
-#![allow(dead_code)] // alv2 transitional: consumers D5/B5/E land later; removed before Wave 2 close.
-
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };

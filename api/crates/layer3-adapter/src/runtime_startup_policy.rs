@@ -131,6 +131,18 @@ pub trait RetainedStartupPolicyControl: Send + Sync {
         admission: &RetainedStartupPolicyUpgrade<'_>,
     ) -> Result<RuntimeHandle>;
 
+    /// Apply the admitted image and generation to the exact stopped runtime.
+    /// Success requires the provider to preserve the stopped state.
+    async fn park_retained_runtime_policy(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _admission: &RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<()> {
+        Err(AdapterError::Unsupported(
+            "park retained runtime startup policy".into(),
+        ))
+    }
+
     async fn verify_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,

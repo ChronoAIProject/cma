@@ -24,7 +24,7 @@ impl MongoSandboxStore {
         };
         use layer2_core::resource_access::ResourceActor;
 
-        let mut record = read(&super::tests::settled_claimed_doc()).unwrap();
+        let mut record = read(&super::tests::settled_claimed_doc_for_sandbox(&parent)).unwrap();
         let ownership = record.ownership.as_mut().unwrap();
         let database = self.client.database(&self.sandboxes.namespace().db);
         let operations = MongoAgentLifecycleStore::open(&database).await.unwrap();
