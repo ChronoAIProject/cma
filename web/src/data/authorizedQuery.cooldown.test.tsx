@@ -1,7 +1,8 @@
-import { act, fireEvent, renderHook } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useAuthorizedQueryScenario } from '../test/authorizedQueryScenario';
+import { renderHookWithQueryClient } from '../test/query';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -15,7 +16,7 @@ it('preserves a 429 deadline through reload, focus storms and hidden tabs, then 
     .fn()
     .mockRejectedValueOnce(new ApiError(429, 'Busy', undefined, undefined, 20_000))
     .mockResolvedValue({ value: 'current authority' });
-  const hook = renderHook(() => useAuthorizedRead(read));
+  const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await act(async () => {});
   expect(hook.result.current.state).toMatchObject({
     status: 'error',
@@ -48,7 +49,7 @@ it('preserves a 429 deadline through reload, focus storms and hidden tabs, then 
 it('refuses a permanent authorization error without automatic retry', async () => {
   vi.useFakeTimers();
   const read = vi.fn().mockRejectedValue(new ApiError(403, 'Forbidden'));
-  const hook = renderHook(() => useAuthorizedRead(read));
+  const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await act(async () => {});
   expect(hook.result.current.state).toEqual({
     status: 'error',

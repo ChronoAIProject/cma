@@ -2,7 +2,7 @@ import { ApiError, TransportError } from '@cma/client';
 import type { QueryClient } from '@tanstack/react-query';
 import { clearObservedRetryFloor, rememberRetryFloor, retryFloor } from './authorizedRetry';
 import { readRetryDelay } from '../agent/transport/readRetry';
-import type { AuthorizedRead, AuthorizedValue } from '../resources/useAuthorizedRead';
+import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { readableError } from '../vocabulary/errors';
 
 const TIMEOUT = 'Current resource access could not be checked. Try again.';

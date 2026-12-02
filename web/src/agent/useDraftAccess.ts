@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { AgentAccessValue } from '../resources/agentAccess';
-import type { AuthorizedRead } from '../resources/useAuthorizedRead';
+import type { AuthorizedRead } from '../data/authorizedTypes';
 import { agentDraftKey, clearOwnerDrafts } from './draftStorage';
 import { retainAgentDraftOwner } from './draftIdentity';
 
