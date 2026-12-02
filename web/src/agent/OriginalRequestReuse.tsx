@@ -24,9 +24,12 @@ export function OriginalRequestReuse({
   readonly identity: RetiredAgentIdentity;
   readonly onImported: () => void;
 }) {
-  const source = useOriginalRequestRead(client, identity);
+  const { ready, read: source } = useOriginalRequestRead(client, identity);
   const identityKey = JSON.stringify(identity);
-  const scope = useMemo(() => ({ client, identityKey }), [client, identityKey]);
+  const scope = useMemo(
+    () => ({ client, identityKey, source, ready }),
+    [client, identityKey, source, ready],
+  );
   const active = useRef<typeof scope | undefined>(undefined);
   const request = useRef<AbortController | undefined>(undefined);
   const retry = useRef<{ scope: typeof scope; at: number } | undefined>(undefined);
@@ -39,7 +42,7 @@ export function OriginalRequestReuse({
       request.current = undefined;
     };
   }, [scope]);
-  const current = () => active.current === scope;
+  const current = () => ready && active.current === scope;
   const publish = (value: Result) => {
     if (current()) setState({ scope, value });
   };
@@ -146,7 +149,7 @@ export function OriginalRequestReuse({
     <>
       <Button
         variant="primary"
-        disabled={value.kind === 'loading' || value.kind === 'offer' || now < retryAt}
+        disabled={!ready || value.kind === 'loading' || value.kind === 'offer' || now < retryAt}
         onClick={() => void read()}
       >
         {value.kind === 'loading'

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, ProtocolError, type RetainedOutput, type RetainedOutputPage } from '@cma/client';
 import type { CmaWebClient } from '../../api/client';
-import { resourceScopeId, useResourceAuthority, useResourceQueryClient } from '../resourceQuery';
+import { useAgentDetailRequest } from '../agentDetails/request';
+import { useResourceAuthority } from '../resourceQuery';
 
 export interface RetainedOutputAccess {
   readonly client: CmaWebClient;
@@ -58,12 +59,12 @@ export function useRetainedOutputRead(
   turn: string | undefined,
 ) {
   const { client, agentId, viewerId, authority } = access ?? {};
-  const queries = useResourceQueryClient();
-  const { enabled: ready, epoch, session, subject } = useResourceAuthority();
+  const requestPage = useAgentDetailRequest(agentId ?? '', viewerId);
+  const { enabled: ready, session, subject } = useResourceAuthority();
   const enabled = ready && (subject === undefined || subject === viewerId);
   const scope = useMemo(
-    () => ({ client, agentId, viewerId, authority, turn, epoch, session, enabled }),
-    [client, agentId, viewerId, authority, turn, epoch, session, enabled],
+    () => ({ client, agentId, viewerId, authority, turn, requestPage, enabled }),
+    [client, agentId, viewerId, authority, turn, requestPage, enabled],
   );
   const [revision, setRevision] = useState(0);
   const retry = useMemo(() => () => setRevision((value) => value + 1), []);
@@ -88,36 +89,10 @@ export function useRetainedOutputRead(
     void (async () => {
       try {
         for (let pages = 0; pages < 33; pages += 1) {
-          const queryKey = [
-            viewerId,
-            'retained-output',
-            epoch,
-            agentId,
-            turn,
-            resourceScopeId(client),
-            resourceScopeId(authority),
-            resourceScopeId(request.signal),
-            current.next ?? null,
-          ];
-          let page: RetainedOutputPage;
-          try {
-            const cursor = current.next;
-            page = await queries.fetchQuery({
-              queryKey,
-              queryFn: ({ signal }) =>
-                read(agentId, {
-                  availability: { available: true },
-                  cursor,
-                  signal: AbortSignal.any([scopeSignal, signal]),
-                }),
-              retry: false,
-              gcTime: Infinity,
-              staleTime: 0,
-              networkMode: 'always',
-            });
-          } finally {
-            queries.removeQueries({ queryKey, exact: true });
-          }
+          const cursor = current.next;
+          const page = await requestPage('retained-output', scopeSignal, (signal) =>
+            read(agentId, { availability: { available: true }, cursor, signal }),
+          );
           if (scopeSignal.aborted) return;
           current = append(current, page, agentId, turn);
           publish();
@@ -139,19 +114,7 @@ export function useRetainedOutputRead(
       }
     })();
     return () => request.abort();
-  }, [
-    client,
-    agentId,
-    viewerId,
-    authority,
-    scope,
-    turn,
-    revision,
-    enabled,
-    epoch,
-    queries,
-    session,
-  ]);
+  }, [client, agentId, viewerId, scope, turn, revision, enabled, requestPage, session]);
   const value = state?.scope === scope ? state.value : undefined;
   return { value, retry };
 }

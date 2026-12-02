@@ -5,7 +5,8 @@ import {
   type AgentAccessRequest,
 } from '../../agent/accessRequests';
 import { observeAccessRequests } from '../../agent/accessRequestObservation';
-import { resourceScopeId, useResourceAuthority, useResourceQueryClient } from '../resourceQuery';
+import { useAgentDetailRequest } from '../agentDetails/request';
+import { useResourceAuthority } from '../resourceQuery';
 
 export function useAccessRequests(
   agentId: string,
@@ -14,13 +15,10 @@ export function useAccessRequests(
   running: boolean,
   eventRevision: string | number,
 ) {
-  const queries = useResourceQueryClient();
-  const { enabled: authorized, subject, epoch, session } = useResourceAuthority();
+  const read = useAgentDetailRequest(agentId, owner);
+  const { enabled: authorized, subject, session } = useResourceAuthority();
   const ready = enabled && authorized && (subject === undefined || subject === owner);
-  const scope = useMemo(
-    () => ({ agentId, owner, epoch, session, ready }),
-    [agentId, owner, epoch, session, ready],
-  );
+  const scope = useMemo(() => ({ agentId, read, session, ready }), [agentId, read, session, ready]);
   const [state, setState] = useState<{
     scope: typeof scope;
     requests: readonly AgentAccessRequest[];
@@ -38,30 +36,10 @@ export function useAccessRequests(
     if (!scope.ready) return;
     const next = observeAccessRequests({
       running: () => currentRunning.current,
-      read: async (intent) => {
-        const authority = scope.session ? AbortSignal.any([intent, scope.session]) : intent;
-        authority.throwIfAborted();
-        const queryKey = [
-          scope.owner,
-          'agent-access-requests',
-          scope.epoch,
-          scope.agentId,
-          resourceScopeId(intent),
-        ];
-        try {
-          return await queries.fetchQuery({
-            queryKey,
-            queryFn: ({ signal }) =>
-              accessRequests.list(scope.agentId, AbortSignal.any([authority, signal])),
-            retry: false,
-            gcTime: Infinity,
-            staleTime: 0,
-            networkMode: 'always',
-          });
-        } finally {
-          queries.removeQueries({ queryKey, exact: true });
-        }
-      },
+      read: (intent) =>
+        scope.read('access-requests', intent, (signal) =>
+          accessRequests.list(scope.agentId, signal),
+        ),
       publish: (requests) => setState({ scope, requests }),
       failed: (cause) => {
         if (scope.session?.aborted) return;
@@ -79,7 +57,7 @@ export function useAccessRequests(
       next.dispose();
       observer.current = undefined;
     };
-  }, [queries, scope]);
+  }, [scope]);
   useEffect(() => {
     if (observedRevision.current !== eventRevision) {
       observedRevision.current = eventRevision;

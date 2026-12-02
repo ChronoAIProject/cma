@@ -1,45 +1,24 @@
-import { raceWithAbortSignal } from '@cma/client';
+import { useCallback } from 'react';
 import type { CmaWebClient } from '../../api/client';
-import { resourceScopeId, useResourceAuthority, useResourceQueryClient } from '../resourceQuery';
+import { useAgentDetailRequest } from '../agentDetails/request';
+import { useResourceAuthority } from '../resourceQuery';
 
 export function useOriginalRequestRead(
   client: CmaWebClient,
-  identity: { readonly viewerId: string; readonly authEpoch: number; readonly agentId: string },
+  identity: { readonly viewerId: string; readonly agentId: string },
 ) {
-  const queries = useResourceQueryClient();
-  const { subject, session, enabled } = useResourceAuthority();
-  const source = client.readAgentOriginalRequest;
-  if (!source) return undefined;
-
-  return async (intent: AbortSignal) => {
-    if (!enabled || (subject !== undefined && subject !== identity.viewerId))
-      throw new DOMException('Agent access changed.', 'AbortError');
-
-    const authority = session ? AbortSignal.any([intent, session]) : intent;
-    authority.throwIfAborted();
-    const queryKey = [
-      identity.viewerId,
-      'agent-original-request',
-      identity.authEpoch,
-      identity.agentId,
-      resourceScopeId(client),
-      resourceScopeId(intent),
-    ];
-    try {
-      return await queries.fetchQuery({
-        queryKey,
-        queryFn: ({ signal }) => {
-          const scoped = AbortSignal.any([authority, signal]);
-          return raceWithAbortSignal(scoped, () => source(identity.agentId, { signal: scoped }));
-        },
-        retry: false,
-        staleTime: 0,
-        gcTime: Infinity,
-        networkMode: 'always',
-      });
-    } finally {
-      // The exact task text belongs to the active import offer.
-      queries.removeQueries({ queryKey, exact: true });
-    }
+  const { agentId, viewerId } = identity;
+  const { enabled, subject } = useResourceAuthority();
+  const request = useAgentDetailRequest(agentId, viewerId);
+  const read = useCallback(
+    (intent: AbortSignal) =>
+      request('original-request', intent, (signal) =>
+        client.readAgentOriginalRequest!(agentId, { signal }),
+      ),
+    [agentId, client, request],
+  );
+  return {
+    ready: enabled && (subject === undefined || subject === viewerId),
+    read: client.readAgentOriginalRequest ? read : undefined,
   };
 }
