@@ -339,18 +339,22 @@ async fn dispatch(
     current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<AttemptResult, Failure> {
     match &row.payload {
-        DebtPayload::Credentials(targets) => {
-            credential::deliver(deps.credentials.as_ref(), row, targets, current)
-                .await
-                .map_err(Failure::from)
-        }
+        DebtPayload::Credentials(targets) => credential::deliver(
+            deps.credentials.as_ref(),
+            &deps.store,
+            row,
+            targets,
+            current,
+        )
+        .await
+        .map_err(Failure::from),
         DebtPayload::MigratedCredential {
             mint: Some(mint),
             key_ids,
             unobserved: false,
         } if key_ids.is_empty() => {
             let mint = std::slice::from_ref(mint);
-            credential::deliver(deps.credentials.as_ref(), row, mint, current)
+            credential::deliver(deps.credentials.as_ref(), &deps.store, row, mint, current)
                 .await
                 .map_err(Failure::from)
         }

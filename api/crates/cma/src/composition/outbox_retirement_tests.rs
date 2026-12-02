@@ -58,6 +58,8 @@ const RETENTION: Duration = Duration::from_secs(60);
 
 #[path = "outbox_custody_tests.rs"]
 mod custody_settlement;
+#[path = "outbox_readmission_tests.rs"]
+mod readmission;
 
 /// An issuer that serves only key creation, listing and deletion, as the
 /// deployed NyxID does. It counts every request and records any it cannot serve.
@@ -274,6 +276,14 @@ async fn custody(database: &mongodb::Database) -> MongoSandboxCredentialStore {
 /// Seal a native retirement owing its original accepted mint and the key it
 /// issued, then settle its home so only the credential debt holds the parent.
 async fn sealed(id: &str) -> Sealed {
+    sealed_with(id, None).await
+}
+
+/// As [`sealed`], with the original owner grant recorded on the issuance.
+async fn sealed_with(
+    id: &str,
+    original: Option<layer2_core::sandbox::RetirementAuthorityVersion>,
+) -> Sealed {
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let store = Arc::new(store);
     let member = store.seed_native_retirement_fixture(id).await;
@@ -297,18 +307,23 @@ async fn sealed(id: &str) -> Sealed {
     let issuer = Arc::new(KeyIssuer::new(reqwest::Client::new(), &base, "fixture"));
 
     // The original accepted mint and the key it issued, under this issuer.
+    let mut record = doc! {
+        "operation_id": MINT, "sandbox_id": sandbox_id.as_str(),
+        "owner": owner.as_str(), "generation": 1_i64,
+        "identity": { "kind": "prepared", "provider_identity": issuer.provider_identity(),
+                      "request_digest": DIGEST },
+        "original_holder": "fixture-create-manager", "original_fence": 1_i64,
+        "created_at": &member.created_at, "next_check_at": &member.created_at,
+        "state": "accepted",
+    };
+    if let Some(original) = original {
+        let grant = mongodb::bson::serialize_to_document(&original).unwrap();
+        record.insert("owner_authority", grant);
+    }
     database
         .collection::<Document>("sandbox_credential_issuance")
         .insert_one(doc! {
-            "_id": sandbox_id.as_str(), "document_schema_version": 1_i64, "record": {
-                "operation_id": MINT, "sandbox_id": sandbox_id.as_str(),
-                "owner": owner.as_str(), "generation": 1_i64,
-                "identity": { "kind": "prepared", "provider_identity": issuer.provider_identity(),
-                              "request_digest": DIGEST },
-                "original_holder": "fixture-create-manager", "original_fence": 1_i64,
-                "created_at": &member.created_at, "next_check_at": &member.created_at,
-                "state": "accepted",
-            },
+            "_id": sandbox_id.as_str(), "document_schema_version": 1_i64, "record": record,
         })
         .await
         .unwrap();
@@ -403,7 +418,7 @@ struct Running {
 }
 
 impl Running {
-    async fn stop(mut self) {
+    async fn stop(self) {
         assert_eq!(self.shutdown.drain().await, 0);
         assert_eq!(self.activity.snapshot().state, "stopped");
     }
