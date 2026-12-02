@@ -1,4 +1,5 @@
 import { useContext, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { MetricsClient, Selection } from '../usage/metrics/model';
 import type { LatestMetricsClient } from '../usage/metrics/latest';
 import type { UsageReportOwner } from '../usage/metrics/reportOwner';
@@ -17,6 +18,7 @@ export function useWarmUsageRanges(
   dailyPreviewOnly = false,
 ) {
   const authority = useContext(QueryIdentity);
+  const client = useQueryClient();
   useEffect(() => {
     if (
       !authority.canRead() ||
@@ -59,6 +61,7 @@ export function useWarmUsageRanges(
         )
           continue;
         release = startReportLoad(
+          client,
           api,
           wanted,
           admin,
@@ -89,5 +92,5 @@ export function useWarmUsageRanges(
       cancelled = true;
       release?.();
     };
-  }, [authority, api, selection, admin, owner, active, dailyPreviewOnly]);
+  }, [authority, client, api, selection, admin, owner, active, dailyPreviewOnly]);
 }
