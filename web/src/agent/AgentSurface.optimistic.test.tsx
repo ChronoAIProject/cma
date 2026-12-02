@@ -83,7 +83,7 @@ it('does not flash a queue card when discovery finishes before the idle Send rec
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
   await act(async () => response.resolve(accepted()));
-  await screen.findByText('Sent');
+  await screen.findByText('Sent', { selector: '.message__delivery' });
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
 });
@@ -98,7 +98,7 @@ it('keeps idle input in one ordinary bubble through queued discovery and its own
   expect(screen.queryByRole('region', { name: 'Queued messages' })).not.toBeInTheDocument();
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(screen.getByText('Sent')).toBeInTheDocument();
+  expect(screen.getByText('Sent', { selector: '.message__delivery' })).toBeInTheDocument();
 
   await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding));
   expect(document.querySelector('.queued-messages')).toBeNull();
@@ -125,7 +125,7 @@ it('skips the per-message catalog wait, retains identity and acknowledgement gat
   h.post.mockReturnValueOnce(response.promise);
   click();
   expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(screen.getByText('Sending…')).toBeInTheDocument();
+  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(h.post).not.toHaveBeenCalled();
   expect(field).toHaveValue('');
   expect(connectionClient.check).toHaveBeenCalledTimes(initialChecks);
@@ -134,20 +134,20 @@ it('skips the per-message catalog wait, retains identity and acknowledgement gat
   expect(bubbles('Immediate local message')).toHaveLength(1);
   await act(async () => identity.resolve('alice'));
   expect(h.post).toHaveBeenCalledOnce();
-  expect(screen.getByText('Sending…')).toBeInTheDocument();
+  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Pending request')).not.toBeInTheDocument();
   expect(screen.queryByText('We can’t confirm this message arrived')).not.toBeInTheDocument();
-  expect(screen.queryByText('Sent')).not.toBeInTheDocument();
+  expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
   await act(async () => response.resolve(accepted()));
   await waitFor(() => expect(field).toHaveValue(''));
-  expect(screen.getByText('Sent')).toBeInTheDocument();
+  expect(screen.getByText('Sent', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Pending request')).not.toBeInTheDocument();
   await act(async () => {
     h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
     h.durable(2, { type: 'message', role: 'user', content: 'Immediate local message' });
   });
   expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(screen.queryByText('Sent')).not.toBeInTheDocument();
+  expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
   expect(h.post).toHaveBeenCalledOnce();
   expect(connectionClient.check).toHaveBeenCalledTimes(initialChecks);
 });
@@ -176,7 +176,9 @@ it('retains exact command ownership through completion before acknowledgement an
   });
   await waitFor(() => expect(field).toHaveValue(''));
   expect(bubbles('Immediate local message')).toHaveLength(2);
-  expect(screen.queryByText('Sending…')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Sending…', { selector: '.message__delivery' }),
+  ).not.toBeInTheDocument();
 });
 
 it('preserves the draft and original request through a lost acknowledgement, reload and explicit recovery', async () => {
@@ -184,7 +186,11 @@ it('preserves the draft and original request through a lost acknowledgement, rel
   h.post.mockRejectedValueOnce(new TypeError('Network unavailable'));
   click();
   expect(bubbles('Immediate local message')).toHaveLength(1);
-  await waitFor(() => expect(screen.getByText('Awaiting confirmation')).toBeInTheDocument());
+  await waitFor(() =>
+    expect(
+      screen.getByText('Awaiting confirmation', { selector: '.message__delivery' }),
+    ).toBeInTheDocument(),
+  );
   expect(within(screen.getByLabelText('Pending request')).getByRole('alert')).toBeInTheDocument();
   expect(await screen.findByText('We can’t confirm this message arrived')).toBeInTheDocument();
   expect(field).toHaveValue('Immediate local message');
@@ -193,12 +199,14 @@ it('preserves the draft and original request through a lost acknowledgement, rel
   const reads = h.inputReceipt.mock.calls.length;
   view.unmount();
   render(<Agent />);
-  await screen.findByText('Awaiting confirmation');
+  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
   expect(bubbles('Immediate local message')).toHaveLength(1);
   const recover = await screen.findByRole('button', { name: 'Recover pending request' });
   h.inputReceipt.mockImplementationOnce(async () => json(status(1, 'completed')));
   fireEvent.click(recover);
-  await waitFor(() => expect(screen.getByText('Sent')).toBeInTheDocument());
+  await waitFor(() =>
+    expect(screen.getByText('Sent', { selector: '.message__delivery' })).toBeInTheDocument(),
+  );
   expect(h.post).toHaveBeenCalledOnce();
   expect(h.inputReceipt.mock.calls.length).toBeGreaterThan(reads);
   for (const [lookup] of h.inputReceipt.mock.calls) {
@@ -255,13 +263,17 @@ it('restores a committed artifact request after reopen without submitting it aga
   });
 
   click();
-  await screen.findByText('Awaiting confirmation');
+  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
   expect(h.post).toHaveBeenCalledOnce();
   view.unmount();
   exposeReceipt = true;
   render(<Agent />);
   await waitFor(() => expect(receipt).toHaveBeenCalled());
-  await waitFor(() => expect(screen.queryByText('Awaiting confirmation')).not.toBeInTheDocument());
+  await waitFor(() =>
+    expect(
+      screen.queryByText('Awaiting confirmation', { selector: '.message__delivery' }),
+    ).not.toBeInTheDocument(),
+  );
   expect(screen.queryByRole('button', { name: 'Recover pending request' })).not.toBeInTheDocument();
   expect(h.post).toHaveBeenCalledOnce();
   expect(revisions).toHaveLength(1);
@@ -278,8 +290,8 @@ it('uses observed receipt metadata only to reconcile replay while the acceptance
   const identity = deferred<string>();
   h.currentUser.mockReturnValueOnce(identity.promise);
   await act(async () => response.resolve(accepted()));
-  expect(screen.getByText('Sending…')).toBeInTheDocument();
-  expect(screen.queryByText('Sent')).not.toBeInTheDocument();
+  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
+  expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
   expect(field).toHaveValue('');
   await act(async () => {
     h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
@@ -316,7 +328,7 @@ it('retains two separately accepted identical messages until their own command a
     h.durable(3, { type: 'turn_completed', turn_sequence: 1 });
   });
   expect(bubbles('Immediate local message')).toHaveLength(2);
-  expect(screen.getAllByText('Sent')).toHaveLength(1);
+  expect(screen.getAllByText('Sent', { selector: '.message__delivery' })).toHaveLength(1);
   view.unmount();
   render(<Agent />);
   // The last accepted request stays visible while its current status is unavailable.
@@ -349,7 +361,7 @@ it('keeps correlation after a transient post-receipt identity failure without cl
   });
   expect(bubbles('Immediate local message')).toHaveLength(1);
   expect(field).toHaveValue('Immediate local message');
-  expect(screen.queryByText('Sent')).not.toBeInTheDocument();
+  expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
   expect(h.post).toHaveBeenCalledOnce();
 });
@@ -361,7 +373,9 @@ it('hides a pending preview on account change without releasing the identity-gat
   click();
   expect(bubbles('Immediate local message')).toHaveLength(1);
   view.rerender(<Agent viewer="bob" />);
-  expect(screen.queryByText('Sending…')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Sending…', { selector: '.message__delivery' }),
+  ).not.toBeInTheDocument();
   expect(screen.queryAllByRole('article', { name: 'You' })).toHaveLength(0);
   await act(async () => identity.resolve('alice'));
   expect(h.post).not.toHaveBeenCalled();
@@ -391,7 +405,9 @@ it('restores an untouched draft after definite refusal without presenting it as 
       ),
     ),
   );
-  await waitFor(() => expect(screen.getByText('Not sent')).toBeInTheDocument());
+  await waitFor(() =>
+    expect(screen.getByText('Not sent', { selector: '.message__delivery' })).toBeInTheDocument(),
+  );
   expect(field).toHaveValue('Immediate local message');
   expect(screen.queryByRole('button', { name: 'Recover pending request' })).not.toBeInTheDocument();
   expect(bubbles('Immediate local message')).toHaveLength(1);
@@ -421,12 +437,12 @@ it('keeps a new draft when the outgoing input is refused and retains that input 
       ),
     ),
   );
-  await screen.findByText('Not sent');
+  await screen.findByText('Not sent', { selector: '.message__delivery' });
   expect(field).toHaveValue('My next draft');
   expect(bubbles('Immediate local message')).toHaveLength(1);
   expect(h.post).toHaveBeenCalledOnce();
   click();
-  await screen.findByText('Sent');
+  await screen.findByText('Sent', { selector: '.message__delivery' });
   expect(bubbles('Immediate local message')).toHaveLength(1);
   expect(within(bubbles('Immediate local message')[0]!).getByText('Not sent')).toBeInTheDocument();
   expect(bubbles('My next draft')).toHaveLength(1);
@@ -460,11 +476,15 @@ it('keeps a legacy ambiguous submission unconfirmed with its draft intact and no
   click();
   const pending = screen.getAllByRole('article', { name: 'You' }).at(-1)!;
   expect(pending.querySelector('p')?.textContent).toBe('Legacy input\nwith a second line');
-  expect(screen.getByText('Sending…')).toBeInTheDocument();
+  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   await waitFor(() => expect(runAgent).toHaveBeenCalledOnce());
   await act(async () => request.reject(new TypeError('Lost response before first event')));
-  expect(screen.getByText('Awaiting confirmation')).toBeInTheDocument();
-  expect(screen.queryByText('Not sent')).not.toBeInTheDocument();
+  expect(
+    screen.getByText('Awaiting confirmation', { selector: '.message__delivery' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText('Not sent', { selector: '.message__delivery' }),
+  ).not.toBeInTheDocument();
   expect(field).toHaveValue('Legacy input\nwith a second line');
   expect(runAgent).toHaveBeenCalledOnce();
 });
@@ -473,7 +493,7 @@ it('replaces a discovered then absent admitted message with its expiry explanati
   const { h } = await setup();
   h.listQueued.mockImplementation(async () => json(queuedPage('Immediate local message')));
   click();
-  await screen.findByText('Sent');
+  await screen.findByText('Sent', { selector: '.message__delivery' });
   await waitFor(() => expect(h.listQueued.mock.calls.length).toBeGreaterThan(1));
   expect(bubbles('Immediate local message')).toHaveLength(1);
   h.listQueued.mockImplementation(async () =>
@@ -488,6 +508,6 @@ it('replaces a discovered then absent admitted message with its expiry explanati
   fireEvent(window, new Event('focus'));
   await screen.findByText('Expired before starting', {}, { timeout: 3000 });
   expect(bubbles('Immediate local message')).toHaveLength(1);
-  expect(screen.queryByText('Sent')).not.toBeInTheDocument();
+  expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
   expect(h.post).toHaveBeenCalledOnce();
 });

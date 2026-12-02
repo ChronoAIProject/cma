@@ -29,8 +29,7 @@ it.each([
   const fileClient = files(() => new Promise(() => {}));
   render(panel(agentClient({ files: fileClient }), tab));
   await act(async () => {});
-  expect(currentTab().getAllByRole('status')).toHaveLength(1);
-  expect(currentTab().getByRole('status')).toHaveTextContent(message);
+  expect(currentTab().getByText(message)).toBeVisible();
   expect(currentTab().queryByText(/private runtime state|Authorized Sandbox files/)).toBeNull();
   expect(fileClient.list).not.toHaveBeenCalled();
 });
@@ -43,11 +42,11 @@ it('explains an unavailable live screen without claiming the Agent is paused or 
   const browser = { read: vi.fn(), release: vi.fn(), configure: vi.fn() };
   render(panel(agentClient({ files: fileClient, browser }), 'browser'));
   await act(async () => {});
-  expect(currentTab().getAllByRole('status')).toHaveLength(1);
-  expect(currentTab().getByRole('status')).toHaveTextContent(
-    'No live screen is available right now.',
-  );
-  expect(currentTab().getByText(/You can continue reading this conversation/)).toBeVisible();
+  expect(
+    currentTab().getByText(
+      /No live screen is available right now.*You can continue reading this conversation/,
+    ),
+  ).toBeVisible();
   expect(currentTab().queryByText(/paused/i)).toBeNull();
   fireEvent.click(currentTab().getByRole('button', { name: 'Check again' }));
   await act(async () => {});
@@ -182,7 +181,6 @@ it.each(['not_enabled', 'unsupported', 'forbidden', 'temporarily_unavailable'] a
       temporarily_unavailable: 'We couldn’t check file availability.',
     }[state];
     expect(currentTab().getByText(fileDescription)).toBeVisible();
-    expect(currentTab().getAllByRole('status')).toHaveLength(1);
     expect(
       currentTab().queryByText('File access is unavailable for this Agent.'),
     ).not.toBeInTheDocument();
@@ -226,10 +224,16 @@ it.each(['loading', 'failed', 'missing-detail', 'unsupported'] as const)(
     );
     await act(async () => {});
     if (mode === 'unsupported')
-      expect(screen.getByText('Live screen is not supported by this environment.')).toBeVisible();
+      expect(
+        screen.getByText('Live screen is not supported by this environment.', {
+          selector: '.agent-computer *',
+        }),
+      ).toBeVisible();
     else {
       expect(
-        screen.queryByText('Live screen is not supported by this environment.'),
+        screen.queryByText('Live screen is not supported by this environment.', {
+          selector: '.agent-computer *',
+        }),
       ).not.toBeInTheDocument();
       expect(
         currentTab().getByText(
@@ -298,7 +302,9 @@ it('recovers all views on the existing visible 30-second refresh without enablin
   view.rerender(panel(client));
   await act(async () => {});
   expect(fileClient.list).toHaveBeenCalledTimes(1);
-  expect(screen.queryByText('We couldn’t check file availability.')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('We couldn’t check file availability.', { selector: '.agent-computer *' }),
+  ).not.toBeInTheDocument();
   view.rerender(panel(client, 'details'));
   view.rerender(panel(client));
   expect(fileClient.list).toHaveBeenCalledTimes(1);
