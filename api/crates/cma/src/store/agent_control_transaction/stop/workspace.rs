@@ -4,6 +4,7 @@ use super::*;
 use crate::store::agent_control_transaction::{delete, restart_publication::RecordedRestart};
 use crate::store::agent_log_integrity::TransactionLogError;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use futures_util::{future::BoxFuture, TryFutureExt as _};
 use layer2_core::sandbox::{
     lifecycle::OpExecPhase, store::AgentControlTarget, AgentStopReason, SandboxStatus,
     WorkspaceStatus,
@@ -12,15 +13,15 @@ use layer2_core::sandbox::{
 impl MongoSandboxStore {
     /// The caller must fence the Sandbox, Workspace lease and exact admitted
     /// victim set before staging any child control in this same scope.
-    pub(in crate::store) async fn stage_workspace_child_control(
-        &self,
-        scope: &mut TransactionScope<'_>,
+    pub(in crate::store) fn stage_workspace_child_control<'a>(
+        &'a self,
+        scope: &'a mut TransactionScope<'_>,
         request: ControlRequest,
-        workspace_lease: &ActiveOpLease,
-    ) -> Result<AgentControlResult, TransactionLogError> {
-        stage(self, scope, request, workspace_lease)
-            .await
-            .map_err(control_error)
+        workspace_lease: &'a ActiveOpLease,
+    ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>> {
+        // Box at the shared entry point so polling the cascade does not retain
+        // the child-control state machine while Mongo decodes its lineage.
+        Box::pin(stage(self, scope, request, workspace_lease).map_err(control_error))
     }
 }
 
@@ -181,7 +182,29 @@ pub(super) async fn qualify_offline_delete<'a>(
         .map_err(|error| offline_error(error, workspace_control))
 }
 
-pub(super) async fn settle_offline_delete(
+pub(super) fn settle_offline_delete<'a>(
+    store: &'a MongoSandboxStore,
+    scope: &'a mut TransactionScope<'_>,
+    agent: &'a Agent,
+    lease: &'a ActiveOpLease,
+    finality: delete::ChildDeleteFinality<'a>,
+    at: &'a str,
+    workspace_control: bool,
+) -> BoxFuture<'a, Result<(Agent, RecordedRestart), ApplyError>> {
+    // Agent control admission still owns the transaction when Delete publishes
+    // its retained history. Keep the settlement future off that caller's stack.
+    Box::pin(apply_offline_delete(
+        store,
+        scope,
+        agent,
+        lease,
+        finality,
+        at,
+        workspace_control,
+    ))
+}
+
+async fn apply_offline_delete(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
     agent: &Agent,

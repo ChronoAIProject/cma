@@ -305,23 +305,17 @@ impl MongoSandboxStore {
         .map_err(guarded_error)?;
         let predicate = crate::store::work_publication::sandbox(predicate, previous.id.as_str())
             .map_err(RetainedApplyError::Domain)?;
+        let reset = super::atomic_pause_revive::RETAINED_OPERATION_RESET_FIELDS
+            .iter()
+            .map(|field| (field.to_string(), Bson::String(String::new())))
+            .collect::<Document>();
         let advanced = self
             .sandboxes
             .update_one(
                 crate::store::work_schema::query(predicate),
                 doc! {
                     "$set": fields,
-                    "$unset": {
-                        "op_retry_at_ms": "",
-                        "op_rollback_cause": "",
-                        "op_committed_phase": "",
-                        "op_revive_dispatch": "",
-                        "op_revive_receipt_sha256": "",
-                        "op_revive_rollback_sha256": "",
-                        "op_revive_rollback_suspend_permit": "",
-                        "op_runtime_transition_permit": "",
-                        "op_pause_receipt_sha256": "",
-                    },
+                    "$unset": reset,
                 },
             )
             .session(&mut *session)

@@ -1,7 +1,7 @@
 //! Pin the runtime and removal victims for Workspace effects.
 
 use super::*;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 use layer2_core::sandbox::Agent;
 
 pub(in crate::store) fn effect_runtime_target(
@@ -45,6 +45,21 @@ pub(in crate::store) async fn pin_effect_target(
     parent: &layer2_core::sandbox::Sandbox,
     removal_agents: &[Agent],
 ) -> Result<(), SandboxStoreError> {
+    match pin_effect_target_outcome(store, claimed, lease, parent, removal_agents).await? {
+        TransitionOutcome::Applied => Ok(()),
+        TransitionOutcome::Superseded | TransitionOutcome::StaleFence => {
+            Err(SandboxStoreError::Conflict)
+        }
+    }
+}
+
+pub(in crate::store) async fn pin_effect_target_outcome(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+    lease: &ActiveOpLease,
+    parent: &layer2_core::sandbox::Sandbox,
+    removal_agents: &[Agent],
+) -> Result<TransitionOutcome, SandboxStoreError> {
     use crate::store::transaction_terminal::GuardedTerminal as _;
     use layer2_core::sandbox::store::WorkAuthority;
 
@@ -157,25 +172,26 @@ pub(in crate::store) async fn pin_effect_target(
             })?;
         filters.push(doc! {"workspace_removal_victims": children.identities()});
     }
-    let guard = lifecycle_admission_filter(
+    let outcome = transition_with_fence_where(
+        &store.workspaces,
+        &mut tx,
         claimed.id.as_str(),
-        Some(lease.op_fence),
+        lease.op_fence,
         status,
         doc! {"$and": filters},
+        doc! {"$set": {"workspace_effect_target": target}},
     )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let changed = store
-        .workspaces
-        .update_one(guard, doc! {"$set": {"workspace_effect_target": target}})
-        .session(&mut tx)
-        .await
-        .map_err(unavailable)?;
-    if changed.matched_count != 1 {
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail),
+        GuardedWriteError::Mongo(error) => unavailable(error),
+    })?;
+    if outcome != TransitionOutcome::Applied {
         let _ = tx.abort_guarded().await;
-        return Err(SandboxStoreError::Conflict);
+        return Ok(outcome);
     }
     match commit_transaction(&mut tx).await {
-        CommitOutcome::Committed => Ok(()),
+        CommitOutcome::Committed => Ok(outcome),
         CommitOutcome::Retry(error)
         | CommitOutcome::Unknown(error)
         | CommitOutcome::Failed(error) => Err(unavailable(error)),

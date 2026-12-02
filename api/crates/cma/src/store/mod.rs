@@ -277,6 +277,8 @@ mod workspace_prepare_recovery;
 mod workspace_profiles;
 mod workspace_removal;
 mod workspace_worker_store;
+#[cfg(test)]
+pub(crate) use workspace_worker_store::{WorkspacePublicationGate, WORKSPACE_PUBLICATION_GATE};
 mod workspaces;
 mod worktrees;
 

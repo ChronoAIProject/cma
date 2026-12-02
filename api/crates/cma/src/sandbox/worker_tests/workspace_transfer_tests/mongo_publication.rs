@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::MongoSandboxStore;
+use crate::store::{MongoSandboxStore, WorkspacePublicationGate, WORKSPACE_PUBLICATION_GATE};
 use futures_util::FutureExt as _;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
@@ -12,54 +12,17 @@ use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
 use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::RuntimeObservation;
 use mongodb::bson::{doc, Document};
-use mongodb::event::{command::CommandEvent, EventHandler};
-use mongodb::{options::ClientOptions, Client};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
+use mongodb::Client;
+use std::sync::Mutex;
 use tokio::sync::Notify;
 
-#[derive(Default)]
-struct PublicationGate {
-    held: AtomicBool,
-    entered: Notify,
-    released: Mutex<bool>,
-    release: Condvar,
-}
-
-impl PublicationGate {
-    fn observe(&self, event: CommandEvent) {
-        let CommandEvent::Started(event) = event else {
-            return;
-        };
-        // Hold the first read of the terminal transaction before it can
-        // establish its snapshot or take the parent write lock.
-        if event.command.get_str("find").ok() == Some("workspaces")
-            && event.command.get_str("comment").ok() == Some("lifecycle.read_fence")
-            && event.command.get_bool("startTransaction").ok() == Some(true)
-            && !self.held.swap(true, Ordering::SeqCst)
-        {
-            self.entered.notify_one();
-            let (released, _) = self
-                .release
-                .wait_timeout_while(
-                    self.released.lock().unwrap(),
-                    Duration::from_secs(15),
-                    |released| !*released,
-                )
-                .unwrap();
-            assert!(*released, "publication gate must be released");
-        }
-    }
-
-    fn release(&self) {
-        *self.released.lock().unwrap() = true;
-        self.release.notify_one();
-    }
-}
+#[path = "mongo_publication/renewal.rs"]
+mod renewal;
 
 struct RecordingBackend {
     backend: InMemoryHostedBackend,
     initializations: Arc<Mutex<Vec<InitializeWorkspaceRequest>>>,
+    initialization_gate: Option<Arc<renewal::InitializationGate>>,
 }
 
 #[async_trait::async_trait]
@@ -95,7 +58,13 @@ impl HostedBackend for RecordingBackend {
                 .unwrap()
                 .push(initialize.clone());
         }
-        self.backend.exchange_mutation(handle, request).await
+        let result = self.backend.exchange_mutation(handle, request).await;
+        if let (HostedMutation::InitializeWorkspace(_), Some(gate)) =
+            (request, &self.initialization_gate)
+        {
+            gate.hold_reply().await;
+        }
+        result
     }
 
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
@@ -106,6 +75,7 @@ impl HostedBackend for RecordingBackend {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PublicationRace {
     Uncontested,
+    PeriodicRenewal,
     ParentRetires,
     LeaseExpires,
     SuccessorClaims,
@@ -130,7 +100,14 @@ async fn setup_and_prepared_completion_obey_parent_commit_order() {
 
 async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: PublicationRace) {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, parent, mut workspace, completed, _) = owned(&harness).await;
+    // Provisioning with a supplied credential has no unsettled provider mint
+    // for operator retirement to reconcile. Deliver that exact material to the
+    // retained runtime before importing the Sandbox into Mongo.
+    let supplied_credential = (race == PublicationRace::ParentRetires).then(|| {
+        ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap()
+    });
+    let (pools, mut parent, mut workspace, completed, _) =
+        owned(&harness, supplied_credential.as_ref()).await;
     let now = SystemTime::now();
     let at = rfc3339_at(now);
     assert_eq!(parent.status, SandboxStatus::Provisioning);
@@ -140,6 +117,9 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         workspace.id = layer2_core::WorkspaceId("wks_publication_cold".into());
         workspace.name = "publication-cold".into();
         workspace.path = "/home/cma/publication-cold".into();
+    }
+    if race == PublicationRace::PeriodicRenewal {
+        workspace.work.execution = None;
     }
     let binding = parent.runtime.as_ref().unwrap();
     let retained_home = parent
@@ -172,12 +152,8 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     assert_eq!(generation, parent.lifecycle.runtime_generation_high_water);
 
     let name = format!("cma_worker_ready_{}", uuid::Uuid::new_v4().simple());
-    let gate = Arc::new(PublicationGate::default());
-    let observe = gate.clone();
-    let mut options = ClientOptions::parse(uri).await.unwrap();
-    options.command_event_handler =
-        Some(EventHandler::callback(move |event| observe.observe(event)));
-    let client = Client::with_options(options).unwrap();
+    let gate = Arc::new(WorkspacePublicationGate::default());
+    let client = Client::with_uri_str(uri).await.unwrap();
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let peer = MongoSandboxStore::open(admin, &name)
         .await
@@ -186,13 +162,20 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         .await
         .unwrap();
     let database = admin.database(&name);
+    // The prepared fixture was updated in memory. Its first Mongo publication
+    // starts at revision one with the same runtime and numbered operation.
+    parent.revision = 1;
+    let parent_lease = parent.in_flight_operation().unwrap().clone();
     store.create_sandbox(parent.clone()).await.unwrap();
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
     database
         .collection::<Document>("sandboxes")
         .update_one(
             doc! {"_id": parent.id.as_str()},
-            doc! {"$set": {"shard_id": i32::from(shard)}},
+            doc! {"$set": {
+                "shard_id": i32::from(shard),
+                "op_lease": mongodb::bson::serialize_to_bson(&parent_lease).unwrap(),
+            }},
         )
         .await
         .unwrap();
@@ -209,11 +192,15 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         panic!("expected a newly admitted Workspace");
     };
     let parent = peer.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(parent.in_flight_operation(), Some(&parent_lease));
     let initializations = Arc::new(Mutex::new(Vec::new()));
+    let initialization_gate = (race == PublicationRace::PeriodicRenewal)
+        .then(|| Arc::new(renewal::InitializationGate::default()));
     let runtime = CodexAdapter::with_backend(
         RecordingBackend {
             backend: harness.backend.clone(),
             initializations: initializations.clone(),
+            initialization_gate: initialization_gate.clone(),
         },
         CodexSandboxSpec::default(),
     )
@@ -243,7 +230,7 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         let worker = worker.clone();
         let store = store.clone();
         let parent = parent.clone();
-        tokio::spawn(async move {
+        tokio::spawn(WORKSPACE_PUBLICATION_GATE.scope(gate.clone(), async move {
             let authority = WorkAuthority::new(
                 ClaimedWork::Workspace(Box::new(claimed.clone())),
                 tokio::time::Instant::now(),
@@ -262,16 +249,21 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
                     },
                 )
                 .await
-        })
+        }))
     } else {
         let worker = worker.clone();
         let id = workspace.id.clone();
-        tokio::spawn(async move {
+        tokio::spawn(WORKSPACE_PUBLICATION_GATE.scope(gate.clone(), async move {
             let progressed = worker.run_one(&id, SystemTime::now()).await?;
             assert!(progressed, "Workspace must reach guarded publication");
             Ok(())
-        })
+        }))
     };
+    let workspaces = database.collection::<Document>("workspaces");
+    if let Some(gate) = initialization_gate {
+        gate.wait_for_renewal(&mut pending, &workspaces, &workspace, &initializations)
+            .await;
+    }
     tokio::time::timeout(Duration::from_secs(15), async {
         tokio::select! {
             () = gate.entered.notified() => (),
@@ -283,13 +275,15 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     let claimed = peer.get_workspace(&workspace.id).await.unwrap().unwrap();
     assert_eq!(claimed.status, WorkspaceStatus::Preparing);
     assert_eq!(claimed.work.lease.as_ref().unwrap().holder, "publication");
-    let (lease, originating_fence) = peer.workspace_operation(&claimed).await.unwrap();
-    let workspaces = database.collection::<Document>("workspaces");
     let row = workspaces
         .find_one(doc! {"_id": workspace.id.as_str()})
         .await
         .unwrap()
         .unwrap();
+    let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    let originating_fence = lease.originating_fence();
     let target = row.get_document("workspace_effect_target").unwrap();
     assert_eq!(target.get_str("operation").unwrap(), lease.op_id);
     assert_eq!(target.get_str("boot").unwrap(), boot);
@@ -297,14 +291,19 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     let mut expected_workspace = claimed.clone();
     let mut expected_parent = parent.status;
     match race {
-        PublicationRace::Uncontested => {}
+        PublicationRace::Uncontested | PublicationRace::PeriodicRenewal => {}
         PublicationRace::ParentRetires => {
+            assert_eq!(parent.status, SandboxStatus::Provisioning);
+            assert!(!parent.credential.source.is_managed());
             let at = rfc3339_at(SystemTime::now());
             let retired = peer.admit_operator_retirement(&parent, &at).await.unwrap();
             let retirement = retired.in_flight_operation().unwrap();
             assert_eq!(retirement.op_kind, MajorOpKind::RetireSandbox);
             assert_eq!(retirement.phase, OpExecPhase::Executing);
+            assert!(retirement.op_fence > parent_lease.op_fence);
             expected_parent = SandboxStatus::Retiring;
+            assert_eq!(retired.status, expected_parent);
+            assert_eq!(peer.get_sandbox(&parent.id).await.unwrap(), Some(retired));
         }
         PublicationRace::LeaseExpires | PublicationRace::SuccessorClaims => {
             let mut expiration = doc! {"op_lease.lease_until_ms": 0_i64};
@@ -326,21 +325,30 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
                 assert_eq!(successor.op_id, lease.op_id);
                 assert_eq!(admitted_fence, originating_fence);
                 assert!(successor.op_fence > lease.op_fence);
+                // The final peer read returns the serialized aggregate.
+                expected_workspace.hydrate_operation_lease(None);
             }
         }
     }
-    gate.release();
+    gate.released.notify_one();
     let result = pending.await.unwrap();
     let stored = peer.get_workspace(&workspace.id).await.unwrap().unwrap();
     let events = peer.sandbox_events(&parent.id, 0, 20).await.unwrap();
     let ready_events = events.iter().filter(|event| {
         matches!(&event.kind, SandboxEventKind::WorkspaceReady {workspace_id, ..} if workspace_id == &workspace.id)
     }).count();
-    let published = race == PublicationRace::Uncontested;
+    let published = matches!(
+        race,
+        PublicationRace::Uncontested | PublicationRace::PeriodicRenewal
+    );
     if published {
         result.unwrap();
         assert_eq!(stored.status, WorkspaceStatus::Ready);
         assert!(stored.work.lease.is_none());
+        if race == PublicationRace::PeriodicRenewal {
+            assert_eq!(stored.revision, workspace.revision + 3);
+            assert_eq!(stored.work.execution, Some(Default::default()));
+        }
         if prepared {
             assert_eq!(
                 stored.resolved_commit.as_deref(),

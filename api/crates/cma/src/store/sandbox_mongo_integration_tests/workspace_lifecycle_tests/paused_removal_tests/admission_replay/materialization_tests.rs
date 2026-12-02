@@ -8,13 +8,13 @@ use layer3_adapter::wire::v4::{
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_workspace_removal_matrix_guarded_pause_executing_materialization() {
-    verify_materialization(OpExecPhase::Executing).await;
+    Box::pin(verify_materialization(OpExecPhase::Executing)).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_workspace_removal_matrix_guarded_pause_rollback_materialization() {
-    verify_materialization(OpExecPhase::FencingRollback).await;
+    Box::pin(verify_materialization(OpExecPhase::FencingRollback)).await;
 }
 
 async fn verify_materialization(phase: OpExecPhase) {
@@ -85,6 +85,17 @@ async fn verify_materialization(phase: OpExecPhase) {
             )
         };
 
+        let assert_refusal = || async {
+            let before = read_snapshot().await;
+            let outcome = if phase == OpExecPhase::Executing {
+                Err(SandboxStoreError::Conflict)
+            } else {
+                Ok(removing.clone())
+            };
+            assert_eq!(replay().await, outcome, "{phase:?} {timing:?}");
+            assert_eq!(read_snapshot().await, before);
+        };
+
         let mut wrong_checkout = original_pin.clone();
         wrong_checkout.resources.worktree.name = "wt-99".into();
         for pin in [None, Some(&ready_pin), Some(&wrong_checkout)] {
@@ -103,19 +114,75 @@ async fn verify_materialization(phase: OpExecPhase) {
                     .matched_count,
                 1
             );
-            let before = read_snapshot().await;
-            let outcome = if phase == OpExecPhase::Executing {
-                Err(SandboxStoreError::Conflict)
-            } else {
-                Ok(removing.clone())
-            };
-            assert_eq!(replay().await, outcome, "{phase:?} {timing:?}");
-            assert_eq!(read_snapshot().await, before);
+            assert_refusal().await;
         }
-        assert_eq!(store.agents.update_one(
-            target_filter,
-            doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_document(&original_pin).unwrap()}},
-        ).await.unwrap().matched_count, 1);
+        let original_provenance = row(&store.agents, target.as_str())
+            .await
+            .get_document("startup_open_provenance")
+            .unwrap()
+            .clone();
+        let mut foreign_home: MutationProvenance =
+            mongodb::bson::deserialize_from_document(original_provenance.clone()).unwrap();
+        foreign_home.runtime.home_identity = "fixture-foreign-home".into();
+        assert_eq!(
+            store.agents.update_one(
+                target_filter.clone(),
+                doc! {"$set": {
+                    "startup_open_payload": mongodb::bson::serialize_to_document(&original_pin).unwrap(),
+                    "startup_open_provenance": mongodb::bson::serialize_to_document(&foreign_home).unwrap(),
+                }},
+            ).await.unwrap().matched_count,
+            1
+        );
+        assert_refusal().await;
+        assert_eq!(
+            store
+                .agents
+                .update_one(
+                    target_filter.clone(),
+                    doc! {"$set": {"startup_open_provenance": original_provenance}},
+                )
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+
+        let set_branch = async |branch: &str| {
+            assert_eq!(
+                store
+                    .worktrees
+                    .update_one(
+                        doc! {"_id": removed_tree.id.as_str()},
+                        doc! {"$set": {"record.branch": branch}},
+                    )
+                    .await
+                    .unwrap()
+                    .matched_count,
+                1
+            );
+        };
+        set_branch("cma/unrelated-checkout").await;
+        assert_refusal().await;
+        let mut forged_pin = original_pin.clone();
+        forged_pin.rt_op_id = "f".repeat(64);
+        assert_ne!(forged_pin.rt_op_id, original_pin.rt_op_id);
+        let set_pin = async |pin: &OpenAgentCompletePayload| {
+            assert_eq!(
+                store.agents.update_one(
+                    target_filter.clone(),
+                    doc! {"$set": {
+                        "startup_open_payload": mongodb::bson::serialize_to_document(pin).unwrap(),
+                    }},
+                ).await.unwrap().matched_count,
+                1
+            );
+        };
+        set_branch(&format!("cma/{}", removed_tree.name)).await;
+        set_pin(&forged_pin).await;
+        assert_refusal().await;
+        set_pin(&original_pin).await;
+        set_branch(&removed_tree.branch).await;
         let before = read_snapshot().await;
         assert!(!before.parent.contains_key("pending_dir_tombstones"));
         if phase == OpExecPhase::FencingRollback {
@@ -127,6 +194,23 @@ async fn verify_materialization(phase: OpExecPhase) {
             assert_eq!(removed.revision, removing.revision + 1);
             let after = read_snapshot().await;
             assert_one_removal(&before, &after, &workspace, &ready_tree, &ready_pin);
+            let tombstones = after.parent.get_array("pending_dir_tombstones").unwrap();
+            assert!(tombstones.iter().all(|entry| {
+                entry.as_document().unwrap().get_str("path").unwrap() != removed_tree.path
+            }));
+            let slot_path = format!("/home/cma/.cma/agents/{target}");
+            assert_eq!(
+                tombstones
+                    .iter()
+                    .filter_map(|entry| entry.as_document())
+                    .filter(|entry| {
+                        entry.get_str("incarnation_id").ok() == Some(target.as_str())
+                            && entry.get_str("path").ok() == Some(slot_path.as_str())
+                    })
+                    .count(),
+                1
+            );
+            assert_eq!(after.trees[1], before.trees[1]);
             assert_eq!(replay().await, Ok(removed));
             assert_eq!(read_snapshot().await, after);
         }
@@ -236,17 +320,11 @@ async fn seed_child(
     tree.base_commit = workspace.resolved_commit.clone().unwrap();
     tree.status = status;
     agent.worktree_id = tree.id.clone();
-    agent.conversation.conversation_id = Some(format!("retained-conversation-{number}"));
-    agent.conversation.runtime_generation = Some(1);
-    agent.ready_at = Some(at.into());
-    agent
-        .transition(
-            AgentStatus::Stopped,
-            at.into(),
-            Some(layer2_core::sandbox::AgentStopReason::Owner),
-        )
-        .unwrap();
-    let operation = format!("fixture-start-{number}");
+    let operation = crate::store::agents::startup_operation_id(
+        &agent.origin,
+        &agent.owner,
+        &agent.creation_key,
+    );
     let key = layer2_core::DeterministicKeyTree::new(agent.id.as_str(), operation, 1)
         .supervisor_operation_key("open_agent_complete")
         .to_string();
@@ -291,6 +369,21 @@ async fn seed_child(
     };
     store.create_worktree(tree.clone()).await.unwrap();
     store.create_agent(agent.clone()).await.unwrap();
+    let created_revision = agent.revision;
+    agent.conversation.conversation_id = Some(format!("retained-conversation-{number}"));
+    agent.conversation.runtime_generation = Some(1);
+    agent.ready_at = Some(at.into());
+    agent
+        .transition(
+            AgentStatus::Stopped,
+            at.into(),
+            Some(layer2_core::sandbox::AgentStopReason::Owner),
+        )
+        .unwrap();
+    store
+        .save_agent(created_revision, agent.clone())
+        .await
+        .unwrap();
     assert_eq!(store.agents.update_one(
         doc! {"_id": agent.id.as_str()},
         doc! {"$set": {
@@ -309,5 +402,20 @@ async fn seed_child(
         )
         .await
         .unwrap();
+    store
+        .append_agent_log(
+            &agent.id,
+            at.into(),
+            AgentLogKind::ConversationOpened {
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                runtime_generation: agent.conversation.runtime_generation.unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let logs = store.agent_log(&agent.id, 0, 20).await.unwrap();
+    assert_eq!(current.conversation.last_seq, 2);
+    assert_eq!(logs.len(), 2);
     (agent.id, tree, payload)
 }

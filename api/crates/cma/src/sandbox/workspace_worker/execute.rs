@@ -86,13 +86,8 @@ impl WorkspaceWorker {
         if !may_dispatch() {
             return Ok(false);
         }
-        if self.config.renewable_work || workspace.work.authority_protocol.is_some() {
-            return self
-                .run_renewable(workspace, now, claiming, &may_dispatch)
-                .await;
-        }
-        self.execute(workspace, now).await?;
-        Ok(true)
+        self.run_renewable(workspace, now, claiming, &may_dispatch)
+            .await
     }
 
     pub(super) async fn execute(
