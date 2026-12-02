@@ -572,7 +572,9 @@ The shared tokens and components in `web/src/styles` and `web/src/ui` are the **
 - Use interactive controls from `web/src/ui/`. Keep React Aria Components and the live announcer inside that layer. Use the shared action, focus recovery, and field contracts where the applicable lint rules cover the surface.
 - Use the shared native `Form` and `FormField` contracts for migrated forms. Use React Hook Form in the form owners named in ESLint and the shared adapters in `web/src/ui/forms/`. Use structured validation to attach field or indexed errors and preserve the API-client parser as the submission boundary. Follow the migrated Trigger form for multi-step validation and draft recovery.
 
-Keep Agent streaming, journal storage, replay, and recovery with `web/src/agent/controller.ts` and `web/src/agent/transport/`. The frontend migration connects that transport to the query cache through its bridge. Raw network and storage access required by the transport belongs to that transport.
+Agent streaming, journal storage, replay, and recovery are transport-owned exceptions to the frontend migration. Keep them in `web/src/agent/controller.ts` and `web/src/agent/transport/`, including the raw network and storage access they require.
+
+Defer a generic stream-to-query bridge until the Agent transport owner provides a reviewed contract for publishing committed observations. The contract must carry the originating authority and session-read lifetime or provide equivalent safeguards. The bridge must check that authority both when it queues an observation and when it applies the queued observations to the query cache.
 
 These exceptions cover the existing Agent transport and stop flows.
 
