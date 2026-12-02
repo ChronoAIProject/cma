@@ -164,12 +164,12 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
                                 .map(|_| ())
                         },
                         async |fenced| {
-                            let proof = rollback::allocation_proof(fenced, 0).unwrap();
+                            let proof = super::allocation_proof(fenced, 0).unwrap();
                             assert!(changed
                                 .capture_create_rollback(&store, fenced, proof)
                                 .await
                                 .is_err());
-                            let proof = rollback::allocation_proof(fenced, 0).unwrap();
+                            let proof = super::allocation_proof(fenced, 0).unwrap();
                             let (proof, receipt) = replacement
                                 .capture_create_rollback(&store, fenced, proof)
                                 .await?
@@ -297,7 +297,7 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
                     assert_eq!(crash, 3);
                     let inventory = backend.inventory().await.unwrap();
                     assert_eq!(inventory.len(), 1);
-                    assert!(rollback::allocation_proof(fenced, inventory.len()).is_none());
+                    assert!(super::allocation_proof(fenced, inventory.len()).is_none());
                     Ok(None::<crate::sandbox::worker::fenced_timeout::QuiescenceProof>)
                 },
                 async |_| panic!("a startup crash cannot publish Active"),
@@ -387,7 +387,7 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
                 async { panic!("rollback cannot provision another runtime") },
                 async |fenced| {
                     let remaining = backend.inventory().await.unwrap();
-                    let proof = rollback::allocation_proof(fenced, remaining.len()).unwrap();
+                    let proof = super::allocation_proof(fenced, remaining.len()).unwrap();
                     Ok(replacement
                         .capture_create_rollback(&store, fenced, proof)
                         .await?

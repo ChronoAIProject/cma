@@ -1,7 +1,5 @@
 use super::*;
-use crate::sandbox::worker::fenced_timeout::{
-    FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
-};
+use crate::sandbox::worker::fenced_timeout::{FencedTimeoutGuard, Outcome};
 
 pub(super) fn assert_prepared_attachment(
     agent: &Document,
@@ -41,7 +39,11 @@ pub(super) async fn ten_failed_creates_release_owner_slot_for_the_eleventh() {
                 &ctx,
                 async { Err(PhaseBError::Fatal) },
                 async |fenced| {
-                    let proof = allocation_proof(fenced, 0).unwrap();
+                    let proof = harness
+                        .worker
+                        .fence_create_allocation(&store, fenced)
+                        .await?
+                        .expect("R1 closed an undispatched cold allocation");
                     let result = harness
                         .worker
                         .capture_create_rollback(&store, fenced, proof)
@@ -378,6 +380,10 @@ pub(super) async fn verify_create_rollback(
             },
             async |fenced| {
                 assert!(allocation_proof(fenced, 1).is_none());
+                assert!(recovery
+                    .fence_create_allocation(&store, fenced)
+                    .await?
+                    .is_none());
                 let proof = allocation_proof(fenced, 0).unwrap();
                 let parent = read_parent()
                     .find_one(doc! {"_id": id.as_str()})
@@ -478,22 +484,4 @@ pub(super) async fn verify_create_rollback(
         );
     }
     database.drop().await.unwrap();
-}
-
-pub(super) fn allocation_proof(ctx: &OperationContext, pods: usize) -> Option<QuiescenceProof> {
-    QuiescenceProof::confirm(
-        ctx,
-        QuiescenceEvidence::Allocation {
-            authority: QuiescenceAuthority {
-                action_key: ctx.quiescence_key().to_string(),
-                runtime_generation: ctx.runtime_generation,
-                owner_member: ctx.lease.owner_member.clone(),
-                owner_epoch: ctx.owner_epoch,
-            },
-            target: ctx.quiescence_target.clone(),
-            late_requests_fenced: true,
-            inventory_complete: true,
-            surviving_pods: pods,
-        },
-    )
 }

@@ -66,6 +66,7 @@ impl<'session> TransactionScope<'session> {
         store: &crate::store::MongoSandboxStore,
         expected: &layer2_core::sandbox::Sandbox,
         request: crate::store::sandbox_transactions::atomic_update::ActiveImageUpdate<'_>,
+        evidence: Option<&layer2_core::sandbox::Sandbox>,
     ) -> Result<
         (
             layer2_core::sandbox::Sandbox,
@@ -75,7 +76,7 @@ impl<'session> TransactionScope<'session> {
         crate::store::sandbox_transactions::ApplyError,
     > {
         store
-            .stage_active_image_update(self.session, expected, request)
+            .stage_active_image_update(self.session, expected, request, evidence)
             .await
     }
 
@@ -200,6 +201,79 @@ impl<'session> TransactionScope<'session> {
                 ApplyError::Driver(error) => TransactionLogError::Driver(error),
                 ApplyError::Domain(error) => TransactionLogError::Domain(error),
             })
+    }
+
+    pub(in crate::store) async fn record_legacy_agent_control(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        row: &Document,
+        input: super::writer_commit::PublicationInput<'_>,
+        update: super::writer_commit::AggregateUpdate,
+    ) -> Result<
+        Option<crate::store::agent_control_transaction::restart_publication::RecordedRestart>,
+        crate::store::agent_control_transaction::restart_publication::PublicationError,
+    > {
+        crate::store::agent_control_transaction::restart_publication::record_legacy(
+            store,
+            self.session,
+            row,
+            input,
+            update,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn finish_agent_delete(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        snapshot: &crate::store::agent_control_lineage::ControlSnapshot,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        tombstones: Option<(u64, Vec<crate::store::workspace_removal::IncarnationPath>)>,
+        at: &str,
+    ) -> Result<(), SandboxStoreError> {
+        crate::store::agent_control_transaction::delete::settle_delete_companions(
+            store,
+            self.session,
+            snapshot,
+            lease,
+            tombstones,
+            at,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn settle_agent_control_admission(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        current: &crate::store::agent_control_lineage::ControlSnapshot,
+        next: &layer2_core::sandbox::Agent,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        at: &str,
+        admitted_at: i64,
+    ) -> Result<(), crate::store::agent_control_transaction::ApplyError> {
+        crate::store::agent_control_transaction::stop::settle_control_admission(
+            store,
+            self.session,
+            current,
+            next,
+            lease,
+            at,
+            admitted_at,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn stage_agent_control_claim(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
+        member_instance_id: &str,
+        now: std::time::SystemTime,
+    ) -> Result<Option<crate::store::agent_control_store::StagedAgentControl>, SandboxStoreError>
+    {
+        store
+            .stage_scoped_agent_control(self.session, candidate, member_instance_id, now)
+            .await
     }
 
     /// Release consumes the scope. The caller may commit/abort and do normal

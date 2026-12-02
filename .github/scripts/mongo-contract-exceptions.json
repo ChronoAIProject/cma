@@ -1,4 +1,8 @@
 {
+  "agent_manager::drain::drain_sigterm_child": {
+    "kind": "helper",
+    "reason": "Invoked only by sigterm_publishes_draining_before_handoff_and_exits_within_25s with its disposable Mongo fixture."
+  },
   "agent_manager::relay::tests::mongo::preferences::process_recovery::child::preferences_replica_child": {
     "kind": "helper",
     "reason": "Invoked only by rename_replays_after_owner_process_loss with its owned Mongo fixture and pipe protocol."

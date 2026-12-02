@@ -2,6 +2,92 @@ use super::*;
 use crate::sandbox::store::{AgentStartupClaim, AgentStartupReady};
 use layer3_adapter::wire::v4::OpenAgentCompletePayload;
 
+#[tokio::test]
+async fn expired_startup_allows_only_live_recovery_custody() {
+    use crate::sandbox::lifecycle::OpExecPhase;
+    use crate::sandbox::store::{AgentStartupPublication, AgentWorkerStore};
+    use std::time::SystemTime;
+
+    let store = super::super::agent_admission_tests::ready_store(2).await;
+    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    let mut admission = super::super::agent_admission_tests::admission("hard-deadline");
+    admission.event_at = crate::rfc3339_at(SystemTime::now());
+    let created = store.admit_agent(admission).await.unwrap();
+    let agent = &created.creation().agent;
+    let (mut claim, _) = super::tests::claim_for_ready(&store, agent).await;
+    let proof = fixture_startup_proof(&store, &claim);
+    let prior = store.startup_custody(&claim, None).await.unwrap().unwrap();
+    assert_eq!(prior, claim.lease);
+
+    let deadline = super::super::agent_lifecycle::startup::millis(SystemTime::now());
+    claim.lease.deadline_at_ms = deadline;
+    claim.lease.lease_until_ms = deadline + 60_000;
+    store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
+
+    assert_eq!(
+        store.startup_recovery_custody(&claim).await.unwrap(),
+        Some(claim.lease.clone())
+    );
+    assert!(store.startup_custody(&claim, None).await.unwrap().is_none());
+    assert!(store
+        .startup_custody(&claim, Some(&claim.lease))
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store.startup_open_payload(&claim),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &crate::rfc3339_at(SystemTime::now()))
+            .await
+            .unwrap(),
+        AgentStartupPublication::Superseded
+    );
+
+    let executing = claim.clone();
+    claim.lease.phase = OpExecPhase::FencingRollback;
+    store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
+    assert_eq!(
+        store.startup_recovery_custody(&claim).await.unwrap(),
+        Some(claim.lease.clone())
+    );
+    assert!(store.startup_custody(&claim, None).await.unwrap().is_none());
+    assert!(store
+        .startup_recovery_custody(&executing)
+        .await
+        .unwrap()
+        .is_none());
+    let mut different_owner = claim.clone();
+    different_owner.lease.owner_member = "different-worker".into();
+    assert!(store
+        .startup_recovery_custody(&different_owner)
+        .await
+        .unwrap()
+        .is_none());
+    let mut different_fence = claim.clone();
+    different_fence.lease.op_fence += 1;
+    assert!(store
+        .startup_recovery_custody(&different_fence)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store.lock().agent_startup[&agent.id].lease,
+        Some(claim.lease.clone())
+    );
+
+    let mut expired = claim.lease.clone();
+    expired.lease_until_ms = deadline;
+    store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(expired);
+    assert!(store
+        .startup_recovery_custody(&claim)
+        .await
+        .unwrap()
+        .is_none());
+}
+
 pub(in crate::sandbox::store::memory) fn bind_fixture_runtime(parent: &mut Sandbox) {
     parent.lifecycle.runtime_generation_high_water = 1;
     let mut home = crate::sandbox::SandboxHome::reserve(

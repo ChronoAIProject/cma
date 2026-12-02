@@ -123,9 +123,19 @@ pub(crate) struct AgentAccessProgress {
     pub revive_operation_id: Option<String>,
     pub delivered_credential: Option<SandboxCredentialAuthority>,
     pub delivered_runtime: Option<RuntimeBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered_conversation_generation: Option<u64>,
     pub notification_command_id: Option<AgentCommandId>,
 }
 impl AgentAccessProgress {
+    pub(crate) fn delivered_conversation_generation(&self) -> Option<u64> {
+        self.delivered_conversation_generation.or_else(|| {
+            self.delivered_runtime
+                .as_ref()
+                .and_then(|runtime| runtime.provision_generation)
+        })
+    }
+
     pub(super) fn extends(&self, previous: &Self) -> bool {
         self.renewed_from == previous.renewed_from
             && (previous.notification_intent.is_none()
@@ -142,6 +152,7 @@ impl AgentAccessProgress {
                 || self.delivered_credential == previous.delivered_credential)
             && (previous.delivered_runtime.is_none()
                 || self.delivered_runtime == previous.delivered_runtime)
+            && self.delivered_conversation_generation == previous.delivered_conversation_generation
             && (previous.notification_command_id.is_none()
                 || self.notification_command_id == previous.notification_command_id)
     }
@@ -280,6 +291,12 @@ impl AgentAccessRecord {
                 self.phase,
                 AgentAccessPhase::Notifying | AgentAccessPhase::Succeeded
             ) && self.progress.delivered_runtime.is_none()
+            || self
+                .progress
+                .delivered_conversation_generation
+                .is_some_and(|generation| {
+                    generation == 0 || self.progress.delivered_runtime.is_none()
+                })
             || self.phase == AgentAccessPhase::Succeeded
                 && self.progress.notification_command_id.is_none()
             || self

@@ -153,7 +153,7 @@ pub(in crate::store) fn startup_operation_id(
 pub(super) fn insert_startup_lease(
     agent: &Agent,
     document: &mut Document,
-) -> Result<(), SandboxStoreError> {
+) -> Result<ActiveOpLease, SandboxStoreError> {
     let op_id = startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key);
     let admitted_at_ms = mongodb::bson::DateTime::now().timestamp_millis();
     let mut lease = ActiveOpLease::successor(
@@ -169,7 +169,7 @@ pub(super) fn insert_startup_lease(
         "op_lease",
         record_bson(&lease).map_err(SandboxStoreError::Corrupt)?,
     );
-    Ok(())
+    Ok(lease)
 }
 
 pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreError> {
