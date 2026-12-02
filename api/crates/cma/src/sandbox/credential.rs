@@ -9,7 +9,6 @@ use crate::auth::persistence::SecretValue;
 
 mod contracts;
 mod issuance;
-#[cfg(test)]
 pub(crate) use issuance::IssuanceObservation;
 pub(crate) use issuance::{CredentialIssuance, IssuanceIdentity, IssuanceState};
 pub(crate) mod owner_tokens;
