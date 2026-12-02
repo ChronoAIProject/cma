@@ -1,0 +1,5 @@
+[
+  { "source": "src/services/useChannelProfileRevision.ts", "rules": ["data"] },
+  { "source": "src/services/PartitionComparison.tsx", "rules": ["data"] },
+  { "source": "src/services/ChannelPartitionRecovery.tsx", "rules": ["data", "state"] }
+]

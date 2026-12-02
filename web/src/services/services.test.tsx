@@ -1,4 +1,5 @@
-import { render, screen, waitFor, fireEvent, cleanup, act } from '@testing-library/react';
+import { screen, waitFor, fireEvent, cleanup, act } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AuthContextProvider } from '../auth/context';

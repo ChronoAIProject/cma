@@ -71,13 +71,20 @@ export function ProfileRevisionPanel(props: Props) {
         {open ? 'Hide configuration and partition check' : 'Show configuration and partition check'}
       </Button>
       <div id={`${id}-details`} hidden={!open}>
-        {visited ? <ProfileRevisionEditor key={identity} {...props} /> : null}
+        {visited ? <ProfileRevisionEditor key={identity} {...props} active={open} /> : null}
       </div>
     </section>
   );
 }
 
-function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }: Props) {
+function ProfileRevisionEditor({
+  channel,
+  subject,
+  writable,
+  denied,
+  onChanged,
+  active,
+}: Props & { active: boolean }) {
   const state = useChannelProfileRevision(channel, subject, writable, denied, onChanged);
   const { view, profile, operation, receipt } = state;
   const revision = view?.profile_revision;
@@ -401,7 +408,10 @@ function ProfileRevisionEditor({ channel, subject, writable, denied, onChanged }
       ) : null}
       <PartitionComparison
         channelId={channel.channel_id}
+        record={channel.record_id}
+        subject={subject}
         version={channel.version}
+        active={active}
         consumers={consumers}
         denied={denied}
       />

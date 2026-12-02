@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { clearUsageReturn, readUsageReturn, saveUsageReturn } from './usageReturn';
 import {
   defaultSelection,
   sorts,
@@ -6,7 +7,6 @@ import {
   type Range,
   type Selection,
 } from '../usage/metrics/model';
-import { clearUsageReturn, readUsageReturn, saveUsageReturn } from './usageReturn';
 
 const ranges: readonly Range[] = ['1h', '24h', '7d', '30d', 'custom'];
 const fields = [
