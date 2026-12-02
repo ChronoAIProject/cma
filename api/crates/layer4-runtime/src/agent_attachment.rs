@@ -5,6 +5,7 @@ use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use layer3_adapter::{AgentAttachmentReceipt, AgentAttachmentRequest};
 use sha2::{Digest as _, Sha256};
@@ -241,7 +242,7 @@ impl Stage {
                 Err(error) => return Err(io_error(error)),
             }
         }
-        Err(conflict())
+        Err(staging_exhausted())
     }
 
     #[cfg(test)]
@@ -266,11 +267,54 @@ impl Stage {
     }
 }
 
+static NEXT_STAGING_RANGE: AtomicUsize = AtomicUsize::new(STAGING_PROBES);
+
 pub(crate) fn staging_names(prefix: String) -> impl Iterator<Item = String> {
-    (0..=u64::MAX).map(move |attempt| match attempt {
-        0 => prefix.clone(),
-        _ => format!("{prefix}-{attempt}"),
+    // Most attempts find a name in the original range. A full range acquires
+    // a fresh suffix interval, so unrelated callers cannot reset a retry.
+    let continuation = std::iter::once_with(|| {
+        NEXT_STAGING_RANGE
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |start| {
+                start.checked_add(STAGING_PROBES)
+            })
+            .ok()
     })
+    .flatten()
+    .flat_map(|start| start..start + STAGING_PROBES);
+    (0..STAGING_PROBES)
+        .chain(continuation)
+        .map(move |attempt| staging_name(&prefix, attempt))
+}
+
+#[cfg(test)]
+pub(crate) fn held_staging_probe() -> (
+    std::sync::MutexGuard<'static, ()>,
+    impl Iterator<Item = usize>,
+) {
+    static EXHAUSTION_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = EXHAUSTION_TEST.lock().unwrap();
+    let start = NEXT_STAGING_RANGE.load(Ordering::Relaxed);
+    (
+        guard,
+        (0..STAGING_PROBES).chain(start..start + STAGING_PROBES),
+    )
+}
+
+pub(crate) fn staging_exhausted() -> RuntimeError {
+    RuntimeError::unavailable(
+        "staging_names_occupied",
+        "the current staging name search range is occupied; retry the operation",
+    )
+}
+
+pub(crate) const STAGING_PROBES: usize = 64;
+
+pub(crate) fn staging_name(prefix: &str, attempt: usize) -> String {
+    if attempt == 0 {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}-{attempt}")
+    }
 }
 impl Drop for Stage {
     fn drop(&mut self) {
@@ -358,6 +402,13 @@ fn equal_upload_skips_live_and_abandoned_stages_then_replays_the_published_recei
     std::fs::create_dir(&abandoned).unwrap();
     std::fs::write(abandoned.join(&request.name), b"unknown partial").unwrap();
 
+    let (_probe_guard, probe) = held_staging_probe();
+    for attempt in probe.filter(|attempt| *attempt >= 2) {
+        std::fs::create_dir(directory_path.join(staging_name(&prefix, attempt))).unwrap();
+    }
+    let error = publish(&root, &request, bytes).unwrap_err();
+    assert!(error.retryable);
+    assert!(!directory_path.join(&request.attachment_id).exists());
     let receipt = publish(&root, &request, bytes).unwrap();
     assert_eq!(publish(&root, &request, bytes).unwrap(), receipt);
     assert_eq!(
