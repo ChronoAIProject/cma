@@ -59,6 +59,15 @@ pub(super) fn secure_operations(document: &mut utoipa::openapi::OpenApi) {
             ),
         )),
     );
+    components.add_security_scheme(
+        "nyxidProxyIdentity",
+        openapi::security::SecurityScheme::ApiKey(openapi::security::ApiKey::Header(
+            openapi::security::ApiKeyValue::with_description(
+                "x-nyxid-identity-token",
+                "Signed owner identity supplied by the verified NyxID proxy",
+            ),
+        )),
+    );
     for (path, item) in &mut document.paths.paths {
         for (method, operation) in [
             ("get", item.get.as_mut()),
@@ -73,6 +82,11 @@ pub(super) fn secure_operations(document: &mut utoipa::openapi::OpenApi) {
             operation.operation_id = Some(operation_id(method, path));
             operation.security = Some(if anonymous_path(path) {
                 Vec::new()
+            } else if path == crate::rest::creation_outcomes::LOOKUP_PATH {
+                vec![
+                    SecurityRequirement::new("sessionCookie", std::iter::empty::<String>()),
+                    SecurityRequirement::new("nyxidProxyIdentity", std::iter::empty::<String>()),
+                ]
             } else if matches!(
                 path.as_str(),
                 crate::rest::worker_credentials::WORKER_CLASSIFIER_PATH

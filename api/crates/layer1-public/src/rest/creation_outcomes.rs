@@ -63,6 +63,8 @@ pub struct LookupRequest {
     pub fingerprint: RequestFingerprint,
     pub claim_id: Option<String>,
     pub operation_id: Option<String>,
+    /// Original Workspace from an opaque-key Agent creation request.
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +107,12 @@ impl LookupRequest {
                 .into_iter()
                 .flatten()
                 .any(|id| !lower_hex(id, 32))
+            || self.workspace_id.as_deref().is_some_and(|id| {
+                operation != Operation::AgentBootstrap
+                    || self.fingerprint.algorithm != Algorithm::NyxidWire
+                    || is_covered_key(&self.idempotency_key)
+                    || !valid_lifecycle_id(id)
+            })
         {
             return Err(IdentityError::Invalid);
         }
@@ -120,6 +128,14 @@ impl LookupRequest {
             wire_digest: &self.fingerprint.digest,
         })
     }
+}
+
+pub fn valid_lifecycle_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 struct CoveredKey<'a> {
@@ -301,9 +317,27 @@ pub enum Outcome {
         #[serde(skip_serializing_if = "Option::is_none")]
         operation_id: Option<String>,
     },
+    /// Observed lifecycle state for an Agent in an existing Workspace.
+    WorkspaceAgent {
+        operation_id: String,
+        status: WorkspaceAgentStatus,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
+    },
     Unknown {
         reason: UnknownReason,
     },
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceAgentStatus {
+    Queued,
+    Running,
+    Ready,
+    WaitingForConnection,
+    Succeeded,
+    Failed,
 }
 
 #[derive(Serialize, ToSchema)]

@@ -44,6 +44,27 @@
       "status": "active"
     },
     {
+      "id": "agent_manager:CHRONO_WORKSPACE_AGENT_CREATION_RECEIPTS_ENABLED",
+      "key": "CHRONO_WORKSPACE_AGENT_CREATION_RECEIPTS_ENABLED",
+      "service": "agent_manager",
+      "kind": "bool",
+      "default": {"literal": false},
+      "definition": {"path": "api/crates/cma/src/config/creation_outcomes.rs", "symbol": "from_lookup"},
+      "read_sites": [{"path": "api/crates/cma/src/config/creation_outcomes.rs", "symbol": "WORKSPACE_RECEIPTS"}, {"path": "api/crates/cma/src/config/creation_outcomes.rs", "symbol": "from_lookup"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false, true],
+      "dependencies": ["CHRONO_SANDBOX_CREATION_OUTCOME_LOOKUP_ENABLED"],
+      "rollback_class": "restore_input",
+      "issues": [4827],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},
+      "status": "active"
+    },
+    {
       "id": "agent_manager:CHRONO_SANDBOX_NATIVE_CLAIM_GUARD_ENABLED",
       "key": "CHRONO_SANDBOX_NATIVE_CLAIM_GUARD_ENABLED",
       "service": "agent_manager",

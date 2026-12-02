@@ -21,6 +21,11 @@ impl CreationOutcomes {
                 Self::legacy_claim(snapshot, identity, query, session).await
             }
             Operation::Sandbox => Ok(unknown(UnknownReason::CoverageUnavailable)),
+            Operation::AgentBootstrap
+                if query.workspace_id.is_some() && !self.config.workspace_receipts =>
+            {
+                Ok(unknown(UnknownReason::CoverageUnavailable))
+            }
             Operation::AgentBootstrap => {
                 Self::legacy_lifecycle(snapshot, identity, query, session).await
             }
@@ -165,7 +170,7 @@ impl CreationOutcomes {
     ) -> Result<Outcome, StatusCode> {
         let row = snapshot.collection::<Document>(super::super::agent_lifecycle_operations::COLLECTION)
             .find_one(doc! {"owner":identity.owner.as_str(),"key":identity.key})
-            .projection(doc! {"status":1,"creation_wire":1,"sandbox_id":1,"document_schema_version":1,"input.request.sandbox_id":1,"input.request.workspace_id":1})
+            .projection(doc! {"status":1,"creation_wire":1,"sandbox_id":1,"agent_id":1,"document_schema_version":1,"input.request.sandbox_id":1,"input.request.workspace_id":1})
             .max_time(IO_BUDGET).session(&mut *session).await.map_err(unavailable)?;
         let Some(row) = row else {
             return Ok(unknown(UnknownReason::NoDurableEvidence));
@@ -204,6 +209,14 @@ impl CreationOutcomes {
             .get_document("input")
             .and_then(|value| value.get_document("request"))
             .map_err(unavailable)?;
+        if let Some(workspace) = query.workspace_id.as_deref() {
+            if !matches!(request.get("sandbox_id"), None | Some(Bson::Null))
+                || request.get_str("workspace_id").ok() != Some(workspace)
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            return workspace_agent_outcome(&row, operation_id);
+        }
         if ["sandbox_id", "workspace_id"]
             .iter()
             .any(|key| !matches!(request.get(*key), None | Some(Bson::Null)))
@@ -244,6 +257,32 @@ impl CreationOutcomes {
             _ => Ok(unknown(UnknownReason::RecoveryRequired)),
         }
     }
+}
+
+fn workspace_agent_outcome(row: &Document, operation_id: &str) -> Result<Outcome, StatusCode> {
+    use contract::WorkspaceAgentStatus;
+    let status = match row.get_str("status").map_err(unavailable)? {
+        "queued" => WorkspaceAgentStatus::Queued,
+        "running" => WorkspaceAgentStatus::Running,
+        "ready" => WorkspaceAgentStatus::Ready,
+        "waiting_for_connection" => WorkspaceAgentStatus::WaitingForConnection,
+        "succeeded" => WorkspaceAgentStatus::Succeeded,
+        "failed" => WorkspaceAgentStatus::Failed,
+        _ => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    };
+    let agent_id = match row.get("agent_id") {
+        None | Some(Bson::Null) => None,
+        Some(Bson::String(id)) if contract::valid_lifecycle_id(id) => Some(id.clone()),
+        _ => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    };
+    if status == WorkspaceAgentStatus::Succeeded && agent_id.is_none() {
+        return Ok(unknown(UnknownReason::RecoveryRequired));
+    }
+    Ok(Outcome::WorkspaceAgent {
+        operation_id: operation_id.to_owned(),
+        status,
+        agent_id,
+    })
 }
 
 fn receipt(row: &Document) -> Result<Option<&[u8]>, StatusCode> {

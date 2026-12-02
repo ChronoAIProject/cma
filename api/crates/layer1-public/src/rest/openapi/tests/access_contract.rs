@@ -116,6 +116,12 @@ fn only_public_discovery_previews_and_bounded_diagnostics_are_anonymous() {
             let security = &operation["security"];
             if security.as_array().is_some_and(Vec::is_empty) {
                 anonymous.insert(format!("{method} {path}"));
+            } else if path == crate::rest::creation_outcomes::LOOKUP_PATH {
+                assert_eq!(method, "post");
+                assert_eq!(
+                    security,
+                    &serde_json::json!([{"sessionCookie": []}, {"nyxidProxyIdentity": []}])
+                );
             } else if !service_routes.contains(&(method, path.as_str())) {
                 assert_eq!(security, &authenticated, "security for {method} {path}");
             }

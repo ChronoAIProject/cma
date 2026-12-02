@@ -58,7 +58,18 @@ pub(crate) async fn creation_test_router(
     database: &mongodb::Database,
     operations: Arc<MongoAgentLifecycleStore>,
 ) -> (axum::Router, tokio::sync::OwnedSemaphorePermit) {
+    creation_test_router_with_context(database, operations, false).await
+}
+
+pub(crate) async fn creation_test_router_with_context(
+    database: &mongodb::Database,
+    operations: Arc<MongoAgentLifecycleStore>,
+    existing_workspace: bool,
+) -> (axum::Router, tokio::sync::OwnedSemaphorePermit) {
     let store = Arc::new(InMemorySandboxStore::default());
+    if existing_workspace {
+        seed(&store).await;
+    }
     let profiles = Arc::new(
         crate::store::MongoProfileStore::open(database.client(), database.name())
             .await
