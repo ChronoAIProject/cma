@@ -25,14 +25,6 @@ impl HostedBackend for NativeBackend {
             permit,
             layer3_adapter::RuntimeTransitionAction::Suspend,
         )?;
-        if self.change_before_suspend.swap(false, Ordering::SeqCst) {
-            self.proof_revision.fetch_add(1, Ordering::SeqCst);
-            return Err(absent());
-        }
-        if self.run_before_suspend.swap(false, Ordering::SeqCst) {
-            self.nonexecuting.store(false, Ordering::SeqCst);
-            return Err(absent());
-        }
         self.suspend(handle, request).await
     }
 
@@ -100,6 +92,13 @@ impl HostedBackend for NativeBackend {
         if let Some(pause) = pause {
             pause.entered.notify_one();
             pause.release.notified().await;
+        }
+        if self.change_before_suspend.swap(false, Ordering::SeqCst) {
+            self.proof_revision.fetch_add(1, Ordering::SeqCst);
+            return Err(absent());
+        }
+        if self.run_before_suspend.swap(false, Ordering::SeqCst) {
+            self.nonexecuting.store(false, Ordering::SeqCst);
         }
         self.inspected_generations
             .lock()
