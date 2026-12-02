@@ -352,6 +352,15 @@ impl Agent {
         }
         self.transition(AgentStatus::Stopping, at, None)?;
         self.requested_stop_reason = Some(reason);
+        self.fail_pending_skill_for_stop();
+        Ok(())
+    }
+
+    /// A stopping Agent can no longer confirm its unconfirmed live skill.
+    pub fn fail_pending_skill_for_stop(&mut self) {
+        if self.status != AgentStatus::Stopping {
+            return;
+        }
         if let Some(skill) = self
             .work
             .live_skills
@@ -361,7 +370,6 @@ impl Agent {
             skill.status = super::AgentSkillInstallStatus::Failed;
             skill.error = Some("agent_stopped_before_skill_confirmation".into());
         }
-        Ok(())
     }
 
     /// Schedule terminal cleanup without publishing `Deleted`.
