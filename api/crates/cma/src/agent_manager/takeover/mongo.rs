@@ -33,6 +33,7 @@ impl MongoOperationGrant {
             return Ok(None);
         };
         let target = match (&ctx.quiescence_target, ctx.lease.op_kind, ctx.lease.phase) {
+            (_, MajorOpKind::ReviveSandbox, _) => self.observe_revive(ctx).await?,
             (QuiescenceTarget::RetainedRuntime { .. }, _, _) => {
                 ReceiverTarget::retained_operation(ctx)
             }
@@ -54,9 +55,6 @@ impl MongoOperationGrant {
                 .read_rollback_create(ctx)
                 .await?
                 .and_then(|(parent, _)| ReceiverTarget::allocated_operation(ctx, &parent)),
-            (QuiescenceTarget::Allocation { .. }, MajorOpKind::ReviveSandbox, _) => {
-                self.observe_idle_reopen(ctx).await?
-            }
             (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage, _) => {
                 return self.observe_image_update(scope, ctx, until).await;
             }
@@ -71,6 +69,24 @@ impl MongoOperationGrant {
                 until,
             })
         }))
+    }
+
+    async fn observe_revive(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<ReceiverTarget>, SandboxStoreError> {
+        if let Some(dispatch) = self.store.read_revive_receiver_dispatch(ctx).await? {
+            return Ok(ReceiverTarget::revive_replacement(
+                ctx,
+                dispatch.runtime_id,
+                dispatch.boot_id,
+                dispatch.home_identity,
+            ));
+        }
+        if matches!(&ctx.quiescence_target, QuiescenceTarget::Allocation { .. }) {
+            return self.observe_idle_reopen(ctx).await;
+        }
+        Ok(None)
     }
 
     async fn observe_idle_reopen(

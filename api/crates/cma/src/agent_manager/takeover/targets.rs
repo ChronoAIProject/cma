@@ -40,6 +40,56 @@ impl ReceiverTarget {
         Self::allocated_receiver(ctx, binding, attachment)
     }
 
+    /// B3 pins the verified boot to the persisted Resume permit. The stopped
+    /// source cannot supply receiver authority for a replacement generation.
+    pub(super) fn revive_replacement(
+        ctx: &OperationContext,
+        runtime_id: String,
+        boot_id: String,
+        home_identity: String,
+    ) -> Option<Self> {
+        if !Self::matches_revive_replacement(ctx, &runtime_id, &boot_id, &home_identity) {
+            return None;
+        }
+        Some(Self {
+            handle: RuntimeHandle::new(runtime_id),
+            runtime: RuntimeIdentity {
+                sandbox_id: ctx.sandbox_id.to_string(),
+                generation: ctx.runtime_generation,
+                boot_id,
+                home_identity,
+            },
+            member: ctx.lease.owner_member.clone(),
+            epoch: ctx.owner_epoch,
+        })
+    }
+
+    pub(super) fn matches_revive_replacement(
+        ctx: &OperationContext,
+        runtime_id: &str,
+        boot_id: &str,
+        home_identity: &str,
+    ) -> bool {
+        if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+            || ctx.runtime_generation == 0
+            || runtime_id.is_empty()
+            || boot_id.is_empty()
+            || home_identity.is_empty()
+        {
+            return false;
+        }
+        match &ctx.quiescence_target {
+            QuiescenceTarget::Allocation { .. } => true,
+            QuiescenceTarget::RetainedRuntime {
+                runtime_id: source,
+                boot_id: old_boot,
+                home_identity: home,
+            } => source == runtime_id && old_boot != boot_id && home == home_identity,
+            QuiescenceTarget::AgentSlot { .. } => false,
+        }
+    }
+
     pub(super) fn idle_reopen(
         ctx: &OperationContext,
         sandbox: &Sandbox,
