@@ -91,6 +91,7 @@ pub(super) async fn production_adapter(
     use layer3_adapter::provider::{BatchSandboxReclaimer, SandboxClient};
 
     let mut owner_controls = Vec::new();
+    let mut verification: Vec<ProviderVerification> = Vec::new();
     let subscriptions = crate::connections::RuntimeSubscriptions::new(store.clone(), subscriptions)
         .with_account_standing(standing);
 
@@ -128,15 +129,18 @@ pub(super) async fn production_adapter(
                 .await
                 .map_err(|e| format!("legacy runtime cleanup authority is unavailable: {e}"))?
                 .for_creator(config.deployment_id.clone());
-        reclaimer
-            .preflight_cleanup_authority()
-            .await
-            .map_err(|e| format!("legacy runtime cleanup authority is unreadable: {e}"))?;
         let client = SandboxClient::new(
             config.runtime.sandbox_base_url.clone(),
             config.runtime.sandbox_api_key.clone(),
         )
-        .with_reclaimer(reclaimer);
+        .with_deferred_cleanup_authority(reclaimer);
+        let proof = client.clone();
+        verification.push(Box::pin(async move {
+            proof
+                .verify_cleanup_authority()
+                .await
+                .map_err(|e| format!("legacy runtime cleanup authority is unreadable: {e}"))
+        }));
         let transport = ProviderHostedControlTransport::for_retained_opensandbox(client.clone())
             .map_err(|e| e.to_string())?
             .with_subscriptions(subscriptions.clone())
@@ -158,7 +162,6 @@ pub(super) async fn production_adapter(
         layer3_adapter::agent_sandbox::RuntimeCapacityAuthority::new(config.runtime.capacity)?;
     let mut native_homes = None;
     let mut pool_admission = None;
-    let mut verification: Vec<ProviderVerification> = Vec::new();
     let separate_native = config.runtime.agent_sandbox_connection.is_some()
         || config
             .runtime
