@@ -9,6 +9,7 @@ import {
   Select,
 } from 'react-aria-components/Select';
 import { useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
+import { AsyncStatus } from './AsyncStatus';
 import type { ButtonSize } from './Button';
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
 import type { FieldBinding } from './forms/FormField';
@@ -199,7 +200,9 @@ function PickerSearch({
       </TextField>
       {children}
       {!options.some((option) => matchesSearch(option.label, search)) && (
-        <p role="status">No matching choices.</p>
+        <AsyncStatus as="p" live="polite">
+          No matching choices.
+        </AsyncStatus>
       )}
     </Autocomplete>
   );

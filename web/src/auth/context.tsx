@@ -1,3 +1,5 @@
+import { createRequestCancellation } from '../api-client/cancellation';
+import { subscribeToPageFocus } from '../data/pageFocus';
 import {
   createContext,
   useCallback,
@@ -107,7 +109,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       sessionReads.current = undefined;
       setSessionReadSignal(SESSION_READ_PAUSED);
     } else if (sessionReads.current === undefined) {
-      sessionReads.current = new AbortController();
+      sessionReads.current = createRequestCancellation();
       setSessionReadSignal(sessionReads.current.signal);
     }
   }, []);
@@ -337,7 +339,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     window.addEventListener('cma:navigate', navigation);
     window.addEventListener('focus', backgroundRefresh);
     window.addEventListener('online', backgroundRefresh);
-    document.addEventListener('visibilitychange', visible);
+    const unsubscribeVisibility = subscribeToPageFocus(visible);
 
     return () => {
       live = false;
@@ -356,7 +358,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       window.removeEventListener('cma:navigate', navigation);
       window.removeEventListener('focus', backgroundRefresh);
       window.removeEventListener('online', backgroundRefresh);
-      document.removeEventListener('visibilitychange', visible);
+      unsubscribeVisibility();
     };
   }, [provider, allowSessionReads]);
 

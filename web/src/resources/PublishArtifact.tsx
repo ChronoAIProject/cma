@@ -65,13 +65,15 @@ function PublicationForm({
   const [confirmed, setConfirmed] = useState(recovery?.pending !== undefined);
   const [retrying, setRetrying] = useState(recovery?.pending !== undefined);
   const [message, setMessage] = useState<string>();
-  const request = useRef<AbortController | undefined>(undefined);
+  const request = useRef<symbol | undefined>(undefined);
   const retained = useRef<{ body: PublishAgentArtifactRequest; key: string } | undefined>(
     recovery?.pending,
   );
   const authority = useResourceAuthority();
   useEffect(
-    () => () => request.current?.abort(),
+    () => () => {
+      request.current = undefined;
+    },
     [client, id, authority.subject, authority.epoch, authority.session, authority.enabled],
   );
   const command = useCommand({
@@ -105,7 +107,7 @@ function PublicationForm({
       request.current !== undefined
     )
       return { kind: 'rejected', message: 'Artifact publication is unavailable.' };
-    const pending = new AbortController();
+    const pending = Symbol();
     request.current = pending;
     setMessage(undefined);
     try {
@@ -116,7 +118,8 @@ function PublicationForm({
         if (!supported.includes(media))
           throw new Error('This file type is not supported for publication.');
         const bytes = new Uint8Array(await file.arrayBuffer());
-        pending.signal.throwIfAborted();
+        if (request.current !== pending)
+          return { kind: 'unknown', message: 'Publication could not be confirmed.' };
         let binary = '';
         for (let offset = 0; offset < bytes.length; offset += 8192)
           binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -132,7 +135,8 @@ function PublicationForm({
         recovery?.retain(retained.current);
       }
       await command.run(retained.current.body, retained.current.key);
-      pending.signal.throwIfAborted();
+      if (request.current !== pending)
+        return { kind: 'unknown', message: 'Publication could not be confirmed.' };
       retained.current = undefined;
       recovery?.retain(undefined);
       setRetrying(false);
@@ -142,7 +146,7 @@ function PublicationForm({
       onPublished();
       return { kind: 'succeeded', message: 'Artifact published.' };
     } catch (error) {
-      if (!pending.signal.aborted) {
+      if (request.current === pending) {
         const rejected =
           error instanceof ValidationError ||
           (error instanceof ApiError &&

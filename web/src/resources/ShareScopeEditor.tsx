@@ -1,3 +1,4 @@
+import { useResourceMutations } from '../data/resourceMutations';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import type { ShareReceipt, ResourceShare } from '@cma/client';
@@ -49,10 +50,11 @@ export function ShareScopeEditor({
   const [organization, setOrganization] = useState('');
   const [mode, setMode] = useState<ResourceShare['mode']>('view');
   const [acknowledged, setAcknowledged] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { operation, start } = useResourceMutations();
+  const busy = operation !== undefined;
   const [failure, setFailure] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const active = useRef<AbortController | undefined>(undefined);
+  const active = useRef<{ cancel: () => void } | undefined>(undefined);
   const name = (org: string) =>
     choices.find((choice) => choice.id === org)?.display_name?.trim() ||
     'Organization name unavailable';
@@ -60,9 +62,9 @@ export function ShareScopeEditor({
   const recovery = useShareChangeRecovery(client, target, ownerId, available, sharing.reload);
   const changing = busy || recovery.busy;
   useEffect(() => {
-    if (!available) active.current?.abort();
+    if (!available) active.current?.cancel();
   }, [available]);
-  useEffect(() => () => active.current?.abort(), [client, kind, id]);
+  useEffect(() => () => active.current?.cancel(), [client, kind, id]);
   const run = async (command: ShareCommand) => {
     if (active.current !== undefined || recovery.busy || !available) return;
     if (ownerId && command.expected.id) {
@@ -76,16 +78,19 @@ export function ShareScopeEditor({
       });
       return;
     }
-    const request = new AbortController();
+    const request = start('change', async (signal) => {
+      const started = Date.now();
+      const access = await client.resourceAccess.effective(kind, id, { signal });
+      sharingDeadline(access, started);
+      signal.throwIfAborted();
+      return command.send(signal, keys.for(`${kind}:${id}:${command.key}`));
+    });
     active.current = request;
-    setBusy(true);
     setFailure(undefined);
     setNotice(undefined);
-    const started = Date.now();
     const timer = setTimeout(() => {
-      request.abort();
+      request.cancel();
       if (active.current === request) {
-        setBusy(false);
         setFailure(
           'The result could not be confirmed. Retry the same action to recover its result.',
         );
@@ -93,10 +98,7 @@ export function ShareScopeEditor({
       }
     }, 15_000);
     try {
-      const access = await client.resourceAccess.effective(kind, id, { signal: request.signal });
-      sharingDeadline(access, started);
-      request.signal.throwIfAborted();
-      const receipt = await command.send(request.signal, keys.for(`${kind}:${id}:${command.key}`));
+      const receipt = await request.result;
       request.signal.throwIfAborted();
       const expected = command.expected;
       if (
@@ -127,7 +129,6 @@ export function ShareScopeEditor({
       clearTimeout(timer);
       if (active.current === request) {
         active.current = undefined;
-        setBusy(false);
       }
     }
   };

@@ -1,3 +1,4 @@
+import { focusTarget } from '../../ui/focus';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { UsageMetricPage, UsageMetricRow, UsageMetricSort } from '@cma/client';
 import { Button } from '../../ui/Button';
@@ -65,7 +66,7 @@ export function MetricTable({
       if (clipped && header.contains(document.activeElement)) {
         const picker = document.getElementById(sortPickerId);
         restoredSortPicker.current = picker;
-        picker?.focus({ preventScroll: true });
+        focusTarget(picker, { preventScroll: true });
       }
       setHeaderClipped(clipped);
     };

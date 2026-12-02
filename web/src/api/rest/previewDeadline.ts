@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../../api-client/cancellation';
 import { AgentFileError } from '../agentFiles';
 
 export const PREVIEW_DEADLINE_MS = 4000;
@@ -9,7 +10,7 @@ export async function previewDeadline<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   signal?.throwIfAborted();
-  const request = new AbortController();
+  const request = createRequestCancellation();
   let reject: (reason: unknown) => void = () => {};
   const cancelled = new Promise<never>((_resolve, fail) => {
     reject = fail;

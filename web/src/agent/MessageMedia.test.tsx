@@ -43,7 +43,20 @@ it('loads sandbox images with the authorized file client and releases their obje
   expect(create.mock.calls[0]?.[0]).toHaveProperty('type', 'image/png');
   view.unmount();
   expect(revoke).toHaveBeenCalledWith('blob:preview');
+  expect(revoke).toHaveBeenCalledOnce();
+});
+
+it('cancels a pending media query on unmount and discards a late download', async () => {
+  let complete!: (blob: Blob) => void;
+  const download = vi.fn<AgentFilesClient['download']>(
+    () => new Promise<Blob>((resolve) => (complete = resolve)),
+  );
+  const view = render(draw('![Result](sandbox:/home/cma/project/chart.png)', files(download)));
+  await waitFor(() => expect(download).toHaveBeenCalledOnce());
+  view.unmount();
   expect(download.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
+  await act(async () => complete(new Blob(['late image'])));
+  expect(create).not.toHaveBeenCalled();
 });
 
 it('renders remote images and audio/video links with native controls and no autoplay', () => {

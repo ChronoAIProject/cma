@@ -19,6 +19,7 @@ import type { QueryClient } from '@tanstack/react-query';
 export interface QueryAuthority {
   readonly epoch: number;
   readonly ready: boolean;
+  readonly client?: QueryClient;
   readonly sessionSignal?: AbortSignal;
   readonly canRead: () => boolean;
 }
@@ -76,10 +77,11 @@ export function useQueryIdentity(
     () => ({
       epoch,
       ready,
+      client,
       sessionSignal,
       canRead: () => ready && committedEpoch.current === epoch && !sessionSignal?.aborted,
     }),
-    [epoch, ready, sessionSignal],
+    [client, epoch, ready, sessionSignal],
   );
 }
 

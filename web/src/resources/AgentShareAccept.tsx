@@ -1,6 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useState } from 'react';
 import { ApiError } from '@cma/client';
+import { useConcurrentCommands } from '../data/command';
 import type { ResourceViewsClient } from './client';
 import { Button } from '../ui/Button';
 import {
@@ -22,12 +23,14 @@ export function AgentShareAccept({
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState<string>();
   const [terminal, setTerminal] = useState(false);
+  const startCommand = useConcurrentCommands();
   useEffect(() => {
     if (!token) return;
-    const request = new AbortController();
     retainAgentShareToken(shareId);
-    void client.resourceAccess
-      .redeemAgentShareLink(shareId, token, { signal: request.signal })
+    const request = startCommand((signal) =>
+      client.resourceAccess.redeemAgentShareLink(shareId, token, { signal }),
+    );
+    void request.result
       .then((link) => {
         if (request.signal.aborted) return;
         if (link.id !== shareId || link.revoked_at !== null)
@@ -47,8 +50,8 @@ export function AgentShareAccept({
             : 'The share link could not be accepted. Try again.',
         );
       });
-    return () => request.abort();
-  }, [client, shareId, token, retry, onAccepted]);
+    return request.cancel;
+  }, [client, shareId, token, retry, onAccepted, startCommand]);
   return (
     <section className="console__empty" aria-label="Open shared Agent">
       <h1>{error || !token ? 'Shared Agent unavailable' : 'Opening shared Agent'}</h1>

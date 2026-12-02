@@ -133,12 +133,21 @@ describe('browser stage environment', () => {
   });
 
   it('notices the document being hidden or shown', () => {
-    const listener = vi.fn();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    const listener = vi.fn(() => env.documentVisible());
     const stop = env.watchDocumentVisibility(listener);
-    document.dispatchEvent(new Event('visibilitychange'));
+
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    expect(listener).toHaveNthReturnedWith(1, false);
+
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    expect(listener).toHaveNthReturnedWith(2, true);
+
     stop();
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(listener).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 
   it('reports whether an element is on screen', () => {

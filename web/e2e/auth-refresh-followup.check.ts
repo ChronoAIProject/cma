@@ -120,7 +120,7 @@ for (const order of ['queued refresh', 'preflight before global A', 'local A bef
         await page.evaluate(() => {
           window.dispatchEvent(new Event('focus'));
           window.dispatchEvent(new Event('online'));
-          document.dispatchEvent(new Event('visibilitychange'));
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
         });
         expect(sessions).toHaveLength(before);
       } else if (order === 'preflight before global A') {

@@ -177,7 +177,7 @@ it('pauses protected navigation reads through an uncertain session and resumes o
   expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
 
   hasCookie = false;
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   operationsTabs();
   await act(async () =>
     resolveIdentity({
@@ -186,7 +186,7 @@ it('pauses protected navigation reads through an uncertain session and resumes o
       reason: 'identity_unavailable',
     }),
   );
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   operationsTabs();
   expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
   expect(anonymousRequests).toBe(0);

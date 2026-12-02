@@ -1,5 +1,6 @@
 import { Presence } from './Presence';
 import { useState, type ReactNode } from 'react';
+import { AsyncStatus } from './AsyncStatus';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { IconWarningOutline16 } from './icons';
@@ -127,9 +128,9 @@ export function RiskConfirmation({
       </label>
       <Presence>
         {status === undefined ? null : (
-          <p className="risk__status" role="status" aria-live="polite">
+          <AsyncStatus as="p" live="polite" className="risk__status">
             {status}
-          </p>
+          </AsyncStatus>
         )}
       </Presence>
       <Presence>

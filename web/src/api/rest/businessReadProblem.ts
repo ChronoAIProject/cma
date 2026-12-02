@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../../api-client/cancellation';
 import {
   ApiError,
   errorFromBody,
@@ -38,7 +39,7 @@ export async function readBusinessProblem(
     retryAt,
     requestId: responseRequestId(response),
   };
-  const controller = new AbortController();
+  const controller = createRequestCancellation();
   const abort = () => controller.abort(signal?.reason);
   const timer = setTimeout(() => controller.abort(), 1000);
   signal?.addEventListener('abort', abort, { once: true });
