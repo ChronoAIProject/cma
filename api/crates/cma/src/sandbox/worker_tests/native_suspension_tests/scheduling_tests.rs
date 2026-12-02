@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::store::WorktreeStore;
 use nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 
 async fn active_fixture() -> (FencedNativeFixture, Sandbox, SystemTime, Arc<SandboxWorker>) {
@@ -33,6 +34,25 @@ async fn native_lifecycle_sweep_chains_pause_and_resume_with_fresh_fences_and_sa
     let (mut f, active, now, worker) = active_fixture().await;
     let first = f.prepare_agent(&active, now, 1).await;
     let second = f.prepare_agent(&active, now, 2).await;
+    let mut topology = Vec::new();
+    for agent in [&first, &second] {
+        let workspace = f
+            .store
+            .get_workspace(&agent.workspace_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let worktree = f
+            .store
+            .get_worktree(&agent.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(workspace.id, agent.workspace_id);
+        assert_eq!(worktree.workspace_id, workspace.id);
+        assert_eq!(worktree.agent_id.as_ref(), Some(&agent.id));
+        topology.push((workspace, worktree));
+    }
     let original = f.provider.backend.snapshot().await;
     schedule_pause(&f, &active, now).await;
     let admitted = f.stored(&active.id).await;
@@ -97,6 +117,16 @@ async fn native_lifecycle_sweep_chains_pause_and_resume_with_fresh_fences_and_sa
             previous.conversation.conversation_id
         );
         assert!(after.conversation.runtime_generation > previous.conversation.runtime_generation);
+    }
+    for (workspace, worktree) in topology {
+        assert_eq!(
+            f.store.get_workspace(&workspace.id).await.unwrap(),
+            Some(workspace)
+        );
+        assert_eq!(
+            f.store.get_worktree(&worktree.id).await.unwrap(),
+            Some(worktree)
+        );
     }
     let events = f.store.sandbox_events(&active.id, 0, 200).await.unwrap();
     assert!(events.windows(2).all(|pair| pair[1].seq == pair[0].seq + 1));
