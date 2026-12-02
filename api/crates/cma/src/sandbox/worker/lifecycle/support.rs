@@ -274,7 +274,11 @@ mod revive_fixture {
                 .await
             {
                 Ok(Some(material)) if material_matches(&parent, authority, &material) => {
-                    material.into_runtime_plan()
+                    layer3_adapter::wire::v4::CredentialPlan {
+                        value: layer3_adapter::RuntimeCredential::new(material.value.expose()),
+                        custody_generation: Some(material.authority.generation),
+                        github_route: material.github_route,
+                    }
                 }
                 Ok(_) => return defer(store, claim, clock.now_ms(), PhaseBError::Fatal),
                 Err(_) => return defer(store, claim, clock.now_ms(), retry()),
