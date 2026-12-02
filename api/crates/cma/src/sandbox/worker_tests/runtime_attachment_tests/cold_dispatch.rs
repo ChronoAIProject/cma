@@ -65,6 +65,19 @@ impl SandboxAdapter for AllocationCounter {
         self.adapter.provision_runtime(request).await
     }
 
+    async fn reconnect_agent(
+        &self,
+        handle: &RuntimeHandle,
+        authority_fence: u64,
+        request: &layer3_adapter::AgentOpenRequest,
+        conversation_id: &str,
+        updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+    ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+        self.adapter
+            .reconnect_agent(handle, authority_fence, request, conversation_id, updates)
+            .await
+    }
+
     async fn resources(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
         self.adapter.resources(handle).await
     }
