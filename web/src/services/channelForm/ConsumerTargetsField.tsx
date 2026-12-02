@@ -80,8 +80,7 @@ export function ConsumerTargetsField({
               value={item}
               options={options}
               validationMessage={validation.itemErrors[targetIndex]}
-              invalid={showSectionError}
-              describedBy={showSectionError ? errorId : undefined}
+              groupErrorId={showSectionError ? errorId : undefined}
               onChange={(next) =>
                 onChange(targets.map((current, i) => (i === targetIndex ? next : current)))
               }
