@@ -10,15 +10,32 @@ impl ScopedDeleteFixture {
     pub(in crate::sandbox::agent_worker_tests) async fn with_runtime(
         wrap: Option<WrapBackend>,
     ) -> Self {
+        Self::with_runtime_home(wrap, false).await
+    }
+
+    /// With `native_pool_home`, the retained Home carries an exact native-pool
+    /// claim, which a numbered retained Pause of the parent Sandbox requires.
+    pub(in crate::sandbox::agent_worker_tests) async fn with_runtime_home(
+        wrap: Option<WrapBackend>,
+        native_pool_home: bool,
+    ) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
             .expect("C5b requires a disposable MongoDB replica set");
         let client = Client::with_uri_str(&uri).await.unwrap();
-        Self::with_client(client, wrap).await
+        Self::with_client_home(client, wrap, native_pool_home).await
     }
 
     pub(in crate::sandbox::agent_worker_tests) async fn with_client(
         client: Client,
         wrap: Option<WrapBackend>,
+    ) -> Self {
+        Self::with_client_home(client, wrap, false).await
+    }
+
+    async fn with_client_home(
+        client: Client,
+        wrap: Option<WrapBackend>,
+        native_pool_home: bool,
     ) -> Self {
         const MEMBER: &str = "fixture-member";
         let name = format!("c5b_delete_{}", uuid::Uuid::new_v4().simple());
@@ -47,8 +64,11 @@ impl ScopedDeleteFixture {
                 .unwrap(),
         );
         let skills = Arc::new(EmptyAgentSkillResolver);
-        let mut harness =
-            Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true).await;
+        let mut harness = if native_pool_home {
+            Harness::with_store_native_pool_home(store.clone(), skills.clone(), 2).await
+        } else {
+            Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true).await
+        };
         harness.now = SystemTime::now();
         if let Some(wrap) = wrap {
             let sandbox = store

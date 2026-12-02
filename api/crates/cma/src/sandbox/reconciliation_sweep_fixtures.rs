@@ -229,17 +229,33 @@ impl SandboxMaintenanceStore for Store {
     ) -> Result<Page<SandboxId>, SandboxStoreError> {
         self.observe("candidates", page.cursor.as_deref().unwrap_or("start"))
             .await?;
-        let page = self
-            .inner
-            .sandbox_runtime_authority(&PageRequest {
-                limit: 2,
-                cursor: page.cursor.clone(),
-            })
-            .await?;
-        Ok(Page {
-            items: page.items.into_iter().map(|s| s.id).collect(),
-            next: page.next,
-        })
+        // Fixture rows stand for live Sandboxes. Like production, a terminal
+        // Retired row is never a maintenance candidate.
+        let mut request = PageRequest {
+            limit: 2,
+            cursor: page.cursor.clone(),
+        };
+        let mut items = Vec::new();
+        let exhausted = loop {
+            let authority = self.inner.sandbox_runtime_authority(&request).await?;
+            items.extend(
+                authority
+                    .items
+                    .into_iter()
+                    .filter(|sandbox| sandbox.status != SandboxStatus::Retired)
+                    .map(|sandbox| sandbox.id),
+            );
+            if items.len() > 2 {
+                break false;
+            }
+            match authority.next {
+                Some(next) => request.cursor = Some(next),
+                None => break true,
+            }
+        };
+        items.truncate(2);
+        let next = (!exhausted).then(|| items[1].to_string());
+        Ok(Page { items, next })
     }
     async fn schedule_inactivity_pause(
         &self,

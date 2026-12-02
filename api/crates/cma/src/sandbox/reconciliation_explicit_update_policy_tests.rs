@@ -6,7 +6,10 @@ use layer2_core::sandbox::{Sandbox, SandboxHomeRecovery, SandboxStatus};
 fn retained(index: usize, paused: bool) -> Sandbox {
     let mut row = active(index, false);
     row.work.settle(row.updated_at.clone());
-    row.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:member:sandbox-uid".into();
+    let runtime = row.runtime.as_mut().unwrap();
+    runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+    // Keep this case's native retained row exactly as before `active()` gained a Home.
+    runtime.boot_id = None;
     row.lifecycle.home = Some(Box::new(home(&row.id)));
     if paused {
         row.status = SandboxStatus::Paused;
@@ -44,11 +47,37 @@ async fn update_sweep(grace: bool) -> (Arc<fixtures::Store>, SandboxReconciler) 
     (store, reconciler)
 }
 
-async fn queue(store: &impl SandboxStore, mut row: Sandbox, automatic: bool) -> Sandbox {
+async fn queue(store: &impl SandboxStore, row: Sandbox, automatic: bool) -> Sandbox {
+    queue_to(store, row, automatic, "image-v2").await
+}
+
+/// An owner update pins an exact image. From Paused it becomes the follow-up
+/// of a same-image Revive, which records only a digest-pinned image.
+fn pinned_target() -> String {
+    format!("registry.example/runtime@sha256:{}", "b".repeat(64))
+}
+
+async fn queue_to(
+    store: &impl SandboxStore,
+    mut row: Sandbox,
+    automatic: bool,
+    target: &str,
+) -> Sandbox {
     store.create_sandbox(row.clone()).await.unwrap();
     let revision = row.revision;
-    row.request_runtime_update("image-v2".into(), automatic, rfc3339_at(now()))
+    row.request_runtime_update(target.into(), false, rfc3339_at(now()))
         .unwrap();
+    if automatic {
+        // New automatic requests are refused. A retained row from before
+        // automatic rotation was deleted still carries its original flag.
+        row.lifecycle
+            .runtime_update
+            .as_mut()
+            .and_then(|state| state.request.as_mut())
+            .unwrap()
+            .automatic = true;
+        row.validate().unwrap();
+    }
     store.save_sandbox(revision, row.clone()).await.unwrap();
     row
 }
@@ -62,7 +91,8 @@ async fn explicit_updates_scan_past_unrelated_and_automatic_rows_when_auto_pause
             let unrelated = retained(0, true);
             store.create_sandbox(unrelated.clone()).await.unwrap();
             let automatic = queue(store.as_ref(), retained(1, true), true).await;
-            let explicit = queue(store.as_ref(), retained(2, paused), false).await;
+            let target = pinned_target();
+            let explicit = queue_to(store.as_ref(), retained(2, paused), false, &target).await;
             let original_home = explicit.lifecycle.home.clone();
             assert!(reconciler.run_due(now()).await.unwrap());
             assert_eq!(store.keys("candidates"), ["start", "sbx_001"]);
@@ -77,18 +107,28 @@ async fn explicit_updates_scan_past_unrelated_and_automatic_rows_when_auto_pause
             );
             let admitted = store.get_sandbox(&explicit.id).await.unwrap().unwrap();
             assert_eq!(admitted.lifecycle.home, original_home);
-            let lease = admitted.in_flight_operation().expect("admitted operation");
+            let lease = admitted.in_flight_operation().unwrap_or_else(|| {
+                panic!(
+                    "admitted operation (grace={grace}, paused={paused}): status={:?} request={:?} work={:?}",
+                    admitted.status,
+                    admitted.runtime_update_request(),
+                    admitted.work,
+                )
+            });
             assert_eq!(lease.phase, OpExecPhase::Executing);
             let request = admitted.runtime_update_request().unwrap();
             if paused {
                 assert_eq!(admitted.status, SandboxStatus::Reviving);
                 assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
-                assert_eq!(admitted.pending_followup_update(), Some("image-v2"));
+                assert_eq!(admitted.pending_followup_update(), Some(target.as_str()));
                 assert!(request.started_at.is_none());
             } else {
                 assert_eq!(admitted.status, SandboxStatus::Rotating);
                 assert_eq!(lease.op_kind, MajorOpKind::UpdateSandboxImage);
-                assert_eq!(admitted.admitted_runtime_update_target(), Some("image-v2"));
+                assert_eq!(
+                    admitted.admitted_runtime_update_target(),
+                    Some(target.as_str())
+                );
                 assert!(request.started_at.is_some());
             }
             assert!(!request.automatic);
