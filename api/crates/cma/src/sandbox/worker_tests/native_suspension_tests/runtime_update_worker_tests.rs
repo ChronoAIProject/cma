@@ -1,5 +1,7 @@
 use super::release_race::{self, ReleaseRace};
 use super::{SandboxStatus, TARGET};
+use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 use crate::sandbox::funding::NoopFundingAdapter;
 use crate::sandbox::native_image_update::{
     ImageUpdateReceipt, ImageUpdateRollbackReceipt, NativeImageUpdate,
@@ -10,21 +12,30 @@ use crate::sandbox::worker::{
         Confirmed, ExecError, OperationContext, Outcome, PhaseBError, QuiescenceProof,
         RollbackCause, TimeoutPersistence,
     },
-    SandboxWorker,
+    with_fixture_receiver_scope, SandboxReceiverCustody, SandboxWorker,
 };
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
 use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use layer2_core::agent_ownership::{
+    ConfirmedMembership, Member, Membership, MembershipUpdate, WorkScope, PROTOCOL_VERSION,
+};
 use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStore, SandboxEventStore, SandboxStore, SandboxStoreError, WorktreeStore,
 };
 use layer2_core::sandbox::{Agent, AgentStatus, Sandbox};
-use layer3_adapter::ReleasedRuntimeSource;
+use layer3_adapter::owner_protocol::{
+    SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+};
+use layer3_adapter::wire::v4::RuntimeIdentity;
+use layer3_adapter::{ReleasedRuntimeSource, RuntimeHandle};
+use std::future::Future;
 use std::sync::{atomic::Ordering, Arc};
 use std::time::Duration;
+use tokio::time::Instant;
 
 #[path = "runtime_update_provider_tests.rs"]
 mod provider;
@@ -34,6 +45,110 @@ mod rollback;
 pub(super) use rollback::run_expired_anchor;
 
 struct UpdateEffects(NativeImageUpdate);
+
+struct UpdateFixtureReceiver(MongoSandboxStore);
+
+#[async_trait::async_trait]
+impl SandboxReceiverCustody for UpdateFixtureReceiver {
+    async fn confirm_operation(
+        &self,
+        scope: &WorkScope<'_>,
+        claim: &OperationContext,
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+        assert_eq!(scope.member_instance_id, claim.lease.owner_member);
+        let observed = match claim.lease.op_kind {
+            MajorOpKind::UpdateSandboxImage => self
+                .0
+                .read_image_update_receiver_dispatch(claim)
+                .await?
+                .map(|dispatch| (dispatch.runtime_id, dispatch.receiver)),
+            MajorOpKind::ReviveSandbox => {
+                self.0
+                    .read_revive_receiver_dispatch(claim)
+                    .await?
+                    .map(|dispatch| {
+                        (
+                            dispatch.runtime_id,
+                            RuntimeIdentity {
+                                sandbox_id: claim.sandbox_id.to_string(),
+                                generation: claim.runtime_generation,
+                                home_identity: dispatch.home_identity,
+                                boot_id: dispatch.boot_id,
+                            },
+                        )
+                    })
+            }
+            _ => None,
+        };
+        Ok(observed.map(|(id, runtime)| {
+            SandboxOperationAuthority::Receiver(ConfirmedSandboxReceiver {
+                handle: RuntimeHandle::new(id),
+                acknowledgement: SandboxOwnerAcknowledgement {
+                    owner: SandboxTransportOwner {
+                        protocol: OWNER_PROTOCOL_VERSION,
+                        runtime,
+                        instance_id: claim.lease.owner_member.clone(),
+                        epoch: claim.owner_epoch,
+                    },
+                },
+                valid_until: Instant::now() + Duration::from_secs(1),
+            })
+        }))
+    }
+}
+
+async fn in_fixture_placement<F: Future>(
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+    effect: F,
+) -> F::Output {
+    let member = ctx.lease.owner_member.clone();
+    let (router, dispatch) = DispatchRouting::standalone(member.clone());
+    let now = Instant::now();
+    router
+        .replace_membership(
+            &MembershipUpdate::Confirmed(ConfirmedMembership {
+                sequence: 1,
+                routing_generation: 1,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![Member {
+                        instance_id: member,
+                        protocol: PROTOCOL_VERSION,
+                        relay_address: "http://example.invalid".into(),
+                        expires_at_ms: 120_000,
+                        draining: false,
+                        owned_agents: 0,
+                        max_owned_agents: 1,
+                    }],
+                },
+                sample_started_at: now,
+                valid_until: now + Duration::from_secs(120),
+            }),
+            now,
+        )
+        .unwrap();
+    with_fixture_receiver_scope(
+        Arc::new(store.clone()),
+        ctx,
+        dispatch,
+        Arc::new(UpdateFixtureReceiver(store.clone())),
+        None,
+        effect,
+    )
+    .await
+    .expect("persisted provider replay can be read")
+    .expect("fixture placement remained current")
+}
+
+async fn execute_fixture_update(
+    worker: &SandboxWorker,
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+    effects: &UpdateEffects,
+) -> Result<Outcome, ExecError> {
+    in_fixture_placement(store, ctx, worker.execute_admitted(store, ctx, effects)).await
+}
 
 #[async_trait::async_trait]
 impl SandboxOperationEffects for UpdateEffects {
@@ -142,8 +257,7 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
     let transient_count = if release_race { 1 } else { 3 };
     for _ in 0..transient_count {
         assert_eq!(
-            worker
-                .execute_admitted(&store, &retry, &effects)
+            execute_fixture_update(&worker, &store, &retry, &effects)
                 .await
                 .unwrap(),
             Outcome::RetryScheduled,
@@ -188,7 +302,7 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
         let command_id = &command.receipt.envelope.command_id;
         adapter.move_cursor_on_reply(store.clone(), agent.clone());
         assert!(matches!(
-            worker.execute_admitted(&store, &retry, &effects).await,
+            execute_fixture_update(&worker, &store, &retry, &effects).await,
             Err(ExecError::Store(SandboxStoreError::Conflict))
         ));
         let moved = store.get_agent(&agent.id).await.unwrap().unwrap();
@@ -209,8 +323,7 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
         // R1 records the provider refusal while publication waits for finality.
         adapter.refuse_status.store(true, Ordering::SeqCst);
         assert_eq!(
-            worker
-                .execute_admitted(&store, &retry, &effects)
+            execute_fixture_update(&worker, &store, &retry, &effects)
                 .await
                 .unwrap(),
             Outcome::AwaitingQuiescence
@@ -287,15 +400,13 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
             Some(receiver_dispatch)
         );
         assert_eq!(
-            worker
-                .execute_admitted(&store, &retry, &effects)
+            execute_fixture_update(&worker, &store, &retry, &effects)
                 .await
                 .unwrap(),
             Outcome::StaleFence,
         );
         assert_eq!(
-            worker
-                .execute_admitted(&store, &successor, &effects)
+            execute_fixture_update(&worker, &store, &successor, &effects)
                 .await
                 .unwrap(),
             Outcome::Published
@@ -403,8 +514,7 @@ async fn verify_pause_and_revive_on_updated_image(
     original: &Agent,
 ) {
     let pause = store.admit_updated_sandbox_pause_fixture(active).await;
-    let reply = worker
-        .execute_retained_pause(store, &pause)
+    let reply = in_fixture_placement(store, &pause, worker.execute_retained_pause(store, &pause))
         .await
         .unwrap_or_else(|_| panic!("the updated runtime must accept retained Pause"));
     assert_eq!(
@@ -433,10 +543,13 @@ async fn verify_same_image_revive(
     image: &str,
 ) {
     let revive = store.admit_updated_sandbox_revive_fixture(paused).await;
-    let reply = worker
-        .execute_retained_revive(store, &revive, None, custody)
-        .await
-        .unwrap_or_else(|_| panic!("the retained Home must reopen on the updated image"));
+    let reply = in_fixture_placement(
+        store,
+        &revive,
+        worker.execute_retained_revive(store, &revive, None, custody),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the retained Home must reopen on the updated image"));
     let now = store
         .sandbox_phases("reviving")
         .server_time_ms()

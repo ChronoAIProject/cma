@@ -38,8 +38,7 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
 
     adapter.refuse_status.store(true, Ordering::SeqCst);
     assert_eq!(
-        worker
-            .execute_admitted(&store, &first, &effects())
+        execute_fixture_update(&worker, &store, &first, &effects())
             .await
             .unwrap(),
         Outcome::AwaitingQuiescence
@@ -70,8 +69,7 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
         .hold_upgrade
         .store(record_anchor_permit, Ordering::SeqCst);
     assert_eq!(
-        worker
-            .execute_admitted(&store, &fencing, &effects())
+        execute_fixture_update(&worker, &store, &fencing, &effects())
             .await
             .unwrap(),
         Outcome::AwaitingQuiescence
@@ -135,8 +133,7 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
         .unwrap()
         .is_none());
     assert_eq!(
-        restarted_worker
-            .execute_admitted(&store, &successor, &restarted_effects)
+        execute_fixture_update(&restarted_worker, &store, &successor, &restarted_effects)
             .await
             .unwrap(),
         Outcome::AwaitingQuiescence
@@ -170,8 +167,7 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
     if record_anchor_permit {
         adapter.lose_park.store(true, Ordering::SeqCst);
         assert_eq!(
-            restarted_worker
-                .execute_admitted(&store, &successor, &restarted_effects)
+            execute_fixture_update(&restarted_worker, &store, &successor, &restarted_effects)
                 .await
                 .unwrap(),
             Outcome::AwaitingQuiescence
@@ -183,8 +179,7 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
         );
     }
     assert_eq!(
-        restarted_worker
-            .execute_admitted(&store, &successor, &effects())
+        execute_fixture_update(&restarted_worker, &store, &successor, &effects())
             .await
             .unwrap(),
         Outcome::RolledBack

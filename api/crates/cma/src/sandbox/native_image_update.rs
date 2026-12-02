@@ -158,7 +158,7 @@ impl NativeImageUpdate {
         {
             Some(permit) => permit,
             None => {
-                if super::worker::stopped_sandbox_provider(ctx).is_none() {
+                if super::worker::stopped_sandbox_provider(ctx)?.is_none() {
                     self.suspend(ctx, &original, ImageUpdateEffect::SuspendOriginal)
                         .await?;
                 }
@@ -214,13 +214,14 @@ impl NativeImageUpdate {
         }
         let key = ctx.keys().supervisor_operation_key(effect.key());
         let action = effect.action();
+        super::worker::require_sandbox_provider_placement(ctx)?;
         let transition = self
             .adapter
             .prepare_runtime_transition(predecessor, key.as_str(), action)
             .await
             .map_err(adapter_error)?;
         let predecessor = if action == RuntimeTransitionAction::Resume {
-            let scoped = super::worker::stopped_sandbox_provider(ctx).filter(|proof| {
+            let scoped = super::worker::stopped_sandbox_provider(ctx)?.filter(|proof| {
                 proof.generation == predecessor.generation
                     && predecessor.expected_image.as_ref() == Some(&proof.image)
                     && predecessor.spec.home_volume.as_ref().is_some_and(|home| {
@@ -251,6 +252,7 @@ impl NativeImageUpdate {
             transition,
             predecessor,
         };
+        super::worker::require_sandbox_provider_placement(ctx)?;
         self.store
             .image_update_permit(ctx, effect, Some(&proposed))
             .await
@@ -266,6 +268,7 @@ impl NativeImageUpdate {
         effect: ImageUpdateEffect,
     ) -> Result<(), PhaseBError> {
         let permit = self.reserve_permit(ctx, runtime, effect).await?;
+        super::worker::require_sandbox_provider_placement(ctx)?;
         self.adapter
             .suspend_runtime_with_permit(runtime, &permit.transition)
             .await
@@ -310,11 +313,17 @@ impl NativeImageUpdate {
             OpExecPhase::Executing => ImageUpdateEffect::StartTarget,
             OpExecPhase::FencingRollback => ImageUpdateEffect::StartAnchor,
         };
+        if super::worker::image_update_replay_permit(ctx, effect)?
+            .is_some_and(|replay| &replay != permit)
+        {
+            return Err(PhaseBError::CustodyLost);
+        }
         // Funding can outlast this attempt's lease or the leg's deadline.
         // Recheck the admitted permit before calling the provider.
         if self.read_permit(ctx, effect).await?.as_ref() != Some(permit) {
             return Err(PhaseBError::CustodyLost);
         }
+        super::worker::require_sandbox_provider_placement(ctx)?;
         let runtime = self
             .adapter
             .retained_startup_policy()
