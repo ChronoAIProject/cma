@@ -105,14 +105,30 @@ export function registerRedesignHomeCases() {
         }
         await capture(page, info, theme, name);
         if (state === 'access-error') {
-          fixture.organizationsRecover();
-          await page
-            .getByRole('dialog', { name: 'Access' })
-            .getByRole('button', { name: 'Try again' })
-            .click();
+          const access = page.getByRole('dialog', { name: 'Access' });
+          const retry = access.getByRole('button', { name: 'Try again' });
+          let finishRecovery!: () => void;
+          fixture.organizationsRecover(
+            new Promise<void>((resolve) => {
+              finishRecovery = resolve;
+            }),
+          );
+          try {
+            await retry.click();
+            await expect(retry).toBeDisabled();
+            await expect(retry).toBeFocused();
+          } finally {
+            finishRecovery();
+          }
           await expect(page.getByText('Organization choices are available')).toBeVisible();
           await page.keyboard.press('Escape');
-          await expect(page.getByRole('button', { name: 'Review access' })).toBeFocused();
+          await expect(access).toBeHidden();
+          const review = page.getByRole('button', { name: 'Review access' });
+          await expect(review).toBeFocused();
+          await page.keyboard.press('Enter');
+          await expect(access).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(review).toBeFocused();
           await expect(input).toHaveValue('Draft kept while organizations are unavailable');
         }
         if (state === 'capacity-error') {
