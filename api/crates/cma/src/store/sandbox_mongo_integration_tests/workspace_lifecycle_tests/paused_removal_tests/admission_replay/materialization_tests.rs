@@ -180,6 +180,18 @@ async fn verify_materialization(phase: OpExecPhase) {
             assert!(tombstones.iter().all(|entry| {
                 entry.as_document().unwrap().get_str("path").unwrap() != removed_tree.path
             }));
+            let slot_path = format!("/home/cma/.cma/agents/{target}");
+            assert_eq!(
+                tombstones
+                    .iter()
+                    .filter_map(|entry| entry.as_document())
+                    .filter(|entry| {
+                        entry.get_str("incarnation_id").ok() == Some(target.as_str())
+                            && entry.get_str("path").ok() == Some(slot_path.as_str())
+                    })
+                    .count(),
+                1
+            );
             assert_eq!(after.trees[1], before.trees[1]);
             assert_eq!(replay().await, Ok(removed));
             assert_eq!(read_snapshot().await, after);
