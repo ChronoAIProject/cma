@@ -247,6 +247,12 @@ impl MongoSandboxCredentialStore {
                 }
                 doc! { "_id": sandbox.id.as_str(), "record": { "$exists": false } }
             };
+            crate::store::work_schema::floor::retain_rows(
+                &self.collection.clone_with_type::<Document>(),
+                &mut session,
+            )
+            .await
+            .map_err(unavailable)?;
             let result = self
                 .intents
                 .replace_one(filter, intent_document(intent)?)
