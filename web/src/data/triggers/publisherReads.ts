@@ -1,4 +1,3 @@
-import type { ProfileKind, ProfileReference } from '@cma/client';
 import type { TriggerPublisherClient } from '../../trigger-publisher/client';
 import { useQuerySession } from '../queryIdentity';
 import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
@@ -40,53 +39,5 @@ export function usePublisherTrigger(scope: TriggerPublisherReadScope, id?: strin
     scope,
     ['detail', id ?? null],
     id ? (signal) => scope.client.triggers.read(id, { signal }) : undefined,
-  );
-}
-
-export function usePublisherEmbed(
-  scope: TriggerPublisherReadScope,
-  selection:
-    { readonly id: string; readonly placementId: string; readonly revision: number } | undefined,
-) {
-  return usePublisherRead(
-    scope,
-    ['embed', selection?.id ?? null, selection?.placementId ?? null, selection?.revision ?? null],
-    selection
-      ? (signal) => scope.client.triggers.embed(selection.id, selection.placementId, { signal })
-      : undefined,
-  );
-}
-
-export function usePublisherStats(scope: TriggerPublisherReadScope, id?: string) {
-  return usePublisherRead(
-    scope,
-    ['stats', id ?? null],
-    id ? (signal) => scope.client.triggers.stats(id, { signal }) : undefined,
-  );
-}
-
-export function usePublisherProfiles(
-  scope: TriggerPublisherReadScope,
-  kind: ProfileKind,
-  source: 'own' | 'public',
-  cursor?: string,
-) {
-  return usePublisherRead(scope, ['profiles', kind, source, cursor ?? null], async (signal) => {
-    const page = await scope.client.listProfiles(kind, source, { cursor, signal });
-    if (cursor !== undefined && page.next === cursor)
-      throw new Error('Pagination did not advance.');
-    return page;
-  });
-}
-
-export function usePublisherProfile(
-  scope: TriggerPublisherReadScope,
-  kind: ProfileKind,
-  reference?: ProfileReference,
-) {
-  return usePublisherRead(
-    scope,
-    ['profile', kind, reference?.id ?? null, reference?.revision ?? null],
-    reference ? (signal) => scope.client.readProfile(kind, reference, { signal }) : undefined,
   );
 }
