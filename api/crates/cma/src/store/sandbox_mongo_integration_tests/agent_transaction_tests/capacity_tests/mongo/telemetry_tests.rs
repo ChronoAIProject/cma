@@ -171,6 +171,7 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
         .await
         .unwrap();
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    let original_lease = lease.clone();
     assert_eq!(
         control
             .authority
@@ -234,11 +235,38 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
             .semantic
             .valid
     );
-    store
-        .agent_log
-        .delete_one(doc! { "agent_id": agent.id.as_str(), "seq": 500_i64 })
-        .await
-        .unwrap();
+    assert!(!before.contains_key(crate::store::agent_log_integrity::QUARANTINE_FIELD));
+    let retry_receipt = before.get_document("agent_control_retry").unwrap();
+    assert_eq!(
+        retry_receipt.get_str("operation_id").unwrap(),
+        original_lease.op_id
+    );
+    assert_eq!(
+        retry_receipt.get_i64("originating_fence").unwrap(),
+        i64::try_from(original_lease.originating_fence()).unwrap()
+    );
+    assert_eq!(
+        retry_receipt.get_i64("write_fence").unwrap(),
+        i64::try_from(original_lease.op_fence).unwrap()
+    );
+    assert_eq!(
+        retry_receipt.get_i64("published_tail_seq").unwrap(),
+        i64::try_from(expected_marker.seq).unwrap()
+    );
+    let digest = MongoSandboxStore::agent_control_retry_tail_digest(&expected_marker).unwrap();
+    assert_eq!(
+        retry_receipt.get("published_tail_digest"),
+        Some(&Bson::Binary(digest))
+    );
+    assert_eq!(
+        store
+            .agent_log
+            .delete_one(doc! { "agent_id": agent.id.as_str(), "seq": 500_i64 })
+            .await
+            .unwrap()
+            .deleted_count,
+        1
+    );
     isolated_test(async {
         assert_eq!(
             control
@@ -272,15 +300,24 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
         .unwrap();
     assert!(after.contains_key(crate::store::agent_log_integrity::QUARANTINE_FIELD));
     assert_eq!(
-        before.get("agent_control_retry"),
-        after.get("agent_control_retry")
+        after.get_document("agent_control_retry").unwrap(),
+        retry_receipt
     );
+    assert!(matches!(
+        store.agent_log_entry(&agent.id, expected_marker.seq).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    let retained_marker = store
+        .agent_log
+        .find_one(doc! {
+            "agent_id": agent.id.as_str(), "seq": i64::try_from(expected_marker.seq).unwrap(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        store
-            .agent_log_entry(&agent.id, expected_marker.seq)
-            .await
-            .unwrap(),
-        Some(expected_marker)
+        crate::store::agent_log_codec::read_entry(&retained_marker).unwrap(),
+        expected_marker
     );
     assert_eq!(
         before.get(crate::store::agent_log_integrity::INTEGRITY_FIELD),
