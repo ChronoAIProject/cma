@@ -1,6 +1,53 @@
 import { expect, test } from '@playwright/test';
 import type { Bot } from '../src/api-client/index';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
+import { routeHistoryBot } from './bot-history.fixture';
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Consumer connection options use a separate popup at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await new LocalStartup().route(page, baseURL!);
+      await routeHistoryBot(page);
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript(
+        (appearance) => localStorage.setItem('cma:appearance', appearance),
+        theme,
+      );
+      await page.goto('/bots/new');
+      await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(theme === 'dark' ? 1 : 0);
+
+      const wizard = page.getByRole('region', { name: 'New consumer', exact: true });
+      await wizard.getByLabel('Consumer name', { exact: true }).fill('History consumer');
+      const trigger = wizard.getByRole('button', { name: 'Event Gateway connection', exact: true });
+      await trigger.press('Enter');
+      const option = page.getByRole('option', { name: 'Research channel', exact: true });
+      const popup = page.locator('.picker__popup').filter({ has: option });
+      await expect(popup).toBeInViewport({ ratio: 1 });
+      await expect(popup).toHaveCSS('background-color', /^rgb\(/);
+      await expect(popup).toHaveCSS('border-color', /^rgb\(/);
+      await expect(popup).toHaveCSS('box-shadow', /0px/);
+      await expect(option).toHaveCSS('min-height', '40px');
+      await expect(
+        popup.getByRole('button', { name: 'Refresh Event Gateway connections' }),
+      ).toHaveCount(0);
+      await expect(
+        wizard.getByText('Complete a channel connection there, then refresh this list.'),
+      ).toBeVisible();
+
+      await option.click();
+      await expect(popup).toBeHidden();
+      await expect(trigger).toHaveText('Research channel');
+      await expect(trigger).toBeFocused();
+      await expect(
+        wizard.getByRole('button', { name: 'Refresh Event Gateway connections' }),
+      ).toBeVisible();
+    });
+  }
+}
 
 test('LOCAL consumer creation uses the same request after an uncertain response', async ({
   page,
