@@ -140,7 +140,7 @@ async fn bootstrap_mongo_numbered_create_reserves_once_and_opens_only_after_read
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
     assert!(uri.starts_with("mongodb://127.0.0.1:") || uri.starts_with("mongodb://localhost:"));
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
-    let fixture = ScopedBootstrap::with_client(client).await;
+    let fixture = ScopedBootstrap::with_client(client.clone()).await;
     let h = &fixture.bootstrap.harness;
     h.backend.record_receiver_observations();
     let parent = h
@@ -186,6 +186,8 @@ async fn bootstrap_mongo_numbered_create_reserves_once_and_opens_only_after_read
     assert_eq!(h.stored(&agent.id).await, pending);
     assert_eq!(h.backend.requests().await.len(), before);
 
+    fixture.bootstrap.activate_sandbox().await;
+    assert_ordinary_create_conflict(&fixture, &client).await;
     fixture.bootstrap.ready().await;
     assert_eq!(
         h.worker
@@ -221,4 +223,63 @@ async fn bootstrap_mongo_numbered_create_reserves_once_and_opens_only_after_read
     );
     assert_eq!(h.backend.open_agent_complete_observations().len(), 1);
     fixture.database.drop().await.unwrap();
+}
+
+async fn assert_ordinary_create_conflict(fixture: &ScopedBootstrap, client: &mongodb::Client) {
+    use axum::body::{to_bytes, Body};
+    use layer1_public::rest::{agent_router, AgentRoutesState};
+
+    let h = &fixture.bootstrap.harness;
+    let (services, _) = projection_components(h, None).await;
+    let route = authenticated(
+        agent_router(AgentRoutesState::new(
+            layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
+            services.agents(),
+            services.reads(),
+            services.operations(),
+            Arc::new(
+                crate::store::MongoOperationStore::open_for_test(client, fixture.database.name())
+                    .await
+                    .unwrap(),
+            ),
+        )),
+        h,
+    );
+    let profile = agent_profile(vec![]);
+    let body = json!({"agent_profile": {"id": profile.id, "revision": profile.revision}});
+    let response = route
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/workspaces/{}/agents", h.workspace.id))
+                .header("authorization", TEST_BEARER)
+                .header("content-type", "application/json")
+                .header("idempotency-key", "ordinary-create-before-workspace-ready")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["code"], "workspace_not_ready");
+    assert_eq!(
+        h.store
+            .list_agents(&h.workspace.owner, &Default::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert_eq!(
+        h.store
+            .list_worktrees(&h.workspace.id, &Default::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
 }

@@ -33,6 +33,20 @@ async fn discover_startup(h: &Harness, agent: &Agent, now: SystemTime) -> Vec<Ag
         .collect()
 }
 
+pub(super) async fn assert_blocked_startup(h: &Harness, agent: &Agent, due: SystemTime) {
+    let before = h.stored(&agent.id).await;
+    let admitted = h.store.startup_lease_for_test(&agent.id).unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(1), async {
+        assert!(discover_startup(h, agent, due).await.is_empty());
+        claim_as(h, agent, due, "fixture-startup-worker").await
+    })
+    .await
+    .expect("the blocked observation must return within one polling interval");
+    assert!(result.is_none());
+    assert_eq!(h.store.startup_lease_for_test(&agent.id), Some(admitted));
+    assert_eq!(h.stored(&agent.id).await, before);
+}
+
 #[tokio::test(start_paused = true)]
 async fn bootstrap_only_confirmed_due_workspace_release_requests_rediscovery() {
     let fixture = BootstrapHarness::new().await;
@@ -114,7 +128,7 @@ async fn bootstrap_stopped_or_unclaimed_workspace_wait_does_not_request_rediscov
     assert_eq!(h.backend.requests().await.len(), before);
 }
 
-async fn claim_as(
+pub(super) async fn claim_as(
     h: &Harness,
     agent: &Agent,
     now: SystemTime,

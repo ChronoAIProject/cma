@@ -228,22 +228,14 @@ async fn bootstrap_expected_wait_defers_without_failure_logs_or_runtime_effects(
             .unwrap(),
         original_workspace
     );
-    let started = tokio::time::Instant::now();
-    h.run(&agent.id, h.now).await;
-    assert_eq!(started.elapsed(), Duration::from_secs(1));
+    scheduled_wait::assert_blocked_startup(h, &agent, h.now).await;
     let waiting = h.stored(&agent.id).await;
     assert_eq!(waiting.status, AgentStatus::Starting);
     assert!(waiting.has_no_runtime_effects());
     assert!(waiting.work.lease.is_none());
-    assert_eq!(waiting.work.attempts, 1);
-    assert_eq!(
-        waiting.work.ready_at,
-        rfc3339_at(h.now + Duration::from_secs(1))
-    );
     assert!(waiting.failure.is_none());
     assert_eq!(h.store.agent_log(&agent.id, 0, 100).await.unwrap(), logs);
     assert_eq!(h.backend.requests().await.len(), before);
-    assert!(!h.worker.run_one(&agent.id, h.now).await.unwrap());
 }
 
 #[tokio::test(start_paused = true)]
@@ -251,23 +243,38 @@ async fn bootstrap_readiness_after_observation_budget_does_not_wait_for_failure_
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
     let agent = fixture.admit(None).await;
+    h.backend.record_receiver_observations();
     let before = h.backend.requests().await.len();
-    h.run(&agent.id, h.now).await;
+    scheduled_wait::assert_blocked_startup(h, &agent, h.now).await;
     let waiting = h.stored(&agent.id).await;
+    let original = h.store.startup_lease_for_test(&agent.id).unwrap();
     assert_eq!(waiting.status, AgentStatus::Starting);
     assert!(waiting.has_no_runtime_effects());
     assert_eq!(h.backend.requests().await.len(), before);
 
+    tokio::time::advance(Duration::from_millis(1_100)).await;
     fixture.ready().await;
-    // Readiness arrives just after the bounded wait, before the old extra
-    // one-second delay or the configured thirty-second failure retry.
+    // Publish before the old extra delay or the configured failure retry.
     let ready_at = h.now + Duration::from_millis(1_100);
-    assert!(h.worker.run_scheduled(&agent.id, ready_at).await.unwrap());
+    let claim = scheduled_wait::claim_as(h, &agent, ready_at, "fixture-startup-worker")
+        .await
+        .unwrap();
+    assert_eq!(claim.lease.op_id, original.op_id);
+    assert_eq!(claim.lease.deadline_at_ms, original.deadline_at_ms);
+    publish_sdk_startup(h, claim).await;
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.receipts.len(), 3);
     assert!(ready.work.cleanup_debt.is_empty());
-    assert!(!h.worker.run_scheduled(&agent.id, ready_at).await.unwrap());
+    assert!(
+        scheduled_wait::claim_as(h, &agent, ready_at, "fixture-startup-worker")
+            .await
+            .is_none()
+    );
+    assert_eq!(h.backend.open_agent_complete_observations().len(), 1);
+    let snapshot = h.backend.snapshot(&h.runtime).await.unwrap();
+    assert_eq!(snapshot.worktrees.len(), 1);
+    assert_eq!(snapshot.homes.len(), 1);
+    assert_eq!(snapshot.agents.len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -277,13 +284,9 @@ async fn bootstrap_due_parent_wait_still_observes_a_bounded_interval_without_bus
     let agent = fixture.admit(None).await;
     let before = h.backend.requests().await.len();
     for attempt in 0..2 {
-        let started = tokio::time::Instant::now();
-        assert!(h
-            .worker
-            .run_scheduled(&agent.id, h.now + Duration::from_secs(attempt))
-            .await
-            .unwrap());
-        assert_eq!(started.elapsed(), Duration::from_secs(1));
+        let due = h.now + Duration::from_secs(attempt);
+        scheduled_wait::assert_blocked_startup(h, &agent, due).await;
+        tokio::time::advance(Duration::from_secs(1)).await;
         let waiting = h.stored(&agent.id).await;
         assert_eq!(waiting.status, AgentStatus::Starting);
         assert!(waiting.work.lease.is_none());
