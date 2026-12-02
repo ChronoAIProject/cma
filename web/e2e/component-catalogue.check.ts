@@ -45,15 +45,22 @@ for (const width of [390, 1600]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/_dev/components?theme=${theme}`);
       const examples = page.locator('#Picker');
+      const commands = page.getByRole('listbox', { name: 'Sample commands', exact: true });
       for (const searchable of [false, true]) {
+        const label = searchable ? 'Find a sort order' : 'Sort order';
         const trigger = examples.getByRole('button', {
-          name: searchable ? /^Find a sort order/ : /^Sort order/,
+          name: new RegExp(`^${label}`),
         });
-        const list = page.getByRole('listbox');
-        const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
+        const popup = page.locator(`.picker__popup[aria-label="${label}"]`);
+        const list = popup.getByRole('listbox');
+        const search = popup.getByRole('textbox', {
+          name: 'Search find a sort order',
+          exact: true,
+        });
         const open = async () => {
           await trigger.scrollIntoViewIfNeeded();
           await trigger.press('Enter');
+          await expect(commands).toBeVisible();
           await expect(list).toBeVisible();
           if (searchable) await expect(search).toBeFocused();
           else await expect(list.getByRole('option', { selected: true })).toBeFocused();
@@ -72,10 +79,9 @@ for (const width of [390, 1600]) {
         }
 
         await open();
-        const popup = page.locator('.picker__popup');
         await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(popup).toHaveCSS('border-top-width', '1px');
-        await expect(popup).toHaveCSS('padding-top', '4px');
+        await expect(popup).toHaveCSS('padding-top', '6px');
         const disabled = list.getByRole('option', { name: /Priority/ });
         await expect(disabled).toHaveAttribute('aria-disabled', 'true');
         await expect(disabled).toHaveText('Priority No priorities assigned');
