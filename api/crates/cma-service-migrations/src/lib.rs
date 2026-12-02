@@ -12,7 +12,9 @@ use sha2::{Digest, Sha256};
 pub mod atomic_lifecycle;
 mod effects;
 mod ledger;
+mod receipts;
 mod reconcile;
+pub use receipts::{completed_attempt_matches, completion_link};
 mod schema;
 mod startup;
 mod transaction;
@@ -191,22 +193,88 @@ impl Runner {
         // The entire immutable convergence operation is recorded before dispatch.
         // An interrupted effect keeps its manifest pinned and requires a drained
         // prior execution before a new holder can issue DDL.
-        let result = async {
-            self.renew(&lease).await?;
-            if !inspect().await? {
-                effects::scope(self.clone(), lease.clone(), apply()).await?;
-            }
-            self.renew(&lease).await?;
-            if !inspect().await? {
-                return Err("migration postcondition unavailable");
-            }
-            Ok(())
-        }
-        .await;
+        let result = self.execute(&lease, inspect, apply()).await;
         self.finish(&lease, result.is_ok(), false).await?;
         result?;
         Ok(json!({"migration":manifest.id,"outcome":"completed"}))
     }
+    /// Prepare newly enabled deployment prerequisites under the same strict
+    /// lease after the immutable schema migration completed. The original
+    /// completion stays intact and each follow-up has its own attempt receipt.
+    pub async fn prepare_after_completion<F, Fut, I, Inspect>(
+        &self,
+        manifest: Manifest,
+        checksum: &str,
+        release: Release<'_>,
+        inspect: I,
+        apply: F,
+    ) -> Result<Value>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+        I: Fn() -> Inspect,
+        Inspect: std::future::Future<Output = Result<bool>>,
+    {
+        self.verify_manifest(manifest)?;
+        release.validate(self.service)?;
+        if checksum != manifest.checksum() {
+            return Err("manifest checksum mismatch");
+        }
+        self.preflight().await?;
+        if !self.completed(manifest).await? {
+            return Err("migration completion is required before follow-up preparation");
+        }
+        let ready = inspect().await?;
+        let lock = self.lock().await?;
+        if ready
+            && lock.get("active") == Some(&Bson::Null)
+            && lock.get_bool("pending").ok() == Some(false)
+        {
+            return Ok(json!({"migration":manifest.id,"outcome":"already_completed"}));
+        }
+        let lease = self.claim_followup(manifest, &release).await?;
+        self.converge(&lease, inspect, apply()).await
+    }
+
+    async fn converge<Fut, I, Inspect>(
+        &self,
+        lease: &ledger::Lease,
+        inspect: I,
+        apply: Fut,
+    ) -> Result<Value>
+    where
+        Fut: std::future::Future<Output = Result<()>>,
+        I: Fn() -> Inspect,
+        Inspect: std::future::Future<Output = Result<bool>>,
+    {
+        let result = self.execute(lease, inspect, apply).await;
+        self.finish(lease, result.is_ok(), true).await?;
+        result?;
+        Ok(json!({"migration":lease.manifest.id,"outcome":"prepared"}))
+    }
+
+    async fn execute<Fut, I, Inspect>(
+        &self,
+        lease: &ledger::Lease,
+        inspect: I,
+        apply: Fut,
+    ) -> Result<()>
+    where
+        Fut: std::future::Future<Output = Result<()>>,
+        I: Fn() -> Inspect,
+        Inspect: std::future::Future<Output = Result<bool>>,
+    {
+        self.renew(lease).await?;
+        if !inspect().await? {
+            effects::scope(self.clone(), lease.clone(), apply).await?;
+        }
+        self.renew(lease).await?;
+        if !inspect().await? {
+            return Err("migration postcondition unavailable");
+        }
+        Ok(())
+    }
+
     /// The compatibility command uses the same lock before activation. Its
     /// receipts carry explicit legacy provenance and do not adopt a manifest.
     pub async fn legacy<Fut, I, Inspect>(

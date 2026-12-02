@@ -106,6 +106,7 @@ pub struct MongoAuthStore {
 }
 
 impl MongoAuthStore {
+    #[cfg(test)]
     pub(crate) async fn open(
         client: &Client,
         database: &str,
@@ -113,17 +114,16 @@ impl MongoAuthStore {
         encryption_key: &AuthEncryptionKey,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        schema::initialize_collections(&database, AUTH_COLLECTIONS).await?;
-        let store = Self {
-            client: client.clone(),
-            browser_logins: majority_collection(&database, BROWSER_LOGINS),
-            login_attempts: majority_collection(&database, LOGIN_ATTEMPTS),
-            subjects: majority_collection(&database, SUBJECTS),
-            api_bearers: majority_collection(&database, API_BEARERS),
-            actor_links: majority_collection(&database, ACTOR_LINKS),
-            proxy_grants: majority_collection(&database, PROXY_GRANTS),
-            cipher: AuthCipher::new(deployment, encryption_key)?,
-        };
+        Self::prepare_schema(&database).await?;
+        Self::handles(&database, deployment, encryption_key)
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, AUTH_COLLECTIONS).await?;
+        let browser_logins: Collection<Document> = majority_collection(database, BROWSER_LOGINS);
+        let login_attempts: Collection<Document> = majority_collection(database, LOGIN_ATTEMPTS);
+        let api_bearers: Collection<Document> = majority_collection(database, API_BEARERS);
+        let actor_links: Collection<Document> = majority_collection(database, ACTOR_LINKS);
         let expiry = || {
             IndexModel::builder()
                 .keys(doc! { "expires_at": 1 })
@@ -135,42 +135,51 @@ impl MongoAuthStore {
                 )
                 .build()
         };
-        store
-            .browser_logins
-            .create_index(expiry())
+        crate::store::schema::startup_indexes(&browser_logins, [expiry()])
             .await
             .map_err(|error| StoreError::Unavailable(format!("browser login index: {error}")))?;
-        store
-            .login_attempts
-            .create_index(expiry())
+        crate::store::schema::startup_indexes(&login_attempts, [expiry()])
             .await
             .map_err(|error| StoreError::Unavailable(format!("login attempt index: {error}")))?;
-        store
-            .api_bearers
-            .create_index(expiry())
+        crate::store::schema::startup_indexes(&api_bearers, [expiry()])
             .await
             .map_err(|_| StoreError::Unavailable("API bearer custody expiry index".into()))?;
-        store.ensure_bearer_subject_index().await?;
-        store
-            .actor_links
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! {"link_id":1})
-                    .options(IndexOptions::builder().unique(true).build())
-                    .build(),
-            )
-            .await
-            .map_err(|_| StoreError::Unavailable("actor link identity index".into()))?;
-        store
-            .actor_links
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! {"active":1,"wakeup_due_at":1,"_id":1})
-                    .build(),
-            )
-            .await
-            .map_err(|_| StoreError::Unavailable("actor wakeup index".into()))?;
-        Ok(store)
+        Self::ensure_bearer_subject_index(&api_bearers).await?;
+        crate::store::schema::startup_indexes(
+            &actor_links,
+            [IndexModel::builder()
+                .keys(doc! {"link_id":1})
+                .options(IndexOptions::builder().unique(true).build())
+                .build()],
+        )
+        .await
+        .map_err(|_| StoreError::Unavailable("actor link identity index".into()))?;
+        crate::store::schema::startup_indexes(
+            &actor_links,
+            [IndexModel::builder()
+                .keys(doc! {"active":1,"wakeup_due_at":1,"_id":1})
+                .build()],
+        )
+        .await
+        .map_err(|_| StoreError::Unavailable("actor wakeup index".into()))?;
+        Ok(())
+    }
+
+    pub(super) fn handles(
+        database: &mongodb::Database,
+        deployment: &str,
+        encryption_key: &AuthEncryptionKey,
+    ) -> Result<Self, StoreError> {
+        Ok(Self {
+            client: database.client().clone(),
+            browser_logins: majority_collection(database, BROWSER_LOGINS),
+            login_attempts: majority_collection(database, LOGIN_ATTEMPTS),
+            subjects: majority_collection(database, SUBJECTS),
+            api_bearers: majority_collection(database, API_BEARERS),
+            actor_links: majority_collection(database, ACTOR_LINKS),
+            proxy_grants: majority_collection(database, PROXY_GRANTS),
+            cipher: AuthCipher::new(deployment, encryption_key)?,
+        })
     }
 }
 

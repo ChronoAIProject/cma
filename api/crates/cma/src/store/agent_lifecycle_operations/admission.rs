@@ -12,20 +12,20 @@ const CREATE_ROUTE: &str = "create_agent_lifecycle";
 pub(super) async fn ensure_scope_index(
     operations: &Collection<LifecycleRecord>,
 ) -> Result<(), StoreError> {
-    operations
-        .create_index(
-            IndexModel::builder()
-                .keys(doc! { "ingress_scope": 1 })
-                .options(
-                    IndexOptions::builder()
-                        .unique(true)
-                        .partial_filter_expression(doc! { "ingress_scope": { "$exists": true } })
-                        .build(),
-                )
-                .build(),
-        )
-        .await
-        .map_err(driver)?;
+    crate::store::schema::startup_indexes(
+        operations,
+        [IndexModel::builder()
+            .keys(doc! { "ingress_scope": 1 })
+            .options(
+                IndexOptions::builder()
+                    .unique(true)
+                    .partial_filter_expression(doc! { "ingress_scope": { "$exists": true } })
+                    .build(),
+            )
+            .build()],
+    )
+    .await
+    .map_err(driver)?;
     Ok(())
 }
 

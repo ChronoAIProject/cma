@@ -13,6 +13,19 @@ pub(super) mod floor_indexes;
 pub(in crate::store) mod index_contract_v1;
 pub(super) use audit::audit_command;
 
+/// Register an index in the startup schema plan or create it for an explicit
+/// store provisioner.
+pub(crate) async fn startup_indexes<T: Send + Sync>(
+    collection: &mongodb::Collection<T>,
+    indexes: impl IntoIterator<Item = mongodb::IndexModel>,
+) -> mongodb::error::Result<()> {
+    let indexes: Vec<_> = indexes.into_iter().collect();
+    if super::migrations::startup_schema::record_indexes(collection.name(), &indexes) {
+        return Ok(());
+    }
+    collection.create_indexes(indexes).await.map(|_| ())
+}
+
 /// Create collections for unconverted stores, then verify startup floors.
 pub(super) async fn initialize_collections(
     database: &Database,
@@ -46,6 +59,9 @@ pub(super) async fn ensure_collections(
     database: &Database,
     collections: &[&str],
 ) -> Result<(), StoreError> {
+    if super::migrations::startup_schema::record_collections(collections) {
+        return Ok(());
+    }
     let existing: HashSet<_> = database
         .list_collection_names()
         .await

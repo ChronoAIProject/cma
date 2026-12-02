@@ -10,7 +10,9 @@ use layer2_core::{
     bots::BotError,
     StoreError,
 };
-use mongodb::{bson::doc, Client, Collection};
+#[cfg(test)]
+use mongodb::Client;
+use mongodb::{bson::doc, Collection};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -26,6 +28,7 @@ pub(crate) struct MongoBotSetupStore {
     cipher: AuthCipher,
 }
 impl MongoBotSetupStore {
+    #[cfg(test)]
     pub(crate) async fn open(
         client: &Client,
         database: &str,
@@ -33,9 +36,22 @@ impl MongoBotSetupStore {
         key: &AuthEncryptionKey,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        schema::initialize_collections(&database, &["bot_setups"]).await?;
+        Self::prepare_schema(&database).await?;
+        schema::verify_existing_collections(&database, &["bot_setups"]).await?;
+        Self::handles(&database, deployment, key)
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &["bot_setups"]).await
+    }
+
+    pub(super) fn handles(
+        database: &mongodb::Database,
+        deployment: &str,
+        key: &AuthEncryptionKey,
+    ) -> Result<Self, StoreError> {
         Ok(Self {
-            records: majority_collection(&database, "bot_setups"),
+            records: majority_collection(database, "bot_setups"),
             cipher: AuthCipher::new(deployment, key)?,
         })
     }

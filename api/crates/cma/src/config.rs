@@ -65,6 +65,8 @@ pub(crate) use relay_capacity::RelayCapacityConfig;
 pub(crate) use shell_settings::BackendFreeConfig;
 
 mod feature_switches;
+mod migration;
+pub(crate) use migration::{migration_flag, migration_lookup};
 mod features;
 mod quiet_output;
 pub(crate) mod task_audit;

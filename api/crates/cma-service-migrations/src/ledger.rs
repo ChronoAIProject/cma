@@ -84,7 +84,7 @@ impl Runner {
             .upsert(true).await.map_err(database_error)?;
         self.preflight().await
     }
-    pub(super) async fn completed(&self, manifest: Manifest) -> Result<bool> {
+    pub async fn completed(&self, manifest: Manifest) -> Result<bool> {
         let id = format!("completed:{}", manifest.id);
         let Some(row) = self
             .rows
@@ -95,16 +95,18 @@ impl Runner {
         else {
             return Ok(false);
         };
-        if row.get_str("checksum").ok() != Some(manifest.checksum().as_str())
-            || row.get_str("kind").ok() != Some("completion")
-        {
-            return Err("migration completion drift");
-        }
-        let attempt = row
-            .get_str("attempt")
-            .map_err(|_| "migration completion receipt missing")?;
-        if self.rows.find_one(doc!{"_id":attempt,"kind":"attempt","migration":manifest.id,"checksum":manifest.checksum(),"outcome":"completed"}).max_time(IO).await.map_err(database_error)?.is_none() {
-            return Err("migration completion receipt missing");
+        let (attempt, fence) =
+            completion_link(&row, manifest, self.service).ok_or("migration completion drift")?;
+        let linked = self
+            .rows
+            .find_one(doc! {"_id":&attempt})
+            .max_time(IO)
+            .await
+            .map_err(database_error)?;
+        if !linked.is_some_and(|row| {
+            completed_attempt_matches(&row, manifest, self.service, &attempt, fence)
+        }) {
+            return Err("migration completion receipt missing or invalid");
         }
         Ok(true)
     }
@@ -124,6 +126,28 @@ impl Runner {
         legacy: bool,
         attempt: &str,
     ) -> Result<Lease> {
+        self.claim_inner(manifest, release, legacy, attempt, false)
+            .await
+    }
+
+    pub(super) async fn claim_followup(
+        &self,
+        manifest: Manifest,
+        release: &Release<'_>,
+    ) -> Result<Lease> {
+        let attempt = format!("attempt:{}", uuid::Uuid::new_v4().simple());
+        self.claim_inner(manifest, release, false, &attempt, true)
+            .await
+    }
+
+    async fn claim_inner(
+        &self,
+        manifest: Manifest,
+        release: &Release<'_>,
+        legacy: bool,
+        attempt: &str,
+        followup: bool,
+    ) -> Result<Lease> {
         for prerequisite in manifest.prerequisites.iter().filter(|_| !legacy) {
             if !self.completed(self.manifest(prerequisite)?).await? {
                 return Err("migration prerequisite is incomplete");
@@ -132,7 +156,15 @@ impl Runner {
         let mut session = transaction::start(&self.db).await?;
         let result=async {
             if self.rows.find_one(self.unknown_history()).session(&mut session).await.map_err(database_error)?.is_some() {return Err("unknown migration history or checksum; older migrator refused");}
-            if !legacy && self.rows.find_one(doc!{"_id":format!("completed:{}",manifest.id)}).session(&mut session).await.map_err(database_error)?.is_some() {return Err("migration already completed; rerun status");}
+            if !legacy {
+                let completed = self.rows.find_one(doc!{"_id":format!("completed:{}",manifest.id)})
+                    .session(&mut session).await.map_err(database_error)?.is_some();
+                match (completed, followup) {
+                    (true, false) => return Err("migration already completed; rerun status"),
+                    (false, true) => return Err("migration completion is required before follow-up preparation"),
+                    _ => (),
+                }
+            }
             let mut filter=doc!{"_id":"runner","schema":SCHEMA,"service":self.service,"pending":false,"$or":[{"active":Bson::Null},{"active":manifest.id,"checksum":manifest.checksum()}],"$expr":{"$lte":["$expires_at","$$NOW"]}};
             if legacy {filter.insert("strict",false);} else {filter.insert("strict",true);}
             let lock=self.rows.find_one_and_update(filter,
@@ -208,7 +240,12 @@ impl Runner {
             }
         }
     }
-    pub(super) async fn finish(&self, lease: &Lease, success: bool, legacy: bool) -> Result<()> {
+    pub(super) async fn finish(
+        &self,
+        lease: &Lease,
+        success: bool,
+        preserve_completion: bool,
+    ) -> Result<()> {
         let mut session = transaction::start(&self.db).await?;
         let result=async {
             let outcome=if success{"completed"}else{"failed"};
@@ -218,7 +255,7 @@ impl Runner {
             let lock=self.rows.find_one_and_update(filter,doc!{"$set":set}).session(&mut session).await.map_err(database_error)?.ok_or("migration lease lost")?;
             let modified=self.rows.update_one(doc!{"_id":&lease.attempt,"fence":lease.fence,"outcome":"running"},vec![doc!{"$set":{"outcome":outcome,"finished_at":"$$NOW","effect_dispatched":lock.get_bool("pending").unwrap_or(false)}}]).session(&mut session).await.map_err(database_error)?;
             if modified.matched_count!=1 {return Err("migration attempt changed");}
-            if success && !legacy {self.rows.insert_one(doc!{"_id":format!("completed:{}",lease.manifest.id),"schema":SCHEMA,"kind":"completion","service":self.service,"migration":lease.manifest.id,"checksum":lease.manifest.checksum(),"attempt":&lease.attempt,"fence":lease.fence}).session(&mut session).await.map_err(database_error)?;}
+            if success && !preserve_completion {self.rows.insert_one(doc!{"_id":format!("completed:{}",lease.manifest.id),"schema":SCHEMA,"kind":"completion","service":self.service,"migration":lease.manifest.id,"checksum":lease.manifest.checksum(),"attempt":&lease.attempt,"fence":lease.fence}).session(&mut session).await.map_err(database_error)?;}
             Ok(())
         }.await;
         match result {

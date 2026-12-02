@@ -19,8 +19,7 @@ use super::outbox_debts::UnbindTarget;
 use super::sandbox_mongo::MongoSandboxStore;
 
 use super::durability::majority_collection;
-use super::sandbox_mongo::{require_transaction_topology, MongoProfileStore};
-use super::schema::initialize_collections;
+use super::sandbox_mongo::MongoProfileStore;
 
 pub(in crate::store) use launches::decode_launch_aggregate;
 pub(in crate::store) use launches::input_protocol::require_document as require_input_protocol_document;
@@ -84,36 +83,41 @@ impl MongoTriggerDefinitionStore {
         self
     }
 
+    #[cfg(test)]
     pub(super) async fn open(
         client: &Client,
         database_name: &str,
         profiles: Arc<MongoProfileStore>,
     ) -> Result<Self, StoreError> {
         let database = client.database(database_name);
-        require_transaction_topology(&database).await?;
-        initialize_collections(
-            &database,
+        super::sandbox_mongo::require_transaction_topology(&database).await?;
+        Self::prepare_schema(&database).await?;
+        Ok(Self::handles(&database, profiles))
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        crate::store::schema::ensure_collections(
+            database,
             &[TRIGGER_DEFINITIONS, TRIGGER_DEFINITION_REVISIONS],
         )
         .await?;
-        let launch_data = launches::LaunchCollections::open(&database).await?;
-        let store = Self {
+        launches::LaunchCollections::prepare_schema(database).await?;
+        let profiles = Arc::new(MongoProfileStore::handles(database));
+        indexes::ensure(&Self::handles(database, profiles)).await
+    }
+
+    pub(super) fn handles(database: &mongodb::Database, profiles: Arc<MongoProfileStore>) -> Self {
+        Self {
             initial_settings: Default::default(),
             empty_discovery: Default::default(),
-            client: client.clone(),
-            definitions: majority_collection(&database, TRIGGER_DEFINITIONS),
-            revisions: majority_collection(&database, TRIGGER_DEFINITION_REVISIONS),
+            client: database.client().clone(),
+            definitions: majority_collection(database, TRIGGER_DEFINITIONS),
+            revisions: majority_collection(database, TRIGGER_DEFINITION_REVISIONS),
             profiles,
-            launch_data,
+            launch_data: launches::LaunchCollections::handles(database),
             global_sandbox_limit: 0,
             launch_admission_policy: Default::default(),
-        };
-        indexes::ensure(&store).await?;
-        tracing::info!(
-            database = database_name,
-            "Trigger definition Mongo store ready"
-        );
-        Ok(store)
+        }
     }
 }
 

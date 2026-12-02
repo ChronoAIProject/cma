@@ -1,9 +1,11 @@
 //! Encrypted OAuth custody. Only owner IDs and lease metadata are indexed.
 
 use layer2_core::{StoreError, SubjectId};
+#[cfg(test)]
+use mongodb::Client;
 use mongodb::{
     bson::{doc, DateTime},
-    Client, Collection,
+    Collection,
 };
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +60,7 @@ pub(crate) struct MongoSubscriptionStore {
 }
 
 impl MongoSubscriptionStore {
+    #[cfg(test)]
     pub(super) async fn open(
         client: &Client,
         database: &str,
@@ -65,9 +68,22 @@ impl MongoSubscriptionStore {
         key: &AuthEncryptionKey,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        schema::initialize_collections(&database, &[COLLECTION]).await?;
+        Self::prepare_schema(&database).await?;
+        schema::verify_existing_collections(&database, &[COLLECTION]).await?;
+        Self::handles(&database, deployment, key)
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &[COLLECTION]).await
+    }
+
+    pub(super) fn handles(
+        database: &mongodb::Database,
+        deployment: &str,
+        key: &AuthEncryptionKey,
+    ) -> Result<Self, StoreError> {
         Ok(Self {
-            records: majority_collection(&database, COLLECTION),
+            records: majority_collection(database, COLLECTION),
             cipher: AuthCipher::new(deployment, key)?,
         })
     }

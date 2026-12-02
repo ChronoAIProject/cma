@@ -96,12 +96,14 @@ pub(super) async fn ensure_indexes(
         ),
     ];
     for (collection, indexes) in collections {
-        collection.create_indexes(indexes).await.map_err(|error| {
-            layer2_core::StoreError::Unavailable(format!(
-                "profile indexes on {}: {error}",
-                collection.name()
-            ))
-        })?;
+        crate::store::schema::startup_indexes(collection, indexes)
+            .await
+            .map_err(|error| {
+                layer2_core::StoreError::Unavailable(format!(
+                    "profile indexes on {}: {error}",
+                    collection.name()
+                ))
+            })?;
     }
     Ok(())
 }
