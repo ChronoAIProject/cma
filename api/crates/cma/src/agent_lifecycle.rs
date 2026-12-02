@@ -45,6 +45,7 @@ use crate::store::{
 pub(crate) mod guidance;
 #[path = "agent_lifecycle_profiles.rs"]
 mod profiles;
+pub(crate) use profiles::inline_profile_key;
 
 #[path = "agent_lifecycle_bootstrap.rs"]
 mod bootstrap;

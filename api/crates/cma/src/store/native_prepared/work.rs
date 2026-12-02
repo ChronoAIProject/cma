@@ -287,6 +287,18 @@ fn claim_token_fence(token: &Document, field: &str) -> Result<u64, SandboxStoreE
     unsigned(stored, field).map_err(SandboxStoreError::Corrupt)
 }
 
+pub(super) fn ready_receiver_fence(row: &Document, sandbox: &str) -> Option<(Document, u64)> {
+    let token = row.get_document("lease_token").ok()?;
+    if token.get_str("holder").ok()?.is_empty()
+        || token.get_str("operation_id").ok()? != format!("native-preparation:{sandbox}")
+        || claim_token_fence(token, "originating_fence").ok()? != 1
+    {
+        return None;
+    }
+    let fence = claim_token_fence(token, "fence").ok()?;
+    (fence > 0 && fence < (i64::MAX as u64) - 1).then(|| (token.clone(), fence))
+}
+
 // Lease metadata keeps its existing canonical string format. Parsing in the
 // authority predicate rejects malformed dates and arrays without BSON ordering
 // accidentally treating them as live/expired; no new persisted format is used.
