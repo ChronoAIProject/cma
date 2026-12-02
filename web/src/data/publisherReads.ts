@@ -1,4 +1,4 @@
-import { skipToken, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { skipToken, useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { ResourcePage } from '../api/types';
 import type { TriggerPublisherClient } from '../trigger-publisher/client';
 import { resourceScopeId, useResourceAuthority, useResourceQueryClient } from './resourceQuery';
@@ -70,16 +70,21 @@ export function usePublisherPages<Item>(
 ) {
   const queryClient = useResourceQueryClient();
   const { enabled, session, prefix } = usePublisherScope(client);
+  const queryKey = [...prefix, ...key];
   const query = useInfiniteQuery(
     // The key includes the session and the request inputs supplied by the caller.
     // eslint-disable-next-line @tanstack/query/exhaustive-deps
     {
-      queryKey: [...prefix, ...key],
+      queryKey,
       enabled,
       initialPageParam: undefined as string | undefined,
       queryFn: async ({ signal, pageParam }) => {
         const page = await readPublisher(signal, session, (request) => read(pageParam, request));
-        if (pageParam !== undefined && page.next === pageParam)
+        const previous =
+          queryClient?.getQueryData<InfiniteData<ResourcePage<Item>, string | undefined>>(queryKey);
+        const current = previous?.pageParams.indexOf(pageParam) ?? -1;
+        const earlier = current < 0 ? previous?.pageParams : previous?.pageParams.slice(0, current);
+        if (page.next !== undefined && (page.next === pageParam || earlier?.includes(page.next)))
           throw new Error('Publisher pagination did not advance.');
         return page;
       },
