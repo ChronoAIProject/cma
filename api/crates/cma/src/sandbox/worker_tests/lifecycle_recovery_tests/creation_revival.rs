@@ -90,7 +90,9 @@ async fn paused_create_scenario() {
         .creation()
         .agent
         .clone();
-    fixture
+    let reviving = fixture.stored(&active.id).await;
+    assert_eq!(reviving.status, SandboxStatus::Reviving);
+    let stopped = fixture
         .store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&cancelled),
@@ -99,6 +101,20 @@ async fn paused_create_scenario() {
         })
         .await
         .unwrap();
+    assert!(matches!(
+        stopped,
+        layer2_core::sandbox::store::AgentControlResult::Scheduled(_)
+    ));
+    let stopping = stopped.agent();
+    assert_eq!(stopping.status, AgentStatus::Stopping);
+    let lease = stopping.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    assert!(lease.op_fence > cancelled.operation_lease().unwrap().op_fence);
+    assert_eq!(fixture.stored(&active.id).await, reviving);
+    assert_eq!(
+        fixture.store.get_agent(&new_agent.id).await.unwrap(),
+        Some(new_agent.clone())
+    );
     let agent_worker =
         retained_agent_worker(&fixture, &image, Arc::new(EmptyAgentSkillResolver)).await;
     agent_worker
