@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::{to_bytes, Body, Bytes};
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode};
 use layer3_adapter::runtime_bootstrap::{
     validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt,
 };
@@ -138,20 +138,29 @@ pub(super) async fn post(
     route: &str,
     request: &impl Serialize,
 ) -> (StatusCode, Bytes) {
+    post_with_headers(supervisor, route, request, HeaderMap::new()).await
+}
+
+pub(super) async fn post_with_headers(
+    supervisor: &Arc<Supervisor>,
+    route: &str,
+    request: &impl Serialize,
+    headers: HeaderMap,
+) -> (StatusCode, Bytes) {
     let token = "1".repeat(64);
     let auth = crate::control_auth::ControlAuth::from_token(token.clone()).unwrap();
+    let mut request = Request::post(route)
+        .header("x-cma-runtime-token", token)
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(request).unwrap()))
+        .unwrap();
+    request.headers_mut().extend(headers);
     let response = crate::link::router(supervisor.clone())
         .layer(axum::middleware::from_fn_with_state(
             auth,
             crate::control_auth::authenticate,
         ))
-        .oneshot(
-            Request::post(route)
-                .header("x-cma-runtime-token", token)
-                .header("content-type", "application/json")
-                .body(Body::from(serde_json::to_vec(request).unwrap()))
-                .unwrap(),
-        )
+        .oneshot(request)
         .await
         .unwrap();
     let status = response.status();
