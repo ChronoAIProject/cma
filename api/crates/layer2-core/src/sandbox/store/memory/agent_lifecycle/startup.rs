@@ -6,8 +6,7 @@ use crate::sandbox::agent_io::AdmittedAgentCommand;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::store::AgentAdmission;
 use crate::sandbox::store::{AgentStartupClaim, AgentStartupPublication, AgentStartupReady};
-use crate::sandbox::FirstMessageRecord;
-use crate::sandbox::{SandboxEventKind, WorktreeStatus};
+use crate::sandbox::{FirstMessageRecord, SandboxEventKind, WorktreeStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod interruption;

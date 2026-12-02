@@ -1,9 +1,15 @@
-use super::{ActiveOpLease, Agent, AgentStatus, MajorOpKind, SandboxStoreError, State};
+use super::{ActiveOpLease, Agent, AgentId, AgentStatus, MajorOpKind, SandboxStoreError, State};
 
-pub(in crate::sandbox::store::memory) fn observed_lease<'a>(
-    state: &'a State,
-    agent: &Agent,
-) -> Option<&'a ActiveOpLease> {
+pub(in crate::sandbox::store::memory) fn get_agent(state: &State, id: &AgentId) -> Option<Agent> {
+    let stored = state.agents.get(id)?;
+    let mut agent = stored.clone();
+    if let Some(lease) = observed_lease(state, stored) {
+        agent.hydrate_operation_lease(Some(lease.clone()));
+    }
+    Some(agent)
+}
+
+fn observed_lease<'a>(state: &'a State, agent: &Agent) -> Option<&'a ActiveOpLease> {
     if agent.status != AgentStatus::Starting
         || agent.requested_stop_reason.is_some()
         || agent.operation_lease().is_some()
