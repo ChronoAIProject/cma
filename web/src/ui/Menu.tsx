@@ -218,7 +218,7 @@ export function Menu({
     };
   }, [interactive, side, align, matchAnchorWidth]);
 
-  usePlateBranch({
+  const onBranchKeyDown = usePlateBranch({
     anchorRef: rootRef,
     panelRef: listRef,
     active: interactive,
@@ -352,7 +352,11 @@ export function Menu({
   );
 
   return (
-    <span ref={rootRef} className={['menu-root', placement ?? ''].filter(Boolean).join(' ')}>
+    <span
+      ref={rootRef}
+      className={['menu-root', placement ?? ''].filter(Boolean).join(' ')}
+      onKeyDown={onBranchKeyDown}
+    >
       {anchor}
       {list === null ? null : createPortal(list, document.body)}
     </span>

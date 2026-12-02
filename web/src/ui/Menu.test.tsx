@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Menu } from './Menu';
 import { Modal } from './Modal';
+import { MoreActions } from './MoreActions';
+import { Popover } from './Popover';
 import { Presence } from './Presence';
 
 afterEach(() => {
@@ -79,6 +81,79 @@ it('preserves the focus reached by an outside pointer', async () => {
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   expect(other).toHaveFocus();
 });
+
+it('dismisses a portalled menu before its parent popover', async () => {
+  const user = userEvent.setup();
+  function Actions() {
+    const [open, setOpen] = useState(false);
+    return (
+      <Popover
+        open={open}
+        label="Preferences"
+        onClose={() => setOpen(false)}
+        anchor={<button onClick={() => setOpen(true)}>Open preferences</button>}
+      >
+        <MoreActions label="Options" items={[{ id: 'one', label: 'One' }]} onSelect={vi.fn()} />
+        <button>Next preference</button>
+      </Popover>
+    );
+  }
+  render(<Actions />);
+  const opener = screen.getByRole('button', { name: 'Open preferences' });
+  await user.click(opener);
+  const options = screen.getByRole('button', { name: 'Options' });
+  expect(options).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('menuitem', { name: 'One' })).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Preferences' })).toBeInTheDocument();
+  expect(options).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Next preference' })).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: 'Preferences' })).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
+});
+
+it.each([false, true])(
+  'returns from a dialog to the trigger of the menu that opened it (reduced motion: %s)',
+  async (reducedMotion) => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: reducedMotion,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+    const user = userEvent.setup();
+    function Actions() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <MoreActions
+            items={[{ id: 'details', label: 'Show details' }]}
+            onSelect={() => setOpen(true)}
+          />
+          <button>Next action</button>
+          <Modal open={open} title="Details" onClose={() => setOpen(false)} />
+        </>
+      );
+    }
+    render(<Actions />);
+    const trigger = screen.getByRole('button', { name: 'More actions' });
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('menuitem', { name: 'Show details' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Details' })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Next action' })).toHaveFocus();
+  },
+);
 
 it('keeps an unavailable action and its reason keyboard reachable without admitting the command', async () => {
   const onSelect = vi.fn();

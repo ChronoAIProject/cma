@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
 import { activeControl, focusInitial, isFocusAvailable, type FocusTarget } from './focusTargets';
 import {
+  capturePlateOpener,
+  dismissOnEscape,
   isTopPlate,
   openBranch,
   openDisclosure,
@@ -87,7 +89,7 @@ function usePlate(options: PlateFocusOptions) {
     const panel = panelRef.current;
     if (enabled && panel && !opening.current) {
       // Descendant effects may focus a portalled menu before this plate registers.
-      opening.current = { opener: activeControl(panel.ownerDocument), registered: false };
+      opening.current = { opener: capturePlateOpener(panel.ownerDocument), registered: false };
     }
   }, [enabled, panelRef]);
 
@@ -139,8 +141,8 @@ function usePlate(options: PlateFocusOptions) {
   }, [enabled, layer, latest, panelRef]);
 }
 
-export function usePlateBranch(options: PlateBranchOptions): void {
-  const { anchorRef, panelRef, active } = options;
+export function usePlateBranch(options: PlateBranchOptions) {
+  const { anchorRef, panelRef, active, onClose } = options;
   const latest = useLatest(options);
   useEffect(() => {
     const anchor = anchorRef.current;
@@ -156,6 +158,18 @@ export function usePlateBranch(options: PlateBranchOptions): void {
     const isOpen = () => isStillOpen(panel, panelRef, latest.current.active);
     return () => close(!isOpen());
   }, [active, anchorRef, latest, panelRef]);
+
+  return (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      active &&
+      event.target instanceof Node &&
+      (anchorRef.current?.contains(event.target) || panelRef.current?.contains(event.target))
+    ) {
+      // React bubbles a portal event through its parent overlay before the
+      // document listener runs. Deliver Escape here while the branch owns it.
+      dismissOnEscape(event, onClose);
+    }
+  };
 }
 
 /** Escape dismisses an active disclosure before its enclosing plate. */

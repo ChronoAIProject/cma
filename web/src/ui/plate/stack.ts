@@ -36,6 +36,20 @@ interface Stack {
 
 const stacks = new WeakMap<Document, Stack>();
 
+export function capturePlateOpener(document: Document): HTMLElement | null {
+  const active = activeControl(document);
+  // The commit that mounts a dialog can also hide or remove its menu.
+  // Keep the menu trigger as the return target even if its row has lost focus.
+  const closingBranch = stacks
+    .get(document)
+    ?.branches.find(
+      (branch) =>
+        !isFocusAvailable(branch.panel) &&
+        (active ? branch.panel.contains(active) : branch.focusedWithin),
+    );
+  return closingBranch?.returnTo() ?? active;
+}
+
 function topPlate(stack?: Stack) {
   return (
     stack?.plates
@@ -89,9 +103,20 @@ function activeBranch(stack: Stack, top: Plate | undefined, active: HTMLElement 
   return { focused, latest: available.at(-1) };
 }
 
-function consume(event: KeyboardEvent) {
+type KeyboardAction = Pick<
+  KeyboardEvent,
+  'key' | 'defaultPrevented' | 'preventDefault' | 'stopPropagation'
+>;
+
+function consume(event: KeyboardAction) {
   event.preventDefault();
   event.stopPropagation();
+}
+
+export function dismissOnEscape(event: KeyboardAction, close: () => void): void {
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  consume(event);
+  close();
 }
 
 function tabFromBranch(stack: Stack, branch: Branch, top: Plate | undefined, event: KeyboardEvent) {
@@ -130,10 +155,7 @@ function onKeyDown(document: Document, stack: Stack, event: KeyboardEvent) {
           isFocusAvailable(container) && (!top || contains(stack, top.panel, container)),
       );
     const close = branch?.close ?? disclosure?.close ?? top?.close;
-    if (close) {
-      consume(event);
-      close();
-    }
+    if (close) dismissOnEscape(event, close);
     return;
   }
   if (focused) {
