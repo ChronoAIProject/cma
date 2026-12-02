@@ -59,6 +59,7 @@ for (const theme of ['light', 'dark']) {
 
     for (const [label, sort] of pickerOptions) {
       await picker.press('Enter');
+      await expect(picker).toBeInViewport();
       await page.getByRole('option', { name: label, exact: true }).click();
       await expect(picker).toBeFocused();
       await expect(picker).toHaveText(label);
