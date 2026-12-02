@@ -299,7 +299,10 @@ export function AgentSidePanel({
       >
         <Tabs<'browser' | 'activity' | 'files'>
           selected={computerOpen ? panel : null}
-          onSelect={(tab) => onSelect?.(tab)}
+          onSelect={(tab) => {
+            // The mounted tab list can choose a default while the computer is closed.
+            if (computerOpen) onSelect?.(tab);
+          }}
         >
           <header className="agent-computer__header">
             <h2 className="sr-only">Agent computer</h2>
