@@ -51,7 +51,6 @@ struct Fixture {
     homes: Arc<home_tests::Homes>,
     backend: NativeBackend,
     reopen_output_refusal: bool,
-    publisher_reopen_fallback: bool,
     park_runtime_update_sandbox: Option<SandboxId>,
     retry_delay: Duration,
 }
@@ -71,7 +70,6 @@ impl Fixture {
             homes,
             backend,
             reopen_output_refusal: false,
-            publisher_reopen_fallback: false,
             park_runtime_update_sandbox: None,
             retry_delay: Duration::from_secs(5),
         }
@@ -121,7 +119,6 @@ impl Fixture {
                 .with_home_policy(Some(self.home_policy()));
         config.retry_delay = self.retry_delay;
         config.reopen_output_refusal_enabled = self.reopen_output_refusal;
-        config.native_publisher_reopen_fallback_enabled = self.publisher_reopen_fallback;
         config.park_runtime_update_sandbox = self.park_runtime_update_sandbox.clone();
         let worker = SandboxWorker::new(
             SandboxWorkerDependencies {

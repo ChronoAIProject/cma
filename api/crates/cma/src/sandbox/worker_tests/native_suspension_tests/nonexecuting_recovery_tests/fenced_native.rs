@@ -93,7 +93,6 @@ impl FencedNativeFixture {
             homes,
             backend,
             reopen_output_refusal: false,
-            publisher_reopen_fallback: false,
             park_runtime_update_sandbox: None,
             retry_delay: Duration::from_secs(5),
         };
