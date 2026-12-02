@@ -1,6 +1,15 @@
 import { persist, type PersistStorage } from 'zustand/middleware';
 import { createStore } from 'zustand/vanilla';
-import { tabStorage } from './tabStorage';
+
+/** Read lazily so callers can handle a browser that denies tab storage access. */
+export function tabStorage(): Storage {
+  return window.sessionStorage;
+}
+
+/** Browser-wide preferences and sign-out notices keep their local lifetime. */
+export function browserStorage(): Storage {
+  return window.localStorage;
+}
 
 // Persist only calls migrate when it sees a record with a different version.
 export const firstOpen = -1;
