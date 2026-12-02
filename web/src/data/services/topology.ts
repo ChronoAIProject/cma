@@ -3,24 +3,14 @@ import { useContext, useId, useState } from 'react';
 import type { Bot } from '@cma/client';
 import { denied, type BotClient } from '../../bots/model';
 import { QueryIdentity, runQueryRead, useQuerySession } from '../queryIdentity';
-
-const sources = new WeakMap<BotClient, number>();
-let nextSource = 0;
-
-function sourceKey(client: BotClient) {
-  const existing = sources.get(client);
-  if (existing !== undefined) return existing;
-  const next = ++nextSource;
-  sources.set(client, next);
-  return next;
-}
+import { resourceScopeId } from '../sourceIdentity';
 
 export function useGatewayConsumers(client: BotClient, viewer: string | undefined) {
   const authority = useContext(QueryIdentity);
   const scope = useQuerySession();
   const instance = useId();
   const [revision, setRevision] = useState(0);
-  const source = sourceKey(client);
+  const source = resourceScopeId(client);
   const enabled =
     viewer !== undefined &&
     authority.ready &&

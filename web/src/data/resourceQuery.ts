@@ -3,19 +3,9 @@ import { useContext, useId, useState } from 'react';
 import { createQueryClient } from './queryClient';
 import { useQuerySession } from './queryIdentity';
 import { useAuthorizedQuery } from './useAuthorizedQuery';
+import { resourceScopeId } from './sourceIdentity';
 
-const scopes = new WeakMap<object, number>();
-let nextScope = 0;
-
-export function resourceScopeId(source: object | undefined) {
-  if (!source) return null;
-  let id = scopes.get(source);
-  if (id === undefined) {
-    id = ++nextScope;
-    scopes.set(source, id);
-  }
-  return id;
-}
+export { resourceScopeId } from './sourceIdentity';
 
 export function useResourceQueryClient() {
   const shared = useContext(QueryClientContext);
