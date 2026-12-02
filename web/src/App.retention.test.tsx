@@ -63,6 +63,10 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   await act(async () => {
     fireEvent.click(gateway);
   });
+  // Wait for the lazy route before starting the workspace query's timeout.
+  await act(async () => {
+    await import('./services/EventGatewayPortal');
+  });
   const channelWorkspace = await screen.findByRole('region', { name: 'Channel workspace' });
   const gatewayMain = screen.getByRole('main');
   const workspace = within(channelWorkspace);
