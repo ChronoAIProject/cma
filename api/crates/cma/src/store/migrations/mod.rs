@@ -135,10 +135,11 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
 }
 
 async fn execute(arguments: &[String]) -> Result<Value> {
-    if arguments.get(1).map(String::as_str) == Some(startup_schema::ID) {
-        return startup_schema::execute(arguments).await;
-    }
-    if arguments.get(1).map(String::as_str) == Some(atomic_lifecycle::MIGRATION_ID) {
+    let migration = arguments.get(1).map(String::as_str);
+    if matches!(
+        migration,
+        Some(startup_schema::ID | atomic_lifecycle::MIGRATION_ID)
+    ) {
         use tracing::instrument::WithSubscriber;
         let diagnostics = tracing_subscriber::fmt()
             .with_ansi(false)
@@ -150,9 +151,15 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             .event_format(crate::diagnostic_format::text())
             .with_writer(std::io::stderr)
             .finish();
-        return execute_lifecycle(arguments)
-            .with_subscriber(diagnostics)
-            .await;
+        return async {
+            if migration == Some(startup_schema::ID) {
+                startup_schema::execute(arguments).await
+            } else {
+                execute_lifecycle(arguments).await
+            }
+        }
+        .with_subscriber(diagnostics)
+        .await;
     }
     let (step, command, proof) = invocation(arguments)?;
     let apply = proof.is_some();
