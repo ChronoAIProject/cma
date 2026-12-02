@@ -45,10 +45,13 @@ it('loads a newer revision on a clean refresh and preserves compatibility fields
   expect(screen.getByLabelText('Agent log retention (days)')).toHaveValue(45);
   await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
   await waitFor(() =>
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 9,
-      settings: latest.settings,
-    }),
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 9,
+        settings: latest.settings,
+      },
+      { signal: expect.any(AbortSignal) },
+    ),
   );
 });
 
