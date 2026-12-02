@@ -1,0 +1,85 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook } from '@testing-library/react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { useCommand } from './command';
+import { QueryAuthorityEpoch } from './queryIdentity';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it('deduplicates concurrent submission and reuses the intent key only for retries', async () => {
+  vi.useFakeTimers();
+  const queryClient = new QueryClient();
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+  const issued: string[] = [];
+  const send = vi.fn(async (_input: string, { idempotencyKey }: { idempotencyKey: string }) => {
+    issued.push(idempotencyKey);
+    if (issued.length === 1) throw new Error('Fixture response lost');
+    return 'confirmed';
+  });
+  const filter = { queryKey: ['fixture-resource'] };
+  const hook = renderHook(
+    () => useCommand({ send, retry: (failures) => failures === 0, invalidate: [filter] }),
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    },
+  );
+
+  await act(async () => {
+    const promise = hook.result.current.run('fixture');
+    await expect(hook.result.current.run('duplicate')).rejects.toThrow('already pending');
+    expect(invalidate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(promise).resolves.toBe('confirmed');
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(issued[0]).toBeTruthy();
+  expect(issued[1]).toBe(issued[0]);
+  expect(invalidate).toHaveBeenCalledExactlyOnceWith(filter);
+  await act(async () => {
+    await hook.result.current.run('next intent');
+  });
+  expect(issued[2]).not.toBe(issued[0]);
+});
+
+it('discards a late mutation reply when its authority changes', async () => {
+  const queryClient = new QueryClient();
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+  let updateEpoch: ((epoch: number) => void) | undefined;
+  let reply: (() => void) | undefined;
+  let signal: AbortSignal | undefined;
+  const send = vi.fn((_input: string, context: { signal: AbortSignal }) => {
+    signal = context.signal;
+    return new Promise<void>((resolve) => {
+      reply = resolve;
+    });
+  });
+
+  function Wrapper({ children }: { children: ReactNode }) {
+    const [epoch, setEpoch] = useState(0);
+    useEffect(() => {
+      updateEpoch = setEpoch;
+    }, []);
+    return (
+      <QueryClientProvider client={queryClient}>
+        <QueryAuthorityEpoch value={epoch}>{children}</QueryAuthorityEpoch>
+      </QueryClientProvider>
+    );
+  }
+  const hook = renderHook(
+    () => useCommand({ send, invalidate: [{ queryKey: ['fixture-resource'] }] }),
+    { wrapper: Wrapper },
+  );
+  const before = hook.result.current.run('fixture').catch((error: unknown) => error);
+  await act(async () => {});
+  act(() => updateEpoch?.(1));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => reply?.());
+  expect(await before).toMatchObject({ name: 'AbortError' });
+  expect(invalidate).not.toHaveBeenCalled();
+});
