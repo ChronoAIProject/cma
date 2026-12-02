@@ -186,7 +186,10 @@ for (const theme of ['light', 'dark']) {
       fixture.approvalReviewAllowed = false;
       fixture.endTails();
       await expect(review).toHaveCount(0);
-      await expect(page.getByText(/Approval access changed/)).toBeVisible();
+      await expect(page.getByRole('main').getByText(/Approval access changed/)).toBeVisible();
+      await expect(page.locator('[data-live-announcer] [aria-live="polite"]')).toContainText(
+        'Approval access changed',
+      );
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Waiting for your approval' })).toBeVisible();
       await expect(review).toHaveCount(0);
