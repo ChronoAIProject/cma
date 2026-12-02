@@ -1,6 +1,7 @@
 //! Pin the runtime and removal victims for Workspace effects.
 
 use super::*;
+use layer2_core::sandbox::Agent;
 
 pub(in crate::store) fn effect_runtime_target(
     lease: &ActiveOpLease,
