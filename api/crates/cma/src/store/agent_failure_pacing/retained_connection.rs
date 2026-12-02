@@ -102,10 +102,11 @@ impl MongoSandboxStore {
             return Ok(Superseded);
         };
         let agent = read_agent(&row)?;
-        if AgentConnectionRecoveryCandidate::from_agent(&agent)
-            .as_ref()
-            .filter(|current| current.recovery_eligible)
-            != Some(candidate)
+        if agent.deleted_at.is_some()
+            || AgentConnectionRecoveryCandidate::from_agent(&agent)
+                .as_ref()
+                .filter(|current| current.recovery_eligible)
+                != Some(candidate)
         {
             return Ok(Superseded);
         }
@@ -196,6 +197,7 @@ impl MongoSandboxStore {
             "workspace_id",
             "worktree_id",
             "requested_stop_reason",
+            "deleted_at",
         ] {
             exact_record(&mut filter, &row, field);
         }
