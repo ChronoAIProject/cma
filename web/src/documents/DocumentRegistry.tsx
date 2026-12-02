@@ -43,6 +43,8 @@ export function DocumentRegistry({
   const [deleting, setDeleting] = useState<DocumentView>();
   const [deletedDocumentId, setDeletedDocumentId] = useState<string>();
   const searchInput = useRef<HTMLInputElement>(null);
+  const newDocumentRef = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
   const focusRoot = useRef<HTMLElement>(null);
   const { itemRef } = useFocusRecovery({
     rootRef: focusRoot,
@@ -186,7 +188,12 @@ export function DocumentRegistry({
           <DocsLink view="find-your-outputs">Help finding your outputs</DocsLink>
         </div>
         {(canCreate && !recoveryError) || intent ? (
-          <Button variant="primary" icon={<IconPlusOutline16 />} onClick={() => setCreate(true)}>
+          <Button
+            ref={newDocumentRef}
+            variant="primary"
+            icon={<IconPlusOutline16 />}
+            onClick={() => setCreate(true)}
+          >
             {intent ? 'Resume creation' : 'New document'}
           </Button>
         ) : null}
@@ -357,7 +364,11 @@ export function DocumentRegistry({
         <DocumentDeleteDialog
           client={client}
           document={deleting}
-          getReturnFocus={returnAfterDelete}
+          focus={{
+            initial: 'title',
+            returnTo: returnAfterDelete,
+            fallback: () => searchInput.current,
+          }}
           onClose={() => setDeleting(undefined)}
           onDeleted={(id) => {
             deleted.current = true;
@@ -371,6 +382,8 @@ export function DocumentRegistry({
       <Modal
         open={create}
         title="New document"
+        focus={{ initial: () => titleRef.current, fallback: () => newDocumentRef.current }}
+        recoverFocusOnContentChange
         dismissible={!busy}
         onClose={() => setCreate(false)}
         footer={
@@ -401,7 +414,7 @@ export function DocumentRegistry({
               value={title}
               maxLength={240}
               disabled={busy || intent !== undefined}
-              data-initial-focus="true"
+              ref={titleRef}
               aria-describedby={intent ? 'creation-title-help' : undefined}
               onFocus={(event) => {
                 if (event.currentTarget.value === 'Untitled') event.currentTarget.select();

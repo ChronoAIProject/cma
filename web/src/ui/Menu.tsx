@@ -5,6 +5,8 @@ import { MenuRow } from './MenuRow';
 import { Input } from './Input';
 import { placeMenu, type MenuAlign, type MenuSide } from './menuPlacement';
 import { presenceAttributes, usePresence, usePresenceExiting } from './Presence';
+import { usePlateBranch } from './plate';
+import { usePlateExiting } from './plate/PlatePresence';
 import './Menu.css';
 
 /**
@@ -151,8 +153,9 @@ export function Menu({
 }: MenuProps) {
   const rootRef = useRef<HTMLSpanElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const parentExiting = usePresenceExiting();
-  const interactive = open && !parentExiting;
+  const presenceExiting = usePresenceExiting();
+  const plateExiting = usePlateExiting();
+  const interactive = open && !presenceExiting && !plateExiting;
   const { present, exiting } = usePresence(interactive);
 
   /*
@@ -217,6 +220,14 @@ export function Menu({
     };
   }, [interactive, side, align, matchAnchorWidth]);
 
+  const onBranchKeyDown = usePlateBranch({
+    anchorRef: rootRef,
+    panelRef: listRef,
+    active: interactive,
+    onClose,
+    returnTo: () => returnFocusRef?.current ?? rootRef.current?.querySelector('button') ?? null,
+  });
+
   useEffect(() => {
     if (!interactive) {
       return;
@@ -234,17 +245,8 @@ export function Menu({
       }
       onClose();
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
+    return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [interactive, onClose]);
 
   /*
@@ -260,29 +262,6 @@ export function Menu({
     const chosen = rows.find((row) => row.dataset.id === selectedId);
     (listRef.current?.querySelector('input') ?? chosen ?? rows[0])?.focus();
   }, [interactive, selectedId]);
-
-  /*
-   * And returns to the trigger when the list closes, if it was still inside
-   * it. Without this, closing leaves focus on a row that has been removed from
-   * the document and the next Tab starts again at the top of the page —
-   * furthest from where the person was working.
-   *
-   * Only when focus was in the list: a menu closed because somebody clicked
-   * elsewhere must not pull them back.
-   */
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    const closing = wasOpen.current && !interactive;
-    wasOpen.current = interactive;
-    if (!closing || parentExiting) {
-      return;
-    }
-    const active = document.activeElement;
-    const inList = active !== null && listRef.current?.contains(active) === true;
-    if (inList || active === document.body) {
-      (returnFocusRef?.current ?? rootRef.current?.querySelector('button'))?.focus();
-    }
-  }, [interactive, parentExiting, returnFocusRef]);
 
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!interactive) return;
@@ -378,15 +357,7 @@ export function Menu({
     <span
       ref={rootRef}
       className={['menu-root', placement ?? ''].filter(Boolean).join(' ')}
-      onKeyDown={(event) => {
-        // Portalled rows bubble here too. Dismiss this menu before Escape
-        // reaches an enclosing dialog, including when its trigger has focus.
-        if (interactive && event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          onClose();
-        }
-      }}
+      onKeyDown={onBranchKeyDown}
     >
       {anchor}
       {list === null ? null : createPortal(list, document.body)}

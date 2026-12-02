@@ -241,6 +241,41 @@ describe('the dialog', () => {
     expect(title).toHaveValue('One retained title');
   });
 
+  it('resolves the latest return target only when the modal closes', () => {
+    const resolve = vi.fn();
+    function Dialog({ open, target }: { open: boolean; target: string }) {
+      return (
+        <Modal
+          open={open}
+          title="Edit"
+          onClose={vi.fn()}
+          keepMounted
+          getReturnFocus={() => {
+            resolve(target);
+            return screen.queryByRole('button', { name: target });
+          }}
+        >
+          <input aria-label="Title" />
+        </Modal>
+      );
+    }
+    render(
+      <>
+        <button>Original</button>
+        <button>Current</button>
+      </>,
+    );
+    const view = render(<Dialog open target="Original" />);
+    const field = screen.getByRole('textbox', { name: 'Title' });
+    field.focus();
+    view.rerender(<Dialog open target="Current" />);
+    expect(field).toHaveFocus();
+    expect(resolve).not.toHaveBeenCalled();
+    view.rerender(<Dialog open={false} target="Current" />);
+    expect(screen.getByRole('button', { name: 'Current' })).toHaveFocus();
+    expect(resolve).toHaveBeenCalledExactlyOnceWith('Current');
+  });
+
   it('returns focus to whatever opened it', () => {
     const opener = document.createElement('button');
     opener.textContent = 'opener';

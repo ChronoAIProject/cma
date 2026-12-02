@@ -3,8 +3,9 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IconCloseOutline16 } from './icons';
 import { Button } from './Button';
-import { usePlateFocus } from './plate';
+import { focusable, usePlateFocus } from './plate';
 import { Presence, presenceAttributes, usePresence, usePresenceExiting } from './Presence';
+import { PlateExiting, usePlateExiting } from './plate/PlatePresence';
 import './Modal.css';
 
 /**
@@ -18,7 +19,7 @@ import './Modal.css';
  * rather than the design's — they are the parts nobody notices are missing
  * until a keyboard user is stranded behind a dialog they cannot leave. This
  * repository had two dialog implementations once and one of them trapped
- * nothing, which is why the machinery lives in `plate.ts` and is called from
+ * nothing, which is why the machinery lives in `plate.tsx` and is called from
  * exactly one place now.
  *
  * **No dialog opens over a dialog.** A surface that must ask something while
@@ -26,7 +27,17 @@ import './Modal.css';
  * destructive confirmation does.
  */
 
-interface ModalProps {
+export interface ModalFocusPolicy {
+  readonly initial: 'first-control' | 'title' | (() => HTMLElement | null);
+  readonly returnTo?: () => HTMLElement | null;
+  readonly fallback: () => HTMLElement | null;
+}
+
+export interface ModalFocusExtension {
+  readonly focus?: ModalFocusPolicy;
+}
+
+interface ModalProps extends ModalFocusExtension {
   readonly open: boolean;
   readonly presentation?: 'repository' | 'task';
   readonly onClose: () => void;
@@ -53,71 +64,30 @@ interface ModalProps {
   readonly keepMounted?: boolean;
   /** Recover focus when changing content removes the current control. */
   readonly recoverFocusOnContentChange?: boolean;
-  /** Return focus to a persistent control when this dialog replaces another. */
+  /** @deprecated Use focus.returnTo for an explicit return policy. */
   readonly getReturnFocus?: () => HTMLElement | null;
+  /** @deprecated Use focus.initial with the title policy. */
+  readonly focusTitle?: boolean;
   /** A fixed viewport shell with independently scrolling configuration sections. */
   readonly layout?: 'sections';
 }
 
 export function Modal({
   open,
-  presentation,
-  onClose,
-  title,
-  description,
-  children,
-  footer,
+  keepMounted = false,
   dismissible = true,
   headless = false,
-  placement,
-  keepMounted = false,
-  recoverFocusOnContentChange,
-  getReturnFocus,
-  layout,
+  ...props
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
-
+  const parentExiting = usePlateExiting();
   const content = (
-    <ModalBody
-      presentation={presentation}
-      onClose={onClose}
-      title={title}
-      description={description}
-      footer={footer}
-      dismissible={dismissible}
-      headless={headless}
-      placement={placement}
-      layout={layout}
-      recoverFocusOnContentChange={recoverFocusOnContentChange}
-      getReturnFocus={getReturnFocus}
-      panelRef={panelRef}
-    >
-      {children}
-    </ModalBody>
+    <ModalBody {...props} dismissible={dismissible} headless={headless} panelRef={panelRef} />
   );
   return keepMounted ? (
     <RetainedModal open={open} content={content} />
   ) : (
-    <Presence>
-      {open ? (
-        <ModalBody
-          presentation={presentation}
-          onClose={onClose}
-          title={title}
-          description={description}
-          footer={footer}
-          dismissible={dismissible}
-          headless={headless}
-          placement={placement}
-          layout={layout}
-          recoverFocusOnContentChange={recoverFocusOnContentChange}
-          getReturnFocus={getReturnFocus}
-          panelRef={panelRef}
-        >
-          {children}
-        </ModalBody>
-      ) : null}
-    </Presence>
+    <Presence>{open && !parentExiting ? content : null}</Presence>
   );
 }
 
@@ -128,7 +98,9 @@ function RetainedModal({
   readonly open: boolean;
   readonly content: React.ReactElement<React.ComponentProps<typeof ModalBody>>;
 }) {
-  const parentExiting = usePresenceExiting();
+  const presenceExiting = usePresenceExiting();
+  const plateExiting = usePlateExiting();
+  const parentExiting = presenceExiting || plateExiting;
   const { present, exiting } = usePresence(open && !parentExiting);
   return (
     <ModalBody
@@ -145,6 +117,8 @@ function RetainedModal({
  * Hooks cannot be called conditionally, and a trap armed on a closed dialog
  * would steal focus from the page behind it.
  */
+const scrollLocks = new WeakMap<HTMLElement, { total: number; previous: string }>();
+
 function ModalBody({
   onClose,
   presentation,
@@ -159,6 +133,8 @@ function ModalBody({
   hidden = false,
   recoverFocusOnContentChange = false,
   getReturnFocus,
+  focusTitle,
+  focus,
   layout,
   'data-presence': presence,
 }: Omit<ModalProps, 'open' | 'headless' | 'dismissible'> & {
@@ -172,14 +148,29 @@ function ModalBody({
   const close = () => {
     if (dismissible && !exiting) onClose();
   };
-  usePlateFocus(
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const initial = focus?.initial ?? (focusTitle ? 'title' : undefined);
+  usePlateFocus({
     panelRef,
-    close,
-    !exiting && !hidden,
-    getReturnFocus,
-    'modal',
+    onClose: close,
+    enabled: !exiting && !hidden,
+    layer: 'modal',
+    focus: {
+      initial:
+        initial === 'title'
+          ? () => {
+              if (headless && import.meta.env.DEV)
+                console.error('A headless Modal has no title focus target.');
+              return titleRef.current;
+            }
+          : initial === 'first-control'
+            ? () => panelRef.current && (focusable(panelRef.current)[0] ?? panelRef.current)
+            : initial,
+      returnTo: focus?.returnTo ?? getReturnFocus,
+      fallback: focus?.fallback,
+    },
     recoverFocusOnContentChange,
-  );
+  });
 
   useEffect(() => {
     if (exiting || hidden) return;
@@ -187,57 +178,72 @@ function ModalBody({
      * The page behind a modal does not scroll. Without this the mask stays
      * put while the page moves under it, which reads as the dialog sliding.
      */
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const body = document.body;
+    const lock = scrollLocks.get(body) ?? { total: 0, previous: body.style.overflow };
+    scrollLocks.set(body, lock);
+    lock.total += 1;
+    body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = previous;
+      lock.total -= 1;
+      if (lock.total === 0) {
+        body.style.overflow = lock.previous;
+        scrollLocks.delete(body);
+      }
     };
   }, [exiting, hidden]);
 
   return createPortal(
-    <div
-      className="modal"
-      data-presentation={presentation}
-      role="presentation"
-      hidden={hidden}
-      {...presenceAttributes(exiting)}
-    >
-      <div className="modal__mask" aria-hidden="true" onClick={close} />
+    <PlateExiting.Provider value={exiting || hidden}>
       <div
-        className={['modal__card', placement ?? ''].filter(Boolean).join(' ')}
-        data-layout={layout}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        ref={panelRef}
+        className="modal"
+        data-presentation={presentation}
+        role="presentation"
+        hidden={hidden}
+        {...presenceAttributes(exiting)}
       >
-        {headless ? (
-          children
-        ) : (
-          <>
-            <div className="modal__content">
-              <div className="modal__header">
-                <h2 className="modal__title">{title}</h2>
-                <Button
-                  size="sm"
-                  placement="modal__close"
-                  aria-label="Close"
-                  icon={<IconCloseOutline16 size={14} />}
-                  disabled={!dismissible}
-                  onClick={close}
-                />
+        <div className="modal__mask" aria-hidden="true" onClick={close} />
+        <div
+          className={['modal__card', placement ?? ''].filter(Boolean).join(' ')}
+          data-layout={layout}
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          tabIndex={-1}
+          ref={panelRef}
+        >
+          {headless ? (
+            children
+          ) : (
+            <>
+              <div className="modal__content">
+                <div className="modal__header">
+                  <h2
+                    className="modal__title"
+                    ref={titleRef}
+                    tabIndex={initial === 'title' ? -1 : undefined}
+                  >
+                    {title}
+                  </h2>
+                  <Button
+                    size="sm"
+                    placement="modal__close"
+                    aria-label="Close"
+                    icon={<IconCloseOutline16 size={14} />}
+                    disabled={!dismissible}
+                    onClick={close}
+                  />
+                </div>
+                {description === undefined || description === '' ? null : (
+                  <p className="modal__description">{description}</p>
+                )}
+                {children === undefined ? null : <div className="modal__body">{children}</div>}
               </div>
-              {description === undefined || description === '' ? null : (
-                <p className="modal__description">{description}</p>
-              )}
-              {children === undefined ? null : <div className="modal__body">{children}</div>}
-            </div>
-            {footer === undefined ? null : <div className="modal__footer">{footer}</div>}
-          </>
-        )}
+              {footer === undefined ? null : <div className="modal__footer">{footer}</div>}
+            </>
+          )}
+        </div>
       </div>
-    </div>,
+    </PlateExiting.Provider>,
     document.body,
   );
 }

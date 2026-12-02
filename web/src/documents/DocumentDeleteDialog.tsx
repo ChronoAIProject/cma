@@ -2,19 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import { Modal } from '../ui/Modal';
+import { Modal, type ModalFocusPolicy } from '../ui/Modal';
 
 export function DocumentDeleteDialog({
   client,
   document,
   onClose,
   onDeleted,
-  getReturnFocus,
+  focus,
 }: {
   readonly client: DocumentsClient;
   readonly document: DocumentView;
   readonly onClose: () => void;
-  readonly getReturnFocus?: () => HTMLElement | null;
+  readonly focus: ModalFocusPolicy;
   readonly onDeleted: (id: string) => void;
 }) {
   const [key] = useState(() => crypto.randomUUID());
@@ -48,7 +48,7 @@ export function DocumentDeleteDialog({
       title="Delete document?"
       dismissible={!busy}
       onClose={onClose}
-      getReturnFocus={getReturnFocus}
+      focus={focus}
       footer={
         <>
           <Button disabled={busy} onClick={onClose}>
