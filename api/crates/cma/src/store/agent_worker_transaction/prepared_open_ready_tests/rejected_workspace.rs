@@ -22,11 +22,15 @@ async fn assert_settlement(onboarding: bool) {
     };
     use layer2_core::sandbox::{AgentLogKind, AgentOrigin, FirstMessageDelivery, SandboxEventKind};
 
-    let (client, name, store, admission, command_id) = if onboarding {
-        c3b_onboarding_startup_fixture("foreign_workspace_onboarding").await
+    // Poll fixture admission separately from the settlement assertions.
+    let fixture = if onboarding {
+        tokio::spawn(Box::pin(c3b_onboarding_startup_fixture(
+            "foreign_workspace_onboarding",
+        )))
     } else {
-        c3b_native_startup_fixture("foreign_workspace").await
+        tokio::spawn(Box::pin(c3b_native_startup_fixture("foreign_workspace")))
     };
+    let (client, name, store, admission, command_id) = fixture.await.unwrap();
     let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
     let lease = agent.operation_lease().unwrap().clone();
     let tree = store
