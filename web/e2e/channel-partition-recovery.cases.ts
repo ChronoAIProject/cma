@@ -40,6 +40,10 @@ export function registerChannelPartitionRecoveryCases() {
         const calls: string[] = [];
         let refuseReset = true;
         let eligible = false;
+        let releaseReset!: () => void;
+        const pendingReset = new Promise<void>((resolve) => {
+          releaseReset = resolve;
+        });
         await page.route('**/api/event-gateway/v1/channels/channel-local/partition?*', (route) => {
           calls.push(route.request().method());
           expect(new URL(route.request().url()).searchParams.get('partition_key')).toBe('demo');
@@ -49,7 +53,15 @@ export function registerChannelPartitionRecoveryCases() {
               transport_conversation_id: 'example-transport',
               reset_advice: {
                 eligible,
-                reason: eligible ? null : 'partition_reset_cleanup_pending',
+                reason: eligible ? null : 'partition_reset_eligibility_unknown',
+              },
+              assigned_profile_digest: 'assigned',
+              desired_profile_drift: {
+                profile_digest: 'current',
+                prompt: true,
+                skills: false,
+                model: false,
+                service_scope: false,
               },
               mapping: {
                 binding_id: 'binding-local',
@@ -64,7 +76,7 @@ export function registerChannelPartitionRecoveryCases() {
         });
         await page.route(
           '**/api/event-gateway/v1/channels/channel-local/partition/resets',
-          (route) => {
+          async (route) => {
             calls.push(route.request().method());
             expect(route.request().headers()['idempotency-key']).toBeTruthy();
             expect(route.request().postDataJSON()).toEqual({
@@ -73,6 +85,7 @@ export function registerChannelPartitionRecoveryCases() {
               expected_agent_id: 'example-deleted-agent',
             });
             if (refuseReset) {
+              await pendingReset;
               return route.fulfill({
                 status: 409,
                 json: { code: 'conflict', detail: 'partition_reset_cleanup_pending' },
@@ -112,7 +125,9 @@ export function registerChannelPartitionRecoveryCases() {
           .locator('.channel-partition-recovery')
           .getByRole('button', { name: 'Inspect partition' });
         await inspect.press('Enter');
-        await expect(view.getByText(/cleanup is still in progress/)).toBeVisible();
+        await expect(view.getByText(/assigned to a different profile revision/)).toBeVisible();
+        await expect(view.getByText(/could not verify reset eligibility/)).toBeVisible();
+        await expect(inspect).toBeFocused();
         await expect(view.getByRole('button', { name: 'Reset deleted partition' })).toHaveCount(0);
 
         eligible = true;
@@ -132,7 +147,10 @@ export function registerChannelPartitionRecoveryCases() {
         const review = view.getByRole('button', { name: 'Confirm reset' });
         const cancel = view.getByRole('button', { name: 'Keep it' });
         await reset.press('Enter');
+        const explanation = /using the current channel profile/;
         await expect(cancel).toBeFocused();
+        await expect(view.getByText(explanation)).toBeVisible();
+        await expect(cancel).toHaveAccessibleDescription(explanation);
         expect(calls).toEqual(['GET', 'GET']);
         await cancel.press('Enter');
         await expect(reset).toBeFocused();
@@ -142,8 +160,25 @@ export function registerChannelPartitionRecoveryCases() {
         await reset.press('Enter');
         await page.keyboard.press('Tab');
         await expect(review).toBeFocused();
-        await page.keyboard.press('Enter');
+        await expect(review).toHaveAccessibleDescription(explanation);
+        const progress = view.getByRole('status').filter({ hasText: 'Resetting partition…' });
+        const previousReset = view.getByText(/A previous reset is awaiting confirmation/);
+        const retry = view.getByRole('button', { name: 'Retry original reset' });
+        try {
+          await page.keyboard.press('Enter');
+          await expect(inspect).toBeFocused();
+          await expect(inspect).toBeDisabled();
+          await expect(progress).toBeVisible();
+          await expect(previousReset).toHaveCount(0);
+          await expect(retry).toHaveCount(0);
+          await expect(review).toHaveCount(0);
+        } finally {
+          releaseReset();
+        }
         await expect(view.getByText(/cleanup is still in progress/)).toBeVisible();
+        await expect(progress).toHaveCount(0);
+        await expect(previousReset).toHaveCount(0);
+        await expect(retry).toHaveCount(0);
         await expect(reset).toHaveCount(0);
         await expect(inspect).toBeFocused();
         await page.keyboard.press('Tab');
