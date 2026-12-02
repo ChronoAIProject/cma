@@ -45,17 +45,12 @@ function agentCards(items: TreeProps['items']): readonly AgentCard[] {
     );
 }
 
-function agentCardTitle(agent: AgentSummary): string {
-  return agent.status === 'starting'
-    ? agent.ownerTitle?.trim() || agent.title?.trim() || 'New agent'
-    : taskTitle(agent);
-}
-
 /** Agent view uses the same authorized hierarchy and parent lifecycle barriers. */
 export function PersonalAgentTree({
   currentTask,
   selectedRetired,
   onShowAll,
+  showAllRef,
   attention,
   viewerId,
   active,
@@ -74,6 +69,7 @@ export function PersonalAgentTree({
   | 'currentTask'
   | 'selectedRetired'
   | 'onShowAll'
+  | 'showAllRef'
   | 'attention'
   | 'viewerId'
   | 'items'
@@ -113,7 +109,7 @@ export function PersonalAgentTree({
       duplicateActionTargetLabels(
         allCards.map(({ agent, presentation }) => ({
           id: agent.id,
-          label: agentCardTitle(agent),
+          label: taskTitle(agent),
           context: [presentation.label, presentation.parentNotice],
         })),
       ),
@@ -153,7 +149,7 @@ export function PersonalAgentTree({
       ? `${filterLabel}: ${String(matchCount)} matching ${matchCount === 1 ? 'agent' : 'agents'}.`
       : '';
   const renderCard = ({ sandbox, agent, presentation }: (typeof cards)[number]) => {
-    const title = agentCardTitle(agent);
+    const title = taskTitle(agent);
     const setupRoute = setupEnvironmentRoute(
       agent.status,
       agent.sandboxId,
@@ -293,7 +289,7 @@ export function PersonalAgentTree({
                 ? 'No other agents to show.'
                 : 'No agents to show.'}
             {statusFilter && statusFilter !== 'all' && onShowAll ? (
-              <Button size="sm" onClick={onShowAll}>
+              <Button ref={showAllRef} size="sm" onClick={onShowAll}>
                 Show all
               </Button>
             ) : null}

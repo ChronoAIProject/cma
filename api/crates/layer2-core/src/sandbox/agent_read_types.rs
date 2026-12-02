@@ -183,6 +183,8 @@ pub enum AgentReadError {
     InvalidPage,
     #[error("transcript exceeds the complete result budget; request limit=32 and follow next")]
     TranscriptPaginationRequired,
+    #[error("This legacy answer requires preparation before its attachments can be read.")]
+    AnswerPreparationRequired,
     #[error("agent was not granted runtime capability: {capability:?}")]
     CapabilityUnsupported {
         capability: crate::RuntimeCapability,
@@ -211,6 +213,7 @@ impl AgentReadError {
             Self::SandboxMissing => "agent_sandbox_missing",
             Self::InvalidPage => "invalid_page",
             Self::TranscriptPaginationRequired => "transcript_pagination_required",
+            Self::AnswerPreparationRequired => "answer_preparation_required",
             Self::CapabilityUnsupported { .. } => "agent_capability_unsupported",
             Self::ResourcesUnsupported(_) => "agent_resources_unsupported",
             Self::CommandOutputMismatch => "command_output_mismatch",

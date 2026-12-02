@@ -178,6 +178,22 @@ pub(super) fn read(error: AgentReadError) -> Response {
         _ => unavailable(),
     }
 }
+
+pub fn response_read_status_error(error: CommandAdmissionError) -> Response {
+    private_read_error(admission(error))
+}
+
+pub fn response_read_authorization_error(error: AgentReadError) -> Response {
+    private_read_error(read(error))
+}
+
+fn private_read_error(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
 pub(super) fn admission_aborted() -> Response {
     tracing::info!("Responses v2 command admission conclusively aborted");
     error(

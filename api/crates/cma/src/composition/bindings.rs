@@ -122,6 +122,7 @@ pub(super) fn responses(
                 stores.sandbox_model.clone(),
             ))
             .with_retained_context_lookup(features.retained_context_lookup)
+            .with_read_only_input_receipts(features.read_only_input_receipts)
             .with_control_receipt_lookup(features.control_receipt_lookup);
     if let Some(gateway) = gateway {
         state = state.with_event_router(super::event_routing::CmaEventRouter::new(

@@ -147,7 +147,6 @@ export function ConsoleContent({
     permissions,
     settlements,
     { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
-    surfaceRef,
   );
   const environments = useEnvironmentNavigation(
     navigation,
@@ -192,6 +191,10 @@ export function ConsoleContent({
           client={client.resourceViews}
           organization={route.organization}
           shared={route.shared}
+          personalStatus={route.status}
+          onPersonalStatusChange={(status) =>
+            onNavigate({ kind: 'inventory', status }, { replace: true })
+          }
           onNavigate={(next) => {
             if (next.kind === 'inventory')
               setNavigationScope(scopeValue(next.organization, next.shared));
@@ -485,7 +488,7 @@ export function ConsoleContent({
               canOpenOperations={canOpenOperations(user.capabilities)}
             />
             {actions.notice}
-            {route.kind !== 'agent' ? actions.deletionStatusTrigger : null}
+            {route.kind !== 'agent' ? actions.deletionStatusButton : null}
             <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
             {content}
           </main>

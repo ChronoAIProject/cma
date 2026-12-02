@@ -1,4 +1,5 @@
 import type { AgentSettingsView } from '../api/client';
+import { permission } from '../vocabulary/agentSettings';
 
 type Permission = AgentSettingsView['permission_mode'];
 
@@ -7,6 +8,14 @@ export const PERMISSION_CHOICES: readonly {
   readonly label: string;
   readonly description: string;
 }[] = [
-  { value: 'guarded', label: 'Guarded', description: 'Asks before sensitive actions.' },
-  { value: 'autonomous', label: 'Autonomous', description: 'Acts without routine approval.' },
+  {
+    value: 'guarded',
+    label: permission.label('guarded'),
+    description: 'Asks before sensitive actions.',
+  },
+  {
+    value: 'autonomous',
+    label: permission.label('autonomous'),
+    description: 'Acts without routine approval.',
+  },
 ];

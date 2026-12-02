@@ -375,7 +375,12 @@ pub(crate) async fn update_with_receipt(
             let version = reservation.version.checked_add(1).ok_or_else(|| {
                 ManagementError::Internal("channel version cannot advance".into())
             })?;
-            Some(replay.complete(&mut definition, projected, version)?)
+            Some(replay.complete(
+                &definition.provider,
+                &mut definition.secrets.update_receipts,
+                projected,
+                version,
+            )?)
         }
         _ => None,
     };

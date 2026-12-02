@@ -1,4 +1,4 @@
-import type { MouseEventHandler } from 'react';
+import { useId, type MouseEventHandler } from 'react';
 import { Button } from './Button';
 import './InlineConfirm.css';
 
@@ -27,13 +27,29 @@ export function InlineConfirm({
   cancelDisabled = false,
   autoFocusCancel = false,
 }: ConfirmProps) {
+  const questionId = useId();
+
   return (
     <div className="confirm" role="group">
-      <span className="confirm__question">{question}</span>
-      <Button size="sm" disabled={cancelDisabled} autoFocus={autoFocusCancel} onClick={onCancel}>
+      <span id={questionId} className="confirm__question">
+        {question}
+      </span>
+      <Button
+        size="sm"
+        aria-describedby={questionId}
+        disabled={cancelDisabled}
+        autoFocus={autoFocusCancel}
+        onClick={onCancel}
+      >
         Keep it
       </Button>
-      <Button size="sm" variant="primary" disabled={busy} onClick={onConfirm}>
+      <Button
+        size="sm"
+        variant="primary"
+        aria-describedby={questionId}
+        disabled={busy}
+        onClick={onConfirm}
+      >
         {confirmLabel}
       </Button>
     </div>

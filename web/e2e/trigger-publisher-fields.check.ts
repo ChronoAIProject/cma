@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { publisherFixture } from './public-journeys.fixture';
+import { expectFieldError, expectFieldErrorCleared } from './field-error';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -26,12 +27,12 @@ for (const width of [390, 1600]) {
       await model.fill('  ');
       await next.press('Enter');
       await expect(model).toBeFocused();
-      await expect(model).toHaveAttribute('aria-invalid', 'true');
-      await expect(model).toHaveAccessibleDescription(modelError);
+      await expectFieldError(model, modelError);
       await expect(page.getByRole('alert').filter({ hasText: modelError })).toBeVisible();
+      expect(drafts).toHaveLength(0);
       await model.clear();
       await expect(model).toHaveAccessibleDescription('Leave blank to use the deployment default.');
-      await expect(model).not.toHaveAttribute('aria-invalid', 'true');
+      await expectFieldErrorCleared(model);
       await page
         .getByLabel('GitHub repository (optional)')
         .fill('https://github.com/example/repository');

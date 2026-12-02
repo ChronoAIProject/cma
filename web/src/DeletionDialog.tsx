@@ -449,7 +449,6 @@ export function DeletionDialog({
     }
     onClose();
   };
-  const name = observation?.name ?? target;
   if (!started && !complete)
     return (
       <DeletionConfirmation
@@ -468,10 +467,11 @@ export function DeletionDialog({
     <Modal
       open
       title={deletionStatusTitle(target, complete, observation)}
-      description={name}
+      description={observation?.name ?? target}
       dismissible={!sending}
-      onClose={close}
+      recoverFocusOnContentChange
       getReturnFocus={getReturnFocus}
+      onClose={close}
       footer={
         <DeletionStatusActions
           request={request}

@@ -53,7 +53,7 @@ interface ModalProps {
   readonly keepMounted?: boolean;
   /** Recover focus when changing content removes the current control. */
   readonly recoverFocusOnContentChange?: boolean;
-  /** Resolve a return target when the original opener belonged to another dialog. */
+  /** Return focus to a persistent control when this dialog replaces another. */
   readonly getReturnFocus?: () => HTMLElement | null;
   /** A fixed viewport shell with independently scrolling configuration sections. */
   readonly layout?: 'sections';
@@ -98,7 +98,26 @@ export function Modal({
   return keepMounted ? (
     <RetainedModal open={open} content={content} />
   ) : (
-    <Presence>{open ? content : null}</Presence>
+    <Presence>
+      {open ? (
+        <ModalBody
+          presentation={presentation}
+          onClose={onClose}
+          title={title}
+          description={description}
+          footer={footer}
+          dismissible={dismissible}
+          headless={headless}
+          placement={placement}
+          layout={layout}
+          recoverFocusOnContentChange={recoverFocusOnContentChange}
+          getReturnFocus={getReturnFocus}
+          panelRef={panelRef}
+        >
+          {children}
+        </ModalBody>
+      ) : null}
+    </Presence>
   );
 }
 

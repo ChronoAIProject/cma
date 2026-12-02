@@ -29,7 +29,6 @@ import { taskCreateRequest, useTaskTitleModeSupport } from './taskCreateRequest'
 import { useTaskTemplateDraftSwitch } from './TaskTemplateDraftSwitch';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { usePreparationDraft } from '../preparation/usePreparationDraft';
-import { PreparationDraft } from '../preparation/PreparationDraft';
 import { RepositoryConnectionRepair } from '../connections/ConnectionWizard';
 import '../ui/Input.css';
 import './AgentLifecycleCard.css';
@@ -62,6 +61,7 @@ function TaskHomeContent({
   client,
   viewerId,
   workspaceId,
+  workspaceLabel,
   sandboxId,
   canCreateSandbox,
   onCreated,
@@ -95,23 +95,14 @@ function TaskHomeContent({
   const templateSupported =
     templateAvailability === 'checking' ? undefined : templateAvailability === 'supported';
   const form = useRef<HTMLFormElement>(null);
-  const templateDraft = useTaskTemplateDraftSwitch(
-    draft,
-    (template) => {
-      const previousFocus = document.activeElement;
-      requestAnimationFrame(() => {
-        if (document.activeElement !== previousFocus && document.activeElement !== document.body)
-          return;
-        (template
-          ? form.current?.querySelector<HTMLInputElement>('[data-template-field]')
-          : input.current
-        )?.focus();
-      });
-    },
-    () => setValidation(undefined),
+  const templateDraft = useTaskTemplateDraftSwitch(draft, form, input, () =>
+    setValidation(undefined),
   );
   const { supported, repositorySupported } = useTaskCreationSupport(client);
   const contextual = Boolean(workspaceId || sandboxId);
+  const contextLabel = workspaceId
+    ? `Workspace ${workspaceLabel?.trim() || workspaceId}`
+    : `Sandbox ${sandboxId}`;
   const capacityUnavailable =
     !contextual && (!capacity.value || Boolean(capacity.error) || capacity.value.available === 0);
   const canCreate = Boolean(viewerId && (workspaceId || sandboxId || canCreateSandbox));
@@ -208,7 +199,7 @@ function TaskHomeContent({
       titleId={titleId}
       home={home}
       contextual={contextual}
-      contextLabel={workspaceId ? `Workspace ${workspaceId}` : `Sandbox ${sandboxId}`}
+      contextLabel={contextLabel}
       template={draft.template}
       submitted={Boolean(intent)}
       onNavigate={home?.onNavigate ?? onCreated}
@@ -240,11 +231,7 @@ function TaskHomeContent({
           onCreated={(receipt) => onCreated({ kind: 'agent', agentId: receipt.id })}
         />
       ) : null}
-      {workspaceId || sandboxId ? (
-        <p className="task-home__context">
-          Creating in {workspaceId ? `Workspace ${workspaceId}` : `Sandbox ${sandboxId}`}
-        </p>
-      ) : null}
+      {contextual ? <p className="task-home__context">Creating in {contextLabel}</p> : null}
       {templateDraft.feedback}
       {!intent ? (
         <form
@@ -382,9 +369,10 @@ function TaskHomeContent({
       ) : null}
       <TaskCreationStatus
         titleId={titleId}
+        focusHeading={contextual}
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
         connectionRequired={Boolean(lifecycle.connection)}
-        draft={<PreparationDraft draft={preparationDraft} />}
+        draft={preparationDraft}
         intent={intent}
         operation={operation}
         failure={failure}
