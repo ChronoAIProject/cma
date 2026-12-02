@@ -297,9 +297,9 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
     /\/agent-manager\/share\/share-1#[a-f0-9]{64}$/,
   );
   await shareDialog.getByRole('button', { name: 'Share audience' }).click();
-  await page.getByRole('menuitemradio', { name: 'Organization members' }).click();
+  await page.getByRole('option', { name: 'Organization members' }).click();
   await shareDialog.getByRole('button', { name: 'Share permission' }).click();
-  await page.getByRole('menuitemradio', { name: 'View and write', exact: true }).click();
+  await page.getByRole('option', { name: 'View and write', exact: true }).click();
   await shareDialog.getByRole('button', { name: 'Create link' }).click();
   await expect(shareDialog.getByRole('textbox', { name: 'Share link 2 URL' })).toBeVisible();
   await screenshots(page, shareDialog, 'share-links', info);

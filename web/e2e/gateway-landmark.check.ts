@@ -99,6 +99,62 @@ for (const theme of ['light', 'dark'] as const) {
   }
 }
 
+test('LOCAL Channels and Consumers share status announcements across navigation', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  let releaseChannels!: () => void;
+  const channels = new Promise<void>((resolve) => {
+    releaseChannels = resolve;
+  });
+  let releaseConsumers!: () => void;
+  const consumers = new Promise<void>((resolve) => {
+    releaseConsumers = resolve;
+  });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await boundary.route(page, baseURL!);
+  await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
+  await page.route('**/api/event-gateway/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+    if (pathname.endsWith('/v1/channel-capabilities'))
+      return route.fulfill({ json: channelCapabilities });
+    if (pathname.endsWith('/v1/channels')) await channels;
+    return route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.route(
+    (url) => url.origin === baseURL && url.pathname === '/api/v1/bots',
+    async (route) => {
+      await consumers;
+      return route.fulfill({ json: { items: [], next_after: null } });
+    },
+  );
+  const announcer = page.locator('[data-live-announcer]');
+  const polite = announcer.locator('[aria-live="polite"]');
+  try {
+    await page.goto('/event-gateway');
+    await expect(page.getByText('Loading channels…')).toBeVisible();
+    await expect(polite.getByRole('img', { name: 'Loading channels…' })).toHaveCount(1);
+    releaseChannels();
+    await expect(page.getByText('No channels yet.')).toBeVisible();
+    await expect(polite.getByRole('img', { name: 'No channels yet.' })).toHaveCount(1);
+    await page
+      .getByRole('navigation', { name: 'Event Gateway navigation' })
+      .getByRole('button', { name: 'Consumers', exact: true })
+      .press('Enter');
+    await expect(page.getByText('Loading consumers…')).toBeVisible();
+    await expect(polite.getByRole('img', { name: 'Loading consumers…' })).toHaveCount(1);
+    releaseConsumers();
+    await expect(page.getByText('No consumers yet.')).toBeVisible();
+    await expect(polite.getByRole('img', { name: 'No consumers yet.' })).toHaveCount(1);
+    await expect(announcer).toHaveCount(1);
+  } finally {
+    releaseChannels();
+    releaseConsumers();
+  }
+});
+
 test('LOCAL signed-out Consumer landing uses a single main landmark', async ({ page, baseURL }) => {
   const boundary = new LocalStartup();
   await boundary.route(page, baseURL!);
@@ -154,12 +210,17 @@ for (const theme of ['light', 'dark'] as const) {
         const navigation = page.getByRole('navigation', { name: 'Event Gateway navigation' });
         if (width === 390) await expect(navigation).toBeHidden();
         const main = page.getByRole('main');
-        const error = main.getByRole('alert');
-        const retry = error.getByRole('button', { name: 'Try again', exact: true });
+        const error = main.getByText('Channels are temporarily unavailable.', { exact: true });
+        const retry = main.getByRole('button', { name: 'Try again', exact: true });
         const welcome = main.getByRole('heading', { name: 'Connect events to action' });
-        await expect(error).toContainText('Channels are temporarily unavailable.', {
+        await expect(error).toBeVisible({
           timeout: 2500,
         });
+        await expect(
+          page
+            .locator('[data-live-announcer] [aria-live="assertive"]')
+            .getByRole('img', { name: 'Channels are temporarily unavailable.' }),
+        ).toHaveCount(1);
         await expect(welcome).toBeHidden();
         await expect(retry).toBeInViewport();
         await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(1);

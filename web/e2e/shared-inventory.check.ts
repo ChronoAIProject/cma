@@ -200,7 +200,7 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   // Scope sits behind the navigation Filter button.
   await page.getByRole('button', { name: /^Filter/ }).click();
   await page.getByRole('button', { name: 'Navigation scope', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Shared with me', exact: true }).click();
+  await page.getByRole('option', { name: 'Shared with me', exact: true }).click();
   const navigation = page.locator('.scoped-navigation');
   await expect(navigation.getByRole('link', { name: rows[0].title })).toBeVisible();
   await expect(navigation.getByText('Owner: Personal owner · Your access: View only')).toHaveCount(
@@ -291,11 +291,9 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
     'Shared with me',
   );
   await inventory.getByRole('button', { name: 'Creation origin' }).click();
-  await page.getByRole('menuitemradio', { name: 'Created by Trigger', exact: true }).click();
+  await page.getByRole('option', { name: 'Created by Trigger', exact: true }).click();
   await inventory.getByRole('button', { name: 'Channel activity' }).click();
-  await page
-    .getByRole('menuitemradio', { name: 'Previously linked, now detached', exact: true })
-    .click();
+  await page.getByRole('option', { name: 'Previously linked, now detached', exact: true }).click();
   await expect(
     inventory.getByText('No matches on this page. Continue to check the next page.'),
   ).toBeVisible();
@@ -413,7 +411,7 @@ test('LOCAL shared task navigation uses the detail title and keeps long metadata
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   await page.getByRole('button', { name: /^Filter/ }).click();
   await page.getByRole('button', { name: 'Navigation scope', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Shared', exact: true }).click();
+  await page.getByRole('option', { name: 'Shared', exact: true }).click();
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   const navigation = page.getByRole('tree', { name: 'Shared Agents' });
   const item = navigation.getByRole('treeitem', { name: new RegExp(title) });

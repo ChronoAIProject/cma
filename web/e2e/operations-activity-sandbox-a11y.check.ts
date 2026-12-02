@@ -418,7 +418,7 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
   // Sorting preserves unique row-control names.
   if (page.viewportSize()!.width === 390) {
     await page.getByRole('button', { name: 'Sort usage inventory' }).click();
-    await page.getByRole('menuitemradio', { name: 'Sandbox name', exact: true }).click();
+    await page.getByRole('option', { name: 'Sandbox name', exact: true }).click();
   } else {
     await page.getByRole('button', { name: 'Sort by Sandbox ascending' }).click();
   }

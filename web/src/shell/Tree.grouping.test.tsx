@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { NavigationSandbox } from './navigation';
 import type { SandboxStatus } from '../api/types';
@@ -157,7 +157,7 @@ it('moves lifecycle transitions between groups without losing the selected route
     );
     expect(screen.getAllByRole('treeitem')).toHaveLength(1);
     expect(row).toHaveAttribute('aria-selected', 'true');
-    expect(row).toHaveFocus();
+    await waitFor(() => expect(row).toHaveFocus());
     await actor.keyboard('{Enter}');
     expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
   }
@@ -274,9 +274,11 @@ it('keeps a retained Agent focused and preserves Sandbox expansion through regro
     .closest<HTMLElement>('[role="treeitem"]')!
     .focus();
   view.rerender(renderStatus('paused'));
-  expect(
-    screen.getByRole('link', { name: /Agent one/ }).closest('[role="treeitem"]'),
-  ).toHaveFocus();
+  await waitFor(() =>
+    expect(
+      screen.getByRole('link', { name: /Agent one/ }).closest('[role="treeitem"]'),
+    ).toHaveFocus(),
+  );
   expect(screen.getByRole('link', { name: /Agent one/ })).toHaveAttribute('aria-current', 'page');
   await actor.click(screen.getByRole('button', { name: 'Collapse Atlas' }));
   view.rerender(renderStatus('reviving'));

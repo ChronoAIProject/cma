@@ -66,7 +66,7 @@ it('waits for discovery, submits the automatic choice, and retains exact uncerta
     target: { value: 'test-only-key' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Custom event' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Custom event' }));
   fireEvent.change(screen.getByLabelText('HMAC key ID'), { target: { value: 'test-key-id' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
   fireEvent.change(screen.getByLabelText('HMAC 1 key ID'), { target: { value: 'test-key-id' } });

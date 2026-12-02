@@ -3,7 +3,7 @@ import { useDefaultModel } from './channelForm/defaultModel';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { HmacCredentialsScope } from './channelForm/HmacCredentialsScope';
 import { ValidationMessageScope } from './channelForm/ValidationPath';
-import { useDraftReloadWarning } from './channelForm/useDraftReloadWarning';
+import { useDraftReloadWarning } from '../routing/useDraftReloadWarning';
 import {
   clearNewChannelDraft,
   releaseNewChannelDraft,

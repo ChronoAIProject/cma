@@ -59,7 +59,7 @@ for (const theme of ['light', 'dark']) {
 
     for (const [label, sort] of pickerOptions) {
       await picker.press('Enter');
-      await page.getByRole('menuitemradio', { name: label, exact: true }).click();
+      await page.getByRole('option', { name: label, exact: true }).click();
       await expect(picker).toBeFocused();
       await expect(picker).toHaveText(label);
       await expect

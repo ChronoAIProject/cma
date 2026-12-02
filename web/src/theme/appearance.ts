@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from 'react';
+import { appearancePreference, type Appearance } from '../state/appearance';
+export type { Appearance } from '../state/appearance';
 
 /**
  * Light or dark, and remembering which.
@@ -18,47 +19,7 @@ import { useSyncExternalStore } from 'react';
  * never expressed a preference gets pinned to whatever the page loaded with.
  */
 
-export type Appearance = 'light' | 'dark' | 'system';
-
-const STORAGE_KEY = 'cma:appearance';
-let transientAppearance: Appearance | undefined;
-
-/** Whether a stored value is one we understand. */
-function isAppearance(value: unknown): value is Appearance {
-  return value === 'light' || value === 'dark' || value === 'system';
-}
-
-function readAppearance(): Appearance | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    return isAppearance(raw) ? raw : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeAppearance(appearance: Appearance): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, appearance);
-    transientAppearance = undefined;
-  } catch {
-    transientAppearance = appearance;
-    // Applying the preference does not depend on remembering it.
-  }
-}
-
-/**
- * The preference this browser last recorded.
- *
- * Storage can throw — private modes and blocked cookies both do it — and a
- * theme preference is never worth failing to render the page over.
- */
-export function storedAppearance(): Appearance {
-  // CMA is a dense operations surface; keep the first visit aligned with the
-  // production console's dark chrome while still allowing an explicit light or
-  // system preference from the account menu.
-  return transientAppearance ?? readAppearance() ?? 'dark';
-}
+export const storedAppearance = appearancePreference.read;
 
 /**
  * Apply a preference to the document.
@@ -82,8 +43,7 @@ export function applyAppearance(appearance: Appearance): void {
 /** Record a preference, and apply it. */
 export function setAppearance(appearance: Appearance): void {
   applyAppearance(appearance);
-  writeAppearance(appearance);
-  window.dispatchEvent(new Event('cma:appearance'));
+  appearancePreference.set(appearance);
 }
 
 /** What the page is actually showing, resolving "system" against the browser. */
@@ -119,23 +79,15 @@ function systemQuery(): MediaQueryList | null {
  * Returns an unsubscribe, so a test can leave no listener behind.
  */
 export function startAppearance(): () => void {
-  applyAppearance(storedAppearance());
-
+  const stop = appearancePreference.start(applyAppearance);
   const query = systemQuery();
   const reapply = () => {
     if (storedAppearance() === 'system') applyAppearance('system');
   };
-  const storage = (event: StorageEvent) => {
-    if (event.key === STORAGE_KEY || event.key === null) {
-      transientAppearance = undefined;
-      applyAppearance(storedAppearance());
-    }
-  };
   query?.addEventListener('change', reapply);
-  window.addEventListener('storage', storage);
   return () => {
     query?.removeEventListener('change', reapply);
-    window.removeEventListener('storage', storage);
+    stop();
   };
 }
 
@@ -154,15 +106,4 @@ export function appearanceLabel(appearance: Appearance): string {
   }
 }
 
-function subscribeAppearance(listener: () => void) {
-  window.addEventListener('storage', listener);
-  window.addEventListener('cma:appearance', listener);
-  return () => {
-    window.removeEventListener('storage', listener);
-    window.removeEventListener('cma:appearance', listener);
-  };
-}
-/** Keep retained account menus synchronized with browser-local preferences. */
-export function useAppearance(): Appearance {
-  return useSyncExternalStore(subscribeAppearance, storedAppearance);
-}
+export const useAppearance = appearancePreference.useValue;

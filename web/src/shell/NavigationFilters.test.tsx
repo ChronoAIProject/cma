@@ -46,13 +46,13 @@ it('offers distinct startup states and names the selected state in the summary',
   for (const label of ['Provisioning', 'Installing', 'Updating runtime', 'Updating access']) {
     const picker = screen.getByRole('button', { name: 'Sandbox status filter' });
     await user.click(picker);
-    const menu = within(screen.getByRole('menu', { name: 'Sandbox status filter' }));
-    expect(menu.getAllByRole('menuitemradio', { name: 'Provisioning' })).toHaveLength(1);
-    expect(menu.getAllByRole('menuitemradio', { name: 'Installing' })).toHaveLength(1);
-    expect(menu.getAllByRole('menuitemradio', { name: 'Updating runtime' })).toHaveLength(1);
-    expect(menu.getAllByRole('menuitemradio', { name: 'Updating access' })).toHaveLength(1);
-    expect(menu.queryByRole('menuitemradio', { name: 'Starting' })).not.toBeInTheDocument();
-    await user.click(menu.getByRole('menuitemradio', { name: label }));
+    const menu = within(screen.getByRole('listbox', { name: 'Sandbox status filter' }));
+    expect(menu.getAllByRole('option', { name: 'Provisioning' })).toHaveLength(1);
+    expect(menu.getAllByRole('option', { name: 'Installing' })).toHaveLength(1);
+    expect(menu.getAllByRole('option', { name: 'Updating runtime' })).toHaveLength(1);
+    expect(menu.getAllByRole('option', { name: 'Updating access' })).toHaveLength(1);
+    expect(menu.queryByRole('option', { name: 'Starting' })).not.toBeInTheDocument();
+    await user.click(menu.getByRole('option', { name: label }));
     expect(picker).toHaveTextContent(label);
     expect(screen.getByRole('button', { name: 'Filter' })).toHaveAccessibleDescription(label);
   }
