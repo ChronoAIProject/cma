@@ -12,6 +12,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, O
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication, AgentStartupReady, SandboxStoreError,
 };
+use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::{MutationProvenance, WorktreeTarget};
 use layer3_adapter::AdapterError;
@@ -233,6 +234,19 @@ impl AgentOperationClaim {
                 Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
                 Confirmed::StaleFence => return Ok(Outcome::StaleFence),
                 Confirmed::Superseded => return Ok(Outcome::Superseded),
+            }
+            if context.lease.op_kind == MajorOpKind::StopAgent
+                && !store
+                    .get_workspace(&self.workspace_id)
+                    .await?
+                    .is_some_and(|workspace| {
+                        matches!(
+                            workspace.status,
+                            WorkspaceStatus::Ready | WorkspaceStatus::Removing
+                        )
+                    })
+            {
+                return Ok(Outcome::Superseded);
             }
             if !scope_is_current() {
                 return Ok(Outcome::Superseded);
