@@ -3,6 +3,8 @@ use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxHomeRecovery, SandboxStatus};
 
+const TARGET_IMAGE: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
 fn retained(index: usize, paused: bool) -> Sandbox {
     let mut row = active(index, false);
     row.work.settle(row.updated_at.clone());
@@ -52,10 +54,10 @@ async fn queue(store: &impl SandboxStore, mut row: Sandbox, automatic: bool) -> 
         // The public admission refuses automatic updates. Preserve the old
         // stored request as a historical row the scanner must leave untouched.
         assert!(row
-            .request_runtime_update("image-v2".into(), true, requested_at.clone())
+            .request_runtime_update(TARGET_IMAGE.into(), true, requested_at.clone())
             .is_err());
     }
-    row.request_runtime_update("image-v2".into(), false, requested_at)
+    row.request_runtime_update(TARGET_IMAGE.into(), false, requested_at)
         .unwrap();
     if automatic {
         row.lifecycle
@@ -102,12 +104,15 @@ async fn explicit_updates_scan_past_unrelated_and_automatic_rows_when_auto_pause
             if paused {
                 assert_eq!(admitted.status, SandboxStatus::Reviving);
                 assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
-                assert_eq!(admitted.pending_followup_update(), Some("image-v2"));
+                assert_eq!(admitted.pending_followup_update(), Some(TARGET_IMAGE));
                 assert!(request.started_at.is_none());
             } else {
                 assert_eq!(admitted.status, SandboxStatus::Rotating);
                 assert_eq!(lease.op_kind, MajorOpKind::UpdateSandboxImage);
-                assert_eq!(admitted.admitted_runtime_update_target(), Some("image-v2"));
+                assert_eq!(
+                    admitted.admitted_runtime_update_target(),
+                    Some(TARGET_IMAGE)
+                );
                 assert!(request.started_at.is_some());
             }
             assert!(!request.automatic);
@@ -174,7 +179,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_own
     use mongodb::bson::doc;
 
     let (db, store, _) = traced_mongo().await;
-    let store = Arc::new(store.with_managed_runtime_version("image-v2".into()));
+    let store = Arc::new(store.with_managed_runtime_version(TARGET_IMAGE.into()));
     store.install_sandbox_admission_routing_fixture().unwrap();
     let mut active = retained(0, false);
     active.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32));
@@ -302,7 +307,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
     }
 
     let (db, store, _) = traced_mongo().await;
-    let store = Arc::new(store.with_managed_runtime_version("image-v2".into()));
+    let store = Arc::new(store.with_managed_runtime_version(TARGET_IMAGE.into()));
     let unrelated = retained(0, true);
     let mut manual = retained(1, false);
     for row in [&unrelated, &manual] {
@@ -310,7 +315,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
     }
     let revision = manual.revision;
     manual
-        .request_runtime_update("image-v2".into(), false, rfc3339_at(now()))
+        .request_runtime_update(TARGET_IMAGE.into(), false, rfc3339_at(now()))
         .unwrap();
     store.save_sandbox(revision, manual.clone()).await.unwrap();
     let (candidate, orphan) = reconciler(store.clone(), DispatchRouting::fixture(), false).await;
@@ -348,7 +353,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
         Some(unrelated)
     );
     let resumed = store.get_sandbox(&manual.id).await.unwrap().unwrap();
-    assert_eq!(resumed.admitted_runtime_update_target(), Some("image-v2"));
+    assert_eq!(resumed.admitted_runtime_update_target(), Some(TARGET_IMAGE));
     assert_eq!(resumed.lifecycle.home, manual.lifecycle.home);
     assert!(super::fixtures::mongo::contains_runtime(&candidate, &orphan).await);
     db.drop().await.unwrap();
