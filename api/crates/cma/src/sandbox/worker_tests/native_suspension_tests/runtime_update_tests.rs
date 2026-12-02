@@ -181,6 +181,74 @@ pub(super) mod worker_fixture {
             .unwrap()
         }
 
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn assert_rollback_refuses_wrong_child_operation(
+            &self,
+            db: &mongodb::Database,
+            ctx: &OperationContext,
+            child: &Agent,
+        ) {
+            use mongodb::bson::{doc, Document};
+
+            let (proof, receipt) = Box::pin(in_fixture_placement(
+                &self.store,
+                ctx,
+                self.effects.fence_and_confirm(ctx),
+            ))
+            .await
+            .unwrap()
+            .expect("the anchored boot returned a rollback receipt");
+            assert!(matches!(&receipt, ImageUpdateRollbackReceipt::Reopened(_)));
+
+            let sandboxes = db.collection::<Document>("sandboxes");
+            let sandbox_id = doc! {"_id": ctx.sandbox_id.as_str()};
+            let parent = sandboxes
+                .find_one(sandbox_id.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            let agents = db.collection::<Document>("agents");
+            let child_id = doc! {"_id": child.id.as_str()};
+            let original = agents.find_one(child_id.clone()).await.unwrap().unwrap();
+            let mut other_lease = child.operation_lease().unwrap().clone();
+            other_lease.op_id = "fixture-unrelated-image-update".into();
+            assert_ne!(other_lease.op_id, ctx.lease.op_id);
+            let switched = agents
+                .update_one(
+                    child_id.clone(),
+                    doc! {"$set": {"op_lease.op_id": &other_lease.op_id}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(switched.modified_count, 1);
+            let current = self.store.get_agent(&child.id).await.unwrap().unwrap();
+            assert_eq!(current.operation_lease(), Some(&other_lease));
+            assert_eq!(current.status, child.status);
+            assert_eq!(current.revision, child.revision);
+            assert_eq!(current.conversation, child.conversation);
+            let wrong_child = agents.find_one(child_id.clone()).await.unwrap().unwrap();
+
+            assert!(matches!(
+                self.effects
+                    .commit_phase_r(ctx, proof, receipt, RollbackCause::EffectRefused)
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            ));
+            assert_eq!(sandboxes.find_one(sandbox_id).await.unwrap(), Some(parent));
+            assert_eq!(
+                agents.find_one(child_id.clone()).await.unwrap(),
+                Some(wrong_child)
+            );
+            let restored = agents
+                .update_one(
+                    child_id.clone(),
+                    doc! {"$set": {"op_lease.op_id": &ctx.lease.op_id}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(restored.modified_count, 1);
+            assert_eq!(agents.find_one(child_id).await.unwrap(), Some(original));
+        }
+
         pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn retry(
             &self,
             claim: &OperationContext,
