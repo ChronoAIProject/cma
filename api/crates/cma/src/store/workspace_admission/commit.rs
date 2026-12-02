@@ -179,7 +179,7 @@ pub(in crate::store) async fn settle_workspace_removal(
     Ok(workspace)
 }
 
-pub(super) fn initial_workspace_lease(
+pub(in crate::store) fn initial_workspace_lease(
     workspace: &Workspace,
     at: &str,
 ) -> Result<ActiveOpLease, ApplyError> {
@@ -204,7 +204,7 @@ pub(super) fn initial_workspace_lease(
     Ok(lease)
 }
 
-pub(super) fn lease_bson(lease: &ActiveOpLease) -> Result<Bson, SandboxStoreError> {
+pub(in crate::store) fn lease_bson(lease: &ActiveOpLease) -> Result<Bson, SandboxStoreError> {
     mongodb::bson::serialize_to_bson(lease)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
