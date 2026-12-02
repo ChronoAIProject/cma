@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
+import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
 import type { Channel } from './ChannelEditor';
 import { readNewChannelDraft, writeNewChannelDraft } from './channelForm/newChannelDraft';
@@ -23,6 +24,12 @@ const unload = () => {
   window.dispatchEvent(event);
   return event.defaultPrevented;
 };
+function expectOnlyClearedDraft() {
+  const key = channelDraftStorageKey(session.subject);
+  expect(sessionStorage.length).toBe(1);
+  expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({ state: { draft: null } });
+  expect(readNewChannelDraft(session.subject)).toBeUndefined();
+}
 function channel(id: string, version = 1): Channel {
   return {
     record_id: `${id}-record`,
@@ -74,8 +81,7 @@ it('discards a sessionStorage-restored draft without a pending record on explici
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(unload()).toBe(false);
-  expect(readNewChannelDraft(session.subject)).toBeUndefined();
-  expect(sessionStorage.length).toBe(0);
+  expectOnlyClearedDraft();
   first.unmount();
 
   writeNewChannelDraft(
@@ -89,8 +95,7 @@ it('discards a sessionStorage-restored draft without a pending record on explici
   expect(screen.getByLabelText('Channel name')).toHaveValue('Untouched restored draft');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(unload()).toBe(false);
-  expect(readNewChannelDraft(session.subject)).toBeUndefined();
-  expect(sessionStorage.length).toBe(0);
+  expectOnlyClearedDraft();
 
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
   expect(screen.getByLabelText('Channel name')).toHaveValue('');
@@ -194,7 +199,7 @@ it('removes beforeunload on Cancel while preserving pending create recovery and 
   });
   expect(screen.getByRole('heading', { name: 'Created' })).toBeVisible();
   expect(unload()).toBe(false);
-  expect(sessionStorage.length).toBe(0);
+  expectOnlyClearedDraft();
 });
 
 it('preserves a reload-recovered submitted record when Cancel is clicked', async () => {

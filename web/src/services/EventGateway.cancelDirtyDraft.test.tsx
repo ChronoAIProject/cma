@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
+import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
 import type { Channel } from './ChannelEditor';
 import { readNewChannelDraft, writeNewChannelDraft } from './channelForm/newChannelDraft';
@@ -72,7 +73,9 @@ it('discards a dirty New channel draft and removes beforeunload on explicit Canc
   expect(newButton).toHaveFocus();
   expect(unload()).toBe(false);
   expect(readNewChannelDraft(session.subject)).toBeUndefined();
-  expect(sessionStorage.length).toBe(0);
+  expect(sessionStorage.length).toBe(1);
+  const cleared = sessionStorage.getItem(channelDraftStorageKey(session.subject));
+  expect(JSON.parse(cleared!)).toMatchObject({ state: { draft: null } });
 });
 
 it('opens an empty, editable draft after cancelling a draft with private fields', async () => {
