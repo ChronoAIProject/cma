@@ -59,6 +59,12 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
   const appearance = useAppearance();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [avatarBroken, setAvatarBroken] = useState(false);
+  const accountName = user.displayName ?? user.handle;
+  const accountLabel =
+    !collapsed && user.email
+      ? `Account menu for ${accountName} ${user.email}`
+      : `Account menu for ${accountName}`;
+  const showInitials = user.avatarUrl === undefined || avatarBroken;
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [builds, setBuilds] = useState<Awaited<ReturnType<typeof readServiceBuilds>>>();
   const buildInfo = describeBuilds(builds);
@@ -261,17 +267,19 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
             ref={triggerRef}
             aria-haspopup="menu"
             aria-expanded={open}
-            aria-label={`Account menu for ${user.displayName ?? user.handle}`}
+            aria-label={accountLabel}
             onClick={() => {
               clearCopy();
               setBuilds(undefined);
               setOpen((wasOpen) => !wasOpen);
             }}
           >
-            <span className="profile__face" aria-hidden="true">
-              {user.avatarUrl === undefined || avatarBroken ? (
-                initialsFor(user)
-              ) : (
+            <span
+              className="profile__face"
+              aria-hidden="true"
+              data-initials={showInitials ? initialsFor(user) : undefined}
+            >
+              {showInitials ? null : (
                 <img
                   className="profile__avatar"
                   src={user.avatarUrl}
@@ -283,9 +291,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
               )}
             </span>
             <span className="profile__who">
-              <span className="profile__name">{user.displayName ?? user.handle}</span>
+              <span className="profile__name">{accountName}</span>
               {user.email === undefined ? null : (
-                <span className="profile__email">{user.email}</span>
+                <span className="profile__email"> {user.email}</span>
               )}
             </span>
           </button>

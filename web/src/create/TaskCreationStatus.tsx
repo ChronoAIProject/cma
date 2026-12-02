@@ -54,6 +54,7 @@ export function TaskCreationStatus({
   recovery,
   draft,
   titleId,
+  focusHeading,
   hasFollowUp,
   onDiscardWaiting,
 }: {
@@ -69,6 +70,7 @@ export function TaskCreationStatus({
   readonly recovery?: ReactNode;
   readonly draft?: PreparationDraftValue;
   readonly titleId?: string;
+  readonly focusHeading?: boolean;
 }) {
   if (!intent) return null;
   const operation =
@@ -79,6 +81,7 @@ export function TaskCreationStatus({
   return (
     <PreparationView
       titleId={titleId}
+      focusHeading={focusHeading}
       motion={motion && { ...motion, requestKey: intent.key, agentId: intent.agentId }}
       model={derivePreparationView({
         receipt: intent.receipt,

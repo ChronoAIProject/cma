@@ -223,6 +223,7 @@ async fn activity_summary_is_explicit_preserves_full_records_and_refuses_bad_que
         .await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = response_json(response).await;
+        assert!(body.get("coverage").is_none());
         assert_eq!(body["items"][0]["actor_name"], "Morgan Park");
         assert!(body["items"][0].get("recorded_at").is_none());
         assert_eq!(body["items"][0].get("detail").is_none(), summary);
@@ -258,6 +259,56 @@ async fn activity_summary_is_explicit_preserves_full_records_and_refuses_bad_que
         )
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{suffix}");
+    }
+}
+
+#[tokio::test]
+async fn activity_coverage_is_policy_only_and_requires_activity_permission() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let fixture = fixture(false);
+    fixture.names.reads_unavailable.store(true, Relaxed);
+    fixture.activity.retention_days.store(14, Relaxed);
+    let row = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
+        .by(SubjectId::new("operator-a"));
+    fixture.activity.append(&row).await.unwrap();
+    for view in ["", "view=summary&"] {
+        let path = format!("/api/v1/admin/activity?{view}recorded_from=2020-01-01T00%3A00%3A00Z");
+        let denied = send(
+            &fixture.app,
+            Method::GET,
+            &path,
+            None,
+            [Capability::ReadUserDirectory],
+        )
+        .await;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(denied).await.get("coverage").is_none());
+        let response = send(
+            &fixture.app,
+            Method::GET,
+            &path,
+            None,
+            [Capability::ReadActivityLog],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let body = response_json(response).await;
+        assert_eq!(body["items"][0]["id"], row.id.0);
+        assert!(body["items"][0]["actor_name"].is_null());
+        let coverage = &body["coverage"];
+        assert_eq!(coverage["status"], "unknown");
+        assert_eq!(coverage["scope"], "request_audit");
+        assert_eq!(coverage["retention_days"], 14);
+        assert_eq!(coverage["effective_retention_verified"], false);
+        assert_eq!(
+            coverage["gaps"],
+            json!(["legacy_unknown", "retention_boundary"])
+        );
+        assert!(coverage["policy_retained_from"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z'));
     }
 }
 

@@ -1,3 +1,5 @@
+import { defineVocabulary } from '../vocabulary/catalog';
+
 /** Administrator-facing copy for backend `InactivityPauseRefusal` reason codes. */
 export const AUTO_PAUSE_REFUSAL_COPY = {
   always_on: 'Marked Always on; exempt from automatic pause.',
@@ -62,10 +64,11 @@ export const AUTO_PAUSE_REFUSAL_COPY = {
 export const UNKNOWN_AUTO_PAUSE_REFUSAL_COPY =
   'Skipped because this Sandbox is not eligible for automatic pause right now; no operator action is available.';
 
+const autoPauseRefusals = defineVocabulary(
+  AUTO_PAUSE_REFUSAL_COPY,
+  UNKNOWN_AUTO_PAUSE_REFUSAL_COPY,
+);
+
 export function describeAutoPauseRefusal(reason: string): string {
-  const normalized = reason.trim();
-  if (Object.hasOwn(AUTO_PAUSE_REFUSAL_COPY, normalized)) {
-    return AUTO_PAUSE_REFUSAL_COPY[normalized as keyof typeof AUTO_PAUSE_REFUSAL_COPY];
-  }
-  return UNKNOWN_AUTO_PAUSE_REFUSAL_COPY;
+  return autoPauseRefusals.fromWire(reason.trim());
 }
