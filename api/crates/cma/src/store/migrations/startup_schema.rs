@@ -26,7 +26,12 @@ use crate::{
     },
 };
 
+mod accounts;
 mod deployment;
+pub(crate) use accounts::verify_accounts;
+use deployment::Preparation;
+mod profiles;
+use profiles::{profile_spec, profiles_present, uses_seeded_profiles};
 mod receipt;
 pub(crate) use receipt::verify;
 
@@ -151,9 +156,7 @@ impl Plan {
                     actions.extend(["insert", "update"]);
                 }
             }
-            if apply {
-                deployment::migration_actions(collection, &mut actions);
-            }
+            deployment::migration_actions(collection, &mut actions, apply);
             grants.push(doc! {"resource":{"db":db,"collection":collection},"actions":actions});
         }
         doc! {"createRole":"cma_am_startup_schema_migrator","privileges":grants,"roles":[]}
@@ -167,6 +170,7 @@ impl Plan {
     ) -> Result<bool> {
         let existing: BTreeSet<_> = db
             .list_collection_names()
+            .filter(doc! {"type":"collection"})
             .await
             .map_err(startup_io)?
             .into_iter()
@@ -209,14 +213,10 @@ impl Plan {
             && settings_present(db).await?)
     }
 
-    async fn apply(
-        &self,
-        db: &Database,
-        settings: InitialSettings,
-        profiles: &DefaultProfileConfig,
-    ) -> Result<()> {
+    async fn apply(&self, db: &Database, preparation: &Preparation) -> Result<()> {
         let existing: BTreeSet<_> = db
             .list_collection_names()
+            .filter(doc! {"type":"collection"})
             .await
             .map_err(startup_io)?
             .into_iter()
@@ -234,7 +234,7 @@ impl Plan {
         interval_index::ensure(db)
             .await
             .map_err(|_| "usage interval index migration failed")?;
-        let settings = mongodb::bson::serialize_to_bson(&settings.platform())
+        let settings = mongodb::bson::serialize_to_bson(&preparation.settings.platform())
             .map_err(|_| "default platform settings encoding")?;
         cma_service_migrations::update(
             db, SETTINGS, doc! {"_id":"platform"},
@@ -243,14 +243,9 @@ impl Plan {
         ).await.map_err(startup_io)?;
         if uses_seeded_profiles(db).await? {
             let policy = crate::profile_policy::profile_route_policy();
-            MongoProfileStore::handles(db)
+            profiles::store(db, preparation.containment)
                 .seed_default_profiles(
-                    &DefaultProfileSpec {
-                        cpu_millis: profiles.cpu_millis,
-                        memory_mib: profiles.memory_mib,
-                        agent_model: profiles.agent_model.clone(),
-                        agent_effort: profiles.agent_effort,
-                    },
+                    &profile_spec(&preparation.profiles),
                     policy.capacity_bounds,
                     policy.public_value_scanner.as_ref(),
                 )
@@ -265,7 +260,7 @@ impl Plan {
 }
 
 fn startup_io(error: mongodb::error::Error) -> &'static str {
-    crate::startup::observe_mongo_startup_error(&error);
+    crate::startup::Dependency::observe_bounded_startup_io(&error, false);
     tracing::warn!(%error, "Agent Manager startup schema verification failed");
     "Agent Manager startup schema verification failed"
 }
@@ -282,46 +277,20 @@ async fn settings_present(db: &Database) -> Result<bool> {
     Ok(row.is_some())
 }
 
-async fn uses_seeded_profiles(db: &Database) -> Result<bool> {
-    let Some(stored) = MongoPlatformSettingsStore::handles(db, InitialSettings::new(false))
-        .read_for_startup()
-        .await
-        .map_err(|_| "invalid default profile settings")?
-    else {
+async fn schema_prepared(db: &Database, plan: &Plan, preparation: &Preparation) -> Result<bool> {
+    if !plan.inspect(db, true, true).await? || !profiles_present(db).await? {
         return Ok(false);
-    };
-    let defaults = stored.settings.defaults;
-    Ok(
-        defaults.agent_profile.id.as_str() == layer2_core::DEFAULT_AGENT_PROFILE_ID
-            || defaults.workspace_profile.id.as_str() == layer2_core::DEFAULT_WORKSPACE_PROFILE_ID
-            || defaults.sandbox_profile.id.as_str() == layer2_core::DEFAULT_SANDBOX_PROFILE_ID,
-    )
-}
-
-async fn profiles_present(db: &Database) -> Result<bool> {
-    if !uses_seeded_profiles(db).await? {
-        return Ok(true);
     }
-    for &(collection, profile) in PROFILE_SEEDS {
-        let key = if collection.ends_with("_revisions") {
-            super::super::profile_documents::revision_key(
-                profile,
-                layer2_core::DEFAULT_PROFILE_REVISION,
+    if uses_seeded_profiles(db).await? {
+        let policy = crate::profile_policy::profile_route_policy();
+        profiles::store(db, preparation.containment)
+            .verify_seeded_profiles(
+                &profile_spec(&preparation.profiles),
+                policy.capacity_bounds,
+                policy.public_value_scanner.as_ref(),
             )
-        } else {
-            profile.to_owned()
-        };
-        let row = db
-            .collection::<Document>(collection)
-            .find_one(doc! {"_id":key})
-            .projection(doc! {"_id":1})
-            .read_concern(ReadConcern::majority())
-            .max_time(IO)
             .await
-            .map_err(startup_io)?;
-        if row.is_none() {
-            return Ok(false);
-        }
+            .map_err(|_| "existing default profiles do not match deployment configuration")?;
     }
     Ok(true)
 }
@@ -366,10 +335,7 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
     let writer = || plan.role(&name, true);
     let (required, permitted) = match arguments.first().map(String::as_str) {
         Some("--migration-plan") => (plan.role(&name, false), writer()),
-        Some("--migration-status") => (
-            doc! {"privileges":[{"resource":{"db":&name,"collection":atomic_lifecycle::LEDGER},"actions":["find"]}]},
-            writer(),
-        ),
+        Some("--migration-status") => (plan.role(&name, false), writer()),
         Some("--migration-reconcile") => (operator(), operator()),
         _ => (writer(), writer()),
     };
@@ -379,42 +345,38 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
         verify_lifecycle_role_scope(&status, &permitted)?;
     }
     let runner = runner(&db, manifest).await?;
+    let preparation = || {
+        let mut lookup = crate::config::migration_lookup()
+            .map_err(|_| "invalid feature switch configuration")?;
+        Preparation::from_lookup(&mut lookup).map_err(|_| "invalid startup migration configuration")
+    };
     match arguments {
         [command, _] if command == "--migration-plan" => {
-            runner
-                .plan(
-                    manifest,
-                    plan.inspect(&db, true, true).await? && profiles_present(&db).await?,
-                )
-                .await
+            let configuration = preparation()?;
+            let ready = schema_prepared(&db, &plan, &configuration).await?
+                && configuration.inspect(&db).await?;
+            runner.plan(manifest, ready).await
         }
-        [command, _] if command == "--migration-status" => runner.status(manifest).await,
-        [command, _, checksum, image] if command == "--migration-apply" => {
-            let initial = InitialSettings::new(
-                std::env::var("CHRONO_VISITOR_TWO_SANDBOX_DEFAULTS_ENABLED").as_deref()
-                    == Ok("true"),
+        [command, _] if command == "--migration-status" => {
+            let mut status = runner.status(manifest).await?;
+            status["deployment_prepared"] = Value::Bool(
+                runner.completed(manifest).await? && preparation()?.inspect(&db).await?,
             );
-            let profiles = DefaultProfileConfig::from_lookup(&mut |key| match std::env::var(key) {
-                Ok(value) => Ok(Some(value)),
-                Err(std::env::VarError::NotPresent) => Ok(None),
-                Err(error) => Err(error.to_string()),
-            })
-            .map_err(|_| "invalid default profile configuration")?;
-            let result = apply_plan(
+            Ok(status)
+        }
+        [command, _, checksum, image] if command == "--migration-apply" => {
+            apply_plan(
                 &db,
                 &runner,
                 &plan,
-                initial,
-                &profiles,
+                &preparation()?,
                 Release {
                     source: option_env!("CHRONO_BUILD_SHA").unwrap_or(""),
                     image,
                 },
                 checksum,
             )
-            .await?;
-            deployment::prepare(&db, initial).await?;
-            Ok(result)
+            .await
         }
         [command, _, attempt, fence, effect, evidence] if command == "--migration-reconcile" => {
             runner
@@ -436,18 +398,40 @@ async fn apply_plan(
     db: &Database,
     runner: &Runner,
     plan: &Plan,
-    initial: InitialSettings,
-    profiles: &DefaultProfileConfig,
+    preparation: &Preparation,
     release: Release<'_>,
     checksum: &str,
 ) -> Result<Value> {
+    let manifest = plan.manifest()?;
+    if runner.completed(manifest).await? {
+        if !schema_prepared(db, plan, preparation).await? {
+            return Err("completed startup schema has drifted");
+        }
+        return runner
+            .prepare_after_completion(
+                manifest,
+                checksum,
+                release,
+                || preparation.inspect(db),
+                || preparation.apply(db),
+            )
+            .await;
+    }
     runner
         .apply(
-            plan.manifest()?,
+            manifest,
             checksum,
             release,
-            || async { Ok(plan.inspect(db, true, true).await? && profiles_present(db).await?) },
-            || plan.apply(db, initial, profiles),
+            || async {
+                Ok(
+                    schema_prepared(db, plan, preparation).await?
+                        && preparation.inspect(db).await?,
+                )
+            },
+            || async {
+                plan.apply(db, preparation).await?;
+                preparation.apply(db).await
+            },
         )
         .await
 }
@@ -458,19 +442,24 @@ pub(crate) async fn fixture_role(db: &Database) -> Result<Document> {
 }
 
 #[cfg(test)]
-pub(crate) async fn provision_fixture(db: &Database) -> Result<()> {
+pub(crate) async fn provision_fixture(db: &Database, native: bool) -> Result<()> {
     let plan = Plan::load(db).await?;
     let manifest = plan.manifest()?;
     let runner = runner(db, manifest).await?;
     let image = format!("fixture/cma-agent-manager@sha256:{}", "a".repeat(64));
-    let profiles = DefaultProfileConfig::from_lookup(&mut |_| Ok(None))
-        .map_err(|_| "fixture default profile configuration")?;
+    let preparation = Preparation::from_lookup(&mut |key| {
+        Ok(match key {
+            "CHRONO_SANDBOX_PROVIDER" if native => Some("agent-sandbox".into()),
+            "CHRONO_DEPLOYMENT_ID" => Some("fixture".into()),
+            _ => None,
+        })
+    })
+    .map_err(|_| "fixture startup migration configuration")?;
     apply_plan(
         db,
         &runner,
         &plan,
-        InitialSettings::new(false),
-        &profiles,
+        &preparation,
         Release {
             source: &"a".repeat(40),
             image: &image,

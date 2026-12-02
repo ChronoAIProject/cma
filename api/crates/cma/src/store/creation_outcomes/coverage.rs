@@ -15,6 +15,13 @@ fn integer_field(row: &Document, field: &str) -> Option<i64> {
     }
 }
 
+pub(super) enum CoverageHealth {
+    Missing,
+    Healthy,
+    Held,
+    Invalid,
+}
+
 impl CreationOutcomes {
     fn coverage_id(&self, epoch: &str) -> String {
         format!("coverage:{}:{epoch}", self.config.deployment)
@@ -32,7 +39,7 @@ impl CreationOutcomes {
         &self,
         contain_documents: bool,
     ) -> Result<bool, StoreError> {
-        if let Some(healthy) = self.read_coverage_health(contain_documents).await? {
+        if let Some(healthy) = self.confirm_coverage(contain_documents).await? {
             return Ok(healthy);
         }
         // Initialization cannot certify a past day after data loss or restore.
@@ -48,7 +55,7 @@ impl CreationOutcomes {
             matches!(error.kind.as_ref(),
                 mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(write)) if write.code == 11000)
         }) {
-            if let Some(healthy) = self.read_coverage_health(contain_documents).await? {
+            if let Some(healthy) = self.confirm_coverage(contain_documents).await? {
                 return Ok(healthy);
             }
         }
@@ -56,10 +63,43 @@ impl CreationOutcomes {
         Ok(true)
     }
 
+    async fn confirm_coverage(&self, contain_documents: bool) -> Result<Option<bool>, StoreError> {
+        match self.read_coverage_health(contain_documents).await? {
+            CoverageHealth::Missing => Ok(None),
+            CoverageHealth::Healthy => Ok(Some(true)),
+            CoverageHealth::Held => Ok(Some(false)),
+            CoverageHealth::Invalid => {
+                self.persist_hold().await?;
+                Ok(Some(false))
+            }
+        }
+    }
+
+    pub(crate) async fn persist_startup_hold(&self) -> Result<(), StoreError> {
+        if self.pending_coverage_hold {
+            self.persist_hold().await?;
+        }
+        Ok(())
+    }
+
+    async fn persist_hold(&self) -> Result<(), StoreError> {
+        // The original certificate remains in place. A successor must still
+        // refuse it if a previously future day has since elapsed.
+        self.records
+            .update_one(
+                doc! {"_id": self.coverage_hold_id(&self.config.epoch)},
+                doc! {"$setOnInsert": {"document_schema_version": VERSION}},
+            )
+            .upsert(true)
+            .await
+            .map_err(driver)?;
+        Ok(())
+    }
+
     pub(super) async fn read_coverage_health(
         &self,
         contain_documents: bool,
-    ) -> Result<Option<bool>, StoreError> {
+    ) -> Result<CoverageHealth, StoreError> {
         let hold_id = self.coverage_hold_id(&self.config.epoch);
         if self
             .records
@@ -70,7 +110,7 @@ impl CreationOutcomes {
             .map_err(driver)?
             .is_some()
         {
-            return Ok(Some(false));
+            return Ok(CoverageHealth::Held);
         }
         let filter = if contain_documents {
             doc! {"_id": self.coverage_id(&self.config.epoch)}
@@ -83,9 +123,11 @@ impl CreationOutcomes {
             .max_time(IO_BUDGET)
             .await
             .map_err(driver)?;
-        let Some(row) = row else { return Ok(None) };
+        let Some(row) = row else {
+            return Ok(CoverageHealth::Missing);
+        };
         if !contain_documents {
-            return Ok(Some(true));
+            return Ok(CoverageHealth::Healthy);
         }
         let first_day = self.config.first_day;
         let valid_identity = row.get_i64("first_day").ok() == Some(first_day)
@@ -97,20 +139,12 @@ impl CreationOutcomes {
                 Some(day) if day >= first_day => day <= self.database_day().await? - 2,
                 _ => false,
             };
-        if !healthy {
-            // Preserve the original certificate. A successor must still refuse
-            // it after rotation, even when a previously future day has elapsed.
-            self.records
-                .update_one(
-                    doc! {"_id": hold_id},
-                    doc! {"$setOnInsert": {"document_schema_version": VERSION}},
-                )
-                .upsert(true)
-                .await
-                .map_err(driver)?;
+        if healthy {
+            Ok(CoverageHealth::Healthy)
+        } else {
             schema::log_held_document(COLLECTION, row.get("_id"));
+            Ok(CoverageHealth::Invalid)
         }
-        Ok(Some(healthy))
     }
 
     async fn database_day(&self) -> Result<i64, StoreError> {

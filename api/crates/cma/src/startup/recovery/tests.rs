@@ -173,6 +173,27 @@ pub(super) mod mongo {
             .await
             .unwrap();
         assert_startup_refused(&fixture, "Agent Manager startup schema is incomplete").await;
+        let schema = crate::store::migrations::startup_schema::verify_accounts;
+        let runtime = Client::with_uri_str(&fixture.uri)
+            .await
+            .unwrap()
+            .database(fixture.db.name());
+        assert_eq!(
+            schema(&runtime).await,
+            Err("Agent Manager startup account indexes are incomplete")
+        );
+        fixture
+            .db
+            .collection::<Document>("request_rate_limits")
+            .create_index(
+                mongodb::IndexModel::builder()
+                    .keys(doc! {"expires_at":1})
+                    .build(),
+            )
+            .await
+            .unwrap();
+        assert!(schema(&runtime).await.is_err());
+        assert_startup_refused(&fixture, "Agent Manager startup schema verification failed").await;
         fixture.cleanup().await;
     }
 
@@ -361,13 +382,19 @@ pub(super) mod mongo {
         let fixture = Fixture::start(0, false).await;
         let (provider, surface) = mongo_regressions::provider().await;
         let bind = bind_test_address();
-        let namespace = format!("{}.{}", fixture.db.name(), atomic_lifecycle::LEDGER);
-        for failure in [
-            doc! {"blockConnection":true,"blockTimeMS":5_000},
-            doc! {"errorCode":50},
+        for (command, collection, failure) in [
+            (
+                "find",
+                atomic_lifecycle::LEDGER,
+                doc! {"blockConnection":true,"blockTimeMS":5_000},
+            ),
+            ("find", atomic_lifecycle::LEDGER, doc! {"errorCode":50}),
+            ("listIndexes", "request_rate_limits", doc! {"errorCode":50}),
+            ("listIndexes", "sandbox_usage_events", doc! {"errorCode":50}),
         ] {
+            let namespace = format!("{}.{collection}", fixture.db.name());
             let mut fault =
-                doc! {"failCommands":["find"],"appName":profile::APP,"namespace":&namespace};
+                doc! {"failCommands":[command],"appName":profile::APP,"namespace":&namespace};
             fault.extend(failure);
             verify_schema_retry(&fixture.db, &bind, http(), fault, || {
                 fixture.launch(&bind, &provider.to_string(), "isolated")

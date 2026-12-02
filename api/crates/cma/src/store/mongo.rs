@@ -234,7 +234,7 @@ impl MongoStores {
         Self::declare_schema(&db).await?;
         super::sandbox_usage::interval_index::ensure(&db).await?;
         super::budget::initialize_settings(&db, Default::default()).await?;
-        Self::open_configured(
+        let stores = Self::open_configured(
             client,
             database,
             deployment,
@@ -250,7 +250,9 @@ impl MongoStores {
                 startup_document_containment: false,
             },
         )
-        .await
+        .await?;
+        stores.native_warm_pools.verify_startup_schema().await?;
+        Ok(stores)
     }
 
     async fn open_configured(
@@ -378,9 +380,9 @@ impl MongoStores {
         let event_workers = Arc::new(super::event_workers::MongoEventWorkerProfileStore::handles(
             &db,
         ));
-        super::native_warm_pools::MongoNativeWarmPools::verify_schema(&db).await?;
         let mut native_warm_pools =
-            super::native_warm_pools::MongoNativeWarmPools::handles(&db, deployment);
+            super::native_warm_pools::MongoNativeWarmPools::handles(&db, deployment)
+                .require_startup_schema();
         native_warm_pools.startup_document_containment = startup.startup_document_containment;
         native_warm_pools.released_lanes =
             runtime_pointer.as_ref().map(|source| source.lanes.clone());

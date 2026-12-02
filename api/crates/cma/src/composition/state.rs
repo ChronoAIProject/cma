@@ -85,6 +85,12 @@ impl ControlPlaneComposition {
         shutdown: &mut crate::shutdown::ShutdownCoordinator,
     ) -> Result<(), String> {
         self.start_shard_membership(shutdown);
+        if let Some(creation_outcomes) = &self.creation_outcomes {
+            creation_outcomes
+                .persist_startup_hold()
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         for verification in self.provider_verification.drain(..) {
             verification.await?;
         }

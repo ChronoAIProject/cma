@@ -19,6 +19,9 @@ use mongodb::{
     Client, Collection, IndexModel,
 };
 
+const PROFILES: &str = "event_worker_profiles";
+const REVISIONS: &str = "event_worker_profile_revisions";
+
 pub(crate) struct MongoEventWorkerProfileStore {
     client: Client,
     records: Collection<Document>,
@@ -33,6 +36,9 @@ impl MongoEventWorkerProfileStore {
     }
 
     pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), BotError> {
+        super::schema::ensure_collections(database, &[PROFILES, REVISIONS])
+            .await
+            .map_err(unavailable)?;
         let store = Self::handles(database);
         crate::store::schema::startup_indexes(
             &store.records,
@@ -52,8 +58,8 @@ impl MongoEventWorkerProfileStore {
     pub(super) fn handles(database: &mongodb::Database) -> Self {
         Self {
             client: database.client().clone(),
-            records: majority_collection(database, "event_worker_profiles"),
-            revisions: majority_collection(database, "event_worker_profile_revisions"),
+            records: majority_collection(database, PROFILES),
+            revisions: majority_collection(database, REVISIONS),
         }
     }
 }

@@ -96,6 +96,12 @@ impl MongoRegistrationCapacityStore {
         schema::ensure_collections(database, &[ADMISSIONS, SETTINGS]).await
     }
 
+    pub(in crate::store) async fn activation_prepared(db: &Database) -> Result<bool, StoreError> {
+        activation::read(&majority_collection(db, ADMISSIONS), None)
+            .await
+            .map_err(activation::Error::into_store_error)
+    }
+
     pub(in crate::store) async fn prepare_activation(
         db: &Database,
         initial: super::settings_defaults::InitialSettings,

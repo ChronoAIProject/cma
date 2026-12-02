@@ -79,7 +79,10 @@ pub(in crate::store) async fn inspect(database: &Database) -> Result<bool, Store
             "cursor":{"batchSize":64},"maxTimeMS":INVENTORY_MS,
         })
         .await
-        .map_err(|_| unavailable("inventory unavailable"))?;
+        .map_err(|error| {
+            crate::startup::Dependency::observe_bounded_startup_io(&error, false);
+            unavailable("inventory unavailable")
+        })?;
     let cursor = response
         .get_document("cursor")
         .map_err(|_| unavailable("inventory malformed"))?;

@@ -57,6 +57,15 @@ impl MongoDocumentStore {
             ),
         }
     }
+    pub(crate) async fn reclamation_prepared(
+        &self,
+        namespace: String,
+    ) -> Result<bool, DocumentError> {
+        super::reclamation_store::ReclamationStore::new(self.clone(), namespace)
+            .ready()
+            .await
+    }
+
     pub(crate) async fn prepare_reclamation(&self, namespace: String) -> Result<(), DocumentError> {
         super::reclamation_store::ReclamationStore::new(self.clone(), namespace)
             .enable_generations()

@@ -43,6 +43,7 @@ pub(crate) struct CreationOutcomes {
     config: CreationOutcomesConfig,
     records: Collection<Document>,
     coverage_held: bool,
+    pending_coverage_hold: bool,
     contain_documents: bool,
 }
 

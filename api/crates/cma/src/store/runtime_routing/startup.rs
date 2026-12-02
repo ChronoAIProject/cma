@@ -1,6 +1,15 @@
 use super::*;
 
 impl MongoRuntimeRouting {
+    pub(in crate::store) async fn cutover_prepared(
+        db: &Database,
+        deployment: &str,
+    ) -> Result<bool, String> {
+        Self::for_database(db, deployment, Arc::default())
+            .initialized()
+            .await
+    }
+
     pub(crate) async fn prepare_native_cutover(
         db: &Database,
         deployment: &str,

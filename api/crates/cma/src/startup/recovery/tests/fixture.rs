@@ -8,8 +8,6 @@ use mongodb::{
     Client, Database,
 };
 use std::process::Stdio;
-const NAME: &str =
-    "startup::recovery::tests::mongo::readyz_50k_reaches_200_while_reconciliation_is_held";
 pub(super) fn historical_sandbox(number: u32) -> Document {
     const AT: &str = "2020-01-01T00:00:00Z";
     let id = format!("sbx_fixture_{number:05}");
@@ -353,7 +351,8 @@ impl Fixture {
         )
         .await
         .unwrap();
-        let migration_db = startup_schema::provision(&db, &uri, count == 0).await;
+        let migration_db =
+            startup_schema::provision(&db, &uri, operator_uri.as_str(), count == 0).await;
         if count > 0 {
             crate::store::prepare_startup_floor_for_test(&db).await;
         }
@@ -404,25 +403,15 @@ impl Fixture {
             authority,
         );
         command
-            .args(["--exact", NAME, "--ignored", "--nocapture"])
+            .args([
+                "--exact",
+                startup_schema::READINESS_TEST,
+                "--ignored",
+                "--nocapture",
+            ])
             .env("RUST_MIN_STACK", "33554432")
             .env("CMA_E1_PROCESS_CHILD", "1");
         command
-    }
-
-    pub(super) fn launch_readiness_sample(
-        &self,
-        bind: &str,
-        inventory: &str,
-        authority: &str,
-    ) -> tokio::process::Child {
-        let Some(binary) = std::env::var_os("CMA_E1_PRODUCTION_BIN") else {
-            return self.launch(bind, inventory, authority);
-        };
-        self.configured_command(binary, bind, inventory, authority)
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap()
     }
 
     fn configured_command(

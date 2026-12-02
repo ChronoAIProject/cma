@@ -35,6 +35,7 @@ impl ControlPlaneComposition {
             standing.clone(),
         )
         .await?;
+        let verification = stores::verify_native_pool_schema(&stores, adapters.verification);
         let adapter = adapters.owned;
         let auth =
             credentials::authentication(config, &stores, &users, &activity, settings.clone())?
@@ -465,7 +466,7 @@ impl ControlPlaneComposition {
         );
         let router = binding_diagnostics::router(binding_diagnostics, router);
         Ok(Self {
-            provider_verification: adapters.verification,
+            provider_verification: verification,
             creation_outcomes,
             activity_worker,
             workers,

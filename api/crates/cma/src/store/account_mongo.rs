@@ -41,6 +41,9 @@ impl MongoAccountStores {
             &[crate::store::settings::SETTINGS],
         )
         .await?;
+        crate::store::migrations::startup_schema::verify_accounts(&database)
+            .await
+            .map_err(|error| StoreError::Unavailable(error.into()))?;
         Ok(Arc::new(Self {
             auth: Arc::new(MongoAuthStore::handles(
                 &database,

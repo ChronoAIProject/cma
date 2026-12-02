@@ -60,6 +60,15 @@ pub(super) async fn serve(
     };
     let mut composition = match composition {
         StartupComposition::ReleaseQuarantined(router) => {
+            let account_schema = during_startup(Some(&dependency), async {
+                crate::store::migrations::startup_schema::verify_accounts(&probe.database)
+                    .await
+                    .map_err(str::to_owned)
+            });
+            match finish_startup(gate, None, account_schema).await? {
+                Ok(()) => (),
+                Err(error) => return retry_if_temporary(Some(&dependency), gate, error),
+            }
             let app = with_request_context(with_cors(router, config.cors_origins.clone()));
             let mut openapi = OpenApi::default();
             let service = gate::Generation::new(openapi.protect(app), None, None, None);
