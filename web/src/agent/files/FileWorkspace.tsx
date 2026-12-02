@@ -9,7 +9,7 @@ import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
 import { homeFilePath } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   PREVIEW_BYTES,
   fileBase64,
@@ -81,7 +81,11 @@ export function FileWorkspace({
   const [notice, setNotice] = useState<string>();
   const { create, name, inputRef, setName, openCreation, clearCreation } = useFileCreation();
   const [confirm, setConfirm] = useState<
-    FileConfirmation & { readonly action: (currentFile?: AgentFileEntry) => void }
+    FileConfirmation &
+      (
+        | { readonly kind: 'discard'; readonly action: () => void }
+        | { readonly kind: 'delete'; readonly path: string; readonly folder: boolean }
+      )
   >();
   const lifetime = useRef<AbortController | undefined>(undefined);
   const previewRevision = useRef(0);
@@ -131,6 +135,12 @@ export function FileWorkspace({
     onDenied: handleDenied,
     onRuntimeUnavailable: dismissInteractive,
   });
+  const canWrite = active && !blocked;
+  const writeAllowed = useRef(canWrite);
+  useLayoutEffect(() => {
+    writeAllowed.current = canWrite;
+  }, [canWrite]);
+  if (!canWrite && confirm?.kind === 'delete') setConfirm(undefined);
   const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
   const imageMime = selected && imageType(selected.name);
   const imageSource =
@@ -183,7 +193,8 @@ export function FileWorkspace({
   const guardDraft = (action: () => void) => {
     if (mutation.current) return;
     touch();
-    if (dirty) setConfirm({ text: 'Discard the unsaved changes to this file?', action });
+    if (dirty)
+      setConfirm({ kind: 'discard', text: 'Discard the unsaved changes to this file?', action });
     else action();
   };
   const openFile = async (file: AgentFileEntry) => {
@@ -260,34 +271,39 @@ export function FileWorkspace({
     setError,
     beginDownload,
   });
-  const remove = (path: string, folder: boolean, opener: HTMLButtonElement) => {
-    if (blocked) return;
+  const requestDelete = (path: string, folder: boolean, opener: HTMLButtonElement) => {
+    if (!canWrite) return;
     setConfirm({
+      kind: 'delete',
+      path,
+      folder,
       opener,
       text: `Delete /home/${path}${folder ? ' and everything inside it' : ''}? This cannot be undone.`,
-      action: (currentFile) => {
-        const clearsSelection =
-          currentFile?.path === path ||
-          (folder && currentFile?.path.startsWith(`${path}/`) === true);
-        void run(async (signal) => {
-          await client.remove(agentId, path, folder, { signal });
-          if (signal.aborted) return;
-          if (clearsSelection) {
-            cancelPreview();
-            clearSelection();
-          }
-          const parent = path.split('/').slice(0, -1).join('/');
-          if (folder) {
-            setDirectory(parent);
-            setDirectories(
-              (current) =>
-                new Map([...current].filter(([k]) => k !== path && !k.startsWith(`${path}/`))),
-            );
-          }
-          setNotice('Deleted.');
-          await load(parent, signal);
-        });
-      },
+    });
+  };
+  const confirmDelete = (path: string, folder: boolean) => {
+    if (!canWrite) return;
+    const clearsSelection =
+      selected?.path === path || (folder && selected?.path.startsWith(`${path}/`) === true);
+    void run(async (signal) => {
+      // The command can start after the click that admitted it.
+      if (!writeAllowed.current) return;
+      await client.remove(agentId, path, folder, { signal });
+      if (signal.aborted) return;
+      if (clearsSelection) {
+        cancelPreview();
+        clearSelection();
+      }
+      const parent = path.split('/').slice(0, -1).join('/');
+      if (folder) {
+        setDirectory(parent);
+        setDirectories(
+          (current) =>
+            new Map([...current].filter(([k]) => k !== path && !k.startsWith(`${path}/`))),
+        );
+      }
+      setNotice('Deleted.');
+      await load(parent, signal);
     });
   };
   const createFile = () => {
@@ -392,7 +408,8 @@ export function FileWorkspace({
           onCancel: () => setConfirm(undefined),
           onConfirm: () => {
             setConfirm(undefined);
-            confirm?.action(selected);
+            if (confirm?.kind === 'delete') confirmDelete(confirm.path, confirm.folder);
+            else confirm?.action();
           },
         }}
         creation={
@@ -459,7 +476,7 @@ export function FileWorkspace({
           onSave={save}
           onReload={() => selected && guardDraft(() => void openFile(selected))}
           onDownload={() => selected && download(selected)}
-          onDelete={(event) => selected && remove(selected.path, false, event.currentTarget)}
+          onDelete={(event) => selected && requestDelete(selected.path, false, event.currentTarget)}
           onRename={rename}
           selectedNameRef={rename ? selectedNameRef : undefined}
         />
@@ -468,7 +485,7 @@ export function FileWorkspace({
         directory={directory}
         canDelete={!blocked}
         busy={busy}
-        onDelete={(event) => remove(directory, true, event.currentTarget)}
+        onDelete={(event) => requestDelete(directory, true, event.currentTarget)}
       />
     </FileExplorerFrame>
   );
