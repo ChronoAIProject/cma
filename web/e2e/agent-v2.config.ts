@@ -54,6 +54,7 @@ export default defineConfig({
     'agent-navigation-focus.check.ts',
     'assistant-avatar.check.ts',
     'agent-computer-close-focus.check.ts',
+    'usage-explanation.check.ts',
     'file-preview.check.ts',
     'file-rename.check.ts',
     'file-upload-recovery.check.ts',
