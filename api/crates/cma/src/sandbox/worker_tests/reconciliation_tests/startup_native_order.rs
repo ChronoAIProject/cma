@@ -332,14 +332,14 @@ impl FencedNativeStartup {
             boot_id: None,
             bound_at: at,
         });
-        Box::pin(Self::prepare(
+        Self::prepare(
             (sandbox, now, harness.policy),
             record_boot,
             refuse_status,
             None,
             released_image,
             ObservedMongoStore::open,
-        ))
+        )
         .await
     }
 
@@ -485,6 +485,26 @@ impl SandboxMaintenanceStore for ObservedMongoStore {
     }
 }
 
+// Native provider setup and Mongo reconciliation both keep large debug futures
+// alive. Build and drive those futures on a thread with room for both fixtures.
+fn run_native_startup_test<F>(test: impl FnOnce() -> F + Send + 'static)
+where
+    F: std::future::Future<Output = ()>,
+{
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(test());
+        })
+        .unwrap()
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
 // Timeouts bound a broken fixture; every ordering decision uses a gate/event.
 async fn until<T>(
     startup: &mut std::pin::Pin<&mut impl std::future::Future<Output = T>>,
@@ -498,58 +518,60 @@ async fn until<T>(
     }
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn startup_native_proof_status_and_durable_fence_keep_order_with_held_siblings() {
-    for record_boot in [false, true] {
-        let fixture = FencedNativeStartup::open(record_boot, false, None).await;
-        let startup = fixture.reconciler.initialize_before_workers(fixture.now);
-        tokio::pin!(startup);
-        until(&mut startup, fixture.control.status_entered.notified()).await;
-        until(&mut startup, fixture.control.siblings_started(7)).await;
-        fixture.control.assert_no_cleanup();
-        fixture.control.status_gate.add_permits(1);
-        until(&mut startup, fixture.control.fenced.notified()).await;
-        until(&mut startup, fixture.control.siblings_started(8)).await;
-        fixture.control.assert_no_cleanup();
-        fixture.assert_native_order(if record_boot {
-            "DURABLE_CAS"
-        } else {
-            "DURABLE_READ"
-        });
-        let stored = fixture
-            .store
-            .inner
-            .get_sandbox(&fixture.original.id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            stored.revision,
-            fixture.original.revision + u64::from(record_boot)
-        );
-        assert_eq!(
-            stored.runtime.as_ref().unwrap().boot_id.as_deref(),
-            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        );
-        fixture.control.other_gate.add_permits(8);
-        tokio::time::timeout(Duration::from_secs(10), startup)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
-        assert_eq!(fixture.control.cancelled.load(Ordering::SeqCst), 0);
-        assert!(fixture.control.cleanup.load(Ordering::SeqCst) > 0);
-        assert!(fixture
-            .control
-            .api
-            .lock()
-            .unwrap()
-            .calls
-            .iter()
-            .any(|(kind, _)| kind == "HOME_PHASE"));
-        fixture.drop_database().await;
-    }
+fn startup_native_proof_status_and_durable_fence_keep_order_with_held_siblings() {
+    run_native_startup_test(|| async {
+        for record_boot in [false, true] {
+            let fixture = FencedNativeStartup::open(record_boot, false, None).await;
+            let startup = fixture.reconciler.initialize_before_workers(fixture.now);
+            tokio::pin!(startup);
+            until(&mut startup, fixture.control.status_entered.notified()).await;
+            until(&mut startup, fixture.control.siblings_started(7)).await;
+            fixture.control.assert_no_cleanup();
+            fixture.control.status_gate.add_permits(1);
+            until(&mut startup, fixture.control.fenced.notified()).await;
+            until(&mut startup, fixture.control.siblings_started(8)).await;
+            fixture.control.assert_no_cleanup();
+            fixture.assert_native_order(if record_boot {
+                "DURABLE_CAS"
+            } else {
+                "DURABLE_READ"
+            });
+            let stored = fixture
+                .store
+                .inner
+                .get_sandbox(&fixture.original.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                stored.revision,
+                fixture.original.revision + u64::from(record_boot)
+            );
+            assert_eq!(
+                stored.runtime.as_ref().unwrap().boot_id.as_deref(),
+                Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+            );
+            fixture.control.other_gate.add_permits(8);
+            tokio::time::timeout(Duration::from_secs(10), startup)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
+            assert_eq!(fixture.control.cancelled.load(Ordering::SeqCst), 0);
+            assert!(fixture.control.cleanup.load(Ordering::SeqCst) > 0);
+            assert!(fixture
+                .control
+                .api
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .any(|(kind, _)| kind == "HOME_PHASE"));
+            fixture.drop_database().await;
+        }
+    });
 }
 
 #[path = "startup_native_pool_drift.rs"]
@@ -561,61 +583,63 @@ mod admitted_spec;
 #[path = "startup_native_conflict.rs"]
 mod conflicts;
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn startup_native_false_is_nonfatal_and_defers_cleanup_with_a_binding_hold() {
-    let fixture = FencedNativeStartup::open(false, true, None).await;
-    // A deliberately future caller floor makes the fresh provider observation
-    // stale for recovery. The production binding result is Ok(false), with no
-    // recovery mutation or invented success for the refused installation state.
-    let floor = SystemTime::now() + Duration::from_secs(3600);
-    let startup = fixture.reconciler.initialize_before_workers(floor);
-    tokio::pin!(startup);
-    until(&mut startup, fixture.control.status_entered.notified()).await;
-    until(&mut startup, fixture.control.siblings_started(7)).await;
-    fixture.control.status_gate.add_permits(2);
-    until(&mut startup, fixture.control.siblings_started(8)).await;
-    fixture.control.assert_no_cleanup();
-    {
-        let api = fixture.control.api.lock().unwrap();
-        assert_eq!(
-            api.calls
+fn startup_native_false_is_nonfatal_and_defers_cleanup_with_a_binding_hold() {
+    run_native_startup_test(|| async {
+        let fixture = FencedNativeStartup::open(false, true, None).await;
+        // A deliberately future caller floor makes the fresh provider observation
+        // stale for recovery. The production binding result is Ok(false), with no
+        // recovery mutation or invented success for the refused installation state.
+        let floor = SystemTime::now() + Duration::from_secs(3600);
+        let startup = fixture.reconciler.initialize_before_workers(floor);
+        tokio::pin!(startup);
+        until(&mut startup, fixture.control.status_entered.notified()).await;
+        until(&mut startup, fixture.control.siblings_started(7)).await;
+        fixture.control.status_gate.add_permits(2);
+        until(&mut startup, fixture.control.siblings_started(8)).await;
+        fixture.control.assert_no_cleanup();
+        {
+            let api = fixture.control.api.lock().unwrap();
+            assert_eq!(
+                api.calls
+                    .iter()
+                    .filter(|(kind, _)| kind == "STATUS_RETURN")
+                    .count(),
+                2
+            );
+            assert!(!api
+                .calls
                 .iter()
-                .filter(|(kind, _)| kind == "STATUS_RETURN")
-                .count(),
-            2
+                .any(|(kind, _)| matches!(kind.as_str(), "DURABLE_READ" | "DURABLE_CAS")));
+        }
+        assert_eq!(
+            fixture
+                .store
+                .inner
+                .get_sandbox(&fixture.original.id)
+                .await
+                .unwrap(),
+            Some(fixture.original.clone())
         );
-        assert!(!api
-            .calls
-            .iter()
-            .any(|(kind, _)| matches!(kind.as_str(), "DURABLE_READ" | "DURABLE_CAS")));
-    }
-    assert_eq!(
-        fixture
-            .store
-            .inner
-            .get_sandbox(&fixture.original.id)
+        fixture.control.other_gate.add_permits(8);
+        tokio::time::timeout(Duration::from_secs(10), startup)
             .await
-            .unwrap(),
-        Some(fixture.original.clone())
-    );
-    fixture.control.other_gate.add_permits(8);
-    tokio::time::timeout(Duration::from_secs(10), startup)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
-    assert_eq!(fixture.control.cancelled.load(Ordering::SeqCst), 0);
-    fixture.control.assert_no_cleanup();
-    assert!(fixture.reconciler.binding_is_held(&fixture.original.id));
-    assert_eq!(
-        fixture
-            .store
-            .inner
-            .get_sandbox(&fixture.original.id)
-            .await
-            .unwrap(),
-        Some(fixture.original.clone())
-    );
-    fixture.drop_database().await;
+            .unwrap()
+            .unwrap();
+        assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
+        assert_eq!(fixture.control.cancelled.load(Ordering::SeqCst), 0);
+        fixture.control.assert_no_cleanup();
+        assert!(fixture.reconciler.binding_is_held(&fixture.original.id));
+        assert_eq!(
+            fixture
+                .store
+                .inner
+                .get_sandbox(&fixture.original.id)
+                .await
+                .unwrap(),
+            Some(fixture.original.clone())
+        );
+        fixture.drop_database().await;
+    });
 }
