@@ -4,7 +4,7 @@ import {
   type StoredAttachment,
 } from '../agent/draftAttachments';
 import type { DraftAttachment } from '../agent/attachments';
-import { tabStorage } from './tabStorage';
+import { tabStorage } from './persisted';
 
 export const agentDraftPrefix = 'cma:agent-draft:';
 export const draftTextLimit = 256 * 1024;
