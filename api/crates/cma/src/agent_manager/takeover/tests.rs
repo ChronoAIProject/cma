@@ -9,6 +9,9 @@ use layer2_core::{
 };
 use std::sync::Mutex;
 
+#[path = "test_home.rs"]
+mod home;
+
 const ORIGINAL_BOOT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REPLACEMENT_BOOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -127,7 +130,7 @@ fn operation(
 fn prepared() -> (OperationContext, Sandbox) {
     let mut parent = crate::store::agent_access_fixtures::sandbox("prepared-takeover");
     parent.status = SandboxStatus::Provisioning;
-    let home = native_home(&parent.id);
+    let home = home::native_home(&parent.id);
     let claim = home.native_pool.as_ref().unwrap().claim.as_ref().unwrap();
     let ctx = operation(
         parent.id.clone(),
@@ -396,85 +399,76 @@ fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
     assert_eq!(anchor.runtime, replacement);
 }
 
-use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
+#[test]
+fn idle_reopen_matches_the_admitted_boot_and_current_home() {
+    use layer2_core::sandbox::{
+        RetainedReopenAccepted, RetainedReopenProof, RetainedReopenReceipt, SandboxHomeRecovery,
+        TypedFailure,
+    };
 
-fn native_home(id: &layer2_core::SandboxId) -> SandboxHome {
-    use layer3_adapter::agent_sandbox::*;
-    use layer3_adapter::{
-        HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
-        RUNTIME_CONTRACT_LABEL,
+    let (mut ctx, mut parent) = prepared();
+    let QuiescenceTarget::Allocation { allocation_id, .. } = &mut ctx.quiescence_target else {
+        panic!("expected retained allocation authority")
     };
-    let policy = HomeVolumePolicy {
-        mode: HomeVolumeMode::NativeVctFullHomeV2,
-        storage_class: "standard-rwo".into(),
-        capacity_gib: 8,
-        template_name: String::new(),
-        template_generation: String::new(),
-    };
-    let mut home = SandboxHome::reserve(id, policy.clone()).unwrap();
-    home.request.scope = Some(
-        HomeVolumeScope::from_authority(
-            "native-vct-empty-v1",
-            &["attachment-test", "default", "runtime"],
-        )
-        .unwrap(),
-    );
-    let request = NativePoolClaimRequest {
-        pool: NativePoolBinding {
-            spec: NativePoolSpec {
-                cold_canary: false,
-                image: RuntimeImage {
-                    uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
-                    labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
-                        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
-                        ("dev.chrono.cma.home-layout".into(), "2".into()),
-                    ]),
-                },
-                cpu_millis: 1000,
-                memory_mib: 2048,
-                home: policy,
-            },
-            pod_policy: NativePoolPodPolicy {
-                runtime_class: None,
-                service_account: "runtime".into(),
-                image_pull_secrets: vec![],
-                template_network_policy: None,
-                fs_group_change_policy: None,
-            },
-            name: "pool".into(),
-            uid: "pool-uid".into(),
-            template_name: "template".into(),
-            template_uid: "template-uid".into(),
-            config_sha256: "a".repeat(64),
-        },
-        home: home.request.clone(),
-        runtime_generation: 1,
-    };
-    let claim = NativePoolClaim {
-        request: request.clone(),
-        name: "claim".into(),
-        uid: "claim-uid".into(),
-        resource_version: "1".into(),
-        sandbox_name: Some("member".into()),
-    };
-    home.native_pool = Some(Box::new(SandboxNativePool {
-        request,
-        claim: Some(claim.clone()),
-        cleanup: None,
-        cleaned: false,
-    }));
-    home.bind(HomeVolumeReceipt {
-        native_authority: Some(Box::new(NativePoolHomeOrigin {
-            claim,
-            sandbox_uid: "sandbox-uid".into(),
-            pvc_uid: "pvc-uid".into(),
-        })),
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "home-member".into(),
-        storage_generation: "pvc-uid".into(),
-    })
+    *allocation_id = parent.id.to_string();
+    ctx.lease = ActiveOpLease::successor(
+        Some(&ctx.lease),
+        "retained-reopen".into(),
+        MajorOpKind::ReviveSandbox,
+        "manager".into(),
+        1_000,
+    )
     .unwrap();
-    home
+    parent.status = SandboxStatus::Reviving;
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+    let home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: home.identity().unwrap(),
+        source_generation: ctx.runtime_generation,
+        resume_pause: None,
+    }));
+    parent.revision = 2;
+    parent.validate().unwrap();
+
+    let mut receipt = RetainedReopenReceipt {
+        version: 1,
+        owner: parent.owner.clone(),
+        sandbox_id: parent.id.clone(),
+        expected_revision: 1,
+        key_sha256: "a".repeat(64),
+        snapshot_sha256: "b".repeat(64),
+        result_sha256: "c".repeat(64),
+        original_failure: TypedFailure {
+            class: "runtime_lost".into(),
+            detail: "fixture".into(),
+        },
+        proof: RetainedReopenProof {
+            expected_runtime: parent.runtime.clone().unwrap(),
+            observed_boot: ORIGINAL_BOOT.into(),
+            home_identity: home.identity().unwrap(),
+            provider_plan: serde_json::Value::Null,
+            provider_plan_sha256: "d".repeat(64),
+            histories: Vec::new(),
+        },
+        accepted: RetainedReopenAccepted {
+            operation_id: ctx.lease.op_id.clone(),
+            revision: 2,
+            accepted_at: parent.created_at.clone(),
+        },
+    };
+
+    let target = ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).unwrap();
+    assert_eq!(target.epoch, ctx.owner_epoch);
+    assert_eq!(target.runtime.boot_id, ORIGINAL_BOOT);
+    assert_eq!(target.runtime.home_identity, receipt.proof.home_identity);
+    receipt.proof.observed_boot = REPLACEMENT_BOOT.into();
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
+    parent.runtime = None;
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
 }

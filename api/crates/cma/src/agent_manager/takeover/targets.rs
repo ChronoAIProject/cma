@@ -4,7 +4,7 @@ use crate::sandbox::worker::fenced_timeout::{
 use layer2_core::{
     sandbox::{
         lifecycle::{MajorOpKind, OpExecPhase},
-        RuntimeBinding, Sandbox, SandboxStatus,
+        RetainedReopenReceipt, RuntimeBinding, Sandbox, SandboxStatus,
     },
     DeterministicKeyTree,
 };
@@ -38,6 +38,32 @@ impl ReceiverTarget {
             return None;
         }
         Self::allocated_receiver(ctx, binding, attachment)
+    }
+
+    pub(super) fn idle_reopen(
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        receipt: &RetainedReopenReceipt,
+    ) -> Option<Self> {
+        if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
+            || sandbox.status != SandboxStatus::Reviving
+            || sandbox.operation_lease() != Some(&ctx.lease)
+            || receipt.sandbox_id != ctx.sandbox_id
+            || receipt.owner != sandbox.owner
+            || receipt.accepted.operation_id != ctx.lease.op_id
+        {
+            return None;
+        }
+        let attachment = Self::allocated_home(ctx, sandbox, sandbox.id.as_str())?;
+        attachment.receipt.native_authority.as_ref()?;
+        let target = Self::allocated_receiver(ctx, sandbox.runtime.as_ref()?, attachment)?;
+        let admitted = &receipt.proof;
+        (target.handle.as_str() == admitted.expected_runtime.runtime_id
+            && target.runtime.generation == ctx.runtime_generation
+            && admitted.expected_runtime.provision_generation == Some(ctx.runtime_generation)
+            && target.runtime.home_identity == admitted.home_identity
+            && target.runtime.boot_id == admitted.observed_boot)
+            .then_some(target)
     }
 
     pub(super) fn image_update_original(

@@ -9,7 +9,7 @@ use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-        store::SandboxStoreError,
+        store::{SandboxStore, SandboxStoreError},
         Sandbox,
     },
     sandbox_shard_id,
@@ -54,6 +54,9 @@ impl MongoOperationGrant {
                 .read_rollback_create(ctx)
                 .await?
                 .and_then(|(parent, _)| ReceiverTarget::allocated_operation(ctx, &parent)),
+            (QuiescenceTarget::Allocation { .. }, MajorOpKind::ReviveSandbox, _) => {
+                self.observe_idle_reopen(ctx).await?
+            }
             (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage, _) => {
                 return self.observe_image_update(scope, ctx, until).await;
             }
@@ -68,6 +71,31 @@ impl MongoOperationGrant {
                 until,
             })
         }))
+    }
+
+    async fn observe_idle_reopen(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<ReceiverTarget>, SandboxStoreError> {
+        let Some(receipt) = self.store.retained_reopen_receipt(&ctx.sandbox_id).await? else {
+            return Ok(None);
+        };
+        let Some(parent) = self.store.get_sandbox(&ctx.sandbox_id).await? else {
+            return Ok(None);
+        };
+        let target = ReceiverTarget::idle_reopen(ctx, &parent, &receipt);
+        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
+        if target.is_none()
+            || self
+                .store
+                .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
+                .await?
+                .as_ref()
+                != Some(ctx)
+        {
+            return Ok(None);
+        }
+        Ok(target)
     }
 
     async fn observe_image_update(
