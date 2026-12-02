@@ -21,7 +21,8 @@ import {
   IconPauseOutline16,
 } from '../ui/icons';
 import { TreeRow } from './TreeRow';
-import { NavigationTree } from './NavigationTree';
+import { ShellTree, experimentalNavigationTree } from './navigationTreeSpike';
+import { routePath } from '../routing/routes';
 import { agentActions, sandboxActions, workspaceActions } from './treeActions';
 import { actionTargetContext, sandboxTreeActionLabels } from './treeActionLabels';
 import { CreationBadge, useTreeCreation } from './treeCreation';
@@ -201,6 +202,24 @@ export function Tree({
         groups.map((group) => {
           const groupNode = `group:${group.id}`;
           const expanded = !collapsed.has(groupNode);
+          const expandedKeys = experimentalNavigationTree
+            ? new Set(
+                group.items
+                  .flatMap(({ sandbox, workspaces }) => [
+                    `sandbox:${sandbox.id}`,
+                    ...workspaces.map(({ id }) => `workspace:${id}`),
+                  ])
+                  .filter((key) => !collapsed.has(key)),
+              )
+            : undefined;
+          const selectedKey =
+            route.kind === 'agent'
+              ? `agent:${route.agentId}`
+              : route.kind === 'workspace'
+                ? `workspace:${route.workspaceId}`
+                : route.kind === 'sandbox'
+                  ? `sandbox:${route.sandboxId}`
+                  : undefined;
           return (
             <section
               className="resource-tree__section"
@@ -221,7 +240,13 @@ export function Tree({
               </button>
               <div id={`${groupId}-${group.id}`} hidden={!expanded}>
                 {expanded ? (
-                  <NavigationTree aria-label={`${group.label} sandboxes`}>
+                  <ShellTree
+                    aria-label={`${group.label} sandboxes`}
+                    expandedKeys={expandedKeys}
+                    onExpandedChange={toggle}
+                    selectedKey={selectedKey}
+                    selectedRoute={routePath(route)}
+                  >
                     {group.items.map(({ sandbox, workspaces }) => {
                       const sandboxBusy = lifecycleBusy || busySandboxIds?.has(sandbox.id) === true;
                       const originalWorkspaces =
@@ -236,209 +261,185 @@ export function Tree({
                       const parked = sandboxHasParkedRuntimeUpdate(sandbox);
                       const paused = presentation.status === 'paused';
                       return (
-                        <div className="resource-tree__branch" key={sandbox.id}>
-                          <TreeRow
-                            nodeId={sandboxNode}
-                            level={1}
-                            label={sandbox.name}
-                            actionTargetLabel={actionLabels?.sandboxes.get(sandbox.id)}
-                            icon={<IconDataOutline16 />}
-                            route={{ kind: 'sandbox', sandboxId: sandbox.id }}
-                            selected={route.kind === 'sandbox' && route.sandboxId === sandbox.id}
-                            expanded={childrenAvailable ? sandboxExpanded : undefined}
-                            controlsId={childrenAvailable ? sandboxChildrenId : undefined}
-                            reviving={
-                              presentation.status === 'reviving' &&
-                              presentation.group === 'changing'
-                            }
-                            meta={
-                              <>
-                                <span className="tree-row__state" data-tone={presentation.tone}>
-                                  {/* A stale status draws no dot: it may no longer be true. */}
-                                  {refreshError === undefined ? toneDot(presentation.tone) : null}
-                                  {presentation.label}
+                        <TreeRow
+                          key={sandbox.id}
+                          nodeId={sandboxNode}
+                          level={1}
+                          label={sandbox.name}
+                          actionTargetLabel={actionLabels?.sandboxes.get(sandbox.id)}
+                          icon={<IconDataOutline16 />}
+                          route={{ kind: 'sandbox', sandboxId: sandbox.id }}
+                          selected={route.kind === 'sandbox' && route.sandboxId === sandbox.id}
+                          expanded={childrenAvailable ? sandboxExpanded : undefined}
+                          controlsId={childrenAvailable ? sandboxChildrenId : undefined}
+                          reviving={
+                            presentation.status === 'reviving' && presentation.group === 'changing'
+                          }
+                          meta={
+                            <>
+                              <span className="tree-row__state" data-tone={presentation.tone}>
+                                {/* A stale status draws no dot: it may no longer be true. */}
+                                {refreshError === undefined ? toneDot(presentation.tone) : null}
+                                {presentation.label}
+                              </span>
+                              <TreeFactsSummary
+                                channelFacts={channelFacts}
+                                facts={facts}
+                                ids={originalWorkspaces
+                                  .filter((workspace) => workspace.status !== 'removed')
+                                  .flatMap((workspace) =>
+                                    workspace.agents
+                                      .filter((agent) => agent.status !== 'deleted')
+                                      .map((agent) => agent.id),
+                                  )}
+                              />
+                              {paused ? (
+                                <span
+                                  className="tree-row__paused"
+                                  role="img"
+                                  aria-label="Sandbox paused"
+                                  title="Sandbox paused"
+                                >
+                                  <IconPauseOutline16 />
                                 </span>
-                                <TreeFactsSummary
-                                  channelFacts={channelFacts}
-                                  facts={facts}
-                                  ids={originalWorkspaces
-                                    .filter((workspace) => workspace.status !== 'removed')
-                                    .flatMap((workspace) =>
-                                      workspace.agents
-                                        .filter((agent) => agent.status !== 'deleted')
-                                        .map((agent) => agent.id),
-                                    )}
-                                />
-                                {paused ? (
-                                  <span
-                                    className="tree-row__paused"
-                                    role="img"
-                                    aria-label="Sandbox paused"
-                                    title="Sandbox paused"
-                                  >
-                                    <IconPauseOutline16 />
-                                  </span>
-                                ) : undefined}
-                              </>
-                            }
-                            actions={sandboxActions(
-                              sandbox,
-                              permissions,
-                              refreshError !== undefined,
-                              lifecycleBusy,
-                              busySandboxIds?.has(sandbox.id) === true,
-                            )}
-                            onNavigate={onNavigate}
-                            onToggle={childrenAvailable ? () => toggle(sandboxNode) : undefined}
-                            onAction={(kind) =>
-                              kind === 'new_agent'
-                                ? onAction({ kind, sandboxId: sandbox.id })
-                                : onAction({
-                                    kind: kind as
-                                      | 'new_workspace'
-                                      | 'pause_sandbox'
-                                      | 'revive_sandbox'
-                                      | 'delete_sandbox',
-                                    sandboxId: sandbox.id,
-                                  })
-                            }
-                          />
-                          {childrenAvailable ? (
-                            <div id={sandboxChildrenId} hidden={!sandboxExpanded}>
-                              {sandboxExpanded ? (
-                                <div role="group">
-                                  {workspaces
-                                    .filter((workspace) => workspace.status !== 'removed')
-                                    .map((workspace) => {
-                                      const workspaceNode = `workspace:${workspace.id}`;
-                                      const workspaceChildrenId = treeChildrenId(
-                                        groupId,
-                                        'workspace',
-                                        workspace.id,
-                                      );
-                                      const workspaceReady = workspace.status === 'ready';
-                                      const workspaceFailed = workspace.status === 'failed';
-                                      const workspaceLabel = workspace.path || workspace.name;
-                                      const workspaceActionTarget = actionLabels?.workspaces.get(
-                                        workspace.id,
-                                      );
-                                      const workspaceExpanded =
-                                        workspaceReady && !collapsed.has(workspaceNode);
-                                      return (
-                                        <div className="resource-tree__branch" key={workspace.id}>
-                                          <TreeRow
-                                            nodeId={workspaceNode}
-                                            parentId={sandboxNode}
-                                            level={2}
-                                            route={
-                                              workspaceFailed
-                                                ? { kind: 'workspace', workspaceId: workspace.id }
-                                                : undefined
-                                            }
-                                            selected={
-                                              workspaceFailed &&
-                                              route.kind === 'workspace' &&
-                                              route.workspaceId === workspace.id
-                                            }
-                                            label={workspaceLabel}
-                                            actionTargetLabel={workspaceActionTarget}
-                                            disambiguationContext={actionTargetContext(
-                                              workspaceLabel,
-                                              workspaceActionTarget,
-                                            )}
-                                            icon={
-                                              workspace.source.type === 'git_repository' ? (
-                                                <IconBranchOutline16 />
-                                              ) : (
-                                                <IconFolderOpenOutline16 />
-                                              )
-                                            }
-                                            meta={
-                                              <>
-                                                {parked &&
-                                                !['failed', 'removed', 'removing'].includes(
-                                                  workspace.status,
-                                                )
-                                                  ? presentation.label
-                                                  : statusLabel(
-                                                      sandboxChildStatus(sandbox, workspace.status),
-                                                    )}
-                                                <TreeFactsSummary
-                                                  channelFacts={channelFacts}
-                                                  facts={facts}
-                                                  ids={(
-                                                    originalWorkspaces.find(
-                                                      (value) => value.id === workspace.id,
-                                                    )?.agents ?? []
-                                                  )
-                                                    .filter((agent) => agent.status !== 'deleted')
-                                                    .map((agent) => agent.id)}
-                                                />
-                                              </>
-                                            }
-                                            expanded={
-                                              workspaceReady ? workspaceExpanded : undefined
-                                            }
-                                            controlsId={
-                                              workspaceReady ? workspaceChildrenId : undefined
-                                            }
-                                            actions={workspaceActions(
-                                              workspace,
-                                              permissions,
-                                              sandboxBusy,
-                                              runtimeAvailable,
-                                              sandbox,
-                                              refreshError !== undefined,
-                                            )}
-                                            onNavigate={onNavigate}
-                                            onToggle={
-                                              workspaceReady
-                                                ? () => toggle(workspaceNode)
-                                                : undefined
-                                            }
-                                            onAction={(kind) =>
-                                              kind === 'new_agent'
-                                                ? onAction({
-                                                    kind,
-                                                    workspaceId: workspace.id,
-                                                    workspaceLabel:
-                                                      workspace.name || workspace.path,
-                                                  })
-                                                : onAction({
-                                                    kind: 'remove_workspace',
-                                                    workspaceId: workspace.id,
-                                                  })
-                                            }
+                              ) : undefined}
+                            </>
+                          }
+                          actions={sandboxActions(
+                            sandbox,
+                            permissions,
+                            refreshError !== undefined,
+                            lifecycleBusy,
+                            busySandboxIds?.has(sandbox.id) === true,
+                          )}
+                          onNavigate={onNavigate}
+                          onToggle={childrenAvailable ? () => toggle(sandboxNode) : undefined}
+                          onAction={(kind) =>
+                            kind === 'new_agent'
+                              ? onAction({ kind, sandboxId: sandbox.id })
+                              : onAction({
+                                  kind: kind as
+                                    | 'new_workspace'
+                                    | 'pause_sandbox'
+                                    | 'revive_sandbox'
+                                    | 'delete_sandbox',
+                                  sandboxId: sandbox.id,
+                                })
+                          }
+                        >
+                          {childrenAvailable
+                            ? workspaces
+                                .filter((workspace) => workspace.status !== 'removed')
+                                .map((workspace) => {
+                                  const workspaceNode = `workspace:${workspace.id}`;
+                                  const workspaceChildrenId = treeChildrenId(
+                                    groupId,
+                                    'workspace',
+                                    workspace.id,
+                                  );
+                                  const workspaceReady = workspace.status === 'ready';
+                                  const workspaceFailed = workspace.status === 'failed';
+                                  const workspaceLabel = workspace.path || workspace.name;
+                                  const workspaceActionTarget = actionLabels?.workspaces.get(
+                                    workspace.id,
+                                  );
+                                  const workspaceExpanded =
+                                    workspaceReady && !collapsed.has(workspaceNode);
+                                  return (
+                                    <TreeRow
+                                      key={workspace.id}
+                                      nodeId={workspaceNode}
+                                      parentId={sandboxNode}
+                                      level={2}
+                                      route={
+                                        workspaceFailed
+                                          ? { kind: 'workspace', workspaceId: workspace.id }
+                                          : undefined
+                                      }
+                                      selected={
+                                        workspaceFailed &&
+                                        route.kind === 'workspace' &&
+                                        route.workspaceId === workspace.id
+                                      }
+                                      label={workspaceLabel}
+                                      actionTargetLabel={workspaceActionTarget}
+                                      disambiguationContext={actionTargetContext(
+                                        workspaceLabel,
+                                        workspaceActionTarget,
+                                      )}
+                                      icon={
+                                        workspace.source.type === 'git_repository' ? (
+                                          <IconBranchOutline16 />
+                                        ) : (
+                                          <IconFolderOpenOutline16 />
+                                        )
+                                      }
+                                      meta={
+                                        <>
+                                          {parked &&
+                                          !['failed', 'removed', 'removing'].includes(
+                                            workspace.status,
+                                          )
+                                            ? presentation.label
+                                            : statusLabel(
+                                                sandboxChildStatus(sandbox, workspace.status),
+                                              )}
+                                          <TreeFactsSummary
+                                            channelFacts={channelFacts}
+                                            facts={facts}
+                                            ids={(
+                                              originalWorkspaces.find(
+                                                (value) => value.id === workspace.id,
+                                              )?.agents ?? []
+                                            )
+                                              .filter((agent) => agent.status !== 'deleted')
+                                              .map((agent) => agent.id)}
                                           />
-                                          {workspaceReady ? (
-                                            <div
-                                              id={workspaceChildrenId}
-                                              hidden={!workspaceExpanded}
-                                            >
-                                              {workspaceExpanded ? (
-                                                <div role="group">
-                                                  {workspace.agents
-                                                    .filter((agent) => agent.status !== 'deleted')
-                                                    .map((agent) =>
-                                                      renderAgentRow(
-                                                        sandbox,
-                                                        workspaceNode,
-                                                        agent,
-                                                        { sandboxBusy, parked, paused },
-                                                      ),
-                                                    )}
-                                                </div>
-                                              ) : null}
-                                            </div>
-                                          ) : null}
-                                        </div>
-                                      );
-                                    })}
-                                </div>
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </div>
+                                        </>
+                                      }
+                                      expanded={workspaceReady ? workspaceExpanded : undefined}
+                                      controlsId={workspaceReady ? workspaceChildrenId : undefined}
+                                      actions={workspaceActions(
+                                        workspace,
+                                        permissions,
+                                        sandboxBusy,
+                                        runtimeAvailable,
+                                        sandbox,
+                                        refreshError !== undefined,
+                                      )}
+                                      onNavigate={onNavigate}
+                                      onToggle={
+                                        workspaceReady ? () => toggle(workspaceNode) : undefined
+                                      }
+                                      onAction={(kind) =>
+                                        kind === 'new_agent'
+                                          ? onAction({
+                                              kind,
+                                              workspaceId: workspace.id,
+                                              workspaceLabel: workspace.name || workspace.path,
+                                            })
+                                          : onAction({
+                                              kind: 'remove_workspace',
+                                              workspaceId: workspace.id,
+                                            })
+                                      }
+                                    >
+                                      {workspaceReady
+                                        ? workspace.agents
+                                            .filter((agent) => agent.status !== 'deleted')
+                                            .map((agent) =>
+                                              renderAgentRow(sandbox, workspaceNode, agent, {
+                                                sandboxBusy,
+                                                parked,
+                                                paused,
+                                              }),
+                                            )
+                                        : undefined}
+                                    </TreeRow>
+                                  );
+                                })
+                            : undefined}
+                        </TreeRow>
                       );
                     })}
                     {group.items.length === 0 ? (
@@ -448,7 +449,7 @@ export function Tree({
                           : sandboxFilterEmpty(statusFilter)}
                       </p>
                     ) : null}
-                  </NavigationTree>
+                  </ShellTree>
                 ) : null}
               </div>
             </section>

@@ -53,6 +53,7 @@ export default defineConfig({
     'agent-recovery-consistency.check.ts',
     'agent-navigation-focus.check.ts',
     'agent-tree-keyboard.check.ts',
+    'navigation-tree-spike.check.ts',
     'assistant-avatar.check.ts',
     'agent-computer-close-focus.check.ts',
     'file-preview.check.ts',
