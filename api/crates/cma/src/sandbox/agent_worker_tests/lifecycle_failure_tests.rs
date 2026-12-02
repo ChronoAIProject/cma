@@ -40,6 +40,7 @@ fn startup_runner(
     store: Arc<fixture::Store>,
     coordinator: Arc<OwnershipCoordinator>,
 ) -> Arc<AgentWorker> {
+    h.backend.record_receiver_observations();
     let worker = runner(h, store, Some(coordinator));
     install_memory_startup(&worker, h.store.clone());
     worker
@@ -137,8 +138,8 @@ async fn authority_cancellation_retains_claim_without_inventing_execution_or_rep
         placement_revision: 1,
     };
     let candidate = ScopedCandidate {
-        id: target.agent_id,
-        sandbox_id: target.sandbox_id,
+        id: target.agent_id.clone(),
+        sandbox_id: target.sandbox_id.clone(),
         shard_id,
         placement_revision: scope.placement_revision,
     };
@@ -148,11 +149,17 @@ async fn authority_cancellation_retains_claim_without_inventing_execution_or_rep
     let mut claimed = None;
     let error = authority
         .run(async {
-            claimed = h
+            let claim = h
                 .store
                 .claim_in(&scope, &candidate, now, None)
                 .await
-                .unwrap_or_else(|error| panic!("startup claim failed: {}", error.store_error));
+                .unwrap_or_else(|error| panic!("startup claim failed: {}", error.store_error))
+                .expect("the original owner can claim startup");
+            assert_eq!(
+                h.store.startup_custody(&claim, None).await.unwrap(),
+                Some(claim.lease.clone())
+            );
+            claimed = Some(claim);
             authority.revoke();
             std::future::pending::<()>().await;
         })
@@ -163,8 +170,6 @@ async fn authority_cancellation_retains_claim_without_inventing_execution_or_rep
     assert_eq!(failure.observation.cause_class, CauseClass::OwnershipStale);
     assert_eq!(failure.into_compatibility(), SandboxStoreError::Conflict);
     let claimed = claimed.expect("cancellation followed the committed claim");
-    let lease = h.store.startup_custody(&claimed, None).await.unwrap();
-    assert_eq!(lease.as_ref(), Some(&claimed.lease));
     let lease = &claimed.lease;
     assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
     assert_eq!(lease.phase, OpExecPhase::Executing);
@@ -179,10 +184,36 @@ async fn authority_cancellation_retains_claim_without_inventing_execution_or_rep
     assert_eq!(lease.originating_fence(), lease.op_fence);
     assert_eq!(lease.owner_member, scope.member_instance_id);
     assert_eq!(claimed.receiver_epoch, Some(authority.token.epoch));
-    assert!(matches!(
-        h.store.claim_in(&scope, &candidate, now, None).await,
-        Ok(None)
-    ));
+    owner
+        .handoff(&authority, authority.revoke_transports())
+        .await
+        .unwrap();
+    let successor = owner.acquire_target(&target).await.unwrap().unwrap();
+    assert!(successor.token.epoch > authority.token.epoch);
+    successor
+        .run(async {
+            assert!(matches!(
+                h.store.claim_in(&scope, &candidate, now, None).await,
+                Ok(None)
+            ));
+
+            // At expiry the successor can take over the same numbered operation.
+            let expiry = SystemTime::UNIX_EPOCH
+                + Duration::from_millis(u64::try_from(lease.lease_until_ms).unwrap());
+            let recovered = h
+                .store
+                .claim_in(&scope, &candidate, expiry, None)
+                .await
+                .unwrap_or_else(|error| panic!("startup takeover failed: {}", error.store_error))
+                .expect("the cancelled attempt's original lease must remain recoverable");
+            assert_eq!(
+                recovered.lease,
+                lease.reacquire_expired(lease.lease_until_ms).unwrap()
+            );
+            assert_eq!(recovered.receiver_epoch, Some(successor.token.epoch));
+        })
+        .await
+        .unwrap();
     assert_eq!(h.stored(&agent.id).await, agent);
     assert_eq!(h.backend.requests().await, before);
 }
@@ -242,9 +273,9 @@ async fn claim_failure_keeps_original_error_and_has_no_effects() {
 #[tokio::test]
 async fn post_work_and_continuation_read_failures_keep_inner_origin() {
     for pacing in [false, true] {
-        let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-        h.now = SystemTime::now();
+        let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         let agent = h.admit("observed-read", vec![]).await;
+        let now = SystemTime::now();
         let store = fixture::Store::new(h.store.clone());
         let (ownership, coordinator) = owner_with_pacing(pacing).await;
         ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
@@ -256,7 +287,7 @@ async fn post_work_and_continuation_read_failures_keep_inner_origin() {
         store.fail("get_agent", 3, unavailable.clone());
         let work = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
         let failure = worker
-            .run_scheduled_observed(&agent.id, h.now, &work)
+            .run_scheduled_observed(&agent.id, now, &work)
             .await
             .unwrap_err();
         assert_eq!(failure.observation.origin, Origin::PostWorkRead);
@@ -290,7 +321,7 @@ async fn post_work_and_continuation_read_failures_keep_inner_origin() {
         let continuation = LifecycleAttempt::new(Phase::Execution, Some(&agent.id))
             .with_workspace_wait_revision(agent.revision);
         let failure = worker
-            .run_scheduled_observed(&agent.id, h.now, &continuation)
+            .run_scheduled_observed(&agent.id, now, &continuation)
             .await
             .unwrap_err();
         assert_eq!(failure.observation.origin, Origin::ContinuationRead);
@@ -316,7 +347,12 @@ async fn post_work_and_continuation_read_failures_keep_inner_origin() {
     }
 }
 
-async fn assert_unpublished_open(h: &Harness, store: &fixture::Store, agent: &Agent) {
+async fn assert_unpublished_open(
+    h: &Harness,
+    store: &fixture::Store,
+    agent: &Agent,
+    coordinator: &OwnershipCoordinator,
+) {
     let claim = store
         .observed_startup
         .lock()
@@ -324,10 +360,17 @@ async fn assert_unpublished_open(h: &Harness, store: &fixture::Store, agent: &Ag
         .clone()
         .expect("the real scoped store granted a startup claim");
     assert_eq!(claim.agent, *agent);
-    assert_eq!(
-        h.store.startup_custody(&claim, None).await.unwrap(),
-        Some(claim.lease.clone())
-    );
+    let authority = coordinator.acquire(&agent.id).await.unwrap().unwrap();
+    assert_eq!(claim.receiver_epoch, Some(authority.token.epoch));
+    authority
+        .run(async {
+            assert_eq!(
+                h.store.startup_custody(&claim, None).await.unwrap(),
+                Some(claim.lease.clone())
+            );
+        })
+        .await
+        .unwrap();
     let opens = h.backend.open_agent_complete_observations();
     let [open] = opens.as_slice() else {
         panic!(
@@ -354,15 +397,16 @@ async fn execute_failure_keeps_claim_and_is_not_relabelled_by_outer_ownership() 
     let (h, ownership, coordinator) =
         Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = h.admit("observed-execute", vec![]).await;
+    let now = SystemTime::now();
     ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     let store = fixture::Store::new(h.store.clone());
     // An uncertain Ready write must leave the original numbered Open recoverable.
     let error = SandboxStoreError::Unavailable("unknown commit".into());
     store.fail("commit_agent_work", 1, error.clone());
-    let worker = startup_runner(&h, store.clone(), coordinator);
+    let worker = startup_runner(&h, store.clone(), coordinator.clone());
     let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
     let failure = worker
-        .run_scheduled_observed(&agent.id, h.now, &attempt)
+        .run_scheduled_observed(&agent.id, now, &attempt)
         .await
         .unwrap_err();
     assert_eq!(failure.observation.origin, Origin::Execute);
@@ -375,7 +419,7 @@ async fn execute_failure_keeps_claim_and_is_not_relabelled_by_outer_ownership() 
         store.calls.lock().unwrap().get("commit_agent_work"),
         Some(&1)
     );
-    assert_unpublished_open(&h, &store, &agent).await;
+    assert_unpublished_open(&h, &store, &agent, &coordinator).await;
 }
 
 #[tokio::test]
@@ -385,6 +429,7 @@ async fn sequential_claim_failure_retains_admission_context_and_prior_committed_
     let (h, ownership, coordinator) =
         Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = h.admit("observed-continuation", vec![]).await;
+    let now = SystemTime::now();
     ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     let store = fixture::Store::new(h.store.clone());
     let worker = startup_runner(&h, store.clone(), coordinator);
@@ -393,7 +438,7 @@ async fn sequential_claim_failure_retains_admission_context_and_prior_committed_
     let initial = attempt.terminated(false);
     assert_eq!(
         worker
-            .run_scheduled_outcome(&agent.id, h.now, &attempt)
+            .run_scheduled_outcome(&agent.id, now, &attempt)
             .await
             .unwrap(),
         ScheduleOutcome::Completed
@@ -411,14 +456,14 @@ async fn sequential_claim_failure_retains_admission_context_and_prior_committed_
 
     assert_eq!(
         worker
-            .run_scheduled_outcome(&agent.id, h.now, &attempt)
+            .run_scheduled_outcome(&agent.id, now, &attempt)
             .await
             .unwrap(),
         ScheduleOutcome::WorkspaceWaitRetrySuperseded
     );
     store.fail("claim_agent_work", 3, SandboxStoreError::Conflict);
     let failure = worker
-        .run_scheduled_observed(&agent.id, h.now, &attempt)
+        .run_scheduled_observed(&agent.id, now, &attempt)
         .await
         .unwrap_err();
     assert_eq!(failure.observation.attempt_id, initial.attempt_id);
@@ -443,8 +488,7 @@ async fn sequential_claim_failure_retains_admission_context_and_prior_committed_
 
 #[tokio::test(start_paused = true)]
 async fn slow_observations_do_not_consume_the_healthy_discovery_budget() {
-    let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    h.now = SystemTime::now();
+    let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let (ownership, coordinator) = owner_with_pacing(true).await;
     let store = fixture::Store::new(h.store.clone());
     let worker = startup_runner(&h, store.clone(), coordinator.clone());
@@ -475,9 +519,10 @@ async fn slow_observations_do_not_consume_the_healthy_discovery_budget() {
     for auth in &owned {
         assert!(coordinator.handoff_background(auth).await.is_err());
     }
+    let now = SystemTime::now();
     let due = crate::worker_supervision::discover(
         None,
-        worker.due_work_in(h.now, 200, &scope),
+        worker.due_work_in(now, 200, &scope),
         SandboxStoreError::Unavailable("discovery deadline".into()),
     )
     .await;
@@ -492,10 +537,10 @@ async fn slow_observations_do_not_consume_the_healthy_discovery_budget() {
 
 #[tokio::test]
 async fn paced_prefix_does_not_consume_the_discovery_limit() {
-    let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    h.now = SystemTime::now();
+    let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let first = h.admit("first-candidate", vec![]).await;
     let second = h.admit("second-candidate", vec![]).await;
+    let now = SystemTime::now();
     let (ownership, coordinator) = owner_with_pacing(true).await;
     for agent in [&first, &second] {
         ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
@@ -509,12 +554,12 @@ async fn paced_prefix_does_not_consume_the_discovery_limit() {
     };
     let store = fixture::Store::new(h.store.clone());
     let worker = startup_runner(&h, store.clone(), coordinator.clone());
-    let candidates = worker.due_work_in(h.now, 4, &scope).await.unwrap();
+    let candidates = worker.due_work_in(now, 4, &scope).await.unwrap();
     let [prefix, next] = candidates.as_slice() else {
         panic!("expected the two admitted startup candidates: {candidates:?}");
     };
     assert_eq!(
-        worker.due_work_in(h.now, 1, &scope).await.unwrap(),
+        worker.due_work_in(now, 1, &scope).await.unwrap(),
         vec![prefix.clone()]
     );
     let target = AgentPlacementTarget {
@@ -528,7 +573,7 @@ async fn paced_prefix_does_not_consume_the_discovery_limit() {
     // A fresh cursor must exclude the held prefix before it spends the page budget.
     let worker = startup_runner(&h, store, coordinator.clone());
     assert_eq!(
-        worker.due_work_in(h.now, 1, &scope).await.unwrap(),
+        worker.due_work_in(now, 1, &scope).await.unwrap(),
         vec![next.clone()]
     );
 }
@@ -542,16 +587,14 @@ async fn single_attempt_diagnostics_preserve_claim_and_exhausted_publication_con
         let (h, ownership, coordinator) =
             Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
         let agent = h.admit("diagnostic-attempt", vec![]).await;
+        let now = SystemTime::now();
         ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
         let store = fixture::Store::new(h.store.clone());
         // The numbered worker gives Ready publication one write per run.
         store.fail(method, 1, SandboxStoreError::Conflict);
         let requests = h.backend.requests().await;
-        let worker = startup_runner(&h, store.clone(), coordinator);
-        let failure = worker
-            .run_one_diagnostic(&agent.id, h.now)
-            .await
-            .unwrap_err();
+        let worker = startup_runner(&h, store.clone(), coordinator.clone());
+        let failure = worker.run_one_diagnostic(&agent.id, now).await.unwrap_err();
         assert_eq!(failure.observation.origin, origin);
         assert_eq!(failure.observation.cause_class, CauseClass::StoreConflict);
         assert_eq!(failure.into_compatibility(), SandboxStoreError::Conflict);
@@ -564,7 +607,7 @@ async fn single_attempt_diagnostics_preserve_claim_and_exhausted_publication_con
                 store.calls.lock().unwrap().get("commit_agent_work"),
                 Some(&1)
             );
-            assert_unpublished_open(&h, &store, &agent).await;
+            assert_unpublished_open(&h, &store, &agent, &coordinator).await;
         } else {
             assert!(!store
                 .calls

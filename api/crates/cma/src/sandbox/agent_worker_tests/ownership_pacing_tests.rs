@@ -86,10 +86,11 @@ async fn runner<S: FixtureStore>(
 #[tokio::test]
 async fn paced_discovery_and_stale_queue_preserve_unclaimed_work_and_healthy_peers() {
     for enabled in [false, true] {
-        let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-        h.now = SystemTime::now();
+        let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+        h.backend.record_receiver_observations();
         let agent = h.admit("paced-agent", vec![]).await;
         let healthy = h.admit("healthy-agent", vec![]).await;
+        let now = SystemTime::now();
         let (worker, coordinator, _) = runner(&h, &agent, &[&healthy], enabled, true).await;
         h.registry.install_ownership(coordinator.clone());
         install_memory_startup(&worker, h.store.clone());
@@ -101,18 +102,18 @@ async fn paced_discovery_and_stale_queue_preserve_unclaimed_work_and_healthy_pee
             placement_revision: 1,
         };
         let before = h.backend.requests().await.len();
-        let due = worker.due_work_in(h.now, 100, &scope).await.unwrap();
+        let due = worker.due_work_in(now, 100, &scope).await.unwrap();
         assert_eq!(
             due.iter().any(|candidate| candidate.id == agent.id),
             !enabled
         );
         assert!(due.iter().any(|candidate| candidate.id == healthy.id));
-        assert!(!worker.run_scheduled(&agent.id, h.now).await.unwrap());
+        assert!(!worker.run_scheduled(&agent.id, now).await.unwrap());
         assert_eq!(h.stored(&agent.id).await, agent);
         assert_eq!(h.backend.requests().await.len(), before);
         assert!(h.backend.open_agent_complete_observations().is_empty());
         assert!(coordinator.store.owner(&agent.id).await.unwrap().is_some());
-        assert!(worker.run_scheduled(&healthy.id, h.now).await.unwrap());
+        assert!(worker.run_scheduled(&healthy.id, now).await.unwrap());
         assert_eq!(h.stored(&healthy.id).await.status, AgentStatus::Ready);
         assert_eq!(h.backend.open_agent_complete_observations().len(), 1);
     }
