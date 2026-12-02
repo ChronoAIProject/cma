@@ -87,7 +87,12 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             return Ok(None);
         }
         let provider_replay = read_provider_replay(&self.store, &claim).await?;
-        let stopped = if provider_replay.is_none()
+        let unpublished = provider_replay.is_none()
+            && self
+                .store
+                .admits_unpublished_image_update_provider(&claim)
+                .await?;
+        let provider_until = if provider_replay.is_none()
             && matches!(
                 claim.lease.op_kind,
                 MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
@@ -107,6 +112,11 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             if !placement_accepts(routing, candidate) || Instant::now() >= until {
                 return Ok(None);
             }
+            Some(until)
+        } else {
+            None
+        };
+        let stopped = if let Some(until) = provider_until.filter(|_| !unpublished) {
             match self.effects.prove_stopped_source(&claim).await {
                 Ok(proof) => proof.map(|proof| (until, proof)),
                 Err(PhaseBError::CustodyLost | PhaseBError::RetryAfter(_)) => return Ok(None),
@@ -124,6 +134,12 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 (valid_until, Some(predecessor), None)
             }
             Some(_) => return Ok(None),
+            None if unpublished => {
+                let Some(until) = provider_until.filter(|until| Instant::now() < *until) else {
+                    return Ok(None);
+                };
+                (until, None, None)
+            }
             None if provider_replay.is_some() => {
                 let Some(view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);

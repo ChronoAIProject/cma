@@ -94,7 +94,8 @@ impl MongoSandboxStore {
                 return Ok((if matched { Confirmed::Replayed(()) } else { Confirmed::Superseded }, None));
             };
             let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
-            let leg = super::permits::read_rollback(&row, &target)?.ok_or_else(conflict)?;
+            let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+            let leg = super::permits::read_rollback(&row, &target, &current)?.ok_or_else(conflict)?;
             let generation = suspended.provision_generation.ok_or_else(conflict)?;
             if suspended.runtime_id != target.original.runtime_id
                 || suspended.runtime_version != target.original.runtime_version
@@ -102,8 +103,10 @@ impl MongoSandboxStore {
             {
                 return Err(conflict());
             }
-            let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+            current.require_unpublished_runtime_quiescence().map_err(|_| conflict())?;
             let mut next = current.clone();
+            next.lifecycle.unpublished_recovery = None;
+            next.lifecycle.unpublished_recovery_attempted = false;
             let home = next.lifecycle.home.as_ref().and_then(|home| home.attachment())
                 .ok_or_else(conflict)?;
             next.runtime = None;

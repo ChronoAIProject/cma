@@ -7,13 +7,13 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
 use layer3_adapter::{
-    AdapterError, RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeProvisionRequest, RuntimeStatus, RuntimeStatusRequest, RuntimeTransitionAction,
-    SandboxAdapter,
+    AdapterError, NonexecutingRecoveryVerification, RetainedStartupPolicyUpgrade,
+    RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus,
+    RuntimeStatusRequest, RuntimeTransitionAction, SandboxAdapter,
 };
 
 use super::funding::SandboxFundingAdapter;
-use super::runtime_attachment::retained_runtime_request;
+use super::runtime_attachment::recovery_runtime_request;
 use super::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, PhaseBError, QuiescenceProof, RollbackCause,
 };
@@ -150,7 +150,7 @@ impl NativeImageUpdate {
             .require_lifecycle_restore(&sandbox)
             .await
             .map_err(|_| PhaseBError::Fatal)?;
-        let original = retained_runtime_request(&sandbox, &target.original, &self.deployment)
+        let original = recovery_runtime_request(&sandbox, &target.original, &self.deployment)
             .map_err(adapter_error)?;
         let permit = match self
             .read_permit(ctx, ImageUpdateEffect::StartTarget)
@@ -159,8 +159,13 @@ impl NativeImageUpdate {
             Some(permit) => permit,
             None => {
                 if super::worker::stopped_sandbox_provider(ctx)?.is_none() {
-                    self.suspend(ctx, &original, ImageUpdateEffect::SuspendOriginal)
-                        .await?;
+                    self.suspend_original(
+                        ctx,
+                        &sandbox,
+                        &original,
+                        ImageUpdateEffect::SuspendOriginal,
+                    )
+                    .await?;
                 }
                 self.reserve_permit(ctx, &original, ImageUpdateEffect::StartTarget)
                     .await?
@@ -259,6 +264,70 @@ impl NativeImageUpdate {
             .map_err(store_error)
             .and_then(confirmed_permit)?
             .ok_or(PhaseBError::CustodyLost)
+    }
+
+    async fn suspend_original(
+        &self,
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        source: &RuntimeAdoptionRequest,
+        effect: ImageUpdateEffect,
+    ) -> Result<(), PhaseBError> {
+        let Some(recovery) = &sandbox.lifecycle.unpublished_recovery else {
+            return self.suspend(ctx, source, effect).await;
+        };
+        sandbox
+            .require_unpublished_runtime_quiescence()
+            .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
+        if recovery.proof.boot_id.is_some() {
+            return self.suspend(ctx, source, effect).await;
+        }
+
+        // A confirmed Suspend may already have removed the original Pod before
+        // its reply was lost. Only accept exact provider absence on replay.
+        let prior = self.read_permit(ctx, effect).await?;
+        if prior.is_some() && self.adapter.verify_suspended_runtime(source).await.is_ok() {
+            return Ok(());
+        }
+        let provider = self.adapter.runtime_recovery().ok_or(PhaseBError::Fatal)?;
+        let verification = NonexecutingRecoveryVerification {
+            source: source.clone(),
+            provider_plan: recovery.proof.provider_plan.clone(),
+            provider_plan_sha256: recovery.proof.provider_plan_sha256.clone(),
+        };
+        let retry_refusal = |error| match error {
+            AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
+            _ => PhaseBError::RetryAfter(Duration::from_secs(1)),
+        };
+        // Refused read-only evidence must not reserve a stale controller RV.
+        provider
+            .verify_nonexecuting_recovery(&verification)
+            .await
+            .map_err(retry_refusal)?;
+        let permit = self.reserve_permit(ctx, source, effect).await?;
+        let current = self
+            .store
+            .read_image_update_unlaunched_source(ctx)
+            .await
+            .map_err(store_error)?;
+        if current.as_ref().is_none_or(|(current, _, _)| {
+            current.lifecycle.unpublished_recovery.as_deref() != Some(recovery.as_ref())
+                || current.lifecycle.home != sandbox.lifecycle.home
+                || current.lifecycle.suspended_runtime != sandbox.lifecycle.suspended_runtime
+                || current.runtime.is_some()
+        }) || self.read_permit(ctx, effect).await?.as_ref() != Some(&permit)
+        {
+            return Err(PhaseBError::CustodyLost);
+        }
+        super::worker::require_sandbox_provider_placement(ctx)?;
+        provider
+            .suspend_nonexecuting_recovery(&verification, &permit.transition)
+            .await
+            .map_err(retry_refusal)?;
+        self.adapter
+            .verify_suspended_runtime(source)
+            .await
+            .map_err(adapter_error)
     }
 
     async fn suspend(

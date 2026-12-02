@@ -66,6 +66,19 @@ impl SandboxUnpublishedRecoveryProof {
 }
 
 impl SandboxUnpublishedRecoveryState {
+    /// Provider generation independently established during recovery admission.
+    pub fn provider_source_generation(&self) -> u64 {
+        self.proof
+            .observed_provision_generation
+            .or_else(|| {
+                self.proof
+                    .reserved_provision
+                    .as_ref()
+                    .map(|held| held.generation)
+            })
+            .unwrap_or(self.proof.runtime_generation)
+    }
+
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         self.proof.validate_provider_plan()?;
         self.validate_reserved_provision_for(sandbox)?;

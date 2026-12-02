@@ -77,6 +77,22 @@ pub(crate) struct ImageUpdateTarget {
     pub(crate) generation: u64,
 }
 
+impl ImageUpdateTarget {
+    fn original_provider_generation(&self, sandbox: &Sandbox) -> Result<u64, ApplyError> {
+        if let Some(state) = &sandbox.lifecycle.unpublished_recovery {
+            state.validate_for(sandbox).map_err(|_| conflict())?;
+            if state.operation_id != self.operation_id
+                || sandbox.lifecycle.suspended_runtime.as_deref() != Some(&self.original)
+            {
+                return Err(conflict());
+            }
+            Ok(state.provider_source_generation())
+        } else {
+            self.original.provision_generation.ok_or_else(conflict)
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ImageUpdateRollback {
@@ -97,13 +113,13 @@ pub(crate) struct ImageUpdateTargetFinality {
 }
 
 impl ImageUpdateTargetFinality {
-    fn matches(&self, target: &ImageUpdateTarget) -> bool {
+    fn matches(&self, target: &ImageUpdateTarget, original_provider_generation: u64) -> bool {
         self.operation_id == target.operation_id
             && self.origin_fence == target.origin_fence
             && self.runtime_id == target.original.runtime_id
             && self.target_generation == target.generation
             && ((self.suspended_generation == target.generation && self.closed_launch.is_some())
-                || Some(self.suspended_generation) == target.original.provision_generation)
+                || self.suspended_generation == original_provider_generation)
     }
 }
 

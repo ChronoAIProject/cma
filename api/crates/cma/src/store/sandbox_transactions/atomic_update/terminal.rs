@@ -118,7 +118,8 @@ impl MongoSandboxStore {
                 target.generation
             }
             (true, SandboxStatus::Active | SandboxStatus::Paused) => {
-                let leg = super::permits::read_rollback(row, &target)?.ok_or_else(conflict)?;
+                let leg =
+                    super::permits::read_rollback(row, &target, current)?.ok_or_else(conflict)?;
                 rollback_deadline = Some(leg.deadline_at_ms);
                 if next.status == SandboxStatus::Active {
                     let dispatch = require_dispatch(row, ANCHOR_DISPATCH, publication.dispatch)?;

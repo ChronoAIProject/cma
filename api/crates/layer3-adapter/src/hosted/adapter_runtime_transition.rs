@@ -294,7 +294,7 @@ impl HostedAdapter {
     }
 }
 
-fn validate_transition_permit(
+pub(super) fn validate_transition_permit(
     request: &RuntimeAdoptionRequest,
     permit: &RuntimeTransitionPermit,
     action: Option<RuntimeTransitionAction>,

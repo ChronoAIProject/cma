@@ -4,7 +4,7 @@ use super::{
     adapter_error, confirmed_permit, store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt,
     NativeImageUpdate,
 };
-use crate::sandbox::runtime_attachment::retained_runtime_request;
+use crate::sandbox::runtime_attachment::recovery_runtime_request;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, PhaseBError, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget,
@@ -37,7 +37,7 @@ impl NativeImageUpdate {
         if ctx.lease.phase == OpExecPhase::Executing && rollback.is_some() {
             return Ok(None);
         }
-        let original = retained_runtime_request(sandbox, &target.original, &self.deployment)
+        let original = recovery_runtime_request(sandbox, &target.original, &self.deployment)
             .map_err(adapter_error)?;
         let source = match rollback {
             Some(leg) if leg.target_finality.suspended_generation == target.generation => {
@@ -110,8 +110,11 @@ impl NativeImageUpdate {
             .await
             .map_err(store_error)?
             .ok_or(PhaseBError::CustodyLost)?;
-        let original = retained_runtime_request(&sandbox, &target.original, &self.deployment)
+        let original = recovery_runtime_request(&sandbox, &target.original, &self.deployment)
             .map_err(adapter_error)?;
+        sandbox
+            .require_unpublished_runtime_quiescence()
+            .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
         let successor = image_runtime(&original, &target.target_image, target.generation);
         let leg = match self
             .store
@@ -136,8 +139,13 @@ impl NativeImageUpdate {
                         .await?;
                     &successor
                 } else {
-                    self.ensure_suspended(ctx, &original, ImageUpdateEffect::SuspendRollbackSource)
-                        .await?;
+                    self.suspend_original(
+                        ctx,
+                        &sandbox,
+                        &original,
+                        ImageUpdateEffect::SuspendRollbackSource,
+                    )
+                    .await?;
                     &original
                 };
                 let finality = ImageUpdateTargetFinality {
@@ -224,7 +232,9 @@ impl NativeImageUpdate {
             suspended_anchor(target.original, leg.generation)
         } else {
             match self.adapter.verify_suspended_runtime(source).await {
-                Ok(()) if source.generation == original.generation => target.original,
+                Ok(()) if Some(source.generation) == target.original.provision_generation => {
+                    target.original
+                }
                 Ok(()) => {
                     let policy = self
                         .adapter

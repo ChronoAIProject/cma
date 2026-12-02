@@ -63,10 +63,11 @@ impl RuntimeRecovery for CodexAdapter {
     async fn suspend_nonexecuting_recovery(
         &self,
         request: &NonexecutingRecoveryVerification,
+        permit: &crate::RuntimeTransitionPermit,
     ) -> Result<()> {
         let proof = self.fresh_nonexecuting_proof(request).await?;
         self.hosted
-            .suspend_nonexecuting_runtime(&request.source, &proof)
+            .suspend_nonexecuting_runtime(&request.source, &proof, permit)
             .await
     }
 
