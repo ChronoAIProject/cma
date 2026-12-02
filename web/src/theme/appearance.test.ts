@@ -94,7 +94,7 @@ describe('stored appearance', () => {
   it('retains a System choice when storage writes are denied and follows OS changes', () => {
     const system = stubSystem(false);
     const stop = startAppearance();
-    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const write = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
       throw new DOMException('denied', 'SecurityError');
     });
     try {
