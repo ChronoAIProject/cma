@@ -359,9 +359,7 @@ mod revive_fixture {
                 &claim.lease,
                 clock.now_ms(),
                 &participants,
-                &handle,
-                &authority.runtime,
-                &dispatch.payload_sha256,
+                (&handle, &authority.runtime, &dispatch.payload_sha256),
             ) {
                 Ok(()) => {}
                 Err(SandboxStoreError::Conflict | SandboxStoreError::NotFound) => {
