@@ -2,6 +2,7 @@
 use crate::store::sandbox_events::read_event;
 use crate::store::sandboxes::read_sandbox;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use futures_util::future::BoxFuture;
 use std::time::Duration;
 
 use super::*;
@@ -84,7 +85,7 @@ impl MongoSandboxStore {
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
             let wait_for_lease = started.elapsed() < PREPARED_WAIT;
-            let receipt = match apply(
+            let receipt = match apply_attempt(
                 self,
                 &admission,
                 &mut session,
@@ -221,6 +222,30 @@ impl MongoSandboxStore {
         }
         self.warmup_changed.notify_one();
     }
+}
+
+fn apply_attempt<'a, F>(
+    store: &'a MongoSandboxStore,
+    admission: &'a SandboxAdmission,
+    session: &'a mut mongodb::ClientSession,
+    observe: &'a F,
+    wait_for_prepared_lease: bool,
+    retrying: bool,
+    catalogue: bool,
+) -> BoxFuture<'a, Result<AdmissionReceipt, AdmissionError>>
+where
+    F: Fn() -> String + Sync,
+{
+    // Keep the transaction future out of the retry and request poll frames.
+    Box::pin(apply(
+        store,
+        admission,
+        session,
+        observe,
+        wait_for_prepared_lease,
+        retrying,
+        catalogue,
+    ))
 }
 
 async fn reconcile(
