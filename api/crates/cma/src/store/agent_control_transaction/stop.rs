@@ -187,6 +187,7 @@ async fn admit_control(
     lease.lease_until_ms = 0;
 
     let (mut next, mut logs) = seal_conversation(&current.agent, reason, request_at, &lease)?;
+    super::restart_cancel::preserve_closed_stop(&current, previous_lease.as_ref(), &mut next)?;
     if offline.is_some() && status == AgentStatus::Stopping {
         workspace::preserve_offline_stop(&current.agent, &mut next, request_at)?;
     }
