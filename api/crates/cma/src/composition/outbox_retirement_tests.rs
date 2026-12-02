@@ -1,6 +1,8 @@
 //! Without issuer receipts, a sealed retirement's credential debt settles
 //! through the production Outbox composition by direct revocation, replays a
-//! lost confirmation idempotently, and lets the parent publish Retired.
+//! lost confirmation idempotently, and lets the parent publish Retired. Without
+//! automated owner reauthorization recovery, a debt parked for reauthorization
+//! is held until an operator resumes it, whatever grant a later callback brings.
 
 use std::{
     collections::BTreeMap,
@@ -19,7 +21,7 @@ use axum::{
 };
 use layer2_core::{
     sandbox::{store::SandboxStore, SandboxStatus},
-    sandbox_shard_id, CompensationDebtKind, OutboxStatus,
+    sandbox_shard_id, CompensationDebtKind, OutboxStatus, SubjectId,
 };
 use mongodb::bson::{doc, DateTime, Document};
 use serde_json::json;
@@ -28,34 +30,46 @@ use super::tests::{await_rows, Grants, NativeHomes, GRANT};
 use super::*;
 use crate::{
     agent_manager::relay::WorkKind,
+    auth::persistence::SecretValue,
     outbox::{credential::CredentialSettlement, worker::OutboxWorker},
-    sandbox::native_retire::{
-        RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+    sandbox::{
+        native_retire::{
+            RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+            RetirementReceipt,
+        },
+        OwnerTokenSource,
     },
     shutdown::ShutdownCoordinator,
-    store::outbox_debts::{
-        AttemptResult, ClaimOutcome, CredentialTarget, DebtPayload, WriteDisposition,
+    store::{
+        outbox_debts::{
+            AttemptResult, ClaimOutcome, CredentialTarget, DebtCandidate, DebtPayload,
+            WriteDisposition,
+        },
+        MongoSandboxStore,
     },
-    worker_supervision::Workers,
+    worker_supervision::{Activity, Workers},
 };
 
 const MINT: &str = "fixture-original-mint";
 const ISSUED: &str = "fixture-issued-key";
 const DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const RETENTION: Duration = Duration::from_secs(60);
 
 /// An issuer that serves only key creation, listing and deletion, as the
-/// deployed NyxID does. It records every request it cannot serve.
+/// deployed NyxID does. It counts every request and records any it cannot serve.
 #[derive(Default)]
 struct KeyOnlyIssuer {
     keys: Mutex<BTreeMap<String, String>>,
     deletes: Mutex<Vec<(String, u16)>>,
     unsupported: Mutex<Vec<String>>,
-    deleted_once: AtomicBool,
+    requests: AtomicUsize,
+    lose_confirmation: AtomicBool,
     lose_next_listing: AtomicBool,
     lost_listings: AtomicUsize,
 }
 
 async fn issue(State(issuer): State<Arc<KeyOnlyIssuer>>, request: Request) -> Response {
+    issuer.requests.fetch_add(1, Ordering::SeqCst);
     let authorized = request
         .headers()
         .get("authorization")
@@ -67,7 +81,6 @@ async fn issue(State(issuer): State<Arc<KeyOnlyIssuer>>, request: Request) -> Re
     }
     match (request.method().clone(), path.as_str()) {
         (Method::GET, "/api/v1/api-keys") => {
-            // The confirmation after the first deletion is lost once.
             if issuer.lose_next_listing.swap(false, Ordering::SeqCst) {
                 issuer.lost_listings.fetch_add(1, Ordering::SeqCst);
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -84,7 +97,8 @@ async fn issue(State(issuer): State<Arc<KeyOnlyIssuer>>, request: Request) -> Re
         (Method::DELETE, deleted) if deleted.starts_with("/api/v1/api-keys/") => {
             let id = deleted.trim_start_matches("/api/v1/api-keys/").to_owned();
             let removed = issuer.keys.lock().unwrap().remove(&id).is_some();
-            if removed && !issuer.deleted_once.swap(true, Ordering::SeqCst) {
+            // When asked, the confirmation after the first deletion is lost once.
+            if removed && issuer.lose_confirmation.swap(false, Ordering::SeqCst) {
                 issuer.lose_next_listing.store(true, Ordering::SeqCst);
             }
             let status = if removed {
@@ -106,14 +120,122 @@ async fn issue(State(issuer): State<Arc<KeyOnlyIssuer>>, request: Request) -> Re
     }
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn direct_revocation_replays_404_and_publishes_retired() {
-    let (database, store) = crate::store::MongoSandboxStore::open_routed_retirement_fixture().await;
+/// The owner's grant source. It has no grant until the owner's callback.
+#[derive(Default)]
+struct Callback {
+    granted: AtomicBool,
+    asked: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl OwnerTokenSource for Callback {
+    async fn token_for(&self, _: &SubjectId) -> Result<Option<SecretValue>, String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(self
+            .granted
+            .load(Ordering::SeqCst)
+            .then(|| SecretValue::new(GRANT.into())))
+    }
+}
+
+struct Sealed {
+    database: mongodb::Database,
+    store: Arc<MongoSandboxStore>,
+    receipt: RetirementReceipt,
+    credential: DebtCandidate,
+    ledger: Arc<KeyOnlyIssuer>,
+    issuer: Arc<KeyIssuer>,
+    base: String,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Sealed {
+    fn target(&self) -> RetireTarget<'_> {
+        RetireTarget {
+            sandbox_id: &self.receipt.sandbox_id,
+            owner: &self.receipt.owner,
+            op_id: &self.receipt.op_id,
+            write_fence: self.receipt.op_fence,
+        }
+    }
+
+    fn rows(&self) -> mongodb::Collection<Document> {
+        self.database
+            .collection(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS)
+    }
+
+    async fn debt(&self) -> Document {
+        self.rows()
+            .find_one(doc! {"_id": &self.credential.debt_key})
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn await_debt(&self, ready: impl Fn(&Document) -> bool) -> Document {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let row = self.debt().await;
+                if ready(&row) {
+                    return row;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("the credential debt reaches the awaited state")
+    }
+
+    async fn publish(&self) -> RetirementPublication {
+        let now = DateTime::now().timestamp_millis();
+        self.store
+            .publish_retirement(&self.target(), now, RETENTION)
+            .await
+            .unwrap()
+    }
+
+    /// Settled parents publish Retired and the issuer keeps unrelated keys.
+    async fn assert_retired(self) {
+        let RetirementPublication::Retired { purge_after } = self.publish().await else {
+            panic!("every original obligation is settled");
+        };
+        let retired = self
+            .store
+            .get_sandbox(&self.receipt.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retired.status, SandboxStatus::Retired);
+        assert_eq!(retired.purge_after.as_deref(), Some(purge_after.as_str()));
+        assert_eq!(
+            self.ledger
+                .keys
+                .lock()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![
+                "fixture-personal-key".to_owned(),
+                "fixture-sibling-key".to_owned()
+            ]
+        );
+        assert!(
+            self.ledger.unsupported.lock().unwrap().is_empty(),
+            "direct revocation uses only key listing and deletion: {:?}",
+            self.ledger.unsupported.lock().unwrap()
+        );
+        self.server.abort();
+        self.database.drop().await.unwrap();
+    }
+}
+
+/// Seal a native retirement owing its original accepted mint and the key it
+/// issued, then settle its home so only the credential debt holds the parent.
+async fn sealed(id: &str) -> Sealed {
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let store = Arc::new(store);
-    let member = store
-        .seed_native_retirement_fixture("sbx_se7_direct_revocation")
-        .await;
+    let member = store.seed_native_retirement_fixture(id).await;
     let (sandbox_id, owner) = (member.sandbox_id.clone(), member.owner.clone());
 
     let ledger = Arc::new(KeyOnlyIssuer::default());
@@ -168,12 +290,6 @@ async fn direct_revocation_replays_404_and_publishes_retired() {
     let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap() else {
         panic!("the fixture admits one initial seal");
     };
-    let target = RetireTarget {
-        sandbox_id: &receipt.sandbox_id,
-        owner: &receipt.owner,
-        op_id: &receipt.op_id,
-        write_fence: receipt.op_fence,
-    };
     let outbox = store.outbox_debts();
     let now = DateTime::now().timestamp_millis();
     let candidates = outbox
@@ -181,10 +297,13 @@ async fn direct_revocation_replays_404_and_publishes_retired() {
         .await
         .unwrap();
     assert_eq!(candidates.len(), 2);
-    let credential = candidates
-        .iter()
-        .find(|candidate| candidate.kind == CompensationDebtKind::CredentialRevoke)
-        .unwrap();
+    let (credentials, homes): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .partition(|candidate| candidate.kind == CompensationDebtKind::CredentialRevoke);
+    let (Some(credential), Some(home)) = (credentials.into_iter().next(), homes.first()) else {
+        panic!("the seal owes one credential and one home obligation");
+    };
+    assert!(!credential.reauthorization_parked);
     let DebtPayload::Credentials(targets) = &credential.payload else {
         panic!("the seal captures the exact credential targets");
     };
@@ -201,11 +320,7 @@ async fn direct_revocation_replays_404_and_publishes_retired() {
     }));
 
     // Home release through the production adapter is proved by the composition
-    // E2E; this fixture's home settles before the worker starts.
-    let home = candidates
-        .iter()
-        .find(|candidate| candidate.kind == CompensationDebtKind::HomeStorageRelease)
-        .unwrap();
+    // E2E; this fixture's home settles before any worker starts.
     let ClaimOutcome::Claimed(claim) = outbox
         .claim_in(home, "fixture-home-worker", now, now + 60_000)
         .await
@@ -226,17 +341,39 @@ async fn direct_revocation_replays_404_and_publishes_retired() {
             .unwrap(),
         WriteDisposition::Applied(OutboxStatus::Settled)
     );
-    let retention = Duration::from_secs(60);
+    let sealed = Sealed {
+        database,
+        store,
+        receipt,
+        credential,
+        ledger,
+        issuer,
+        base,
+        server,
+    };
     assert_eq!(
-        store
-            .publish_retirement(&target, now, retention)
-            .await
-            .unwrap(),
+        sealed.publish().await,
         RetirementPublication::Pending,
         "the credential obligation still holds the parent"
     );
+    sealed
+}
 
-    // Compose exactly what production composes with receipts disabled.
+struct Running {
+    shutdown: ShutdownCoordinator,
+    activity: Activity,
+}
+
+impl Running {
+    async fn stop(mut self) {
+        assert_eq!(self.shutdown.drain().await, 0);
+        assert_eq!(self.activity.snapshot().state, "stopped");
+    }
+}
+
+/// Compose exactly what production composes with receipts disabled, as one
+/// process generation, and wake it for the sealed parent.
+fn start(f: &Sealed, grants: Arc<dyn OwnerTokenSource>, reauthorization: bool) -> Running {
     let local = "fixture-member";
     let crate::composition::agent_manager::ShardRouting {
         dispatch,
@@ -246,21 +383,22 @@ async fn direct_revocation_replays_404_and_publishes_retired() {
         local,
         "https://example.invalid",
         None,
-        &store,
+        &f.store,
     )
     .unwrap();
     let workers = Workers::new();
     let activity = workers.get("outbox");
-    let effects = super::credential_effects(issuer.clone(), Arc::new(Grants), false);
+    let effects = super::credential_effects(f.issuer.clone(), grants, false, reauthorization);
     assert_eq!(effects.settlement, CredentialSettlement::DirectRevocation);
+    assert_eq!(effects.reauthorization_recovery, reauthorization);
     assert!(effects.exact_keys.is_none());
     let mut worker = Some(super::dependencies(
-        &store,
+        &f.store,
         dispatch.clone(),
         membership.outbox_wake(),
         activity.clone(),
         super::OutboxEffects {
-            adapter: Arc::new(NativeHomes::new(&base)),
+            adapter: Arc::new(NativeHomes::new(&f.base)),
             credentials: Some(effects),
             channels: None,
         },
@@ -275,38 +413,36 @@ async fn direct_revocation_replays_404_and_publishes_retired() {
         &mut shutdown,
         OutboxWorker::spawn,
     );
-    wake.committed(&sandbox_id, WorkKind::Outbox);
+    wake.committed(&f.receipt.sandbox_id, WorkKind::Outbox);
+    Running { shutdown, activity }
+}
 
-    let rows =
-        database.collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
-    let settled = await_rows(&rows, std::slice::from_ref(&credential.debt_key), "settled").await;
-    assert_eq!(shutdown.drain().await, 0);
-    assert_eq!(activity.snapshot().state, "stopped");
+fn physical_revokes(ledger: &KeyOnlyIssuer) -> usize {
+    let deletes = ledger.deletes.lock().unwrap();
+    assert!(deletes.iter().all(|(id, _)| id == ISSUED), "{deletes:?}");
+    deletes.iter().filter(|(_, status)| *status == 204).count()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn direct_revocation_replays_404_and_publishes_retired() {
+    let f = sealed("sbx_se7_direct_revocation").await;
+    f.ledger.lose_confirmation.store(true, Ordering::SeqCst);
+    let running = start(&f, Arc::new(Grants), true);
+    let settled = await_rows(
+        &f.rows(),
+        std::slice::from_ref(&f.credential.debt_key),
+        "settled",
+    )
+    .await;
+    running.stop().await;
 
     // The first attempt deleted the issued key, then lost its confirmation.
     // The replay answered 404 for the same key and proved its absence.
-    assert_eq!(ledger.lost_listings.load(Ordering::SeqCst), 1);
+    assert_eq!(f.ledger.lost_listings.load(Ordering::SeqCst), 1);
     assert_eq!(
-        *ledger.deletes.lock().unwrap(),
+        *f.ledger.deletes.lock().unwrap(),
         vec![(ISSUED.to_owned(), 204), (ISSUED.to_owned(), 404)]
-    );
-    assert_eq!(
-        ledger
-            .keys
-            .lock()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>(),
-        vec![
-            "fixture-personal-key".to_owned(),
-            "fixture-sibling-key".to_owned()
-        ]
-    );
-    assert!(
-        ledger.unsupported.lock().unwrap().is_empty(),
-        "direct revocation uses only key listing and deletion: {:?}",
-        ledger.unsupported.lock().unwrap()
     );
     let row = &settled[0];
     assert!(row
@@ -315,18 +451,146 @@ async fn direct_revocation_replays_404_and_publishes_retired() {
         .get_str("evidence_id")
         .is_ok());
     assert!(row.get("claim").is_none());
+    f.assert_retired().await;
+}
 
-    let RetirementPublication::Retired { purge_after } = store
-        .publish_retirement(&target, DateTime::now().timestamp_millis(), retention)
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn disabled_reauthorization_holds_a_parked_debt_until_operator_resume() {
+    let f = sealed("sbx_se7_reauthorization_hold").await;
+    let owner = Arc::new(Callback::default());
+    let parked =
+        |row: &Document| row.get_str("last_error").ok() == Some("reauthorization_required");
+
+    // With recovery enabled, the missing owner grant parks the debt.
+    let running = start(&f, owner.clone(), true);
+    f.await_debt(parked).await;
+    running.stop().await;
+    let parked = f.debt().await;
+    assert_eq!(parked.get_str("status").unwrap(), "pending");
+    assert!(parked.get("hold").is_none() && parked.get("claim").is_none());
+    assert_eq!(f.ledger.requests.load(Ordering::SeqCst), 0);
+
+    // Recovery is disabled, then the owner's callback supplies a new grant.
+    owner.granted.store(true, Ordering::SeqCst);
+    let asked = owner.asked.load(Ordering::SeqCst);
+    let running = start(&f, owner.clone(), false);
+    let held = f.await_debt(|row| row.get("hold").is_some()).await;
+    // Later sweeps neither claim it nor send anything.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        f.debt().await,
+        held,
+        "no revision churn after the hold commits"
+    );
+    let shard = sandbox_shard_id(f.receipt.sandbox_id.as_str());
+    let now = DateTime::now().timestamp_millis();
+    let due = f
+        .store
+        .outbox_debts()
+        .due_in(&[shard], now, 8)
         .await
-        .unwrap()
-    else {
-        panic!("every original obligation is settled");
-    };
-    let retired = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
-    assert_eq!(retired.status, SandboxStatus::Retired);
-    assert_eq!(retired.purge_after.as_deref(), Some(purge_after.as_str()));
+        .unwrap();
+    assert!(due
+        .iter()
+        .all(|debt| debt.debt_key != f.credential.debt_key));
+    running.stop().await;
+    assert_eq!(
+        f.ledger.requests.load(Ordering::SeqCst),
+        0,
+        "no issuer call"
+    );
+    assert_eq!(
+        owner.asked.load(Ordering::SeqCst),
+        asked,
+        "no grant resolution"
+    );
+    let hold = held.get_document("hold").unwrap();
+    assert_eq!(hold.get_str("reason").unwrap(), "reauthorization_required");
+    assert_eq!(held.get_str("status").unwrap(), "pending");
+    assert_eq!(
+        held.get_str("last_error").unwrap(),
+        "reauthorization_required"
+    );
+    assert!(held.get("claim").is_none());
+    for field in [
+        "payload",
+        "op_id",
+        "op_fence",
+        "owner_id",
+        "sandbox_id",
+        "next_attempt_at_ms",
+    ] {
+        assert_eq!(held.get(field), parked.get(field), "{field}");
+    }
+    let revision = held.get_i64("claim_revision").unwrap();
+    assert_eq!(revision, parked.get_i64("claim_revision").unwrap() + 1);
+    assert_eq!(f.publish().await, RetirementPublication::Pending);
 
-    server.abort();
-    database.drop().await.unwrap();
+    // Only an explicit resume under the exact claim revision reopens it.
+    let outbox = f.store.outbox_debts();
+    let operator = SubjectId::new("fixture-operator");
+    let key = &f.credential.debt_key;
+    let stale = u64::try_from(revision - 1).unwrap();
+    let exact = u64::try_from(revision).unwrap();
+    assert_eq!(
+        outbox
+            .resume_held(key, stale, &operator, now)
+            .await
+            .unwrap(),
+        WriteDisposition::Superseded
+    );
+    assert_eq!(
+        outbox
+            .resume_held(key, exact, &operator, now)
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Pending)
+    );
+    assert_eq!(
+        outbox
+            .resume_held(key, exact, &operator, now)
+            .await
+            .unwrap(),
+        WriteDisposition::Superseded
+    );
+    let resumed = f.debt().await;
+    assert!(resumed.get("hold").is_none() && resumed.get("last_error").is_none());
+    let release = resumed.get_document("hold_release").unwrap();
+    assert_eq!(release.get_str("by").unwrap(), "fixture-operator");
+    for field in ["payload", "op_id", "op_fence", "attempts", "claim_revision"] {
+        assert_eq!(resumed.get(field), held.get(field), "{field}");
+    }
+
+    // Recovery stays disabled. The resumed debt revokes once with the owner's
+    // current grant as an ordinary attempt.
+    let running = start(&f, owner.clone(), false);
+    let settled = await_rows(&f.rows(), std::slice::from_ref(key), "settled").await;
+    running.stop().await;
+    assert_eq!(physical_revokes(&f.ledger), 1);
+    assert_eq!(f.ledger.lost_listings.load(Ordering::SeqCst), 0);
+    assert!(settled[0].get("hold").is_none());
+    f.assert_retired().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn enabled_reauthorization_recovers_a_parked_debt_after_the_owner_callback() {
+    let f = sealed("sbx_se7_reauthorization_recovery").await;
+    let owner = Arc::new(Callback::default());
+    let running = start(&f, owner.clone(), true);
+    f.await_debt(|row| row.get_str("last_error").ok() == Some("reauthorization_required"))
+        .await;
+    assert_eq!(f.ledger.requests.load(Ordering::SeqCst), 0);
+    owner.granted.store(true, Ordering::SeqCst);
+    let settled = await_rows(
+        &f.rows(),
+        std::slice::from_ref(&f.credential.debt_key),
+        "settled",
+    )
+    .await;
+    running.stop().await;
+    assert!(settled[0].get("hold").is_none() && settled[0].get("hold_release").is_none());
+    assert_eq!(physical_revokes(&f.ledger), 1);
+    f.assert_retired().await;
 }

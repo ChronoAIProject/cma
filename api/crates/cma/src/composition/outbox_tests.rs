@@ -625,6 +625,7 @@ async fn production_outbox_settles_home_channel_and_credential_debts() {
                 issuer.clone(),
                 Arc::new(Grants),
                 true,
+                true,
             )),
             channels: Some((
                 crate::gateway::GatewayBots::unbind_fixture(&base),

@@ -8,9 +8,7 @@ use tokio::{
 };
 
 use super::{
-    credential::{
-        CredentialFailure, CredentialRetirement, CredentialSettlement, ExactKeyRetirement,
-    },
+    credential::{self, CredentialFailure, CredentialSettlement, ExactKeyRetirement},
     home::{HomeRelease, HomeReleaseFailure},
     metrics,
 };
@@ -23,8 +21,8 @@ use crate::{
     },
     sandbox::OwnerTokenSource,
     store::outbox_debts::{
-        AttemptError, AttemptResult, ClaimOutcome, ClaimToken, CredentialTarget, DebtCandidate,
-        DebtPayload, OutboxDebtStore, UnbindTarget, WriteDisposition, WriterError,
+        AttemptError, AttemptResult, ClaimOutcome, ClaimToken, DebtCandidate, DebtPayload,
+        OutboxDebtStore, UnbindTarget, WriteDisposition, WriterError,
     },
     worker_supervision::{self, Activity},
 };
@@ -73,6 +71,9 @@ pub(crate) struct CredentialEffects {
     pub grants: Arc<dyn OwnerTokenSource>,
     pub exact_keys: Option<Arc<dyn ExactKeyRetirement>>,
     pub settlement: CredentialSettlement,
+    /// Whether an owner's later reauthorization may revive a debt parked for
+    /// it. Without it, such a debt is held for an explicit operator resume.
+    pub reauthorization_recovery: bool,
 }
 
 pub(crate) struct ChannelEffects {
@@ -275,6 +276,16 @@ enum Failure {
     CustodyLost,
 }
 
+impl From<CredentialFailure> for Failure {
+    fn from(failure: CredentialFailure) -> Self {
+        match failure {
+            CredentialFailure::Retry(error) => Self::Retry(error),
+            CredentialFailure::Permanent(error) => Self::Permanent(error),
+            CredentialFailure::CustodyLost => Self::CustodyLost,
+        }
+    }
+}
+
 async fn attempt(
     store: &OutboxDebtStore,
     row: &DebtCandidate,
@@ -328,13 +339,20 @@ async fn dispatch(
     current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<AttemptResult, Failure> {
     match &row.payload {
-        DebtPayload::Credentials(targets) => deliver_credentials(deps, row, targets, current).await,
+        DebtPayload::Credentials(targets) => {
+            credential::deliver(deps.credentials.as_ref(), row, targets, current)
+                .await
+                .map_err(Failure::from)
+        }
         DebtPayload::MigratedCredential {
             mint: Some(mint),
             key_ids,
             unobserved: false,
         } if key_ids.is_empty() => {
-            deliver_credentials(deps, row, std::slice::from_ref(mint), current).await
+            let mint = std::slice::from_ref(mint);
+            credential::deliver(deps.credentials.as_ref(), row, mint, current)
+                .await
+                .map_err(Failure::from)
         }
         DebtPayload::MigratedCredential { .. } => {
             Err(Failure::Retry(AttemptError::ProofUnavailable))
@@ -354,39 +372,6 @@ async fn dispatch(
             }),
         DebtPayload::Invalid(error) => Err(Failure::Permanent(*error)),
     }
-}
-
-async fn deliver_credentials(
-    deps: &OutboxDependencies,
-    row: &DebtCandidate,
-    targets: &[CredentialTarget],
-    current: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<AttemptResult, Failure> {
-    if targets.is_empty() {
-        return Err(Failure::Permanent(AttemptError::InvalidPayload));
-    }
-    let credentials = deps
-        .credentials
-        .as_ref()
-        .ok_or(Failure::Retry(AttemptError::Unavailable))?;
-    let retirement = CredentialRetirement::from(credentials);
-    let mut receipts = Vec::with_capacity(targets.len());
-    for target in targets {
-        let target_id = digest(target)?;
-        let key = row.effect_key("revoke", &target_id);
-        let receipt = retirement
-            .retire_credential(&row.owner_id, target, key.as_ref(), current)
-            .await
-            .map_err(|error| match error {
-                CredentialFailure::Retry(error) => Failure::Retry(error),
-                CredentialFailure::Permanent(error) => Failure::Permanent(error),
-                CredentialFailure::CustodyLost => Failure::CustodyLost,
-            })?;
-        receipts.push(receipt);
-    }
-    Ok(AttemptResult::Settled {
-        evidence_id: digest(&receipts)?,
-    })
 }
 
 async fn deliver_channels(
