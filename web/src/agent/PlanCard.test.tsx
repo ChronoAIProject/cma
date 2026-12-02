@@ -89,9 +89,9 @@ it.each(['pending', 'in_progress'])(
         }}
       />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Turn ended · Check unfinished plan steps and output.',
-    );
+    expect(
+      screen.getByRole('region', { name: 'Plan' }).querySelector('.plan-card__status'),
+    ).toHaveTextContent('Turn ended · Check unfinished plan steps and output.');
     expect(screen.getByRole('button', { name: 'View plan' })).toHaveAttribute(
       'aria-expanded',
       'false',
@@ -105,9 +105,9 @@ it.each([
   { entries: [{ title: 'Only surviving step', status: 'completed' }], incomplete: true },
 ])('asks to check unknown plan progress without inventing a result: %j', (report) => {
   render(<PlanCard active={false} outcome="completed" plan={{ id: 'plan:1', ...report }} />);
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Turn ended · Check plan progress and output.',
-  );
+  expect(
+    screen.getByRole('region', { name: 'Plan' }).querySelector('.plan-card__status'),
+  ).toHaveTextContent('Turn ended · Check plan progress and output.');
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
 });
 
@@ -119,9 +119,9 @@ it('identifies a fully reported plan as an Agent report rather than verified tas
       plan={{ id: 'plan:1', entries: [{ title: 'Write the answer', status: 'completed' }] }}
     />,
   );
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Turn ended · 1 plan step reported complete',
-  );
+  expect(
+    screen.getByRole('region', { name: 'Plan' }).querySelector('.plan-card__status'),
+  ).toHaveTextContent('Turn ended · 1 plan step reported complete');
   expect(screen.queryByText(/Check unfinished|Check plan progress/)).not.toBeInTheDocument();
 });
 
@@ -138,7 +138,9 @@ it.each([
       plan={{ id: 'plan:1', entries: [{ title: 'Continue work', status: 'in_progress' }] }}
     />,
   );
-  expect(screen.getByRole('status')).toHaveTextContent(expected);
+  expect(
+    screen.getByRole('region', { name: 'Plan' }).querySelector('.plan-card__status'),
+  ).toHaveTextContent(expected);
   expect(
     screen.queryByText(/Turn ended|Check unfinished|Check plan progress/),
   ).not.toBeInTheDocument();

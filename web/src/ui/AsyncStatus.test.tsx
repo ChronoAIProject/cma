@@ -119,3 +119,17 @@ it.each(['empty', 'error'] as const)(
     ).not.toBeInTheDocument();
   },
 );
+
+it('announces styled fragments together in a single announcement', () => {
+  render(
+    <AsyncStatus as="div" kind="refresh" message="Plan progress">
+      <span>Completed 1 of 2 steps.</span> <span>Current step: Review the output.</span>
+    </AsyncStatus>,
+  );
+  flushAnnouncements();
+  expect(
+    channel('polite').getByRole('img', {
+      name: 'Completed 1 of 2 steps. Current step: Review the output.',
+    }),
+  ).toBeInTheDocument();
+});
