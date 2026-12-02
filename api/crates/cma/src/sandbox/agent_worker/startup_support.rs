@@ -2,9 +2,7 @@ use layer2_core::agent_ownership::{Authority, OwnershipToken};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::Agent;
 use layer3_adapter::owner_protocol::TransportAuthority;
-use layer3_adapter::{
-    AdapterError, AgentOpenRequest, AgentProcessAction, WorktreeReceipt, WorktreeRequest,
-};
+use layer3_adapter::{AdapterError, AgentOpenRequest, AgentProcessAction};
 use tokio::sync::mpsc;
 
 use super::same_recovery_observation;
@@ -14,27 +12,6 @@ use crate::store::MongoSandboxStore;
 
 pub(super) const UPDATE_BUFFER: usize = 256;
 
-pub(super) fn live_target(agent: &Agent) -> Result<LiveAgentTarget, WorkerFailure> {
-    match (
-        agent.conversation.conversation_id.as_ref(),
-        agent.conversation.runtime_generation,
-    ) {
-        (Some(conversation_id), Some(runtime_generation))
-            if !conversation_id.trim().is_empty() && runtime_generation > 0 =>
-        {
-            Ok(LiveAgentTarget {
-                agent_id: agent.id.clone(),
-                conversation_id: conversation_id.clone(),
-                runtime_generation,
-            })
-        }
-        _ => Err(WorkerFailure::terminal(
-            "agent_conversation_state_invalid",
-            "agent conversation identity is incomplete",
-        )),
-    }
-}
-
 pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, WorkerFailure> {
     id.filter(|value| !value.trim().is_empty() && value.len() <= 512)
         .ok_or_else(|| {
@@ -43,20 +20,6 @@ pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, Worker
                 "runtime did not return a ready conversation identity",
             )
         })
-}
-
-pub(super) fn valid_worktree_receipt(
-    context: &AgentContext,
-    request: &WorktreeRequest,
-    receipt: &WorktreeReceipt,
-) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace == request.workspace
-        && receipt.name == request.name
-        && receipt.path == context.worktree.path
-        && receipt.branch == context.worktree.branch
-        && receipt.base_commit == context.worktree.base_commit
 }
 
 pub(super) fn registry_failure(error: LiveAgentRegistryError) -> WorkerFailure {
