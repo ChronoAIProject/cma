@@ -43,7 +43,10 @@ impl NativeBackend {
         let permits = self.numbered_permits.lock().unwrap();
         if permit.runtime != *handle
             || permit.action != action
-            || permits.get(&permit.operation_id) != Some(&(permit.clone(), source.clone()))
+            || permit.resource_version != self.proof_revision.load(Ordering::SeqCst).to_string()
+            || permits
+                .get(&permit.operation_id)
+                .is_none_or(|(recorded, original)| recorded != permit || original != source)
         {
             return Err(absent());
         }
