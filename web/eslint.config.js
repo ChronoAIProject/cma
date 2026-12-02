@@ -76,7 +76,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep}.tsx'],
+    files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep,Placements,ProfilePicker}.tsx'],
     rules: {
       'no-restricted-syntax': [
         'error',
@@ -90,7 +90,7 @@ export default tseslint.config(
       'no-restricted-syntax': [
         'error',
         {
-          selector: `FunctionDeclaration[id.name=/^(TextField|NumberField|Choice)$/] ${manualFieldAria}`,
+          selector: `FunctionDeclaration[id.name=/^(TextField|NumberField|Choice|Toggle)$/] ${manualFieldAria}`,
           message: fieldBindingMessage,
         },
       ],
