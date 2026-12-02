@@ -3,6 +3,7 @@ import {
   navigateToServiceAuthorization,
   startServiceAuthorization,
 } from '../auth/serviceAuthorization';
+import { focusPopup } from '../ui/focus/focusElement';
 import { savedConnection, saveLegacyConnection } from '../state/connections';
 import {
   connectionClient,
@@ -121,7 +122,7 @@ function ConnectionSequence({
     try {
       if (popup.current !== null && !popup.current.closed) {
         popup.current.location.href = url;
-        popup.current.focus();
+        focusPopup(popup.current);
         setBlocked(false);
       } else setBlocked(true);
     } catch {
