@@ -72,8 +72,10 @@ export function TriggerPublisherPage({
   ];
   const document =
     detail.active && readResult?.key === requestKey ? readResult.document : detail.data;
+  // A new draft has no detail read. Rechecking the session must not remount
+  // the wizard and move focus back to its first step.
   const loading =
-    !detail.active || (triggerId !== undefined && document === undefined && !detail.failed);
+    triggerId !== undefined && (!detail.active || (document === undefined && !detail.failed));
   const listLoading = list.loading;
   const listFailure = list.failed;
   const failure = document === undefined && detail.failed;
