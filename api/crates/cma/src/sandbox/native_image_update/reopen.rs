@@ -48,6 +48,7 @@ impl NativeImageUpdate {
                 SandboxStoreError::Corrupt("invalid image update publication time".into())
             })?;
         let at = layer2_core::rfc3339_at(now);
+        let target_succeeded = rollback.is_none();
         let result = self
             .store
             .publish_image_update_reopen(
@@ -104,8 +105,12 @@ impl NativeImageUpdate {
                         bound_at: at.clone(),
                     });
                     next.lifecycle.suspended_runtime = None;
-                    next.lifecycle.rollback_image = None;
                     next.lifecycle.runtime_generation_high_water = generation;
+                    if target_succeeded {
+                        next.complete_runtime_update_publication(&at)
+                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                    }
+                    next.lifecycle.rollback_image = None;
                     next.transition(SandboxStatus::Active, at.clone(), None)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                     next.validate()
