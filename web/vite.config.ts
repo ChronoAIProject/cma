@@ -8,6 +8,7 @@ import {
 } from './build/recovery';
 import { systemText } from './build/systemText';
 import { componentCatalogue } from './build/componentCatalogue';
+import { compressLargeChunks } from './build/compressLargeChunks';
 import { devFixtures } from './build/devFixtures';
 import { fileURLToPath } from 'node:url';
 
@@ -20,14 +21,13 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       react(),
       componentCatalogue(),
+      compressLargeChunks(),
       buildIdentityEvidence(identity),
       recoveryEvidence(identity, recovery, inputRefusal),
       ...(command === 'serve' && mode === 'fixtures' ? [devFixtures()] : []),
     ],
     build: {
-      // Terser keeps the production bundle within the compressed JavaScript budget.
-      minify: 'terser',
-      terserOptions: { maxWorkers: 2 },
+      minify: 'esbuild',
       rollupOptions: {
         output: {
           // Let Rollup combine small chunks with compatible importers to keep
