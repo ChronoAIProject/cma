@@ -104,22 +104,24 @@ for (const theme of ['dark', 'light']) {
       await page.goto('/agent-manager');
       const input = page.getByLabel('Your task', { exact: true });
       await input.fill('Independent draft with [brackets]');
-      const menu = page.getByRole('button', { name: 'Templates', exact: true });
-      await menu.focus();
-      await menu.press('Enter');
-      await expect(page.getByRole('menuitem')).toHaveCount(5);
+      const trigger = page.getByRole('button', { name: 'Templates', exact: true });
+      const menu = page.getByRole('menu', { name: 'Task templates' });
+      const firstTemplate = menu.getByRole('menuitem', { name: 'Research a topic', exact: true });
+      await page.keyboard.press('Tab');
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(firstTemplate).toBeFocused();
+      await expect(menu.getByRole('menuitem')).toHaveCount(5);
       await page.keyboard.press('End');
-      await expect(page.getByRole('menuitem', { name: 'Write code', exact: true })).toBeFocused();
+      await expect(menu.getByRole('menuitem', { name: 'Write code', exact: true })).toBeFocused();
       await page.keyboard.press('Home');
-      await expect(
-        page.getByRole('menuitem', { name: 'Research a topic', exact: true }),
-      ).toBeFocused();
+      await expect(firstTemplate).toBeFocused();
       await page.screenshot({
         path: info.outputPath(`home-menu-${theme}-${width}.png`),
         animations: 'disabled',
       });
       await page.keyboard.press('Escape');
-      await expect(menu).toBeFocused();
+      await expect(trigger).toBeFocused();
       await selectHomeTemplate(page, 'Research a topic');
       await expect(page.getByLabel('Topic', { exact: true })).toBeFocused();
       await page.getByRole('button', { name: 'Write a task without a template' }).click();
