@@ -106,8 +106,6 @@ pub(super) fn validate_agent_change(
         || !current.status.is_live()
         || !next.status.is_live()
         || !status_transition
-        || current.work != next.work
-        || !current.work.is_settled()
         || current.requested_stop_reason.is_some()
         || next.updated_at != appended_at
         || !agent_identity_fields_match(current, next)
