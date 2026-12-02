@@ -56,6 +56,9 @@ async fn startup_migration_provisions_reporting_before_serving() {
                     "appName": profile::APP,
                     "ts": {"$gt":first_response},
                     "command.findAndModify": JOBS,
+                    "errCode": {"$exists":false},
+                    "exception": {"$exists":false},
+                    "ok": {"$ne":0},
                 })
                 .await
                 .unwrap()
