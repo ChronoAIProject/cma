@@ -53,23 +53,13 @@ pub(crate) fn resolved_skills(
             .resolved_skills
             .as_ref()
             .is_some_and(|existing| existing != &material)
-        || material.len() != references.len()
+        || crate::sandbox::validate_skill_selection(references, &material).is_err()
         || material.len() != runtime_skills.len()
-        || material.len() > 32
-        || material.iter().zip(references).zip(runtime_skills).any(
-            |((skill, reference), runtime)| {
-                skill.validate().is_err()
-                    || skill.source != reference.source
-                    || skill.id != reference.id
-                    || skill.id.as_str() != runtime.id
-                    || Some(&skill.version) != runtime.version.as_ref()
-                    || reference
-                        .version
-                        .as_ref()
-                        .is_some_and(|version| version != &skill.version)
-                    || skill.archive_sha256 != runtime.archive_sha256
-            },
-        )
+        || material.iter().zip(runtime_skills).any(|(skill, runtime)| {
+            skill.id.as_str() != runtime.id
+                || Some(&skill.version) != runtime.version.as_ref()
+                || skill.archive_sha256 != runtime.archive_sha256
+        })
     {
         return Err(corrupt());
     }

@@ -172,7 +172,7 @@ async fn c3_open_complete_lost_reply_one_session() {
 }
 
 pub(super) async fn assert_upgrade_uses_open_material(
-    harness: &super::Harness<crate::store::MongoSandboxStore>,
+    fixture: &super::first_message_contention_tests::scoped_startup::Fixture,
     ready: &super::Agent,
     reference: super::SkillRef,
     selected: &super::ResolvedAgentSkill,
@@ -180,27 +180,42 @@ pub(super) async fn assert_upgrade_uses_open_material(
     use super::AgentOperationService;
     use layer2_core::{Authorization, Caller, Capability};
 
+    let harness = &fixture.harness;
     let caller = Caller::new(
         ready.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),
     );
     let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone())
         .with_skill_upgrades_enabled(true);
-    let upgrade = operations
-        .install_skill(
+    let authority = fixture.authority(ready).await;
+    let upgrade = authority
+        .run(operations.install_skill(
             &caller,
             &ready.id,
             SkillRef {
                 version: Some("2.0".into()),
                 ..reference
             },
-        )
+        ))
         .await
         .unwrap();
     assert_eq!(
         upgrade.work.live_skills.last().unwrap().previous.as_ref(),
         Some(selected)
     );
+}
+
+pub(super) fn assert_open_rejects_literal_mismatch(
+    agent: &super::Agent,
+    row: &mongodb::bson::Document,
+    payload: &layer3_adapter::wire::v4::OpenAgentCompletePayload,
+) {
+    let mut mismatched = agent.clone();
+    mismatched.profile.content.skills[0].version = Some("9.0".into());
+    assert!(matches!(
+        crate::store::startup_open::resolved_skills(row, &mismatched, payload, None),
+        Err(layer2_core::sandbox::store::SandboxStoreError::Corrupt(_))
+    ));
 }
 
 #[tokio::test]

@@ -143,7 +143,7 @@ pub(super) async fn exercise_lost_open_reply() {
     let reference = SkillRef {
         source: SkillSource::Ornn,
         id: SkillId::new(&selected.id),
-        version: selected.version.clone(),
+        version: Some("@stable".into()),
     };
     let agent = harness
         .admit("open-reply-loss", vec![reference.clone()])
@@ -193,6 +193,7 @@ pub(super) async fn exercise_lost_open_reply() {
     )
     .unwrap();
     assert_eq!(pinned.rt_op_id, key.as_str());
+    super::lifecycle_mongo::assert_open_rejects_literal_mismatch(&agent, &pending, &pinned);
     let digest = layer2_core::profiles::content_digest(&pinned).unwrap();
     let pinned_provenance = pending.get_document("startup_open_provenance").unwrap();
     let provenance: MutationProvenance =
@@ -297,7 +298,7 @@ pub(super) async fn exercise_lost_open_reply() {
     );
     assert!(harness.registry.resolve(&Harness::target(&ready)).is_some());
     super::lifecycle_mongo::assert_upgrade_uses_open_material(
-        harness,
+        &fixture,
         &ready,
         reference,
         &selected_material[0],
