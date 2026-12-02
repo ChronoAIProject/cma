@@ -10,6 +10,26 @@ impl OutboxWorker {
     }
 }
 
+impl OutboxDependencies {
+    /// Claim and attempt one already discovered candidate exactly as the
+    /// worker does after discovery.
+    pub(crate) async fn attempt_discovered(
+        &self,
+        row: &DebtCandidate,
+    ) -> Result<Option<Duration>, WriterError> {
+        let current = || true;
+        attempt(
+            &self.store,
+            row,
+            "fixture-member",
+            &current,
+            async |claim| dispatch(self, row, claim, &current).await,
+            now_ms,
+        )
+        .await
+    }
+}
+
 #[test]
 fn d4_outbox_backoffs_and_caps_at_60_seconds() {
     for (attempts, delay) in [
