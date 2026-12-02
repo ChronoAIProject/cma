@@ -27,7 +27,7 @@ pub(crate) enum ConnectionRetryAdmission {
 
 /// Captured Agent, command generation, parents, and prior retry marker.
 pub(crate) struct ConnectionRetryObservation {
-    filter: Document,
+    filter: Box<Document>,
     revisions: AgentRetryObservation,
     prior: Option<Bson>,
     pub(crate) parents_ready: bool,
@@ -134,7 +134,7 @@ impl MongoSandboxStore {
             );
         }
         Ok(Due(ConnectionRetryObservation {
-            filter,
+            filter: Box::new(filter),
             revisions,
             prior,
             parents_ready: sandbox.status == SandboxStatus::Active
@@ -188,7 +188,10 @@ impl MongoSandboxStore {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         Ok(self
             .agents
-            .update_one(observed.filter.clone(), doc! {"$set": {(FIELD): marker}})
+            .update_one(
+                observed.filter.as_ref().clone(),
+                doc! {"$set": {(FIELD): marker}},
+            )
             .await
             .map_err(unavailable)?
             .modified_count
@@ -205,7 +208,10 @@ impl MongoSandboxStore {
         }
         Ok(self
             .agents
-            .update_one(observed.filter.clone(), doc! {"$unset": {(FIELD): ""}})
+            .update_one(
+                observed.filter.as_ref().clone(),
+                doc! {"$unset": {(FIELD): ""}},
+            )
             .await
             .map_err(unavailable)?
             .modified_count
