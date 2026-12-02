@@ -88,6 +88,26 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
             }
             SandboxAdmissionName::Allocate(base) => allocated_name(&state, &sandbox.owner, base),
         };
+        if sandbox.status == SandboxStatus::Provisioning && sandbox.operation_lease().is_none() {
+            let kind = if sandbox.runtime.is_some() {
+                crate::sandbox::lifecycle::MajorOpKind::ClaimPreparedSandbox
+            } else {
+                crate::sandbox::lifecycle::MajorOpKind::ProvisionSandbox
+            };
+            let admitted_at_ms = crate::seconds_from_rfc3339(&admission.event_at)
+                .and_then(|seconds| i64::try_from(seconds).ok())
+                .and_then(|seconds| seconds.checked_mul(1_000))
+                .unwrap_or(1);
+            let lease = crate::sandbox::lifecycle::ActiveOpLease::successor(
+                None,
+                format!("create:{}", sandbox.id),
+                kind,
+                "in-memory-admission".into(),
+                admitted_at_ms,
+            )
+            .ok_or(SandboxStoreError::Conflict)?;
+            sandbox.hydrate_operation_lease(Some(lease));
+        }
         let mut candidate = state.clone();
         let id = sandbox.id.clone();
         create_record!(candidate, sandboxes, id.clone(), sandbox.clone())?;

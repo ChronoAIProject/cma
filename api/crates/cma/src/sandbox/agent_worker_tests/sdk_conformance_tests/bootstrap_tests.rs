@@ -19,6 +19,7 @@ mod claims;
 pub(in crate::sandbox::agent_worker_tests) use claims::ScopedBootstrap;
 mod execution;
 mod lifecycle_publication;
+mod numbered_admission;
 mod profile;
 mod retry_hint_capture;
 mod scheduled_wait;
@@ -148,44 +149,10 @@ impl<S: FixtureStore> BootstrapHarness<S> {
     }
 
     async fn admit(&self, first: Option<&str>) -> Agent {
-        let h = &self.harness;
-        let origin = AgentOrigin::Lifecycle {
-            operation_id: OPERATION.into(),
-        };
-        let key = format!(
-            "lifecycle:{}",
-            layer2_core::profiles::content_digest(&origin).unwrap()
-        );
-        let stamp = rfc3339_at(h.now);
-        let created = h
+        let created = self
+            .harness
             .store
-            .admit_agent(AgentAdmission {
-                binding: None,
-                created_by: first.map(|_| layer2_core::resource_access::ResourceActor::Human {
-                    subject: h.workspace.owner.clone(),
-                }),
-                owner: h.workspace.owner.clone(),
-                workspace_id: h.workspace.id.clone(),
-                agent_id: AgentId::generate(),
-                worktree_id: WorktreeId::generate(),
-                profile: agent_profile(vec![]),
-                capabilities: RuntimeCapabilities::new([
-                    RuntimeCapability::Conversation,
-                    RuntimeCapability::Steer,
-                    RuntimeCapability::Interrupt,
-                    RuntimeCapability::Usage,
-                    RuntimeCapability::Resources,
-                ]),
-                title: None,
-                first_message: first.map(|text| {
-                    let mut message = FirstMessageRecord::new(&key, text, &stamp).unwrap();
-                    message.purpose = Some(layer2_core::sandbox::FirstMessagePurpose::Task);
-                    message
-                }),
-                origin,
-                creation_key: key,
-                event_at: stamp,
-            })
+            .admit_agent(self.admission(first))
             .await
             .unwrap();
         assert_eq!(created.creation().agent.status, AgentStatus::Starting);
@@ -261,22 +228,14 @@ async fn bootstrap_expected_wait_defers_without_failure_logs_or_runtime_effects(
             .unwrap(),
         original_workspace
     );
-    let started = tokio::time::Instant::now();
-    h.run(&agent.id, h.now).await;
-    assert_eq!(started.elapsed(), Duration::from_secs(1));
+    scheduled_wait::assert_blocked_startup(h, &agent, h.now).await;
     let waiting = h.stored(&agent.id).await;
     assert_eq!(waiting.status, AgentStatus::Starting);
     assert!(waiting.has_no_runtime_effects());
     assert!(waiting.work.lease.is_none());
-    assert_eq!(waiting.work.attempts, 1);
-    assert_eq!(
-        waiting.work.ready_at,
-        rfc3339_at(h.now + Duration::from_secs(1))
-    );
     assert!(waiting.failure.is_none());
     assert_eq!(h.store.agent_log(&agent.id, 0, 100).await.unwrap(), logs);
     assert_eq!(h.backend.requests().await.len(), before);
-    assert!(!h.worker.run_one(&agent.id, h.now).await.unwrap());
 }
 
 #[tokio::test(start_paused = true)]
@@ -284,45 +243,43 @@ async fn bootstrap_readiness_after_observation_budget_does_not_wait_for_failure_
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
     let agent = fixture.admit(None).await;
+    h.backend.record_receiver_observations();
     let before = h.backend.requests().await.len();
-    h.run(&agent.id, h.now).await;
+    let due = scheduled_wait::assert_blocked_startup(h, &agent, h.now).await;
     let waiting = h.stored(&agent.id).await;
+    let original = h.store.startup_lease_for_test(&agent.id).unwrap();
     assert_eq!(waiting.status, AgentStatus::Starting);
     assert!(waiting.has_no_runtime_effects());
     assert_eq!(h.backend.requests().await.len(), before);
 
+    tokio::time::advance(Duration::from_millis(1_100)).await;
     fixture.ready().await;
-    // Readiness arrives just after the bounded wait, before the old extra
-    // one-second delay or the configured thirty-second failure retry.
-    let ready_at = h.now + Duration::from_millis(1_100);
-    assert!(h.worker.run_scheduled(&agent.id, ready_at).await.unwrap());
+    // Publish before the old extra delay or the configured failure retry.
+    let ready_at = due + Duration::from_millis(1_100);
+    let claim = scheduled_wait::claim_as(h, &agent, ready_at, "fixture-startup-worker")
+        .await
+        .unwrap();
+    assert_eq!(claim.lease.op_id, original.op_id);
+    assert_eq!(claim.lease.deadline_at_ms, original.deadline_at_ms);
+    publish_sdk_startup(h, claim).await;
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.receipts.len(), 3);
     assert!(ready.work.cleanup_debt.is_empty());
-    assert!(!h.worker.run_scheduled(&agent.id, ready_at).await.unwrap());
+    assert!(
+        scheduled_wait::claim_as(h, &agent, ready_at, "fixture-startup-worker")
+            .await
+            .is_none()
+    );
+    assert_eq!(h.backend.open_agent_complete_observations().len(), 1);
+    let snapshot = h.backend.snapshot(&h.runtime).await.unwrap();
+    assert_eq!(snapshot.worktrees.len(), 1);
+    assert_eq!(snapshot.homes.len(), 1);
+    assert_eq!(snapshot.agents.len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
 async fn bootstrap_due_parent_wait_still_observes_a_bounded_interval_without_busy_retry() {
-    let fixture = BootstrapHarness::new().await;
-    let h = &fixture.harness;
-    let agent = fixture.admit(None).await;
-    let before = h.backend.requests().await.len();
-    for attempt in 0..2 {
-        let started = tokio::time::Instant::now();
-        assert!(h
-            .worker
-            .run_scheduled(&agent.id, h.now + Duration::from_secs(attempt))
-            .await
-            .unwrap());
-        assert_eq!(started.elapsed(), Duration::from_secs(1));
-        let waiting = h.stored(&agent.id).await;
-        assert_eq!(waiting.status, AgentStatus::Starting);
-        assert!(waiting.work.lease.is_none());
-        assert!(waiting.has_no_runtime_effects());
-    }
-    assert_eq!(h.backend.requests().await.len(), before);
+    scheduled_wait::exercise_bootstrap_poll_cadence().await;
 }
 
 #[tokio::test(start_paused = true)]

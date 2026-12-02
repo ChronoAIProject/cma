@@ -4,6 +4,8 @@ use super::*;
 mod bootstrap;
 #[path = "b2_mongo_contracts/cold_faults.rs"]
 mod cold_faults;
+#[path = "b2_mongo_contracts/prepared_publication_tests.rs"]
+mod prepared_publication_tests;
 #[path = "b2_mongo_contracts/rollback.rs"]
 mod rollback;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};

@@ -9,9 +9,8 @@ use crate::auth::persistence::SecretValue;
 
 mod contracts;
 mod issuance;
-pub(crate) use issuance::{
-    CredentialIssuance, IssuanceIdentity, IssuanceObservation, IssuanceState,
-};
+pub(crate) use issuance::IssuanceObservation;
+pub(crate) use issuance::{CredentialIssuance, IssuanceIdentity, IssuanceState};
 pub(crate) mod owner_tokens;
 mod provided;
 mod retirement_reauthorization;
@@ -122,6 +121,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
         self.retirement_reauthorization_enabled && sandbox.allows_retirement_credential_recovery()
     }
 
+    #[cfg(test)]
     async fn issue(
         &self,
         sandbox: &Sandbox,

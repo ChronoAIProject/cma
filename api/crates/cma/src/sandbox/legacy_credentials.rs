@@ -43,6 +43,7 @@ impl SandboxCredentialController for LegacySandboxCredentials {
     async fn require_lifecycle_restore(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         self.provenance.require_ordinary(&sandbox.id).await
     }
+    #[cfg(test)]
     async fn issue(
         &self,
         sandbox: &Sandbox,

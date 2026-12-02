@@ -5,6 +5,7 @@ mod retired_key;
 
 #[async_trait::async_trait]
 impl SandboxCredentialCustody for MongoSandboxCredentialStore {
+    #[cfg(test)]
     async fn requires_no_resend(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
@@ -34,6 +35,7 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
     ) -> Result<Option<crate::sandbox::CredentialIssuance>, CredentialCustodyError> {
         issuance::read(self, sandbox).await
     }
+    #[cfg(test)]
     async fn begin_issuance(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
@@ -41,6 +43,7 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
     ) -> Result<bool, CredentialCustodyError> {
         issuance::begin(self, sandbox, intent).await
     }
+    #[cfg(test)]
     async fn accept_issuance(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
@@ -49,6 +52,7 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
     ) -> Result<(), CredentialCustodyError> {
         issuance::accept(self, sandbox, intent, material).await
     }
+    #[cfg(test)]
     async fn observe_issuance(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
