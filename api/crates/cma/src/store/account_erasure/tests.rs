@@ -192,10 +192,13 @@ pub(super) async fn seed_admitted_provisioning_parent(
     db: &Database,
     parent: &mut layer2_core::sandbox::Sandbox,
 ) {
-    use layer2_core::sandbox::{
-        lifecycle::{ActiveOpLease, MajorOpKind},
-        store::{SandboxAdmission, SandboxAdmissionName},
-        SandboxOrigin, SandboxStatus,
+    use layer2_core::{
+        profiles::{WorkspaceProfileSnapshot, WorkspaceProfileStore},
+        sandbox::{
+            lifecycle::{ActiveOpLease, MajorOpKind},
+            store::{SandboxAdmission, SandboxAdmissionName},
+            SandboxOrigin, SandboxStatus,
+        },
     };
     use mongodb::bson::{serialize_to_document, DateTime};
 
@@ -206,8 +209,8 @@ pub(super) async fn seed_admitted_provisioning_parent(
     retain_workspace_fixture_runtime(parent);
     idle_fixture_sandbox(parent);
 
-    // Start after admission and runtime binding, before the create operation
-    // finishes. Persist the admission identity and numbered lease independently.
+    // Start after admission and runtime binding, before the Create operation
+    // finishes. Persist the initial Workspace reservation with the lease.
     let admission = SandboxAdmission::new(
         parent.clone(),
         SandboxAdmissionName::Exact(parent.name.clone()),
@@ -230,8 +233,21 @@ pub(super) async fn seed_admitted_provisioning_parent(
         &admission.admission_fingerprint,
     )
     .unwrap();
+    let reference = parent.profile.content.workspace_profiles.first().unwrap();
+    let revision = crate::store::MongoProfileStore::handles(db)
+        .workspace_profile_revision(&reference.id, reference.revision)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace_id = lease
+        .effect_keys(parent.id.as_str())
+        .bootstrap_workspace_id(0);
     row.extend(doc! {
         "op_lease": serialize_to_document(&lease).unwrap(),
+        "op_create_workspace": {
+            "id": workspace_id.as_str(),
+            "profile": serialize_to_document(&WorkspaceProfileSnapshot::from(&revision)).unwrap(),
+        },
         "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
         "owner_epoch": 1_i64,
     });

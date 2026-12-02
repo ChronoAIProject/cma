@@ -13,7 +13,8 @@ use layer2_core::{
     sandbox::{
         store::{
             AgentAdmission, AgentAdmissionStore, SandboxStore, SandboxStoreError,
-            WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
+            WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionResult,
+            WorkspaceAdmissionStore,
         },
         AgentOrigin, Sandbox, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource,
         WorkspaceStatus, WorkspaceWorkState,
@@ -124,7 +125,7 @@ impl Fixture {
         }
     }
 
-    async fn admit_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
+    async fn admit_workspace(&self, workspace: Workspace) -> Result<Workspace, SandboxStoreError> {
         self.store
             .admit_catalogue_workspace(WorkspaceAdmission {
                 binding: None,
@@ -133,12 +134,14 @@ impl Fixture {
                 event_at: layer2_core::now_rfc3339(),
             })
             .await
-            .map(|_| ())
+            .map(|result| match result {
+                WorkspaceAdmissionResult::Created(workspace)
+                | WorkspaceAdmissionResult::Existing(workspace) => workspace,
+            })
     }
 
     async fn ready_workspace(&mut self) -> Workspace {
-        let workspace = self.workspace().await;
-        self.admit_workspace(workspace.clone()).await.unwrap();
+        let workspace = self.admit_workspace(self.workspace().await).await.unwrap();
         let workspace =
             tests::publish_fixture_workspace_ready(&self.store, &self.parent, &workspace.id).await;
         self.parent = self
