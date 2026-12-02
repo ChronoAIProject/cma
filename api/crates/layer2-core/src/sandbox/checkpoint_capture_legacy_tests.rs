@@ -1,5 +1,6 @@
 use super::tests::active;
 use super::*;
+use crate::sandbox::lifecycle_test_support::retained_launch_home;
 use serde_json::Value;
 
 const BEFORE_EXPIRY: &str = "2026-09-05T00:34:59Z";
@@ -45,6 +46,7 @@ fn locked_base_capture_and_resume_rows_preserve_authority_through_release() {
         assert_eq!(fixture["id"].as_str(), Some(value.id.as_str()));
         value.lifecycle.next_authority = fixture["lifecycle"]["next_authority"].as_u64().unwrap();
         value.runtime = Some(capture.runtime.clone());
+        value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
         value.lifecycle.checkpoint_capture = Some(capture.clone());
         value.validate().unwrap();
         assert!(!value.accepts_agent_and_workspace_admission());
