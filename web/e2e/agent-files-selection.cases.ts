@@ -278,12 +278,8 @@ export function registerComputerFilesSelectionCases() {
               accessUnavailable = true;
               await page.evaluate(() => window.dispatchEvent(new Event('focus')));
               await consoleRefreshStarted.promise;
-              await expect(
-                computer.getByText('Checking file access. Your unsaved changes are kept.'),
-              ).toBeVisible();
-              await expect(computer.getByRole('navigation', { name: 'File explorer' })).toHaveCount(
-                0,
-              );
+              await expect(page.getByRole('heading', { name: 'Opening Agent' })).toBeVisible();
+              await expect(computer).toHaveCount(0);
               expect((await failed).failure()?.errorText).toContain('ABORTED');
               const unavailableHeading = page.getByRole('heading', { name: 'Agent unavailable' });
               await expect(unavailableHeading).toHaveCount(0);
