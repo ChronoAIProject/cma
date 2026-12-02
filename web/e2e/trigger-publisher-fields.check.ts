@@ -141,3 +141,25 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`LOCAL Your Triggers mobile selector retains its typography in ${theme}`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    await publisherFixture(page, baseURL!, 'owner');
+    await page.goto('/triggers/manage');
+
+    const rail = page.getByRole('navigation', { name: 'Your Triggers' });
+    const selector = rail.getByRole('button', { name: 'Your Triggers' });
+    await expect(selector).toBeVisible();
+    await expect(selector).toHaveText('New Trigger');
+    await selector.screenshot({ path: info.outputPath('mobile-trigger-selector.png') });
+    await expect(selector).toHaveCSS('font-weight', '500');
+    await expect(selector).toHaveCSS('font-size', '14px');
+    await expect(selector).toHaveCSS('line-height', '22px');
+  });
+}
