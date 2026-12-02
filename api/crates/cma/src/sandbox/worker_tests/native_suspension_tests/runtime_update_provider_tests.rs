@@ -14,7 +14,7 @@ use layer3_adapter::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub(super) struct UpdateRuntime {
     lose_batch: AtomicBool,
     pub(super) refuse_status: AtomicBool,
     pub(super) allow_fence: AtomicBool,
-    pub(super) hold_resume_permit: AtomicBool,
+    held_resume_permit: OnceLock<String>,
     pub(super) hold_upgrade: AtomicBool,
     pub(super) hold_target_absence: AtomicBool,
     pub(super) lose_park: AtomicBool,
@@ -96,7 +96,7 @@ impl UpdateRuntime {
             lose_batch: AtomicBool::new(true),
             refuse_status: AtomicBool::new(false),
             allow_fence: AtomicBool::new(false),
-            hold_resume_permit: AtomicBool::new(false),
+            held_resume_permit: OnceLock::new(),
             hold_upgrade: AtomicBool::new(false),
             hold_target_absence: AtomicBool::new(false),
             lose_park: AtomicBool::new(false),
@@ -129,6 +129,10 @@ impl UpdateRuntime {
 
     pub(super) fn accept_next_batch_reply(&self) {
         self.lose_batch.store(false, Ordering::SeqCst);
+    }
+
+    pub(super) fn hold_resume_permit(&self, operation_id: String) {
+        self.held_resume_permit.set(operation_id).unwrap();
     }
 
     fn verify_home(&self, request: &RuntimeAdoptionRequest) {
@@ -189,7 +193,7 @@ impl SandboxAdapter for UpdateRuntime {
         let state = self.state.lock().unwrap();
         if request.generation != state.generation
             || (action == RuntimeTransitionAction::Resume
-                && self.hold_resume_permit.load(Ordering::SeqCst))
+                && self.held_resume_permit.get().map(String::as_str) == Some(operation_id))
         {
             return Err(AdapterError::Unavailable(
                 "fixture cannot read a permit for this generation".into(),

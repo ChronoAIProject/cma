@@ -58,9 +58,14 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
         .is_none());
 
     adapter.allow_fence.store(true, Ordering::SeqCst);
-    adapter
-        .hold_resume_permit
-        .store(!record_anchor_permit, Ordering::SeqCst);
+    if !record_anchor_permit {
+        adapter.hold_resume_permit(
+            fencing
+                .keys()
+                .supervisor_operation_key(ImageUpdateEffect::StartAnchor.key())
+                .to_string(),
+        );
+    }
     adapter
         .hold_upgrade
         .store(record_anchor_permit, Ordering::SeqCst);
