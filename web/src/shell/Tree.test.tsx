@@ -400,7 +400,11 @@ describe('Sandbox navigation tree', () => {
 
     await actor.click(screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }));
     await actor.click(screen.getByRole('menuitem', { name: 'New agent' }));
-    expect(actions.at(-1)).toEqual({ kind: 'new_agent', workspaceId: 'wsp_1' });
+    expect(actions.at(-1)).toEqual({
+      kind: 'new_agent',
+      workspaceId: 'wsp_1',
+      workspaceLabel: 'chrono-bot',
+    });
 
     await actor.click(screen.getByRole('button', { name: 'Options for Atlas' }));
     await actor.click(screen.getByRole('menuitem', { name: 'New agent' }));
