@@ -45,6 +45,7 @@ import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
+const QueryDevtools = import.meta.env.DEV ? lazy(() => import('./data/QueryDevtools')) : null;
 
 export function App() {
   const { state: identity } = useAuth();
@@ -62,6 +63,11 @@ export function App() {
   return (
     <QueryIdentityProvider epoch={scope.epoch}>
       <AppContent authEpoch={scope.epoch} />
+      {QueryDevtools && (
+        <Suspense fallback={null}>
+          <QueryDevtools />
+        </Suspense>
+      )}
     </QueryIdentityProvider>
   );
 }
