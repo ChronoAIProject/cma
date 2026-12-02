@@ -35,9 +35,9 @@ export const test = base.extend<{
       await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
         appearance === 'dark' ? 1 : 0,
       );
-      await expect(page.getByRole('button', { name: 'Open Tanstack query devtools' })).toHaveCount(
-        0,
-      );
+      await expect(
+        page.getByRole('button', { name: /open tanstack query devtools/i, includeHidden: true }),
+      ).toHaveCount(0);
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       const variant = `${name}-${info.project.name}`;
       await expect.soft(page).toHaveScreenshot(`${variant}.png`, { fullPage });

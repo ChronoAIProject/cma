@@ -8,6 +8,12 @@ test('component catalogue', async ({ page, appearance, viewport, capture }) => {
   await page.goto(`/_dev/components?theme=${appearance}`);
   await expect(page.getByRole('heading', { name: 'Component catalogue', level: 1 })).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const main = page.getByRole('main');
+  const sectionNames = await main
+    .getByRole('navigation', { name: 'Components' })
+    .getByRole('link')
+    .allTextContents();
+  await expect(main.locator(':scope > section > h2')).toHaveText(sectionNames);
   const lastIcon = page
     .getByRole('region', { name: 'Icons', exact: true })
     .getByRole('listitem')
@@ -16,17 +22,37 @@ test('component catalogue', async ({ page, appearance, viewport, capture }) => {
   await expect(lastIcon).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(viewport!.height);
   await page.evaluate(() => window.scrollTo(0, 0));
-  const { width, height, contentWidth, contentHeight } = await page
-    .getByRole('main')
-    .evaluate((main) => ({
-      width: document.documentElement.scrollWidth,
-      height: document.documentElement.scrollHeight,
-      contentWidth: main.scrollWidth,
-      contentHeight: main.scrollHeight,
-    }));
+  const { width, height, contentWidth, contentHeight } = await main.evaluate((element) => ({
+    width: document.documentElement.scrollWidth,
+    height: document.documentElement.scrollHeight,
+    contentWidth: element.scrollWidth,
+    contentHeight: element.scrollHeight,
+  }));
   expect(width).toBe(viewport!.width);
   expect(contentWidth).toBe(width);
   expect(height).toBeGreaterThanOrEqual(contentHeight);
+  const fullPageOptions = {
+    fullPage: true,
+    animations: 'disabled',
+    caret: 'hide',
+    scale: 'css',
+  } as const;
+  const original = await page.screenshot(fullPageOptions);
+  expect((await page.screenshot(fullPageOptions)).equals(original)).toBe(true);
+  await expect(lastIcon).not.toBeInViewport();
+  const originalStyle = await lastIcon.evaluate((icon) => {
+    const previous = icon.style.backgroundColor;
+    icon.style.backgroundColor = 'magenta';
+    return previous;
+  });
+  try {
+    expect((await page.screenshot(fullPageOptions)).equals(original)).toBe(false);
+  } finally {
+    await lastIcon.evaluate(
+      (icon, previous) => (icon.style.backgroundColor = previous),
+      originalStyle,
+    );
+  }
   await capture('component-catalogue', { fullPage: true, audit: false });
 });
 
@@ -35,6 +61,9 @@ test('Home and navigation', async ({ page, baseURL, viewport, capture }) => {
   await routePolicy(page);
   await page.goto('/');
   await expect(page.getByLabel('Your task', { exact: true })).toBeVisible();
+  // The launcher is lazy-loaded, so let the initial module requests settle before checking it.
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('button', { name: /open tanstack query devtools/i })).toHaveCount(0);
   const width = viewport!.width;
   await settleShell(page, width, width === 390 ? 0 : 264);
   if (width === 390) {
@@ -50,10 +79,20 @@ test('Home and navigation', async ({ page, baseURL, viewport, capture }) => {
   await capture('home-navigation');
 });
 
-test('Agent conversation', async ({ page, capture }) => {
+test('Agent conversation', async ({ page, capture, viewport }) => {
   await page.goto('/agents/agt_contract');
-  await expect(page.getByText('It passes locally.', { exact: false })).toBeInViewport();
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeInViewport();
+  const lastReply = page.getByText('It passes locally.', { exact: false });
+  const message = page.getByRole('textbox', { name: 'Message', exact: true });
+  if (viewport!.width === 390) {
+    const computer = page.getByRole('dialog', { name: 'Agent computer', exact: true });
+    await expect(computer.or(message)).toBeVisible();
+    if (await computer.isVisible()) {
+      await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
+    }
+    await expect(computer).toBeHidden();
+  }
+  await expect(lastReply).toBeInViewport();
+  await expect(message).toBeInViewport();
   await capture('agent-conversation');
 });
 
