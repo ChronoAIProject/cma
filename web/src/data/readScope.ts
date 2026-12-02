@@ -67,6 +67,8 @@ export function useDomainQuery<Value>(
   const authority = useContext(QueryIdentity);
   const queryKey = [...scope, ...key];
   const enabled = authority.ready && options.enabled !== false;
+  // Callers supply semantic keys, and the scope includes the authorization epoch.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useQuery({
     ...options,
     queryKey,
@@ -75,7 +77,12 @@ export function useDomainQuery<Value>(
   });
   useCancelInactiveQuery(queryKey, enabled);
   return {
-    ...query,
+    isPending: query.isPending,
+    isFetching: query.isFetching,
+    isSuccess: query.isSuccess,
+    isError: query.isError,
+    errorUpdatedAt: query.errorUpdatedAt,
+    refetch: query.refetch,
     data: authority.ready ? query.data : undefined,
     error: authority.ready ? query.error : null,
     queryKey,

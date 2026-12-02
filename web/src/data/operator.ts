@@ -102,6 +102,8 @@ export function useOperatorReadActions(client: OperatorClient) {
   ) => {
     if (!authority.canRead())
       return Promise.reject(new Error('The operator identity is changing.'));
+    // The explicit key includes every request input and the authorization epoch.
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps
     return queryClient.fetchQuery({
       queryKey: [...scope, 'explicit', ...key],
       queryFn: ({ signal }) => runQueryRead(authority, signal, request),
@@ -128,6 +130,8 @@ export function useDefaultProfiles(client: OperatorClient, kind: ProfileKind, se
   const scope = useReadScope('operator', client);
   const authority = useContext(QueryIdentity);
   const queryKey = [...scope, 'default-profiles', kind, search];
+  // The scope includes the authorization epoch, and page parameters are tracked by the query.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam, signal }) =>
@@ -187,7 +191,11 @@ export function useWarmPools(client: OperatorClient) {
     { retry: false, refetchInterval: 10_000, refetchIntervalInBackground: false },
   );
   return {
-    ...query,
+    data: query.data,
+    error: query.error,
+    isPending: query.isPending,
+    isFetching: query.isFetching,
+    refetch: query.refetch,
     accept: async (pool: WarmPoolView) => {
       if (!query.authority.canRead()) return;
       const wasRefreshing = cache.getQueryState(query.queryKey)?.fetchStatus === 'fetching';

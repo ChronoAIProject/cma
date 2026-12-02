@@ -65,6 +65,8 @@ export function useOwnerAllocations(
   const authority = useContext(QueryIdentity);
   const cache = useQueryClient();
   const queryKey = [...scope, 'owner-allocations', reportId, metric];
+  // The scope includes the API source and authorization epoch, with pages keyed by cursor.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useInfiniteQuery({
     queryKey,
     queryFn: async ({ pageParam, signal }) => {
