@@ -1,3 +1,5 @@
+import { readBotSetupDraft, writeBotSetupDraft } from '../state/botRecovery';
+
 /** An untrusted suggestion, never an identity, permission grant, or creation command. */
 export interface FatherDraft {
   readonly v: 1;
@@ -5,7 +7,6 @@ export interface FatherDraft {
   readonly instructions: string;
 }
 
-const pendingKey = 'cma:bot-father-draft:v1';
 const bytes = (value: string) => new TextEncoder().encode(value).length;
 
 export function validateFatherDraft(value: unknown): FatherDraft {
@@ -47,18 +48,18 @@ export function parseFatherDraft(search: string): FatherDraft | undefined {
 export function retainFatherDraftForSignIn(): void {
   if (window.location.pathname !== '/bots/new') return;
   const draft = parseFatherDraft(window.location.search);
-  if (draft !== undefined) sessionStorage.setItem(pendingKey, JSON.stringify(draft));
+  if (draft !== undefined) writeBotSetupDraft(JSON.stringify(draft));
 }
 
 export function readFatherDraft(): FatherDraft | undefined {
   const linked = parseFatherDraft(window.location.search);
   if (linked !== undefined) return linked;
-  const saved = sessionStorage.getItem(pendingKey);
+  const saved = readBotSetupDraft();
   return saved === null ? undefined : validateFatherDraft(JSON.parse(saved));
 }
 
 export function clearFatherDraft(): void {
-  sessionStorage.removeItem(pendingKey);
+  writeBotSetupDraft(undefined);
   if (window.location.pathname === '/bots/new') {
     const url = new URL(window.location.href);
     url.searchParams.delete('setup');
