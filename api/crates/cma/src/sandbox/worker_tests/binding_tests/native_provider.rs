@@ -106,7 +106,7 @@ impl HostedBackend for NativeProvider {
         home: &HomeVolumeRequest,
     ) -> Result<Option<NativePoolBinding>> {
         let mut pool = super::super::native_pool_tests::Pools::binding(home);
-        pool.spec.image = image.clone();
+        pool.spec.image.uri.clone_from(&image.uri);
         Ok(Some(pool))
     }
 
