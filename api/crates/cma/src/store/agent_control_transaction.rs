@@ -45,19 +45,14 @@ const RETRY_FIELD: &str = "agent_control_retry";
 
 async fn legacy_publication_matches(
     store: &MongoSandboxStore,
+    agent: &Agent,
     row: &mongodb::bson::Document,
     expected: Option<&layer2_core::sandbox::AgentLogEntry>,
     session: &mut mongodb::ClientSession,
 ) -> Result<bool, SandboxStoreError> {
-    use crate::store::{
-        agent_log::{log_id, read_entry},
-        agent_log_integrity::parse_integrity,
+    use crate::store::agent_log_integrity::{
+        parse_integrity, trusted_summary_and_tail_at_head, TransactionLogError,
     };
-    use mongodb::{
-        bson::{Document, RawDocumentBuf},
-        options::ReadConcern,
-    };
-    use sha2::Digest;
 
     let Some(proof) = parse_integrity(row)? else {
         return Ok(false);
@@ -73,57 +68,91 @@ async fn legacy_publication_matches(
     {
         return Ok(false);
     }
-    let Some(expected) = expected else {
-        return Ok(proof.head_seq == 0);
-    };
-    let raw = store.agent_log.clone_with_type::<RawDocumentBuf>()
-        .find_one(doc! {"_id": log_id(&expected.agent_id, expected.seq), "agent_id": expected.agent_id.as_str()})
-        .session(session).read_concern(ReadConcern::snapshot()).await.map_err(database_error)?;
-    let Some(raw) = raw else { return Ok(false) };
-    let document =
-        Document::try_from(&raw).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let raw_hash: [u8; 32] = sha2::Sha256::digest(raw.as_bytes()).into();
-    Ok(proof.head_seq == expected.seq
-        && raw_hash == proof.head_hash
-        && read_entry(&document)? == *expected)
+    let qualified = trusted_summary_and_tail_at_head(store, agent, row, session)
+        .await
+        .map_err(|error| match error {
+            TransactionLogError::Domain(error) => error,
+            TransactionLogError::Driver(error) => database_error(error),
+        })?;
+    Ok(qualified.is_some_and(|(_, tail)| tail.as_ref() == expected))
 }
 
-fn retry_capacity(
+fn is_capacity_marker(tail: Option<&layer2_core::sandbox::AgentLogEntry>) -> bool {
+    use layer2_core::sandbox::{store::AGENT_LOG_CAPACITY_FAILURE, AgentLogKind};
+    tail.is_some_and(|entry| {
+        matches!(&entry.kind, AgentLogKind::LifecycleCapacityExhausted { failure }
+            if failure.class == AGENT_LOG_CAPACITY_FAILURE)
+    })
+}
+
+fn encode_retry_pending(
+    agent: &Agent,
+    logs: &[layer2_core::sandbox::AgentLogEntry],
+) -> Result<Vec<mongodb::bson::RawDocumentBuf>, SandboxStoreError> {
+    let mut active_turn = agent.conversation.active_turn;
+    logs.iter()
+        .map(|entry| {
+            mongodb::bson::RawDocumentBuf::try_from(
+                &crate::store::agent_log_codec::turn_log_document(entry, &mut active_turn)?,
+            )
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+        })
+        .collect()
+}
+
+fn legacy_capacity_hint(
     agent: &Agent,
     row: &mongodb::bson::Document,
-    observed_tail: Option<&layer2_core::sandbox::AgentLogEntry>,
-    logs: &[layer2_core::sandbox::AgentLogEntry],
-) -> Result<crate::store::agent_log_integrity::AppendCapacity, SandboxStoreError> {
+    pending: &[mongodb::bson::RawDocumentBuf],
+    retained_marker: bool,
+) -> bool {
     use crate::store::agent_log_integrity::{
-        parse_integrity, AppendCapacity, NORMAL_AGENT_LOG_BYTES, NORMAL_AGENT_LOG_ENTRIES,
+        parse_integrity, NORMAL_AGENT_LOG_BYTES, NORMAL_AGENT_LOG_ENTRIES,
     };
-    use layer2_core::sandbox::{store::AGENT_LOG_CAPACITY_FAILURE, AgentLogKind};
-    if agent.conversation.last_seq >= NORMAL_AGENT_LOG_ENTRIES
-        || observed_tail.is_some_and(|entry| {
-            matches!(&entry.kind, AgentLogKind::LifecycleCapacityExhausted { failure }
-                if failure.class == AGENT_LOG_CAPACITY_FAILURE)
-        })
-    {
-        return Ok(AppendCapacity::StopOrFailure);
-    }
-    if let Some(entry) = logs.first() {
-        let mut active_turn = agent.conversation.active_turn;
-        let bytes = mongodb::bson::serialize_to_vec(
-            &crate::store::agent_log_codec::turn_log_document(entry, &mut active_turn)?,
-        )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-        .len();
-        // This is only a scan attribution hint. The complete audit below must
-        // qualify or quarantine malformed integrity metadata in its own transaction.
-        if parse_integrity(row).ok().flatten().is_some_and(|proof| {
+    let bytes: usize = pending.iter().map(|raw| raw.as_bytes().len()).sum();
+    // Before the complete audit this is only a scan-attribution hint.
+    retained_marker
+        || agent.conversation.last_seq >= NORMAL_AGENT_LOG_ENTRIES
+        || parse_integrity(row).ok().flatten().is_some_and(|proof| {
             proof.head_seq == agent.conversation.last_seq
                 && proof.bound_agent_revision == agent.revision
                 && proof.encoded_bytes.saturating_add(bytes) > NORMAL_AGENT_LOG_BYTES
-        }) {
-            return Ok(AppendCapacity::StopOrFailure);
-        }
+        })
+}
+
+fn legacy_retry_capacity(
+    summary: &crate::store::agent_log_integrity::LogSummary,
+    pending: &[mongodb::bson::RawDocumentBuf],
+    retained_marker: bool,
+) -> Result<crate::store::agent_log_integrity::AppendCapacity, SandboxStoreError> {
+    use crate::store::agent_log_integrity::{ensure_append_capacity, AppendCapacity};
+    if retained_marker {
+        return Ok(AppendCapacity::StopOrFailure);
     }
-    Ok(AppendCapacity::Normal)
+    match ensure_append_capacity(summary, pending, AppendCapacity::Normal) {
+        Ok(()) => Ok(AppendCapacity::Normal),
+        Err(SandboxStoreError::AgentLogCapacityExceeded) => Ok(AppendCapacity::StopOrFailure),
+        Err(error) => Err(error),
+    }
+}
+
+fn segmented_retry_capacity(
+    head: &crate::store::agent_log_segments::Head,
+    pending: &[mongodb::bson::RawDocumentBuf],
+    retained_marker: bool,
+) -> crate::store::agent_log_integrity::AppendCapacity {
+    use crate::store::agent_log_integrity::{
+        AppendCapacity, NORMAL_AGENT_LOG_BYTES, NORMAL_AGENT_LOG_ENTRIES,
+    };
+    let bytes: i64 = pending.iter().map(|raw| raw.as_bytes().len() as i64).sum();
+    if retained_marker
+        || head.active_count.saturating_add(pending.len() as i64) > NORMAL_AGENT_LOG_ENTRIES as i64
+        || head.active_bytes.saturating_add(bytes) > NORMAL_AGENT_LOG_BYTES as i64
+    {
+        AppendCapacity::StopOrFailure
+    } else {
+        AppendCapacity::Normal
+    }
 }
 
 // A single capacity marker preserves the terminal publication reserve on
@@ -131,14 +160,11 @@ fn retry_capacity(
 fn select_capacity_marker(
     agent: &Agent,
     next: &mut Agent,
-    observed_tail: Option<&layer2_core::sandbox::AgentLogEntry>,
+    retained_marker: bool,
     logs: &mut Vec<layer2_core::sandbox::AgentLogEntry>,
 ) {
     use layer2_core::sandbox::{store::AGENT_LOG_CAPACITY_FAILURE, AgentLogKind, TypedFailure};
-    if observed_tail.is_some_and(|entry| {
-        matches!(&entry.kind, AgentLogKind::LifecycleCapacityExhausted { failure }
-            if failure.class == AGENT_LOG_CAPACITY_FAILURE)
-    }) {
+    if retained_marker {
         logs.clear();
         next.conversation.last_seq = agent.conversation.last_seq;
     } else if let Some(entry) = logs.first_mut() {
@@ -150,6 +176,42 @@ fn select_capacity_marker(
             },
         };
     }
+}
+
+fn retry_publication_fields(
+    agent: &Agent,
+    next: &Agent,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    row: &mongodb::bson::Document,
+    observed_tail: Option<&layer2_core::sandbox::AgentLogEntry>,
+    logs: &[layer2_core::sandbox::AgentLogEntry],
+    failure_class: &str,
+) -> Result<(mongodb::bson::Document, mongodb::bson::Document, i64), SandboxStoreError> {
+    use crate::store::agent_log_segments::publication;
+    use mongodb::bson::Bson;
+
+    let tail_digest = observed_tail.map(publication::result_digest).transpose()?;
+    let published_digest = logs
+        .last()
+        .or(observed_tail)
+        .map(publication::result_digest)
+        .transpose()?;
+    let signed = |value, label| signed(value, label).map_err(SandboxStoreError::Corrupt);
+    let published_seq = signed(next.conversation.last_seq, "published retry sequence")?;
+    let receipt = doc! {
+        "operation_id": &lease.op_id,
+        "originating_fence": signed(lease.originating_fence(), "Agent control origin")?,
+        "write_fence": signed(lease.op_fence, "Agent control fence")?,
+        "revision": signed(next.revision, "Agent retry revision")?,
+        "tail_seq": signed(agent.conversation.last_seq, "Agent log sequence")?,
+        "tail_digest": tail_digest.map(Bson::Binary), "failure_class": failure_class,
+        "published_tail_seq": published_seq, "published_tail_digest": published_digest.map(Bson::Binary),
+        "attempts": i64::from(next.work.attempts), "ready_at": &next.work.ready_at,
+    };
+    let mut fields = agent_replacement_fields(next)?;
+    fields.insert(RETRY_FIELD, &receipt);
+    crate::store::agent_conversation_store::carry_checkpoint_fields(row, agent, next, &mut fields)?;
+    Ok((receipt, fields, published_seq))
 }
 
 fn retry_delay(base: Duration, attempts: u32) -> Duration {

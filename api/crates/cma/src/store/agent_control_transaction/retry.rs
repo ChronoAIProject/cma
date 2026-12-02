@@ -78,8 +78,6 @@ impl MongoSandboxStore {
             FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
         }
         let lease_bson = record_bson(lease).map_err(SandboxStoreError::Corrupt)?;
-        let fence =
-            signed(lease.op_fence, "Agent control fence").map_err(SandboxStoreError::Corrupt)?;
         let revision =
             signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?;
         let sequence = signed(agent.conversation.last_seq, "Agent log sequence")
@@ -131,7 +129,6 @@ impl MongoSandboxStore {
             return Ok(TransitionOutcome::Superseded);
         }
         let agent = &claimed;
-        let tail_digest = observed_tail.map(publication::result_digest).transpose()?;
 
         let mut next = agent.clone();
         let updated = layer2_core::seconds_from_rfc3339(&agent.updated_at)
@@ -150,38 +147,10 @@ impl MongoSandboxStore {
         next.work.attempts = agent.work.attempts.saturating_add(1);
 
         let mut logs = retry_logs(agent, &mut next, lease, observed_tail, failure_class)?;
-        let capacity = retry_capacity(agent, &row, observed_tail, &logs)?;
-        let caller = match capacity {
-            AppendCapacity::Normal => ScanCaller::WorkerPublication(lease.op_kind),
-            _ => {
-                select_capacity_marker(agent, &mut next, observed_tail, &mut logs);
-                ScanCaller::CapacitySettlement(lease.op_kind)
-            }
-        };
-        let published_tail = logs.last().or(observed_tail);
-        let published_digest = published_tail.map(publication::result_digest).transpose()?;
+        let pending = encode_retry_pending(agent, &logs)?;
         let next_revision =
             signed(next.revision, "Agent retry revision").map_err(SandboxStoreError::Corrupt)?;
-        let origin = signed(lease.originating_fence(), "Agent control origin")
-            .map_err(SandboxStoreError::Corrupt)?;
-        let published_seq = signed(next.conversation.last_seq, "published retry sequence")
-            .map_err(SandboxStoreError::Corrupt)?;
-        let mut retry = doc! {
-            "operation_id": &lease.op_id, "originating_fence": origin, "write_fence": fence,
-            "revision": next_revision, "tail_seq": sequence,
-            "tail_digest": tail_digest.map(Bson::Binary), "failure_class": failure_class,
-            "published_tail_seq": published_seq, "published_tail_digest": published_digest.map(Bson::Binary),
-            "attempts": i64::from(next.work.attempts), "ready_at": &next.work.ready_at,
-        };
-        let mut fields = agent_replacement_fields(&next)?;
-        fields.insert(RETRY_FIELD, &retry);
-        crate::store::agent_conversation_store::carry_checkpoint_fields(
-            &row,
-            agent,
-            &next,
-            &mut fields,
-        )?;
-        let (session, recorded, audited_at) =
+        let (session, recorded, audited_at, retry, published_seq) =
             if crate::store::agent_log_segments::read_format(&row)?.is_some() {
                 let captured = capture_transaction(self, agent, &mut scope)
                     .await
@@ -189,6 +158,21 @@ impl MongoSandboxStore {
                 if captured.latest_entry() != observed_tail {
                     return Err(SandboxStoreError::SequenceConflict);
                 }
+                let head = captured.active_head();
+                let retained_marker = head.active_count > 0 && is_capacity_marker(observed_tail);
+                let capacity = segmented_retry_capacity(head, &pending, retained_marker);
+                if capacity == AppendCapacity::StopOrFailure {
+                    select_capacity_marker(agent, &mut next, retained_marker, &mut logs);
+                }
+                let (retry, fields, published_seq) = retry_publication_fields(
+                    agent,
+                    &next,
+                    lease,
+                    &row,
+                    observed_tail,
+                    &logs,
+                    failure_class,
+                )?;
                 let operation = PublicationIdentity {
                     key: lease
                         .effect_keys(agent.id.as_str())
@@ -214,9 +198,15 @@ impl MongoSandboxStore {
                 )
                 .await
                 .map_err(log_error)?;
-                (scope.release(), Some(recorded), None)
+                (scope.release(), Some(recorded), None, retry, published_seq)
             } else {
                 let session = scope.release();
+                let retained_marker = is_capacity_marker(observed_tail);
+                let caller = if legacy_capacity_hint(agent, &row, &pending, retained_marker) {
+                    ScanCaller::CapacitySettlement(lease.op_kind)
+                } else {
+                    ScanCaller::WorkerPublication(lease.op_kind)
+                };
                 let (summary, audited_at) = legacy_history(
                     self,
                     agent,
@@ -224,10 +214,23 @@ impl MongoSandboxStore {
                     &row,
                     observed_tail,
                     caller,
-                    logs.is_empty(),
+                    logs.is_empty() || retained_marker,
                     session,
                 )
                 .await?;
+                let capacity = legacy_retry_capacity(&summary, &pending, retained_marker)?;
+                if capacity == AppendCapacity::StopOrFailure {
+                    select_capacity_marker(agent, &mut next, retained_marker, &mut logs);
+                }
+                let (mut retry, mut fields, published_seq) = retry_publication_fields(
+                    agent,
+                    &next,
+                    lease,
+                    &row,
+                    observed_tail,
+                    &logs,
+                    failure_class,
+                )?;
                 let semantic = summary
                     .semantic()
                     .ok_or_else(|| {
@@ -274,8 +277,9 @@ impl MongoSandboxStore {
                         .await
                         .map_err(database_error)?;
                 }
-                (session, None, audited_at)
+                (session, None, audited_at, retry, published_seq)
             };
+        let published_tail = logs.last().or(observed_tail);
         self.fence_agent_effect_transaction(&agent.id, session)
             .await
             .map_err(crate::store::agent_ownership::FenceError::into_store)?;
@@ -316,7 +320,8 @@ impl MongoSandboxStore {
                 let publication_matches = match recorded {
                     Some(recorded) => recorded.matches(self, &mut read).await?,
                     None => {
-                        legacy_publication_matches(self, &exact, published_tail, &mut read).await?
+                        legacy_publication_matches(self, &next, &exact, published_tail, &mut read)
+                            .await?
                     }
                 };
                 if crate::store::agents::read_agent(&exact)? == next && publication_matches {
