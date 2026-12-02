@@ -86,6 +86,7 @@ export function loadUiContracts(web) {
 
 export function loadUiDescriptors(web, baseline = []) {
   const entries = [];
+  const coverage = loadMigrationCoverage(web);
   const identities = new Set(baseline.map(({ source, primitive }) => `${source}:${primitive}`));
   for (const [slice, rows] of descriptors(web, 'ui-contracts')) {
     if (!Array.isArray(rows) || !rows.length) throw new Error(`Missing UI contracts: ${slice}`);
@@ -112,6 +113,12 @@ export function loadUiDescriptors(web, baseline = []) {
           !statSync(new URL(`e2e/${browserSpec}`, web), { throwIfNoEntry: false })?.isFile())
       )
         throw new Error(`Missing migration browser check for ${source}`);
+      if (
+        status === 'migrated' &&
+        primitive === 'useFocusRecovery' &&
+        !coverage.some((scope) => contains(scope.source, source) && scope.rules.includes('focus'))
+      )
+        throw new Error(`Missing migration focus coverage for ${source}`);
       const identity = `${source}:${primitive}`;
       if (identities.has(identity)) throw new Error(`Duplicate UI contract: ${identity}`);
       identities.add(identity);

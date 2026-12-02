@@ -149,30 +149,30 @@ export function validateInventory(data) {
   return { ...data, entries };
 }
 
-const migrationEntries = loadUiDescriptors(
-  new URL('../../', import.meta.url),
-  inventory.entries,
-).map(({ browserSpec, scenario, ...entry }) => ({
-  ...entry,
-  id: `slice-${entry.source.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${entry.primitive.toLowerCase()}`,
-  checks: [primitives[entry.primitive]],
-  browser:
-    entry.status === 'migrated'
-      ? [
-          {
-            config: 'e2e/ui-primitives.config.ts',
-            spec: `e2e/${browserSpec}`,
-            title: scenario,
-            cases: [{ project: 'chromium', suffix: '' }],
-          },
-        ]
-      : [],
-}));
+export function loadInventory(web, central = inventory) {
+  const migrationEntries = loadUiDescriptors(web, central.entries).map(
+    ({ browserSpec, scenario, ...entry }) => ({
+      ...entry,
+      id: `slice-${entry.source.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${entry.primitive.toLowerCase()}`,
+      checks: [primitives[entry.primitive]],
+      browser:
+        entry.status === 'migrated'
+          ? [
+              {
+                config: 'e2e/ui-primitives.config.ts',
+                spec: `e2e/${browserSpec}`,
+                title: scenario,
+                cases: [{ project: 'chromium', suffix: '' }],
+              },
+            ]
+          : [],
+    }),
+  );
 
-export const contracts = validateInventory({
-  ...inventory,
-  entries: [...inventory.entries, ...migrationEntries],
-});
+  return validateInventory({ ...central, entries: [...central.entries, ...migrationEntries] });
+}
+
+export const contracts = loadInventory(new URL('../../', import.meta.url));
 export const migrated = (data = contracts) =>
   data.entries.filter(({ status }) => status === 'migrated');
 
@@ -206,10 +206,10 @@ export function browserSpecs(config, data = contracts) {
   ];
 }
 
-export function guardConfig(check) {
+export function guardConfig(check, data = contracts) {
   const [rule, severity] = guardRules[check];
   const bySource = Map.groupBy(
-    contracts.entries.filter((entry) => entry.checks.includes(check)),
+    data.entries.filter((entry) => entry.checks.includes(check)),
     (entry) => entry.source,
   );
   return [...bySource].map(([source, registered]) => {
@@ -221,7 +221,7 @@ export function guardConfig(check) {
         : [...new Set(active.map(({ entry }) => entry ?? null))];
     const options =
       check === 'focus'
-        ? { entries, exceptions: contracts.exceptions.filter((entry) => entry.source === source) }
+        ? { entries, exceptions: data.exceptions.filter((entry) => entry.source === source) }
         : entries;
     return {
       files: [source],

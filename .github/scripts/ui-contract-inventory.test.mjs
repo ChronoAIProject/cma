@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
@@ -14,9 +15,38 @@ import { verifyBrowserReport } from "../../web/scripts/ui-contracts/browser-repo
 import { browserReport } from "../../web/scripts/ui-contracts/run-browser.mjs";
 
 const root = fileURLToPath(new URL("../../web/", import.meta.url));
+const require = createRequire(
+  new URL("../../web/package.json", import.meta.url),
+);
 
 test("migrated entries use the actual primitive in the registered source", () => {
   verifyContractSources(root);
+});
+
+test("migrated focus and action sources resolve to active ESLint guards", async () => {
+  const { ESLint } = require("eslint");
+  const eslint = new ESLint({ cwd: root });
+  for (const [check, rule] of [
+    ["focus", "ui-contracts/no-local-focus-recovery"],
+    ["action", "ui-contracts/require-action-handle"],
+  ]) {
+    const sources = new Set(
+      contracts.entries
+        .filter(
+          ({ status, checks }) =>
+            status === "migrated" && checks.includes(check),
+        )
+        .map(({ source }) => source),
+    );
+    for (const source of sources) {
+      const config = await eslint.calculateConfigForFile(source);
+      assert.equal(
+        config?.rules[rule]?.[0],
+        2,
+        `${source} must enable ${rule}`,
+      );
+    }
+  }
 });
 
 test("missing source, missing entry and a removed primitive import fail validation", () => {
