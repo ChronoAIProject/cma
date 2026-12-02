@@ -7,6 +7,7 @@ export function ChoiceGroup<Value extends string>({
   onChange,
   disabled = false,
   describedBy,
+  invalid,
 }: {
   readonly label: string;
   readonly value: Value;
@@ -18,6 +19,7 @@ export function ChoiceGroup<Value extends string>({
   readonly onChange: (value: Value) => void;
   readonly disabled?: boolean;
   readonly describedBy?: string;
+  readonly invalid?: boolean;
 }) {
   const name = useId();
   return (
@@ -27,13 +29,14 @@ export function ChoiceGroup<Value extends string>({
       aria-label={label}
       aria-describedby={describedBy}
     >
-      {options.map((option) => (
+      {options.map((option, index) => (
         <label key={option.value} className="profile-choices__option">
           <input
             type="radio"
             name={name}
             value={option.value}
             checked={option.value === value}
+            aria-invalid={invalid && index === 0 ? true : undefined}
             disabled={disabled || option.disabled}
             onChange={() => onChange(option.value)}
           />
