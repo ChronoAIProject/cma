@@ -158,7 +158,15 @@ async fn assert_stale_and_superseded() {
     let now = layer2_core::now_rfc3339();
     let due = doc! {"work_ready_at": {"$lte": &now}};
     assert!(initial.get_str("work_ready_at").unwrap() <= now.as_str());
-    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let mongo_now = client
+        .database("admin")
+        .run_command(doc! {"hello": 1})
+        .await
+        .unwrap();
+    let now_ms = mongo_now
+        .get_datetime("localTime")
+        .unwrap()
+        .timestamp_millis();
     assert!(original.get_i64("lease_until_ms").unwrap() <= now_ms);
     advance_fence(&store, &agent, fence, 0).await;
     let successor = store.agents.find_one(id.clone()).await.unwrap().unwrap();
