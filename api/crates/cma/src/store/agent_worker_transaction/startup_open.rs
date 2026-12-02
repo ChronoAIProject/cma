@@ -1,6 +1,80 @@
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
-use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady};
+use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
+use layer2_core::sandbox::{Agent, ResolvedAgentSkill};
+use layer3_adapter::wire::v4::OpenAgentCompletePayload;
 use mongodb::bson::{doc, Bson, Document};
+
+pub(crate) const RESOLVED_SKILLS: &str = "startup_open_resolved_skills";
+
+pub(crate) fn resolved_skills(
+    row: &Document,
+    agent: &Agent,
+    payload: &OpenAgentCompletePayload,
+    supplied: Option<&[ResolvedAgentSkill]>,
+) -> Result<Vec<ResolvedAgentSkill>, SandboxStoreError> {
+    let corrupt = || {
+        SandboxStoreError::Corrupt(
+            "Agent Open skill pin does not match its profile and payload".into(),
+        )
+    };
+    let pinned = row
+        .get(RESOLVED_SKILLS)
+        .cloned()
+        .map(mongodb::bson::deserialize_from_bson::<Vec<ResolvedAgentSkill>>)
+        .transpose()
+        .map_err(|_| corrupt())?;
+    let references = &agent.profile.content.skills;
+    let runtime_skills = &payload.resources.skills;
+    let material = match pinned
+        .as_deref()
+        .or(supplied)
+        .or(agent.work.resolved_skills.as_deref())
+    {
+        Some(material) => material.to_vec(),
+        // Earlier Open pins retained archive identity but omitted the catalog
+        // display name. Reuse the pinned archive on replay.
+        None => references
+            .iter()
+            .zip(runtime_skills)
+            .map(|(reference, skill)| {
+                Ok(ResolvedAgentSkill {
+                    source: reference.source,
+                    id: reference.id.clone(),
+                    name: None,
+                    version: skill.version.clone().ok_or_else(corrupt)?,
+                    archive_sha256: skill.archive_sha256.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    if supplied.is_some_and(|supplied| supplied != material)
+        || agent
+            .work
+            .resolved_skills
+            .as_ref()
+            .is_some_and(|existing| existing != &material)
+        || material.len() != references.len()
+        || material.len() != runtime_skills.len()
+        || material.len() > 32
+        || material.iter().zip(references).zip(runtime_skills).any(
+            |((skill, reference), runtime)| {
+                skill.validate().is_err()
+                    || skill.source != reference.source
+                    || skill.id != reference.id
+                    || skill.id.as_str() != runtime.id
+                    || Some(&skill.version) != runtime.version.as_ref()
+                    || reference
+                        .version
+                        .as_ref()
+                        .is_some_and(|version| version != &skill.version)
+                    || skill.archive_sha256 != runtime.archive_sha256
+            },
+        )
+    {
+        return Err(corrupt());
+    }
+    Ok(material)
+}
 
 pub(super) fn startup_open_provenance(
     claim: &AgentStartupClaim,

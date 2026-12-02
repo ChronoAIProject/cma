@@ -171,6 +171,38 @@ async fn c3_open_complete_lost_reply_one_session() {
     super::settings_replay_tests::exercise_lost_open_reply().await;
 }
 
+pub(super) async fn assert_upgrade_uses_open_material(
+    harness: &super::Harness<crate::store::MongoSandboxStore>,
+    ready: &super::Agent,
+    reference: super::SkillRef,
+    selected: &super::ResolvedAgentSkill,
+) {
+    use super::AgentOperationService;
+    use layer2_core::{Authorization, Caller, Capability};
+
+    let caller = Caller::new(
+        ready.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone())
+        .with_skill_upgrades_enabled(true);
+    let upgrade = operations
+        .install_skill(
+            &caller,
+            &ready.id,
+            SkillRef {
+                version: Some("2.0".into()),
+                ..reference
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        upgrade.work.live_skills.last().unwrap().previous.as_ref(),
+        Some(selected)
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c3_delete_during_open_never_resurrects() {

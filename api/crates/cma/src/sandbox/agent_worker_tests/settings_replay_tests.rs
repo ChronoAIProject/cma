@@ -16,6 +16,7 @@ pub(super) async fn exercise_settings_replay() {
         ScheduleOutcome::Completed
     );
     let ready = harness.stored(&admitted.id).await;
+    assert_eq!(ready.work.resolved_skills.as_deref(), Some([].as_slice()));
     assert_eq!(ready.status, AgentStatus::Ready);
     let agents = fixture.database.collection::<Document>("agents");
     let filter = doc! {"_id": ready.id.as_str()};
@@ -129,12 +130,24 @@ async fn test_client() -> Client {
 }
 
 pub(super) async fn exercise_lost_open_reply() {
+    use crate::store::startup_open::RESOLVED_SKILLS;
     use layer2_core::sandbox::SandboxEventKind;
     use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload};
 
-    let fixture = Fixture::new(test_client().await).await;
+    let mut selected = runtime_skill("1.0", 'a', "original");
+    selected.name = Some("Research".into());
+    let skills = ScriptedSkills::new([Ok(vec![selected.clone()])]);
+    let fixture = Fixture::with_skills(test_client().await, false, false, skills.clone()).await;
     let harness = &fixture.harness;
-    let agent = harness.admit("open-reply-loss", Vec::new()).await;
+    let reference = SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId::new(&selected.id),
+        version: selected.version.clone(),
+    };
+    let agent = harness
+        .admit("open-reply-loss", vec![reference.clone()])
+        .await;
+    assert!(agent.work.resolved_skills.is_none());
     let lease = fixture.admitted_lease(&agent.id).await;
     let key = lease
         .effect_keys(agent.id.as_str())
@@ -160,6 +173,17 @@ pub(super) async fn exercise_lost_open_reply() {
     let agents = fixture.database.collection::<Document>("agents");
     let filter = doc! {"_id": agent.id.as_str()};
     let pending = agents.find_one(filter.clone()).await.unwrap().unwrap();
+    let selected_material = vec![ResolvedAgentSkill {
+        source: reference.source,
+        id: reference.id.clone(),
+        name: selected.name,
+        version: selected.version.unwrap(),
+        archive_sha256: selected.archive_sha256,
+    }];
+    assert_eq!(
+        &pending[RESOLVED_SKILLS],
+        &mongodb::bson::serialize_to_bson(&selected_material).unwrap()
+    );
     let pinned: OpenAgentCompletePayload = mongodb::bson::deserialize_from_document(
         pending
             .get_document("startup_open_payload")
@@ -205,6 +229,11 @@ pub(super) async fn exercise_lost_open_reply() {
     let ready = harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     assert_eq!(ready.conversation.runtime_generation, Some(1));
+    assert_eq!(
+        ready.work.resolved_skills.as_ref(),
+        Some(&selected_material)
+    );
+    assert_eq!(skills.calls.load(Ordering::Relaxed), 1);
     let persisted = agents.find_one(filter).await.unwrap().unwrap();
     let receipt = persisted.get_document("startup_ready_receipt").unwrap();
     assert_eq!(receipt.get_str("open_request_sha256").unwrap(), digest);
@@ -214,6 +243,7 @@ pub(super) async fn exercise_lost_open_reply() {
     );
     assert!(!persisted.contains_key("startup_open_payload"));
     assert!(!persisted.contains_key("startup_open_provenance"));
+    assert!(!persisted.contains_key(RESOLVED_SKILLS));
 
     let calls = harness.backend.open_agent_complete_observations();
     assert_eq!(calls.len(), 2);
@@ -265,6 +295,13 @@ pub(super) async fn exercise_lost_open_reply() {
         1
     );
     assert!(harness.registry.resolve(&Harness::target(&ready)).is_some());
+    super::lifecycle_mongo::assert_upgrade_uses_open_material(
+        harness,
+        &ready,
+        reference,
+        &selected_material[0],
+    )
+    .await;
     fixture.database.drop().await.unwrap();
 }
 
