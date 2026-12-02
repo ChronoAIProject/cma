@@ -1,6 +1,7 @@
 import { createContext, useEffect, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 
+export const QueryAuthorityEpoch = createContext(0);
 export const QueryIdentityReady = createContext(true);
 
 export function useQueryIdentityReady(client: QueryClient, epoch: number) {

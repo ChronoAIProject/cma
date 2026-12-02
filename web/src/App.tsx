@@ -44,7 +44,11 @@ import { useReportOwner } from './usage/metrics/reportOwner';
 import { PortalFrame } from './shell/PortalFrame';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { createQueryClient } from './data/queryClient';
-import { QueryIdentityReady, useQueryIdentityReady } from './data/queryIdentity';
+import {
+  QueryAuthorityEpoch,
+  QueryIdentityReady,
+  useQueryIdentityReady,
+} from './data/queryIdentity';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
 
@@ -66,7 +70,9 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <QueryIdentityReady value={queryIdentityReady}>
-        <AppContent authEpoch={scope.epoch} />
+        <QueryAuthorityEpoch value={scope.epoch}>
+          <AppContent authEpoch={scope.epoch} />
+        </QueryAuthorityEpoch>
       </QueryIdentityReady>
     </QueryClientProvider>
   );

@@ -114,3 +114,55 @@ it('withdraws a retained lease during rate limiting without losing the retry flo
   await act(() => vi.advanceTimersByTimeAsync(8000));
   expect(hook.result.current.state).toEqual({ status: 'ready', value: 'revalidated' });
 });
+
+it('starts the 55-second lease when the request starts, including an absent result', async () => {
+  vi.useFakeTimers();
+  let release: (() => void) | undefined;
+  const read = vi.fn(
+    () =>
+      new Promise<{ value: undefined }>((resolve) => {
+        release = () => resolve({ value: undefined });
+      }),
+  );
+  const hook = renderHook(() => useAuthorizedQuery({ identity, key, read }), {
+    wrapper: provider(new QueryClient()),
+  });
+  await act(() => vi.advanceTimersByTimeAsync(14_000));
+  await act(async () => release?.());
+  expect(hook.result.current.state).toEqual({ status: 'ready', value: undefined });
+  vi.setSystemTime(Date.now() + 41_000);
+  hook.rerender();
+  expect(hook.result.current.state.status).toBe('loading');
+});
+
+it('carries a custom retry deadline across reader and key changes', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const retry = {};
+  const first = vi.fn(async () => {
+    throw new ApiError(503, 'Owner unavailable', undefined, 'agent_owner_unavailable', 10_000);
+  });
+  const second = vi.fn(async () => ({ value: 'recovered' }));
+  const hook = renderHook(
+    ({ recovering }: { recovering: boolean }) =>
+      useAuthorizedQuery({
+        identity,
+        key: ['environment', recovering],
+        read: recovering ? second : first,
+        retry,
+        retryWhen: (error) => error.status === 503,
+      }),
+    { initialProps: { recovering: false }, wrapper: provider(new QueryClient()) },
+  );
+  await act(async () => {});
+  hook.rerender({ recovering: true });
+  await act(async () => {});
+  act(() => {
+    hook.result.current.reload();
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(second).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(second).toHaveBeenCalledTimes(1);
+  expect(hook.result.current.state).toEqual({ status: 'ready', value: 'recovered' });
+});

@@ -134,6 +134,27 @@ export default tseslint.config(
     rules: { 'ui-contracts/no-wire-enum-in-ui': 'error' },
   },
   {
+    files: [
+      'src/resources/**/*.{ts,tsx}',
+      'src/agent/{previewRead,environment/availability}.{ts,tsx}',
+    ],
+    ignores: ['**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/useAuthorizedRead'],
+              allowTypeImports: true,
+              message: 'Use the authorized resource hooks in src/data.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: actionEntries.map(({ source }) => source),
     plugins: { cma: { rules: { 'require-action-handle': requireActionHandle } } },
     rules: { 'cma/require-action-handle': 'error' },

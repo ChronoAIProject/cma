@@ -4,10 +4,9 @@ import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { CommandKeys } from '../api/client';
 import type { ResourceViewsClient } from './client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useSharedAgentHistory } from '../data/resourceDetails';
 import {
   hydrateSharedAgent,
-  loadSharedAgentAccess,
   loadSharedAgentHead,
   loadSharedAgentTranscript,
   sharedAgentAuthority,
@@ -63,23 +62,7 @@ export function SharedAgent({
   const agentId = detail.id;
   const title = agentDisplayTitle(detail);
   useDocumentTitle(title, 'task');
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      try {
-        return await loadSharedAgentAccess(client, agentId, signal);
-      } catch (error) {
-        if (
-          !signal.aborted &&
-          (error instanceof SharedAgentAccessChangedError ||
-            (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)))
-        )
-          onAccessChanged();
-        throw error;
-      }
-    },
-    [client, agentId, onAccessChanged],
-  );
-  const history = useAuthorizedRead(read);
+  const history = useSharedAgentHistory(client, agentId, onAccessChanged);
   const ready = history.state.status === 'ready' ? history.state.value : undefined;
   const readyRef = useRef(ready);
   useEffect(() => {

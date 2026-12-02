@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { AuthorizedRead, AuthorizedValue } from '../resources/useAuthorizedRead';
-import { observeAuthority, type Observation } from './authorizedObservation';
+import { observeAuthority, type Observation, type AuthorityRetry } from './authorizedObservation';
 
 export interface AuthorizedIdentity {
   readonly userId: string;
@@ -20,18 +20,20 @@ interface Options<Value> {
   readonly key: readonly (string | number | boolean | null)[];
   readonly read: ((signal: AbortSignal) => Promise<AuthorizedValue<Value>>) | undefined;
   readonly retainStale?: boolean;
+  readonly session?: AbortSignal;
+  readonly retry?: AuthorityRetry;
   readonly retryWhen?: Parameters<typeof observeAuthority<Value>>[0]['retryWhen'];
 }
 
 const visible = () => document.visibilityState !== 'hidden';
 
 export function useAuthorizedQuery<Value>(
-  { identity, key, read, retainStale, retryWhen }: Options<Value>,
+  { identity, key, read, retainStale, retryWhen, session, retry }: Options<Value>,
   queryClient?: QueryClient,
 ) {
   const client = useQueryClient(queryClient);
   const cache = client.getQueryCache();
-  const enabled = identity !== undefined && read !== undefined;
+  const enabled = identity !== undefined && read !== undefined && !session?.aborted;
   const queryKey = [
     enabled ? identity.userId : null,
     'authorized',
@@ -47,7 +49,8 @@ export function useAuthorizedQuery<Value>(
         ? ({ signal }) =>
             observeAuthority({
               read,
-              signal,
+              signal: session ? AbortSignal.any([signal, session]) : signal,
+              retry,
               previous: cache.get<Observation<Value>>(hash)?.state.data,
               retryWhen,
             })
@@ -103,7 +106,7 @@ export function useAuthorizedQuery<Value>(
 
   const check = useCallback(
     (manual = false) => {
-      if (!enabled) return;
+      if (!enabled || session?.aborted) return;
       const query = cache.get<Observation<Value>>(hash);
       const data = query?.state.data;
       const lease = data?.kind === 'failure' ? data.retained : data;
@@ -112,6 +115,7 @@ export function useAuthorizedQuery<Value>(
       if (data?.kind === 'authorized' && (data.deadline <= Date.now() || (manual && !retainStale)))
         // Reset discards the lease and aborts any in-flight refresh.
         query?.reset();
+      if (manual && data?.kind === 'failure' && data.error.retryAt === undefined) query?.reset();
       if (!visible()) return;
       if (data?.kind === 'failure' && (data.error.retryAt ?? 0) > Date.now()) return;
       void client.refetchQueries(
@@ -119,7 +123,7 @@ export function useAuthorizedQuery<Value>(
         { cancelRefetch: false },
       );
     },
-    [cache, client, enabled, hash, retainStale],
+    [cache, client, enabled, hash, retainStale, session],
   );
 
   useEffect(() => {

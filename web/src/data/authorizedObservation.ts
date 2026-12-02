@@ -12,13 +12,17 @@ interface Lease<Value> {
   readonly refreshAt?: number;
 }
 
-type ReadError<Value> = Extract<AuthorizedRead<Value>, { status: 'error' }>;
+type ReadError = Extract<AuthorizedRead<never>, { status: 'error' }>;
+
+export interface AuthorityRetry {
+  failure?: { readonly error: ReadError; readonly failures: number };
+}
 
 export type Observation<Value> =
   | Lease<Value>
   | {
       readonly kind: 'failure';
-      readonly error: ReadError<Value>;
+      readonly error: ReadError;
       readonly failures: number;
       readonly retained?: Lease<Value>;
     };
@@ -28,14 +32,18 @@ export async function observeAuthority<Value>({
   signal,
   previous,
   retryWhen,
+  retry,
 }: {
   readonly read: (signal: AbortSignal) => Promise<AuthorizedValue<Value>>;
   readonly signal: AbortSignal;
   readonly previous: Observation<Value> | undefined;
+  readonly retry?: AuthorityRetry;
   readonly retryWhen?: (error: ApiError) => boolean;
 }): Promise<Observation<Value>> {
   const started = Date.now();
-  if (previous?.kind === 'failure' && (previous.error.retryAt ?? 0) > started) return previous;
+  const previousFailure = retry?.failure ?? (previous?.kind === 'failure' ? previous : undefined);
+  if (previousFailure && (previousFailure.error.retryAt ?? 0) > started)
+    return { kind: 'failure', error: previousFailure.error, failures: previousFailure.failures };
 
   const timeout = new AbortController();
   const request = AbortSignal.any([signal, timeout.signal]);
@@ -56,6 +64,7 @@ export async function observeAuthority<Value>({
     if (!Number.isFinite(deadline) || deadline <= Date.now())
       throw new Error('Current resource access has expired. Try again.');
 
+    if (retry) retry.failure = undefined;
     const refreshAt = Date.parse(result.refreshAt ?? '');
     return {
       kind: 'authorized',
@@ -72,15 +81,15 @@ export async function observeAuthority<Value>({
       error instanceof TransportError ||
       error instanceof TypeError;
     const limited = apiError && (apiError.status === 429 || retryWhen?.(apiError));
-    const failures = limited ? (previous?.kind === 'failure' ? previous.failures : 0) + 1 : 0;
+    const failures = limited ? (previousFailure?.failures ?? 0) + 1 : 0;
     const priorLease = previous?.kind === 'failure' ? previous.retained : previous;
-    return {
-      kind: 'failure',
+    const failure = {
+      kind: 'failure' as const,
       error: {
-        status: 'error',
+        status: 'error' as const,
         message: readableError(error, TIMEOUT),
         ...(apiError ? { httpStatus: apiError.status } : {}),
-        ...(transient ? { transient: true } : {}),
+        ...(transient ? { transient: true as const } : {}),
         ...(limited ? { retryAt: Date.now() + readRetryDelay(apiError, failures) } : {}),
       },
       failures,
@@ -88,6 +97,8 @@ export async function observeAuthority<Value>({
         ? { retained: priorLease }
         : {}),
     };
+    if (retry) retry.failure = limited ? { error: failure.error, failures } : undefined;
+    return failure;
   } finally {
     clearTimeout(timer);
     request.removeEventListener('abort', onAbort);

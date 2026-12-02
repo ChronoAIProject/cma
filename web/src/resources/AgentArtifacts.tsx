@@ -1,42 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, type AgentArtifactMetadata, type EffectiveAccess } from '@cma/client';
+import { ApiError, type AgentArtifactMetadata } from '@cma/client';
 import type { ResourceViewsClient } from './client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { authorizedArtifacts, useAgentArtifacts } from '../data/resourceDetails';
 import { Button } from '../ui/Button';
 import './AgentArtifacts.css';
 
-function deadline(access: EffectiveAccess, started: number) {
-  const value = Math.min(
-    started + 55_000,
-    access.revalidate_at == null ? Infinity : Date.parse(access.revalidate_at),
-  );
-  if (
-    !access.capabilities.includes('view_artifacts') ||
-    !Number.isFinite(value) ||
-    value <= Date.now()
-  )
-    throw new Error('Current access does not allow these artifacts.');
-  return value;
-}
-export async function authorizedArtifacts<Value>(
-  client: ResourceViewsClient,
-  id: string,
-  signal: AbortSignal,
-  read: () => Promise<Value>,
-) {
-  const started = Date.now();
-  const initial = await client.resourceAccess.effective('agent', id, { signal });
-  const expires = deadline(initial, started);
-  signal.throwIfAborted();
-  const value = await read();
-  signal.throwIfAborted();
-  const current = await client.resourceAccess.effective('agent', id, { signal });
-  signal.throwIfAborted();
-  const finalDeadline = Math.min(expires, deadline(current, started));
-  if (current.policy_revision !== initial.policy_revision || finalDeadline <= Date.now())
-    throw new Error('Artifact access changed. Refresh to check current access.');
-  return { value, revalidateAt: new Date(finalDeadline).toISOString() };
-}
+export { authorizedArtifacts } from '../data/resourceDetails';
 
 function saveArtifact(bytes: Uint8Array, artifact: AgentArtifactMetadata) {
   const url = URL.createObjectURL(
@@ -64,28 +33,8 @@ export function AgentArtifacts({
 }) {
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const read = useMemo(
-    () =>
-      !enabled
-        ? undefined
-        : async (signal: AbortSignal) => {
-            try {
-              return await authorizedArtifacts(client, id, signal, () =>
-                client.agents.listArtifacts(id, { cursor, limit: 20, signal }),
-              );
-            } catch (error) {
-              if (
-                !signal.aborted &&
-                error instanceof ApiError &&
-                [401, 403, 404, 409].includes(error.status)
-              )
-                onAccessChanged?.();
-              throw error;
-            }
-          },
-    [client, id, cursor, onAccessChanged, enabled],
-  );
-  const current = useAuthorizedRead(read);
+  const read = useMemo(() => ({ client, id, cursor, enabled }), [client, id, cursor, enabled]);
+  const current = useAgentArtifacts(client, id, cursor, enabled, onAccessChanged);
   const pending = useRef<AbortController | undefined>(undefined);
   const [download, setDownload] = useState<{ read: typeof read; id: string; message?: string }>();
   useEffect(() => () => pending.current?.abort(), [read]);
