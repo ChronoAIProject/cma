@@ -17,7 +17,7 @@ use layer3_adapter::{
 use crate::sandbox::reconciliation::SandboxReconciler;
 use crate::sandbox::runtime_mapping::runtime_options;
 
-use super::native_suspension_tests::FencedNativeFixture;
+use super::native_suspension_tests::{runtime_image as fenced_runtime_image, FencedNativeFixture};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -229,7 +229,7 @@ async fn admit_retained_revive(fixture: &FencedNativeFixture, paused: &Sandbox) 
 }
 
 fn image() -> String {
-    CodexSandboxSpec::default().deployment.image.uri
+    fenced_runtime_image()
 }
 
 mod connection_recovery_tests;

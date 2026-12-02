@@ -1,7 +1,10 @@
 use super::*;
 
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
-use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
+use crate::sandbox::worker_tests::{
+    execution_tests::k1_cold::ColdFixture,
+    native_suspension_tests::runtime_image as fenced_runtime_image,
+};
 use crate::store::MongoSandboxStore;
 use mongodb::bson::doc;
 
@@ -17,7 +20,7 @@ async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_ima
         Arc::new(fixture.mongo.store.clone()),
         &["claim", "observe", "adopt"],
     );
-    let admitted_image = runtime_image();
+    let admitted_image = fenced_runtime_image();
     let changed_default = format!("registry.example/runtime@sha256:{}", "f".repeat(64));
     assert_ne!(admitted_image, changed_default);
     let mut context = original.clone();

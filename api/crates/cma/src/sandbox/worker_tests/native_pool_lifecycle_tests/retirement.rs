@@ -109,8 +109,14 @@ pub(super) async fn exercise(interruption: &'static str) {
     policy.mode = layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2;
     policy.template_name.clear();
     policy.template_generation.clear();
-    let worker =
-        fenced_native_pool_worker(&fixture, &store, &pools, context, &runtime_image(), policy);
+    let worker = fenced_native_pool_worker(
+        &fixture,
+        &store,
+        &pools,
+        context,
+        &fenced_runtime_image(),
+        policy,
+    );
     let execution = fixture.execute_with_credentials(&worker, &store, context, &credentials);
     tokio::pin!(execution);
     let interrupted = async {
