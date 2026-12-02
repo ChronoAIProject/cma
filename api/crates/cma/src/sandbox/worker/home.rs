@@ -93,7 +93,7 @@ impl SandboxWorker {
                 ),
             )
             .await
-            .map_err(|error| self.cold_home_failure(&parent, ctx, error, started.elapsed()))?
+            .map_err(|error| self.cold_home_failure(&parent, ctx, error, started))?
             else {
                 break;
             };

@@ -99,7 +99,7 @@ impl SandboxWorker {
         sandbox: &Sandbox,
         ctx: &OperationContext,
         observed: layer3_adapter::AdapterError,
-        elapsed: Duration,
+        started: tokio::time::Instant,
     ) -> PhaseBError {
         use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
         let pending = matches!(
@@ -112,18 +112,17 @@ impl SandboxWorker {
         {
             return failure;
         }
-        // The numbered scheduler stores milliseconds and anchors RetryAfter at
-        // effect completion. Keep the ordinary cadence anchored at attempt start.
-        let delay = if pending
-            && self
-                .initial_native_retry_class(sandbox, ctx.attempt)
-                .is_some()
-        {
-            self.config.retry_delay.min(Duration::from_secs(1))
+        // Mint can still be in flight after the observation. Carry the due
+        // instant across the join so mint latency cannot extend the delay.
+        let class = pending
+            .then(|| self.initial_native_retry_class(sandbox, ctx.attempt))
+            .flatten();
+        let ready_at = if class.is_some() {
+            tokio::time::Instant::now() + self.config.retry_delay.min(Duration::from_secs(1))
         } else {
-            self.config.retry_delay.saturating_sub(elapsed)
+            started + self.config.retry_delay
         };
-        PhaseBError::RetryAfter(delay)
+        PhaseBError::RetryNativeHomeAt { ready_at, class }
     }
 
     fn initial_native_retry_class(&self, sandbox: &Sandbox, attempt: u32) -> Option<&'static str> {
@@ -216,16 +215,6 @@ fn rounded_observation(observed: SystemTime) -> SystemTime {
         .unwrap_or_default();
     SystemTime::UNIX_EPOCH
         + Duration::from_secs(elapsed.as_secs() + u64::from(elapsed.subsec_nanos() > 0))
-}
-
-pub(super) fn native_retry_published(class: Option<&'static str>) {
-    if let Some(class) = class {
-        metrics::counter!("cma_native_create_readiness_retry_total", "class" => class).increment(1);
-        tracing::info!(
-            class,
-            "Initial native readiness retry published; original Claim retained"
-        );
-    }
 }
 
 #[cfg(test)]

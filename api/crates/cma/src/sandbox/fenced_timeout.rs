@@ -246,6 +246,10 @@ pub(crate) enum RollbackCause {
 #[derive(Debug)]
 pub(crate) enum PhaseBError {
     RetryAfter(Duration),
+    RetryNativeHomeAt {
+        ready_at: Instant,
+        class: Option<&'static str>,
+    },
     Fatal,
     CustodyLost,
 }
@@ -347,6 +351,27 @@ impl<'a> FencedTimeoutGuard<'a> {
                         let result = self.persistence.schedule_retry(ctx, ready_at).await?;
                         return Ok(outcome(result, Outcome::RetryScheduled));
                     }
+                    Ok(Err(PhaseBError::RetryNativeHomeAt { ready_at, class }))
+                        if within_budget =>
+                    {
+                        let observed = Instant::now();
+                        let milliseconds = |duration: Duration| {
+                            i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+                        };
+                        let ready_at = now
+                            .saturating_add(milliseconds(
+                                ready_at.saturating_duration_since(observed),
+                            ))
+                            .saturating_sub(milliseconds(
+                                observed.saturating_duration_since(ready_at),
+                            ))
+                            .min(deadline);
+                        let result = self.persistence.schedule_retry(ctx, ready_at).await?;
+                        if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+                            native_retry_published(class);
+                        }
+                        return Ok(outcome(result, Outcome::RetryScheduled));
+                    }
                     Ok(Err(PhaseBError::Fatal)) if within_budget => {
                         Some(RollbackCause::EffectRefused)
                     }
@@ -380,6 +405,16 @@ impl<'a> FencedTimeoutGuard<'a> {
         let terminal = outcome(commit_r(confirmed, cause).await?, Outcome::RolledBack);
         tracing::debug!(action_key = %action.as_str(), ?terminal, "Rollback publication resolved");
         Ok(terminal)
+    }
+}
+
+pub(super) fn native_retry_published(class: Option<&'static str>) {
+    if let Some(class) = class {
+        metrics::counter!("cma_native_create_readiness_retry_total", "class" => class).increment(1);
+        tracing::info!(
+            class,
+            "Initial native readiness retry published; original Claim retained"
+        );
     }
 }
 
