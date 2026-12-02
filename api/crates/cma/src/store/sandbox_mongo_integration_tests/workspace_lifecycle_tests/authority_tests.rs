@@ -80,17 +80,16 @@ impl Kind {
                     buckets: &[shard_id],
                     placement_revision: candidate.placement_revision,
                 };
-                let claimed = store
+                let Some(claimed) = store
                     .claim_workspace_work_in(&scope, &candidate, now, until)
-                    .await?;
-                claimed
-                    .map(|workspace| {
-                        workspace
-                            .operation_lease()
-                            .map(|lease| lease.op_fence)
-                            .ok_or(SandboxStoreError::Conflict)
-                    })
-                    .transpose()
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                let (lease, _) = store.workspace_operation(&claimed).await?;
+                assert_eq!(lease.op_kind, MajorOpKind::CreateWorkspace);
+                assert_eq!(lease.owner_member, holder);
+                Ok(Some(lease.op_fence))
             }
         }
     }
@@ -201,8 +200,23 @@ async fn seed(store: &MongoSandboxStore) {
             },
         )
         .await;
+    seed_workspace(store, &parent).await;
+}
+
+async fn seed_workspace(store: &MongoSandboxStore, parent: &Sandbox) {
+    // Direct fixture insertion does not install the placement required by scoped claims.
+    let shard = i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()));
+    let placed = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"shard_id": shard}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(placed.matched_count, 1);
     store
-        .create_workspace(workspace(&parent, Kind::Workspace.id(), "server-claim"))
+        .create_workspace(workspace(parent, Kind::Workspace.id(), "server-claim"))
         .await
         .unwrap();
 }
