@@ -78,28 +78,17 @@ async fn admit_hierarchy(
     else {
         panic!("fresh")
     };
-    let (_, profile) = actual_profiles(&plan);
-    let mut candidate = crate::store::agent_access_fixtures::workspace(&parent, "prepared");
-    candidate.profile = profile;
-    candidate.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
-    candidate.name = "workspace".into();
-    candidate.path = "/home/cma/workspace".into();
-    candidate.status = WorkspaceStatus::Preparing;
-    candidate.resolved_commit = None;
-    candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::new(NOW.into());
-    let WorkspaceAdmissionResult::Created(mut workspace) = store
-        .admit_workspace(WorkspaceAdmission {
-            binding: None,
-            workspace: candidate,
-            kind: WorkspaceAdmissionKind::SandboxProfile,
-            event_at: NOW.into(),
-        })
+    let mut workspace = store
+        .get_workspace(&record.payload.workspaces[0].id)
         .await
         .unwrap()
-    else {
-        panic!("fresh workspace")
-    };
+        .expect("staged prepared workspace");
+    assert_eq!(workspace.sandbox_id, parent.id);
+    assert_eq!(
+        workspace.origin,
+        WorkspaceOrigin::SandboxProfile { index: 0 }
+    );
+    assert_eq!(workspace.status, WorkspaceStatus::Preparing);
     let previous = parent.revision;
     assert_eq!(parent.status, SandboxStatus::Provisioning);
     parent.lifecycle.home = record.payload.home.clone();
@@ -122,13 +111,27 @@ async fn admit_hierarchy(
     parent.work.settle(NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
-    let mut input = crate::store::agent_access_fixtures::admission(&workspace, "prepared");
-    input.profile.content = plan.warm.workspaces[0].agents[0].content.clone();
-    input.profile.digest = content_digest(&input.profile.content).unwrap();
-    input.origin = AgentOrigin::Lifecycle { operation_id };
-    input.creation_key = format!("lifecycle:{}", content_digest(&input.origin).unwrap());
-    let admitted = store.admit_agent(input).await.unwrap();
-    (admitted.creation().agent.clone(), parent, workspace)
+    let agent = store
+        .get_agent(&record.payload.workspaces[0].agents[0].id)
+        .await
+        .unwrap()
+        .expect("staged prepared agent");
+    assert_eq!(agent.sandbox_id, parent.id);
+    assert_eq!(agent.workspace_id, workspace.id);
+    assert_eq!(agent.origin, AgentOrigin::Lifecycle { operation_id });
+    assert_eq!(
+        agent.work.warm_conversation_id.as_deref(),
+        Some("prepared-session")
+    );
+    store
+        .worktrees
+        .update_one(
+            doc! { "_id": agent.worktree_id.as_str() },
+            doc! { "$unset": { "op_lease": "" } },
+        )
+        .await
+        .unwrap();
+    (agent, parent, workspace)
 }
 
 async fn claim_hierarchy_with_plan(

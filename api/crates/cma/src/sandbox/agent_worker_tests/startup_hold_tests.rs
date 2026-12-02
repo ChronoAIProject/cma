@@ -2,16 +2,37 @@ use super::cleanup_scheduling_tests::ScopedDeleteFixture;
 use super::connection_recovery_cases::RetainedConnectionFixture;
 use super::ledger_hold_tests::{prepare_control, scoped_receiver, ReceiverEffect};
 use super::*;
+use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
 use crate::sandbox::agent_worker::{ScheduleOutcome, WorkerFailure};
 use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
 use crate::store::MongoSandboxStore;
-use layer2_core::agent_ownership::AgentPlacementTarget;
+use layer2_core::agent_ownership::{AgentPlacementTarget, OwnershipCoordinator, ScopedCandidate};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
 use layer3_adapter::{RuntimeStartupFailure, RuntimeStartupFailureClass};
 use mongodb::bson::{doc, DateTime, Document};
 
 mod sibling;
+
+fn hold_routing(coordinator: &Arc<OwnershipCoordinator>) -> DispatchRouting {
+    let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
+    let membership = coordinator.subscribe_membership().borrow().clone();
+    router
+        .replace_membership(&membership, tokio::time::Instant::now())
+        .unwrap();
+    DispatchRouting::new(coordinator.clone(), router)
+}
+
+fn hold_candidate(routing: &DispatchRouting, agent: &Agent) -> ScopedCandidate<AgentId> {
+    let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
+    let scope = placement.work_scope().unwrap();
+    ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
+        placement_revision: scope.placement_revision,
+    }
+}
 
 pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_worker_takeover(
 ) {

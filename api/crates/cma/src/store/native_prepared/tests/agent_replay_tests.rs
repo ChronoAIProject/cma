@@ -48,36 +48,24 @@ pub(super) async fn hierarchy_with_claims(
             .unwrap()
             .unwrap();
     }
-    if workspace_claim {
-        // Lifecycle Workspace claims wait for the ordinary parent installation
-        // and credential boundary, including when the runtime was prepared.
-        let previous = parent.revision;
-        parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
-        parent.revision += 1;
-        store.save_sandbox(previous, parent.clone()).await.unwrap();
-    }
-    let (_, profile) = actual_profiles(&plan);
-    let mut candidate = crate::store::agent_access_fixtures::workspace(&parent, "prepared");
-    candidate.profile = profile;
-    candidate.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
-    candidate.name = "workspace".into();
-    candidate.path = "/home/cma/workspace".into();
-    candidate.status = WorkspaceStatus::Preparing;
-    candidate.resolved_commit = None;
-    candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::new(NOW.into());
-    let WorkspaceAdmissionResult::Created(mut workspace) = store
-        .admit_workspace(WorkspaceAdmission {
-            binding: None,
-            workspace: candidate,
-            kind: WorkspaceAdmissionKind::SandboxProfile,
-            event_at: NOW.into(),
-        })
+    let previous = parent.revision;
+    parent.lifecycle.home = record.payload.home.clone();
+    parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
+    parent.credential.reaches = record.payload.plan.reaches.clone();
+    parent.work.execution = Some(record.payload.plan.execution);
+    parent.revision += 1;
+    store.save_sandbox(previous, parent.clone()).await.unwrap();
+    let mut workspace = store
+        .get_workspace(&record.payload.workspaces[0].id)
         .await
         .unwrap()
-    else {
-        panic!("fresh workspace")
-    };
+        .expect("staged prepared workspace");
+    assert_eq!(workspace.sandbox_id, parent.id);
+    assert_eq!(
+        workspace.origin,
+        WorkspaceOrigin::SandboxProfile { index: 0 }
+    );
+    assert_eq!(workspace.status, WorkspaceStatus::Preparing);
     if workspace_claim {
         workspace = store
             .clone()
@@ -105,19 +93,30 @@ pub(super) async fn hierarchy_with_claims(
     parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let previous = parent.revision;
     parent.status = SandboxStatus::Active;
-    parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
-    parent.credential.reaches = record.payload.plan.reaches.clone();
-    parent.work.execution = Some(record.payload.plan.execution);
     parent.work.settle(NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
-    let mut input = crate::store::agent_access_fixtures::admission(&workspace, "prepared");
-    input.profile.content = plan.warm.workspaces[0].agents[0].content.clone();
-    input.profile.digest = content_digest(&input.profile.content).unwrap();
-    input.origin = AgentOrigin::Lifecycle { operation_id };
-    input.creation_key = format!("lifecycle:{}", content_digest(&input.origin).unwrap());
-    let admitted = store.admit_agent(input).await.unwrap();
-    let agent = seed_retained_claim(store, admitted.creation().agent.clone(), "pair-worker").await;
+    let staged = store
+        .get_agent(&record.payload.workspaces[0].agents[0].id)
+        .await
+        .unwrap()
+        .expect("staged prepared agent");
+    assert_eq!(staged.sandbox_id, parent.id);
+    assert_eq!(staged.workspace_id, workspace.id);
+    assert_eq!(staged.origin, AgentOrigin::Lifecycle { operation_id });
+    assert_eq!(
+        staged.work.warm_conversation_id.as_deref(),
+        Some("prepared-session")
+    );
+    store
+        .worktrees
+        .update_one(
+            doc! { "_id": staged.worktree_id.as_str() },
+            doc! { "$unset": { "op_lease": "" } },
+        )
+        .await
+        .unwrap();
+    let agent = seed_retained_claim(store, staged, "pair-worker").await;
     let tree = store
         .get_worktree(&agent.worktree_id)
         .await

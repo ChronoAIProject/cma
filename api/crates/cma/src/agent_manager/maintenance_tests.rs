@@ -9,10 +9,11 @@ use layer2_core::{
         lifecycle::MajorOpKind,
         store::{
             AgentControlStore, AgentControlTarget, AgentDeleteRequest, AgentStore,
-            InMemorySandboxStore,
+            InMemorySandboxStore, SandboxStore, WorkspaceStore, WorktreeStore,
         },
         AgentStatus,
     },
+    SandboxId, WorkspaceId,
 };
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -101,7 +102,31 @@ async fn legacy_manager(
 }
 
 async fn insert_stopped_deleting_agent(store: &InMemorySandboxStore, id: &AgentId) {
+    let sandbox_id = SandboxId("sbx-1".into());
+    if store.get_sandbox(&sandbox_id).await.unwrap().is_none() {
+        store
+            .create_sandbox(resources::sandbox("sbx-1", "owner-1"))
+            .await
+            .unwrap();
+    }
+    let workspace_id = WorkspaceId("wsp-1".into());
+    if store.get_workspace(&workspace_id).await.unwrap().is_none() {
+        store
+            .create_workspace(resources::workspace("wsp-1", "sbx-1", "owner-1"))
+            .await
+            .unwrap();
+    }
     let worktree = format!("wkt-{}", id.as_str());
+    store
+        .create_worktree(resources::worktree(
+            &worktree,
+            "wsp-1",
+            "sbx-1",
+            id.as_str(),
+            "owner-1",
+        ))
+        .await
+        .unwrap();
     let agent = resources::agent(
         id.as_str(),
         &worktree,
