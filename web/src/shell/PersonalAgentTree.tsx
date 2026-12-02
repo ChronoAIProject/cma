@@ -14,8 +14,9 @@ import {
 import { useTaskClock } from './useTaskClock';
 import type { TreeProps } from './Tree';
 import { TreeRow } from './TreeRow';
+import { NavigationTree } from './NavigationTree';
 import { agentActions } from './treeActions';
-import { agentListAction, agentSignal, keyboardNavigation } from './treePresentation';
+import { agentListAction, agentSignal } from './treePresentation';
 import { taskPresentation } from './taskPresentation';
 import { IconDataOutline16 } from '../ui/icons';
 import { taskTitle } from './taskTitle';
@@ -267,13 +268,9 @@ export function PersonalAgentTree({
           renderAgents={(sandboxId) => {
             const rows = collapsedCards.filter((card) => card.sandbox.id === sandboxId);
             return rows.length === 0 ? null : (
-              <div
-                role="tree"
-                aria-label="Agents with unavailable environments"
-                onKeyDown={keyboardNavigation}
-              >
+              <NavigationTree aria-label={`Agents in ${rows[0]?.sandbox.name || 'Environment'}`}>
                 {rows.map(renderCard)}
-              </div>
+              </NavigationTree>
             );
           }}
         />

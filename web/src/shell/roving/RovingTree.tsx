@@ -35,6 +35,7 @@ export function RovingTree({
   emptyTabStop,
   fallbackRef,
   onToggle,
+  recoverMissingItem,
   children,
 }: {
   readonly label: string;
@@ -45,6 +46,7 @@ export function RovingTree({
   readonly emptyTabStop?: boolean;
   readonly fallbackRef?: RefObject<HTMLElement | null>;
   readonly onToggle?: (key: string) => void;
+  readonly recoverMissingItem?: (key: string) => boolean;
   readonly children: ReactNode;
 }) {
   const id = useId();
@@ -66,6 +68,7 @@ export function RovingTree({
     onActivate: (key) =>
       collection.itemElement(key)?.querySelector<HTMLElement>('.tree-row__label')?.click(),
     onExpandedChange: onToggle,
+    recoverMissingItem,
     onOpenActions: (key) => {
       if (collection.itemElement(key)?.querySelector('.tree-row__menu')) setOpenActionKey(key);
     },

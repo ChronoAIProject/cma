@@ -1,9 +1,11 @@
-import { useId, useState } from 'react';
+import { useContext, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { Menu, type MenuEntry } from '../ui/Menu';
 import { useRovingTreeRow } from './roving/RovingTree';
+import { focusable } from '../ui/plate';
+import { TreeNavigationContext } from './treeNavigationContext';
 import {
   IconChevronDownOutline14,
   IconChevronRightOutline14,
@@ -80,6 +82,9 @@ export function TreeRow({
   onAction,
 }: TreeRowProps) {
   const [localMenuOpen, setLocalMenuOpen] = useState(false);
+  const [menuFromRow, setMenuFromRow] = useState(false);
+  const legacyTree = useContext(TreeNavigationContext);
+  const rowRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const tree = useRovingTreeRow();
   const binding = tree?.collection.itemProps(nodeId);
@@ -121,7 +126,8 @@ export function TreeRow({
     <div
       className="tree-row"
       role="treeitem"
-      tabIndex={0}
+      ref={rowRef}
+      tabIndex={legacyTree ? -1 : 0}
       {...binding}
       aria-label={accessibleLabel}
       aria-description={
@@ -129,7 +135,9 @@ export function TreeRow({
           ? 'Press Shift+F10 or the Context Menu key for options.'
           : undefined
       }
-      aria-keyshortcuts={tree && actions.length > 0 ? 'Shift+F10 ContextMenu' : undefined}
+      aria-keyshortcuts={
+        (tree || legacyTree) && actions.length > 0 ? 'Shift+F10 ContextMenu' : undefined
+      }
       aria-level={level}
       aria-expanded={expanded}
       aria-selected={binding?.['aria-selected'] ?? selected}
@@ -147,6 +155,31 @@ export function TreeRow({
         if (event.currentTarget.contains(event.target)) onIntentStart?.();
       }}
       onBlur={onIntentEnd}
+      onKeyDown={(event) => {
+        if (!(tree || legacyTree) || actions.length === 0) return;
+        if (menuOpen && event.key === 'Tab') {
+          setMenuOpen(false);
+          // The portal is after the shell in DOM order, so resume from the row.
+          const row = event.currentTarget;
+          const dialog = row.closest<HTMLElement>('[role="dialog"]');
+          const stops = focusable(dialog ?? document.body).filter(
+            (stop) => !stop.closest('[role="menu"]'),
+          );
+          const next = stops[stops.indexOf(row) + (event.shiftKey ? -1 : 1)];
+          const wrap = dialog ? (event.shiftKey ? stops.at(-1) : stops[0]) : undefined;
+          const target = next ?? wrap;
+          if (target) event.preventDefault();
+          (target ?? row).focus();
+        } else if (
+          !tree &&
+          event.target === event.currentTarget &&
+          (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+        ) {
+          event.preventDefault();
+          setMenuFromRow(true);
+          setMenuOpen(true);
+        }
+      }}
     >
       {onToggle === undefined ? (
         <span className="tree-row__disclosure" />
@@ -218,6 +251,7 @@ export function TreeRow({
           align="end"
           items={menuItems}
           label={`Actions for ${actionTarget}`}
+          returnFocusRef={menuFromRow ? rowRef : undefined}
           onClose={() => {
             setMenuOpen(false);
           }}
@@ -233,11 +267,12 @@ export function TreeRow({
               className="tree-row__menu"
               aria-label={`Options for ${actionTarget}`}
               title={`Options for ${label}`}
-              tabIndex={tree ? -1 : undefined}
+              tabIndex={tree || legacyTree ? -1 : undefined}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               aria-controls={menuOpen ? menuId : undefined}
               onClick={() => {
+                setMenuFromRow(false);
                 setMenuOpen(!menuOpen);
               }}
             >

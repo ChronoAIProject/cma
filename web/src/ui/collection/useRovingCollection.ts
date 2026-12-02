@@ -113,6 +113,13 @@ export function useRovingCollection<K extends string>(
     owner.current = undefined;
     if (!canRecoverFocusWithin(root) || (focused !== document.body && focused !== previous.element))
       return;
+    if (
+      previous.key !== undefined &&
+      !model.byKey.has(previous.key) &&
+      options.focusMode === 'roving' &&
+      options.recoverMissingItem?.(previous.key)
+    )
+      return;
     const target = activeKey === undefined ? undefined : rows.current.get(activeKey);
     if (target && isFocusAvailable(target)) {
       target.focus();

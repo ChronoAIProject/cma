@@ -384,7 +384,8 @@ for (const viewport of [
       await page.keyboard.press('Escape');
       await expect(agentOptions).toHaveAttribute('aria-expanded', 'false');
       await expect(agentOptions).not.toHaveAttribute('aria-controls');
-      await expect(agentOptions).toBeFocused();
+      await expect(agentOptions.locator('xpath=ancestor::*[@role="treeitem"][1]')).toBeFocused();
+      await expect(agentOptions).toHaveAttribute('tabindex', '-1');
 
       // Nested Sandbox disclosure (level 1)
       const sandboxChevron = envTree.getByRole('button', {

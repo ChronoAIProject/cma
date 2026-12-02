@@ -29,6 +29,7 @@ export interface DomCollectionOptions<K extends string> extends CollectionCommon
   readonly emptyTabStop?: boolean;
   readonly onExpandedChange?: (key: K, expanded: boolean) => void;
   readonly onOpenActions?: (key: K) => void;
+  readonly recoverMissingItem?: (key: K) => boolean;
 }
 
 export interface InputCollectionOptions<K extends string> extends CollectionCommon<K> {

@@ -1,5 +1,6 @@
 import { Presence } from '../ui/Presence';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
+import { canRecoverFocusWithin, isFocusAvailable } from '../ui/plate';
 import { useTreeCollapse } from './useTreeCollapse';
 import { sandboxTreeActionLabels } from './treeActionLabels';
 import { useTreeCreation } from './treeCreation';
@@ -57,6 +58,17 @@ export function Tree({
     viewerId,
   );
   const groupId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const recoverMissingItem = (key: string) => {
+    const root = rootRef.current;
+    if (!root || !canRecoverFocusWithin(root)) return false;
+    // A lifecycle observation can move the same row to another tree.
+    const target = [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(
+      (row) => row.dataset.nodeId === key && isFocusAvailable(row),
+    );
+    target?.focus();
+    return target !== undefined && target.ownerDocument.activeElement === target;
+  };
   const { collapsed, toggle } = useTreeCollapse(viewerId);
   const actionLabels = sandboxTreeActionLabels(
     view === 'sandbox' ? groups : [],
@@ -65,7 +77,7 @@ export function Tree({
   );
 
   return (
-    <div className="resource-tree">
+    <div className="resource-tree" ref={rootRef}>
       {showDeletionProgress ? (
         <DeletionProgressList
           sandboxes={deletingItems.map(({ sandbox }) => sandbox)}
@@ -124,6 +136,7 @@ export function Tree({
             actionLabels={actionLabels}
             onNavigate={onNavigate}
             onAction={onAction}
+            recoverMissingItem={recoverMissingItem}
           />
         ))
       )}

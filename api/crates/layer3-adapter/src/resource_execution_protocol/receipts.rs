@@ -1,14 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::*;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RevocationKeyV1 {
-    pub operation_id: Digest,
-    pub family: GrantFamilyKey,
-    pub watermark: Generation,
-}
+pub use cma_resource_execution_protocol::{EffectJournalV1, RevocationKeyV1};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,23 +75,6 @@ impl StartObservationV1 {
             || self.registration != ticket.registration
             || self.nonce != ticket.nonce
         {
-            return Err(ProtocolError::EvidenceMismatch);
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EffectJournalV1 {
-    pub high_water: u64,
-    pub digest: Digest,
-    pub unresolved_count: u32,
-}
-
-impl EffectJournalV1 {
-    pub fn validate(&self) -> ProtocolResult<()> {
-        if self.high_water > i64::MAX as u64 || u64::from(self.unresolved_count) > self.high_water {
             return Err(ProtocolError::EvidenceMismatch);
         }
         Ok(())

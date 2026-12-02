@@ -57,6 +57,7 @@ export function EnvironmentTree({
   actionLabels,
   onNavigate,
   onAction,
+  recoverMissingItem,
 }: Pick<
   TreeProps,
   | 'active'
@@ -83,6 +84,7 @@ export function EnvironmentTree({
   readonly facts: ReturnType<typeof useTreeCreation>;
   readonly channelFacts: Parameters<typeof TreeFactsSummary>[0]['channelFacts'];
   readonly actionLabels: ReturnType<typeof sandboxTreeActionLabels>;
+  readonly recoverMissingItem: (key: string) => boolean;
 }) {
   const groupNode = `group:${group.id}`;
   const expanded = !collapsed.has(groupNode);
@@ -179,6 +181,7 @@ export function EnvironmentTree({
             fallbackRef={headingRef}
             active={active}
             onToggle={toggle}
+            recoverMissingItem={recoverMissingItem}
           >
             {groupItems.map(({ sandbox, workspaces }) => {
               const sandboxBusy = lifecycleBusy || busySandboxIds?.has(sandbox.id) === true;
