@@ -101,16 +101,14 @@ async fn retired_sandbox_agent_delete_removes_records_without_recreating_runtime
         let fixture = ScopedDeleteFixture::new().await;
         let harness = &fixture.harness;
         let mut stopped = admit_stopped(&fixture, "retired-delete").await;
-        if retained_turn {
-            let revision = stopped.revision;
-            stopped.conversation.active_turn = Some(9);
-            stopped.revision += 1;
-            harness
-                .store
-                .save_agent(revision, stopped.clone())
-                .await
-                .unwrap();
-        }
+        let retained_turn_sequence = if retained_turn {
+            let turn = retain_retirement_history(&fixture, &stopped).await;
+            stopped = harness.stored(&stopped.id).await;
+            assert_eq!(stopped.conversation.active_turn, Some(turn));
+            Some(turn)
+        } else {
+            None
+        };
         let before = harness.store.agent_log(&stopped.id, 0, 40).await.unwrap();
         park_parent(harness, &stopped, false).await;
         if remove_runtime {
@@ -130,15 +128,16 @@ async fn retired_sandbox_agent_delete_removes_records_without_recreating_runtime
         assert_eq!(deleted.conversation.active_turn, None);
         let after = harness.store.agent_log(&stopped.id, 0, 40).await.unwrap();
         assert!(after.starts_with(&before));
+        let interrupted = after[before.len()..]
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                AgentLogKind::TurnInterrupted { turn_sequence } => Some(turn_sequence),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
-            after[before.len()..]
-                .iter()
-                .filter(|entry| matches!(
-                    entry.kind,
-                    AgentLogKind::TurnInterrupted { turn_sequence: 9 }
-                ))
-                .count(),
-            usize::from(retained_turn),
+            interrupted,
+            retained_turn_sequence.into_iter().collect::<Vec<_>>()
         );
         let replay = harness
             .store
@@ -164,6 +163,56 @@ async fn retired_sandbox_agent_delete_removes_records_without_recreating_runtime
         }
         fixture.database.drop().await.unwrap();
     }
+}
+
+async fn retain_retirement_history(fixture: &ScopedDeleteFixture, stopped: &Agent) -> u64 {
+    use layer2_core::sandbox::AgentLogEntry;
+    use mongodb::bson::{doc, serialize_to_document, Document};
+
+    // Model a historical Stop that retained an unfinished turn and its exact history.
+    let turn = stopped.conversation.last_seq + 1;
+    let history = fixture.database.collection::<Document>("agent_log");
+    for (seq, kind) in [
+        (
+            turn,
+            AgentLogKind::TurnStarted {
+                model: None,
+                turn_sequence: turn,
+                origin_key: None,
+            },
+        ),
+        (
+            turn + 1,
+            AgentLogKind::OwnerMessage {
+                content: "Retained retirement test turn".into(),
+            },
+        ),
+    ] {
+        let entry = AgentLogEntry {
+            agent_id: stopped.id.clone(),
+            seq,
+            appended_at: stopped.stopped_at.clone().unwrap(),
+            kind,
+        };
+        history
+            .insert_one(doc! {
+                "_id": format!("{}:{seq:020}", stopped.id), "document_schema_version": 1_i64,
+                "agent_id": stopped.id.as_str(), "seq": i64::try_from(seq).unwrap(),
+                "record": serialize_to_document(&entry).unwrap(),
+            })
+            .await
+            .unwrap();
+    }
+    let end = i64::try_from(turn + 1).unwrap();
+    let revision = i64::try_from(stopped.revision + 1).unwrap();
+    assert_eq!(fixture.database.collection::<Document>("agents").update_one(
+        doc! {"_id": stopped.id.as_str(), "revision": i64::try_from(stopped.revision).unwrap()},
+        doc! {"$set": {"revision": revision, "record.revision": revision,
+            "last_seq": end, "record.conversation.last_seq": end,
+            "record.conversation.active_turn": i64::try_from(turn).unwrap()},
+            "$unset": {"agent_log_integrity_v1": "", "agent_message_checkpoint": ""}},
+    ).await.unwrap().matched_count, 1);
+    turn
 }
 
 #[tokio::test]
