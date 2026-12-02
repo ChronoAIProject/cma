@@ -79,7 +79,8 @@ export function useAgentEnvironment(
     ],
     read,
     retryWhen: ownerRetryDeadline,
-    retryScope: scope,
+    // A same-owner session recheck can remount the panel during Retry-After.
+    retryKey: ['environment', agentId, subject ?? null, runtimeVersion ?? null, authEpoch ?? null],
     observerOwned: true,
   });
   const reloadEnvironment = useCallback(() => {

@@ -81,3 +81,39 @@ it('does not share an empty or failed response between distinct read clients', a
   expect(separate).toHaveBeenCalledOnce();
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+it('retains a resource retry deadline when an observer is remounted', async () => {
+  const cache = createQueryClient();
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={cache}>{children}</QueryClientProvider>
+  );
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(429, 'Busy', undefined, undefined, 60_000))
+    .mockResolvedValue({ value: 'new observation' });
+  const mount = (resource: string) =>
+    renderHook(
+      () =>
+        useResourceQuery(source, {
+          key: ['environment', resource],
+          retryKey: ['environment', resource],
+          observerOwned: true,
+          read,
+        }),
+      { wrapper },
+    );
+
+  const first = mount('first');
+  await waitFor(() => expect(first.result.current.state).toMatchObject({ httpStatus: 429 }));
+  first.unmount();
+
+  const reopened = mount('first');
+  await waitFor(() => expect(reopened.result.current.state).toMatchObject({ httpStatus: 429 }));
+  expect(read).toHaveBeenCalledOnce();
+
+  const separate = mount('second');
+  await waitFor(() =>
+    expect(separate.result.current.state).toEqual({ status: 'ready', value: 'new observation' }),
+  );
+  expect(read).toHaveBeenCalledTimes(2);
+});
