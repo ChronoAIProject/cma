@@ -554,21 +554,6 @@
           "count": 1
         }
       ]
-    },
-    {
-      "id": "navigation-view-focus",
-      "source": "src/shell/ManagerNavigation.tsx",
-      "entry": "ViewerNavigation",
-      "rule": "no-local-focus-recovery",
-      "issue": 5028,
-      "reason": "Changing views explicitly returns focus to the selected task or view button.",
-      "removeWhen": "Remove when the navigation adapter owns view-switch focus.",
-      "sites": [
-        {
-          "symbol": "focus",
-          "count": 1
-        }
-      ]
     }
   ]
 }
