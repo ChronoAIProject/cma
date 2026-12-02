@@ -3,6 +3,7 @@ use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::outbox_debts::DebtResource;
 use layer2_core::{SandboxId, SubjectId};
 
+mod child_settlement;
 mod fixtures;
 mod migrated_mint;
 mod startup;
