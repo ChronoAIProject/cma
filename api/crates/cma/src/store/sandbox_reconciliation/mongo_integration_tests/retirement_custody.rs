@@ -315,6 +315,10 @@ async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatc
         let (admin, client, name, app) = fault_client("custody").await;
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let (parent, children) = seed(&store, committed).await;
+        let mut original_logs = Vec::with_capacity(children.len());
+        for child in &children {
+            original_logs.push(store.agent_log(&child.id, 0, 100).await.unwrap());
+        }
         let request = request(&parent);
         let mut data = doc! {"failCommands":["commitTransaction"],"appName":&app};
         if committed {
@@ -349,10 +353,16 @@ async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatc
                 restarted.get_sandbox(&parent.id).await.unwrap(),
                 Some(parent.clone())
             );
-            assert_eq!(
-                restarted.get_agent(&children[0].id).await.unwrap(),
-                Some(children[0].clone())
-            );
+            for (child, history) in children.iter().zip(&original_logs) {
+                assert_eq!(
+                    restarted.get_agent(&child.id).await.unwrap().as_ref(),
+                    Some(child)
+                );
+                assert_eq!(
+                    &restarted.agent_log(&child.id, 0, 100).await.unwrap(),
+                    history
+                );
+            }
             restarted
                 .seal_retirement_with_wake(&request, |_, _| {})
                 .await
@@ -407,15 +417,18 @@ async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatc
         assert_eq!(after.purge_after.as_deref(), Some(purge_after.as_str()));
         assert!(after.runtime.is_none());
         assert!(after.lifecycle.home.as_ref().unwrap().released);
-        assert_eq!(
-            restarted
-                .get_agent(&children[0].id)
-                .await
-                .unwrap()
-                .unwrap()
-                .status,
-            AgentStatus::Deleted
-        );
+        for (child, history) in children.iter().zip(original_logs) {
+            let retired = restarted.get_agent(&child.id).await.unwrap().unwrap();
+            assert_eq!(retired.status, AgentStatus::Deleted);
+            let logs = restarted.agent_log(&child.id, 0, 100).await.unwrap();
+            assert_eq!(&logs[..history.len()], &history);
+            assert_eq!(
+                logs.iter()
+                    .filter(|entry| entry.kind == AgentLogKind::Deleted)
+                    .count(),
+                1
+            );
+        }
         client.database(&name).drop().await.unwrap();
     }
 }
