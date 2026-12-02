@@ -106,7 +106,8 @@ pub(in crate::store) async fn ready_conversation_fixture(
 ) -> Agent {
     use layer2_core::sandbox::store::{AgentStartupPublication, AgentStartupReady};
     use layer3_adapter::wire::v4::{
-        AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
+        AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
+        RuntimeIdentity, WorktreeTarget,
     };
 
     let claimed = super::common_fixtures::claim_startup_fixture(store, suffix).await;
@@ -121,7 +122,7 @@ pub(in crate::store) async fn ready_conversation_fixture(
         resources: AgentResourcePlan {
             agent_id: layer3_adapter::AgentSlot(claimed.agent.id.to_string()),
             worktree: WorktreeTarget {
-                workspace: claimed.workspace.id.to_string(),
+                workspace: claimed.workspace.name.clone(),
                 name: claimed.worktree.name.clone(),
             },
             base: base.clone(),
@@ -135,11 +136,52 @@ pub(in crate::store) async fn ready_conversation_fixture(
             env: Default::default(),
         },
     };
-    let recorded = store.agents.update_one(
-        doc! {"_id": claimed.agent.id.as_str()},
-        doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap()}},
-    ).await.unwrap();
+    let runtime = claimed.sandbox.runtime.as_ref().unwrap();
+    assert!(runtime.valid_boot_id());
+    let provenance = MutationProvenance {
+        originating_fence: claimed.lease.originating_fence(),
+        runtime: RuntimeIdentity {
+            sandbox_id: claimed.sandbox.id.to_string(),
+            generation: runtime.provision_generation.unwrap(),
+            home_identity: claimed
+                .sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .unwrap()
+                .attachment()
+                .unwrap()
+                .identity()
+                .unwrap(),
+            boot_id: runtime.boot_id.clone().unwrap(),
+        },
+        workspace_id: Some(claimed.workspace.id.to_string()),
+    };
+    // Record the synthetic receiver request against the exact claimed startup.
+    let recorded = store
+        .agents
+        .update_one(
+            doc! {
+                "_id": claimed.agent.id.as_str(),
+                "status": "starting",
+                "op_lease.op_id": &claimed.lease.op_id,
+                "op_lease.op_kind": "start_agent",
+                "op_lease.op_fence": i64::try_from(claimed.lease.op_fence).unwrap(),
+                "op_lease.owner_member": &claimed.lease.owner_member,
+                "op_lease.phase": "executing",
+                "startup_receiver_epoch": crate::store::sandbox_mongo::record_bson(&claimed.receiver_epoch).unwrap(),
+                "startup_open_payload": {"$exists": false},
+                "startup_open_provenance": {"$exists": false},
+            },
+            doc! {"$set": {
+                "startup_open_payload": crate::store::sandbox_mongo::record_bson(&payload).unwrap(),
+                "startup_open_provenance": crate::store::sandbox_mongo::record_bson(&provenance).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
     assert_eq!(recorded.matched_count, 1);
+    assert_eq!(recorded.modified_count, 1);
     let proof = AgentStartupReady {
         agent_id: claimed.agent.id.clone(),
         open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
