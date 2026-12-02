@@ -1,7 +1,5 @@
 //! One unresolved issuance barrier per Sandbox, retained across generation changes.
-use super::issuance_record::decode;
-#[cfg(test)]
-use super::issuance_record::validate;
+use super::issuance_record::{decode, validate};
 use super::*;
 #[cfg(test)]
 use crate::sandbox::IssuanceObservation;
