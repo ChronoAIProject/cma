@@ -11,7 +11,7 @@ import { useSettingsEditor, type SettingsEditorAdapter } from './useSettingsEdit
 import { unconfirmedSettingsWarning, useUnconfirmedSettings } from './useUnconfirmedSettings';
 import { parseSettingsIntentBody } from './settingsIntent';
 import { agentTransportJournal } from './transport/journal';
-import { tabStorage } from '../state/tabStorage';
+import { tabStorage } from '../state/persisted';
 import { Presence } from '../ui/Presence';
 import { ModelEffortPicker } from './ModelEffortPicker';
 import { PermissionChip } from './PermissionChip';
