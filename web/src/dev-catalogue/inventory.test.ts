@@ -7,13 +7,7 @@ import * as icons from '../ui/icons';
 import * as glyphs from '../ui/glyphs';
 
 const uiModules = import.meta.glob<Record<string, unknown>>(
-  [
-    '../ui/**/*.tsx',
-    '!../ui/**/*.test.tsx',
-    '!../ui/**/*.fixture.tsx',
-    // The Picker specimens exercise this private popup adapter through Picker.
-    '!../ui/PickerPopup.tsx',
-  ],
+  ['../ui/**/*.tsx', '!../ui/**/*.test.tsx', '!../ui/**/*.fixture.tsx'],
   { eager: true },
 );
 

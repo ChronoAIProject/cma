@@ -159,10 +159,7 @@ for (const width of [390, 1600]) {
         });
         const popup = page.locator('.picker__popup');
         const list = popup.getByRole('listbox');
-        const search = popup.getByRole('textbox', {
-          name: 'Search find a sort order',
-          exact: true,
-        });
+        const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
         const open = async () => {
           await trigger.scrollIntoViewIfNeeded();
           await trigger.press('Enter');
