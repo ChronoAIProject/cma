@@ -8,20 +8,20 @@ use mongodb::{options::IndexOptions, IndexModel};
 pub(crate) async fn ensure_indexes(
     collection: &mongodb::Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_index(
-            IndexModel::builder()
-                .keys(doc! {"retry_at":1,"_id":1})
-                .options(
-                    IndexOptions::builder()
-                        .name(Some("sandbox_billing_due".into()))
-                        .build(),
-                )
-                .build(),
-        )
-        .await
-        .map(|_| ())
-        .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
+    crate::store::schema::startup_indexes(
+        &collection,
+        [IndexModel::builder()
+            .keys(doc! {"retry_at":1,"_id":1})
+            .options(
+                IndexOptions::builder()
+                    .name(Some("sandbox_billing_due".into()))
+                    .build(),
+            )
+            .build()],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
 }
 
 fn decode(mut document: Document) -> Result<SandboxBillingState, SandboxStoreError> {

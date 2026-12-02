@@ -21,7 +21,7 @@ pub(super) const EVENTS: &str = "sandbox_usage_events";
 
 pub(crate) mod billing;
 pub(in crate::store) mod checkpoint;
-mod interval_index;
+pub(in crate::store) mod interval_index;
 pub(in crate::store) mod raw_event;
 mod reads;
 pub(super) mod save;
@@ -29,18 +29,17 @@ pub(super) mod save;
 pub(super) async fn ensure_indexes(
     store: &MongoSandboxStore,
 ) -> Result<(), layer2_core::StoreError> {
-    store
-        .sandbox_usage
-        .create_index(
-            IndexModel::builder()
-                .keys(doc! { "owner": 1, "_id": 1 })
-                .build(),
-        )
-        .await
-        .map_err(|error| layer2_core::StoreError::Unavailable(format!("usage index: {error}")))?;
-    store
-        .sandbox_usage_events
-        .create_indexes([
+    crate::store::schema::startup_indexes(
+        &store.sandbox_usage,
+        [IndexModel::builder()
+            .keys(doc! { "owner": 1, "_id": 1 })
+            .build()],
+    )
+    .await
+    .map_err(|error| layer2_core::StoreError::Unavailable(format!("usage index: {error}")))?;
+    crate::store::schema::startup_indexes(
+        &store.sandbox_usage_events,
+        [
             IndexModel::builder()
                 .keys(doc! { "sandbox_id": 1, "revision": 1 })
                 .build(),
@@ -52,15 +51,12 @@ pub(super) async fn ensure_indexes(
                     doc! { "billing_delivered": 1, "billing_retry_at": 1, "ended_at": 1, "_id": 1 },
                 )
                 .build(),
-        ])
-        .await
-        .map_err(|error| {
-            layer2_core::StoreError::Unavailable(format!("usage event indexes: {error}"))
-        })?;
-    let database = store
-        .client
-        .database(&store.sandbox_usage_events.namespace().db);
-    interval_index::ensure(&database).await?;
+        ],
+    )
+    .await
+    .map_err(|error| {
+        layer2_core::StoreError::Unavailable(format!("usage event indexes: {error}"))
+    })?;
     Ok(())
 }
 

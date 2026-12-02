@@ -90,7 +90,14 @@ pub(super) async fn serve(
         () = gate.stopped() => return Ok(Outcome::Stopped),
         result = timeout(SCHEMA_DEADLINE, during_startup(
             Some(&dependency),
-            dependency::verify_lifecycle_schema(&probe.database),
+            async {
+                dependency::verify_lifecycle_schema(&probe.database).await?;
+                crate::store::migrations::startup_schema::verify(
+                    &probe.database,
+                    config.agent_manager_replicas.is_some(),
+                    config.creation_outcomes.is_some(),
+                ).await.map_err(str::to_owned)
+            },
         )) => result,
     } {
         Ok(Ok(())) => (),

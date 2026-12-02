@@ -56,7 +56,7 @@ impl CreationOutcomes {
         Ok(true)
     }
 
-    async fn read_coverage_health(
+    pub(super) async fn read_coverage_health(
         &self,
         contain_documents: bool,
     ) -> Result<Option<bool>, StoreError> {

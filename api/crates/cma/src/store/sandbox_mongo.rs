@@ -325,6 +325,7 @@ impl MongoSandboxStore {
         .await
     }
 
+    #[cfg(test)]
     pub(super) async fn open_with_schema(
         client: &Client,
         name: &str,
@@ -342,17 +343,41 @@ impl MongoSandboxStore {
         let bindings = super::bindings::BindingCollections::open(&database, observer).await?;
         let mut store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
         store.startup_document_containment = startup_document_containment;
-        store.prepare_indexes_and_settings(initial_settings).await?;
+        super::budget::initialize_settings(&database, initial_settings).await?;
+        store.prepare_indexes().await?;
+        super::sandbox_usage::interval_index::ensure(&database).await?;
         tracing::info!(database = name, "sandbox-model Mongo store ready");
         Ok(store)
     }
 
-    pub(super) async fn prepare_indexes_and_settings(
-        &self,
+    pub(super) async fn open_existing(
+        client: &Client,
+        name: &str,
+        objects: Arc<dyn super::CheckpointBlobStore>,
+        observer: &mut super::schema::StartupObserver,
         initial_settings: super::settings_defaults::InitialSettings,
-    ) -> Result<(), StoreError> {
+        startup_document_containment: bool,
+    ) -> Result<Self, StoreError> {
+        let database = client.database(name);
+        require_transaction_topology(&database).await?;
+        super::schema::verify_existing_collections(&database, SANDBOX_COLLECTIONS).await?;
+        let checkpoint_objects = MongoCheckpointObjectStore::handles(client, name, objects);
+        let bindings = super::bindings::BindingCollections::open(&database, observer).await?;
+        let mut store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
+        store.startup_document_containment = startup_document_containment;
+        Ok(store)
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        super::schema::ensure_collections(database, SANDBOX_COLLECTIONS).await?;
+        MongoCheckpointObjectStore::prepare_schema(database).await?;
+        Self::audit_handles(database.client(), database.name())
+            .prepare_indexes()
+            .await
+    }
+
+    async fn prepare_indexes(&self) -> Result<(), StoreError> {
         let store = self;
-        super::budget::initialize_settings(&store, initial_settings).await?;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;
         super::sandbox_usage::ensure_indexes(&store).await?;
@@ -361,15 +386,14 @@ impl MongoSandboxStore {
         super::worktrees::ensure_indexes(&store.worktrees).await?;
         super::agents::ensure_indexes(&store.agents).await?;
         super::agent_access_requests::ensure_indexes(&store).await?;
-        store
-            .agent_access_tools
-            .create_index(
-                mongodb::IndexModel::builder()
-                    .keys(doc! {"agent_id": 1, "record.conversation": 1})
-                    .build(),
-            )
-            .await
-            .map_err(|error| unavailable("Agent access tool index", error))?;
+        crate::store::schema::startup_indexes(
+            &store.agent_access_tools,
+            [mongodb::IndexModel::builder()
+                .keys(doc! {"agent_id": 1, "record.conversation": 1})
+                .build()],
+        )
+        .await
+        .map_err(|error| unavailable("Agent access tool index", error))?;
         super::trigger_first_messages::ensure_indexes(&store).await?;
         super::agent_log::ensure_indexes(&store.agent_log).await?;
         super::agent_task_status::ensure_indexes(&store.agent_log).await?;

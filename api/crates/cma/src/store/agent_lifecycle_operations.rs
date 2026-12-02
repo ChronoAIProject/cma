@@ -26,6 +26,7 @@ use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VER
 mod admission;
 pub(crate) mod canary_admission;
 pub(crate) mod canary_key;
+mod startup;
 pub(crate) use canary_admission::CanaryProfiles;
 #[cfg(test)]
 mod operator_stop_tests;
@@ -235,57 +236,15 @@ pub(crate) struct MongoAgentLifecycleStore {
 }
 
 impl MongoAgentLifecycleStore {
+    #[cfg(test)]
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
-        schema::initialize_collections(database, &[COLLECTION]).await?;
+        Self::prepare_schema(database).await?;
+        Ok(Self::handles(database))
+    }
+
+    pub(super) fn handles(database: &mongodb::Database) -> Self {
         let operations = majority_collection(database, COLLECTION);
-        admission::ensure_scope_index(&operations).await?;
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "owner": 1, "key": 1 })
-                    .options(
-                        IndexOptions::builder()
-                            .name(OWNER_KEY_INDEX.to_owned())
-                            .unique(true)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("lifecycle operation index: {error}"))
-            })?;
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "status": 1, "lease_expires_at": 1, "created_at": 1 })
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "status": 1, "retry_at": 1, "created_at": 1 })
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! {"status":1,"creation_fence.epoch":1,"_id":1})
-                    .options(
-                        IndexOptions::builder()
-                            .name("creation_terminal_recovery".to_owned())
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        canary_admission::ensure_admission_indexes(&operations).await?;
-        Ok(Self {
+        Self {
             creation_writer_epoch: None,
             creation_terminal_settlement_enabled: false,
             fresh_machine_image_origin_enabled: false,
@@ -293,7 +252,7 @@ impl MongoAgentLifecycleStore {
             admission_settings: majority_collection(database, super::settings::SETTINGS),
             global_sandbox_limit: 0,
             released_lanes: None,
-        })
+        }
     }
 
     pub(crate) fn canary_database(&self) -> Database {

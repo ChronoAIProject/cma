@@ -20,8 +20,7 @@ pub(in crate::store) fn agent_log_indexes() -> Vec<IndexModel> {
 pub(in crate::store) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_indexes(agent_log_indexes())
+    crate::store::schema::startup_indexes(&collection, agent_log_indexes())
         .await
         .map(|_| ())
         .map_err(|error| {

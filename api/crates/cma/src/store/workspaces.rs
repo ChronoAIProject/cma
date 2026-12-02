@@ -110,8 +110,7 @@ pub(super) fn workspace_indexes() -> Vec<IndexModel> {
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_indexes(workspace_indexes())
+    crate::store::schema::startup_indexes(&collection, workspace_indexes())
         .await
         .map(|_| ())
         .map_err(|error| {

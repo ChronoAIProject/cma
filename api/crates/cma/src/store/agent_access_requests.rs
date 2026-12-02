@@ -214,15 +214,14 @@ pub(super) async fn ensure_indexes(
         doc! {"record.requester.sandbox_id":1,"record.phase":1},
         doc! {"record.phase":1,"record.retry_at":1,"record.lease.expires_at":1},
     ] {
-        store
-            .agent_access_requests
-            .create_index(mongodb::IndexModel::builder().keys(keys).build())
-            .await
-            .map_err(|_| {
-                layer2_core::StoreError::Unavailable(
-                    "Agent access request index unavailable".into(),
-                )
-            })?;
+        crate::store::schema::startup_indexes(
+            &store.agent_access_requests,
+            [mongodb::IndexModel::builder().keys(keys).build()],
+        )
+        .await
+        .map_err(|_| {
+            layer2_core::StoreError::Unavailable("Agent access request index unavailable".into())
+        })?;
     }
     Ok(())
 }

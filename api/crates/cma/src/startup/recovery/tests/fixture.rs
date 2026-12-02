@@ -92,6 +92,7 @@ pub(in crate::startup::recovery) struct Fixture {
     files: std::path::PathBuf,
 }
 
+mod startup_schema;
 impl Fixture {
     pub(super) async fn insert_marker(&self, schema: Bson) {
         let routes = self.db.collection::<Document>("runtime_backend_routes");
@@ -353,8 +354,8 @@ impl Fixture {
         )
         .await
         .unwrap();
+        startup_schema::provision(&db, &uri, count == 0).await;
         if count > 0 {
-            generation::tests::prepare_historical_store(&db).await;
             crate::store::prepare_startup_floor_for_test(&db).await;
         }
         let sandboxes = db.collection::<Document>("sandboxes");
@@ -381,7 +382,6 @@ impl Fixture {
             files,
         }
     }
-
     pub(in crate::startup::recovery) fn launch(
         &self,
         bind: &str,

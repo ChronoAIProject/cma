@@ -15,6 +15,7 @@ use super::{
 mod creation_outcomes;
 mod options;
 mod readiness;
+mod schema_inventory;
 use options::connection_options;
 #[cfg(test)]
 pub(super) use options::STARTUP_COMMANDS;
@@ -87,9 +88,8 @@ impl MongoStores {
     ) -> Result<Self, StoreError> {
         if writes_enabled {
             self.registration_capacity = Arc::new(
-                super::MongoRegistrationCapacityStore::open_with_defaults(
-                    &self.client,
-                    &self.database,
+                super::MongoRegistrationCapacityStore::open_existing(
+                    &self.client.database(&self.database),
                     true,
                     self.initial_settings,
                 )
@@ -97,13 +97,11 @@ impl MongoStores {
             );
         }
         self.admission_ceilings = Arc::new(
-            super::MongoAdmissionCeilingsStore::open_with_defaults(
-                &self.client,
-                &self.database,
+            super::MongoAdmissionCeilingsStore::handles(
+                &self.client.database(&self.database),
                 deployment_limit,
                 self.initial_settings,
             )
-            .await?
             .with_activation(self.registration_capacity.activation_observation())
             .with_pending_home_reconciliation(pending_home_reconciliation),
         );
@@ -232,6 +230,10 @@ impl MongoStores {
         checkpoint_storage: Arc<dyn super::CheckpointBlobStore>,
         runtime: (&str, Option<&layer3_adapter::HomeVolumePolicy>),
     ) -> Result<Self, StoreError> {
+        let db = client.database(database);
+        Self::declare_schema(&db).await?;
+        super::sandbox_usage::interval_index::ensure(&db).await?;
+        super::budget::initialize_settings(&db, Default::default()).await?;
         Self::open_configured(
             client,
             database,
@@ -261,7 +263,7 @@ impl MongoStores {
     ) -> Result<Self, StoreError> {
         // Legacy Profile warm records are retained only for cleanup and already
         // claimed runtime recovery. New admissions use the regular Sandbox lifecycle.
-        let sandbox_model = MongoSandboxStore::open_with_schema(
+        let sandbox_model = MongoSandboxStore::open_existing(
             &client,
             database,
             startup.checkpoint_storage,
@@ -301,25 +303,29 @@ impl MongoStores {
         };
         sandbox_model = sandbox_model.with_released_runtime(released_runtime.clone());
         let sandbox_model = Arc::new(sandbox_model);
-        let mut sandbox_profiles = MongoProfileStore::open(&client, database).await?;
+        let db = client.database(database);
+        let mut sandbox_profiles = MongoProfileStore::handles(&db);
         sandbox_profiles.startup_document_containment = startup.startup_document_containment;
         let sandbox_profiles = Arc::new(sandbox_profiles);
-        let sandbox_credentials = Arc::new(
-            MongoSandboxCredentialStore::open(&client, database, deployment, auth_encryption_key)
-                .await?,
-        );
+        let sandbox_credentials = Arc::new(MongoSandboxCredentialStore::handles(
+            &db,
+            deployment,
+            auth_encryption_key,
+        )?);
         let trigger_definitions = Arc::new(
-            MongoTriggerDefinitionStore::open(&client, database, Arc::clone(&sandbox_profiles))
-                .await?
+            MongoTriggerDefinitionStore::handles(&db, sandbox_profiles.clone())
                 .with_initial_settings(startup.initial_settings),
         );
-        let auth = Arc::new(
-            MongoAuthStore::open(&client, database, deployment, auth_encryption_key).await?,
-        );
-        let codex_subscriptions = Arc::new(
-            super::MongoSubscriptionStore::open(&client, database, deployment, auth_encryption_key)
-                .await?,
-        );
+        let auth = Arc::new(MongoAuthStore::handles(
+            &db,
+            deployment,
+            auth_encryption_key,
+        )?);
+        let codex_subscriptions = Arc::new(super::MongoSubscriptionStore::handles(
+            &db,
+            deployment,
+            auth_encryption_key,
+        )?);
         let activity = Arc::new(
             MongoActivityStore::open_with_schema(
                 &client,
@@ -329,118 +335,66 @@ impl MongoStores {
             )
             .await?,
         );
-        let users = Arc::new(MongoUserDirectoryStore::open(&client, database).await?);
-        let legal_consents = Arc::new(super::legal_consents::MongoLegalConsentStore::new(
-            &client.database(database),
+        let users = Arc::new(MongoUserDirectoryStore::handles(&db));
+        let legal_consents = Arc::new(super::legal_consents::MongoLegalConsentStore::new(&db));
+        let settings = Arc::new(MongoPlatformSettingsStore::handles(
+            &db,
+            startup.initial_settings,
         ));
-        let settings = Arc::new(
-            MongoPlatformSettingsStore::open_with_defaults(
-                &client,
-                database,
-                startup.initial_settings,
-            )
-            .await?,
-        );
-        let admission_control = Arc::new(
-            MongoAdmissionControlStore::open_with_defaults(
-                &client,
-                database,
-                startup.initial_settings,
-            )
-            .await?,
-        );
+        let admission_control = Arc::new(MongoAdmissionControlStore::handles(
+            &db,
+            startup.initial_settings,
+        ));
         let registration_capacity = Arc::new(
-            super::MongoRegistrationCapacityStore::open_with_defaults(
-                &client,
-                database,
+            super::MongoRegistrationCapacityStore::open_existing(
+                &db,
                 false,
                 startup.initial_settings,
             )
             .await?,
         );
         let admission_ceilings = Arc::new(
-            super::MongoAdmissionCeilingsStore::open_with_defaults(
-                &client,
-                database,
-                0,
-                startup.initial_settings,
-            )
-            .await?
-            .with_activation(registration_capacity.activation_observation()),
+            super::MongoAdmissionCeilingsStore::handles(&db, 0, startup.initial_settings)
+                .with_activation(registration_capacity.activation_observation()),
         );
-        let operations = Arc::new(MongoOperationStore::open(&client, database).await?);
-        let mut agent_lifecycle =
-            super::MongoAgentLifecycleStore::open(&client.database(database)).await?;
+        let operations = Arc::new(MongoOperationStore::handles(&db));
+        let mut agent_lifecycle = super::MongoAgentLifecycleStore::handles(&db);
         agent_lifecycle.released_lanes =
             runtime_pointer.as_ref().map(|source| source.lanes.clone());
         let agent_lifecycle = Arc::new(agent_lifecycle);
-        let bot_setups = Arc::new(
-            super::bot_setups::MongoBotSetupStore::open(
-                &client,
-                database,
-                deployment,
-                auth_encryption_key,
-            )
-            .await?,
-        );
-        let bots = Arc::new(
-            super::bots::MongoBotStore::open(&client, database)
-                .await
-                .map_err(|_| StoreError::Unavailable("open bot store".into()))?,
-        );
-        let bot_setup_contexts = Arc::new(
-            super::bot_setup_contexts::MongoBotSetupContextStore::open(
-                &client,
-                database,
-                deployment,
-                auth_encryption_key,
-            )
-            .await?,
-        );
-        let event_workers = Arc::new(
-            super::event_workers::MongoEventWorkerProfileStore::open(&client, database)
-                .await
-                .map_err(|_| StoreError::Unavailable("open event worker profiles".into()))?,
-        );
-        let mut native_warm_pools = super::native_warm_pools::MongoNativeWarmPools::open(
-            &client.database(database),
+        let bot_setups = Arc::new(super::bot_setups::MongoBotSetupStore::handles(
+            &db,
             deployment,
-        )
-        .await?;
+            auth_encryption_key,
+        )?);
+        let bots = Arc::new(super::bots::MongoBotStore::handles(&db));
+        let bot_setup_contexts = Arc::new(
+            super::bot_setup_contexts::MongoBotSetupContextStore::handles(
+                &db,
+                deployment,
+                auth_encryption_key,
+            )?,
+        );
+        let event_workers = Arc::new(super::event_workers::MongoEventWorkerProfileStore::handles(
+            &db,
+        ));
+        super::native_warm_pools::MongoNativeWarmPools::verify_schema(&db).await?;
+        let mut native_warm_pools =
+            super::native_warm_pools::MongoNativeWarmPools::handles(&db, deployment);
         native_warm_pools.startup_document_containment = startup.startup_document_containment;
         native_warm_pools.released_lanes =
             runtime_pointer.as_ref().map(|source| source.lanes.clone());
         let native_warm_pools = Arc::new(native_warm_pools);
         let message_feedback = Arc::new(
-            super::message_feedback::MongoMessageFeedbackStore::open(&client.database(database))
-                .await?,
+            super::message_feedback::MongoMessageFeedbackStore::handles(&db),
         );
-        let sandbox_colors = Arc::new(
-            super::sandbox_colors::MongoSandboxColorStore::open(&client.database(database)).await?,
-        );
-        super::schema::initialize_collections(
-            &client.database(database),
-            &[
-                crate::document_artifacts::COLLECTION,
-                crate::document_artifacts::QUOTA_COLLECTION,
-            ],
-        )
-        .await?;
+        let sandbox_colors = Arc::new(super::sandbox_colors::MongoSandboxColorStore::handles(&db));
         let document_artifacts = Arc::new(crate::document_artifacts::MongoDocumentStore::new(
-            client.database(database),
+            db.clone(),
         ));
-        document_artifacts
-            .ensure_indexes()
-            .await
-            .map_err(|_| StoreError::Unavailable("initialize document registry".into()))?;
-        let account_deletions = Arc::new(
-            super::account_deletions::MongoAccountDeletionStore::from_database(
-                &client.database(database),
-            ),
-        );
-        let request_limits = Arc::new(
-            super::request_limits::MongoRequestLimits::open(&client.database(database)).await?,
-        );
+        let account_deletions =
+            Arc::new(super::account_deletions::MongoAccountDeletionStore::from_database(&db));
+        let request_limits = Arc::new(super::request_limits::MongoRequestLimits::handles(&db));
         let stores = Self {
             released_runtime,
             runtime_pointer,

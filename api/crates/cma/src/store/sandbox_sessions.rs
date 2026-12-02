@@ -160,20 +160,20 @@ pub(super) fn is_legacy_v1(document: &Document) -> bool {
 pub(super) async fn ensure_indexes(
     collection: &mongodb::Collection<mongodb::bson::Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_index(
-            IndexModel::builder()
-                .keys(doc! { "sandbox_id": 1, "lease_expires_at": 1 })
-                .options(
-                    IndexOptions::builder()
-                        .name(EXPIRY_INDEX.to_owned())
-                        .build(),
-                )
-                .build(),
-        )
-        .await
-        .map(|_| ())
-        .map_err(|error| layer2_core::StoreError::Unavailable(error.to_string()))
+    crate::store::schema::startup_indexes(
+        &collection,
+        [IndexModel::builder()
+            .keys(doc! { "sandbox_id": 1, "lease_expires_at": 1 })
+            .options(
+                IndexOptions::builder()
+                    .name(EXPIRY_INDEX.to_owned())
+                    .build(),
+            )
+            .build()],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| layer2_core::StoreError::Unavailable(error.to_string()))
 }
 
 async fn fence_active_sandbox(

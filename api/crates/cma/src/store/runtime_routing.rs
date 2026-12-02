@@ -20,6 +20,7 @@ use super::{
 };
 
 mod route;
+mod startup;
 
 use route::{Backend, RouteKey};
 
@@ -44,6 +45,12 @@ impl MongoRuntimeRouting {
         deployment: &str,
         allocate_new: bool,
     ) -> Result<Arc<Self>, String> {
+        Self::prepare_schema(db)
+            .await
+            .map_err(|error| error.to_string())?;
+        if allocate_new {
+            Self::prepare_native_cutover(db, deployment).await?;
+        }
         let store =
             Self::open_with_default_pool_holds(db, deployment, allocate_new, Arc::default())
                 .await?;
@@ -57,30 +64,17 @@ impl MongoRuntimeRouting {
         allocate_new: bool,
         default_pool_holds: Arc<DefaultPoolHolds>,
     ) -> Result<Arc<Self>, String> {
-        super::schema::initialize_collections(db, &[COLLECTION])
-            .await
-            .map_err(|e| e.to_string())?;
         let mut store = Self::for_database(db, deployment, default_pool_holds);
         let initialized = store.initialized().await?;
         if allocate_new && !initialized {
-            // Resolve an interrupted first cutover before enabling native allocation.
-            if store
-                .sandboxes
-                .find_one(doc! {})
-                .hint(Hint::Name("_id_".into()))
-                .projection(doc! {"_id": 1})
-                .max_time(VERIFY_LIMIT)
-                .await
-                .map_err(|error| startup_io(&error, "cannot verify first provider allocation"))?
-                .is_some()
-            {
-                store.reconcile_retained(true, None).await?;
-            } else {
-                store.record_initialization().await?;
-            }
+            return Err(LEGACY_CHOICE_REQUIRED.into());
         }
         store.legacy_backfill_pending = !allocate_new && !initialized;
         Ok(Arc::new(store))
+    }
+
+    pub(super) async fn prepare_schema(db: &Database) -> Result<(), layer2_core::StoreError> {
+        super::schema::ensure_collections(db, &[COLLECTION]).await
     }
 
     fn for_database(

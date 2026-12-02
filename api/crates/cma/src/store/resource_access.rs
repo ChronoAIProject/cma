@@ -344,16 +344,16 @@ async fn ensure_index(
     name: &str,
     keys: Document,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_index(
-            IndexModel::builder()
-                .keys(keys)
-                .options(IndexOptions::builder().name(name.to_owned()).build())
-                .build(),
-        )
-        .await
-        .map(|_| ())
-        .map_err(|_| {
-            layer2_core::StoreError::Unavailable("create resource authorization indexes".into())
-        })
+    crate::store::schema::startup_indexes(
+        &collection,
+        [IndexModel::builder()
+            .keys(keys)
+            .options(IndexOptions::builder().name(name.to_owned()).build())
+            .build()],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|_| {
+        layer2_core::StoreError::Unavailable("create resource authorization indexes".into())
+    })
 }

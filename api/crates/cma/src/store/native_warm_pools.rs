@@ -44,24 +44,42 @@ pub(crate) struct MongoNativeWarmPools {
 
 impl MongoNativeWarmPools {
     pub async fn open(database: &Database, deployment: &str) -> Result<Self, StoreError> {
-        schema::initialize(database).await?;
-        let targets = majority_collection(database, COLLECTION);
+        Self::prepare_schema(database).await?;
+        Self::verify_schema(database).await?;
+        Ok(Self::handles(database, deployment))
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        crate::store::schema::ensure_collections(
+            database,
+            &[COLLECTION, crate::store::settings::SETTINGS],
+        )
+        .await?;
+        let targets: mongodb::Collection<Document> = majority_collection(database, COLLECTION);
         let unique = IndexModel::builder()
             .keys(doc! {"plan.deployment":1,"plan.config_sha256":1})
             .options(IndexOptions::builder().unique(true).build())
             .build();
-        targets
-            .create_index(unique)
+        crate::store::schema::startup_indexes(&targets, [unique])
             .await
             .map_err(|_| StoreError::Unavailable("create native pool identity index".into()))?;
-        Ok(Self {
+        Ok(())
+    }
+
+    pub(super) async fn verify_schema(database: &Database) -> Result<(), StoreError> {
+        schema::verify(database).await
+    }
+
+    pub(super) fn handles(database: &mongodb::Database, deployment: &str) -> Self {
+        let targets = majority_collection(database, COLLECTION);
+        Self {
             targets,
             deployment: deployment.into(),
             database: database.clone(),
             admission: None,
             startup_document_containment: false,
             released_lanes: None,
-        })
+        }
     }
 
     fn scope(&self) -> Document {

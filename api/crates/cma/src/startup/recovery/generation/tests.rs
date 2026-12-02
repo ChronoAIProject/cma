@@ -554,12 +554,6 @@ pub(in crate::startup::recovery) fn bind_test_address() -> String {
         .to_string()
 }
 
-pub(in crate::startup::recovery) async fn prepare_historical_store(db: &mongodb::Database) {
-    crate::store::MongoSandboxStore::open(db.client(), db.name())
-        .await
-        .unwrap();
-}
-
 pub(in crate::startup::recovery) fn paused_lifecycle(id: &str) -> mongodb::bson::Document {
     use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};

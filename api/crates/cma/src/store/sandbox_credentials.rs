@@ -11,7 +11,7 @@ mod provided_tests;
 pub(super) mod purge;
 
 use layer2_core::{seconds_from_rfc3339, SandboxId, StoreError, SubjectId};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
 use mongodb::options::IndexOptions;
 use mongodb::{Client, Collection, IndexModel};
 
@@ -22,7 +22,7 @@ use crate::sandbox::{
 
 use super::durability::majority_collection;
 use super::encryption::{AuthCipher, AuthEncryptionKey, CipherEnvelope};
-use super::schema::{initialize_collections, DOCUMENT_SCHEMA_VERSION};
+use super::schema::{ensure_collections, DOCUMENT_SCHEMA_VERSION};
 
 pub(super) const SANDBOX_CREDENTIALS: &str = "sandbox_credentials";
 pub(super) const SANDBOX_CREDENTIAL_REVOCATIONS: &str = "sandbox_credential_revocations";
@@ -89,6 +89,7 @@ impl MongoSandboxCredentialStore {
             .transpose()
     }
 
+    #[cfg(test)]
     pub(super) async fn open(
         client: &Client,
         database: &str,
@@ -96,8 +97,14 @@ impl MongoSandboxCredentialStore {
         key: &AuthEncryptionKey,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        initialize_collections(
-            &database,
+        let database = &database;
+        Self::prepare_schema(database).await?;
+        Self::handles(database, deployment, key)
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        ensure_collections(
+            database,
             &[
                 SANDBOX_CREDENTIALS,
                 SANDBOX_CREDENTIAL_REVOCATIONS,
@@ -105,43 +112,53 @@ impl MongoSandboxCredentialStore {
             ],
         )
         .await?;
-        let collection = majority_collection(&database, SANDBOX_CREDENTIALS);
-        let revocations = majority_collection(&database, SANDBOX_CREDENTIAL_REVOCATIONS);
-        collection
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "sandbox_id": 1, "generation": 1 })
-                    .options(
-                        IndexOptions::builder()
-                            .name("sandbox_credentials_generation".to_string())
-                            .unique(true)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("sandbox credential index: {error}"))
-            })?;
-        revocations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "sandbox_id": 1 })
-                    .options(
-                        IndexOptions::builder()
-                            .name("sandbox_credential_revocations_sandbox".to_string())
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("sandbox credential revocation index: {error}"))
-            })?;
+        let collection: mongodb::Collection<Document> =
+            majority_collection(database, SANDBOX_CREDENTIALS);
+        let revocations: mongodb::Collection<Document> =
+            majority_collection(database, SANDBOX_CREDENTIAL_REVOCATIONS);
+        crate::store::schema::startup_indexes(
+            &collection,
+            [IndexModel::builder()
+                .keys(doc! { "sandbox_id": 1, "generation": 1 })
+                .options(
+                    IndexOptions::builder()
+                        .name("sandbox_credentials_generation".to_string())
+                        .unique(true)
+                        .build(),
+                )
+                .build()],
+        )
+        .await
+        .map_err(|error| StoreError::Unavailable(format!("sandbox credential index: {error}")))?;
+        crate::store::schema::startup_indexes(
+            &revocations,
+            [IndexModel::builder()
+                .keys(doc! { "sandbox_id": 1 })
+                .options(
+                    IndexOptions::builder()
+                        .name("sandbox_credential_revocations_sandbox".to_string())
+                        .build(),
+                )
+                .build()],
+        )
+        .await
+        .map_err(|error| {
+            StoreError::Unavailable(format!("sandbox credential revocation index: {error}"))
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn handles(
+        database: &mongodb::Database,
+        deployment: &str,
+        key: &AuthEncryptionKey,
+    ) -> Result<Self, StoreError> {
+        let collection = majority_collection(database, SANDBOX_CREDENTIALS);
+        let revocations = majority_collection(database, SANDBOX_CREDENTIAL_REVOCATIONS);
         Ok(Self {
-            client: client.clone(),
-            sandboxes: majority_collection(&database, "sandboxes"),
-            intents: majority_collection(&database, issuance::COLLECTION),
+            client: database.client().clone(),
+            sandboxes: majority_collection(database, "sandboxes"),
+            intents: majority_collection(database, issuance::COLLECTION),
             collection,
             revocations,
             cipher: AuthCipher::new(deployment, key)?,

@@ -57,17 +57,18 @@ pub fn role(database: &str, apply: bool) -> Document {
 }
 
 pub async fn runner(db: &Database) -> Result<Runner> {
-    let manifest = manifest(db).await?;
-    Ok(Runner::new(
-        db,
-        LEDGER,
-        SERVICE,
-        &[
-            wave_one::MANIFEST,
-            manifest,
-            wave_one::owner_index::manifest(db).await?,
-        ],
-    ))
+    runner_with(db, &[]).await
+}
+
+/// Keep the Agent Manager's migration history under the same lease and reader floor.
+pub async fn runner_with(db: &Database, additional: &[Manifest]) -> Result<Runner> {
+    let mut manifests = vec![
+        wave_one::MANIFEST,
+        manifest(db).await?,
+        wave_one::owner_index::manifest(db).await?,
+    ];
+    manifests.extend_from_slice(additional);
+    Ok(Runner::new(db, LEDGER, SERVICE, &manifests))
 }
 
 /// The preflight and application paths share the same schema and data filters.

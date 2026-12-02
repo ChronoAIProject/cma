@@ -59,6 +59,8 @@ impl MongoSandboxStore {
         self,
         instance: String,
     ) -> Result<Self, OwnershipError> {
+        MongoAgentOwnership::prepare_schema(&self.client.database(&self.agents.namespace().db))
+            .await?;
         self.enable_agent_ownership_with_admission(instance, false)
             .await
     }
@@ -69,7 +71,7 @@ impl MongoSandboxStore {
         member_write_admission: bool,
     ) -> Result<Self, OwnershipError> {
         let mut ownership =
-            MongoAgentOwnership::open(&self.client, &self.agents.namespace().db).await?;
+            MongoAgentOwnership::open_existing(&self.client, &self.agents.namespace().db)?;
         ownership.startup_document_containment = self.startup_document_containment;
         if member_write_admission {
             ownership.admission = Some(std::sync::Arc::new(

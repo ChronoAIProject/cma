@@ -157,8 +157,7 @@ pub(super) mod mongo {
             } else {
                 fixture
                     .db
-                    .create_collection("cma_agent_manager_members")
-                    .validator(doc! {"_id": {"$exists": false}})
+                    .run_command(doc! {"collMod":"cma_agent_manager_members","validator":{"_id":{"$exists":false}}})
                     .await
                     .unwrap();
                 "Agent Manager membership registration failed"
@@ -166,6 +165,15 @@ pub(super) mod mongo {
             assert_startup_refused(&fixture, expected_error).await;
             fixture.cleanup().await;
         }
+        let fixture = Fixture::start(0, false).await;
+        fixture
+            .db
+            .collection::<Document>("request_rate_limits")
+            .drop_index("expires_at_1")
+            .await
+            .unwrap();
+        assert_startup_refused(&fixture, "Agent Manager startup schema is incomplete").await;
+        fixture.cleanup().await;
     }
 
     #[tokio::test]
@@ -253,14 +261,20 @@ pub(super) mod mongo {
     async fn concurrently_inserted_routing_marker_requires_exact_identity() {
         use crate::store::runtime_routing::MongoRuntimeRouting;
         use mongodb::bson::Bson;
-        let open_routing = MongoRuntimeRouting::open_with_default_pool_holds;
+        let prepare_routing = MongoRuntimeRouting::prepare_native_cutover;
         for schema in [Bson::Int64(1), Bson::Int32(1)] {
             let fixture = Fixture::start(0, false).await;
+            fixture
+                .db
+                .collection::<Document>("runtime_backend_routes")
+                .delete_one(doc! {"_id":"provider-routing-initialized:fixture"})
+                .await
+                .unwrap();
             let expected = matches!(schema, Bson::Int32(_))
                 .then_some("invalid provider routing migration receipt");
             let open = fixture
                 .pause_update("runtime_backend_routes", |actor| async move {
-                    open_routing(&actor, "fixture", true, Default::default()).await
+                    prepare_routing(&actor, "fixture").await
                 })
                 .await;
             fixture.insert_marker(schema).await;
@@ -291,6 +305,21 @@ pub(super) mod mongo {
             .await
             .unwrap();
         assert_startup_refused(&fixture, "Lifecycle migration completion is missing").await;
+        fixture.cleanup().await;
+
+        let fixture = Fixture::start(0, false).await;
+        let startup_schema = crate::store::migrations::startup_schema::ID;
+        fixture
+            .db
+            .collection::<Document>(atomic_lifecycle::LEDGER)
+            .delete_one(doc! {"_id": format!("completed:{startup_schema}")})
+            .await
+            .unwrap();
+        assert_startup_refused(
+            &fixture,
+            "Agent Manager startup schema completion is missing",
+        )
+        .await;
         fixture.cleanup().await;
     }
 

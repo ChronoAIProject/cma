@@ -12,7 +12,7 @@ pub(super) async fn compose(config: &Config, stores: Arc<MongoStores>) -> Result
         .with_account_standing(standing)
         .with_creation_outcomes_enabled(outcomes.is_some());
     let policy = profile_route_policy();
-    profiles::seed_profiles(&stores, config, &policy).await?;
+    profiles::verify_profiles(&stores, config, &policy).await?;
     let operations: Arc<dyn OperationStore> = stores.operations.clone();
     let resources = rest::admin::platform_settings_router(settings.clone())
         .merge(rest::profiles_router(profiles::route_state(

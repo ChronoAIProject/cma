@@ -101,8 +101,7 @@ async fn create(
     indexes: Vec<IndexModel>,
     context: &str,
 ) -> Result<(), StoreError> {
-    collection
-        .create_indexes(indexes)
+    crate::store::schema::startup_indexes(&collection, indexes)
         .await
         .map(|_| ())
         .map_err(|error| StoreError::Unavailable(format!("{context} indexes: {error}")))

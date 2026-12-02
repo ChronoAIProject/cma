@@ -11,8 +11,8 @@ use layer1_public::rest::AgentLifecycleCreateRequest;
 use layer2_core::{sandbox::store::CreationFence, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime, Document},
-    options::{IndexOptions, ReturnDocument},
-    ClientSession, Collection, Database, IndexModel,
+    options::ReturnDocument,
+    ClientSession, Collection, Database,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,7 @@ mod expiry;
 mod legacy;
 pub(super) mod publication;
 mod reads;
+mod startup;
 mod validation;
 pub(super) use publication::{
     cancel_with_operation, cancellation_committed, failure_update, link_operation, publish_sandbox,
@@ -74,63 +75,6 @@ enum Evidence {
 }
 
 impl CreationOutcomes {
-    #[cfg(test)]
-    pub(crate) async fn open(
-        database: Database,
-        config: CreationOutcomesConfig,
-    ) -> Result<Self, StoreError> {
-        Self::open_with_containment(database, config, false).await
-    }
-
-    pub(crate) async fn open_with_containment(
-        database: Database,
-        config: CreationOutcomesConfig,
-        contain_documents: bool,
-    ) -> Result<Self, StoreError> {
-        schema::initialize_collections(&database, &[COLLECTION]).await?;
-        let records = majority_collection(&database, COLLECTION);
-        records
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "owner": 1, "_id": 1 })
-                    .options(
-                        IndexOptions::builder()
-                            .name("creation_proof_owner".to_owned())
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        records
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! {"epoch":1,"state.kind":1,"lease_until":1})
-                    .options(
-                        IndexOptions::builder()
-                            .name("creation_proof_pending_lease".to_owned())
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        let mut store = Self {
-            database,
-            config,
-            records,
-            coverage_held: false,
-            contain_documents,
-        };
-        store.coverage_held = !store.initialize_coverage(contain_documents).await?;
-        tracing::info!(
-            terminal_settlement_enabled = store.config.terminal_settlement,
-            coverage_held = store.coverage_held,
-            "Sandbox creation outcome store initialized"
-        );
-        Ok(store)
-    }
-
     async fn read_record(
         records: &Collection<Document>,
         identity: &Identity<'_>,

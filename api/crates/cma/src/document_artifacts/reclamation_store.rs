@@ -72,18 +72,19 @@ impl ReclamationStore {
     }
 
     pub(super) async fn ensure_indexes(&self) -> Result<(), DocumentError> {
-        self.ledger.create_index(IndexModel::builder().keys(
-            doc! { "kind": 1, "authority_version": 1, "state": 1, "claim_until": 1, "_id": 1 },
-        ).build()).await.map_err(quota::unavailable)?;
-        self.ledger
-            .create_index(
+        crate::store::schema::startup_indexes(
+            &self.ledger,
+            [
+                IndexModel::builder()
+                    .keys(doc! {"kind":1,"authority_version":1,"state":1,"claim_until":1,"_id":1})
+                    .build(),
                 IndexModel::builder()
                     .keys(doc! {"kind":1,"authority_version":1,"state":1,"_id":1,"claim_until":1})
                     .build(),
-            )
-            .await
-            .map_err(quota::unavailable)?;
-        Ok(())
+            ],
+        )
+        .await
+        .map_err(quota::unavailable)
     }
 
     pub(super) async fn expired_entries(

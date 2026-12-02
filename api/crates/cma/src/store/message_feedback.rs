@@ -38,22 +38,32 @@ pub(crate) struct MongoMessageFeedbackStore {
 }
 
 impl MongoMessageFeedbackStore {
+    #[cfg(test)]
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
-        schema::initialize_collections(database, &[COLLECTION]).await?;
+        Self::prepare_schema(database).await?;
+        Ok(Self::handles(database))
+    }
+
+    pub(super) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &[COLLECTION]).await?;
+        let rows: mongodb::Collection<Document> = majority_collection(database, COLLECTION);
+        crate::store::schema::startup_indexes(
+            &rows,
+            [IndexModel::builder()
+                .keys(doc! {"owner": 1, "agent_id": 1, "sequence": 1})
+                .options(IndexOptions::builder().unique(true).build())
+                .build()],
+        )
+        .await
+        .map_err(|_| StoreError::Unavailable("initialize message feedback index".into()))
+    }
+
+    pub(super) fn handles(database: &Database) -> Self {
         let records = majority_collection(database, COLLECTION);
-        records
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! {"owner": 1, "agent_id": 1, "sequence": 1})
-                    .options(IndexOptions::builder().unique(true).build())
-                    .build(),
-            )
-            .await
-            .map_err(|_| StoreError::Unavailable("initialize message feedback index".into()))?;
-        Ok(Self {
+        Self {
             records,
             writer_policy: Arc::default(),
-        })
+        }
     }
 
     async fn load(

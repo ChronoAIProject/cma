@@ -18,7 +18,7 @@ impl ControlPlaneComposition {
         let profile_policy = profile_route_policy();
         let authoring_bounds = profile_policy.capacity_bounds;
         let profile_scanner = Arc::clone(&profile_policy.public_value_scanner);
-        profiles::seed_profiles(&stores, config, &profile_policy).await?;
+        profiles::verify_profiles(&stores, config, &profile_policy).await?;
         let settings = profiles::platform_settings(config, &stores, &activity);
         let sandbox_policy = profiles::live_policy(config, &settings);
         let subscriptions =
