@@ -370,11 +370,7 @@ pub(in crate::store) async fn verify_startup_source(
     )
     .map_err(invalid)?
         || Box::pin(title_history::matches(
-            store,
-            &row,
-            &current,
-            &claim.agent,
-            session,
+            store, &row, &current, claim, session,
         ))
         .await?;
     if !record_matches {

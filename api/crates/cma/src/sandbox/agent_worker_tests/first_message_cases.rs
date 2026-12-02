@@ -296,6 +296,7 @@ pub(super) async fn late_first_prompt_survives_held_open_and_dispatches_once_aft
     // transaction must take over the original operation and receiver effect.
     let previous_claim = fixture.admitted_lease(&agent.id).await;
     let previous_fence = i64::try_from(previous_claim.op_fence).unwrap();
+    let due_at = rfc3339_at(SystemTime::now());
     let changed = fixture
         .database
         .collection::<Document>("agents")
@@ -304,12 +305,14 @@ pub(super) async fn late_first_prompt_survives_held_open_and_dispatches_once_aft
             "op_lease.op_fence": previous_fence, "status": "starting"},
             doc! {"$set": {
                 "op_lease.lease_until_ms": DateTime::now().timestamp_millis() - 1,
-                "work_ready_at": rfc3339_at(SystemTime::now()),
+                "work_ready_at": &due_at,
+                "record.work.ready_at": &due_at,
             }},
         )
         .await
         .unwrap();
     assert_eq!(changed.matched_count, 1);
+    assert_eq!(h.stored(&agent.id).await.work.ready_at, due_at);
     assert!(matches!(
         fixture.run_startup(&agent.id).await,
         super::super::agent_worker::ScheduleOutcome::Completed

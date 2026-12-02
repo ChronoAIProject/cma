@@ -4,16 +4,17 @@ use crate::store::agent_log_segments::{self, LogRange};
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_worker_transaction::persistence::startup_log_error;
 use crate::store::sandbox_mongo::record_bson;
-use layer2_core::sandbox::store::MAX_PAGE_SIZE;
+use layer2_core::sandbox::store::{AgentStartupClaim, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentTitleSource};
 
 pub(super) async fn matches(
     store: &MongoSandboxStore,
     row: &Document,
     current: &Agent,
-    claimed: &Agent,
+    claim: &AgentStartupClaim,
     session: &mut mongodb::ClientSession,
 ) -> Result<bool, GuardedWriteError> {
+    let claimed = &claim.agent;
     let after = claimed.conversation.last_seq;
     let through = current.conversation.last_seq;
     if through <= after
@@ -28,6 +29,15 @@ pub(super) async fn matches(
     expected.updated_at.clone_from(&current.updated_at);
     expected.revision = current.revision;
     expected.conversation.last_seq = through;
+    if claimed.work.resolved_skills.is_none()
+        && super::super::startup_open::matches_new_skill_pin(row, current, claim)
+            .map_err(invalid)?
+    {
+        expected
+            .work
+            .resolved_skills
+            .clone_from(&current.work.resolved_skills);
+    }
     if record_bson(&expected).map_err(invalid)? != record_bson(current).map_err(invalid)? {
         return Ok(false);
     }
