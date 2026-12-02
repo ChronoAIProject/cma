@@ -3,9 +3,13 @@ use crate::sandbox::reconciliation::SandboxReconciler;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{AgentStore, WorkspaceStore};
 use layer2_core::sandbox::AgentStatus;
+#[path = "native_suspension_tests/binding_authority_api.rs"]
+mod api;
 mod backend;
 mod binding_retirement_tests;
 mod custom_runtime_tests;
+#[path = "native_suspension_tests/binding_authority_fixture.rs"]
+mod fixture;
 mod nonexecuting_recovery_tests;
 mod recovery_request_tests;
 mod recovery_tests;
@@ -14,6 +18,8 @@ mod reserved_recovery_tests;
 mod retained_reopen_tests;
 mod retire_action_matrix_tests;
 mod retirement_case6;
+#[path = "native_suspension_tests/binding_authority_transport.rs"]
+mod transport;
 pub(crate) use retirement_case6::exercise_native_retirement_finality;
 pub(crate) use retirement_case6::restart_retirement_capture_fixture;
 mod retirement_credentials_tests;

@@ -8,6 +8,7 @@ use layer3_adapter::{
     hosted::{AgentSandboxBackend, HostedDeployment},
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest, HomeVolumeStore, RuntimeAdoptionRequest,
 };
+use serde_json::json;
 
 pub(super) struct NativeFixture {
     pub api: api::Api,
