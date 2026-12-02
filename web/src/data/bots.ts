@@ -51,7 +51,6 @@ function useBotQuery<T>(
       runQueryRead(authority, signal, async (request): Promise<BotRead<T>> => {
         const observedFloor = retryFloor(cache, retryScope);
         await waitForRetryFloor(cache, retryScope, request);
-        const observedFloor = retryFloor(cache, retryScope);
         try {
           const value = await read(request);
           request.throwIfAborted();
