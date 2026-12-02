@@ -1,5 +1,5 @@
 import { focusTarget } from '../ui/focus';
-import { useContext, useEffect, useRef } from 'react';
+import { useContext, useLayoutEffect, useRef } from 'react';
 import type { HelpTopic } from '../routing/docsRoutes';
 import type { AppRoute } from '../routing/routes';
 import { RouteNavigationContext } from '../routing/RouteNavigation';
@@ -21,7 +21,8 @@ export function TaskDocs({
   useDocumentTitle(title);
   const heading = useRef<HTMLHeadingElement>(null);
   const navigation = useContext(RouteNavigationContext);
-  useEffect(() => {
+  // RouteBoundary owns navigation focus. Standalone guides focus when the lazy heading commits.
+  useLayoutEffect(() => {
     if (!navigation) focusTarget(heading.current);
   }, [navigation, view]);
   return (
