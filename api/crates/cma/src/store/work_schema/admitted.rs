@@ -235,16 +235,24 @@ impl MongoSandboxStore {
         let observed = if observed_epoch == 0 {
             doc! { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] }
         } else {
-            doc! { "$eq": ["$owner_epoch",
-                signed(observed_epoch, "observed receiver epoch").map_err(SandboxStoreError::Corrupt)?,
+            doc! { "$and": [
+                exact_integer("$owner_epoch"),
+                { "$eq": ["$owner_epoch",
+                    signed(observed_epoch, "observed receiver epoch").map_err(SandboxStoreError::Corrupt)?,
+                ] },
             ] }
         };
         filter.insert("$and", [doc! { "$expr": { "$and": [
             observed,
-            { "$in": [{ "$type": "$active_credential_receiver" }, ["missing", "null", "object"]] },
-            { "$lte": [
-                { "$ifNull": ["$active_credential_receiver.expires_at_ms", 0_i64] },
-                { "$toLong": "$$NOW" },
+            { "$or": [
+                { "$in": [{ "$type": "$active_credential_receiver" }, ["missing", "null"]] },
+                { "$and": [
+                    { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] },
+                    { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
+                    exact_integer("$active_credential_receiver.epoch"),
+                    exact_integer("$active_credential_receiver.expires_at_ms"),
+                    { "$lte": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
+                ] },
             ] },
         ] } }]);
         let write = self.sandboxes.update_one(filter, vec![doc! { "$set": {
@@ -297,6 +305,13 @@ impl MongoSandboxStore {
         filter.insert(
             "$and",
             [doc! { "$expr": { "$and": [
+                { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] },
+                { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
+                exact_integer("$owner_epoch"),
+                exact_integer("$runtime_generation"),
+                exact_integer("$active_credential_receiver.epoch"),
+                exact_integer("$active_credential_receiver.write_fence"),
+                exact_integer("$active_credential_receiver.expires_at_ms"),
                 { "$eq": ["$active_credential_receiver.revision", "$revision"] },
                 { "$eq": ["$active_credential_receiver.runtime", "$record.runtime"] },
                 { "$eq": ["$active_credential_receiver.lease", { "$ifNull": ["$op_lease", null] }] },

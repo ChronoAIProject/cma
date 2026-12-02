@@ -8,7 +8,7 @@ pub(in crate::store) mod operation_phase {
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
     };
-    use crate::store::work_schema::sandbox_phase_filter;
+    use crate::store::work_schema::{exact_integer, sandbox_phase_filter};
     use crate::telemetry::work::lifecycle::TransactionPhase;
     use cma_am_mongo_primitives::guarded::{
         check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
@@ -266,6 +266,7 @@ pub(in crate::store) mod operation_phase {
                 move |session, error, ()| async move {
                     let mut predicate = self.filters(&next, OpExecPhase::Executing, true)?;
                     predicate.insert(RETRY_AT, ready_at_ms);
+                    predicate.insert("$and", [doc! { "$expr": exact_integer("$op_retry_at_ms") }]);
                     self.store
                         .read_sandbox_operation_commit(&session, predicate, error)
                         .await?;

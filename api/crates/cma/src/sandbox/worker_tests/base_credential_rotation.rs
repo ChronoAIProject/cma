@@ -35,6 +35,8 @@ pub(super) async fn assert_historical_receiver_reservation(
         .await
         .unwrap()
         .is_none());
+    assert_receiver_requires_exact_grant(fixture, &incumbent, scope, sandbox, initial.owner_epoch)
+        .await;
 
     let mut wrong_boot = sandbox.clone();
     let wrong_boot_id = "c".repeat(32);
@@ -81,6 +83,65 @@ pub(super) async fn assert_historical_receiver_reservation(
         .await
         .unwrap()
         .is_some());
+}
+
+async fn assert_receiver_requires_exact_grant(
+    fixture: &Fixture,
+    incumbent: &WorkScope<'_>,
+    successor: &WorkScope<'_>,
+    sandbox: &Sandbox,
+    epoch: u64,
+) {
+    let id = doc! { "_id": sandbox.id.as_str() };
+    let original = fixture.rows.find_one(id.clone()).await.unwrap().unwrap();
+    let exact = original.get_document("active_credential_receiver").unwrap();
+    let mut invalid = Vec::new();
+    let mut damaged = exact.clone();
+    damaged.insert(
+        "member",
+        [incumbent.member_instance_id, successor.member_instance_id],
+    );
+    invalid.push(damaged);
+    let mut damaged = exact.clone();
+    damaged.insert("epoch", [exact.get_i64("epoch").unwrap()]);
+    invalid.push(damaged);
+    let mut damaged = exact.clone();
+    damaged.remove("expires_at_ms");
+    invalid.push(damaged);
+    let mut damaged = exact.clone();
+    damaged.insert("expires_at_ms", mongodb::bson::Bson::Null);
+    invalid.push(damaged);
+    let mut damaged = exact.clone();
+    damaged.insert("expires_at_ms", [0_i64]);
+    invalid.push(damaged);
+
+    for grant in invalid {
+        fixture
+            .rows
+            .update_one(
+                id.clone(),
+                doc! { "$set": { "active_credential_receiver": grant } },
+            )
+            .await
+            .unwrap();
+        let before = fixture.rows.find_one(id.clone()).await.unwrap();
+        for scope in [incumbent, successor] {
+            assert!(fixture
+                .store
+                .read_active_credential_receiver(scope, sandbox, epoch)
+                .await
+                .unwrap()
+                .is_none());
+            assert!(fixture
+                .store
+                .reserve_active_credential_receiver(scope, sandbox, epoch)
+                .await
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(fixture.rows.find_one(id.clone()).await.unwrap(), before);
+    }
+    fixture.rows.replace_one(id, original).await.unwrap();
 }
 
 pub(super) async fn assert_rotation_due_uses_age_or_expiry(

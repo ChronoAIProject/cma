@@ -8,6 +8,9 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::store::MongoSandboxStore;
 use layer2_core::operation_keys::DerivedOpKey;
 
+#[path = "work_retry_policy_tests/authority.rs"]
+mod authority;
+
 pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_lease_expiry() {
     use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming};
     use mongodb::bson::doc;
@@ -17,6 +20,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_leas
     let phases = fixture.store.sandbox_phases("reviving");
     let due_at_ms = admitted.lease.lease_until_ms + 100;
     let shard = layer2_core::sandbox_shard_id(admitted.resource_id());
+    authority::assert_retry_requires_exact_authority(&fixture, due_at_ms).await;
     assert_eq!(
         phases
             .mark_fencing_rollback(admitted, Some(RollbackCause::Deadline))
