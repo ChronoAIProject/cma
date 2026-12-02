@@ -2,12 +2,25 @@ use super::*;
 
 impl Plan {
     async fn account_indexes_ready(&self, db: &Database) -> Result<bool> {
+        let required = crate::store::auth::AUTH_COLLECTIONS.iter().copied().chain([
+            crate::store::request_limits::COLLECTION,
+            crate::store::directory::USERS,
+        ]);
+        let present: BTreeSet<_> = db
+            .list_collection_names()
+            .filter(doc! {"type":"collection"})
+            .await
+            .map_err(startup_io)?
+            .into_iter()
+            .collect();
+        if !required
+            .clone()
+            .all(|collection| present.contains(collection))
+        {
+            return Ok(false);
+        }
         cma_service_migrations::inspect(async {
-            for collection in crate::store::auth::AUTH_COLLECTIONS
-                .iter()
-                .copied()
-                .chain([crate::store::request_limits::COLLECTION])
-            {
+            for collection in required {
                 let Some(indexes) = self.indexes.get(collection) else {
                     continue;
                 };

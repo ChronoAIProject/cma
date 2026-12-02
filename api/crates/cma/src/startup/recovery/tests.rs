@@ -339,6 +339,14 @@ pub(super) mod mongo {
 
         let fixture = Fixture::start(0, false).await;
         let startup_schema = crate::store::migrations::startup_schema::ID;
+        let ledger = fixture.db.collection::<Document>(atomic_lifecycle::LEDGER);
+        let completion = doc! {"_id":format!("completed:{startup_schema}")};
+        ledger
+            .update_one(completion.clone(), doc! {"$inc":{"fence":1_i64}})
+            .await
+            .unwrap();
+        assert_startup_refused(&fixture, "Agent Manager startup schema attempt is invalid").await;
+        fixture.assert_cli_refuses_mismatched_receipt().await;
         fixture
             .db
             .collection::<Document>(atomic_lifecycle::LEDGER)

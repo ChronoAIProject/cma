@@ -465,6 +465,10 @@ pub(crate) async fn fixture_role(db: &Database) -> Result<Document> {
 }
 
 #[cfg(test)]
+pub(crate) async fn fixture_checksum(db: &Database) -> Result<String> {
+    Ok(Plan::load(db).await?.manifest()?.checksum())
+}
+#[cfg(test)]
 pub(crate) async fn provision_fixture(db: &Database, native: bool) -> Result<()> {
     let plan = Plan::load(db).await?;
     let manifest = plan.manifest()?;

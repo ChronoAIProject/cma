@@ -186,8 +186,7 @@ impl MongoRuntimeRouting {
             .await
             .map_err(|error| startup_io(&error, "cannot read retained runtime routes"))?
         {
-            if let Some(sandbox) = super::sandbox_quarantine::retained(&self.sandboxes, row).await?
-            {
+            if let Some(sandbox) = self.retained_candidate(row).await? {
                 if !allocate_new || !initialized || sandbox.runtime.is_some() {
                     self.reconcile_sandbox(sandbox.id.as_str(), allocate_new, initialized)
                         .await?;
@@ -305,12 +304,21 @@ impl MongoRuntimeRouting {
                 Dependency::record_startup_io(false);
                 LEGACY_CHOICE_REQUIRED
             })?;
-            if self
-                .persist_fenced(&key, backend, &source)
-                .await
-                .map_err(|error| error.to_string())?
-                .is_some()
-            {
+            let database = self.rows.client().database(&self.rows.namespace().db);
+            let persisted = cma_service_migrations::effect(
+                &database,
+                doc! {"writeRetainedRuntimeRoute":{
+                    "collection":COLLECTION, "deployment":&self.deployment, "route":key.filter(),
+                }},
+                async {
+                    self.persist_fenced(&key, backend, &source)
+                        .await
+                        .map_err(|error| mongodb::error::Error::custom(error.to_string()))
+                },
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+            if persisted.is_some() {
                 return Ok(());
             }
         }

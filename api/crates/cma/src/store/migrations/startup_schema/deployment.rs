@@ -108,10 +108,12 @@ impl Preparation {
             .await?;
         }
         if let Some(config) = &self.coverage {
-            effect(db, mongodb::bson::doc! {"prepareCreationCoverage":{"deployment":&config.deployment,"epoch":&config.epoch,"first_day":config.first_day}}, async {
-                CreationOutcomes::prepare_coverage(db, config.clone(), self.containment).await
-            })
-            .await?;
+            CreationOutcomes::prepare_coverage(db, config.clone(), self.containment)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "creation coverage preparation failed");
+                    "startup migration prerequisite failed"
+                })?;
         }
         if let Some(namespace) = &self.reclamation {
             effect(db, mongodb::bson::doc! {"prepareDocumentReclamation":{"collection":crate::document_artifacts::QUOTA_COLLECTION,"namespace_sha256":namespace}}, async {

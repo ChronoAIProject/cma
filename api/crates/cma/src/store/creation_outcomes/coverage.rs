@@ -48,9 +48,14 @@ impl CreationOutcomes {
                 "creation coverage must start on the next UTC day".into(),
             ));
         }
-        let result = self.records.update_one(self.coverage_filter(), doc! {"$setOnInsert": {
-            "document_schema_version": VERSION, "first_day": self.config.first_day, "closed_day": self.config.first_day - 1, "admissions": 0_i64
-        }}).upsert(true).await;
+        let filter = self.coverage_filter();
+        let update = doc! {"$setOnInsert": {
+            "document_schema_version": VERSION, "first_day": self.config.first_day,
+            "closed_day": self.config.first_day - 1, "admissions": 0_i64,
+        }};
+        let result = self
+            .upsert_coverage("prepareCreationCoverage", filter, update)
+            .await;
         if contain_documents && result.as_ref().is_err_and(|error| {
             matches!(error.kind.as_ref(),
                 mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(write)) if write.code == 11000)
@@ -89,15 +94,32 @@ impl CreationOutcomes {
     async fn persist_hold(&self) -> Result<(), StoreError> {
         // The original certificate remains in place. A successor must still
         // refuse it if a previously future day has since elapsed.
-        self.records
-            .update_one(
-                doc! {"_id": self.coverage_hold_id(&self.config.epoch)},
-                doc! {"$setOnInsert": {"document_schema_version": VERSION}},
-            )
-            .upsert(true)
-            .await
-            .map_err(driver)?;
+        self.upsert_coverage(
+            "holdCreationCoverage",
+            doc! {"_id": self.coverage_hold_id(&self.config.epoch)},
+            doc! {"$setOnInsert": {"document_schema_version": VERSION}},
+        )
+        .await
+        .map_err(driver)?;
         Ok(())
+    }
+
+    async fn upsert_coverage(
+        &self,
+        operation: &str,
+        filter: Document,
+        update: Document,
+    ) -> mongodb::error::Result<()> {
+        let descriptor =
+            doc! {(operation):{"collection":COLLECTION,"filter":&filter,"update":&update}};
+        cma_service_migrations::effect(&self.database, descriptor, async {
+            self.records
+                .update_one(filter, update)
+                .upsert(true)
+                .await
+                .map(|_| ())
+        })
+        .await
     }
 
     pub(super) async fn read_coverage_health(

@@ -95,16 +95,18 @@ impl Runner {
         else {
             return Ok(false);
         };
-        if row.get_str("checksum").ok() != Some(manifest.checksum().as_str())
-            || row.get_str("kind").ok() != Some("completion")
-        {
-            return Err("migration completion drift");
-        }
-        let attempt = row
-            .get_str("attempt")
-            .map_err(|_| "migration completion receipt missing")?;
-        if self.rows.find_one(doc!{"_id":attempt,"kind":"attempt","migration":manifest.id,"checksum":manifest.checksum(),"outcome":"completed"}).max_time(IO).await.map_err(database_error)?.is_none() {
-            return Err("migration completion receipt missing");
+        let (attempt, fence) =
+            completion_link(&row, manifest, self.service).ok_or("migration completion drift")?;
+        let linked = self
+            .rows
+            .find_one(doc! {"_id":&attempt})
+            .max_time(IO)
+            .await
+            .map_err(database_error)?;
+        if !linked.is_some_and(|row| {
+            completed_attempt_matches(&row, manifest, self.service, &attempt, fence)
+        }) {
+            return Err("migration completion receipt missing or invalid");
         }
         Ok(true)
     }

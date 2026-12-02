@@ -28,18 +28,7 @@ impl MongoRuntimeRouting {
             .map_err(|error| startup_io(&error, "cannot verify first provider allocation"))?
             .is_some()
         {
-            cma_service_migrations::effect(
-                db,
-                doc! {"reconcileRuntimeRoutes":{"collection":COLLECTION, "deployment":deployment}},
-                async {
-                    store
-                        .reconcile_retained_rows(true, None)
-                        .await
-                        .map_err(mongodb::error::Error::custom)
-                },
-            )
-            .await
-            .map_err(|error| error.to_string())?;
+            store.reconcile_retained_rows(true, None).await?;
         }
         store.record_initialization().await
     }
@@ -52,6 +41,36 @@ impl MongoRuntimeRouting {
         Self::for_database(db, deployment, Arc::default())
             .reconcile_retained_rows(false, None)
             .await
+    }
+
+    pub(super) async fn retained_candidate(
+        &self,
+        row: Document,
+    ) -> Result<Option<layer2_core::sandbox::Sandbox>, String> {
+        if super::super::sandbox_quarantine::contains(&row) {
+            return Ok(None);
+        }
+        if let Ok(sandbox) = super::super::sandboxes::read_sandbox(&row) {
+            return Ok(Some(sandbox));
+        }
+        let id = row
+            .get("_id")
+            .ok_or("retained Sandbox is missing its Mongo identity")?;
+        let database = self
+            .sandboxes
+            .client()
+            .database(&self.sandboxes.namespace().db);
+        cma_service_migrations::effect(
+            &database,
+            doc! {"holdRetainedSandbox":{"collection":"sandboxes","id":id}},
+            async {
+                super::super::sandbox_quarantine::retained(&self.sandboxes, row)
+                    .await
+                    .map_err(mongodb::error::Error::custom)
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())
     }
 
     pub(super) async fn record_initialization(&self) -> Result<(), String> {

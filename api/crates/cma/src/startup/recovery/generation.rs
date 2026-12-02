@@ -170,6 +170,7 @@ pub(super) async fn serve(
         activation_started,
     );
     let mut admission_failed = None;
+    let mut coverage_hold = None;
     let mut generation_deadline = None;
     if !gate.stopping() {
         tokio::select! {
@@ -188,7 +189,7 @@ pub(super) async fn serve(
                             .record(startup_started.elapsed().as_secs_f64());
                         tracing::info!(generation = number, process_id = std::process::id(),
                             phase = "background_started", "Agent Manager starting supervised recovery");
-                        quarantine::coverage_hold(
+                        coverage_hold = quarantine::coverage_hold(
                             &mut shutdown, &dependency, composition.creation_outcomes.clone(),
                         );
                         let pointer = composition.runtime_pointer.clone();
@@ -309,6 +310,7 @@ pub(super) async fn serve(
         )
         .await?;
         joined?;
+        quarantine::confirm_coverage_hold(coverage_hold).await?;
         return Ok(Outcome::Retry);
     }
     drain::teardown_with_openapi(
@@ -320,6 +322,7 @@ pub(super) async fn serve(
         &mut openapi,
     )
     .await?;
+    quarantine::confirm_coverage_hold(coverage_hold).await?;
     if let Some(error) = admission_failed {
         Err(error)
     } else if gate.stopping() {
