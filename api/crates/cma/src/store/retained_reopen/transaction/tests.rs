@@ -43,9 +43,9 @@ fn idle_reopen_receipt_keeps_the_original_fence_after_takeover() {
             accepted_at: "2026-09-05T00:30:00Z".into(),
         },
     };
-    assert!(validate_receipt(&receipt, &parent).is_err());
+    assert!(validate_receipt(&receipt, &parent, None).is_err());
     parent.hydrate_operation_lease(Some(takeover.clone()));
-    validate_receipt(&receipt, &parent).unwrap();
+    validate_receipt(&receipt, &parent, None).unwrap();
     let admitted = receipt.accepted.operation_id.clone();
     parent.lifecycle.next_authority = 8;
     let canonical_legacy = format!("sandbox-lifecycle-v1:{}:7", parent.id);
@@ -56,11 +56,11 @@ fn idle_reopen_receipt_keeps_the_original_fence_after_takeover() {
         canonical_legacy.clone(),
     ] {
         receipt.accepted.operation_id = damaged;
-        assert!(validate_receipt(&receipt, &parent).is_err());
+        assert!(validate_receipt(&receipt, &parent, None).is_err());
     }
     receipt.accepted.operation_id =
         operation_id(&parent, 1, &receipt.key_sha256, takeover.op_fence);
-    assert!(validate_receipt(&receipt, &parent).is_err());
+    assert!(validate_receipt(&receipt, &parent, None).is_err());
 
     // A later lease can leave an earlier numbered receipt in event history.
     let next = ActiveOpLease::successor(
@@ -74,15 +74,192 @@ fn idle_reopen_receipt_keeps_the_original_fence_after_takeover() {
     parent.revision = 4;
     parent.hydrate_operation_lease(Some(next));
     receipt.accepted.operation_id = admitted.clone();
-    validate_receipt(&receipt, &parent).unwrap();
+    validate_receipt(&receipt, &parent, None).unwrap();
+    validate_receipt(&receipt, &parent, Some(1)).unwrap();
+    assert!(validate_receipt(&receipt, &parent, Some(2)).is_err());
+    receipt.accepted.operation_id = canonical_legacy.clone();
+    assert!(validate_receipt(&receipt, &parent, Some(1)).is_err());
     receipt.accepted.operation_id = admitted.strip_prefix(OPERATION_PREFIX).unwrap().into();
-    assert!(validate_receipt(&receipt, &parent).is_err());
+    assert!(validate_receipt(&receipt, &parent, None).is_err());
 
     parent.hydrate_operation_lease(None);
     receipt.accepted.operation_id = canonical_legacy;
-    validate_receipt(&receipt, &parent).unwrap();
+    validate_receipt(&receipt, &parent, None).unwrap();
     parent.lifecycle.next_authority = 7;
-    assert!(validate_receipt(&receipt, &parent).is_err());
+    assert!(validate_receipt(&receipt, &parent, None).is_err());
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn idle_reopen_replays_only_the_original_admission_after_a_successor() {
+    use crate::store::{
+        retained_reopen::mongo_fixtures::{legacy_request, reopen_fixture, save_failed_revival},
+        sandbox_maintenance::mongo_integration_tests::database,
+    };
+    use layer2_core::sandbox::store::SandboxStore;
+
+    const EVENT_RECEIPT: &str = "retained_reopen_receipt";
+
+    let (client, name, store) = database().await;
+    let mut request = reopen_fixture(&store, "sbx_idle_reopen_admission_fence").await;
+    request.proof.observed_boot = "d".repeat(32);
+    let id = request.snapshot.retained.sandbox.id.clone();
+    let sandbox_key = doc! {"_id": id.as_str()};
+    let first_key = request.key_sha256.clone();
+    let first = store.admit_retained_reopen(request).await.unwrap();
+    let mut repeats = Vec::new();
+    for (key, boot) in [
+        ("f".repeat(64), "e".repeat(32)),
+        ("a".repeat(64), "f".repeat(32)),
+    ] {
+        save_failed_revival(&store, &id).await;
+        let snapshot = store.retained_reopen_snapshot(&id).await.unwrap();
+        let mut request = legacy_request(snapshot, key.clone());
+        request.proof.observed_boot = boot;
+        request.repeat_authorized = true;
+        let accepted = store.admit_retained_reopen(request).await.unwrap();
+        repeats.push((key, accepted));
+    }
+    save_failed_revival(&store, &id).await;
+    let mut parent = store.get_sandbox(&id).await.unwrap().unwrap();
+    let mut successor = ActiveOpLease::successor(
+        parent.operation_lease(),
+        "fixture-pause-successor".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        20_000,
+    )
+    .unwrap();
+    successor.phase = layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback;
+    parent.hydrate_operation_lease(Some(successor.clone()));
+    parent.lifecycle.next_authority = 8;
+    parent.revision += 1;
+    let mut fields = sandbox_replacement_fields(&parent).unwrap();
+    fields.insert("op_lease", record_bson(&successor).unwrap());
+    store
+        .sandboxes
+        .update_one(sandbox_key.clone(), doc! {"$set": fields})
+        .await
+        .unwrap();
+    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(parent));
+
+    let legacy_id = |generation| format!("sandbox-lifecycle-v1:{id}:{generation}");
+    let numbered_original = store
+        .sandboxes
+        .find_one(sandbox_key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(admitted_fence(&numbered_original).unwrap().is_some());
+    assert_eq!(
+        store
+            .retained_reopen_receipt(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .accepted,
+        first
+    );
+    let mut original = numbered_original.clone();
+    replace_receipt_operation(&mut original, FIELD, legacy_id(5));
+    store
+        .sandboxes
+        .replace_one(sandbox_key.clone(), original.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.retained_reopen_receipt(&id).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    assert!(matches!(
+        store.retained_reopen_history(&id, Some(&first_key)).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    store
+        .sandboxes
+        .replace_one(sandbox_key.clone(), numbered_original)
+        .await
+        .unwrap();
+    original.remove(ADMITTED_FENCE_FIELD);
+    original.remove(EVENT_SEQ_FIELD);
+
+    for (index, (key, accepted)) in repeats.iter().enumerate() {
+        let history = store.retained_reopen_history(&id, Some(key)).await.unwrap();
+        assert_eq!(&history.replay.unwrap().accepted, accepted);
+        let event_filter =
+            doc! {"sandbox_id": id.as_str(), "retained_reopen_receipt.key_sha256": key};
+        let numbered = store
+            .sandbox_events
+            .find_one(event_filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            admitted_fence(numbered.get_document(EVENT_RECEIPT).unwrap())
+                .unwrap()
+                .is_some()
+        );
+        let mut legacy = numbered.clone();
+        replace_receipt_operation(&mut legacy, EVENT_RECEIPT, legacy_id(6 + index));
+        store
+            .sandbox_events
+            .replace_one(event_filter.clone(), legacy.clone())
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.retained_reopen_history(&id, Some(key)).await,
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+        store
+            .sandbox_events
+            .replace_one(event_filter, numbered)
+            .await
+            .unwrap();
+    }
+
+    // Pre-cutover receipts have neither a numbered fence nor the numbered event pointer.
+    store
+        .sandboxes
+        .replace_one(sandbox_key, original)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .retained_reopen_receipt(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .accepted
+            .operation_id,
+        legacy_id(5)
+    );
+    for (index, (key, _)) in repeats.iter().enumerate() {
+        store
+            .sandbox_events
+            .update_one(
+                doc! {"sandbox_id": id.as_str(), "retained_reopen_receipt.key_sha256": key},
+                doc! {
+                    "$set": {"retained_reopen_receipt.accepted.operation_id": legacy_id(6 + index)},
+                    "$unset": {"retained_reopen_receipt.idle_reopen_admitted_fence": ""},
+                },
+            )
+            .await
+            .unwrap();
+        let history = store.retained_reopen_history(&id, Some(key)).await.unwrap();
+        assert_eq!(
+            history.replay.unwrap().accepted.operation_id,
+            legacy_id(6 + index)
+        );
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+fn replace_receipt_operation(row: &mut Document, field: &str, operation_id: String) {
+    row.get_document_mut(field)
+        .unwrap()
+        .get_document_mut("accepted")
+        .unwrap()
+        .insert("operation_id", operation_id);
 }
 
 #[tokio::test]

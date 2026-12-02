@@ -22,8 +22,13 @@ use crate::store::{
     sandboxes::{read_sandbox, sandbox_replacement_fields},
 };
 
+mod receipt;
+pub(super) use receipt::{
+    admitted_fence, numbered_fence, read_receipt, validate_receipt, ADMITTED_FENCE_FIELD,
+};
+
 const OPERATION_PREFIX: &str = "retained-reopen:";
-const EVENT_SEQ_FIELD: &str = "idle_reopen_event_seq";
+pub(super) const EVENT_SEQ_FIELD: &str = "idle_reopen_event_seq";
 
 pub(super) enum Applied {
     Replay(RetainedReopenAccepted),
@@ -32,102 +37,6 @@ pub(super) enum Applied {
         event: SandboxEvent,
         repeat: bool,
     },
-}
-
-pub(super) fn read_receipt(
-    row: &Document,
-) -> Result<Option<RetainedReopenReceipt>, SandboxStoreError> {
-    let parent = read_sandbox(row)?;
-    let Some(value) = row.get(FIELD) else {
-        return Ok(None);
-    };
-    let receipt: RetainedReopenReceipt = mongodb::bson::deserialize_from_bson(value.clone())
-        .map_err(|_| SandboxStoreError::Corrupt("retained reopening receipt is invalid".into()))?;
-    validate_receipt(&receipt, &parent)?;
-    Ok(Some(receipt))
-}
-
-pub(super) fn validate_receipt(
-    receipt: &RetainedReopenReceipt,
-    parent: &Sandbox,
-) -> Result<(), SandboxStoreError> {
-    if receipt.version != 1
-        || receipt.sandbox_id != parent.id
-        || receipt.owner != parent.owner
-        || receipt.expected_revision.checked_add(1) != Some(receipt.accepted.revision)
-        || receipt.accepted.revision > parent.revision
-        || [
-            &receipt.key_sha256,
-            &receipt.snapshot_sha256,
-            &receipt.result_sha256,
-        ]
-        .iter()
-        .any(|hash| {
-            hash.len() != 64
-                || !hash
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-        || layer2_core::seconds_from_rfc3339(&receipt.accepted.accepted_at).is_none()
-        || !receipt_has_operation_authority(receipt, parent)
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "retained reopening receipt authority is invalid".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn receipt_has_operation_authority(receipt: &RetainedReopenReceipt, parent: &Sandbox) -> bool {
-    let Some(suffix) = receipt.accepted.operation_id.strip_prefix(OPERATION_PREFIX) else {
-        return historical_receipt_has_authority(receipt, parent);
-    };
-    let Some(fence) = suffix
-        .rsplit_once(':')
-        .and_then(|(_, fence)| fence.parse::<u64>().ok())
-        .filter(|fence| *fence > 0)
-    else {
-        return false;
-    };
-    receipt.accepted.operation_id
-        == operation_id(
-            parent,
-            receipt.expected_revision,
-            &receipt.key_sha256,
-            fence,
-        )
-        && parent.operation_lease().is_some_and(|lease| {
-            if lease.op_id == receipt.accepted.operation_id {
-                lease.op_kind == MajorOpKind::ReviveSandbox && lease.originating_fence() == fence
-            } else {
-                receipt.accepted.revision < parent.revision && lease.originating_fence() > fence
-            }
-        })
-}
-
-fn historical_receipt_has_authority(receipt: &RetainedReopenReceipt, parent: &Sandbox) -> bool {
-    let prefix = format!("sandbox-lifecycle-v1:{}:", parent.id);
-    let Some(generation) = receipt
-        .accepted
-        .operation_id
-        .strip_prefix(&prefix)
-        .and_then(|generation| generation.parse::<u64>().ok())
-        .filter(|generation| (1..parent.lifecycle.next_authority).contains(generation))
-    else {
-        return false;
-    };
-    receipt.accepted.operation_id == format!("{prefix}{generation}")
-        && parent.operation_lease().is_none_or(|lease| {
-            lease.op_id
-                != operation_id(
-                    parent,
-                    receipt.expected_revision,
-                    &receipt.key_sha256,
-                    lease.originating_fence(),
-                )
-                && (lease.op_id != receipt.accepted.operation_id
-                    || lease.op_kind == MajorOpKind::ReviveSandbox)
-        })
 }
 
 pub(super) async fn apply_scoped(
@@ -232,6 +141,7 @@ pub(super) async fn apply_scoped(
             FIELD,
             record_bson(&receipt).map_err(|_| domain("recovery receipt cannot be encoded"))?,
         );
+        fields.insert(ADMITTED_FENCE_FIELD, number(lease.originating_fence())?);
         predicate.insert(FIELD, doc! { "$exists": false });
         None
     };
@@ -442,6 +352,8 @@ pub(super) async fn reconcile(
         .ok_or_else(|| unavailable("recovery receipt is unresolved"))?;
     let parent = read_sandbox(&row)?;
     let bytes = serde_json::to_vec(&parent).map_err(unavailable)?;
+    let fence =
+        numbered_fence(receipt).ok_or_else(|| unavailable("recovery receipt is unresolved"))?;
     let receipt_matches = if repeat {
         history::matches_event_receipt(
             store,
@@ -451,12 +363,12 @@ pub(super) async fn reconcile(
         )
         .await?
     } else {
-        read_receipt(&row)?.as_ref() == Some(receipt)
+        admitted_fence(&row)? == Some(fence) && read_receipt(&row)?.as_ref() == Some(receipt)
     };
     let event_seq = number(event.seq).map_err(ApplyError::domain)?;
     if !receipt_matches
         || row.get_i64(EVENT_SEQ_FIELD).ok() != Some(event_seq)
-        || !receipt_has_operation_authority(receipt, &parent)
+        || validate_receipt(receipt, &parent, Some(fence)).is_err()
         || format!("{:x}", Sha256::digest(bytes)) != receipt.result_sha256
         || reconcile_event_with_snapshot_session(store, event, &mut session)
             .await?

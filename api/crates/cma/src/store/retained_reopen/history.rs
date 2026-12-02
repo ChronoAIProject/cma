@@ -61,6 +61,12 @@ impl Receipt {
             .map_err(ApplyError::Domain)?;
         let event_seq = i64::try_from(event_seq).map_err(|_| ApplyError::Domain(corrupt()))?;
         document.insert(EVENT_SEQ, event_seq);
+        if let Self::Idle(receipt) = &self {
+            let fence = transaction::numbered_fence(receipt)
+                .and_then(|fence| i64::try_from(fence).ok())
+                .ok_or_else(|| ApplyError::Domain(corrupt()))?;
+            document.insert(transaction::ADMITTED_FENCE_FIELD, fence);
+        }
         Ok(document)
     }
 }
@@ -73,6 +79,7 @@ fn event_receipt(
     row: &Document,
     parent: &Sandbox,
     last_seq: u64,
+    idle_event_seq: Option<i64>,
 ) -> Result<(RetainedReopenReplay, bool), SandboxStoreError> {
     let event = read_event(row)?;
     let mut envelope = row.get_document(RECEIPT).map_err(|_| corrupt())?.clone();
@@ -80,14 +87,22 @@ fn event_receipt(
     if envelope.remove(EVENT_SEQ) != Some(mongodb::bson::Bson::Int64(seq)) {
         return Err(corrupt());
     }
+    let admitted_fence = transaction::admitted_fence(&envelope)?;
+    envelope.remove(transaction::ADMITTED_FENCE_FIELD);
     let receipt: Receipt =
         mongodb::bson::deserialize_from_document(envelope).map_err(|_| corrupt())?;
     let (replay, personal): (RetainedReopenReplay, bool) = match receipt {
         Receipt::Idle(receipt) => {
-            transaction::validate_receipt(&receipt, parent)?;
+            if idle_event_seq == Some(seq) && transaction::numbered_fence(&receipt).is_none() {
+                return Err(corrupt());
+            }
+            transaction::validate_receipt(&receipt, parent, admitted_fence)?;
             (receipt.into(), false)
         }
         Receipt::Suspended(receipt) => {
+            if admitted_fence.is_some() {
+                return Err(corrupt());
+            }
             suspended::validate_receipt(&receipt, parent, last_seq)?;
             if receipt.event_seq != event.seq {
                 return Err(corrupt());
@@ -168,6 +183,7 @@ pub(in crate::store) async fn read(
         .ok()
         .and_then(|seq| u64::try_from(seq).ok())
         .ok_or_else(|| domain(corrupt()))?;
+    let idle_event_seq = row.get_i64(transaction::EVENT_SEQ_FIELD).ok();
     let latest = store
         .sandbox_events
         .find_one(doc! { "sandbox_id": parent.id.as_str(), RECEIPT: { "$exists": true } })
@@ -177,7 +193,7 @@ pub(in crate::store) async fn read(
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?
-        .map(|row| event_receipt(&row, &parent, last_seq))
+        .map(|row| event_receipt(&row, &parent, last_seq, idle_event_seq))
         .transpose()
         .map_err(domain)?;
     let Some(original): Option<RetainedReopenReplay> = original else {
@@ -223,7 +239,7 @@ pub(in crate::store) async fn read(
             .await
             .map_err(ApplyError::Driver)?
             .map(|row| {
-                let (receipt, personal) = event_receipt(&row, &parent, last_seq)?;
+                let (receipt, personal) = event_receipt(&row, &parent, last_seq, idle_event_seq)?;
                 if receipt.key_sha256 != key
                     || receipt.expected_revision <= original.accepted.revision
                     || Some(receipt.accepted.revision) >= latest_revision
