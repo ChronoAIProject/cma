@@ -190,7 +190,7 @@ async fn prove_deferral_then_removal(erasure: bool) {
                 generation: 2,
                 provider_key_id: key.into(),
                 provider_state_version: 2,
-                issued_at: at,
+                issued_at: at.clone(),
                 expires_at: "2099-01-01T00:00:00Z".into(),
                 grant_fingerprint: "e".repeat(64),
             },
