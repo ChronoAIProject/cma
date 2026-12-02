@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRef, useState } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { Presence } from '../ui/Presence';
@@ -39,9 +40,9 @@ export function CopyCode({ text, label }: { readonly text: string; readonly labe
         <span>{label}</span>
         <Presence>
           {feedback === '' ? null : (
-            <span className="trigger-copy-feedback" role="status">
+            <AsyncStatus as="span" live="polite" className="trigger-copy-feedback">
               {feedback}
-            </span>
+            </AsyncStatus>
           )}
         </Presence>
         <Button

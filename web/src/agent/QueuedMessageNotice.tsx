@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import type { QueuedMessageControl } from './transport/queuedStatus';
 
@@ -17,13 +18,16 @@ export function QueuedMessageNotice({
         </div>
       )}
       {control.notice === undefined ? null : (
-        <div className="agent-action-error" role="status">
-          <span>
-            {control.notice}
-            {control.message === undefined
-              ? ''
-              : ` ${control.message.length > 160 ? `${control.message.slice(0, 160)}…` : control.message}`}
-          </span>
+        <div className="agent-action-error">
+          <AsyncStatus
+            as="span"
+            kind="refresh"
+            message={
+              control.message === undefined
+                ? control.notice
+                : `${control.notice} ${control.message.length > 160 ? `${control.message.slice(0, 160)}…` : control.message}`
+            }
+          />
           {readOnly ? null : control.needsRecovery ? (
             <Button size="sm" disabled={control.busy} onClick={() => void control.recover()}>
               Recover cancellation
