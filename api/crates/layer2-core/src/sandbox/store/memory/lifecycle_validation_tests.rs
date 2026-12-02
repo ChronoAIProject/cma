@@ -1,3 +1,4 @@
+use super::super::lifecycle_agent_validation::prepare_paused_agent;
 use super::*;
 
 use crate::sandbox::agent_work::OriginalOpenReceipt;
@@ -69,11 +70,17 @@ async fn pause_rejects_partial_scope_wrong_status_and_extra_logs() {
 }
 
 #[tokio::test]
-async fn pause_retries_fence_already_paused_agents_without_duplicate_status_logs() {
+async fn pause_preserves_starting_and_paused_agents_without_duplicate_status_logs() {
     let current = claimed_pause();
+    let mut starting = test_agent("agt_starting", AgentStatus::Starting);
+    starting.ready_at = None;
+    starting.conversation.conversation_id = None;
+    starting.conversation.runtime_generation = None;
+    starting.work.original_open = None;
     let agents = vec![
         test_agent("agt_ready", AgentStatus::Ready),
         test_agent("agt_parked", AgentStatus::Paused),
+        starting,
     ];
     let fixture = seed_fixture(current, agents).await;
     let valid = pause_mutation(&fixture.current, &fixture.agents);
@@ -81,15 +88,23 @@ async fn pause_retries_fence_already_paused_agents_without_duplicate_status_logs
     omitted.agents.pop();
     assert_rejected_atomically(&fixture, omitted).await;
     let mut duplicate = valid.clone();
-    duplicate.agents[1].logs.push(AgentLogKind::StatusChanged {
-        from: AgentStatus::Paused,
-        to: AgentStatus::Paused,
+    let parked = &fixture.agents[1];
+    let mut changed = parked.clone();
+    changed.revision += 1;
+    changed.updated_at = LATER.into();
+    changed.conversation.last_seq += 1;
+    duplicate.agents.push(SandboxLifecycleAgentMutation {
+        expected_revision: parked.revision,
+        agent: changed,
+        logs: vec![AgentLogKind::StatusChanged {
+            from: AgentStatus::Paused,
+            to: AgentStatus::Paused,
+        }],
     });
-    duplicate.agents[1].agent.conversation.last_seq += 1;
     duplicate.events.insert(
         1,
         SandboxEventKind::AgentStatusChanged {
-            agent_id: fixture.agents[1].id.clone(),
+            agent_id: parked.id.clone(),
             from: AgentStatus::Paused,
             to: AgentStatus::Paused,
         },
@@ -106,12 +121,23 @@ async fn pause_retries_fence_already_paused_agents_without_duplicate_status_logs
             Some(change.agent.clone())
         );
     }
-    assert!(fixture
-        .store
-        .agent_log(&fixture.agents[1].id, 0, 100)
-        .await
-        .unwrap()
-        .is_empty());
+    for original in &fixture.agents[1..] {
+        assert_eq!(
+            fixture
+                .store
+                .get_agent(&original.id)
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(original)
+        );
+        assert!(fixture
+            .store
+            .agent_log(&original.id, 0, 100)
+            .await
+            .unwrap()
+            .is_empty());
+    }
     let events = fixture
         .store
         .sandbox_events(&fixture.current.id, 0, 100)
@@ -534,7 +560,8 @@ fn lease_for(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
 }
 
 fn claimed_pause() -> Sandbox {
-    let value = retained_fixture();
+    let mut value = retained_fixture();
+    value.revision = 1;
     value.validate().unwrap();
     value
 }
@@ -624,33 +651,20 @@ fn pause_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutati
     }];
     let changes = agents
         .iter()
+        .filter(|agent| {
+            matches!(
+                agent.status,
+                AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+            )
+        })
         .map(|current| {
-            let mut next = current.clone();
-            if current.status == AgentStatus::Paused {
-                next.revision += 1;
-                next.updated_at = LATER.into();
-                return SandboxLifecycleAgentMutation {
-                    expected_revision: current.revision,
-                    agent: next,
-                    logs: Vec::new(),
-                };
-            }
-            next.transition(AgentStatus::Paused, LATER.into(), None)
-                .unwrap();
-            next.conversation.last_seq += 1;
+            let change = prepare_paused_agent(current, LATER).unwrap();
             events.push(SandboxEventKind::AgentStatusChanged {
                 agent_id: current.id.clone(),
                 from: current.status,
                 to: AgentStatus::Paused,
             });
-            SandboxLifecycleAgentMutation {
-                expected_revision: current.revision,
-                agent: next,
-                logs: vec![AgentLogKind::StatusChanged {
-                    from: current.status,
-                    to: AgentStatus::Paused,
-                }],
-            }
+            change
         })
         .collect();
     lifecycle_mutation(
