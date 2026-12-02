@@ -1706,3 +1706,98 @@ async fn workspace_effect_custody_refuses_changed_create_and_remove_bindings() {
     }
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_workspace_retired_replay_requires_its_own_removal_operation() {
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use mongodb::bson::doc;
+
+    for form in ["original", "takeover", "successor"] {
+        let (client, name, store) = database("retired_workspace_removal_operation").await;
+        let mut parent = sandbox(
+            "sbx_retired_operation",
+            "owner",
+            "retired-operation",
+            SandboxStatus::Active,
+            "fixture-image",
+        );
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let workspace = workspace(&parent);
+        store.create_workspace(workspace.clone()).await.unwrap();
+        let remove = || store.begin_workspace_removal(&workspace.id, &workspace.owner, NOW.into());
+        let removing = remove().await.unwrap();
+        assert_eq!(removing.status, WorkspaceStatus::Removing);
+        let filter = doc! {"_id": workspace.id.as_str()};
+        let read = || async {
+            store
+                .workspaces
+                .find_one(filter.clone())
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let original: ActiveOpLease =
+            mongodb::bson::deserialize_from_bson(read().await.get("op_lease").unwrap().clone())
+                .unwrap();
+        parent.status = SandboxStatus::Retired;
+        parent.runtime = None;
+        parent.retired_at = Some(NOW.into());
+        parent.lifecycle.checkpoints.latest = None;
+        let parent_fields = crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": parent.id.as_str()},
+                doc! {"$set": parent_fields},
+            )
+            .await
+            .unwrap();
+        store
+            .workspaces
+            .update_one(
+                filter.clone(),
+                doc! {"$set": {
+                    "op_lease.op_id": format!("workspace:wks_foreign:remove:{}", removing.revision)
+                }},
+            )
+            .await
+            .unwrap();
+        let before = read().await;
+        assert_eq!(remove().await, Err(SandboxStoreError::Conflict));
+        assert_eq!(read().await, before);
+        assert!(store
+            .sandbox_events(&parent.id, 0, 20)
+            .await
+            .unwrap()
+            .is_empty());
+        let valid = match form {
+            "original" => original,
+            "takeover" => original
+                .take_over("worker".into(), original.lease_until_ms)
+                .unwrap(),
+            "successor" => removing
+                .restart_undispatched_removal(&original, "worker", original.deadline_at_ms)
+                .unwrap(),
+            _ => unreachable!(),
+        };
+        store
+            .workspaces
+            .update_one(
+                filter,
+                doc! {"$set": {
+                    "op_lease": mongodb::bson::serialize_to_bson(&valid).unwrap()
+                }},
+            )
+            .await
+            .unwrap();
+        let removed = remove().await.unwrap();
+        assert_eq!(removed.status, WorkspaceStatus::Removed, "{form}");
+        assert_eq!(remove().await, Ok(removed));
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 20).await.unwrap().len(),
+            1
+        );
+        client.database(&name).drop().await.unwrap();
+    }
+}

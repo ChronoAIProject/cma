@@ -280,3 +280,74 @@ async fn workspace_removal_admission_requires_a_linked_deleted_child() {
     }
     assert_eq!(remove().await.unwrap().status, WorkspaceStatus::Removing);
 }
+
+#[tokio::test]
+async fn workspace_retired_replay_requires_its_own_removal_operation() {
+    for form in ["original", "takeover", "successor"] {
+        let store = InMemorySandboxStore::default();
+        let mut parent = sandbox();
+        parent.revision = 1;
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let workspace = workspace(
+            &parent,
+            WorkspaceProfileRef {
+                id: WorkspaceProfileId("wkp_retired_operation".into()),
+                revision: 1,
+            },
+        );
+        store.create_workspace(workspace.clone()).await.unwrap();
+        let remove = || store.begin_workspace_removal(&workspace.id, &workspace.owner, NOW.into());
+        let removing = remove().await.unwrap();
+        assert_eq!(removing.status, WorkspaceStatus::Removing);
+        parent.status = SandboxStatus::Retired;
+        parent.runtime = None;
+        parent.retired_at = Some(NOW.into());
+        let original = {
+            let mut state = store.lock();
+            state.sandboxes.insert(parent.id.clone(), parent.clone());
+            let effect = state.workspace_effects.get_mut(&workspace.id).unwrap();
+            let original = effect.lease.clone();
+            effect.lease.op_id = format!("workspace:wks_foreign:remove:{}", removing.revision);
+            original
+        };
+        assert_eq!(remove().await, Err(SandboxStoreError::Conflict));
+        assert_eq!(
+            store.get_workspace(&workspace.id).await.unwrap(),
+            Some(removing.clone())
+        );
+        assert!(store
+            .sandbox_events(&parent.id, 0, 20)
+            .await
+            .unwrap()
+            .is_empty());
+        let valid = match form {
+            "original" => original,
+            "takeover" => original
+                .take_over("worker".into(), original.lease_until_ms)
+                .unwrap(),
+            "successor" => removing
+                .restart_undispatched_removal(&original, "worker", original.deadline_at_ms)
+                .unwrap(),
+            _ => unreachable!(),
+        };
+        {
+            let mut state = store.lock();
+            let effect = state.workspace_effects.get_mut(&workspace.id).unwrap();
+            assert_eq!(
+                effect.lease.op_id,
+                format!("workspace:wks_foreign:remove:{}", removing.revision)
+            );
+            assert!(effect.agents.is_empty() && effect.worktrees.is_empty());
+            assert!(effect.directory_removal.is_none());
+            effect.originating_fence = valid.originating_fence();
+            effect.lease = valid;
+        }
+        let removed = remove().await.unwrap();
+        assert_eq!(removed.status, WorkspaceStatus::Removed, "{form}");
+        assert_eq!(remove().await, Ok(removed));
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 20).await.unwrap().len(),
+            1
+        );
+    }
+}
