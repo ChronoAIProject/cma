@@ -5,6 +5,7 @@ import type { User } from './auth/types';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
 import { agentClient, AGENT_DETAIL } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import { sandboxFixture } from './test/hierarchy';
 import { ApiError, createClient } from '@cma/client';
 import { WIRE_AGENT } from './test/rest';
@@ -252,16 +253,18 @@ it('disables personal creation with a reason in organization scope without repla
   });
   const resourceViews = createClient({ baseUrl: 'https://fixture.invalid', fetch });
   const create = vi.fn();
-  render(
-    <CmaClientProvider client={agentClient({ resourceViews })}>
-      <Console
-        user={OWNER}
-        route={{ kind: 'agent', agentId: 'agt_1' }}
-        onNavigate={vi.fn()}
-        onSignOut={vi.fn()}
-        onCreate={create}
-      />
-    </CmaClientProvider>,
+  await renderAgentRoute(() =>
+    render(
+      <CmaClientProvider client={agentClient({ resourceViews })}>
+        <Console
+          user={OWNER}
+          route={{ kind: 'agent', agentId: 'agt_1' }}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+          onCreate={create}
+        />
+      </CmaClientProvider>,
+    ),
   );
   const actor = userEvent.setup();
   const composer = await screen.findByRole('textbox', { name: 'Message' });

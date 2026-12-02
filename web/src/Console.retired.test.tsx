@@ -8,6 +8,7 @@ import { Console } from './Console';
 import { ConsoleContent } from './ConsoleContent';
 import type { ConsoleProps } from './ConsoleTypes';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import { persistDeletion, restoreDeletions } from './deletionRecovery';
 import type { SelectedRetiredAgent } from './useDeletionNoticeReconciliation';
 import { OwnerViewsProvider } from './resources/retainedOwnerViews';
@@ -175,7 +176,7 @@ it.each(['ready', 'error'] as const)(
         </OwnerViewsProvider>
       </CmaClientProvider>
     );
-    const view = render(draw());
+    const view = await renderAgentRoute(() => render(draw()));
     const message = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.change(message, { target: { value: 'Keep this unsent draft' } });
     expect(screen.getByText('The repository is ready.')).toBeVisible();

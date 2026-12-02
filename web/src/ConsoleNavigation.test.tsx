@@ -8,6 +8,7 @@ import { Console } from './Console';
 import type { AppRoute } from './routing/routes';
 import { SIDEBAR_MIN } from './shell/columns';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 
 const OWNER: User = {
   id: 'owner',
@@ -129,7 +130,7 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
       />
     </CmaClientProvider>
   );
-  const view = render(draw('agt_1'));
+  const view = await renderAgentRoute(() => render(draw('agt_1')));
   const history = await screen.findByText('The repository is ready.');
   const composer = screen.getByRole('textbox', { name: 'Message' });
   await actor.type(composer, 'Keep this unsent draft');
