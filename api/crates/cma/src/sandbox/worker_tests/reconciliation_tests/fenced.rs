@@ -9,14 +9,13 @@ use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use layer2_core::sandbox::RuntimeBinding;
-use layer2_core::sandbox::{SandboxCredentialSource, SandboxHome};
-use layer3_adapter::HomeVolumeReceipt;
+use layer2_core::sandbox::SandboxCredentialSource;
 
 pub(super) struct MongoReconciliation {
     fixture: Fixture,
     pub(super) harness: Harness,
     pub(super) store: Arc<MongoSandboxStore>,
-    homes: Arc<RetainedHomes>,
+    pub(super) homes: Arc<RetainedHomes>,
 }
 
 impl MongoReconciliation {
@@ -29,12 +28,19 @@ impl MongoReconciliation {
             .unwrap();
         let store = Arc::new(fixture.store.clone());
         store.install_sandbox_admission_routing_fixture().unwrap();
-        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let mut harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let homes = Arc::new(RetainedHomes::default());
+        let mut spec = CodexSandboxSpec::default();
+        spec.deployment.image.uri = pinned_runtime_image();
+        harness.adapter = Arc::new(
+            CodexAdapter::with_backend(harness.backend.clone(), spec)
+                .with_home_volumes(homes.clone()),
+        );
         Self {
             fixture,
             harness,
             store,
-            homes: Arc::new(RetainedHomes::default()),
+            homes,
         }
     }
 
@@ -136,28 +142,7 @@ impl MongoReconciliation {
             .await
             .unwrap()
             .unwrap();
-        let mut home = SandboxHome::reserve(&id, home_tests::home_policy()).unwrap();
-        home.request.scope = Some(
-            layer3_adapter::HomeVolumeScope::from_authority(
-                "fixture-storage",
-                &["fixture-controller"],
-            )
-            .unwrap(),
-        );
-        home.bind(HomeVolumeReceipt {
-            volume_id: home.request.volume_id.clone(),
-            request_sha256: home.request.computed_sha256(),
-            storage_reference: "fixture-home".into(),
-            storage_generation: "original-generation".into(),
-            native_authority: None,
-        })
-        .unwrap();
-        self.homes
-            .0
-            .lock()
-            .unwrap()
-            .push(home.attachment().unwrap());
-        sandbox.lifecycle.home = Some(Box::new(home));
+        sandbox.lifecycle.home = Some(Box::new(self.homes.retained_home(&id)));
         let previous = sandbox.revision;
         sandbox.revision += 1;
         assert_eq!(
@@ -232,6 +217,7 @@ impl MongoReconciliation {
 
     pub(super) async fn active_snapshot(&self) -> (Sandbox, SystemTime) {
         let mut sandbox = self.harness.create().await;
+        sandbox.lifecycle.home = Some(Box::new(self.homes.retained_home(&sandbox.id)));
         let now = SystemTime::now();
         let handle = self
             .harness
@@ -255,7 +241,7 @@ impl MongoReconciliation {
         sandbox.credential.current = Some(material.authority);
         sandbox.runtime = Some(RuntimeBinding {
             runtime_id: handle.0,
-            runtime_version: runtime_image(),
+            runtime_version: pinned_runtime_image(),
             provision_generation: Some(1),
             boot_id: Some(status.boot_id),
             bound_at: rfc3339_at(now),
@@ -271,6 +257,11 @@ impl MongoReconciliation {
 
     pub(super) async fn seed(&self, sandbox: &Sandbox) {
         self.store.create_sandbox(sandbox.clone()).await.unwrap();
+        let placed = self.fixture.rows.update_one(
+            mongodb::bson::doc! {"_id": sandbox.id.as_str()},
+            mongodb::bson::doc! {"$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str()))}},
+        ).await.unwrap();
+        assert_eq!(placed.matched_count, 1);
         assert_eq!(self.stored(&sandbox.id).await, *sandbox);
     }
 
