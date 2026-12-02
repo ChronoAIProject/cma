@@ -2,7 +2,12 @@ import { useContext } from 'react';
 import { ApiError, type Bot } from '@cma/client';
 import { focusManager, hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QueryIdentity, runQueryRead, type QueryAuthority } from './queryIdentity';
-import { rememberRetryFloor, retryFloor, waitForRetryFloor } from './authorizedRetry';
+import {
+  clearObservedRetryFloor,
+  rememberRetryFloor,
+  retryFloor,
+  waitForRetryFloor,
+} from './authorizedRetry';
 import { readRetryDelay } from '../agent/transport/readRetry';
 import { denied, problem, type BotClient } from '../bots/model';
 
@@ -44,11 +49,12 @@ function useBotQuery<T>(
     enabled: authority.ready,
     queryFn: ({ signal }) =>
       runQueryRead(authority, signal, async (request): Promise<BotRead<T>> => {
+        const observedFloor = retryFloor(cache, retryScope);
         await waitForRetryFloor(cache, retryScope, request);
         try {
           const value = await read(request);
           request.throwIfAborted();
-          rememberRetryFloor(cache, retryScope);
+          clearObservedRetryFloor(cache, retryScope, observedFloor);
           return { value };
         } catch (error) {
           request.throwIfAborted();
@@ -65,7 +71,7 @@ function useBotQuery<T>(
               httpStatus: error.status,
             });
           } else {
-            rememberRetryFloor(cache, retryScope);
+            clearObservedRetryFloor(cache, retryScope, observedFloor);
           }
           // Replace the cached record on denial so a later outage cannot reveal it again.
           if (error instanceof ApiError && denied(error)) return { denial: error };
