@@ -41,6 +41,7 @@ import { isBotRoute } from './BotManagement';
 import { ServiceBody } from './services/ServiceBody';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { PortalFrame } from './shell/PortalFrame';
+import { useServiceArrivalFocus } from './shell/useServiceArrivalFocus';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
@@ -186,6 +187,12 @@ export function App() {
   };
   const deletionVisible = router.route.kind === 'account_deletion';
   const agentVisible = service === undefined && !home && !deletionVisible;
+  const shellRef = useRef<HTMLDivElement>(null);
+  useServiceArrivalFocus(
+    shellRef,
+    publicJourney ? undefined : (service ?? (agentVisible ? 'agent-manager' : undefined)),
+    usageOpen,
+  );
   const agentBody = useRef<HTMLDivElement>(null);
   const returnFocusToAgent = useRef(false);
   useLayoutEffect(() => {
@@ -213,7 +220,7 @@ export function App() {
   const navigateService = (next: AppRoute) =>
     router.navigate(next.kind === 'agent_manager' ? lastAgentRoute : next);
   const shell = (
-    <div className="service-shell">
+    <div className="service-shell" ref={shellRef}>
       <IdentityNotice />
       {accountContent}
       {home ? (

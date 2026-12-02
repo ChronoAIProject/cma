@@ -8,6 +8,7 @@ import { registerNavigationFocusCases } from './shell-navigation-focus.cases';
 import { registerNewAgentAccessibilityCases } from './shell-new-agent-a11y.cases';
 import './shell-skip-navigation.cases';
 import './agent-status-copy.cases';
+import './gateway-keyboard-navigation.cases';
 
 registerNavigationFocusCases();
 registerNewAgentAccessibilityCases();

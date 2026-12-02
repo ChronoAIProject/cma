@@ -2,19 +2,28 @@ import { useCallback, useLayoutEffect, useRef, type RefCallback, type RefObject 
 import { canRecoverFocusWithin, focusable, isFocusAvailable } from '../plate';
 import { recoveryOrder } from './recoveryPolicy';
 
-export interface FocusRecoveryOptions<K extends string> {
+interface FocusRecoveryScope<K extends string> {
   readonly rootRef: RefObject<HTMLElement | null>;
   readonly keys: readonly K[];
-  readonly fallbackRef: RefObject<HTMLElement | null>;
   readonly active?: boolean;
 }
+
+export type FocusRecoveryOptions<K extends string> = FocusRecoveryScope<K> &
+  (
+    | { readonly fallbackRef: RefObject<HTMLElement | null>; readonly findFallback?: never }
+    | {
+        readonly fallbackRef?: never;
+        /** Resolve a fallback that may be replaced while it owns focus. */
+        readonly findFallback: () => HTMLElement | undefined;
+      }
+  );
 
 export interface FocusRecovery<K extends string> {
   readonly itemRef: (key: K) => RefCallback<HTMLElement>;
 }
 
 interface FocusOwner<K> {
-  readonly key: K;
+  readonly key?: K;
   readonly element: HTMLElement;
   readonly order: readonly K[];
 }
@@ -23,11 +32,13 @@ export function useFocusRecovery<K extends string>({
   rootRef,
   keys,
   fallbackRef,
+  findFallback,
   active = true,
 }: FocusRecoveryOptions<K>): FocusRecovery<K> {
   const items = useRef(new Map<K, HTMLElement>());
   const owner = useRef<FocusOwner<K> | undefined>(undefined);
   const committedKeys = useRef(keys);
+  const committedFallback = useRef(findFallback);
   const binding = useRef<{ readonly root: HTMLElement; readonly dispose: () => void } | undefined>(
     undefined,
   );
@@ -49,6 +60,7 @@ export function useFocusRecovery<K extends string>({
 
   useLayoutEffect(() => {
     committedKeys.current = keys;
+    committedFallback.current = findFallback;
     const track = (root: HTMLElement, target: EventTarget | null) => {
       if (
         !(target instanceof HTMLElement) ||
@@ -58,6 +70,10 @@ export function useFocusRecovery<K extends string>({
         return;
       owner.current = undefined;
       if (!root.contains(target)) return;
+      if (committedFallback.current?.() === target) {
+        owner.current = { element: target, order: committedKeys.current };
+        return;
+      }
       for (const [key, item] of items.current) {
         if (committedKeys.current.includes(key) && item.contains(target)) {
           owner.current = { key, element: target, order: committedKeys.current };
@@ -71,14 +87,12 @@ export function useFocusRecovery<K extends string>({
       if (!root || root !== rootRef.current || !previous) return;
       const document = root.ownerDocument;
       const focused = document.activeElement;
-      const currentItem = items.current.get(previous.key);
+      const stillOwned =
+        previous.key === undefined
+          ? findFallback?.() === focused
+          : keys.includes(previous.key) && items.current.get(previous.key)?.contains(focused);
 
-      if (
-        focused === previous.element &&
-        keys.includes(previous.key) &&
-        currentItem?.contains(focused) &&
-        isFocusAvailable(previous.element)
-      ) {
+      if (focused === previous.element && stillOwned && isFocusAvailable(previous.element)) {
         owner.current = { ...previous, order: keys };
         return;
       }
@@ -93,7 +107,9 @@ export function useFocusRecovery<K extends string>({
       )
         return;
 
-      for (const key of recoveryOrder(previous.key, previous.order, keys)) {
+      const candidates =
+        previous.key === undefined ? [] : recoveryOrder(previous.key, previous.order, keys);
+      for (const key of candidates) {
         const item = items.current.get(key);
         if (!item || !root.contains(item)) continue;
         const target = focusable(item).find(
@@ -105,10 +121,15 @@ export function useFocusRecovery<K extends string>({
         }
       }
 
-      const fallback = fallbackRef.current;
+      const fallback = findFallback?.() ?? fallbackRef?.current;
       if (fallback && root.contains(fallback) && isFocusAvailable(fallback)) {
         fallback.focus();
         if (document.activeElement === fallback) return;
+      }
+      if (findFallback && !fallback) {
+        // A view can commit between the old fallback leaving and its replacement mounting.
+        owner.current = previous;
+        return;
       }
       if (import.meta.env.DEV)
         throw new Error('Focus recovery requires a connected, focusable fallback within its root.');
