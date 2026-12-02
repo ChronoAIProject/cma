@@ -1379,6 +1379,11 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
     );
     assert_eq!(renew(&first).await, None);
 
+    let mut stale_revision = successor.clone();
+    stale_revision.revision -= 1;
+    assert_eq!(renew(&stale_revision).await, None);
+    assert_eq!(read().await, successor_row);
+
     let grant = renew(&successor).await.unwrap();
     assert!(grant.valid_for <= ActiveOpLease::LEASE_DURATION);
     let renewed_row = read().await;

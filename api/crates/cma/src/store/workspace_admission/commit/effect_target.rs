@@ -1,6 +1,7 @@
 //! Pin the runtime and removal victims for Workspace effects.
 
 use super::*;
+use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::Agent;
 
 pub(in crate::store) fn effect_runtime_target(
@@ -88,12 +89,9 @@ pub(in crate::store) async fn pin_effect_target(
         doc! {"workspace_effect_target": &target}
     };
     let claim_filter = doc! {
-        "_id": claimed.id.as_str(),
         "revision": signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
-        "status": status,
         "op_lease.op_id": &lease.op_id,
         "op_lease.op_kind": kind,
-        "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence").map_err(SandboxStoreError::Corrupt)?,
         "op_lease.phase": phase,
         "op_lease.owner_member": &lease.owner_member,
         "op_lease.deadline_at_ms": lease.deadline_at_ms,
@@ -159,12 +157,16 @@ pub(in crate::store) async fn pin_effect_target(
             })?;
         filters.push(doc! {"workspace_removal_victims": children.identities()});
     }
+    let guard = lifecycle_admission_filter(
+        claimed.id.as_str(),
+        Some(lease.op_fence),
+        status,
+        doc! {"$and": filters},
+    )
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let changed = store
         .workspaces
-        .update_one(
-            doc! {"$and": filters},
-            doc! {"$set": {"workspace_effect_target": target}},
-        )
+        .update_one(guard, doc! {"$set": {"workspace_effect_target": target}})
         .session(&mut tx)
         .await
         .map_err(unavailable)?;

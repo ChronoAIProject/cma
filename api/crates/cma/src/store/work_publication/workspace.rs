@@ -2,7 +2,8 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, lifecycle_admission_filter, transition_with_fence, FenceCheck, GuardedWriteError,
+    TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
@@ -127,30 +128,32 @@ pub(in crate::store) async fn fence_expired_effect(
         return Err(SandboxStoreError::Conflict);
     }
     let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
-    let fence =
-        signed(lease.op_fence, "Workspace operation fence").map_err(SandboxStoreError::Corrupt)?;
     let revision =
         signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?;
-    // The update keeps the resource and operation fences. Server time decides
-    // the deadline so a fast worker clock cannot revoke valid publication.
+    // Server time decides the deadline so a fast worker clock cannot revoke
+    // otherwise valid publication.
+    let guard = lifecycle_admission_filter(
+        claimed.id.as_str(),
+        Some(lease.op_fence),
+        status,
+        doc! {"$and": [custody, {
+            "revision": revision,
+            "op_lease.op_id": &lease.op_id,
+            "op_lease.owner_member": &lease.owner_member,
+            "op_lease.op_kind": kind,
+            "op_lease.phase": "executing",
+            "op_lease.deadline_at_ms": lease.deadline_at_ms,
+            "$expr": {"$and": [
+                live_workspace_operation_claim(),
+                {"$lte": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+            ]},
+        }]},
+    )
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let changed = store
         .workspaces
         .update_one(
-            doc! {"$and": [custody, {
-                "_id": claimed.id.as_str(),
-                "revision": revision,
-                "status": status,
-                "op_lease.op_id": &lease.op_id,
-                "op_lease.op_fence": fence,
-                "op_lease.owner_member": &lease.owner_member,
-                "op_lease.op_kind": kind,
-                "op_lease.phase": "executing",
-                "op_lease.deadline_at_ms": lease.deadline_at_ms,
-                "$expr": {"$and": [
-                    live_workspace_operation_claim(),
-                    {"$lte": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-                ]},
-            }]},
+            guard,
             doc! {"$set": {
                 "op_lease.phase": "fencing_rollback",
                 "workspace_operation_claim.phase": "fencing_rollback",

@@ -1,6 +1,7 @@
 //! Renew canonical Workspace custody and its ordinary claim in the same transaction.
 
 use super::*;
+use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 
 pub(in crate::store) async fn renew_workspace_claim(
     store: &MongoSandboxStore,
@@ -58,7 +59,30 @@ pub(in crate::store) async fn renew_workspace_claim(
                 return Ok(None);
             };
             if row.contains_key("op_lease") || row.contains_key("workspace_operation_claim") {
-                return renew_workspace_operation(store, identity, requested_until, &mut session)
+                let operation_fence = row
+                    .get_document("op_lease")
+                    .ok()
+                    .and_then(|lease| {
+                        lease
+                            .get_i64("op_fence")
+                            .or_else(|_| lease.get_i32("op_fence").map(i64::from))
+                            .ok()
+                    })
+                    .and_then(|fence| u64::try_from(fence).ok())
+                    .filter(|fence| *fence > 0);
+                let Some(operation_fence) = operation_fence else {
+                    return Ok(None);
+                };
+                let revision = signed(claimed.revision, "Workspace claim revision")
+                    .map_err(SandboxStoreError::Corrupt)?;
+                let guard = lifecycle_admission_filter(
+                    claimed.id.as_str(),
+                    Some(operation_fence),
+                    claimed.status.name(),
+                    doc! {"$and": [identity, {"revision": revision}]},
+                )
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                return renew_workspace_operation(store, guard, requested_until, &mut session)
                     .await;
             }
 
@@ -113,7 +137,7 @@ pub(in crate::store) async fn renew_workspace_claim(
 
 async fn renew_workspace_operation(
     store: &MongoSandboxStore,
-    identity: mongodb::bson::Document,
+    guard: mongodb::bson::Document,
     requested_until: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<
@@ -142,7 +166,7 @@ async fn renew_workspace_operation(
     let row = store
         .workspaces
         .find_one_and_update(
-            doc! {"$and": [identity, {
+            doc! {"$and": [guard, {
                 "document_schema_version": crate::store::work_schema::versions(),
                 "$expr": {"$and": [
                     live_workspace_operation_claim(),
