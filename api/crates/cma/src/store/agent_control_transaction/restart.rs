@@ -198,12 +198,14 @@ async fn apply(
     let sequence = signed(current.agent.conversation.last_seq, "Agent log sequence")
         .map_err(AgentControlStoreError::Corrupt)
         .map_err(ApplyError::Domain)?;
-    let (proof_field, proof) = [OWNER_STOP_ACKNOWLEDGEMENT, ROLLBACK_STOP_FINALITY]
-        .into_iter()
-        .find_map(|field| row.get_document(field).ok().map(|proof| (field, proof)))
-        .ok_or(ApplyError::Domain(
-            AgentControlStoreError::RestartEvidenceRequired,
-        ))?;
+    let proof_field = match stop_lease.op_kind {
+        MajorOpKind::StopAgent => OWNER_STOP_ACKNOWLEDGEMENT,
+        MajorOpKind::RestartAgent => ROLLBACK_STOP_FINALITY,
+        _ => return Err(ApplyError::Domain(AgentControlStoreError::Conflict)),
+    };
+    let proof = row
+        .get_document(proof_field)
+        .map_err(|_| ApplyError::Domain(AgentControlStoreError::RestartEvidenceRequired))?;
     let filter = lifecycle_admission_filter(
         current.agent.id.as_str(),
         Some(stop_lease.op_fence),
