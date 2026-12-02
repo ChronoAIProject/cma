@@ -80,9 +80,8 @@ it('translates only lifecycle vocabulary, never payloads or unknown values', () 
     )?.message,
   ).toBe('Remove sandbox environment: needs attention');
   expect(
-    activityEntry(event(2, { type: 'checkpoint_sealed', object_reference: privateText }), 'sandbox')
-      ?.message,
-  ).toBe('Progress saved');
+    activityEntry(event(2, { type: 'home_restored', restored_to: privateText }), 'sandbox')?.message,
+  ).toBe('Sandbox home restored');
   for (const value of [privateText, '__proto__', 'constructor']) {
     expect(
       activityEntry(event(3, { type: 'status_changed', to: value }), 'sandbox'),
@@ -98,6 +97,17 @@ it('translates only lifecycle vocabulary, never payloads or unknown values', () 
   expect(
     activityEntry(event(1, { type: 'work_step_completed', step: 'remove_home' }), 'agent')?.message,
   ).toBe('Remove agent files: completed');
+});
+
+it('renders the canonical provisioning status and omits retired status labels', () => {
+  expect(
+    activityEntry(event(1, { type: 'status_changed', to: 'provisioning' }), 'sandbox')?.message,
+  ).toBe('Sandbox: Starting');
+  for (const status of ['installing', 'credential_rotating']) {
+    expect(
+      activityEntry(event(1, { type: 'status_changed', to: status }), 'sandbox'),
+    ).toBeUndefined();
+  }
 });
 
 it('distinguishes a scheduled provisioning retry from a terminal Sandbox failure', () => {

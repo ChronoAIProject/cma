@@ -125,8 +125,6 @@ export function runtimeUpdate(value: Wire.SandboxRuntimeUpdate): SandboxRuntimeU
     updateAvailable: value.update_available,
     state: value.state,
     canUpdate: value.can_update,
-    automaticUpdateEligible: value.automatic_update_eligible,
-    automaticUpdateBlockedReason: value.automatic_update_blocked_reason,
     blockedReason: value.blocked_reason,
     targetVersion: value.target_version,
     retryTargetVersion: value.retry_target_version,
@@ -134,7 +132,6 @@ export function runtimeUpdate(value: Wire.SandboxRuntimeUpdate): SandboxRuntimeU
     startedAt: value.started_at,
     completedAt: value.completed_at,
     failure: value.failure,
-    schedule: { timezone: value.schedule.timezone, localTime: value.schedule.local_time },
     preservesHome: value.preserves_home,
   };
 }

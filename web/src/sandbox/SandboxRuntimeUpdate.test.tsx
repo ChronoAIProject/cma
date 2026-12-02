@@ -15,9 +15,7 @@ const available: Update = {
   updateAvailable: true,
   state: 'available',
   canUpdate: true,
-  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
   preservesHome: true,
-  automaticUpdateEligible: true,
 };
 const props = () => ({
   client: agentClient(),
@@ -163,7 +161,8 @@ describe('owner runtime update control', () => {
     render(<SandboxRuntimeUpdate {...input} />);
     expect(updateSandboxRuntime).not.toHaveBeenCalled();
     expect(screen.getByText(available.currentVersion!)).toBeVisible();
-    expect(screen.getByText(/Daily at 02:00 SGT/)).toBeVisible();
+    expect(screen.getByText('Start the update when you’re ready.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Update runtime' })).toBeEnabled();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Update runtime' })));
     expect(updateSandboxRuntime).toHaveBeenCalledOnce();
     expect(updateSandboxRuntime).toHaveBeenCalledWith(

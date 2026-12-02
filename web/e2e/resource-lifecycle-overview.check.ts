@@ -137,7 +137,6 @@ for (const width of [1440, 390]) {
           update_available: state === 'unconfirmed',
           can_update: state === 'unconfirmed',
           preserves_home: true,
-          schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
         },
       };
       await boundary.route(page, baseURL!);
@@ -289,7 +288,6 @@ for (const viewport of [
       update_available: false,
       can_update: false,
       preserves_home: true,
-      schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
     };
     await boundary.route(page, baseURL!);
     await page.goto(`/sandboxes/${boundary.sandbox.id}`);
