@@ -189,6 +189,8 @@ fn assert_runtime_requests<T: PartialEq>(
 #[tokio::test]
 async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources() {
     let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+    let sandbox_worker = h.worker_with_runtime_image("worker-a", h.adapter.clone(), &image);
     h.backend.record_credential_requests();
     let profiles = Arc::new(InMemoryProfileStore::default());
     let bindings = service(&h, profiles.clone());
@@ -234,7 +236,7 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
         bindings.reconcile(20).await.unwrap();
         let now = start + Duration::from_secs(tick);
         if h.store.get_sandbox(&sandbox_id).await.unwrap().is_some() {
-            h.worker.run_one(&sandbox_id, now).await.unwrap();
+            sandbox_worker.run_one(&sandbox_id, now).await.unwrap();
         }
         workspace_worker.run_due(now).await.unwrap();
         if call(&app, "GET", path, None, StatusCode::OK).await["state"] == "ready" {
@@ -254,10 +256,7 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
     );
     let bootstraps = h.backend.bootstrap_requests();
     let (_, bootstrap) = bootstraps.first().expect("expected v4 bootstrap");
-    let runtime = provisioned
-        .runtime
-        .as_ref()
-        .expect("expected a bound runtime");
+    let runtime = provisioned.runtime.as_ref().expect("bound runtime");
     let handle = RuntimeHandle::new(&runtime.runtime_id);
     let status = h.adapter.runtime_status(&handle).await.unwrap();
     assert_eq!(status.sandbox_id, sandbox_id.as_str());
@@ -369,7 +368,7 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
     assert_eq!(h.stored(&sandbox_id).await, admitted);
     assert!(h.backend.rotate_credential_requests().is_empty());
     for tick in 70..85 {
-        h.worker
+        sandbox_worker
             .run_due(start + Duration::from_secs(tick))
             .await
             .unwrap();
@@ -426,7 +425,7 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
         call(&app, "PUT", path, Some(rotation_body), StatusCode::OK).await,
         ready
     );
-    h.worker
+    sandbox_worker
         .run_due(start + Duration::from_secs(85))
         .await
         .unwrap();
@@ -468,7 +467,7 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
     call(&app, "DELETE", path, None, StatusCode::NO_CONTENT).await;
     for tick in 115..160 {
         bindings.reconcile(20).await.unwrap();
-        h.worker
+        sandbox_worker
             .run_one(&sandbox_id, start + Duration::from_secs(tick))
             .await
             .unwrap();

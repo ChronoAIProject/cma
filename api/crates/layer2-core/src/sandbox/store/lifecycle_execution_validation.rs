@@ -116,18 +116,6 @@ pub(super) fn lifecycle_sandbox_advanced(
         };
     }
 
-    if current.credential.current != next.credential.current {
-        return next.credential.current.as_ref().is_some_and(|authority| {
-            reconstruct(&|expected| {
-                expected.replace_lifecycle_service_access_credential(
-                    authority.clone(),
-                    holder,
-                    fence,
-                    at.into(),
-                )
-            })
-        });
-    }
     if next.runtime != current.runtime {
         if let Some(binding) = next.runtime.as_ref() {
             return recovery

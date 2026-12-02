@@ -4,7 +4,9 @@ use crate::{ServiceId, SubjectId};
 use super::lifecycle_test_support::{checkpoint, sandbox, NOW};
 use super::store::{
     SandboxAdmission, SandboxAdmissionName, SandboxAdmissionReplay, SandboxEventStore,
-    SandboxStore, SandboxStoreError, SandboxTransaction, SandboxTransactionStore,
+    SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
+    SandboxMutationGuard, SandboxStore, SandboxStoreError, SandboxTransaction,
+    SandboxTransactionStore,
 };
 use super::*;
 
@@ -42,6 +44,58 @@ fn transaction(before: &Sandbox, next: Sandbox, grant: SandboxServiceGrant) -> S
         sandbox: Box::new(next),
         event_at: NOW.into(),
         event: SandboxEventKind::ServiceAccessGranted { grant },
+    }
+}
+
+#[test]
+fn revive_replacement_authority_requires_admitted_scope_and_issued_custody() {
+    let mut current = paused();
+    let old_scope = current.revive_credential_scope_digest().unwrap();
+    grant(&mut current);
+    super::lifecycle_execution_tests::seed_revive(
+        &mut current,
+        SandboxReviveCause::ExplicitRequest,
+    );
+    let admitted_scope = current.revive_credential_scope_digest().unwrap();
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let issued = SandboxCredentialAuthority {
+        generation: current.credential.next_generation().unwrap(),
+        provider_key_id: "replacement-key".into(),
+        provider_state_version: 1,
+        issued_at: NOW.into(),
+        expires_at: "2026-09-06T00:00:00Z".into(),
+        // The issuer authenticates its own fingerprint, including node access.
+        grant_fingerprint: "c".repeat(64),
+    };
+    current
+        .validate_replacement_service_access_credential(&issued, &issued, &admitted_scope, now_ms)
+        .unwrap();
+    let before = current.clone();
+    let mut wrong_custody = issued.clone();
+    wrong_custody.grant_fingerprint = "d".repeat(64);
+    let mut expired = issued.clone();
+    expired.expires_at = NOW.into();
+    let mut malformed = issued.clone();
+    malformed.grant_fingerprint = "invalid".into();
+    let mut reused_key = issued.clone();
+    reused_key.provider_key_id = current
+        .credential
+        .current
+        .as_ref()
+        .unwrap()
+        .provider_key_id
+        .clone();
+    for (candidate, custody, scope) in [
+        (&issued, &issued, &old_scope),
+        (&wrong_custody, &issued, &admitted_scope),
+        (&expired, &expired, &admitted_scope),
+        (&malformed, &malformed, &admitted_scope),
+        (&reused_key, &reused_key, &admitted_scope),
+    ] {
+        assert!(current
+            .validate_replacement_service_access_credential(candidate, custody, scope, now_ms)
+            .is_err());
+        assert_eq!(current, before);
     }
 }
 
@@ -273,4 +327,116 @@ async fn service_access_store_requires_the_exact_owner_event_and_preserves_repla
     preloaded.id = crate::SandboxId("sbx_preloaded".into());
     preloaded.revision = 1;
     assert!(store.create_sandbox(preloaded).await.is_err());
+}
+
+#[tokio::test]
+async fn generic_revive_publication_rejects_credential_replacement_without_delivery() {
+    let store = InMemorySandboxStore::default();
+    let mut current = paused();
+    store.create_sandbox(current.clone()).await.unwrap();
+    let before_grant = current.clone();
+    let grant = grant(&mut current);
+    store
+        .commit(transaction(&before_grant, current.clone(), grant))
+        .await
+        .unwrap();
+
+    let before_revive = current.revision;
+    super::lifecycle_execution_tests::seed_revive(
+        &mut current,
+        SandboxReviveCause::ExplicitRequest,
+    );
+    store
+        .save_sandbox(before_revive, current.clone())
+        .await
+        .unwrap();
+    let lease = current.in_flight_operation().unwrap().clone();
+    let before_reservation = current.revision;
+    let generation = current
+        .reserve_lifecycle_runtime_generation(2, &lease.owner_member, lease.op_fence, NOW.into())
+        .unwrap();
+    store
+        .save_sandbox(before_reservation, current.clone())
+        .await
+        .unwrap();
+    let receiver = RuntimeBinding {
+        boot_id: Some("a".repeat(32)),
+        provision_generation: Some(generation),
+        bound_at: NOW.into(),
+        ..current
+            .lifecycle
+            .suspended_runtime
+            .as_deref()
+            .unwrap()
+            .clone()
+    };
+    let before_bind = current.revision;
+    current
+        .bind_lifecycle_runtime(receiver, &lease.owner_member, lease.op_fence, NOW.into())
+        .unwrap();
+    store
+        .save_sandbox(before_bind, current.clone())
+        .await
+        .unwrap();
+    assert!(current.needs_service_access_credential());
+    let events = store.sandbox_events(&current.id, 0, 10).await.unwrap();
+    let previous = current.credential.current.as_ref().unwrap();
+    let key_generation = current.credential.next_generation().unwrap();
+
+    for (fingerprint, expires_at, valid_aggregate) in [
+        (
+            previous.grant_fingerprint.clone(),
+            "2026-09-06T00:00:00Z",
+            true,
+        ),
+        ("c".repeat(64), NOW, true),
+        ("invalid".into(), "2026-09-06T00:00:00Z", false),
+        ("c".repeat(64), "2026-09-06T00:00:00Z", true),
+    ] {
+        let mut next = current.clone();
+        next.revision += 1;
+        next.updated_at = NOW.into();
+        next.work.reset_schedule(NOW.into());
+        next.credential.key_generation = key_generation;
+        next.credential.delivered = true;
+        next.credential.current = Some(SandboxCredentialAuthority {
+            generation: key_generation,
+            provider_key_id: "replacement-key".into(),
+            provider_state_version: 1,
+            issued_at: NOW.into(),
+            expires_at: expires_at.into(),
+            grant_fingerprint: fingerprint,
+        });
+        next.credential
+            .queue_revoke(previous.provider_key_id.clone(), NOW.into());
+        assert_eq!(next.validate().is_ok(), valid_aggregate);
+        let result = store
+            .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+                guard: SandboxMutationGuard::capture(&current),
+                sandbox: next,
+                agents: vec![],
+                agent_scope: SandboxLifecycleAgentScope::Touched,
+                appended_at: NOW.into(),
+                events: vec![SandboxEventKind::CredentialChanged { key_generation }],
+            })
+            .await;
+        if valid_aggregate {
+            assert_eq!(
+                result,
+                Err(SandboxStoreError::InvalidTransaction(
+                    "sandbox lifecycle mutation is not bounded or ordered",
+                ))
+            );
+        } else {
+            assert!(matches!(result, Err(SandboxStoreError::Corrupt(_))));
+        }
+        assert_eq!(
+            store.get_sandbox(&current.id).await.unwrap(),
+            Some(current.clone())
+        );
+        assert_eq!(
+            store.sandbox_events(&current.id, 0, 10).await.unwrap(),
+            events
+        );
+    }
 }
