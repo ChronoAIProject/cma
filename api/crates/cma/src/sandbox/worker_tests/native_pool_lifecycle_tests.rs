@@ -1,4 +1,5 @@
 use super::*;
+use layer3_adapter::hosted::HostedBackend;
 
 fn worker(harness: &Harness, pools: Arc<Pools>) -> Arc<SandboxWorker> {
     let worker = super::worker(harness, pools);
