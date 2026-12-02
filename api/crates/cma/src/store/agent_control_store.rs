@@ -246,13 +246,14 @@ impl MongoSandboxStore {
         let Some(lease) = successor else {
             return Ok(None);
         };
-        let snapshot = load_control_snapshot(self, &AgentControlTarget::from(&current), tx, false)
-            .await
-            .map_err(|error| match error {
-                LineageError::Driver(error) => scoped_unavailable(error),
-                LineageError::Domain(_) => SandboxStoreError::Conflict,
-                LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
-            })?;
+        let mut snapshot =
+            load_control_snapshot(self, &AgentControlTarget::from(&current), tx, false)
+                .await
+                .map_err(|error| match error {
+                    LineageError::Driver(error) => scoped_unavailable(error),
+                    LineageError::Domain(_) => SandboxStoreError::Conflict,
+                    LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
+                })?;
         if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
             && !workspace_permits_stop(&snapshot, true)
         {
@@ -324,6 +325,7 @@ impl MongoSandboxStore {
         if matched != 1 {
             return Ok(None);
         }
+        snapshot.agent.hydrate_operation_lease(Some(lease.clone()));
         Ok(Some(StagedAgentControl {
             snapshot,
             lease,
