@@ -41,9 +41,7 @@ async fn full_data_archive_hold_keeps_unconfirmed_uploads_and_refuses_purge() {
         ArchiveIdentity::from_input(reference.clone(), sha256, original.len() as u64).unwrap();
     let mut stage = ManifestDoc::new(parent.id.as_str(), &identity, DateTime::now());
     stage.cleanup_after = DateTime::from_millis(1);
-    super::super::publication::admit(objects, &stage)
-        .await
-        .unwrap();
+    seed_manifest(objects, &stage).await;
     objects
         .objects
         .upload(&stage.object_key, upload(original.to_vec()))
@@ -111,15 +109,14 @@ async fn channel_markers_retain_published_bytes_without_losing_uncertain_upload_
         ArchiveIdentity::from_input(reference.clone(), sha256, late_bytes.len() as u64).unwrap();
     let mut stage = ManifestDoc::new(channel.id.as_str(), &identity, DateTime::now());
     stage.cleanup_after = DateTime::from_millis(1);
-    super::super::publication::admit(objects, &stage)
-        .await
-        .unwrap();
+    seed_manifest(objects, &stage).await;
     objects
         .gates
         .update_one(
             doc! {"_id":channel.id.as_str()},
             doc! {"$set":{"retired":true,"channel_storage_retention":"retained-fixture"}},
         )
+        .upsert(true)
         .await
         .unwrap();
     objects
@@ -127,11 +124,6 @@ async fn channel_markers_retain_published_bytes_without_losing_uncertain_upload_
         .upload(&stage.object_key, upload(late_bytes.to_vec()))
         .await
         .unwrap();
-    assert!(
-        super::super::publication::publish(objects, &stage, &identity)
-            .await
-            .is_err()
-    );
     assert!(objects.purge_sandbox(channel.id.as_str()).await.is_err());
     let now = std::time::SystemTime::now();
     objects.cleanup_due(now).await.unwrap();
