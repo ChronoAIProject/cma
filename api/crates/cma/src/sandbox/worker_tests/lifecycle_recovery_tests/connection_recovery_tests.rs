@@ -174,26 +174,56 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     assert_eq!(admitted.status, SandboxStatus::Reviving);
     let lease = admitted.in_flight_operation().unwrap();
     assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
-    if interrupt_revival {
-        fixture
-            .backend()
-            .fail_reopen_transiently
-            .store(true, Ordering::SeqCst);
-        fixture
-            .worker(&image)
-            .run_one(&active.id, SystemTime::now())
+    let lost_receiver = if interrupt_revival {
+        let (opened, release) = fixture.backend().pause_reopen_reply();
+        let worker = fixture.worker(&image);
+        let mut attempt = worker.run_one(&active.id, SystemTime::now());
+        let opened = tokio::select! {
+            opened = opened => opened.unwrap(),
+            result = &mut attempt => panic!("Revive did not reach the applied receipt: {result:?}"),
+            () = tokio::time::sleep(Duration::from_secs(10)) => {
+                panic!("Revive did not return a provider receipt")
+            }
+        };
+        let physical = fixture
+            .runtime_observations()
+            .snapshot(&opened.pod)
             .await
             .unwrap();
-        fixture
-            .backend()
-            .fail_reopen_transiently
-            .store(false, Ordering::SeqCst);
+        assert!(physical.credential_delivered);
+        assert_eq!(physical.agents.len(), 1);
+        assert_eq!(
+            physical.agents.values().next().unwrap(),
+            &layer3_adapter::ConversationId::new(
+                agent.conversation.conversation_id.as_deref().unwrap(),
+            ),
+        );
+        assert_eq!(opened.receiver.sandbox_id, active.id.as_str());
+        assert_eq!(
+            opened.receiver.generation,
+            admitted.lifecycle.runtime_generation_high_water
+        );
+        let pending = fixture.stored(&active.id).await;
+        assert_eq!(pending.status, SandboxStatus::Reviving);
+        assert_eq!(pending.lifecycle.home, active.lifecycle.home);
+        let pending_agent = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(pending_agent.status, AgentStatus::Paused);
+        fixture.backend().lose_process().await;
+        assert!(fixture
+            .runtime_observations()
+            .snapshot(&opened.pod)
+            .await
+            .is_err());
+        release.send(()).unwrap();
+        assert!(attempt.await.unwrap());
         let waiting = fixture.stored(&active.id).await;
         assert_eq!(waiting.status, SandboxStatus::Reviving);
         assert!(waiting.failure.is_none());
-        let waiting_agent = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(waiting_agent.status, AgentStatus::Paused);
-        fixture.backend().lose_process().await;
+        assert_eq!(waiting.lifecycle.home, pending.lifecycle.home);
+        assert_eq!(
+            fixture.store.get_agent(&agent.id).await.unwrap(),
+            Some(pending_agent.clone())
+        );
         assert!(!fixture
             .worker(&image)
             .run_one(&active.id, SystemTime::now())
@@ -202,10 +232,13 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         assert_eq!(fixture.stored(&active.id).await, waiting);
         assert_eq!(
             fixture.store.get_agent(&agent.id).await.unwrap(),
-            Some(waiting_agent)
+            Some(pending_agent)
         );
         reconciler.initialize(SystemTime::now()).await.unwrap();
-    }
+        Some(opened.receiver)
+    } else {
+        None
+    };
     let restored = fixture
         .drive(&active.id, SandboxStatus::Active, &image)
         .await;
@@ -297,6 +330,28 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         .provision_generation
         .unwrap();
     let log = fixture.store.agent_log(&agent.id, 0, 100).await.unwrap();
+    if let Some(lost) = lost_receiver {
+        let binding = restored.runtime.as_ref().unwrap();
+        assert!(generation > lost.generation);
+        assert_ne!(binding.boot_id.as_deref(), Some(lost.boot_id.as_str()));
+        let observed = crate::sandbox::runtime_attachment::inspect_bound_runtime(
+            fixture.adapter(&image).as_ref(),
+            &restored,
+            "test",
+        )
+        .await
+        .unwrap()
+        .1
+        .unwrap();
+        assert_eq!(observed.generation, generation);
+        assert_eq!(Some(observed.boot_id), binding.boot_id);
+        assert_eq!(observed.home_identity, lost.home_identity);
+        assert!(!log.iter().any(|entry| matches!(
+            &entry.kind,
+            AgentLogKind::ConversationOpened { runtime_generation, .. }
+                if *runtime_generation == lost.generation
+        )));
+    }
     let open = log.iter().filter(|entry| matches!(&entry.kind, AgentLogKind::ConversationOpened { conversation_id, runtime_generation } if Some(conversation_id) == agent.conversation.conversation_id.as_ref() && *runtime_generation == generation)).collect::<Vec<_>>();
     let [open] = open.as_slice() else {
         panic!("expected one retained conversation Open in the published generation");
