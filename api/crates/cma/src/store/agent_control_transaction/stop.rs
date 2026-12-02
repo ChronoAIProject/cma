@@ -362,7 +362,7 @@ fn control_predecessor(row: &Document) -> Result<(Option<u64>, Option<ActiveOpLe
     Ok((Some(fence), Some(lease)))
 }
 
-fn seal_conversation(
+pub(in crate::store) fn seal_conversation(
     current: &Agent,
     reason: Option<&layer2_core::sandbox::AgentStopReason>,
     at: &String,
