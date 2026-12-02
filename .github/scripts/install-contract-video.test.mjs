@@ -72,7 +72,7 @@ test('Web CI prepares the encoder unconditionally before recorded design contrac
     step.run?.includes('node ../.github/scripts/install-contract-video.mjs');
   // Each browser job prepares its own encoder; every copy is unconditional.
   for (const job of Object.values(workflow.jobs)) {
-    const copies = job.steps.filter(prepares);
+    const copies = (job.steps ?? []).filter(prepares);
     assert.ok(copies.length <= 1);
     for (const copy of copies) {
       assert.equal(copy.if, undefined);

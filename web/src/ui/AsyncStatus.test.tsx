@@ -94,3 +94,28 @@ it('announces refresh and completion once while a separate operation remains pen
   expect(channel('polite').getAllByRole('img', { name: 'Records refreshed' })).toHaveLength(1);
   expect(channel('polite').getAllByRole('img', { name: 'Loading report' })).toHaveLength(1);
 });
+
+it.each(['empty', 'error'] as const)(
+  'reannounces identical %s text only for a new settled revision',
+  (kind) => {
+    const priority = kind === 'error' ? 'assertive' : 'polite';
+    const view = render(<AsyncStatus kind={kind} message="Same outcome" revision={1} />);
+    flushAnnouncements();
+    const first = channel(priority).getByRole('img', { name: 'Same outcome' });
+    view.rerender(<AsyncStatus kind={kind} message="Same outcome" revision={1} />);
+    flushAnnouncements();
+    expect(channel(priority).getByRole('img', { name: 'Same outcome' })).toBe(first);
+    view.rerender(<AsyncStatus kind={kind} message="Same outcome" revision={2} />);
+    flushAnnouncements();
+    expect(channel(priority).getByRole('img', { name: 'Same outcome' })).not.toBe(first);
+    view.rerender(
+      <div hidden>
+        <AsyncStatus kind={kind} message="Hidden outcome" revision={3} />
+      </div>,
+    );
+    flushAnnouncements();
+    expect(
+      channel(priority).queryByRole('img', { name: 'Hidden outcome' }),
+    ).not.toBeInTheDocument();
+  },
+);

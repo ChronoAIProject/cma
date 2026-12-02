@@ -24,6 +24,7 @@ export function GatewayConsumers({
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string>();
   const [revision, setRevision] = useState(0);
+  const [errorRevision, setErrorRevision] = useState(0);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(true);
   useEffect(() => {
@@ -41,8 +42,10 @@ export function GatewayConsumers({
         setError(undefined);
       })
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
           setError(cause instanceof Error ? cause.message : 'Consumers could not be loaded.');
+          setErrorRevision((previous) => previous + 1);
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
@@ -70,7 +73,7 @@ export function GatewayConsumers({
       </div>
       {error ? (
         <Alert tone="error" live={false} actions={<Button onClick={refresh}>Try again</Button>}>
-          <AsyncStatus kind="error" as="span" message={error} />
+          <AsyncStatus kind="error" as="span" message={error} revision={errorRevision} />
         </Alert>
       ) : null}
       {busy && items.length === 0 ? (

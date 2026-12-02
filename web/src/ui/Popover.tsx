@@ -1,29 +1,11 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { placeMenu, type MenuAlign, type MenuSide } from './menuPlacement';
-import { presenceAttributes, usePresence, usePresenceExiting } from './Presence';
+import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { Popover as AriaPopover } from 'react-aria-components';
+import type { MenuAlign, MenuSide } from './menuPlacement';
+import { usePresenceExiting } from './Presence';
+import { focusable } from './plate';
 import './Popover.css';
-
-/**
- * A small card of controls opened from a trigger — the shared style contracts
- *
- * The dropdown (§12.3) holds rows; this holds anything else, such as a
- * slider beside a value list. It follows the dropdown's rules for the same
- * reasons: open state belongs to the owner, and the card is drawn on the body
- * from the trigger's box so a scrolling or clipping ancestor cannot cut it off.
- *
- * A dropdown opened from inside the card is part of it. Its list is portalled
- * too, outside the card's DOM, so "inside" is decided by the React tree — a
- * press or focus there bubbles through the card's handlers even though the
- * list is elsewhere in the document.
- */
-
-/** Laid out but invisible until placed, as the dropdown's list is. */
-const MEASURING: CSSProperties = { visibility: 'hidden', left: 0, top: 0 };
-
-const FOCUSABLE =
-  'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])';
+import './OverlayMotion.css';
 
 export function Popover({
   open,
@@ -53,116 +35,56 @@ export function Popover({
   /** Hover previews leave keyboard focus where it is. */
   readonly autoFocus?: boolean;
 }) {
-  const rootRef = useRef<HTMLSpanElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLSpanElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const pressedInside = useRef<Event | undefined>(undefined);
-  const blurTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const parentExiting = usePresenceExiting();
-  const interactive = open && !parentExiting;
-  const { present, exiting } = usePresence(interactive);
-
-  useLayoutEffect(() => {
-    if (!interactive) return;
-    const place = () => {
-      const rect = rootRef.current?.getBoundingClientRect();
-      const card = cardRef.current;
-      if (rect === undefined || card === null) return;
-      const at = placeMenu(
-        rect,
-        { width: card.offsetWidth, height: card.offsetHeight },
-        { width: window.innerWidth, height: window.innerHeight },
-        side,
-        align,
-      );
-      card.style.left = `${String(at.left)}px`;
-      card.style.top = `${String(at.top)}px`;
-      card.style.visibility = 'visible';
-    };
-    place();
-    window.addEventListener('scroll', place, true);
-    window.addEventListener('resize', place);
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place);
-    if (cardRef.current) observer?.observe(cardRef.current);
-    if (rootRef.current) observer?.observe(rootRef.current);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('scroll', place, true);
-      window.removeEventListener('resize', place);
-    };
-  }, [interactive, side, align]);
+  const active = open && !parentExiting;
 
   useEffect(() => {
-    if (!interactive) return;
+    if (!active || !autoFocus || card.current === null) return;
+    const first =
+      card.current.querySelector<HTMLElement>('[data-autofocus]') ?? focusable(card.current)[0];
+    first?.focus({ preventScroll: true });
+  }, [active, autoFocus]);
+
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const closing = wasOpen.current && !active;
+    wasOpen.current = active;
+    if (!closing || parentExiting) return;
+    const focused = document.activeElement;
+    if (focused === document.body || card.current?.contains(focused)) {
+      root.current?.querySelector('button')?.focus({ preventScroll: true });
+    }
+  }, [active, parentExiting]);
+
+  useEffect(() => {
+    if (!active) return;
+    // Nonmodal overlays leave the underlying controls interactive. React events
+    // from a nested portal reach the card before this document listener.
     const onPointerDown = (event: PointerEvent) => {
-      // Recorded by the card's own handler, which a nested portalled list reaches too.
       if (pressedInside.current === event) return;
-      if (event.target instanceof Node && rootRef.current?.contains(event.target) === true) return;
+      if (event.target instanceof Node && root.current?.contains(event.target)) return;
       onClose();
     };
     document.addEventListener('pointerdown', onPointerDown);
     return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [interactive, onClose]);
-
-  useEffect(() => () => clearTimeout(blurTimer.current), []);
-
-  // Focus moves into the card when it opens, so its controls are reachable at once.
-  useEffect(() => {
-    if (!interactive || !autoFocus) return;
-    const card = cardRef.current;
-    const first =
-      card?.querySelector<HTMLElement>('[data-autofocus]') ??
-      card?.querySelector<HTMLElement>(FOCUSABLE);
-    first?.focus({ preventScroll: true });
-  }, [interactive, autoFocus]);
-
-  // And back to the trigger when it closes, unless somebody pressed elsewhere.
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    const closing = wasOpen.current && !interactive;
-    wasOpen.current = interactive;
-    if (!closing || parentExiting || !autoFocus) return;
-    const active = document.activeElement;
-    if (active === null || active === document.body || cardRef.current?.contains(active) === true)
-      rootRef.current?.querySelector<HTMLElement>('button')?.focus();
-  }, [interactive, parentExiting, autoFocus]);
-
-  const card = !present ? null : (
-    <div
-      ref={cardRef}
-      role="dialog"
-      aria-label={label}
-      className={['popover', cardClassName ?? ''].filter(Boolean).join(' ')}
-      style={MEASURING}
-      {...presenceAttributes(exiting)}
-      onPointerDown={(event) => {
-        pressedInside.current = event.nativeEvent;
-      }}
-      onFocus={() => clearTimeout(blurTimer.current)}
-      onBlur={(event) => {
-        const next = event.relatedTarget;
-        // A press on nothing focusable is the outside-press handler's to judge.
-        if (next === null) return;
-        if (rootRef.current?.contains(next) === true || cardRef.current?.contains(next) === true)
-          return;
-        // Focus leaving for a nested portalled list comes straight back through
-        // onFocus above and cancels this; leaving for anywhere else closes.
-        blurTimer.current = setTimeout(onClose, 0);
-      }}
-      // A portal's events still bubble through the React tree; keep a press in
-      // the card from reaching the trigger's own handlers.
-      onClick={(event) => event.stopPropagation()}
-    >
-      {children}
-    </div>
-  );
+  }, [active, onClose]);
 
   return (
     <span
-      ref={rootRef}
-      className={['popover-root', placement ?? ''].filter(Boolean).join(' ')}
+      ref={root}
+      className={placement ? `popover-root ${placement}` : 'popover-root'}
       onKeyDown={(event) => {
-        // A nested dropdown stops its own Escape, so this closes only the card.
-        if (interactive && event.key === 'Escape') {
+        // Hover previews can still have focus on the trigger.
+        if (
+          active &&
+          event.key === 'Escape' &&
+          !event.defaultPrevented &&
+          event.target instanceof Node &&
+          root.current?.contains(event.target)
+        ) {
           event.preventDefault();
           event.stopPropagation();
           onClose();
@@ -170,7 +92,39 @@ export function Popover({
       }}
     >
       {anchor}
-      {card === null ? null : createPortal(card, document.body)}
+      <AriaPopover
+        ref={(element) => {
+          element?.toggleAttribute('inert', !active);
+          if (active) element?.removeAttribute('aria-hidden');
+          else element?.setAttribute('aria-hidden', 'true');
+        }}
+        triggerRef={root}
+        isOpen={active}
+        onOpenChange={(next) => {
+          if (!next && active) onClose();
+        }}
+        isNonModal
+        shouldCloseOnInteractOutside={(element) => !root.current?.contains(element)}
+        placement={side === 'right' ? 'right top' : `${side} ${align}`}
+        shouldFlip={false}
+        offset={4}
+        containerPadding={12}
+        className="popover-positioner"
+        style={{ zIndex: 1100 }}
+        onPointerDown={(event) => {
+          pressedInside.current = event.nativeEvent;
+        }}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div
+          ref={card}
+          role="dialog"
+          aria-label={label}
+          className={cardClassName ? `popover ${cardClassName}` : 'popover'}
+        >
+          {children}
+        </div>
+      </AriaPopover>
     </span>
   );
 }

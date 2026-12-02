@@ -119,12 +119,7 @@ export function Marketplace({
             reset();
           }
         }}
-      />
-      <div
-        id="profile-list"
-        role="tabpanel"
-        aria-labelledby={`profile-tab-${kind}`}
-        aria-busy={state.loading}
+        loading={state.loading}
       >
         <ul className="profile-card-grid">
           {state.items.map((entry) => {
@@ -185,7 +180,7 @@ export function Marketplace({
             More profiles
           </Button>
         )}
-      </div>
+      </ProfileTabs>
     </section>
   );
 }
