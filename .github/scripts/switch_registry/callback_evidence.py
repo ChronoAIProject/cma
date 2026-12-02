@@ -6,9 +6,10 @@ from dataclasses import astuple, replace
 from ci_tracks.syntax import descendants
 from effective_config_reads import compact
 
-from .callback_flow import ENVIRONMENT, Analysis, References, Slot, arguments
+from .callback_flow import Analysis, Slot
 from .contract_inputs import guard_inputs
 from .dispatch import digest
+from .key_inputs import guard_key_inputs
 from .source_index import ancestry
 
 
@@ -35,6 +36,7 @@ def evidence(index, read, references):
             {(read.site.path, read.line, "dynamic read has no indexed adapter")},
         )
     analysis = Analysis(index, references)
+    boundary_calls = []
     for item in items:
         analysis.guard(item)
         slot = Slot(item.identity, "adapter")
@@ -45,6 +47,7 @@ def evidence(index, read, references):
                 or digest(compact(call).encode()) != read.fingerprint
             ):
                 continue
+            boundary_calls.append((item, call))
             closure = next(
                 (
                     parent
@@ -61,6 +64,7 @@ def evidence(index, read, references):
         ):
             analysis.function_references(item, slot, returned=True)
     analysis.finish()
+    guard_key_inputs(index, analysis, boundary_calls)
     guard_inputs(index, analysis)
     guarded = sorted(
         (astuple(owner), tokens) for owner, tokens in analysis.items.items()
@@ -79,40 +83,8 @@ def evidence(index, read, references):
     return contract, analysis.invocations, analysis.errors
 
 
-def check_environment_values(references):
+def dispatch_evidence(index, reads, references):
     diagnostics = set()
-    macro_reads = set()
-    for name in ENVIRONMENT:
-        for path, node in references.entries(name):
-            parent = node.parent
-            if (
-                parent.type == "call_expression"
-                and parent.child_by_field_name("function") == node
-            ):
-                continue
-            args = node.next_named_sibling
-            if (
-                parent.type == "token_tree"
-                and args is not None
-                and args.type == "token_tree"
-                and args.children[0].type == "("
-            ):
-                values = arguments(args)
-                if len(values) == 1 and values[0].type in {
-                    "string_literal",
-                    "raw_string_literal",
-                }:
-                    macro_reads.add((path, values[0]))
-                    continue
-            diagnostics.add(
-                (path, node.start_point.row + 1, "unmodeled environment function value")
-            )
-    return diagnostics, macro_reads
-
-
-def dispatch_evidence(index, reads):
-    references = References(index)
-    diagnostics, macro_reads = check_environment_values(references)
     observations = []
     invocations = set()
     cache = {}
@@ -133,7 +105,6 @@ def dispatch_evidence(index, reads):
     return (
         observations,
         invocations,
-        macro_reads,
         tuple(
             f"{path}:{line}: incomplete switch callback analysis: {reason}"
             for path, line, reason in sorted(diagnostics)

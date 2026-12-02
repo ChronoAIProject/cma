@@ -6,13 +6,15 @@ from dataclasses import replace
 from pathlib import Path
 
 from ci_tracks.syntax import descendants, string_value
-from effective_config_reads import ENV_READS, compact, phase, tail
+from effective_config_reads import compact, phase, tail
 from effective_config_scope import split_arguments, tokens
 
 from .callback_evidence import dispatch_evidence
+from .callback_flow import References
 from .defaults import read_defaults
 from .dispatch import resolve
 from .model import KEY, SWITCH, Read, Scan, Site, Unresolved, symbol
+from .native_reads import check_environment_values, environment_imports, raw_kind
 from .parser_defaults import linked_defaults, parser_reads
 from .rust_contracts import AM_DEFAULTS, EG_DEFAULTS, structured_reads
 from .source_index import SourceIndex
@@ -70,59 +72,6 @@ def literal(node):
         return None
 
 
-def environment_imports(tree):
-    """Resolve local std/env imports, including groups and renamed functions."""
-    aliases = {"std::env": "env", "env": "env"}
-    for node in descendants(tree):
-        if node.type == "extern_crate_declaration":
-            name = node.child_by_field_name("name")
-            alias = node.child_by_field_name("alias")
-            if name is not None and name.text == b"std" and alias is not None:
-                aliases[f"{compact(alias)}::env"] = "env"
-        if node.type != "use_declaration":
-            continue
-        argument = node.child_by_field_name("argument")
-        for path, binding in import_bindings(argument):
-            path = path.removeprefix("::")
-            if path in aliases and aliases[path] == "env":
-                aliases[binding] = "env"
-            parent, _, last = path.rpartition("::")
-            if aliases.get(parent) == "env" and last in ENV_READS:
-                aliases[binding] = last
-            if aliases.get(parent) == "env" and last == "*":
-                aliases.update({name: name for name in ENV_READS})
-    return aliases
-
-
-def import_bindings(node, prefix=""):
-    if node.type == "scoped_use_list":
-        path = node.child_by_field_name("path")
-        yield from import_bindings(
-            node.child_by_field_name("list"), prefix + compact(path) + "::"
-        )
-    elif node.type == "use_list":
-        for child in node.named_children:
-            yield from import_bindings(child, prefix)
-    elif node.type == "use_as_clause":
-        yield (
-            prefix + compact(node.child_by_field_name("path")),
-            compact(node.child_by_field_name("alias")),
-        )
-    elif node.type == "self":
-        path = prefix.removesuffix("::")
-        yield path, path.rsplit("::", 1)[-1]
-    else:
-        yield prefix + compact(node), tail(node)
-
-
-def raw_kind(name, aliases):
-    name = name.removeprefix("::")
-    if aliases.get(name) in ENV_READS:
-        return aliases[name]
-    parent, _, member = name.rpartition("::")
-    return member if member in ENV_READS and aliases.get(parent) == "env" else None
-
-
 def constant_values(tree):
     candidates = {}
     ambiguous = set()
@@ -173,14 +122,20 @@ def argument_key(node, constants, imported):
     return None
 
 
-def read_expression(function, arguments, aliases):
+def read_expression(function, arguments, raw):
     name = compact(function)
-    raw = raw_kind(name, aliases)
     method = function.child_by_field_name("field")
     short = compact(method) if method else tail(function)
     if raw in {"vars", "vars_os"}:
         return None, None, True
-    if raw or short in LOOKUP_CALLS or name.startswith("Setting::"):
+    if raw:
+        args = [
+            part
+            for part in arguments.named_children
+            if not part.type.endswith("comment")
+        ]
+        return (args[0] if len(args) == 1 else None), raw, True
+    if short in LOOKUP_CALLS or name.startswith("Setting::"):
         args = list(arguments.named_children)
         if args:
             position = (
@@ -269,8 +224,9 @@ def expression_default(node):
     return None
 
 
-def scan_source(path, tree, known, external_test=False, imported=None):
+def scan_source(path, tree, known, external_test=False, imported=None, native=None):
     imported = imported or {}
+    native = native or {}
     aliases = environment_imports(tree)
     constants = constant_values(tree)
     reads = []
@@ -309,7 +265,8 @@ def scan_source(path, tree, known, external_test=False, imported=None):
             args = node.child_by_field_name("arguments")
             if fn is None or args is None:
                 continue
-            arg, name, must_resolve = read_expression(fn, args, aliases)
+            raw = native.get(node) or raw_kind(compact(fn), aliases)
+            arg, name, must_resolve = read_expression(fn, args, raw)
             if arg is None:
                 if must_resolve:
                     dynamic(node)
@@ -317,7 +274,7 @@ def scan_source(path, tree, known, external_test=False, imported=None):
             key = argument_key(arg, constants, imported)
             if key is None:
                 if must_resolve and (
-                    raw_kind(compact(fn), aliases)
+                    raw
                     or (
                         fn.type == "identifier"
                         and len(args.named_children) == 1
@@ -334,7 +291,6 @@ def scan_source(path, tree, known, external_test=False, imported=None):
                     dynamic(node)
             else:
                 kind = "bool" if name in BOOL_CALLS and KEY.fullmatch(key) else None
-                raw = raw_kind(compact(fn), aliases)
                 lookup = (
                     fn.type == "identifier"
                     and name in {"lookup", "get_env", "read_env"}
@@ -416,6 +372,8 @@ def scan(root, known):
     index = SourceIndex(root)
     trees = index.trees
     external_tests = index.test_paths
+    references = References(index)
+    native, macro_reads, diagnostics = check_environment_values(references)
     reads, unresolved = [], []
     constants = {}
     conflicts = set()
@@ -434,6 +392,7 @@ def scan(root, known):
             known,
             path in external_tests,
             imported,
+            native.get(path.relative_to(root).as_posix()),
         )
         reads.extend(evidence.reads)
         unresolved.extend(evidence.unresolved)
@@ -458,9 +417,10 @@ def scan(root, known):
     reads.extend(linked_defaults(relative))
     test_paths = {path.relative_to(root) for path in external_tests}
     dynamic_reads = list(resolve(relative, test_paths, unresolved))
-    dynamic_reads, invocations, macro_reads, diagnostics = dispatch_evidence(
-        index, dynamic_reads
+    dynamic_reads, invocations, callback_errors = dispatch_evidence(
+        index, dynamic_reads, references
     )
+    diagnostics += callback_errors
     for path, node in macro_reads:
         key = literal(node)
         if key and KEY.fullmatch(key):

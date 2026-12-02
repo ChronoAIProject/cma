@@ -206,7 +206,7 @@ class SourceIndex:
                             qualifier.append(
                                 text(subject.child_by_field_name("type") or subject)
                             )
-                for module in self.modules(path, node):
+                for module in sorted(self.modules(path, node)):
                     identity = ItemId(path, (*module, *qualifier, name))
                     item = Item(identity, node)
                     self.items[identity.qualified].append(item)
@@ -227,7 +227,7 @@ class SourceIndex:
                     if scope.type == "block":
                         self.local_imports[scope].append((alias, target, node))
                     else:
-                        for module in self.modules(path, node):
+                        for module in sorted(self.modules(path, node)):
                             self.module_imports[module].append((alias, target, node))
             elif node.type in {
                 "identifier",
@@ -265,7 +265,7 @@ class SourceIndex:
                         found.add(child)
             if found:
                 return found
-        for module in self.modules(path, node):
+        for module in sorted(self.modules(path, node)):
             found.update(self.expand(module, parts, bindings, self_types))
         return found
 
@@ -290,9 +290,19 @@ class SourceIndex:
                 for candidate in self.follow((*owner, *rest), seen)
             }
         candidates = self.follow((*module, *parts), seen)
-        for alias, target, _ in (*local, *self.module_imports.get(module, ())):
+        bindings = (*local, *self.module_imports.get(module, ()))
+        for alias, target, _ in bindings:
             if alias == name:
                 candidates.update(self.import_target(module, target, rest, seen))
+                # Imports can use a binding defined by another use in the same scope.
+                if (
+                    target
+                    and target[0] != name
+                    and any(other == target[0] for other, _, _ in bindings)
+                ):
+                    candidates.update(
+                        self.expand(module, (*target, *rest), local, self_types, seen)
+                    )
             elif alias == "*":
                 candidates.update(
                     self.import_target(module, target, parts, seen, glob=True)

@@ -155,7 +155,9 @@ class References:
                         continue
                     if qualified in self.index.qualify(path, node, path_parts(node)):
                         seen[(path, node)] = None
-            self.cache[qualified] = tuple(seen)
+            self.cache[qualified] = tuple(
+                sorted(seen, key=lambda pair: (pair[0], pair[1].start_byte))
+            )
         return self.cache[qualified]
 
 
@@ -330,7 +332,9 @@ class Analysis:
             self.record(item, call, source, "registered_lookup", "forward")
             return
         definitions = [
-            candidate for path in paths for candidate in self.index.items.get(path, ())
+            candidate
+            for path in sorted(paths)
+            for candidate in self.index.items.get(path, ())
         ]
         if (
             not definitions
