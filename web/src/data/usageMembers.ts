@@ -82,7 +82,7 @@ export function useUsageSandboxDetail(
   active: boolean,
 ) {
   return useUsageRead(
-    ['sandbox-detail', reportId, sandboxId, measured],
+    ['sandbox-detail', sandboxId, measured, reportId],
     async (signal) => {
       const [row, ...series] = await Promise.all([
         api.sandbox(reportId, sandboxId, { signal }),
@@ -96,7 +96,7 @@ export function useUsageSandboxDetail(
     },
     active,
     api,
-    'refresh',
+    'report-refresh',
   );
 }
 

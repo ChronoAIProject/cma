@@ -177,9 +177,10 @@ export function useUsageRead<Value>(
   load: (signal: AbortSignal) => Promise<Value>,
   active: boolean,
   source: object,
-  retention?: 'refresh' | 'selection',
+  retention?: 'refresh' | 'selection' | 'report-refresh',
 ) {
   const visible = useReadVisible(active);
+  const memberKey = [...useReadScope('usage', source), 'member', ...key];
   const query = useDomainQuery(
     'usage',
     source,
@@ -190,6 +191,18 @@ export function useUsageRead<Value>(
       retry: false,
       gcTime: 0,
       staleTime: retention === 'selection' ? Infinity : 0,
+      placeholderData:
+        retention === 'report-refresh'
+          ? (previous, previousQuery) => {
+              // A report replacement may carry the same member. The last key
+              // segment is its report ID, while the rest binds its authority.
+              const previousKey = previousQuery?.queryKey;
+              return previousKey?.length === memberKey.length &&
+                memberKey.slice(0, -1).every((part, index) => previousKey[index] === part)
+                ? previous
+                : undefined;
+            }
+          : undefined,
     },
   );
   const data =
