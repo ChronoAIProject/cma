@@ -34,14 +34,6 @@ pub(super) async fn cluster_with_middleware(
     (store, instances)
 }
 
-pub(crate) async fn cluster_with_store(
-    count: usize,
-    store: Arc<dyn OwnershipStore>,
-    wrap: impl Fn(Router) -> Router,
-) -> Vec<Instance> {
-    spawn_cluster(count, Default::default(), false, wrap, || store.clone()).await
-}
-
 pub(super) async fn audited_cluster(
     count: usize,
     capacity: crate::config::RelayCapacityConfig,
