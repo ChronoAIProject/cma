@@ -1,3 +1,4 @@
+use super::permits::{read_permit, read_rollback, validate_permit, ImageUpdateEffect};
 use super::{
     conflict, corrupt, guarded, read_sandbox, read_target, valid_digest, ApplyError,
     ImageUpdateTarget,
@@ -65,6 +66,75 @@ impl MongoSandboxStore {
                 Ok((read_sandbox(&row)?, target))
             })
             .transpose()
+    }
+
+    /// Qualify the replacement boot under the current attempt and admitted
+    /// launch in one majority read. Receiver liveness is established separately.
+    pub(crate) async fn read_image_update_receiver_dispatch(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<ImageUpdateBatchDispatch>, SandboxStoreError> {
+        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+            return Ok(None);
+        }
+        let (field, effect, deadline) = match ctx.lease.phase {
+            OpExecPhase::Executing => (
+                TARGET_DISPATCH,
+                ImageUpdateEffect::StartTarget,
+                bson::Bson::Int64(ctx.lease.deadline_at_ms),
+            ),
+            OpExecPhase::FencingRollback => (
+                ANCHOR_DISPATCH,
+                ImageUpdateEffect::StartAnchor,
+                bson::Bson::String("$op_image_update_rollback.deadline_at_ms".into()),
+            ),
+        };
+        let phase = sandbox_phase_filter("rotating", ctx, ctx.lease.phase, true)?;
+        let permit_field = effect.field();
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! {
+                "$and": [
+                    phase,
+                    {field: {"$exists": true}, permit_field: {"$exists": true}},
+                    {"$expr": {"$lt": [{"$toLong": "$$NOW"}, deadline]}},
+                ],
+            })
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(None);
+        };
+        let target = read_target(&row, ctx)?;
+        let sandbox = read_sandbox(&row)?;
+        let rollback = read_rollback(&row, &target).map_err(store_error)?;
+        let generation = match ctx.lease.phase {
+            OpExecPhase::Executing => target.generation,
+            OpExecPhase::FencingRollback => {
+                rollback
+                    .as_ref()
+                    .ok_or(SandboxStoreError::Conflict)?
+                    .generation
+            }
+        };
+        let Some(dispatch) = read_batch_dispatch(&row, field).map_err(store_error)? else {
+            return Ok(None);
+        };
+        let Some(permit) = read_permit(&row, effect).map_err(store_error)? else {
+            return Ok(None);
+        };
+        validate_permit(
+            ctx,
+            &sandbox,
+            &target,
+            rollback.as_ref(),
+            effect,
+            Some(&permit),
+        )
+        .map_err(store_error)?;
+        validate_receiver(ctx, &sandbox, &target, generation, &dispatch).map_err(store_error)?;
+        Ok(Some(dispatch))
     }
 
     pub(crate) async fn read_image_update_participants(
@@ -226,29 +296,7 @@ impl MongoSandboxStore {
                 (ANCHOR_DISPATCH, leg.generation, leg.deadline_at_ms)
             }
         };
-        let receiver = &dispatch.receiver;
-        let home_identity = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or_else(conflict)?
-            .identity()
-            .map_err(|error| corrupt(error.to_string()))?;
-        if !valid_digest(&dispatch.payload_sha256)
-            || dispatch.runtime_id != target.original.runtime_id
-            || receiver.sandbox_id != id
-            || receiver.generation != generation
-            || receiver.boot_id.len() != 32
-            || !receiver
-                .boot_id
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || target.original.boot_id.as_ref() == Some(&receiver.boot_id)
-            || home_identity != receiver.home_identity
-        {
-            return Err(conflict());
-        }
+        validate_receiver(ctx, &sandbox, &target, generation, dispatch)?;
         let within_deadline = doc! {"$expr": {"$lt": [{"$toLong": "$$NOW"}, deadline]}};
         let predicate = doc! {"$and": [predicate, within_deadline]};
         if let Some(stored) = read_batch_dispatch(&row, field)? {
@@ -287,6 +335,39 @@ impl MongoSandboxStore {
             TransitionOutcome::Superseded => Confirmed::Superseded,
         })
     }
+}
+
+fn validate_receiver(
+    ctx: &OperationContext,
+    sandbox: &Sandbox,
+    target: &ImageUpdateTarget,
+    generation: u64,
+    dispatch: &ImageUpdateBatchDispatch,
+) -> Result<(), ApplyError> {
+    let receiver = &dispatch.receiver;
+    let home_identity = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or_else(conflict)?
+        .identity()
+        .map_err(|error| corrupt(error.to_string()))?;
+    if !valid_digest(&dispatch.payload_sha256)
+        || dispatch.runtime_id != target.original.runtime_id
+        || receiver.sandbox_id != ctx.resource_id()
+        || receiver.generation != generation
+        || receiver.boot_id.len() != 32
+        || !receiver
+            .boot_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || target.original.boot_id.as_ref() == Some(&receiver.boot_id)
+        || home_identity != receiver.home_identity
+    {
+        return Err(conflict());
+    }
+    Ok(())
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {

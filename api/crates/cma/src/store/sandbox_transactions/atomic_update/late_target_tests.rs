@@ -120,6 +120,11 @@ impl MongoSandboxStore {
                 .unwrap(),
             Confirmed::Applied(())
         );
+        assert!(store
+            .read_image_update_receiver_dispatch(&ctx)
+            .await
+            .unwrap()
+            .is_none());
         assert_eq!(
             store
                 .confirm_image_update_batch_dispatch(&ctx, &dispatch)
