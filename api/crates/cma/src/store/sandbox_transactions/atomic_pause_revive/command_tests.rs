@@ -12,6 +12,129 @@ use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkState};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn stopped_revive_source_requires_current_unlaunched_admission() {
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use mongodb::bson::{doc, Bson};
+
+    let (client, name, store) = database().await;
+    let at = layer2_core::now_rfc3339();
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (sandbox, _) = store.admit_retained_reopen_slots(&at, &target, None).await;
+    let mut ctx = store
+        .read_admitted_sandbox_operation(
+            &sandbox.id,
+            layer2_core::sandbox_shard_id(sandbox.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let observed = store
+        .read_revive_unlaunched_source(&ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        observed.retained_runtime_binding(),
+        sandbox.retained_runtime_binding()
+    );
+    assert_eq!(
+        observed.retained_home_recovery(),
+        sandbox.retained_home_recovery()
+    );
+    for stale in [
+        {
+            let mut stale = ctx.clone();
+            stale.attempt += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.owner_epoch += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.lease.op_fence += 1;
+            stale
+        },
+        {
+            let mut stale = ctx.clone();
+            stale.lease.phase = OpExecPhase::FencingRollback;
+            stale
+        },
+    ] {
+        assert_eq!(
+            store.read_revive_unlaunched_source(&stale).await.unwrap(),
+            None
+        );
+    }
+    let filter = doc! {"_id": sandbox.id.as_str()};
+    for field in [
+        "op_runtime_transition_permit",
+        "op_revive_dispatch",
+        "op_revive_rollback_suspend_permit",
+    ] {
+        store
+            .sandboxes
+            .update_one(filter.clone(), doc! {"$set": {field: Bson::Null}})
+            .await
+            .unwrap();
+        assert_eq!(
+            store.read_revive_unlaunched_source(&ctx).await.unwrap(),
+            None
+        );
+        store
+            .sandboxes
+            .update_one(filter.clone(), doc! {"$unset": {field: ""}})
+            .await
+            .unwrap();
+        assert!(store
+            .read_revive_unlaunched_source(&ctx)
+            .await
+            .unwrap()
+            .is_some());
+    }
+    assert_eq!(
+        store
+            .sandbox_phases("reviving")
+            .mark_fencing_rollback(&ctx, Some(RollbackCause::EffectRefused))
+            .await
+            .unwrap(),
+        Confirmed::Applied(RollbackCause::EffectRefused)
+    );
+    assert_eq!(
+        store.read_revive_unlaunched_source(&ctx).await.unwrap(),
+        None
+    );
+    ctx.lease.phase = OpExecPhase::FencingRollback;
+    assert!(store
+        .read_revive_unlaunched_source(&ctx)
+        .await
+        .unwrap()
+        .is_some());
+    store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_runtime_transition_permit": Bson::Null}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.read_revive_unlaunched_source(&ctx).await.unwrap(),
+        None
+    );
+    store.sandboxes.update_one(filter, doc! {"$unset": {"op_runtime_transition_permit": ""}, "$set": {"op_lease.lease_until_ms": 0_i64}}).await.unwrap();
+    assert_eq!(
+        store.read_revive_unlaunched_source(&ctx).await.unwrap(),
+        None
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_runtime_transition_stages_only_in_the_scope_that_owns_the_session() {
     use layer2_core::sandbox::RetainedRuntimeTransitionRequest;
     use layer3_adapter::RetainedStartupPolicyPredecessor;
