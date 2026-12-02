@@ -1,8 +1,5 @@
 //! Exercise the real worker publication seam and Mongo authority after channel negotiation.
-use crate::sandbox::agent_skills::EmptyAgentSkillResolver;
 use crate::sandbox::agent_worker::support::AgentContext;
-use crate::sandbox::agent_worker::AgentWorker;
-use crate::sandbox::agent_worker::{AgentWorkerConfig, AgentWorkerDependencies};
 use crate::sandbox::live_agents::LiveAgentRegistry;
 use crate::sandbox::live_agents::LiveAgentTarget;
 use crate::store::MongoSandboxStore;
@@ -16,7 +13,7 @@ use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentStatus, AgentTitle, AgentTitleStore, SandboxEventKind,
     SetAgentTitleOutcome, WorktreeStatus,
 };
-use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder, FirstMessageRecord};
+use layer2_core::sandbox::{DurableAgentUpdateRecorder, FirstMessageRecord};
 use layer3_adapter::{ConversationInputSender, ConversationUpdate, RuntimeHandle};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -28,7 +25,6 @@ struct Fixture {
     client: mongodb::Client,
     name: String,
     store: Arc<MongoSandboxStore>,
-    worker: Arc<AgentWorker>,
     agent: Agent,
     context: AgentContext,
 }
@@ -69,25 +65,10 @@ impl Fixture {
             worktree,
             runtime,
         };
-        let registry = Arc::new(LiveAgentRegistry::default());
-        let updates = DurableAgentUpdateRecorder::new(store.clone());
-        let (adapter, _) = layer3_adapter::codex::CodexAdapter::in_memory(Default::default());
-        let worker = AgentWorker::new(
-            AgentWorkerDependencies {
-                store: store.clone(),
-                adapter: Arc::new(adapter),
-                skills: Arc::new(EmptyAgentSkillResolver),
-                registry: registry.clone(),
-                updates,
-                operations: AgentOperationService::new(store.clone(), registry),
-            },
-            AgentWorkerConfig::new("open-worker", "test"),
-        );
         Self {
             client,
             name,
             store,
-            worker,
             agent,
             context,
         }
