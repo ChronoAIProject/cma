@@ -23,11 +23,11 @@ function openFiles(list: AgentFilesClient['list'], options?: Partial<AgentFilesC
     ...options,
   };
   render(<FileExplorer client={client} agentId="agent-one" readOnly={false} onClose={vi.fn()} />);
-  return userEvent.setup();
+  return { user: userEvent.setup(), write: client.write };
 }
 
 it('returns focus to Refresh files when a keyboard user dismisses an error', async () => {
-  const user = openFiles(
+  const { user } = openFiles(
     vi
       .fn()
       .mockRejectedValue(new AgentFileError('Runtime unavailable.', 409, 'file_runtime_not_ready')),
@@ -44,12 +44,13 @@ it('returns focus to Refresh files when a keyboard user dismisses an error', asy
 });
 
 it('keeps the keyboard in Files when a file creation notice is dismissed', async () => {
-  const user = openFiles(vi.fn(async () => []));
+  const { user } = openFiles(vi.fn(async () => []));
   const create = screen.getByRole('button', { name: 'New file' });
   await user.click(create);
   await user.type(screen.getByRole('textbox', { name: 'File name' }), 'notes.txt');
   await user.click(screen.getByRole('button', { name: /^Create$/ }));
   const notice = (await screen.findByText('File created.')).closest('[role="status"]')!;
+  expect(create).toHaveFocus();
   const dismiss = within(notice as HTMLElement).getByRole('button', { name: 'Dismiss' });
   dismiss.focus();
   await user.keyboard(' ');
@@ -61,7 +62,7 @@ it('keeps the keyboard in Files when a file creation notice is dismissed', async
 });
 
 it('focuses Show hidden if access loss disables Refresh files', async () => {
-  const user = openFiles(
+  const { user } = openFiles(
     vi.fn().mockRejectedValue(new AgentFileError('Access refused.', 403, 'forbidden')),
   );
   const alert = await screen.findByRole('alert');
@@ -72,6 +73,58 @@ it('focuses Show hidden if access loss disables Refresh files', async () => {
 
   expect(screen.getByRole('checkbox', { name: 'Show hidden' })).toHaveFocus();
 });
+
+const creationForms = [
+  { trigger: 'New file', label: 'File name', next: 'New folder' },
+  { trigger: 'New folder', label: 'Folder name', next: 'Upload' },
+];
+
+it.each(creationForms)(
+  'keeps the active $trigger draft and its validation',
+  async ({ trigger, label }) => {
+    const { user, write } = openFiles(vi.fn(async () => []));
+    const opener = screen.getByRole('button', { name: trigger });
+    await user.click(opener);
+    const field = screen.getByRole('textbox', { name: label });
+    const create = screen.getByRole('button', { name: /^Create$/ });
+    await user.type(field, 'draft-name');
+    await user.click(opener);
+    expect(field).toHaveValue('draft-name');
+    expect(field).toHaveFocus();
+    expect(create).toBeEnabled();
+    await user.type(field, '/');
+    opener.focus();
+    await user.keyboard('{Enter}');
+    expect(field).toHaveValue('draft-name/');
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(create).toBeDisabled();
+    expect(write).not.toHaveBeenCalled();
+  },
+);
+
+it.each(creationForms)(
+  'returns to $trigger after cancelling empty, valid and invalid forms',
+  async ({ trigger, label, next }) => {
+    const { user, write } = openFiles(vi.fn(async () => []));
+    const opener = screen.getByRole('button', { name: trigger });
+    for (const draft of ['', 'draft-name', 'invalid/name']) {
+      opener.focus();
+      await user.keyboard('{Enter}');
+      const field = screen.getByRole('textbox', { name: label });
+      expect(field).toHaveValue('');
+      if (draft) await user.type(field, draft);
+      screen.getByRole('button', { name: 'Cancel' }).focus();
+      await user.keyboard('{Enter}');
+      expect(field).not.toBeInTheDocument();
+      expect(opener).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('button', { name: next })).toHaveFocus();
+    }
+    expect(screen.getByRole('dialog', { name: 'Files' })).toBeVisible();
+    expect(write).not.toHaveBeenCalled();
+  },
+);
 
 it('names a confirmed create collision, preserves the draft and opens the original', async () => {
   const file: AgentFileEntry = {
@@ -93,7 +146,7 @@ it('names a confirmed create collision, preserves the draft and opens the origin
     .mockRejectedValueOnce(
       new AgentFileError('The file changed; refresh before saving.', 409, 'file_conflict'),
     );
-  const user = openFiles(
+  const { user } = openFiles(
     vi.fn(async () => [file]),
     {
       write,

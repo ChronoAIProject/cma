@@ -8,7 +8,7 @@ import { useAuthorizedRead } from './useAuthorizedRead';
 import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
 import { scopeValue } from './scope';
 import { SandboxBranch, type TreeExpansion } from './HierarchyTree';
-import { keyboardNavigation } from '../shell/treePresentation';
+import { NavigationTree } from '../shell/NavigationTree';
 import '../shell/Tree.css';
 import { sandboxFilterEmpty, sandboxNavigation } from '../shell/navigationStatuses';
 import { DeletionProgressList } from '../shell/DeletionProgressList';
@@ -202,11 +202,9 @@ function SandboxGroup({
       </button>
       <div id={groupId} hidden={!open}>
         {open ? (
-          <div
-            role="tree"
+          <NavigationTree
             aria-label={`${label} sandboxes`}
             aria-busy={accessSummaries.pending || undefined}
-            onKeyDown={keyboardNavigation}
           >
             {items.map((sandbox) => (
               <SandboxBranch
@@ -227,7 +225,7 @@ function SandboxGroup({
                   : sandboxFilterEmpty(statusFilter, true)}
               </p>
             ) : null}
-          </div>
+          </NavigationTree>
         ) : null}
       </div>
     </section>
