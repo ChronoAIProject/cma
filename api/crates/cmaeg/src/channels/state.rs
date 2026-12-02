@@ -170,6 +170,17 @@ impl ManagementState {
         }
     }
 
+    /// Attach the process-owned startup snapshot cell and optional readback.
+    pub fn with_effective_config(
+        mut self,
+        snapshot: Arc<cma_effective_config::StartupSnapshotCell>,
+        readback: Option<cma_effective_config::readback::ReadbackProcess>,
+    ) -> Self {
+        self.effective_config = snapshot;
+        self.effective_config_readback = readback;
+        self
+    }
+
     pub fn new(
         providers: Arc<ProviderClient>,
         records: Arc<RecordClient>,

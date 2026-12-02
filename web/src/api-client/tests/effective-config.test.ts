@@ -26,6 +26,63 @@ describe('startup configuration client', () => {
     },
   );
 
+  it.each(['agent-manager', 'event-gateway'] as const)(
+    'preserves the %s startup projection when runtime readback is enabled',
+    (service) => {
+      const startup = configSnapshot(service);
+      const readback = {
+        catalog_version: 1,
+        catalog_digest: `sha256:${'d'.repeat(64)}`,
+        process_instance: '00000000-0000-4000-8000-000000000001',
+        startup_snapshot_id: '00000000-0000-4000-8000-000000000002',
+        observed_at: startup.captured_at,
+        process_uptime_ms: 60_000,
+        deployment: { generation: null, binding: 'unknown' },
+        startup: {
+          digest: startup.effective_hash,
+          captured_at: startup.captured_at,
+          coverage: { unresolved_public: [], errors: [] },
+        },
+        runtime: {
+          source: 'platform',
+          version: {
+            epoch: '00000000-0000-4000-8000-000000000003',
+            revision: '2',
+            document_schema_version: 1,
+            registry_version: 1,
+            defaults_hash: 'e'.repeat(64),
+          },
+          freshness: 'stale',
+          source_age_ms: 31_000,
+          observed_at: startup.captured_at,
+          effective_digest: `sha256:${'f'.repeat(64)}`,
+          values: [
+            {
+              key:
+                service === 'event-gateway'
+                  ? 'CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED'
+                  : 'CHRONO_ACTIVITY_OPERATIONAL_READ_SAMPLING_ENABLED',
+              value: true,
+              source: 'platform',
+              decision: service === 'event-gateway' ? 'denied' : 'not_applicable',
+            },
+          ],
+        },
+        coverage: { complete_for_keys: [], unknown_keys: [], reason_codes: ['runtime_keys_only'] },
+      };
+      const extended = { ...startup, readback_v1: readback };
+      expect(parseEffectiveConfig(extended, service)).toEqual(
+        parseEffectiveConfig(startup, service),
+      );
+      expect(() =>
+        parseEffectiveConfig(
+          { ...extended, settings: [{ ...startup.settings[0], source: 'platform' }] },
+          service,
+        ),
+      ).toThrow(ProtocolError);
+    },
+  );
+
   it.each([401, 403, 404, 503])('preserves HTTP %s for the caller', async (status) => {
     const fetch = vi.fn(async () =>
       Response.json({ status, detail: 'Snapshot request refused' }, { status }),

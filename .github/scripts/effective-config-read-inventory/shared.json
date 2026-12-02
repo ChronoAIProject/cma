@@ -1,4 +1,7 @@
 {
+  "api/crates/cma-effective-config/build.rs": [["build","build_env","9eed05321b88cdcb0792873424fd4628748cb6ab244236457a40e3558ff94057",1]],
+  "api/crates/cma-effective-config/src/readback/catalog.rs": [["build","build_env","0220c44177ad6654bb3001242cfeffdb1aaf94dedcd0989ada277eb077487fd6",1],["build","build_env","d8d6006648c23e7b73d61c994be4230ff7cf328577e39cc879ea2cbd5bd30ca2",1]],
+  "api/crates/cma-effective-config/tests/catalog_identity.rs": [["build","build_env","04c6ce03aef79cb6a103c5cbf0c794dbf5461db41bee4677b0a2d6bd9319cfe1",1],["build","build_env","9eed05321b88cdcb0792873424fd4628748cb6ab244236457a40e3558ff94057",1]],
   "api/crates/cma-journey-probe/src/config.rs": [["build","build_env","3b5b0b7f672c14a55ed589c227a2efc75bc4b40d37d49f755e1a233e38f245a6",1]],
   "api/crates/cma-journey-probe/src/ledger/mod.rs": [["runtime","loader_import","e3434e3a56a7f66fd2b1323eac636ba2662d911920ea593d8504fa04589ed69f",1]],
   "api/crates/cma-journey-probe/src/ledger/observe.rs": [["runtime","loader_import","b507667ce4cdbb9017ceab40dd56e0376f5587a90fd81eb311b86cbe5665b678",1]],

@@ -51,8 +51,8 @@ pub(crate) async fn serve(
         config.management.clone(),
         config.channel_cache.clone(),
         observers.index.clone(),
-    );
-    state.effective_config_readback = readback;
+    )
+    .with_effective_config(Arc::default(), readback);
     crate::channels::profile_revision::configure(&config, &mut state)?;
     state.channel_update_receipts_enabled = crate::config::channel_update_receipts_enabled()?;
     activity::configure(&config, &mut state, &mut observers).await?;

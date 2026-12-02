@@ -53,20 +53,6 @@ fn outbound(value: &Value) -> &Value {
 }
 
 #[test]
-fn gate_is_strict_and_defaults_off() {
-    assert_eq!(parse_gate(Err(VarError::NotPresent)), Some(false));
-    assert_eq!(parse_gate(Ok("true".into())), Some(true));
-    assert_eq!(parse_gate(Ok("false".into())), Some(false));
-    for input in ["TRUE", " true", "", "1"] {
-        assert_eq!(parse_gate(Ok(input.into())), None);
-    }
-    assert_eq!(
-        parse_gate(Err(VarError::NotUnicode("fixture".into()))),
-        None
-    );
-}
-
-#[test]
 fn process_and_startup_identities_are_distinct_from_digests() {
     let now = Instant::now();
     let scope = Scope::EventGateway;

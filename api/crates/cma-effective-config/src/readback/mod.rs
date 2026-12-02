@@ -1,45 +1,24 @@
 //! Read-only projection of one operation's captured effective runtime policy.
 
+pub mod catalog;
 mod digest;
+mod schema;
+pub use schema::readback_schema;
 mod wire;
 
 #[cfg(test)]
 mod tests;
 
-use std::{
-    env::VarError,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use cma_runtime_policy::{RegistryV1, RuntimePolicyReader, RuntimeSwitchKey, Scope};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{
-    Descriptor, EncodeError, Mode, ProcessEnv, Recorder, Registry, SanitizedSnapshot, Service,
-    Setting,
-};
+use crate::{EncodeError, SanitizedSnapshot};
 use wire::{Binding, Coverage, CoverageReason, Decision, Deployment, Readback, Runtime, Startup};
 
 pub const MAX_READBACK_BYTES: usize = 256 * 1024;
-
-/// Control the presentation extension separately from the original startup snapshot.
-pub fn load_gate(
-    service: Service,
-    setting: &'static Setting<bool>,
-    descriptors: &'static [&'static Descriptor],
-) -> Option<bool> {
-    let mut recorder = Recorder::new(Registry::new(service, descriptors), Mode::Execution);
-    parse_gate(ProcessEnv::unicode().read(setting, &mut recorder))
-}
-
-fn parse_gate(input: Result<String, VarError>) -> Option<bool> {
-    match input.as_deref() {
-        Ok("true") => Some(true),
-        Ok("false") | Err(VarError::NotPresent) => Some(false),
-        _ => None,
-    }
-}
 
 /// Construct once during service startup. Clones retain the incarnation and clock.
 #[derive(Clone)]
@@ -117,8 +96,8 @@ impl ReadbackProcess {
                 .push(CoverageReason::RuntimeKeyUnavailable);
         }
         let readback = Readback {
-            catalog_version: RegistryV1::VERSION,
-            catalog_digest: digest::catalog(self.scope, &keys)?,
+            catalog_version: catalog::version(),
+            catalog_digest: catalog::DIGEST,
             process_instance: self.instance,
             startup_snapshot_id: startup.metadata.snapshot_id,
             observed_at: &observed_at,

@@ -5,7 +5,7 @@ use uuid::Uuid;
 #[derive(Serialize)]
 pub(super) struct Readback<'a> {
     pub catalog_version: u16,
-    pub catalog_digest: String,
+    pub catalog_digest: &'static str,
     pub process_instance: Uuid,
     pub startup_snapshot_id: Uuid,
     pub observed_at: &'a str,

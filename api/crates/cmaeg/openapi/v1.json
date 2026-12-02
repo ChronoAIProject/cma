@@ -11391,60 +11391,305 @@
                   "description": "Version 1 startup configuration",
                   "properties": {
                     "readback_v1": {
-                      "description": "When enabled, reports one captured runtime policy alongside the frozen startup snapshot.",
+                      "additionalProperties": false,
                       "properties": {
                         "catalog_digest": {
-                          "description": "Digest of the scoped catalog.",
+                          "pattern": "^sha256:[a-f0-9]{64}$",
                           "type": "string"
                         },
                         "catalog_version": {
-                          "description": "Version of the readback catalog.",
+                          "maximum": 65535,
+                          "minimum": 1,
                           "type": "integer"
                         },
                         "coverage": {
-                          "description": "Complete and unknown runtime keys with reason codes.",
+                          "additionalProperties": false,
+                          "properties": {
+                            "complete_for_keys": {
+                              "items": {
+                                "enum": [
+                                  "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
+                                  "CMAEG_CONTEXT_RETRY_ENABLED",
+                                  "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "reason_codes": {
+                              "items": {
+                                "enum": [
+                                  "runtime_keys_only",
+                                  "startup_coverage_incomplete",
+                                  "runtime_key_unavailable"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "unknown_keys": {
+                              "items": {
+                                "enum": [
+                                  "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
+                                  "CMAEG_CONTEXT_RETRY_ENABLED",
+                                  "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "complete_for_keys",
+                            "reason_codes",
+                            "unknown_keys"
+                          ],
                           "type": "object"
                         },
                         "deployment": {
-                          "description": "Deployment generation and binding. Without attestation, generation is null and binding is unknown.",
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "enum": [
+                                "unknown"
+                              ],
+                              "type": "string"
+                            },
+                            "generation": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "binding",
+                            "generation"
+                          ],
                           "type": "object"
                         },
                         "observed_at": {
-                          "description": "Request observation time in RFC 3339.",
+                          "format": "date-time",
                           "type": "string"
                         },
                         "process_instance": {
-                          "description": "Opaque incarnation allocated during process startup.",
+                          "format": "uuid",
+                          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
                           "type": "string"
                         },
                         "process_uptime_ms": {
-                          "description": "Monotonic process uptime in milliseconds.",
+                          "minimum": 0,
                           "type": "integer"
                         },
                         "runtime": {
-                          "description": "Source, snapshot version, freshness, source age, observation time, effective digest, and consumed values. Admission decisions can deny a new send even when the stored value is true.",
+                          "additionalProperties": false,
+                          "properties": {
+                            "effective_digest": {
+                              "pattern": "^sha256:[a-f0-9]{64}$",
+                              "type": "string"
+                            },
+                            "freshness": {
+                              "enum": [
+                                "environment",
+                                "fresh",
+                                "stale",
+                                "cold_fallback"
+                              ],
+                              "type": "string"
+                            },
+                            "observed_at": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "source": {
+                              "enum": [
+                                "environment",
+                                "platform"
+                              ],
+                              "type": "string"
+                            },
+                            "source_age_ms": {
+                              "oneOf": [
+                                {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "values": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "decision": {
+                                    "enum": [
+                                      "allowed",
+                                      "denied",
+                                      "not_applicable"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "key": {
+                                    "enum": [
+                                      "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
+                                      "CMAEG_CONTEXT_RETRY_ENABLED",
+                                      "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "source": {
+                                    "enum": [
+                                      "environment",
+                                      "platform"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "decision",
+                                  "key",
+                                  "source",
+                                  "value"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "version": {
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "defaults_hash": {
+                                      "pattern": "^[a-f0-9]{64}$",
+                                      "type": "string"
+                                    },
+                                    "document_schema_version": {
+                                      "maximum": 1,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "epoch": {
+                                      "format": "uuid",
+                                      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                                      "type": "string"
+                                    },
+                                    "registry_version": {
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "revision": {
+                                      "pattern": "^(0|[1-9][0-9]{0,18})$",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "defaults_hash",
+                                    "document_schema_version",
+                                    "epoch",
+                                    "registry_version",
+                                    "revision"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "effective_digest",
+                            "freshness",
+                            "observed_at",
+                            "source",
+                            "source_age_ms",
+                            "values",
+                            "version"
+                          ],
                           "type": "object"
                         },
                         "startup": {
-                          "description": "Original effective hash, capture time, and startup coverage.",
+                          "additionalProperties": false,
+                          "properties": {
+                            "captured_at": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "coverage": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "errors": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "code": {
+                                        "enum": [
+                                          "unregistered",
+                                          "invalid_descriptor",
+                                          "missing_observation",
+                                          "unresolved_read",
+                                          "conflicting_observation",
+                                          "projection_refused",
+                                          "invalid_state"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "code"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "unresolved_public": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "errors",
+                                "unresolved_public"
+                              ],
+                              "type": "object"
+                            },
+                            "digest": {
+                              "pattern": "^sha256:[a-f0-9]{64}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "captured_at",
+                            "coverage",
+                            "digest"
+                          ],
                           "type": "object"
                         },
                         "startup_snapshot_id": {
-                          "description": "Identity of the original startup snapshot.",
+                          "format": "uuid",
+                          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
                           "type": "string"
                         }
                       },
                       "required": [
-                        "catalog_version",
                         "catalog_digest",
-                        "process_instance",
-                        "startup_snapshot_id",
-                        "observed_at",
-                        "process_uptime_ms",
+                        "catalog_version",
+                        "coverage",
                         "deployment",
-                        "startup",
+                        "observed_at",
+                        "process_instance",
+                        "process_uptime_ms",
                         "runtime",
-                        "coverage"
+                        "startup",
+                        "startup_snapshot_id"
                       ],
                       "type": "object"
                     }
