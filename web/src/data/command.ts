@@ -1,4 +1,9 @@
-import { useMutation, type QueryFilters } from '@tanstack/react-query';
+import {
+  useMutation,
+  type MutationKey,
+  type QueryClient,
+  type QueryFilters,
+} from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { createRequestCancellation } from '../api-client/cancellation';
 import { readRetryDelay } from '../agent/transport/readRetry';
@@ -96,8 +101,9 @@ export function useCommand<Input, Output>({
 }
 
 /** Independent commands, such as uploads and votes, each retain their own cancellation. */
-export function useConcurrentCommands() {
-  const client = useResourceQueryClient();
+export function useConcurrentCommands(queryClient?: QueryClient) {
+  const fallback = useResourceQueryClient();
+  const client = queryClient ?? fallback;
   const { subject, epoch, session, enabled } = useResourceAuthority();
   const authority = useMemo(
     () => ({ subject, epoch, session, enabled }),
@@ -116,7 +122,10 @@ export function useConcurrentCommands() {
   }, [authority]);
 
   return useCallback(
-    function start<Value>(send: (signal: AbortSignal) => Promise<Value>) {
+    function start<Value>(
+      send: (signal: AbortSignal) => Promise<Value>,
+      mutationKey?: MutationKey,
+    ) {
       const { controller, signal } = commandRequest(authority.session);
       const cancel = () => controller.abort();
       if (!client || !authority.enabled || current.current !== authority || signal.aborted) {
@@ -126,6 +135,7 @@ export function useConcurrentCommands() {
       active.current.add(controller);
       const cache = client.getMutationCache();
       const mutation = cache.build<Value, unknown, void, unknown>(client, {
+        mutationKey,
         mutationFn: async () => {
           signal.throwIfAborted();
           const value = await send(signal);

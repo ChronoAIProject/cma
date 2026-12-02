@@ -1,3 +1,5 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusElement } from '../ui/focus/focusElement';
 import { useEffect, useRef } from 'react';
 import { useForm, useWatch, type FieldPath, type FieldPathValue } from 'react-hook-form';
 import { Form } from '../ui/Form';
@@ -57,7 +59,7 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
     };
   }, [title]);
   useEffect(() => {
-    if (!editor.loading) heading.current?.focus();
+    if (!editor.loading) focusElement(heading.current);
   }, [editor.loading]);
   function change<Field extends FieldPath<ProfileDraft<AgentProfileContent>>>(
     field: Field,
@@ -78,7 +80,7 @@ function AgentEditor({ client, catalog, profileId, onSaved }: AgentProfileEditor
     return (
       <section className="profile-editor" aria-busy="true">
         <h1>Agent profile</h1>
-        <p role="status">Loading profile</p>
+        <AsyncStatus kind="loading" message="Loading profile" />
       </section>
     );
   if (editor.readError !== undefined)

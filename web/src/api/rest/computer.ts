@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../../api-client/cancellation';
 import { TimeoutError, type AgentBrowserControlClient, type Cma } from '@cma/client';
 import type { ReadOptions } from '../client';
 
@@ -18,7 +19,7 @@ export function computerClient(sdk: Cma) {
     signal?: AbortSignal,
     budgetMs = CONTROL_BUDGET_MS,
   ) => {
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     const abort = () => controller.abort(signal?.reason);
     if (signal?.aborted) abort();
     else signal?.addEventListener('abort', abort, { once: true });

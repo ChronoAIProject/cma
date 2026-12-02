@@ -1,3 +1,5 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useWorkerEditorRead } from '../../data/profiles/workerEditor';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { readIntent, retainIntent, clearIntent, type WorkerSaveIntent } from './intent';
@@ -52,27 +54,47 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
     }
   });
   const [record, setRecord] = useState<EventWorkerProfileRecord>();
+  const [revisionConflict, setConflict] = useState(false);
+  const [reload, setReload] = useState(0);
+  const pending = useRef<WorkerSaveIntent | undefined>(recovery.intent);
+  const read = useWorkerEditorRead(
+    client,
+    profiles,
+    profileId,
+    viewerId,
+    reload,
+    () => pending.current?.body,
+  );
+  const snapshot = read.data;
+  const [applied, setApplied] = useState<typeof snapshot>();
+  const loading =
+    profileId !== 'new' && (read.fetching || (snapshot === undefined && read.error === null));
+  const [error, setError] = useState<string | undefined>(recovery.error);
+  if (snapshot && snapshot !== applied) {
+    setApplied(snapshot);
+    setRecord(snapshot.record);
+    setConflict(false);
+    setError(
+      snapshot.missingSources
+        ? 'Some source profiles are unavailable. The saved worker configuration is retained; select available sources to save a new revision.'
+        : undefined,
+    );
+  }
   const form = useForm<WorkerDraft, unknown, EventWorkerProfileInput>({
     defaultValues: workerDraft(recovery.intent?.body),
+    values: applied?.draft,
     resolver: workerResolver,
     criteriaMode: 'all',
     shouldFocusError: false,
   });
   const {
     control,
-    reset,
     formState: { errors, submitCount },
   } = form;
   const name = useWatch({ control, name: 'name' });
   const fieldPrefix = useId();
-  const [revisionConflict, setConflict] = useState(false);
-  const [loading, setLoading] = useState(profileId !== 'new');
-  const [busy, setBusy] = useState(false);
   const activeRequest = useRef(false);
-  const [error, setError] = useState<string | undefined>(recovery.error);
   const [confirmRetire, setConfirmRetire] = useState(false);
-  const [reload, setReload] = useState(0);
-  const pending = useRef<WorkerSaveIntent | undefined>(recovery.intent);
   const [uncertain, setUncertain] = useState(recovery.intent !== undefined);
   const mounted = useRef(true);
   const command = useCommand({
@@ -97,56 +119,12 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
       document.title = 'CMA';
     };
   }, []);
-  useEffect(() => {
-    if (profileId === 'new') return;
-    const abort = new AbortController();
-    void client
-      .get(profileId, { signal: abort.signal })
-      .then(async (value) => {
-        if (abort.signal.aborted) return;
-        setRecord(value);
-        const source = pending.current?.body ?? value.source;
-        const choices = await Promise.allSettled(
-          kinds.map(async (kind) => {
-            const reference = source[`${kind}_profile`];
-            const revision = await profiles.readProfile(
-              kind,
-              { ...reference, name: kind, source: 'own' },
-              { signal: abort.signal },
-            );
-            return [kind, revision] as const;
-          }),
-        );
-        if (abort.signal.aborted) return;
-        const draft = workerDraft(source);
-        for (const choice of choices) {
-          if (choice.status === 'fulfilled') {
-            const [kind, revision] = choice.value;
-            draft.policy[kind] = revision;
-          }
-        }
-        reset(draft);
-        setConflict(false);
-        setLoading(false);
-        setError(
-          choices.some((choice) => choice.status === 'rejected')
-            ? 'Some source profiles are unavailable. The saved worker configuration is retained; select available sources to save a new revision.'
-            : undefined,
-        );
-      })
-      .catch((failure: unknown) => {
-        if (!abort.signal.aborted) {
-          setLoading(false);
-          setError(problem(failure));
-        }
-      });
-    return () => abort.abort();
-  }, [client, profiles, profileId, reload, reset]);
   function nextRead() {
-    setLoading(true);
     setError(undefined);
     setReload((n) => n + 1);
   }
+  const visibleError = read.error === null ? error : problem(read.error);
+  const busy = command.isPending || retireCommand.isPending;
 
   async function save(body?: EventWorkerProfileInput) {
     if (
@@ -163,7 +141,6 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
     if (!intent) return;
 
     activeRequest.current = true;
-    setBusy(true);
     setError(undefined);
     try {
       try {
@@ -217,13 +194,11 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
       }
     } finally {
       activeRequest.current = false;
-      if (mounted.current) setBusy(false);
     }
   }
   const retire = async () => {
     if (!record || activeRequest.current || loading || uncertain || revisionConflict) return;
     activeRequest.current = true;
-    setBusy(true);
     setError(undefined);
     try {
       await retireCommand.run(record);
@@ -232,7 +207,6 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
       if (mounted.current) setError(problem(failure));
     } finally {
       activeRequest.current = false;
-      if (mounted.current) setBusy(false);
     }
   };
   const locked =
@@ -250,14 +224,15 @@ function WorkerEditor({ client, profiles, profileId, viewerId, onNavigate }: Edi
         keep their selected revision.
       </p>
       {uncertain ? (
-        <p role="status">
-          A previous save needs confirmation. Retry the same save to recover its result.
-        </p>
+        <AsyncStatus
+          kind="refresh"
+          message="A previous save needs confirmation. Retry the same save to recover its result."
+        />
       ) : null}
-      {loading ? <p role="status">Loading profile</p> : null}
-      {error === undefined ? null : (
+      {loading ? <AsyncStatus kind="loading" message="Loading profile" /> : null}
+      {visibleError === undefined ? null : (
         <div role="alert">
-          <p>{error}</p>
+          <p>{visibleError}</p>
           {revisionConflict ? (
             <Button onClick={nextRead}>Reload saved profile</Button>
           ) : profileId !== 'new' && record === undefined ? (

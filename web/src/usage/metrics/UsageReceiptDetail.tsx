@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useState } from 'react';
 import type { UsageReceipt } from '@cma/client';
 import { useReceiptDownload } from '../../data/usage';
@@ -94,7 +95,9 @@ export function UsageReceiptDetail({
       <Button size="sm" aria-disabled={downloadRead.pending} onClick={() => void download()}>
         Download usage receipt JSON
       </Button>
-      <div role="status">{downloadRead.pending && 'Preparing usage receipt…'}</div>
+      <AsyncStatus as="div" live="polite">
+        {downloadRead.pending && 'Preparing usage receipt…'}
+      </AsyncStatus>
       {unavailable && (
         <p role="alert">This receipt could not be downloaded. Retry or reopen the period.</p>
       )}

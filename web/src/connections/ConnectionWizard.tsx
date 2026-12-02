@@ -5,8 +5,8 @@ import {
 } from '../auth/serviceAuthorization';
 import { focusPopup } from '../ui/focus/focusElement';
 import { savedConnection, saveLegacyConnection } from '../state/connections';
-import { lazyRoute } from '../routing/lazyRoute';
-import { RouteContentBoundary, RouteLoading } from '../routing/RouteBoundary';
+import { useBootstrapRead } from '../data/bootstrapRead';
+import { ConnectionWizardContent } from './ConnectionWizardContent';
 import {
   connectionClient,
   connectionUrl,
@@ -24,9 +24,6 @@ import './Connections.css';
 export { RepositoryConnectionRepair } from './RepositoryConnectionRepair';
 
 const POLL_MS = 2000;
-const ConnectionWizardView = lazyRoute(() =>
-  import('./ConnectionWizardView').then((module) => ({ default: module.ConnectionWizardView })),
-);
 
 interface WizardProps {
   readonly target: ConnectionTarget;
@@ -76,6 +73,7 @@ function ConnectionSequence({
   client = connectionClient,
 }: WizardProps & { readonly onRetry: () => void; readonly onRecoverySelected: () => void }) {
   const key = JSON.stringify(target);
+  const read = useBootstrapRead();
   const recoveryEnabled = import.meta.env.VITE_CONNECTION_INTENT_RECOVERY_ENABLED === 'true';
   const [intentRecovery] = useState(
     () => new ConnectionIntentRecovery(`${key}:${forceSubscription}`, recoveryEnabled),
@@ -224,12 +222,13 @@ function ConnectionSequence({
     completed.current = false;
     forceDone.current = !forceSubscription;
     owner.current = expectedOwner;
-    const controller = new AbortController();
+    let stopped = false;
+    let request: ReturnType<typeof read<ConnectionReport>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let saved = savedConnection(key, recoveryEnabled);
     const poll = async () => {
-      if (controller.signal.aborted || completed.current) return;
+      if (stopped || completed.current) return;
       if (recovery.current !== null) {
         timer = setTimeout(() => void poll(), POLL_MS);
         return;
@@ -237,8 +236,9 @@ function ConnectionSequence({
       try {
         // First establish the current owner before restoring browser recovery.
         const active = attempt.current ?? intentRecovery.pending;
-        const result = await client.check(target, active, controller.signal);
-        if (controller.signal.aborted || cancelled.current) return;
+        request = read((signal) => client.check(target, active, signal));
+        const result = await request.result;
+        if (stopped || cancelled.current) return;
         if (recovery.current !== null) {
           timer = setTimeout(() => void poll(), POLL_MS);
           return;
@@ -349,7 +349,7 @@ function ConnectionSequence({
         if (attempt.current !== undefined && (popup.current === null || popup.current.closed))
           setBlocked(true);
       } catch (cause) {
-        if (controller.signal.aborted) return;
+        if (stopped) return;
         if (recoveryEnabled) setReport(undefined);
         failures += 1;
         setError(
@@ -358,14 +358,14 @@ function ConnectionSequence({
             : 'The connection could not be verified. Please try again.',
         );
       }
-      if (!controller.signal.aborted)
-        timer = setTimeout(() => void poll(), Math.min(POLL_MS * 2 ** failures, 15000));
+      if (!stopped) timer = setTimeout(() => void poll(), Math.min(POLL_MS * 2 ** failures, 15000));
     };
     void poll();
     return () => {
       live.current = false;
       generation.current += 1;
-      controller.abort();
+      stopped = true;
+      request?.cancel();
       recovery.current?.abort();
       recovery.current = null;
       recoveryPopup.current?.close();
@@ -377,7 +377,7 @@ function ConnectionSequence({
     };
     // The serialized target makes this lifecycle independent of parent renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, client, forceSubscription, expectedOwner, repositoryRecovery]);
+  }, [key, client, read, forceSubscription, expectedOwner, repositoryRecovery]);
 
   const connect = () => {
     if (busy || report === undefined) return;
@@ -468,33 +468,30 @@ function ConnectionSequence({
     setError('Your return to CMA could not be saved. Allow pop-ups or try again.');
     return false;
   };
-  const loading = <RouteLoading label="Loading connection options" />;
   return (
-    <RouteContentBoundary resetKey={presentation} fallback={loading}>
-      <ConnectionWizardView
-        {...{
-          report,
-          handoff,
-          running,
-          busy,
-          blocked,
-          sameTabUrl,
-          continueInSameTab,
-          error,
-          done,
-          forceSubscription,
-          description,
-          presentation,
-          dialogTitle,
-          onCancel,
-          onRetry,
-          connect,
-          cancel,
-          authorize,
-          repositoryRepair: repositoryRecovery ? target : undefined,
-          resumeRequired: intentRecovery.needsResume,
-        }}
-      />
-    </RouteContentBoundary>
+    <ConnectionWizardContent
+      {...{
+        report,
+        handoff,
+        running,
+        busy,
+        blocked,
+        sameTabUrl,
+        continueInSameTab,
+        error,
+        done,
+        forceSubscription,
+        description,
+        presentation,
+        dialogTitle,
+        onCancel,
+        onRetry,
+        connect,
+        cancel,
+        authorize,
+        repositoryRepair: repositoryRecovery ? target : undefined,
+        resumeRequired: intentRecovery.needsResume,
+      }}
+    />
   );
 }

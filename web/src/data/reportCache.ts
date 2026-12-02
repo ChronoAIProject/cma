@@ -37,7 +37,7 @@ export interface ReportEntry {
   attempted: boolean;
   authorityBlocked: boolean;
   inFlight?: Promise<void>;
-  controller?: AbortController;
+  cancelLoad?: () => void;
   listeners: Set<() => void>;
   visibleSubscribers: number;
   prefetchers: number;
@@ -77,8 +77,8 @@ export function clearReportOwner(api: MetricsClient, owner: string, failure?: Me
   if (!entries) return;
   for (const [key, entry] of entries) {
     if (entry.owner !== owner) continue;
-    entry.controller?.abort();
-    entry.controller = undefined;
+    entry.cancelLoad?.();
+    entry.cancelLoad = undefined;
     entry.inFlight = undefined;
     liveEntries.delete(entry);
     entry.report = undefined;
@@ -186,8 +186,8 @@ export function abortWhenIdle(entry: ReportEntry) {
 }
 
 function cancelReportLoad(entry: ReportEntry) {
-  entry.controller?.abort();
-  entry.controller = undefined;
+  entry.cancelLoad?.();
+  entry.cancelLoad = undefined;
   entry.inFlight = undefined;
   liveEntries.delete(entry);
 }

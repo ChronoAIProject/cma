@@ -1,3 +1,5 @@
+import { focusTarget } from '../../ui/focus';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { UsageReceiptQuery } from '@cma/client';
 import { Button } from '../../ui/Button';
@@ -32,7 +34,7 @@ export function UsageReceiptPanel({
 
   useLayoutEffect(() => {
     // The old revision's action unmounts while its predecessor is being read.
-    if (query.revision !== undefined) revisionHeading.current?.focus();
+    if (query.revision !== undefined) focusTarget(revisionHeading.current);
   }, [query]);
 
   return (
@@ -82,14 +84,22 @@ export function UsageReceiptPanel({
                 : 'Previous revision'}
             </h3>
           )}
-          {result.loading && <p role="status">Loading usage receipt…</p>}
+          {result.loading && (
+            <AsyncStatus as="p" live="polite">
+              Loading usage receipt…
+            </AsyncStatus>
+          )}
           <MetricsNotice failure={result.error} onRetry={result.retry} />
-          {unavailable && <p role="status">Usage receipts are unavailable.</p>}
+          {unavailable && (
+            <AsyncStatus as="p" live="polite">
+              Usage receipts are unavailable.
+            </AsyncStatus>
+          )}
           {result.data?.view?.receipt === null && (
-            <p role="status">
+            <AsyncStatus as="p" live="polite">
               No measured receipt for this period. Lifecycle history shows allocated usage from
               older records.
-            </p>
+            </AsyncStatus>
           )}
           {receipt && (
             <UsageReceiptDetail

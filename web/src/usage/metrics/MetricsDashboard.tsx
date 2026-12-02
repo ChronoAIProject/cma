@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import {
   useCallback,
   useContext,
@@ -8,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
-import { focusLostToDocument } from '../../ui/focus';
+import { focusLostToDocument, focusTarget } from '../../ui/focus';
 import { UsageReportProgress } from './UsageReportProgress';
 import { useWarmUsageRanges } from '../../data/warmUsageRanges';
 import { formatUsageDateTime, UsageOverviewHeader } from './UsageOverviewHeader';
@@ -138,7 +139,7 @@ function MetricsDashboardContent({
             dashboardRef.current?.querySelectorAll<HTMLElement>('[data-usage-sandbox-trigger]') ??
               [],
           ).find((element) => element.dataset.usageSandboxTrigger === sandboxId) ?? null);
-    target?.focus({ preventScroll: true });
+    focusTarget(target, { preventScroll: true });
   }, [detail?.sandbox]);
   const preview = state.report ? undefined : state.fallback;
   const displayedReport = state.report ?? preview?.report;
@@ -208,14 +209,14 @@ function MetricsDashboardContent({
     }
     if (settledCount === intent.baselineSettled) {
       if (intent.kind === 'retry' && !usageBusy && focusLostToDocument()) {
-        refreshButtonRef.current?.focus({ preventScroll: true });
+        focusTarget(refreshButtonRef.current, { preventScroll: true });
       }
       return;
     }
     focusIntentRef.current = null;
     if (currentFailure) {
       if (currentFailure.signInRequired) {
-        if (focusLostToDocument()) signInLinkRef.current?.focus({ preventScroll: true });
+        if (focusLostToDocument()) focusTarget(signInLinkRef.current, { preventScroll: true });
         return;
       }
       const retryButton = retryButtonRef.current;
@@ -226,14 +227,14 @@ function MetricsDashboardContent({
         !retryButton.disabled &&
         (focusLostToDocument() || document.activeElement === refreshButton)
       ) {
-        retryButton.focus({ preventScroll: true });
+        focusTarget(retryButton, { preventScroll: true });
       } else if (refreshButton && !refreshButton.disabled && focusLostToDocument()) {
-        refreshButton.focus({ preventScroll: true });
+        focusTarget(refreshButton, { preventScroll: true });
       }
       return;
     }
     if (focusLostToDocument()) {
-      refreshButtonRef.current?.focus({ preventScroll: true });
+      focusTarget(refreshButtonRef.current, { preventScroll: true });
     }
   }, [currentFailure, detailScope, settledCount, usageBusy]);
   if (state.error?.signInRequired)
@@ -374,10 +375,9 @@ function MetricsDashboardContent({
         onRefresh={handleRefresh}
         refreshButtonRef={refreshButtonRef}
       />
-      <div
+      <AsyncStatus
         className={showProgress ? undefined : 'sr-only'}
-        role="status"
-        aria-live="polite"
+        live="polite"
         aria-atomic="true"
       >
         {showProgress ? (
@@ -396,7 +396,7 @@ function MetricsDashboardContent({
         ) : (
           usageAnnouncement
         )}
-      </div>
+      </AsyncStatus>
       <MetricsNotice
         failure={currentFailure}
         onRetry={handleRetry}
