@@ -14,6 +14,9 @@ use layer2_core::sandbox::{AgentEffect, AgentLogKind, AgentWorkReceipt, SandboxC
 use layer2_core::{sandbox_shard_id, OutboxStatus};
 use mongodb::bson::DateTime;
 
+#[path = "fenced_retained_stop.rs"]
+mod stop;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn deleting_a_paused_native_sandbox_removes_its_crd_before_releasing_the_home() {
@@ -59,10 +62,12 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
         completed_at: rfc3339_at(now),
     });
     store.create_agent(agent.clone()).await.unwrap();
+    let stop = stop::admit(&store, &active, &agent, &native).await;
 
     let pause = store.admit_updated_sandbox_pause_fixture(&active).await;
     let adapter = native.adapter.clone();
     let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let stopped;
     {
         let suspend = retained_fixture_scope(
             &store,
@@ -86,6 +91,12 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
             .rows
             .remove(api::POD)
             .is_some());
+        stopped = stop.publish(&store).await;
+        assert_eq!(
+            stopped.conversation.conversation_id,
+            agent.conversation.conversation_id
+        );
+        assert_eq!(stopped.work.receipts, agent.work.receipts);
         if !lose_response {
             let receipt = tokio::time::timeout(Duration::from_secs(10), suspend)
                 .await
@@ -304,14 +315,31 @@ async fn verify_retirement_of_suspended_runtime(lose_response: bool) {
     assert!(retired.runtime.is_none());
     assert!(retired.lifecycle.suspended_runtime.is_none());
     assert!(retired.lifecycle.home.as_ref().unwrap().released);
-    let stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(stopped.status, AgentStatus::Deleted);
+    let deleted = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(deleted.status, AgentStatus::Deleted);
+    assert_eq!(deleted.stopped_at, stopped.stopped_at);
+    assert_eq!(deleted.stop_reason, stopped.stop_reason);
     assert_eq!(
-        stopped.conversation.conversation_id,
+        deleted.conversation.conversation_id,
         agent.conversation.conversation_id
     );
-    assert_eq!(stopped.work.receipts, agent.work.receipts);
+    assert_eq!(deleted.work.receipts, agent.work.receipts);
     let log = store.agent_log(&agent.id, 0, 50).await.unwrap();
+    let stop_position = log
+        .iter()
+        .position(|event| {
+            matches!(
+                &event.kind, AgentLogKind::Stopped { reason } if reason == "owner"
+            )
+        })
+        .unwrap();
+    assert!(
+        stop_position
+            < log
+                .iter()
+                .position(|event| matches!(event.kind, AgentLogKind::Deleted))
+                .unwrap()
+    );
     assert_eq!(
         log.iter()
             .filter(|event| matches!(event.kind, AgentLogKind::Deleted))
