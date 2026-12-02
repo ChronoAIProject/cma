@@ -104,6 +104,7 @@ struct ReceiverCall {
 pub(super) struct ReceiverBackend {
     backend: InMemoryHostedBackend,
     replies: Mutex<VecDeque<(ReceiverEffect, Reply)>>,
+    delayed_mutation_refused_at_ms: Mutex<Option<i64>>,
     calls: Mutex<Vec<ReceiverCall>>,
     mutations: Mutex<Vec<HostedMutation>>,
     sign_in: std::sync::OnceLock<BlockedOpen>,
@@ -114,6 +115,7 @@ impl ReceiverBackend {
         Self {
             backend,
             replies: Mutex::default(),
+            delayed_mutation_refused_at_ms: Mutex::default(),
             calls: Mutex::default(),
             mutations: Mutex::default(),
             sign_in: std::sync::OnceLock::new(),
@@ -266,6 +268,8 @@ impl HostedBackend for ReceiverBackend {
         if let Some(Reply::Refuse { error, delay }) = reply {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
+                *self.delayed_mutation_refused_at_ms.lock().unwrap() =
+                    Some(mongodb::bson::DateTime::now().timestamp_millis());
             }
             return Err(error);
         }

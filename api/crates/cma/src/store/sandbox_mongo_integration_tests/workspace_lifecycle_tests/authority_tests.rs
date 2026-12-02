@@ -332,12 +332,16 @@ async fn malformed_work_due_times_refuse_without_advancing_authority() {
     let second = peer(&name).await;
     seed(&first).await;
     for kind in [Kind::Sandbox, Kind::Workspace] {
+        let numeric_workspace_timestamp = matches!(kind, Kind::Workspace).then_some(Bson::Int64(0));
         for bad in [
             Bson::String("2000-99-01T00:00:00Z".into()),
             Bson::String(String::new()),
             Bson::Boolean(false),
             Bson::Array(vec![Bson::String(at(-1))]),
-        ] {
+        ]
+        .into_iter()
+        .chain(numeric_workspace_timestamp.clone())
+        {
             let fields = match kind {
                 Kind::Sandbox => doc! {"op_lease.lease_until_ms": bad},
                 Kind::Workspace => doc! {"work_ready_at": bad.clone(), "record.work.ready_at": bad},
@@ -362,7 +366,10 @@ async fn malformed_work_due_times_refuse_without_advancing_authority() {
             Bson::Boolean(false),
             Bson::Array(vec![Bson::String(at(-1))]),
             Bson::Array(vec![Bson::String(at(60))]),
-        ] {
+        ]
+        .into_iter()
+        .chain(numeric_workspace_timestamp)
+        {
             let fields = match kind {
                 Kind::Sandbox => doc! {"op_lease.lease_until_ms": bad},
                 Kind::Workspace => {
