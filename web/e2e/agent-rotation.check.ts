@@ -26,7 +26,6 @@ for (const theme of ['light', 'dark']) {
           state: 'failed',
           update_available: true,
           can_update: false,
-          schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
           preserves_home: true,
         },
       };

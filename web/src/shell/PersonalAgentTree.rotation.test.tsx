@@ -12,7 +12,6 @@ const update: SandboxRuntimeUpdate = {
   updateAvailable: true,
   state: 'failed',
   canUpdate: false,
-  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
   preservesHome: true,
 };
 

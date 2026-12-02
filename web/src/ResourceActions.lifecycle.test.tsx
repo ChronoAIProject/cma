@@ -277,7 +277,6 @@ it.each(['pause', 'resume'] as const)(
                   updateAvailable: true,
                   state: 'failed',
                   canUpdate: true,
-                  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
                   preservesHome: true,
                 }
               : undefined,

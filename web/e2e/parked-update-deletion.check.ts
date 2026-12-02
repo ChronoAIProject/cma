@@ -27,7 +27,6 @@ for (const uncertain of [false, true]) {
         state: 'failed',
         can_update: true,
         failure: { code: 'runtime_unavailable', message: 'The runtime could not be reopened.' },
-        schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
         preserves_home: true,
       },
     };

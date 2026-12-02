@@ -37,7 +37,6 @@ const failedUpdate = {
   updateAvailable: true,
   state: 'failed',
   canUpdate: true,
-  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
   preservesHome: true,
   startedAt: parkedRuntimeResultFixture().updatedAt,
 } as const;

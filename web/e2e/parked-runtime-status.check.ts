@@ -35,7 +35,6 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
         can_update: true,
         update_available: true,
         preserves_home: true,
-        schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
         failure: { code: 'terminal_validation', message: 'The runtime update stopped safely.' },
       },
     };

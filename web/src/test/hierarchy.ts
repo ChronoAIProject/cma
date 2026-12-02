@@ -116,7 +116,6 @@ export function parkedRuntimeUpdateFixture(): SandboxDetail {
       state: 'failed',
       canUpdate: true,
       failure: { code: 'runtime_unavailable', message: 'The runtime could not be reopened.' },
-      schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
       preservesHome: true,
     },
   };

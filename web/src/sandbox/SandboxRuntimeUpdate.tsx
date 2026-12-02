@@ -14,7 +14,7 @@ const statusCopy = {
   up_to_date: { title: 'Runtime up to date', detail: 'This Sandbox uses the latest runtime.' },
   available: {
     title: 'Runtime update available',
-    detail: 'Update now, or let the daily update run when your Sandbox is idle.',
+    detail: 'Start the update when you’re ready.',
   },
   queued: {
     title: 'Runtime update queued',
@@ -223,7 +223,6 @@ export function SandboxRuntimeUpdate({
             update={current}
             target={target}
             recoveryRequestId={recoveryConflict?.requestId}
-            sandboxStatus={sandboxStatus}
             copyable
           />
         </details>
@@ -232,7 +231,6 @@ export function SandboxRuntimeUpdate({
           update={current}
           target={target}
           recoveryRequestId={recoveryConflict?.requestId}
-          sandboxStatus={sandboxStatus}
         />
       )}
       {unresolved ? (

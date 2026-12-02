@@ -46,7 +46,6 @@ describe('public REST web binding', () => {
       can_update: false,
       target_version: 'registry.example/runtime@sha256:new',
       requested_at: NOW,
-      schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
       preserves_home: true,
     };
     test.reply({ ...WIRE_SANDBOX_DETAIL, runtime_update: runtime });
@@ -55,8 +54,9 @@ describe('public REST web binding', () => {
       currentVersion: runtime.current_version,
       latestVersion: runtime.latest_version,
       state: 'queued',
+      canUpdate: false,
+      targetVersion: runtime.target_version,
       requestedAt: NOW,
-      schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
       preservesHome: true,
     });
     test.reply({ ...WIRE_SANDBOX, runtime_update: runtime }, 202);

@@ -70,7 +70,6 @@ function parkedAdminDetail(id: string, name: string): AdminSandboxDetail {
       can_update: true,
       started_at: localTime,
       failure: { code: 'terminal_validation', message: 'The runtime update stopped safely.' },
-      schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
       preserves_home: true,
     },
     workspaces: [],

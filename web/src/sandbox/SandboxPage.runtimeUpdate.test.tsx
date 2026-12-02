@@ -16,7 +16,6 @@ const update: SandboxRuntimeUpdate = {
   updateAvailable: true,
   state: 'available',
   canUpdate: true,
-  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
   preservesHome: true,
 };
 const permissions = {
@@ -264,7 +263,7 @@ it.each([
     const runtime = screen.getByRole('region', { name: 'Runtime' });
     expect(runtime).toHaveTextContent('Runtime update unavailable');
     expect(runtime).toHaveTextContent('A newer managed runtime version is available.');
-    expect(runtime).not.toHaveTextContent('Update now');
+    expect(runtime).not.toHaveTextContent('Start the update when you’re ready.');
     expect(runtime).not.toHaveTextContent('Wait for the current Sandbox operation to finish.');
     const action = screen.getByRole('button', { name: 'Update runtime' });
     expect(action).toBeDisabled();
@@ -274,7 +273,9 @@ it.each([
     fireEvent.click(action);
     expect(updateSandboxRuntime).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
-    expect(screen.getByText('Unavailable while the Sandbox needs attention')).toBeVisible();
+    const details = runtime.querySelector('details')!;
+    expect(details).toHaveAttribute('open');
+    expect(details).not.toHaveTextContent(/automatic updates/i);
     expect(screen.getByText(update.currentVersion!)).toBeVisible();
     expect(screen.getByText(update.latestVersion)).toBeVisible();
   },
