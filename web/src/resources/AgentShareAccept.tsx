@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useState } from 'react';
 import { ApiError } from '@cma/client';
 import type { ResourceViewsClient } from './client';
@@ -54,7 +55,9 @@ export function AgentShareAccept({
       {error || !token ? (
         <p role="alert">{error ?? 'Open the complete share link supplied by the Agent owner.'}</p>
       ) : (
-        <p role="status">Checking your access…</p>
+        <AsyncStatus as="p" live="polite">
+          Checking your access…
+        </AsyncStatus>
       )}
       {error && !terminal ? (
         <Button

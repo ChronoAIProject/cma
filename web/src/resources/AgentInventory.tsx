@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAccessSummaries } from './useAccessSummaries';
 import { SkeletonRows } from '../ui/Skeleton';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
@@ -201,23 +202,23 @@ function Inventory({
             : ` · ${selected.role === 'admin' ? 'Organization admin' : selected.role === 'member' ? 'Organization member' : 'Organization viewer'}`}
         </p>
         {organizations.state.status === 'error' ? (
-          <p role="status">
+          <AsyncStatus as="p" live="polite">
             Organization choices are unavailable.{' '}
             <Button size="sm" onClick={organizations.reload}>
               Retry choices
             </Button>
-          </p>
+          </AsyncStatus>
         ) : null}
       </div>
       <div className="agent-inventory__body">
-        <p
+        <AsyncStatus
+          as="p"
+          live="polite"
           className={emptyPage ? undefined : 'sr-only'}
-          role="status"
-          aria-live="polite"
           aria-atomic="true"
         >
           {resultStatus}
-        </p>
+        </AsyncStatus>
         {inventory.state.status === 'loading' ? (
           <SkeletonRows rows={5} label="Loading Agents" />
         ) : null}
@@ -234,9 +235,9 @@ function Inventory({
             {emptyPage ? null : (
               <>
                 {accessSummaries.pending ? (
-                  <p className="sr-only" role="status">
+                  <AsyncStatus as="p" live="polite" className="sr-only">
                     Checking Agent access…
-                  </p>
+                  </AsyncStatus>
                 ) : null}
                 <ul
                   className="agent-inventory__rows"
