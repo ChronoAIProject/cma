@@ -79,8 +79,10 @@ async function files(page: Page) {
 }
 
 async function openComputer(page: Page) {
-  await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
   const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+  const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+  await expect(computer.or(opener).first()).toBeVisible();
+  if (!(await computer.isVisible())) await opener.click();
   await computer.getByRole('tab', { name: 'Files', exact: true }).click();
   return computer;
 }
