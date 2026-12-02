@@ -163,6 +163,12 @@ impl Operator {
                 queued_effect_ids.push(queued.work_id.clone());
             }
         }
+        let guard_live = evidence.live_until > now / 1000;
+        let recovery = self
+            .journal
+            .external_outcomes
+            .as_ref()
+            .and_then(|_| RecoveryHint::from_state(&state, lease_live || guard_live));
         let candidate = Candidate {
             custody: if head_retention.is_some() {
                 "delayed_lane"
@@ -197,7 +203,8 @@ impl Operator {
                 .saturating_add(cmaeg_core::seal::REPLY_TARGET_TTL))
             .map_err(|e| fail(e, Stage::Evidence))?,
             lease_live,
-            guard_live: evidence.live_until > now / 1000,
+            guard_live,
+            recovery,
         };
         Ok(Selected::Normal(Box::new(NormalSelected {
             head,

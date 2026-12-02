@@ -22,8 +22,9 @@ use super::MongoCheckpointObjectStore;
 mod transactions;
 pub(super) use transactions::commit_checkpoint;
 pub(super) use transactions::{
-    abort_with_acknowledgment, commit_transaction_with_refusal, is_transient,
-    start_transaction_with_phase, transient_retry_delay, PrecommitRefusal,
+    abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
+    is_transaction_write_conflict, is_transient, start_transaction_with_phase,
+    transient_retry_delay, PrecommitRefusal, WorkFenceAbort,
 };
 pub(crate) use transactions::{
     commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
@@ -119,10 +120,12 @@ pub struct MongoSandboxStore {
     pub(super) access_snapshot_session: bool,
     pub(super) resource_list_batch_reads: bool,
     pub(super) sandbox_agent_projection: bool,
+    pub(super) runtime_policy: Option<std::sync::Arc<cma_runtime_policy::SnapshotCell>>,
     pub(super) sandbox_snapshot_reads: bool,
     pub(super) sandbox_batched_reads: bool,
     pub(super) bounded_response_reads: bool,
     pub(super) active_log_proofs: bool,
+    pub(super) legacy_answer_proofs: bool,
     pub(crate) writer_policy:
         std::sync::Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
     pub(super) bindings: super::bindings::BindingCollections,

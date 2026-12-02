@@ -74,9 +74,9 @@ pub(crate) fn initialize(
     {
         return Ok(());
     }
-    if !state.native_whatsapp_admission_enabled || !state.multi_consumer_writes_enabled {
+    if !state.native_whatsapp_admission_enabled {
         return Err(invalid(
-            "native WhatsApp requires durable admission, recovery and routing authoring",
+            "native WhatsApp requires durable admission and recovery",
         ));
     }
     if !definition

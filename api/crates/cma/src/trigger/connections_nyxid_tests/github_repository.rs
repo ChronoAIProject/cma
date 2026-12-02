@@ -61,6 +61,14 @@ impl GithubRepositoryFixture {
         *self.provider.state.github_proxy_scopes.lock().unwrap() = Some(scope.into());
     }
 
+    pub(crate) fn provider_reads(&self) -> usize {
+        let state = &self.provider.state;
+        state.service_reads.lock().unwrap().len()
+            + state.catalog_reads.lock().unwrap().len()
+            + state.credential_reads.lock().unwrap().len()
+            + state.github_proxy_reads.lock().unwrap().len()
+    }
+
     pub(crate) fn broker(&self) -> Arc<crate::trigger::CmaServiceConnectionBroker> {
         Arc::new(
             crate::trigger::CmaServiceConnectionBroker::with_fixture_provider(broker(

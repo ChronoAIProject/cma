@@ -82,7 +82,10 @@ impl LedgerCollectionStore for MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let filter = parent_filter(sandbox, expected_sandbox_revision)?;
+        let filter = super::account_erasure::sandbox_claims::without_claim(parent_filter(
+            sandbox,
+            expected_sandbox_revision,
+        )?);
         let document = self
             .sandboxes
             .find_one(crate::store::work_schema::query(filter.clone()))

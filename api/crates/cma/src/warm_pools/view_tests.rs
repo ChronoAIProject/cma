@@ -191,6 +191,7 @@ fn absent_retiring_pool_shows_zero_only_with_clean_applied_revision_and_provider
         Some(layer1_public::rest::admin::warm_pools::WarmPoolFailure {
             phase: "retirement".into(),
             reason: "provider_barrier".into(),
+            subreason: None,
             observed_at_ms: 1,
             retry_after_ms: 15_001,
         });
@@ -356,6 +357,7 @@ fn pending_retirement_deferrals_stay_pending_instead_of_unavailable_or_drained()
             Some(layer1_public::rest::admin::warm_pools::WarmPoolFailure {
                 phase: failure.phase.into(),
                 reason: failure.reason.into(),
+                subreason: None,
                 observed_at_ms: 1,
                 retry_after_ms: 15_001,
             });
@@ -370,4 +372,117 @@ fn pending_retirement_deferrals_stay_pending_instead_of_unavailable_or_drained()
             );
         }
     }
+}
+
+#[test]
+fn inventory_marks_superseded_standard_default_size_not_current_and_keeps_custom_size_current() {
+    let mut current_default = target();
+    current_default.id = "std-current-default".into();
+    current_default.plan.spec.image = super::deployment_image(current_default.plan.spec.image.uri);
+    current_default.plan.spec.cpu_millis = 2000;
+    current_default.plan.spec.memory_mib = 8192;
+    current_default.requested.cpu_millis = 2000;
+    current_default.requested.memory_mib = 8192;
+    current_default.plan.config_sha256 = "a".repeat(64);
+    current_default.activated_at = Some(mongodb::bson::DateTime::from_millis(10));
+    current_default.agent_plan_activated_at = Some(mongodb::bson::DateTime::from_millis(20));
+
+    let planner = super::resize::Planner::default();
+    let image = current_default.plan.spec.image.uri.clone();
+    let service = super::resize::deployment(
+        Arc::new(super::resize::Targets::default()),
+        planner.clone(),
+        &image,
+        None,
+    );
+    let base_spec = current_default.plan.spec.clone();
+    let plan_for = |cpu_millis: u32, memory_mib: u32| {
+        let mut spec = base_spec.clone();
+        spec.cpu_millis = cpu_millis;
+        spec.memory_mib = memory_mib;
+        layer3_adapter::agent_sandbox::NativePoolControl::plan(&planner, &spec).unwrap()
+    };
+    current_default.plan = plan_for(2000, 8192);
+    let current_binding = super::resize::Planner::binding(&current_default.plan);
+    current_default.binding = Some(current_binding.clone());
+
+    let mut old_default = current_default.clone();
+    old_default.id = "std-old-default".into();
+    old_default.plan = plan_for(1000, 4096);
+    old_default.requested.cpu_millis = 1000;
+    old_default.requested.memory_mib = 4096;
+    old_default.binding = Some(super::resize::Planner::binding(&old_default.plan));
+    old_default.agent_plan_activated_at = Some(mongodb::bson::DateTime::from_millis(10));
+
+    let mut legacy_default = old_default.clone();
+    legacy_default.id = "std-legacy-default".into();
+    legacy_default.plan = plan_for(1000, 2048);
+    legacy_default.requested.memory_mib = 2048;
+    legacy_default.binding = Some(super::resize::Planner::binding(&legacy_default.plan));
+    legacy_default.agent_plan_activated_at = None;
+
+    let mut custom_size = current_default.clone();
+    custom_size.id = "std-custom-size".into();
+    custom_size.plan = plan_for(4000, 16384);
+    custom_size.requested.cpu_millis = 4000;
+    custom_size.requested.memory_mib = 16384;
+    custom_size.binding = Some(super::resize::Planner::binding(&custom_size.plan));
+    custom_size.activated_at = None;
+    custom_size.agent_plan_activated_at = None;
+
+    let live = vec![
+        NativePoolStatus {
+            binding: current_binding,
+            desired_replicas: current_default.target_replicas,
+            ready_replicas: 1,
+            observed: true,
+        },
+        NativePoolStatus {
+            binding: old_default.binding.clone().unwrap(),
+            desired_replicas: old_default.target_replicas,
+            ready_replicas: 1,
+            observed: true,
+        },
+        NativePoolStatus {
+            binding: legacy_default.binding.clone().unwrap(),
+            desired_replicas: legacy_default.target_replicas,
+            ready_replicas: 1,
+            observed: true,
+        },
+        NativePoolStatus {
+            binding: custom_size.binding.clone().unwrap(),
+            desired_replicas: custom_size.target_replicas,
+            ready_replicas: 1,
+            observed: true,
+        },
+    ];
+    let released = service.released_images();
+    let absent = std::collections::HashSet::new();
+    let inventory = service.inventory_view(
+        &released,
+        &[
+            old_default.clone(),
+            legacy_default.clone(),
+            custom_size.clone(),
+            current_default.clone(),
+        ],
+        &live,
+        true,
+        &absent,
+        [Some(current_default.plan.config_sha256.as_str()), None],
+    );
+    let current_flag = |id: &str| {
+        inventory
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .unwrap()
+            .current_runtime
+    };
+    assert_eq!(current_flag(&current_default.id), Some(true));
+    assert_eq!(current_flag(&custom_size.id), Some(true));
+    assert_eq!(current_flag(&old_default.id), Some(false));
+    assert_eq!(current_flag(&legacy_default.id), Some(false));
+    assert_eq!(inventory.claims, [Some(current_default.id.clone()), None]);
+    assert_eq!(inventory.capacity_pools, [Some(current_default.id), None]);
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
@@ -79,6 +79,7 @@ export function TreeRow({
   onAction,
 }: TreeRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuId = useId();
   const actionTarget = actionTargetLabel ?? label;
   const menuItems: MenuEntry[] = actions.map((action) => ({
     id: action.id,
@@ -193,6 +194,7 @@ export function TreeRow({
       )}
       {actions.length === 0 ? null : (
         <Menu
+          id={menuId}
           open={menuOpen}
           align="end"
           items={menuItems}
@@ -214,6 +216,7 @@ export function TreeRow({
               title={`Options for ${label}`}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
+              aria-controls={menuOpen ? menuId : undefined}
               onClick={() => {
                 setMenuOpen((open) => !open);
               }}

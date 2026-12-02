@@ -8,6 +8,75 @@ use layer2_core::{resource_access::CallerContext, Caller};
 
 type LifecycleCall = (String, String, String, Option<String>);
 
+struct RestartPort;
+
+#[async_trait]
+impl layer2_core::sandbox::AgentRestartControl for RestartPort {
+    async fn restart(
+        &self,
+        _: &Caller,
+        _: &AgentId,
+        _: &str,
+    ) -> Result<
+        layer2_core::sandbox::store::AgentRestartAcceptance,
+        layer2_core::sandbox::AgentServiceError,
+    > {
+        panic!("Agent detail must not admit a Restart")
+    }
+}
+
+#[tokio::test]
+async fn agent_detail_advertises_restart_for_an_interrupted_first_message() {
+    use layer2_core::sandbox::FirstMessageRecord;
+
+    let fixture = fixture().await;
+    let mut interrupted = seeded_agent("agt_interrupted_first", AgentStatus::Stopped, 5, None);
+    let mut first =
+        FirstMessageRecord::new(&interrupted.creation_key, "first prompt", NOW).unwrap();
+    first.fence_dispatch_for(3, 3, 1, NOW.into()).unwrap();
+    first.mark_write_confirmed(NOW.into()).unwrap();
+    interrupted.conversation.first_message = Some(first);
+    insert_agent(
+        &fixture.store,
+        interrupted.clone(),
+        vec![
+            AgentLogKind::TurnStarted {
+                turn_sequence: 3,
+                origin_key: None,
+                model: None,
+            },
+            AgentLogKind::TurnInterrupted { turn_sequence: 3 },
+            AgentLogKind::Stopped {
+                reason: "owner".into(),
+            },
+        ],
+    )
+    .await;
+    let mut queued = seeded_agent("agt_queued_first", AgentStatus::Stopped, 2, None);
+    queued.conversation.first_message =
+        Some(FirstMessageRecord::new(&queued.creation_key, "queued prompt", NOW).unwrap());
+    insert_agent(&fixture.store, queued.clone(), vec![]).await;
+
+    let router = agent_router(
+        fixture
+            .state
+            .with_owner_agent_restart(Arc::new(RestartPort)),
+    );
+    for (agent, expected) in [(interrupted, Some(&Value::Bool(true))), (queued, None)] {
+        let path = format!("/api/v1/agents/{}", agent.id);
+        let (status, detail) =
+            json_response(&router, request(Method::GET, &path, OWNER, None, None)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(detail.get("restart_available"), expected);
+        let stored = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(stored.status, AgentStatus::Stopped);
+        assert_eq!(
+            stored.conversation.first_message,
+            agent.conversation.first_message
+        );
+    }
+}
+
 #[test]
 fn lifecycle_title_mode_preserves_explicit_intent_and_legacy_serialization() {
     let legacy = json!({"name":"New task", "machine_included":false});

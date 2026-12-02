@@ -82,6 +82,15 @@ pub(in crate::sandbox::agent_worker) fn cleanup_failure(
     }
 }
 
+pub(in crate::sandbox::agent_worker) fn receiver_close_failure(
+    mut failure: WorkerFailure,
+) -> WorkerFailure {
+    if failure.retryable && failure.retry_kind == WorkRetryFailure::Transient {
+        failure.class = crate::sandbox::work_retry::CLOSE_RECEIVER_UNAVAILABLE;
+    }
+    failure
+}
+
 pub(in crate::sandbox::agent_worker) fn skill_failure(
     error: AgentSkillResolutionError,
 ) -> WorkerFailure {

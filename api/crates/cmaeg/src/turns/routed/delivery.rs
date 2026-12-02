@@ -8,7 +8,6 @@ use super::{
     delivery_receipts::answer_response_id,
     delivery_state::{DeliveryCheckpoint, DeliveryStatus},
     dispatcher::{admission_error, current_target},
-    storage,
     tool_reply_gate::{CancelReply, ReplyGate},
     tool_reply_store::{Admission, ReplyStore},
     Authority, CustomCheckpoint, ExecutionError, Journal, Lease, Phase, RoutedToolReplies,
@@ -133,7 +132,7 @@ impl RoutedDelivery {
         if !super::replay_frame::shape_matches(frame) {
             return Err(ExecutionError::Invalid);
         }
-        let effect_hash = bounded_effect_hash(&effect)?;
+        let effect_hash = super::replay_frame::bounded_effect_hash(&effect)?;
         let answer_response_id = answer_response_id(frame, &effect);
         let custom_effect = effect_for(&body, frame, &effect)?;
         if custom_effect.is_some() && !self.coordinator.supports_custom_stream() {
@@ -185,9 +184,8 @@ impl RoutedDelivery {
                     && custom_effect.is_none()
                 {
                     status = self
-                        .recover_automatic_receipt(&plan, target, lease, &frame_operation)
-                        .await?
-                        .unwrap_or(status);
+                        .reconcile_automatic_receipt(&plan, target, lease, &frame_operation)
+                        .await?;
                 }
                 match &status {
                     DeliveryStatus::Settled { receipt } if status.settled() => {
@@ -413,7 +411,7 @@ impl RoutedDelivery {
                         *message,
                         reply_gate,
                         destination,
-                        answer_response_id.map(str::to_owned),
+                        super::delivery_receipts::reply_source(frame, answer_response_id),
                     );
                     let result = scope
                         .run("automatic_reply", tokio::time::timeout(SEND_WINDOW, send))
@@ -432,14 +430,20 @@ impl RoutedDelivery {
                 }
             }
         };
-        if !super::live_scope::receipt(self.record_receipt(
-            lease,
-            operation,
-            automatic.as_deref(),
-            receipt.as_ref(),
-            dispatch,
-        ))
-        .await?
+        if !self
+            .persist_frame_receipt(
+                lease,
+                &crate::telemetry::external_outcome::Scope {
+                    stage: crate::telemetry::external_outcome::Stage::Delivery,
+                    operation,
+                    target: &target.id,
+                    admitted_at: plan.admitted_at,
+                },
+                automatic.as_deref(),
+                receipt.as_ref(),
+                dispatch,
+            )
+            .await?
         {
             return Ok(FrameDelivery::Unknown);
         }
@@ -490,11 +494,4 @@ impl RoutedDelivery {
             .status = status;
         self.journal.commit(lease, next).await
     }
-}
-fn bounded_effect_hash(effect: &ReplayEffect) -> Result<String, ExecutionError> {
-    let bytes = storage::bytes(effect)?;
-    if bytes.len() > 256 * 1024 {
-        return Err(ExecutionError::Invalid);
-    }
-    Ok(storage::hash(&bytes))
 }

@@ -178,7 +178,7 @@ function SessionSettingsForm({
     ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)} · ${permissionLabel(saved.permission_mode)}`
     : undefined;
   const compactSummary = saved
-    ? `${summaryModel.match(/\(([^)]+)\)/)?.[1] ?? summaryModel} · ${effortLabel(saved.reasoning_effort)}`
+    ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)}`
     : undefined;
   const settingsTooltip = saved
     ? `${summaryModel} · ${effortLabel(saved.reasoning_effort)} reasoning · ${permissionLabel(saved.permission_mode)}`
@@ -240,8 +240,9 @@ function SessionSettingsForm({
       <div className="agent-settings__status">
         {changed && !intent && !pending ? (
           <p role="status">
-            Unapplied changes to{' '}
-            {changedFields.map((field) => settingsFieldLabels[field]).join(', ')}.
+            {draft?.model === ''
+              ? 'Choose a model to apply these settings.'
+              : `Unapplied changes to ${changedFields.map((field) => settingsFieldLabels[field]).join(', ')}.`}
           </p>
         ) : null}
         {editor.pending ? (

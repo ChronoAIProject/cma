@@ -8,6 +8,7 @@ pub(crate) fn for_tag(tag: &str) -> Option<WireOperation> {
         "read_agent_file" => WireOperation::ReadAgentFile,
         "write_agent_file" => WireOperation::WriteAgentFile,
         "delete_agent_file" => WireOperation::DeleteAgentFile,
+        "rename_agent_file" => WireOperation::RenameAgentFile,
         "upload_agent_attachment" => WireOperation::UploadAgentAttachment,
         "cache_skill_archive" => WireOperation::CacheSkillArchive,
         "runtime_status" => WireOperation::RuntimeStatus,

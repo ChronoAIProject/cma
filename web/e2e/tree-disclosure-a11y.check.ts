@@ -373,11 +373,17 @@ for (const viewport of [
         exact: true,
       });
       await expect(agentOptions).toHaveAttribute('aria-expanded', 'false');
+      await expect(agentOptions).not.toHaveAttribute('aria-controls');
       await agentOptions.click();
       await expect(agentOptions).toHaveAttribute('aria-expanded', 'true');
-      await expect(page.getByRole('menu', { name: 'Actions for Gamma live task' })).toBeVisible();
+      const agentMenu = page.getByRole('menu', { name: 'Actions for Gamma live task' });
+      await expect(agentMenu).toBeVisible();
+      const agentMenuId = await agentOptions.getAttribute('aria-controls');
+      expect(agentMenuId).toBeTruthy();
+      await expect(agentMenu).toHaveAttribute('id', agentMenuId!);
       await page.keyboard.press('Escape');
       await expect(agentOptions).toHaveAttribute('aria-expanded', 'false');
+      await expect(agentOptions).not.toHaveAttribute('aria-controls');
       await expect(agentOptions).toBeFocused();
 
       // Nested Sandbox disclosure (level 1)

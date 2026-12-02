@@ -147,7 +147,6 @@ impl Worker {
     pub fn start(
         config: &NativeDiscordConfig,
         selection: super::selection::Selection,
-        thread_metadata: bool,
         records: RecordClient,
         keys: Arc<MasterKeyRing>,
         ingress: IngressState,
@@ -179,15 +178,9 @@ impl Worker {
                 .with_rich_content(config.rich_content_enabled)
                 .with_forwards(config.forwards_enabled)
                 .with_quoted_context(routing.quoted_context_enabled)
-                .with_thread_metadata(thread_metadata)
-                .with_reactions(
-                    crate::config::discord_reactions_from_env()
-                        .map_err(|_| GatewayError::InvalidConfiguration)?,
-                )
-                .with_message_events(
-                    crate::config::discord_message_events_from_env()
-                        .map_err(|_| GatewayError::InvalidConfiguration)?,
-                )
+                .with_thread_metadata(true)
+                .with_reactions(true)
+                .with_message_events(true)
                 .with_components(ingress.clone()),
             activity: ingress.activity.clone(),
         });
@@ -383,7 +376,6 @@ mod tests {
             assert!(Worker::start(
                 &config,
                 super::super::selection::Selection::new(&config),
-                false,
                 RecordClient::new("http://127.0.0.1:1", "no-network-fixture").unwrap(),
                 f.fixture.store.keys.clone(),
                 f.state.clone(),

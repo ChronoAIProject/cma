@@ -95,7 +95,7 @@ impl ProfileRevisions {
             )?;
             let profile: EventWorkerProfile =
                 serde_json::from_value(revision.profile.clone()).map_err(|_| invalid())?;
-            profile.validate()?;
+            profile.validate_retained()?;
             if profile.digest() != revision.profile_digest {
                 return Err(invalid());
             }

@@ -280,4 +280,170 @@ mod tests {
         assert_eq!(diag.deferral_subreason, "native_already_cleaned");
         assert!(diag.native_cleaned);
     }
+
+    #[test]
+    fn deferred_unsettled_preserves_reason_and_all_ten_bounded_subreasons_without_pii() {
+        let (base, target, image) = upgraded();
+        let mut other = target.clone();
+        other.id = "pool-c".into();
+        other.plan.config_sha256 = "c".repeat(64);
+        other.plan.spec.image.uri = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
+        if let Some(binding) = other.binding.as_mut() {
+            binding.config_sha256 = other.plan.config_sha256.clone();
+            binding.spec.image.uri = other.plan.spec.image.uri.clone();
+            binding.name = "pool-c".into();
+            binding.uid = "pool-uid-c".into();
+        }
+        let assert_fenced = |sandbox: &Sandbox, pool: &PoolTarget, expected: &'static str| {
+            let diag = record_blocked_for_drain(sandbox, pool, &mut NativePoolDrain::default())
+                .unwrap()
+                .unwrap_or_else(|| panic!("expected deferral for subreason={expected}"));
+            assert_eq!(diag.deferral_subreason, expected);
+            let RetirementScan::Blocked(failure) = deferred_unsettled(pool, diag) else {
+                panic!("expected RetirementScan::Blocked");
+            };
+            assert_eq!(failure.phase, "retirement");
+            assert_eq!(failure.reason, "sandbox_unsettled");
+            assert_eq!(failure.subreason, Some(expected));
+            assert!(!failure.message.contains(sandbox.id.as_str()));
+        };
+
+        // Retiring with `native.claim == None && !native.cleaned` MUST stay fenced (`missing_claim`).
+        let mut retiring_missing_claim = base.clone();
+        retiring_missing_claim.status = SandboxStatus::Retiring;
+        retiring_missing_claim.runtime = None;
+        {
+            let home = retiring_missing_claim.lifecycle.home.as_mut().unwrap();
+            home.receipt = None;
+            let native = home.native_pool.as_mut().unwrap();
+            native.claim = None;
+            native.cleanup = None;
+            native.cleaned = false;
+        }
+        retiring_missing_claim.validate().unwrap();
+        assert!(matches!(
+            owned_home(&retiring_missing_claim, &target, &image).unwrap(),
+            Owned::Blocked
+        ));
+        assert_fenced(&retiring_missing_claim, &target, "missing_claim");
+
+        // Provisioning & Installing with `home.native_pool == None` MUST stay fenced (`no_native_pool`).
+        for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
+            let mut pre_select = active_sandbox("pre-select");
+            pre_select.status = status;
+            pre_select.runtime = None;
+            assert!(matches!(
+                owned_home(&pre_select, &target, &image).unwrap(),
+                Owned::Blocked
+            ));
+            assert_fenced(&pre_select, &target, "no_native_pool");
+        }
+
+        // Remaining bounded subreasons:
+        let mut unassigned = base.clone();
+        unassigned.status = SandboxStatus::Failed;
+        unassigned.runtime = None;
+        unassigned.lifecycle.home.as_mut().unwrap().receipt = None;
+        unassigned
+            .lifecycle
+            .home
+            .as_mut()
+            .unwrap()
+            .native_pool
+            .as_mut()
+            .unwrap()
+            .claim
+            .as_mut()
+            .unwrap()
+            .sandbox_name = None;
+        assert_fenced(&unassigned, &target, "unassigned_claim");
+
+        let mut cleaning = base.clone();
+        cleaning.status = SandboxStatus::Retiring;
+        cleaning.runtime = None;
+        {
+            let native = cleaning
+                .lifecycle
+                .home
+                .as_mut()
+                .unwrap()
+                .native_pool
+                .as_mut()
+                .unwrap();
+            native.cleanup = Some(layer3_adapter::agent_sandbox::NativePoolCleanup {
+                request: native.request.clone(),
+                claim: native.claim.clone(),
+                members: vec![],
+            });
+            native.cleaned = false;
+        }
+        assert_fenced(&cleaning, &target, "cleanup_in_progress");
+
+        let mut superseded = active_sandbox("superseded");
+        superseded.lifecycle.superseded_homes = vec![layer2_core::sandbox::SandboxSupersededHome {
+            restore_id: "restore-1".into(),
+            home: base.lifecycle.home.clone().unwrap(),
+            home_identity: "id-1".into(),
+            source_generation: 1,
+            superseded_at: "2026-11-30T00:00:00Z".into(),
+        }];
+        assert_fenced(&superseded, &target, "superseded_home_retained");
+
+        let mut prov = base.clone();
+        prov.status = SandboxStatus::Provisioning;
+        let mut unbound = target.clone();
+        unbound.binding = None;
+        assert_fenced(&prov, &unbound, "target_unbound");
+
+        let mut mismatched = target.clone();
+        mismatched.binding.as_mut().unwrap().uid = "other-uid".into();
+        assert_fenced(&prov, &mismatched, "binding_mismatch");
+
+        let mut active_other = base.clone();
+        active_other.lifecycle.runtime_update =
+            Some(layer2_core::sandbox::SandboxRuntimeUpdateState {
+                checked_at: "2026-11-30T00:00:00Z".into(),
+                observed_version: other.plan.spec.image.uri.clone(),
+                request: Some(layer2_core::sandbox::SandboxRuntimeUpdateRequest {
+                    target_version: other.plan.spec.image.uri.clone(),
+                    requested_at: "2026-11-30T00:00:00Z".into(),
+                    automatic: false,
+                    started_at: Some("2026-11-30T00:01:00Z".into()),
+                    completed_at: None,
+                    failure: None,
+                    retained_transition: None,
+                }),
+            });
+        assert_fenced(&active_other, &other, "other_pool_reference");
+
+        let mut cleaned_rt = base;
+        cleaned_rt.status = SandboxStatus::Retiring;
+        cleaned_rt
+            .lifecycle
+            .home
+            .as_mut()
+            .unwrap()
+            .native_pool
+            .as_mut()
+            .unwrap()
+            .cleaned = true;
+        assert_fenced(&cleaned_rt, &target, "native_already_cleaned");
+
+        let mut bad_claim = prov;
+        bad_claim.lifecycle.home.as_mut().unwrap().receipt = None;
+        bad_claim
+            .lifecycle
+            .home
+            .as_mut()
+            .unwrap()
+            .native_pool
+            .as_mut()
+            .unwrap()
+            .claim
+            .as_mut()
+            .unwrap()
+            .request
+            .runtime_generation = 99;
+        assert_fenced(&bad_claim, &target, "claim_request_mismatch");
+    }
 }

@@ -1,7 +1,8 @@
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PoolFailure {
     pub(crate) phase: &'static str,
     pub(crate) reason: &'static str,
+    pub(crate) subreason: Option<&'static str>,
     pub(crate) message: &'static str,
 }
 
@@ -28,6 +29,20 @@ impl PoolFailure {
         Self {
             phase: "retirement",
             reason,
+            subreason: None,
+            message,
+        }
+    }
+
+    pub(crate) const fn retirement_with_subreason(
+        reason: &'static str,
+        subreason: &'static str,
+        message: &'static str,
+    ) -> Self {
+        Self {
+            phase: "retirement",
+            reason,
+            subreason: Some(subreason),
             message,
         }
     }
@@ -36,6 +51,7 @@ impl PoolFailure {
         Self {
             phase: "reconciliation",
             reason,
+            subreason: None,
             message,
         }
     }
@@ -97,6 +113,7 @@ pub(super) fn provider_error(
     let failure = detail.map_or(fallback, |message| PoolFailure {
         phase: fallback.phase,
         reason: category,
+        subreason: None,
         message,
     });
     report(target, operation, failure.reason, category);

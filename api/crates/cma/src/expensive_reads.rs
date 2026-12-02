@@ -29,6 +29,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) struct ReadBudget {
     retain_frames: bool,
+    policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     slots: Arc<Semaphore>,
     observations: Arc<Semaphore>,
     reports: Arc<Semaphore>,
@@ -40,12 +41,22 @@ impl ReadBudget {
     pub(crate) fn new(retain_frames: bool) -> Arc<Self> {
         Arc::new(Self {
             retain_frames,
+            policy: None,
             slots: Arc::new(Semaphore::new(CONCURRENT_READS)),
             observations: Arc::new(Semaphore::new(2)),
             reports: Arc::new(Semaphore::new(2)),
             response_bytes: RESPONSE_BYTES,
             timeout: READ_TIMEOUT,
         })
+    }
+    pub(crate) fn with_policy(
+        mut self: Arc<Self>,
+        policy: Arc<cma_runtime_policy::SnapshotCell>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure before sharing")
+            .policy = Some(policy);
+        self
     }
 }
 
@@ -57,6 +68,15 @@ pub(crate) async fn enforce(
     let Some(lane) = lanes::classify(&request) else {
         return next.run(request).await;
     };
+    let retain_frames = budget
+        .policy
+        .as_deref()
+        .map_or(budget.retain_frames, |policy| {
+            crate::runtime_policy::enabled(
+                policy,
+                cma_runtime_policy::RuntimeSwitchKey::ReadFrameBudget,
+            )
+        });
     let slots = match lane {
         Lane::Bulk => &budget.slots,
         Lane::Observation => &budget.observations,
@@ -111,7 +131,7 @@ pub(crate) async fn enforce(
     let Ok(Ok((parts, bytes))) = result else {
         return private(HttpProblem::RequestBudgetUnavailable.into_response());
     };
-    let body = retained::body(bytes, permit, budget.retain_frames);
+    let body = retained::body(bytes, permit, retain_frames);
     Response::from_parts(parts, body)
 }
 

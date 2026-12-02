@@ -66,6 +66,9 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
                         && receipt.sha256 == format!("{:x}", Sha256::digest(bytes))
                 })
         }
+        (RequestFrame::RenameAgentFile(request), ResponseFrame::RenameAgentFile(receipt)) => {
+            receipt.path == request.path && receipt.new_path == request.new_path
+        }
         (RequestFrame::DeleteAgentFile(request), ResponseFrame::DeleteAgentFile(receipt)) => {
             receipt.path == request.path
         }

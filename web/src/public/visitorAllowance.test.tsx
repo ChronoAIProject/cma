@@ -151,7 +151,11 @@ describe.each([false, true])('credential recovery: %s', (recovery) => {
       .mockResolvedValue(PUBLIC_RECORD);
     const first = mount(client);
     if (recovery) await recover(first);
-    expect(await screen.findByRole('alert')).toHaveTextContent(genericRefusal);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      error instanceof ApiError && error.code === 'rate_limited'
+        ? 'Too many requests in a short time. Wait a moment, then try again. Your previous choices are saved.'
+        : genericRefusal,
+    );
     expect(readIntent(path)).toEqual(intent);
     first.unmount();
     const second = mount(client);

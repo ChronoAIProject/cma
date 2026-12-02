@@ -27,7 +27,6 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<crate::AgentAttachmentReceipt> {
         self.upload_attachment(handle, request, content).await
     }
-
     async fn list_agent_files(
         &self,
         handle: &RuntimeHandle,
@@ -35,7 +34,6 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<crate::AgentFileListReceipt> {
         self.list_files(handle, request).await
     }
-
     async fn read_agent_file(
         &self,
         handle: &RuntimeHandle,
@@ -43,7 +41,6 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<crate::AgentFileReadReceipt> {
         self.read_file(handle, request).await
     }
-
     async fn write_agent_file(
         &self,
         handle: &RuntimeHandle,
@@ -52,6 +49,13 @@ impl SandboxAdapter for HostedAdapter {
         self.write_file(handle, request).await
     }
 
+    async fn rename_agent_file(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::AgentFileRenameRequest,
+    ) -> Result<crate::AgentFileRenameReceipt> {
+        self.rename_file(handle, request).await
+    }
     async fn delete_agent_file(
         &self,
         handle: &RuntimeHandle,
@@ -59,7 +63,6 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<crate::AgentFileDeleteReceipt> {
         self.delete_file(handle, request).await
     }
-
     async fn reserve_home_request(
         &self,
         runtime: &RuntimeProvisionRequest,
@@ -459,7 +462,6 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<CheckpointReceipt> {
         self.checkpoint_exact(handle, request).await
     }
-
     async fn checkpoint_for_teardown(
         &self,
         handle: &RuntimeHandle,
@@ -468,7 +470,6 @@ impl SandboxAdapter for HostedAdapter {
         self.checkpoint_hold(handle, request, checkpoint::HoldPurpose::Capture)
             .await
     }
-
     async fn verify_checkpoint_hold(
         &self,
         handle: &RuntimeHandle,
@@ -477,7 +478,6 @@ impl SandboxAdapter for HostedAdapter {
         self.checkpoint_hold(handle, request, checkpoint::HoldPurpose::VerifyPublished)
             .await
     }
-
     async fn resume_checkpoint_writers(
         &self,
         handle: &RuntimeHandle,
@@ -485,7 +485,6 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<CheckpointWriterResumeReceipt> {
         self.resume_checkpoint_writers_exact(handle, request).await
     }
-
     async fn restore(&self, handle: &RuntimeHandle, request: &RestoreRequest) -> Result<()> {
         self.restore_checkpoint(handle, request).await
     }

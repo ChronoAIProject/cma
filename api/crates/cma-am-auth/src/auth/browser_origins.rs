@@ -9,6 +9,17 @@ impl AuthState {
         &self.nyxid_public_url
     }
 
+    pub(super) fn model_credits_management_url(&self) -> Option<reqwest::Url> {
+        let origin = reqwest::Url::parse(&self.nyxid_public_url).ok()?;
+        if origin.scheme() != "https"
+            || origin.path() != "/"
+            || origin.origin().ascii_serialization() != self.nyxid_public_url.trim_end_matches('/')
+        {
+            return None;
+        }
+        origin.join("/billing").ok()
+    }
+
     pub fn with_browser_origins(mut self: Arc<Self>, origins: &[HeaderValue]) -> Arc<Self> {
         let state = Arc::get_mut(&mut self).expect("configure before sharing");
         for origin in origins {
@@ -61,6 +72,13 @@ impl AuthState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::persistence::MemoryAuthStore;
+    use axum::{body::Body, http::Request};
+    use layer1_public::AuthenticatedSubject;
+    use layer2_core::{
+        account_deletion::OwnerSessionAuthority, Authorization, Capability, SubjectId,
+    };
+    use tower::ServiceExt;
     fn auth() -> Arc<AuthState> {
         AuthState::in_memory(
             AuthMode::Provider {
@@ -72,6 +90,80 @@ mod tests {
             None,
         )
         .with_browser_origins(&[HeaderValue::from_static("https://old.example")])
+    }
+
+    #[tokio::test]
+    async fn personal_sessions_get_only_the_configured_https_billing_page() {
+        for (origin, authority, usable, expected) in [
+            ("https://identity.example.test", Some("caller"), true, true),
+            ("https://identity.example.test", Some("other"), true, false),
+            ("https://identity.example.test", None, true, false),
+            (
+                "https://identity.example.test",
+                Some("caller"),
+                false,
+                false,
+            ),
+            ("http://identity.example.test", Some("caller"), true, false),
+            (
+                "https://user@identity.example.test",
+                Some("caller"),
+                true,
+                false,
+            ),
+            (
+                "https://identity.example.test/redirect",
+                Some("caller"),
+                true,
+                false,
+            ),
+            (
+                "https://identity.example.test/?next=elsewhere",
+                Some("caller"),
+                true,
+                false,
+            ),
+        ] {
+            let state = AuthState::with_store_and_nyxid_public_url(
+                AuthMode::Provider {
+                    base_url: "https://authority.example.test".into(),
+                    client_id: "fixture-client".into(),
+                    client_secret: "fixture-client-secret".into(),
+                    public_url: "https://cma.example.test".into(),
+                },
+                None,
+                Arc::new(MemoryAuthStore::default()),
+                Some(origin.into()),
+            );
+            let mut request = Request::get("/auth/session").body(Body::empty()).unwrap();
+            request
+                .extensions_mut()
+                .insert(AuthenticatedSubject(SubjectId::new("caller")));
+            if usable {
+                request
+                    .extensions_mut()
+                    .insert(Authorization::new([Capability::UseOwnSandboxes]));
+            }
+            if let Some(authority) = authority {
+                request
+                    .extensions_mut()
+                    .insert(OwnerSessionAuthority::verified_personal(SubjectId::new(
+                        authority,
+                    )));
+            }
+            let response = crate::auth::router(state).oneshot(request).await.unwrap();
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 4_096)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                body.get("model_credits_management_url")
+                    .and_then(serde_json::Value::as_str),
+                expected.then_some("https://identity.example.test/billing"),
+                "{origin} {authority:?} {usable}",
+            );
+        }
     }
     #[test]
     fn browser_aliases_are_exact_and_never_allow_duplicate_origins() {

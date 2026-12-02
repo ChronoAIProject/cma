@@ -13,7 +13,7 @@ async fn live_fragments_before_broadcast_lag_precede_the_gap_and_later_fragments
                 &open.header.id,
                 open.header.runtime_generation.unwrap(),
                 &mut assembly,
-                AgentRuntimeUpdate::Said(
+                &AgentRuntimeUpdate::Said(
                     serde_json::from_value(serde_json::json!({
                         "sessionUpdate": "agent_message_chunk", "messageId": "later",
                         "content": {"type": "text", "text": "after lag"}

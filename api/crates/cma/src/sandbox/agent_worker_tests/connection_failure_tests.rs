@@ -107,7 +107,7 @@ async fn claimed_after_metadata() -> (Harness, Agent, Agent) {
             &claimed.id,
             claimed.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Said(layer3_adapter::SessionUpdate::AvailableCommandsUpdate(
+            &ConversationUpdate::Said(layer3_adapter::SessionUpdate::AvailableCommandsUpdate(
                 layer3_adapter::AvailableCommandsUpdate::new(vec![
                     layer3_adapter::AvailableCommand::new("review", "Review worktree"),
                 ]),

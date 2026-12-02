@@ -39,7 +39,8 @@ impl Agent {
         .then_some(turn)
     }
 
-    pub(crate) fn validate_owner_restart_preflight(
+    /// Check the retained Agent and Worktree state before proving Runtime closure.
+    pub fn validate_owner_restart_preflight(
         &self,
         worktree: &Worktree,
         at: String,

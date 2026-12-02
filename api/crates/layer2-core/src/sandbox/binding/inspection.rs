@@ -11,6 +11,7 @@ pub struct BindingConversationInspection {
     pub transport_conversation_id: String,
     pub agent_status: Option<AgentStatus>,
     pub profile_drift: Option<BindingProfileDrift>,
+    pub reset_refusal: Option<&'static str>,
 }
 
 /// Content-free comparison of an owned partition Agent with its assigned profile.
@@ -66,6 +67,17 @@ impl BindingService {
         id: &str,
         conversation_id: &str,
     ) -> Result<BindingConversationInspection, BindingError> {
+        self.inspect_conversation_with_reset_advice(caller, id, conversation_id, false)
+            .await
+    }
+
+    pub async fn inspect_conversation_with_reset_advice(
+        &self,
+        caller: &Caller,
+        id: &str,
+        conversation_id: &str,
+        reset_enabled: bool,
+    ) -> Result<BindingConversationInspection, BindingError> {
         if !super::model::valid_id(conversation_id, 8) {
             return Err(BindingError::InvalidRequest(
                 "invalid conversation identifier".into(),
@@ -83,10 +95,12 @@ impl BindingService {
         let incarnation = head.map_or(0, |h| h.incarnation);
         let conversation_id =
             head.map_or(conversation_id, |h| h.successor.conversation_id.as_str());
-        let conversation = self
+        let stored = self
             .store
             .binding_conversation(id, binding.generation, conversation_id)
-            .await?
+            .await?;
+        let has_mapping = stored.is_some();
+        let conversation = stored
             .or_else(|| head.map(|h| h.successor.clone()))
             .ok_or(BindingError::NotFound)?;
         conversation.validate().map_err(BindingError::Corrupt)?;
@@ -111,6 +125,23 @@ impl BindingService {
                 "conversation Agent ownership is inconsistent".into(),
             ));
         }
+        let reset_refusal = match self
+            .inspect_reset_eligibility(
+                &binding,
+                &conversation,
+                agent.as_ref(),
+                has_mapping,
+                reset_enabled,
+            )
+            .await
+        {
+            Ok(()) => None,
+            Err(BindingError::ResetRefused(reason)) => Some(reason),
+            Err(_) => {
+                tracing::warn!("partition reset eligibility could not be determined");
+                Some("partition_reset_eligibility_unknown")
+            }
+        };
         if self.read_for_retirement(caller, id).await? != binding {
             return Err(BindingError::Conflict);
         }
@@ -124,7 +155,36 @@ impl BindingService {
             conversation,
             agent_status: agent.map(|agent| agent.status),
             profile_drift,
+            reset_refusal,
         })
+    }
+
+    async fn inspect_reset_eligibility(
+        &self,
+        binding: &super::ProviderBinding,
+        conversation: &BindingConversation,
+        agent: Option<&Agent>,
+        has_mapping: bool,
+        reset_enabled: bool,
+    ) -> Result<(), BindingError> {
+        if !reset_enabled {
+            return Err(BindingError::ResetRefused("partition_reset_disabled"));
+        }
+        super::reset_binding_eligibility(binding)?;
+        if !has_mapping {
+            return Err(BindingError::ResetRefused(
+                "partition_reset_mapping_missing",
+            ));
+        }
+        let sandbox = self.store.get_sandbox(&binding.sandbox_id).await?;
+        let workspace = self.store.get_workspace(&binding.workspace_id).await?;
+        super::reset_eligibility(
+            binding,
+            conversation,
+            agent,
+            sandbox.as_ref(),
+            workspace.as_ref(),
+        )
     }
 }
 

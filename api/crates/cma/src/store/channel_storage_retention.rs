@@ -6,19 +6,25 @@ use mongodb::{
 
 /// Presence is enough to hold deletion, including malformed or null markers.
 /// Their absence alone is insufficient: retained allocation evidence also wins.
+const MARKERS: &[&str] = &[
+    "channel_creation",
+    "channel_provisioning",
+    "channel_home_provenance",
+    "channel_home_prepare_evidence",
+    "channel_retirement",
+    "channel_storage_retention",
+    "channel_history_seal",
+    "channel_retirement_finalization",
+];
+
 pub(super) fn has_marker(document: &Document) -> bool {
-    [
-        "channel_creation",
-        "channel_provisioning",
-        "channel_home_provenance",
-        "channel_home_prepare_evidence",
-        "channel_retirement",
-        "channel_storage_retention",
-        "channel_history_seal",
-        "channel_retirement_finalization",
-    ]
-    .iter()
-    .any(|field| document.contains_key(field))
+    MARKERS.iter().any(|field| document.contains_key(field))
+}
+
+pub(super) fn exclude_markers(filter: &mut Document) {
+    for field in MARKERS {
+        filter.insert(*field, doc! {"$exists": false});
+    }
 }
 
 pub(super) fn root_allocation_filter() -> Document {

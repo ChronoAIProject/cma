@@ -8,6 +8,8 @@ use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::{ConversationInput, ConversationInputSender, PromptResponse, TurnStopReason};
 use std::time::{Duration, SystemTime};
 
+#[path = "onboarding_first_message_tests/admission_race.rs"]
+mod admission_race;
 #[path = "onboarding_first_message_tests/fixture.rs"]
 mod fixture;
 #[path = "onboarding_first_message_tests/legacy.rs"]

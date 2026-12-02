@@ -128,6 +128,10 @@ pub(super) fn peer_live_request_id(headers: &HeaderMap) -> Option<uuid::Uuid> {
         .filter(|id| id.get_version_num() == 4)
 }
 
+pub(super) fn peer_live_request_hash(request_id: uuid::Uuid) -> String {
+    format!("{:x}", Sha256::digest(request_id.to_string()))
+}
+
 pub(super) fn record_peer_live_response(
     request_id: uuid::Uuid,
     side: &'static str,
@@ -143,7 +147,7 @@ pub(super) fn record_peer_live_response(
     tracing::info!(
         target: "cma::agent_manager::peer_live_admission",
         parent: None,
-        request_sha256 = %format!("{:x}", Sha256::digest(request_id.to_string())),
+        request_sha256 = %peer_live_request_hash(request_id),
         side,
         http_status = status.as_u16(),
         reason = reason.as_str(),
@@ -157,12 +161,8 @@ pub(super) fn peer_live_refusal(
     reason: Refusal,
     response: Response,
 ) -> Response {
-    if let Some(RelayDiagnostic {
-        surface: Surface::PeerLive(id),
-        ..
-    }) = diagnostic
-    {
-        record_peer_live_response(*id, "owner", response.status(), reason);
+    if let Some(id) = diagnostic.and_then(RelayDiagnostic::peer_live_id) {
+        record_peer_live_response(id, "owner", response.status(), reason);
     }
     response
 }
@@ -215,6 +215,13 @@ pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
 }
 
 impl RelayDiagnostic {
+    pub(super) fn peer_live_id(&self) -> Option<uuid::Uuid> {
+        match self.surface {
+            Surface::PeerLive(id) => Some(id),
+            _ => None,
+        }
+    }
+
     pub(super) fn from_request(request: &Request) -> Option<Self> {
         let (method, path) = (request.method(), request.uri().path());
         let surface =
@@ -247,6 +254,12 @@ impl RelayDiagnostic {
 
     pub(super) fn record(&self, reason: Refusal) {
         self.record_status(reason, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    pub(super) fn record_skills_authorization_unavailable(&self) {
+        if matches!(self.surface, Surface::Skills) {
+            self.record(Refusal::AuthorizationUnavailable);
+        }
     }
 
     pub(super) fn record_status(&self, reason: Refusal, status: StatusCode) {
@@ -314,7 +327,17 @@ impl RelayDiagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Write, sync::Mutex};
+    use crate::agent_manager::relay::public_access::{
+        fixture::{auth, context, fixture, router_with_policy},
+        PublicAuthorization, PublicRefusal, PublicRequest,
+    };
+    use layer2_core::sandbox::agent_filesystem::FileWriteTarget;
+    use std::{
+        io::Write,
+        sync::{atomic::Ordering, Mutex},
+    };
+    use tower::ServiceExt as _;
+    use tracing::instrument::WithSubscriber as _;
 
     #[derive(Clone, Default)]
     struct Log(Arc<Mutex<Vec<u8>>>);
@@ -330,26 +353,39 @@ mod tests {
         }
     }
 
+    impl Log {
+        fn dispatch(&self) -> tracing::Dispatch {
+            let output = self.clone();
+            tracing::Dispatch::new(
+                tracing_subscriber::fmt()
+                    .json()
+                    .with_current_span(false)
+                    .with_span_list(false)
+                    .without_time()
+                    .with_writer(move || output.clone())
+                    .finish(),
+            )
+        }
+
+        fn skills_events(&self) -> Vec<serde_json::Value> {
+            serde_json::Deserializer::from_slice(&self.0.lock().unwrap())
+                .into_iter::<serde_json::Value>()
+                .map(Result::unwrap)
+                .filter(|event| event["target"] == "cma::agent_manager::skills_relay")
+                .collect()
+        }
+    }
+
     #[test]
     fn skills_refusal_logs_opaque_correlation_and_typed_reason() {
         let log = Log::default();
-        let output = log.clone();
-        let dispatch = tracing::Dispatch::new(
-            tracing_subscriber::fmt()
-                .json()
-                .with_current_span(false)
-                .with_span_list(false)
-                .without_time()
-                .with_writer(move || output.clone())
-                .finish(),
-        );
         let request = Request::builder()
             .method(Method::HEAD)
             .uri("/api/v1/agents/agt-sensitive/skills")
             .body(axum::body::Body::empty())
             .unwrap();
 
-        tracing::dispatcher::with_default(&dispatch, || {
+        tracing::dispatcher::with_default(&log.dispatch(), || {
             let context = DiagnosticContext {
                 route: "GET /api/v1/agents/{id}/skills".into(),
                 request_hash: "opaque-request-hash".into(),
@@ -365,11 +401,7 @@ mod tests {
             });
         });
 
-        let records: Vec<serde_json::Value> = String::from_utf8(log.0.lock().unwrap().clone())
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+        let records = log.skills_events();
         assert_eq!(records.len(), 2);
         for event in &records {
             assert_eq!(event["target"], "cma::agent_manager::skills_relay");
@@ -387,5 +419,80 @@ mod tests {
         let serialized = serde_json::to_string(&records).unwrap();
         assert!(!serialized.contains("agt-sensitive"));
         assert!(!serialized.contains("synthetic-hop"));
+    }
+
+    struct RefusingAuthorizer(StatusCode);
+
+    #[async_trait::async_trait]
+    impl PublicAuthorization for RefusingAuthorizer {
+        async fn authorize(
+            &self,
+            request: PublicRequest<'_>,
+        ) -> Result<Option<FileWriteTarget>, PublicRefusal> {
+            assert_eq!(request.method, Method::GET);
+            assert!(request.uri.path().ends_with("/skills"));
+            Err(self.0.into())
+        }
+    }
+
+    #[tokio::test]
+    async fn routed_skills_authorization_logs_only_the_service_unavailable_refusal() {
+        let f = fixture(auth("owner"), "agt-public", "owner").await;
+        let log = Log::default();
+        for (status, problem, correlation) in [
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "resource_access_unavailable",
+                "opaque-unavailable-request",
+            ),
+            (
+                StatusCode::FORBIDDEN,
+                "resource_forbidden",
+                "opaque-forbidden-request",
+            ),
+        ] {
+            let (router, ownership) =
+                router_with_policy(&f, Arc::new(RefusingAuthorizer(status))).await;
+            let caller = context("owner");
+            let request = Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/agents/agt-public/skills")
+                .extension(layer1_public::AuthenticatedSubject(
+                    caller.caller.subject.clone(),
+                ))
+                .extension(caller)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let response = DiagnosticContext {
+                route: "GET /api/v1/agents/{id}/skills".into(),
+                request_hash: correlation.into(),
+                worker: "request",
+                phase: "request",
+            }
+            .scope(router.oneshot(request).with_subscriber(log.dispatch()))
+            .await
+            .unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(
+                response.headers()["content-type"],
+                "application/problem+json"
+            );
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["code"], problem);
+            assert_eq!(body["status"], status.as_u16());
+            assert_eq!(ownership.calls.load(Ordering::SeqCst), 0);
+        }
+
+        let records = log.skills_events();
+        assert_eq!(records.len(), 1);
+        let fields = &records[0]["fields"];
+        assert_eq!(fields["http_status"], 503);
+        assert_eq!(fields["reason"], "authorization_unavailable");
+        assert_eq!(fields["request_hash"], "opaque-unavailable-request");
+        assert!(!records[0].to_string().contains("agt-public"));
     }
 }

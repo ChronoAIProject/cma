@@ -21,6 +21,7 @@ impl OperatorError {
             | SandboxStoreError::SequenceConflict
             | SandboxStoreError::LimitReached { .. }
             | SandboxStoreError::SandboxNotReady
+            | SandboxStoreError::WorkspaceRemovalSandboxPaused
             | SandboxStoreError::WorkspaceNameConflict
             | SandboxStoreError::WorkspaceLimitReached { .. }
             | SandboxStoreError::WorkspaceHasLiveAgents

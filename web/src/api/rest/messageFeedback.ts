@@ -1,4 +1,4 @@
-import { ProtocolError } from '@cma/client';
+import { ApiError, ProtocolError } from '@cma/client';
 import type { CmaWebClient, MessageFeedback } from '../client';
 import { feedbackReasonsClient } from './feedbackReasons';
 
@@ -17,7 +17,8 @@ function feedback(value: unknown): value is MessageFeedback {
 async function request(path: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...init });
   if (!response.ok)
-    throw new Error(
+    throw new ApiError(
+      response.status,
       response.status === 401 || response.status === 403
         ? 'Message feedback is unavailable for this account.'
         : 'Message feedback could not be confirmed. Retry to check or save your vote.',

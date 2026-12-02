@@ -1,6 +1,6 @@
 import { Picker } from '../ui/Picker';
 import { Presence } from '../ui/Presence';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { TriggerDocument, TriggerEmbed, TriggerStatistics } from '@cma/client';
 import { Button } from '../ui/Button';
 import { IconEditOutline16, IconPlusOutline16, IconRefreshOutline16 } from '../ui/icons';
@@ -17,6 +17,10 @@ export function EmbedPanel({
   readonly document: TriggerDocument;
   readonly onManageSources: () => void;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
   const placements = document.placements.filter((placement) => placement.retired_at === undefined);
   const [placementId, setPlacementId] = useState(placements[0]?.id ?? '');
   const selectedId = placements.some((placement) => placement.id === placementId)
@@ -71,7 +75,9 @@ export function EmbedPanel({
   return (
     <section className="trigger-embed" aria-labelledby="trigger-embed-title">
       <div className="trigger-section-heading">
-        <h2 id="trigger-embed-title">Embed revision {document.revision_count}</h2>
+        <h2 id="trigger-embed-title" ref={heading} tabIndex={-1}>
+          Embed revision {document.revision_count}
+        </h2>
         <Button icon={<IconEditOutline16 />} onClick={onManageSources}>
           Source URLs
         </Button>

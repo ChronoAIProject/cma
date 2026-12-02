@@ -246,6 +246,12 @@
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 12px;
 }
+.usage-metric-detail > h2 {
+  overflow-wrap: anywhere;
+}
+.usage-receipt {
+  overflow-wrap: anywhere;
+}
 .usage-detail-identity {
   display: grid;
   gap: 8px;

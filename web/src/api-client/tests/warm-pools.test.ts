@@ -177,6 +177,52 @@ describe('native warm pool controls', () => {
     expect(() =>
       t.client.admin.resizeWarmPool(pool.id, { expected_revision: 0, target_replicas: 0 }),
     ).toThrow(ValidationError);
+    expect(() => t.client.admin.reconcileWarmPool(pool.id, { expected_revision: 0 })).toThrow(
+      ValidationError,
+    );
     expect(t.calls).toHaveLength(0);
+  });
+
+  it('queues reconcile retries with revision CAS and parses optional failure subreason', async () => {
+    const t = transport();
+    const withSubreason = {
+      ...pool,
+      reconciliation_failure: {
+        phase: 'retirement',
+        reason: 'spare_drain_pending',
+        subreason: 'attached_claim_pending',
+        observed_at_ms: 1_700_000_000_000,
+        retry_after_ms: 1_700_000_015_000,
+      },
+    };
+    t.answer(withSubreason, 202);
+    const queued = await t.client.admin.reconcileWarmPool(pool.id, { expected_revision: 1 });
+    expect(t.calls[0]!.url).toBe(
+      `https://cma.example.test/api/v1/admin/warm-pools/${pool.id}/reconcile`,
+    );
+    expect(t.calls[0]!.init.method).toBe('POST');
+    expect(JSON.parse(t.calls[0]!.init.body as string)).toEqual({ expected_revision: 1 });
+    expect(queued.reconciliation_failure?.subreason).toBe('attached_claim_pending');
+
+    t.answer({ ...pool, id: 'replacement' }, 202);
+    await expect(
+      t.client.admin.reconcileWarmPool(pool.id, { expected_revision: 1 }),
+    ).rejects.toBeInstanceOf(ProtocolError);
+
+    for (const bad of [null, 42, false, {}]) {
+      t.answer({
+        items: [
+          {
+            ...withSubreason,
+            reconciliation_failure: { ...withSubreason.reconciliation_failure, subreason: bad },
+          },
+        ],
+        default_image: 'next-image',
+        default_cpu_millis: 1000,
+        default_memory_mib: 1024,
+        available: true,
+      });
+      await expect(t.client.admin.listWarmPools()).rejects.toBeInstanceOf(ProtocolError);
+    }
   });
 });

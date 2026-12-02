@@ -401,40 +401,31 @@ describe('Responses v2 admitted stream recovery', () => {
     expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(frames);
   });
 
-  it.each([
-    { interval: 0, error: /replay request limit/, lastNotice: 32 },
-    { interval: 10_000, error: TimeoutError, lastNotice: 12 },
-  ])(
-    'bounds repeated one-frame replays with a $interval ms request latency',
-    async ({ interval, error, lastNotice }) => {
-      vi.useFakeTimers();
-      const t = harness();
-      const onRecovery = vi.fn();
-      const frames = events();
-      const delta = { ...frames[4]!, delta: 'x' };
-      let next = 4;
-      t.fetch.mockResolvedValueOnce(sse(wire(frames.slice(0, next))));
-      t.fetch.mockImplementation(async () => {
-        await new Promise<void>((resolve) => setTimeout(resolve, interval));
-        const sequence_number = next++;
-        return sse(wire([{ ...delta, sequence_number }]));
-      });
-      const outcome = t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery });
-      const assertion =
-        error instanceof RegExp
-          ? expect(outcome).rejects.toThrow(error)
-          : expect(outcome).rejects.toBeInstanceOf(error);
-      await vi.runAllTimersAsync();
-      await assertion;
+  it.each([0, 10_000])('caps progressing replays with %i ms request latency', async (interval) => {
+    vi.useFakeTimers();
+    const t = harness();
+    const onRecovery = vi.fn();
+    const frames = events();
+    const delta = { ...frames[4]!, delta: 'x' };
+    let next = 4;
+    t.fetch.mockResolvedValueOnce(sse(wire(frames.slice(0, next))));
+    t.fetch.mockImplementation(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, interval));
+      const sequence_number = next++;
+      return sse(wire([{ ...delta, sequence_number }]));
+    });
+    const outcome = t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery });
+    const assertion = expect(outcome).rejects.toThrow(/replay request limit/);
+    await vi.runAllTimersAsync();
+    await assertion;
 
-      expect(methods(t.fetch)).toEqual(['POST', ...Array<string>(lastNotice).fill('GET')]);
-      expect(onRecovery).toHaveBeenCalledTimes(lastNotice);
-      expect(onRecovery.mock.calls.at(-1)?.[0]).toMatchObject({
-        attempt: lastNotice,
-        startingAfter: 3 + lastNotice - 1,
-      });
-    },
-  );
+    expect(methods(t.fetch)).toEqual(['POST', ...Array<string>(32).fill('GET')]);
+    expect(onRecovery).toHaveBeenCalledTimes(32);
+    expect(onRecovery.mock.calls.at(-1)?.[0]).toMatchObject({
+      attempt: 32,
+      startingAfter: 34,
+    });
+  });
 
   it('stops recovery when the consumer refuses a replayed frame', async () => {
     const t = harness();
@@ -551,7 +542,106 @@ describe('Responses v2 admitted stream recovery', () => {
     expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(events().slice(0, 5));
   });
 
-  it('bounds the recovery body by the total deadline', async () => {
+  it('keeps an active replay open past 120 seconds and completes once', async () => {
+    vi.useFakeTimers();
+    const t = harness();
+    const frames = events();
+    const encoder = new TextEncoder();
+    let replay!: ReadableStreamDefaultController<Uint8Array>;
+    t.fetch.mockResolvedValueOnce(sse(wire(frames.slice(0, 2)))).mockResolvedValueOnce(
+      sse(
+        new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            replay = controller;
+          },
+        }),
+      ),
+    );
+    const outcome = t.client.responsesV2.create(request, { onEvent: t.onEvent });
+    const assertion = expect(outcome).resolves.toEqual(completed);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    replay.enqueue(encoder.encode(wire(frames.slice(2, 5))));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(frames.slice(0, 5));
+    setTimeout(() => {
+      replay.enqueue(encoder.encode(wire(frames.slice(5))));
+      replay.close();
+    }, 61_000);
+    await Promise.all([vi.advanceTimersByTimeAsync(61_000), assertion]);
+
+    expect(methods(t.fetch)).toEqual(['POST', 'GET']);
+    expect(String(t.fetch.mock.calls[1]![0])).toContain('starting_after=1');
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(frames);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('expires 120 seconds after the last acknowledgement even with heartbeats', async () => {
+    vi.useFakeTimers();
+    const t = harness();
+    const frames = events();
+    const encoder = new TextEncoder();
+    let replay!: ReadableStreamDefaultController<Uint8Array>;
+    t.fetch.mockResolvedValueOnce(prefix()).mockResolvedValueOnce(
+      sse(
+        new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            replay = controller;
+          },
+        }),
+      ),
+    );
+    const outcome = t.client.responsesV2.create(request, { onEvent: t.onEvent });
+    const finished = vi.fn();
+    const rejection = outcome.catch((error: unknown) => {
+      finished();
+      return error;
+    });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    replay.enqueue(encoder.encode(wire(frames.slice(5, 6))));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(finished).not.toHaveBeenCalled();
+    replay.enqueue(encoder.encode(': keepalive\n\n'));
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(finished).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(await rejection).toBeInstanceOf(TimeoutError);
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(frames.slice(0, 6));
+    expect(methods(t.fetch)).toEqual(['POST', 'GET']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not renew the deadline while the consumer is still acknowledging a frame', async () => {
+    vi.useFakeTimers();
+    const t = harness();
+    const frames = events();
+    const onEvent = vi.fn(async (event: { sequence_number: number }) => {
+      if (event.sequence_number === 5) await new Promise<void>(() => {});
+    });
+    t.fetch.mockResolvedValueOnce(prefix()).mockResolvedValueOnce(
+      sse(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            setTimeout(
+              () => controller.enqueue(new TextEncoder().encode(wire(frames.slice(5, 6)))),
+              60_000,
+            );
+          },
+        }),
+      ),
+    );
+    const outcome = t.client.responsesV2.create(request, { onEvent });
+    const rejected = outcome.catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await rejected).toBeInstanceOf(TimeoutError);
+    expect(onEvent.mock.calls.map(([event]) => event)).toEqual(frames.slice(0, 6));
+    expect(methods(t.fetch)).toEqual(['POST', 'GET']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('bounds a recovery body that delivers no frames', async () => {
     vi.useFakeTimers();
     const t = harness();
     t.fetch

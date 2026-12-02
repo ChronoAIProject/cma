@@ -1,0 +1,241 @@
+//! Runtime settings commands and persistence contract.
+
+use std::{collections::BTreeSet, time::Instant};
+
+use cma_runtime_policy::{
+    ContractError, Revision, RuntimeSwitchKey, SnapshotVersion, SwitchValues, ValidatedSnapshot,
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::SubjectId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasonCode {
+    Configure,
+    RestoreDefault,
+    Rollback,
+    Initialize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeId {
+    pub epoch: Uuid,
+    pub operation_id: Uuid,
+}
+
+impl ChangeId {
+    pub fn validate(self) -> Result<Self, SwitchFailure> {
+        if self.epoch.is_nil() || self.operation_id.is_nil() {
+            return Err(SwitchFailure::InvalidChange);
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeCommand {
+    pub expected_epoch: Uuid,
+    pub expected_revision: Revision,
+    pub operation_id: Uuid,
+    pub set: SwitchValues,
+    pub reset_keys: Vec<RuntimeSwitchKey>,
+    pub reason_code: ReasonCode,
+    pub issue_number: Option<u32>,
+}
+
+impl ChangeCommand {
+    pub fn id(&self) -> ChangeId {
+        ChangeId {
+            epoch: self.expected_epoch,
+            operation_id: self.operation_id,
+        }
+    }
+
+    /// Canonical order makes equivalent reset lists replay the same operation.
+    pub fn validate(mut self) -> Result<Self, SwitchFailure> {
+        self.id().validate()?;
+        let reset: BTreeSet<_> = self.reset_keys.iter().copied().collect();
+        if (self.set.is_empty() && reset.is_empty())
+            || reset.len() != self.reset_keys.len()
+            || reset.iter().any(|&key| self.set.get(key).is_some())
+            || self.reason_code == ReasonCode::Initialize
+            || self.issue_number == Some(0)
+        {
+            return Err(SwitchFailure::InvalidChange);
+        }
+        self.reset_keys.sort_unstable();
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizedChange {
+    command: ChangeCommand,
+    actor: SubjectId,
+}
+
+impl AuthorizedChange {
+    pub fn command(&self) -> &ChangeCommand {
+        &self.command
+    }
+    pub fn actor(&self) -> &SubjectId {
+        &self.actor
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredSwitches {
+    pub version: SnapshotVersion,
+    pub overrides: SwitchValues,
+}
+
+impl StoredSwitches {
+    pub fn snapshot(&self) -> Result<ValidatedSnapshot, ContractError> {
+        ValidatedSnapshot::from_overrides(self.version.clone(), &self.overrides)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BooleanDiff {
+    pub key: RuntimeSwitchKey,
+    pub before_override: Option<bool>,
+    pub after_override: Option<bool>,
+    pub before_effective: bool,
+    pub after_effective: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeReceipt {
+    pub id: ChangeId,
+    pub version: SnapshotVersion,
+    pub actor: SubjectId,
+    pub committed_at_ms: i64,
+    pub reason_code: ReasonCode,
+    pub issue_number: Option<u32>,
+    pub diff: Vec<BooleanDiff>,
+}
+
+pub struct ChangeResult {
+    pub receipt: ChangeReceipt,
+    /// Present when the store has a newly confirmed snapshot to install.
+    /// A replay can still return its durable receipt after a later change.
+    pub installation: Option<ConfirmedSwitches>,
+}
+
+pub struct ConfirmedSwitches {
+    pub snapshot: ValidatedSnapshot,
+    pub observed_since: Instant,
+}
+
+pub const MAX_HISTORY_PAGE: u32 = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SwitchFailure {
+    #[error("forbidden")]
+    Forbidden,
+    #[error("invalid runtime switch change")]
+    InvalidChange,
+    #[error("runtime switch editing is disabled")]
+    WritesDisabled,
+    #[error("runtime switch source is not initialized")]
+    Uninitialized,
+    #[error("runtime switch data or storage schema is incompatible")]
+    Malformed,
+    #[error("runtime switch storage is temporarily unavailable")]
+    Unavailable,
+    #[error("runtime switch version changed")]
+    VersionConflict,
+    #[error("operation ID already recorded a different request")]
+    OperationConflict,
+    #[error("the runtime switch change is not yet confirmed")]
+    Unknown(ChangeId),
+}
+
+#[async_trait::async_trait]
+pub trait RuntimeSwitchStore: Send + Sync {
+    async fn read(&self) -> Result<StoredSwitches, SwitchFailure>;
+    async fn change(&self, change: AuthorizedChange) -> Result<ChangeResult, SwitchFailure>;
+    async fn receipt(&self, id: ChangeId) -> Result<Option<ChangeReceipt>, SwitchFailure>;
+    async fn history(
+        &self,
+        epoch: Uuid,
+        after: Revision,
+        limit: u32,
+    ) -> Result<Vec<ChangeReceipt>, SwitchFailure>;
+}
+
+mod service;
+pub use service::{RuntimeSwitchService, SwitchStatus};
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod memory;
+
+#[cfg(test)]
+mod tests;
+
+impl AuthorizedChange {
+    pub fn request_digest(&self) -> Result<String, SwitchFailure> {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(&(&self.actor, &self.command))
+            .map_err(|_| SwitchFailure::InvalidChange)?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+
+    pub fn apply(
+        &self,
+        mut stored: StoredSwitches,
+        committed_at_ms: i64,
+    ) -> Result<(StoredSwitches, ChangeReceipt), SwitchFailure> {
+        stored
+            .version
+            .validate()
+            .map_err(|_| SwitchFailure::Malformed)?;
+        let command = self.command();
+        if stored.version.epoch != command.expected_epoch
+            || stored.version.revision != command.expected_revision
+        {
+            return Err(SwitchFailure::VersionConflict);
+        }
+        stored.version.revision = stored
+            .version
+            .revision
+            .next()
+            .ok_or(SwitchFailure::VersionConflict)?;
+        let mut diff: Vec<_> = command
+            .set
+            .iter()
+            .map(|(key, value)| (key, Some(value)))
+            .chain(command.reset_keys.iter().map(|&key| (key, None)))
+            .map(|(key, after_override)| {
+                let before_override = stored.overrides.get(key);
+                match after_override {
+                    Some(value) => stored.overrides.insert(key, value),
+                    None => stored.overrides.remove(key),
+                }
+                BooleanDiff {
+                    key,
+                    before_override,
+                    after_override,
+                    before_effective: before_override.unwrap_or(key.spec().default),
+                    after_effective: after_override.unwrap_or(key.spec().default),
+                }
+            })
+            .collect();
+        diff.sort_by_key(|entry| entry.key);
+        let receipt = ChangeReceipt {
+            id: command.id(),
+            version: stored.version.clone(),
+            actor: self.actor.clone(),
+            committed_at_ms,
+            reason_code: command.reason_code,
+            issue_number: command.issue_number,
+            diff,
+        };
+        Ok((stored, receipt))
+    }
+}

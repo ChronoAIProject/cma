@@ -4,8 +4,51 @@ use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, ReceiverSettlementFailure,
 };
 use sha2::{Digest, Sha256};
+use std::{cell::Cell, future::Future};
 
 pub const TARGET: &str = "receiver_ownership";
+
+tokio::task_local! {
+    static ACQUISITION_REFUSAL: Cell<Option<&'static str>>;
+}
+
+pub(super) fn acquisition_refused(reason: &'static str) {
+    let _ = ACQUISITION_REFUSAL.try_with(|refusal| refusal.set(Some(reason)));
+}
+
+pub(super) async fn trace_acquisition<T>(
+    token: &OwnershipToken,
+    request_sha256: &str,
+    acquire: impl Future<Output = T>,
+) -> T {
+    ACQUISITION_REFUSAL
+        .scope(Cell::new(None), async {
+            let result = acquire.await;
+            if let Some(reason) = ACQUISITION_REFUSAL.with(Cell::get) {
+                let fields = Correlation::new(&token.agent_id, None, &token.instance_id);
+                with_root(|| {
+                    tracing::info!(target: TARGET, parent: None,
+                        agent_sha256 = %fields.agent_sha256, instance_sha256 = %fields.instance_sha256,
+                        epoch = token.epoch, protocol = token.protocol, request_sha256,
+                        stage = "peer_live_local_acquire", reason,
+                        "Agent peer live local authority acquisition refused");
+                });
+            }
+            result
+        })
+        .await
+}
+
+pub(super) fn challenge_lease_applied(token: &OwnershipToken, applied: bool) {
+    let fields = Correlation::new(&token.agent_id, None, &token.instance_id);
+    with_root(|| {
+        tracing::info!(target: TARGET, parent: None,
+            agent_sha256 = %fields.agent_sha256, instance_sha256 = %fields.instance_sha256,
+            epoch = token.epoch, protocol = token.protocol, stage = "challenge_lease_local_apply",
+            outcome = if applied { "applied" } else { "rejected" },
+            "Agent receiver challenge lease local apply finished");
+    });
+}
 
 pub(super) enum Event {
     First(OwnershipFailure),

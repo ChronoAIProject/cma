@@ -3,7 +3,6 @@ import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
 import { homeFilePath, type FileChange } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import { saveAgentDownload } from '../saveDelivery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   PREVIEW_BYTES,
@@ -14,27 +13,23 @@ import {
   type AgentFilesClient,
 } from '../../api/agentFiles';
 import { useFileAccessState } from './fileAccessState';
-import { FileCreateForm, fileNameIssue } from './FileCreateForm';
-import {
-  FileExplorerAlerts,
-  FileExplorerFrame,
-  FileLocation,
-  UploadRecoveryAlert,
-} from './FileExplorerFrame';
-import { FileToolbar } from './FileToolbar';
+import { fileNameIssue } from './FileCreateForm';
+import { FileExplorerControls } from './FileExplorerControls';
+import { FileExplorerFrame, FileLocation, UploadRecoveryAlert } from './FileExplorerFrame';
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { ImagePreview } from './ImagePreview';
-import { useDownloadInterruption } from './useDownloadInterruption';
+import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
+import { FILE_RENAMED_NOTICE, useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
-
 export function FileExplorer({
   client,
   agentId,
   viewerId,
   readOnly,
+  renameEnabled = false,
   onClose,
   onAccessChanged,
   beginDownload,
@@ -57,6 +52,7 @@ export function FileExplorer({
   readonly agentId: string;
   readonly viewerId?: string;
   readonly readOnly: boolean;
+  readonly renameEnabled?: boolean;
   readonly onClose: () => void;
   readonly onAccessChanged?: (downloadMessage?: string) => void;
   readonly beginDownload?: () => (message: string) => void;
@@ -82,7 +78,6 @@ export function FileExplorer({
   const [draft, setDraft] = useState<string>();
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [downloading, setDownloading] = useState(false);
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
   const [create, setCreate] = useState<'file' | 'directory'>();
@@ -126,6 +121,7 @@ export function FileExplorer({
   const {
     denied,
     error,
+    renameRefreshPath,
     blockReason,
     blocked,
     setError,
@@ -138,16 +134,14 @@ export function FileExplorer({
     onDenied: handleDenied,
     onRuntimeUnavailable: dismissInteractive,
   });
-  const beginInterruptionNotice = useDownloadInterruption(setError, beginDownload);
   const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
   const imageMime = selected && imageType(selected.name);
   const imageSource =
     largeImage ??
     (imageMime && content ? `data:${imageMime};base64,${content.content_base64}` : undefined);
   const closeImage = () => setImageView('returned');
-
   const load = useCallback(
-    async (path: string, signal: AbortSignal) => {
+    async (path: string, signal: AbortSignal, reason?: 'rename') => {
       if (signal.aborted) return false;
       setLoading((value) => new Set([...value, path]));
       try {
@@ -158,7 +152,7 @@ export function FileExplorer({
         }
         return !signal.aborted;
       } catch (cause) {
-        if (!signal.aborted) markListingFailure(path, cause);
+        if (!signal.aborted) markListingFailure(path, cause, reason === 'rename');
         return false;
       } finally {
         if (!signal.aborted)
@@ -189,10 +183,10 @@ export function FileExplorer({
     };
   }, [load, active, initialRoot, navigationMemory]);
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || (notice === FILE_RENAMED_NOTICE && renameRefreshPath !== undefined)) return;
     const timer = setTimeout(() => setNotice(undefined), 4000);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, renameRefreshPath]);
   const navigateDirectory = (path: string, root = false) =>
     navigate(path, root, lifetime.current?.signal, directories.has(path), load);
   const guardDraft = (action: () => void) => {
@@ -276,24 +270,15 @@ export function FileExplorer({
       await load(pending.file.path.split('/').slice(0, -1).join('/'), signal);
     });
   };
-  const download = () => {
-    if (!selected) return;
-    const file = selected;
-    void run(async (signal) => {
-      const finishInterruption = beginInterruptionNotice(signal);
-      setDownloading(true);
-      setNotice(undefined);
-      try {
-        const blob = await client.download(agentId, file.path, { signal });
-        signal.throwIfAborted();
-        markRuntimeReady();
-        saveAgentDownload(blob, file.name);
-      } finally {
-        finishInterruption();
-        setDownloading(false);
-      }
-    }, true);
-  };
+  const { download, downloading } = useFileDownload({
+    client,
+    agentId,
+    run,
+    markRuntimeReady,
+    setNotice,
+    setError,
+    beginDownload,
+  });
   const remove = (path: string, folder: boolean) => {
     if (blocked) return;
     setConfirm({
@@ -344,6 +329,16 @@ export function FileExplorer({
       setNotice(folder ? 'Folder created.' : 'File created.');
     });
   };
+  const { rename, selectedRowRef, selectedNameRef } = useFileRename({
+    renameFile: renameEnabled && !blocked ? client.rename : undefined,
+    agentId,
+    run,
+    load,
+    openFile,
+    setNotice,
+    busy,
+    selectedPath: selected?.path,
+  });
   const uploadFiles = (files: readonly File[]) => {
     if (blocked || !files.length) return;
     touch();
@@ -389,56 +384,62 @@ export function FileExplorer({
         onError={failure}
         onSelect={(file) => guardDraft(() => void openFile(file))}
       />
-      <FileToolbar
-        hidden={hidden}
-        onHidden={setHidden}
-        busy={busy}
-        blockReason={blockReason}
-        denied={denied}
-        onRefresh={() => {
-          const signal = lifetime.current?.signal;
-          if (signal) void load(directory, signal);
+      <FileExplorerControls
+        toolbar={{
+          hidden,
+          onHidden: setHidden,
+          busy,
+          blockReason,
+          denied,
+          onRefresh: () => {
+            const signal = lifetime.current?.signal;
+            const path = renameRefreshPath ?? directory;
+            if (signal) void load(path, signal, path === renameRefreshPath ? 'rename' : undefined);
+          },
+          onCreate: (kind) =>
+            guardDraft(() => {
+              setCreate(kind);
+              setName('');
+            }),
+          onUpload: uploadFiles,
         }}
-        onCreate={(kind) =>
-          guardDraft(() => {
-            setCreate(kind);
-            setName('');
-          })
+        alerts={{
+          error,
+          renameRefreshFailed: renameRefreshPath !== undefined,
+          notice,
+          downloading,
+          confirm: confirm?.text,
+          onDismissError: () => setError(undefined),
+          onDismissNotice: () => setNotice(undefined),
+          onCancel: () => setConfirm(undefined),
+          onConfirm: () => {
+            setConfirm(undefined);
+            confirm?.action(selected);
+          },
+        }}
+        creation={
+          create && !blocked
+            ? {
+                kind: create,
+                name,
+                busy,
+                onName: setName,
+                onCancel: () => setCreate(undefined),
+                onCreate: createFile,
+              }
+            : undefined
         }
-        onUpload={uploadFiles}
-      />
-      <FileExplorerAlerts
-        error={error}
-        notice={notice}
-        downloading={downloading}
-        confirm={confirm?.text}
-        onDismissError={() => setError(undefined)}
-        onDismissNotice={() => setNotice(undefined)}
-        onCancel={() => setConfirm(undefined)}
-        onConfirm={() => {
-          setConfirm(undefined);
-          confirm?.action(selected);
-        }}
-      />
-      {recovery && !busy && !blocked ? (
-        <UploadRecoveryAlert
-          directory={recovery.directory}
-          onCheck={() =>
-            void run((signal) => navigate(recovery.directory, true, signal, false, load))
-          }
-          onDismiss={() => dismissRecovery(recovery.id)}
-        />
-      ) : null}
-      {create && !blocked ? (
-        <FileCreateForm
-          kind={create}
-          name={name}
-          busy={busy}
-          onName={setName}
-          onCancel={() => setCreate(undefined)}
-          onCreate={createFile}
-        />
-      ) : null}
+      >
+        {recovery && !busy && !blocked ? (
+          <UploadRecoveryAlert
+            directory={recovery.directory}
+            onCheck={() =>
+              void run((signal) => navigate(recovery.directory, true, signal, false, load))
+            }
+            onDismiss={() => dismissRecovery(recovery.id)}
+          />
+        ) : null}
+      </FileExplorerControls>
       <div
         className="agent-files__layout"
         onDragOver={(event) => {
@@ -459,6 +460,7 @@ export function FileExplorer({
           changes={changes}
           hidden={hidden}
           selected={selected?.path}
+          selectedRowRef={selectedRowRef}
           disabled={busy || denied}
           onRoot={() => void navigateDirectory('', true)}
           onFile={(file) => guardDraft(() => void openFile(file))}
@@ -476,13 +478,11 @@ export function FileExplorer({
           onExpandImage={() => setImageView('expanded')}
           onDraft={setDraft}
           onSave={save}
-          onReload={() => {
-            if (selected) guardDraft(() => void openFile(selected));
-          }}
-          onDownload={download}
-          onDelete={() => {
-            if (selected) remove(selected.path, false);
-          }}
+          onReload={() => selected && guardDraft(() => void openFile(selected))}
+          onDownload={() => selected && download(selected)}
+          onDelete={() => selected && remove(selected.path, false)}
+          onRename={rename}
+          selectedNameRef={rename ? selectedNameRef : undefined}
         />
       </div>
       <FileLocation

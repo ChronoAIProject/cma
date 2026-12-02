@@ -18,6 +18,19 @@ pub(super) fn reconcile_interval_ms(target: &PoolTarget, failure: Option<PoolFai
     }
 }
 
+fn failure_document(failure: PoolFailure, observed: i64, retry: i64) -> Document {
+    let mut document = doc! {
+        "phase": failure.phase,
+        "reason": failure.reason,
+        "observed_at_ms": observed,
+        "retry_after_ms": retry,
+    };
+    if let Some(subreason) = failure.subreason {
+        document.insert("subreason", subreason);
+    }
+    document
+}
+
 impl MongoNativeWarmPools {
     pub(super) async fn finish_attempt(
         &self,
@@ -31,10 +44,9 @@ impl MongoNativeWarmPools {
             "lease_until": DateTime::from_millis(0),
             "reconcile_after": DateTime::from_millis(retry),
             "error": failure.map_or(mongodb::bson::Bson::Null, |failure| failure.message.into()),
-            "reconciliation_failure": failure.map_or(mongodb::bson::Bson::Null, |failure| doc! {
-                "phase": failure.phase, "reason": failure.reason,
-                "observed_at_ms": observed, "retry_after_ms": retry,
-            }.into()),
+            "reconciliation_failure": failure.map_or(mongodb::bson::Bson::Null, |failure| {
+                failure_document(failure, observed, retry).into()
+            }),
         };
         let mut update = doc! {};
         if failure.is_none() {
@@ -100,5 +112,29 @@ mod tests {
             reconcile_interval_ms(&target, Some(pending)),
             DEFAULT_RECONCILE_INTERVAL_MS
         );
+    }
+
+    #[test]
+    fn failure_document_persists_subreason_only_when_present() {
+        let plain = PoolFailure::retirement("spare_drain_pending", "waiting for drain");
+        let plain_doc = failure_document(plain, 100, 15_100);
+        assert!(!plain_doc.contains_key("subreason"));
+        let decoded_plain: layer1_public::rest::admin::warm_pools::WarmPoolFailure =
+            mongodb::bson::deserialize_from_document(plain_doc).unwrap();
+        assert_eq!(decoded_plain.reason, "spare_drain_pending");
+        assert_eq!(decoded_plain.subreason, None);
+
+        let detailed = PoolFailure::retirement_with_subreason(
+            "sandbox_unsettled",
+            "missing_claim",
+            "waiting for claim",
+        );
+        let detailed_doc = failure_document(detailed, 200, 15_200);
+        assert_eq!(detailed_doc.get_str("reason").unwrap(), "sandbox_unsettled");
+        assert_eq!(detailed_doc.get_str("subreason").unwrap(), "missing_claim");
+        let decoded_detailed: layer1_public::rest::admin::warm_pools::WarmPoolFailure =
+            mongodb::bson::deserialize_from_document(detailed_doc).unwrap();
+        assert_eq!(decoded_detailed.reason, "sandbox_unsettled");
+        assert_eq!(decoded_detailed.subreason.as_deref(), Some("missing_claim"));
     }
 }
