@@ -1,5 +1,8 @@
+use super::credential_fixture::BlockingCredentials;
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::WorkspaceStore as _;
+use layer2_core::sandbox::{WorkspaceOrigin, WorkspaceStatus};
 use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
@@ -50,14 +53,7 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     assert_eq!(bootstrap.request.credential.custody_generation, Some(1));
     // Layer 4's proxy_is_absent_during_install_and_binds_after_credential
     // observes the ordering inside the actual v4 receiver.
-    assert_eq!(
-        harness.actions.snapshot(),
-        [
-            "mint:1",
-            "workspace:0:wkp_worker_0",
-            "workspace:1:wkp_worker_1",
-        ]
-    );
+    assert_eq!(harness.actions.snapshot(), ["mint:1"]);
     let binding = active.runtime.as_ref().unwrap();
     let runtime = harness
         .backend
@@ -77,10 +73,85 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         .await
         .unwrap();
     assert_eq!(events[0].kind, SandboxEventKind::Created);
-    assert_cold_workspace_publication_order(
-        &events,
-        &bootstrap.request.default_workspace.workspace_id,
+    let page = harness
+        .store
+        .list_workspaces(&created.id, &PageRequest::default())
+        .await
+        .unwrap();
+    assert!(page.next.is_none());
+    assert_eq!(page.items.len(), 2);
+    let keys = layer2_core::DeterministicKeyTree::new(
+        created.id.as_str(),
+        &admitted.op_id,
+        admitted.originating_fence(),
     );
+    let default_id = format!("wks_{}", keys.supervisor_operation_key("default-workspace"));
+    let additional_id = format!(
+        "wks_{}",
+        keys.supervisor_operation_key("profile-workspace-1")
+    );
+    assert_eq!(bootstrap.request.default_workspace.workspace_id, default_id);
+    let find_workspace = |id: &str| {
+        page.items
+            .iter()
+            .find(|workspace| workspace.id.as_str() == id)
+            .expect("published profile Workspace")
+    };
+    let default = find_workspace(default_id.as_str());
+    let additional = find_workspace(additional_id.as_str());
+    for (index, workspace) in [(0, default), (1, additional)] {
+        let profile = &created.profile.content.workspace_profiles[usize::from(index)];
+        assert_eq!(workspace.sandbox_id, created.id);
+        assert_eq!(workspace.owner, created.owner);
+        assert_eq!(workspace.profile.id, profile.id);
+        assert_eq!(workspace.profile.revision, profile.revision);
+        assert_eq!(workspace.origin, WorkspaceOrigin::SandboxProfile { index });
+    }
+    assert_eq!(default.status, WorkspaceStatus::Ready);
+    assert_eq!(additional.status, WorkspaceStatus::Preparing);
+    let pending = additional.operation_lease().unwrap();
+    assert_eq!(pending.op_kind, MajorOpKind::CreateWorkspace);
+    assert_eq!(pending.phase, OpExecPhase::Executing);
+
+    let mut published = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                SandboxEventKind::WorkspaceCreated { .. }
+                    | SandboxEventKind::WorkspaceReady { .. }
+                    | SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Provisioning,
+                        to: SandboxStatus::Active,
+                    }
+            )
+        })
+        .map(|event| &event.kind);
+    assert_eq!(
+        published.next(),
+        Some(&SandboxEventKind::WorkspaceCreated {
+            workspace_id: default.id.clone()
+        })
+    );
+    assert!(matches!(
+        published.next(),
+        Some(SandboxEventKind::WorkspaceReady { workspace_id, resolved_commit })
+            if workspace_id == &default.id && !resolved_commit.is_empty()
+    ));
+    assert_eq!(
+        published.next(),
+        Some(&SandboxEventKind::WorkspaceCreated {
+            workspace_id: additional.id.clone()
+        })
+    );
+    assert_eq!(
+        published.next(),
+        Some(&SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Provisioning,
+            to: SandboxStatus::Active,
+        }),
+    );
+    assert!(published.next().is_none());
 }
 
 pub(super) fn assert_cold_workspace_publication_order(
@@ -339,23 +410,35 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
     )
     .supervisor_operation_key("bootstrap");
     let now = start_time(&created);
-    harness.run(&created.id, now).await;
-    let mut installing = harness.stored(&created.id).await;
-    let revision = installing.revision;
-    installing.runtime.as_mut().unwrap().runtime_version =
-        CodexSandboxSpec::default().deployment.image.uri;
-    installing.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, installing.clone())
+    let blocked = BlockingCredentials::new(harness.credentials.clone());
+    let original = harness.worker_with("worker-a", blocked.clone(), Duration::from_secs(60));
+    let id = created.id.clone();
+    let attempt = tokio::spawn(async move { original.run_one(&id, now).await });
+    tokio::time::timeout(Duration::from_secs(2), blocked.entered.notified())
         .await
-        .unwrap();
+        .expect("original Create entered credential issuance");
+    let installing = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let stored = harness.stored(&created.id).await;
+            if stored.runtime.is_some() {
+                break stored;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("original Create persisted the exact runtime before Bootstrap");
+    assert!(harness.backend.bootstrap_requests().is_empty());
+    attempt.abort();
+    assert!(attempt.await.unwrap_err().is_cancelled());
     let expected_runtime = installing.runtime.as_ref().unwrap().runtime_id.clone();
+    let lease = installing.in_flight_operation().unwrap();
+    assert_eq!(lease.op_id, admitted.op_id);
+    let takeover_at = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(lease.lease_until_ms).unwrap());
 
-    let restarted: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::with_backend(
-        harness.backend.clone(),
-        CodexSandboxSpec::default(),
-    ));
+    let restarted: Arc<dyn SandboxAdapter> =
+        Arc::new(harness.adapter_with_hosted_backend(Arc::new(harness.backend.clone())));
     crate::sandbox::reconciliation::SandboxReconciler::new(
         harness.store.clone(),
         restarted.clone(),
@@ -366,7 +449,7 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
     .await
     .unwrap();
     let worker = harness.worker_with_adapter("restarted-worker", restarted);
-    assert!(worker.run_one(&created.id, now).await.unwrap());
+    assert!(worker.run_one(&created.id, takeover_at).await.unwrap());
 
     let installed = harness.stored(&created.id).await;
     assert_eq!(installed.status, SandboxStatus::Active);
@@ -382,6 +465,7 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
     };
     assert_eq!(handle.as_str(), expected_runtime);
     assert_eq!(bootstrap.request.rt_op_id, bootstrap_key.as_str());
+    assert!(bootstrap.authority_fence > lease.op_fence);
     assert_eq!(bootstrap.request.install.commands, ["touch installed"]);
     let provenance = bootstrap.provenance.as_ref().unwrap();
     assert_eq!(provenance.originating_fence, admitted.originating_fence());

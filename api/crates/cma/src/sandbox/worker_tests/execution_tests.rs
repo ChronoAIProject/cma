@@ -10,7 +10,7 @@ use layer3_adapter::wire::ResponseFrame;
 use layer3_adapter::RuntimeObservation;
 
 #[path = "execution_tests/b2_mongo_contracts.rs"]
-mod b2_mongo_contracts;
+pub(super) mod b2_mongo_contracts;
 
 #[derive(Clone)]
 struct LoseMutationReply {
@@ -74,10 +74,7 @@ fn lose_mutation_reply(harness: &mut Harness) -> Arc<AtomicBool> {
         inner: harness.backend.clone(),
         pending: pending.clone(),
     };
-    harness.adapter = Arc::new(CodexAdapter::with_backend(
-        backend,
-        CodexSandboxSpec::default(),
-    ));
+    harness.adapter = Arc::new(harness.adapter_with_hosted_backend(Arc::new(backend)));
     pending
 }
 
