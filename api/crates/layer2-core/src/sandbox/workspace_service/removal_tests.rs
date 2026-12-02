@@ -300,7 +300,7 @@ async fn remove_maps_rotating_and_checkpoint_capture_to_sandbox_not_ready() {
                 expires_at: "2026-10-05T00:00:00Z".into(),
                 grant_fingerprint: "a".repeat(64),
             });
-            parent.begin_checkpoint_capture(NOW.into()).unwrap();
+            crate::sandbox::checkpoint_capture::seed_historical_capture(&mut parent, NOW);
             parent.revision = 1;
         }
         let target = workspace(&parent, "wks_busy", "busy", WorkspaceStatus::Ready);
