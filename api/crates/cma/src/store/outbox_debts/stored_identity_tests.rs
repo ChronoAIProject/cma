@@ -29,12 +29,24 @@ fn supplemental(key_id: &str) -> Document {
         provider_identity: issuer,
         provider_key_id: key_id.into(),
     };
+    let target = mongodb::bson::serialize_to_document(&target).unwrap();
     doc! {
         "_id": &key, "debt_key": &key, "kind": CompensationDebtKind::CredentialRevoke.as_str(),
         "resource_kind": "sandbox", "resource_id": SANDBOX,
         "sandbox_id": SANDBOX, "owner_id": OWNER, "op_id": OP, "op_fence": 2_i64,
         "shard_id": i32::from(sandbox_shard_id(SANDBOX)), "source_guard": Bson::Null,
-        "payload": {"targets": [mongodb::bson::serialize_to_bson(&target).unwrap()]},
+        "payload": {"targets": [&target]},
+        "credential_issuance_authority": {
+            "owner_id": OWNER, "sandbox_id": SANDBOX,
+            "targets": [{
+                "target": &target,
+                "issuance": {
+                    "mint_op_id": "mint_00000000-0000-4000-8000-000000000037",
+                    "request_digest": "d".repeat(64),
+                    "generation": 2_i64,
+                },
+            }],
+        },
         "retirement_credential_supplement": identity,
         "status": "pending", "created_at_ms": 1_i64, "next_attempt_at_ms": 1_i64,
         "attempts": 0_i64,
