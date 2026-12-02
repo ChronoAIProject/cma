@@ -1,3 +1,5 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusTarget } from '../ui/focus';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -30,7 +32,7 @@ export function useComposerCommands(
     if (!open) return;
     replace(`${commandPrefix(command)} `);
     setSelected(undefined);
-    input.current?.focus();
+    focusTarget(input.current);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!open) return false;
@@ -139,11 +141,15 @@ function ComposerCommands({
         if (command) onChoose(command);
       }}
       empty={
-        <p className="composer-commands__empty" role="status">
-          {reported
-            ? 'No matching commands.'
-            : 'This session has not reported available commands yet.'}
-        </p>
+        <AsyncStatus
+          kind="empty"
+          className="composer-commands__empty"
+          message={
+            reported
+              ? 'No matching commands.'
+              : 'This session has not reported available commands yet.'
+          }
+        />
       }
       options={matches.map((command) => ({
         key: command.name,

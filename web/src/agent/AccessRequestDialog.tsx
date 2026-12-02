@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useMemo, useRef, useState } from 'react';
 import { useAgentAccessDecision } from '../data/agentAuxiliary/accessDecision';
 import { Alert } from '../ui/Alert';
@@ -104,10 +105,10 @@ function AccessRequestDialog({
   const [services, setServices] = useState<readonly string[]>(
     intent?.services ?? [...new Set([...REQUIRED_AGENT_SCOPES, ...granted, ...request.services])],
   );
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const active = useRef(false);
   const decision = useAgentAccessDecision();
+  const pending = decision.isPending;
   const [connected, setConnected] = useState(false);
   const [preparingConnections, setPreparingConnections] = useState(false);
   const [showGitHubConnections, setShowGitHubConnections] = useState(false);
@@ -181,7 +182,6 @@ function AccessRequestDialog({
       return;
     }
     active.current = true;
-    setPending(true);
     setError(undefined);
     try {
       const value = await decision.run(
@@ -231,7 +231,6 @@ function AccessRequestDialog({
       }
     } finally {
       active.current = false;
-      setPending(false);
     }
   };
   if (preparingConnections)
@@ -393,13 +392,13 @@ function AccessRequestDialog({
         </ul>
       )}
       {request.status === 'connecting' || request.status === 'applying' ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           {sandboxStatus === 'paused'
             ? 'The Sandbox is paused. Your approval is saved; CMA will notify the Agent after the Sandbox is running and the updated key is verified.'
             : sandboxStatus === 'pausing'
               ? 'Waiting for the Sandbox to finish pausing before continuing the access update.'
               : 'Verifying the updated Agent key in the runtime. The original Agent will be notified automatically after verification.'}
-        </p>
+        </AsyncStatus>
       ) : null}
       {request.status === 'failed' ? (
         <p role="alert">
@@ -412,7 +411,11 @@ function AccessRequestDialog({
       {connectionTargetId && connected && request.connection ? (
         <Button onClick={() => setConnected(false)}>Review service connections</Button>
       ) : null}
-      {preflight.checking ? <p role="status">Checking service connections…</p> : null}
+      {preflight.checking ? (
+        <AsyncStatus as="p" live="polite">
+          Checking service connections…
+        </AsyncStatus>
+      ) : null}
       {preflight.needsConnection ? (
         <>
           <p>Connect the selected services before approving access.</p>

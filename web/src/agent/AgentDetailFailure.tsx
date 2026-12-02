@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
@@ -19,7 +20,7 @@ export function AgentDetailFailure({
   const retrying = retryAt !== undefined;
   useDocumentTitle(undefined);
   useLayoutEffect(() => {
-    heading.current?.focus({ preventScroll: true });
+    focusTarget(heading.current, { preventScroll: true });
   }, [retrying]);
   return (
     <section className="agent-surface agent-surface--error">

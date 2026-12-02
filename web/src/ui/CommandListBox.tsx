@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from 'react';
-import { ListBox, ListBoxItem, SelectableCollectionContext } from 'react-aria-components';
+import { SelectableCollectionContext } from 'react-aria-components/Autocomplete';
+import { ListBox, ListBoxItem } from 'react-aria-components/ListBox';
 import { presenceAttributes } from './Presence';
 
 interface CommandOption {

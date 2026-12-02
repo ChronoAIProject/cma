@@ -1,6 +1,6 @@
 import { useInsertionEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Dialog, Modal as AriaModal, ModalOverlay } from 'react-aria-components';
+import { Dialog, Modal as AriaModal, ModalOverlay } from 'react-aria-components/Modal';
 import { Button } from './Button';
 import { IconCloseOutline16 } from './icons';
 import { useModalFocus } from './plate';
