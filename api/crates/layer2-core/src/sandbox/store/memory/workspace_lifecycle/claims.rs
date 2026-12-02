@@ -141,6 +141,8 @@ pub(super) fn check_memory_operation<'a>(
         || current.op_kind != lease.op_kind
         || current.phase != lease.phase
         || current.deadline_at_ms != lease.deadline_at_ms
+        || current.originating_fence() != lease.originating_fence()
+        || current.originating_fence() != effect.originating_fence
     {
         return Err(SandboxStoreError::Conflict);
     }
@@ -158,6 +160,9 @@ pub(super) fn memory_target(
         .ok_or(SandboxStoreError::NotFound)?;
     let target = WorkspaceEffectTarget::from_parent(workspace, actual)?;
     if actual.revision != parent.revision
+        || actual.status != parent.status
+        || actual.credential.key_generation != parent.credential.key_generation
+        || actual.operation_lease() != parent.operation_lease()
         || WorkspaceEffectTarget::from_parent(workspace, parent)? != target
     {
         return Err(SandboxStoreError::Conflict);

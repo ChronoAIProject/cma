@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::ids::WorkspaceId;
+use crate::ids::{WorkspaceId, WorktreeId};
 use crate::profiles::validate_workspace_name;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::workspace::SANDBOX_HOME;
@@ -15,6 +15,15 @@ use super::{
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
 pub type WorkspaceDuePage = (Vec<WorkspaceId>, Option<WorkspaceDueKey>);
+
+#[derive(Clone)]
+pub(super) struct MemoryAgentDeleteWitness {
+    pub(super) lease: ActiveOpLease,
+    pub(super) agent_revision: u64,
+    pub(super) worktree_id: WorktreeId,
+    pub(super) worktree_revision: u64,
+    pub(super) terminal_seq: u64,
+}
 
 impl WorkspaceEffectState {
     pub(super) fn admitted(

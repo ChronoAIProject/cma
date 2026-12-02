@@ -5,6 +5,202 @@ use crate::sandbox::store::workspace_worker::tests::{bind_home, workspace};
 use crate::WorkspaceProfileId;
 
 #[tokio::test]
+async fn workspace_removal_preempts_memory_create_once() {
+    use std::time::{Duration, SystemTime};
+
+    let store = InMemorySandboxStore::default();
+    let mut parent = sandbox();
+    bind_home(&mut parent);
+    parent.revision = 1;
+    let binding = parent.runtime.as_mut().unwrap();
+    binding.boot_id = Some("a".repeat(32));
+    binding.provision_generation = Some(1);
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let proposed = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_remove_preempt".into()),
+            revision: 1,
+        },
+    );
+    store.create_workspace(proposed.clone()).await.unwrap();
+    let now = SystemTime::now();
+    let at = crate::rfc3339_at(now);
+    let held = store
+        .claim_workspace_work(
+            &proposed.id,
+            "create-worker",
+            at.clone(),
+            crate::rfc3339_at(now + Duration::from_secs(15)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (create, _) = store.workspace_operation(&held).await.unwrap();
+    let removal = store
+        .begin_workspace_removal(&proposed.id, &proposed.owner, at.clone())
+        .await
+        .unwrap();
+    let lease = store.lock().workspace_effects[&removal.id].lease.clone();
+    assert_eq!(removal.status, WorkspaceStatus::Removing);
+    assert_eq!(lease.op_kind, MajorOpKind::RemoveWorkspace);
+    assert_eq!(lease.op_fence, create.op_fence + 1);
+    assert_ne!(lease.op_id, create.op_id);
+    assert_eq!(
+        store
+            .begin_workspace_removal(&proposed.id, &proposed.owner, at)
+            .await
+            .unwrap(),
+        removal
+    );
+    assert_eq!(store.lock().workspace_effects[&removal.id].lease, lease);
+    assert_eq!(
+        store
+            .pin_workspace_effect_target(&held, &create, &parent, &[])
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert!(store.lock().workspace_effects[&removal.id].target.is_none());
+}
+
+#[tokio::test]
+async fn workspace_removal_first_memory_pin_requires_a_live_deadline() {
+    use std::time::{Duration, SystemTime};
+
+    let store = InMemorySandboxStore::default();
+    let mut parent = sandbox();
+    bind_home(&mut parent);
+    parent.revision = 1;
+    let binding = parent.runtime.as_mut().unwrap();
+    binding.boot_id = Some("a".repeat(32));
+    binding.provision_generation = Some(1);
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let proposed = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_remove_pin_deadline".into()),
+            revision: 1,
+        },
+    );
+    store.create_workspace(proposed.clone()).await.unwrap();
+    let now = SystemTime::now();
+    let at = crate::rfc3339_at(now);
+    let removal = store
+        .begin_workspace_removal(&proposed.id, &proposed.owner, at.clone())
+        .await
+        .unwrap();
+    let claim = store
+        .claim_workspace_work(
+            &removal.id,
+            "remove-worker",
+            at,
+            crate::rfc3339_at(now + Duration::from_secs(15)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (live, _) = store.workspace_operation(&claim).await.unwrap();
+    store
+        .lock()
+        .workspace_effects
+        .get_mut(&removal.id)
+        .unwrap()
+        .lease
+        .deadline_at_ms = workspace_clock_ms().unwrap();
+    let (expired, _) = store.workspace_operation(&claim).await.unwrap();
+    assert_eq!(
+        store
+            .pin_workspace_effect_target(&claim, &expired, &parent, &[])
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert!(store.lock().workspace_effects[&removal.id].target.is_none());
+    store
+        .lock()
+        .workspace_effects
+        .get_mut(&removal.id)
+        .unwrap()
+        .lease
+        .deadline_at_ms = live.deadline_at_ms;
+    store
+        .pin_workspace_effect_target(&claim, &live, &parent, &[])
+        .await
+        .unwrap();
+    let pinned = store.lock().workspace_effects[&removal.id].target.clone();
+    assert!(pinned.is_some());
+    let changes: [fn(&mut Sandbox); 4] = [
+        |row| row.runtime.as_mut().unwrap().runtime_id = "other-runtime".into(),
+        |row| {
+            row.runtime.as_mut().unwrap().provision_generation = Some(2);
+            row.lifecycle.runtime_generation_high_water = 2;
+        },
+        |row| row.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32)),
+        |row| row.lifecycle.home = None,
+    ];
+    for change in changes {
+        let mut changed = parent.clone();
+        change(&mut changed);
+        assert_eq!(
+            store
+                .pin_workspace_effect_target(&claim, &live, &changed, &[])
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(store.lock().workspace_effects[&removal.id].target, pinned);
+    }
+
+    // An ambiguous Remove keeps the original runtime pin and effect key when
+    // the expired worker is replaced.
+    store
+        .lock()
+        .workspace_effects
+        .get_mut(&removal.id)
+        .unwrap()
+        .lease
+        .deadline_at_ms = workspace_clock_ms().unwrap();
+    let (expired, _) = store.workspace_operation(&claim).await.unwrap();
+    store
+        .fence_expired_workspace_effect(&claim, &expired)
+        .await
+        .unwrap();
+    let (rollback, original_fence) = store.workspace_operation(&claim).await.unwrap();
+    let takeover_at = operation_expiry(&rollback).unwrap();
+    let successor = store
+        .claim_workspace_work(
+            &removal.id,
+            "successor",
+            takeover_at,
+            crate::rfc3339_at(now + Duration::from_secs(15)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (successor_lease, successor_origin) = store.workspace_operation(&successor).await.unwrap();
+    assert_eq!(successor_lease.phase, OpExecPhase::FencingRollback);
+    assert_eq!(successor_lease.op_id, live.op_id);
+    assert!(successor_lease.op_fence > live.op_fence);
+    assert_eq!(successor_origin, original_fence);
+    assert_eq!(
+        successor_lease
+            .effect_keys(removal.id.as_str())
+            .supervisor_operation_key("remove-workspace"),
+        live.effect_keys(removal.id.as_str())
+            .supervisor_operation_key("remove-workspace")
+    );
+    assert_eq!(
+        store
+            .pin_workspace_effect_target(&claim, &rollback, &parent, &[])
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    store
+        .pin_workspace_effect_target(&successor, &successor_lease, &parent, &[])
+        .await
+        .unwrap();
+    assert_eq!(store.lock().workspace_effects[&removal.id].target, pinned);
+}
+
+#[tokio::test]
 async fn workspace_is_discoverable_at_canonical_expiry_without_a_heartbeat() {
     let store = InMemorySandboxStore::default();
     let mut parent = sandbox();

@@ -17,6 +17,7 @@ use claims::{
     authorize_memory_publication, check_memory_claim, check_memory_operation, memory_target,
     operation_expiry, workspace_effect_kind,
 };
+pub(super) use removal::record_agent_delete_witness;
 use removal::{
     finish_memory_effect, finish_memory_removal, offline_parent, settle_offline_memory,
     victims_are_terminal,
