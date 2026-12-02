@@ -235,6 +235,26 @@ impl From<v4::ControlResponse> for HostedMutationReceipt {
 /// Runtime control-link implementation paired with the provider lifecycle.
 #[async_trait::async_trait]
 pub trait HostedControlTransport: Send + Sync {
+    async fn challenge_sandbox_owner(
+        &self,
+        _handle: &RuntimeHandle,
+        _owner: &crate::owner_protocol::SandboxTransportOwner,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
+        Err(crate::AdapterError::Unsupported(
+            "Sandbox ownership exchange is unavailable".into(),
+        ))
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        _handle: &RuntimeHandle,
+        _confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+        Err(crate::AdapterError::Unsupported(
+            "Sandbox ownership exchange is unavailable".into(),
+        ))
+    }
+
     async fn probe_retirement_receiver(
         &self,
         _handle: &RuntimeHandle,
