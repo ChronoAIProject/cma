@@ -86,6 +86,7 @@ async fn referenced_profiles_survive_anonymized_and_unreferenced_profiles_are_re
     );
     sandbox.owner = survivor;
     sandbox.profile = SandboxProfileSnapshot::from(&original.sandbox);
+    tests::retain_workspace_fixture_runtime(&mut sandbox);
     store.create_sandbox(sandbox.clone()).await.unwrap();
     let agent = crate::store::sandbox_maintenance::mongo_integration_tests::ready_agent(
         &sandbox,
