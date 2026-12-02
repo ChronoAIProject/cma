@@ -102,6 +102,12 @@ impl FencedNativeFixture {
         }
     }
 
+    pub(in crate::sandbox::worker_tests) fn credential_custody(
+        &self,
+    ) -> Arc<MongoSandboxCredentialStore> {
+        self.custody.clone()
+    }
+
     pub(in crate::sandbox::worker_tests) fn database(&self) -> mongodb::Database {
         self.database.clone()
     }
