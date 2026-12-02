@@ -255,8 +255,11 @@ impl MongoSandboxStore {
                     LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
                 })?;
         if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
-            && !workspace_permits_stop(&snapshot, true)
+            && (snapshot.sandbox.status == layer2_core::sandbox::SandboxStatus::Reviving
+                || !workspace_permits_stop(&snapshot, true))
         {
+            // Starting may be preempted during Revive, but Stop execution needs
+            // the successor runtime published by that parent operation.
             return Ok(None);
         }
         // A confirmed inspection retry and its successor custody are published together.

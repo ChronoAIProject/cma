@@ -23,8 +23,7 @@ use layer2_core::sandbox::{
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn paused_create_survives_each_revive_restart_and_starts_after_checkpoint_agents() {
-    // This scenario retains several complete generations across its awaits.
-    // Keep the test's aggregate future off the small default test-thread stack.
+    // Heap-pin the multi-generation fixture to fit the default test-thread stack.
     Box::pin(paused_create_scenario()).await;
 }
 
@@ -127,6 +126,16 @@ async fn paused_create_scenario() {
             .await
             .unwrap();
     }
+    assert_eq!(
+        fixture
+            .store
+            .get_agent(&cancelled.id)
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(stopping)
+    );
+    assert_eq!(fixture.stored(&active.id).await, reviving);
     assert!(fixture
         .store
         .get_agent(&new_agent.id)
