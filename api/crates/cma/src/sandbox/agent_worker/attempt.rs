@@ -133,9 +133,11 @@ impl AgentWorker {
             .store
             .agent_inspection_parking_enabled()
             .then(|| Arc::new(OnceLock::new()));
+        // Keep the claim and execution future out of the authority cancellation frame.
         let result = authority
-            .run(
-                super::inspection_park::ATTEMPT.scope(inspection.clone(), async {
+            .run(super::inspection_park::ATTEMPT.scope(
+                inspection.clone(),
+                Box::pin(async {
                     if !scope_is_current() {
                         return Ok(ScheduleOutcome::Idle);
                     }
@@ -241,7 +243,7 @@ impl AgentWorker {
                         _ => ScheduleOutcome::Completed,
                     })
                 }),
-            )
+            ))
             .await;
         if let Some(inspection) =
             inspection.filter(|_| result.is_err() && authority.receiver_cancelled())
