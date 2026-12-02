@@ -110,7 +110,7 @@ it.each([false, true])(
     );
     fireEvent.click(screen.getByRole('button', { name: 'Retry same save' }));
     act(() => callbacks.save());
-    expect(update).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
     expect(update.mock.calls[1]?.[1]).toEqual(original.body);
     expect(update.mock.calls[1]?.[2].idempotencyKey).toBe(original.key);
     await act(async () =>
@@ -165,7 +165,7 @@ it('keeps the original save and keyboard focus through a timeout and confirmed r
   expect(retry).toHaveFocus();
   expect(retry).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(retry);
-  expect(update).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
   expect(update.mock.calls[1]?.[1]).toEqual(update.mock.calls[0]?.[1]);
   expect(update.mock.calls[1]?.[2].idempotencyKey).toBe(update.mock.calls[0]?.[2].idempotencyKey);
   await act(async () => finish({ ...document, title: 'First draft', revision: 4 }));
