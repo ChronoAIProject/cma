@@ -146,7 +146,7 @@ async fn workspace_removal_first_memory_pin_requires_a_live_deadline() {
                 .await,
             Err(SandboxStoreError::Conflict)
         );
-        assert_eq!(store.lock().workspace_effects[&removal.id].target, pinned);
+        assert!(store.lock().workspace_effects[&removal.id].target == pinned);
     }
 
     // An ambiguous Remove keeps the original runtime pin and effect key when
@@ -197,7 +197,7 @@ async fn workspace_removal_first_memory_pin_requires_a_live_deadline() {
         .pin_workspace_effect_target(&successor, &successor_lease, &parent, &[])
         .await
         .unwrap();
-    assert_eq!(store.lock().workspace_effects[&removal.id].target, pinned);
+    assert!(store.lock().workspace_effects[&removal.id].target == pinned);
 }
 
 #[tokio::test]
