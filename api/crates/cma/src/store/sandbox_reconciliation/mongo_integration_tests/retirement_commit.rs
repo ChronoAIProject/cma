@@ -80,6 +80,35 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
                     SandboxRuntimeLossOutcome::RecoveryScheduled
                 );
             }
+            let stop = child.operation_lease().unwrap();
+            let settled = store.get_agent(&child.id).await.unwrap().unwrap();
+            assert_eq!(
+                settled.status,
+                AgentStatus::Stopped,
+                "segmented={segmented}, {mode}"
+            );
+            assert_eq!(settled.stop_reason, Some(AgentStopReason::Owner));
+            assert!(settled.operation_lease().is_none());
+            assert!(settled.work.is_settled());
+            assert_eq!(settled.operation_fence(), stop.op_fence);
+            let row = store
+                .agents
+                .find_one(doc! {"_id": child.id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                row.get("op_lease"),
+                Some(&mongodb::bson::serialize_to_bson(stop).unwrap())
+            );
+            assert_eq!(
+                row.get_document("agent_settled_operation").unwrap(),
+                &doc! {
+                    "operation_id": &stop.op_id,
+                    "op_fence": i64::try_from(stop.op_fence).unwrap(),
+                    "observation_generation": i64::try_from(settled.revision).unwrap(),
+                }
+            );
             let logs = store.agent_log(&child.id, 0, 100).await.unwrap();
             assert_eq!(&logs[..history.len()], history);
             assert_eq!(
@@ -89,6 +118,7 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
                 1
             );
             let restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
+            assert_eq!(restarted.get_agent(&child.id).await.unwrap(), Some(settled));
             assert_eq!(
                 restarted
                     .recover_runtime_loss(finality_loss(&sandbox))
