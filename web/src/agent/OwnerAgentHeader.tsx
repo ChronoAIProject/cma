@@ -40,12 +40,12 @@ export function OwnerAgentHeader({
   });
   const configBusy = configReason !== undefined;
   const [menuOpen, setMenuOpen] = useState(false);
-  const canReviewPrompt =
-    menuOpen &&
+  const canInspectPrompt = () =>
     !readOnly &&
     !!header.viewerId &&
     !!client.readAgentPreferences &&
     hasRetainedPromptIntent(header.viewerId, detail.id);
+  const canReviewPrompt = menuOpen && canInspectPrompt();
   const promptReason = usePromptAvailability(
     client,
     detail.id,
