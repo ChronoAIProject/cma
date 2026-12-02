@@ -245,7 +245,7 @@ async fn complete(store: Arc<MongoSandboxStore>, id: &str, calls: Arc<AtomicUsiz
             &id,
             generation,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEndedForPrompt {
+            &ConversationUpdate::TurnEndedForPrompt {
                 prompt_id: PromptIdentity::new(
                     agent.conversation.conversation_id.as_deref().unwrap(),
                     generation,
