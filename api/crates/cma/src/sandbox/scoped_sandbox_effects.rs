@@ -142,6 +142,12 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
         ctx: &OperationContext,
     ) -> Result<Option<RetainedStartupPolicyPredecessor>, PhaseBError> {
         match ctx.lease.op_kind {
+            MajorOpKind::ReviveSandbox => {
+                self.worker()
+                    .map_err(|_| PhaseBError::CustodyLost)?
+                    .prove_stopped_without_revive_launch(&self.store, ctx)
+                    .await
+            }
             MajorOpKind::UpdateSandboxImage => {
                 self.image_update
                     .prove_stopped_without_image_update_launch(ctx)
