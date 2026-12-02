@@ -1,3 +1,5 @@
+import { focusWhenUnclaimed } from '../../ui/focusWhenUnclaimed';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useProfilePages } from '../../data/profiles/queries';
 import { Presence } from '../../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
@@ -39,7 +41,7 @@ export function Marketplace({
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     document.title = 'Marketplace · CMA';
-    heading.current?.focus();
+    focusWhenUnclaimed(heading.current);
     return () => {
       document.title = 'CMA';
     };
@@ -93,7 +95,7 @@ export function Marketplace({
             );
           })}
         </ul>
-        {busy ? <p role="status">Loading profiles</p> : null}
+        {busy ? <AsyncStatus kind="loading" message="Loading profiles" /> : null}
         <>
           {readError === undefined ? (
             !busy && visibleItems.length === 0 ? (
