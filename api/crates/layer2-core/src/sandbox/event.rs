@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
+use super::lifecycle::MajorOpKind;
 use super::{AgentOperationDelivery, AgentOperationKind, AgentStatus, SandboxStatus, TypedFailure};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +69,13 @@ pub enum AgentLogKind {
         failure: TypedFailure,
     },
     LifecycleCapacityExhausted {
+        failure: TypedFailure,
+    },
+    /// Private history of a failed numbered Agent control operation.
+    ControlOperationFailed {
+        op_kind: MajorOpKind,
+        op_id: String,
+        originating_fence: u64,
         failure: TypedFailure,
     },
     TurnStarted {
