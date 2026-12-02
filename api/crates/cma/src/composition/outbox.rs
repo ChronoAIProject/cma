@@ -4,6 +4,11 @@
 //! home authority or refuses the effect by name. Credential retirement needs the
 //! NyxID issuer, and channel unbind needs the Event Gateway. A debt whose
 //! effects are absent from this deployment stays pending and visible.
+//!
+//! `CHRONO_CREDENTIAL_RETIREMENT_RECEIPTS` selects how credentials settle. When
+//! enabled, only the issuer's exact retirement receipts settle them. Otherwise,
+//! for an issuer that serves only key creation, listing and deletion, the exact
+//! keys are deleted and their absence is proved from the owner's key listing.
 
 use super::*;
 use tokio::sync::Notify;
@@ -14,6 +19,7 @@ use crate::{
     gateway::GatewayBots,
     outbox::{
         authority::{ChannelGrants, StoredChannelAuthority, StoredHomeAuthority},
+        credential::CredentialSettlement,
         home::HomeRelease,
         worker::{ChannelEffects, CredentialEffects, OutboxDependencies},
     },
@@ -25,9 +31,7 @@ use crate::{
 /// The external clients and owner authorities each effect family settles with.
 pub(super) struct OutboxEffects {
     pub adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
-    /// The NyxID issuer and the owner grants it retires credentials under.
-    /// Exact key-only targets have no issuer receipt yet, so they stay pending.
-    pub credentials: Option<(Arc<KeyIssuer>, Arc<dyn OwnerTokenSource>)>,
+    pub credentials: Option<CredentialEffects>,
     pub channels: Option<(Arc<GatewayBots>, Arc<dyn ChannelGrants>)>,
 }
 
@@ -47,13 +51,7 @@ pub(super) fn dependencies(
         // wakes it so the original retire fence can publish the parent.
         retirement_wake: store.sandbox_admitted.clone(),
         activity,
-        credentials: effects
-            .credentials
-            .map(|(issuer, grants)| CredentialEffects {
-                issuer,
-                grants,
-                exact_keys: None,
-            }),
+        credentials: effects.credentials,
         channels: effects.channels.map(|(gateway, grants)| ChannelEffects {
             gateway,
             authority: Arc::new(StoredChannelAuthority::new(store.channel_routes(), grants)),
@@ -62,6 +60,22 @@ pub(super) fn dependencies(
             effects.adapter,
             Arc::new(StoredHomeAuthority::new(store.outbox_debts())),
         ),
+    }
+}
+
+/// Retire credentials through the NyxID issuer under the owner's grant. No
+/// pinned issuer serves an exact key-only receipt, so `exact_keys` stays absent:
+/// with receipt settlement a key-only target stays pending.
+pub(super) fn credential_effects(
+    issuer: Arc<KeyIssuer>,
+    grants: Arc<dyn OwnerTokenSource>,
+    retirement_receipts: bool,
+) -> CredentialEffects {
+    CredentialEffects {
+        issuer,
+        grants,
+        exact_keys: None,
+        settlement: CredentialSettlement::from_receipts(retirement_receipts),
     }
 }
 
@@ -83,8 +97,11 @@ pub(super) fn production_effects(
     Ok(OutboxEffects {
         adapter,
         credentials: credentials.map(|authority| {
-            let grants: Arc<dyn OwnerTokenSource> = authority.tokens.clone();
-            (authority.issuer.clone(), grants)
+            credential_effects(
+                authority.issuer.clone(),
+                authority.tokens.clone(),
+                config.features.credential_retirement_receipts,
+            )
         }),
         channels,
     })
@@ -93,3 +110,7 @@ pub(super) fn production_effects(
 #[cfg(test)]
 #[path = "outbox_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "outbox_retirement_tests.rs"]
+mod retirement_tests;
