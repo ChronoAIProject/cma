@@ -1,9 +1,11 @@
 use super::*;
 use layer2_core::sandbox::binding::ProvidedCredential;
-use layer2_core::sandbox::store::{AgentAdmissionStore, AgentStore, WorkspaceStore};
+use layer2_core::sandbox::store::{
+    AgentAdmissionStore, AgentStore, WorkspaceAdmissionStore, WorkspaceStore,
+};
 use layer2_core::sandbox::{
     AgentOrigin, AgentStatus, SandboxCredentialSource, Workspace, WorkspaceOrigin,
-    WorkspaceService, WorkspaceStatus,
+    WorkspaceService, WorkspaceServiceError, WorkspaceStatus,
 };
 use layer2_core::WorkspaceId;
 use layer3_adapter::owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION};
@@ -14,6 +16,8 @@ const INLINE_ORIGIN: &str = "inline-create-fixture";
 enum Occupancy {
     Empty,
     SameOrigin,
+    SameOriginThenRemove,
+    InvalidSeed(SeedChange),
     ForeignName,
     WrongOriginAtReservedId,
 }
@@ -22,6 +26,26 @@ enum Occupancy {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cold_phase_c_publishes_the_early_slot_zero_reservation() {
     exercise(Occupancy::SameOrigin).await;
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SeedChange {
+    Missing,
+    Blank,
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_phase_c_retains_the_predecessor_for_remove_workspace() {
+    exercise(Occupancy::SameOriginThenRemove).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_phase_c_refuses_missing_or_blank_cold_seeds() {
+    for change in [SeedChange::Missing, SeedChange::Blank] {
+        exercise(Occupancy::InvalidSeed(change)).await;
+    }
 }
 
 #[tokio::test]
@@ -88,10 +112,20 @@ async fn exercise(occupancy: Occupancy) {
     assert_eq!(profile.id, reference.id);
     assert_eq!(profile.revision, reference.revision);
 
+    if let Occupancy::InvalidSeed(change) = occupancy {
+        let service = WorkspaceService::new(Arc::new(store.clone()), profiles);
+        assert_invalid_seed(
+            &store, &database, &ctx, &service, &parent, &reference, change,
+        )
+        .await;
+        database.drop().await.unwrap();
+        return;
+    }
+
     let mut early_agent = None;
     let incumbent = match occupancy {
         Occupancy::Empty => None,
-        Occupancy::SameOrigin => {
+        Occupancy::SameOrigin | Occupancy::SameOriginThenRemove => {
             let service = WorkspaceService::new(Arc::new(store.clone()), profiles);
             let workspace = service
                 .create_profile_workspace(&parent, &reference, 0)
@@ -103,17 +137,20 @@ async fn exercise(occupancy: Occupancy) {
                 WorkspaceOrigin::SandboxProfile { index: 0 }
             );
             assert_eq!(workspace.profile, profile);
-            let mut agent = crate::store::agent_access_fixtures::admission(&workspace, "phase_c");
-            agent.origin = AgentOrigin::Lifecycle {
-                operation_id: INLINE_ORIGIN.into(),
-            };
-            agent.event_at = layer2_core::now_rfc3339();
-            let agent_id = agent.agent_id.clone();
-            store.admit_agent(agent).await.unwrap();
-            let agent = store.get_agent(&agent_id).await.unwrap().unwrap();
-            assert_eq!(agent.workspace_id, workspace.id);
-            assert_eq!(agent.status, AgentStatus::Starting);
-            early_agent = Some(agent);
+            if matches!(occupancy, Occupancy::SameOrigin) {
+                let mut agent =
+                    crate::store::agent_access_fixtures::admission(&workspace, "phase_c");
+                agent.origin = AgentOrigin::Lifecycle {
+                    operation_id: INLINE_ORIGIN.into(),
+                };
+                agent.event_at = layer2_core::now_rfc3339();
+                let agent_id = agent.agent_id.clone();
+                store.admit_agent(agent).await.unwrap();
+                let agent = store.get_agent(&agent_id).await.unwrap().unwrap();
+                assert_eq!(agent.workspace_id, workspace.id);
+                assert_eq!(agent.status, AgentStatus::Starting);
+                early_agent = Some(agent);
+            }
             Some(workspace)
         }
         Occupancy::ForeignName | Occupancy::WrongOriginAtReservedId => {
@@ -141,6 +178,7 @@ async fn exercise(occupancy: Occupancy) {
             );
             Some(workspace)
         }
+        Occupancy::InvalidSeed(_) => unreachable!("invalid seed is checked before Bootstrap"),
     };
 
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
@@ -206,7 +244,7 @@ async fn exercise(occupancy: Occupancy) {
         .await;
     let after = PhaseCSnapshot::read(&store, &database, &ctx).await;
     match occupancy {
-        Occupancy::Empty | Occupancy::SameOrigin => {
+        Occupancy::Empty | Occupancy::SameOrigin | Occupancy::SameOriginThenRemove => {
             let incumbent_id = incumbent.as_ref().map(|row| &row.id);
             assert_eq!(
                 result,
@@ -256,6 +294,24 @@ async fn exercise(occupancy: Occupancy) {
             assert_eq!(stored.resolved_commit, ready.resolved_commit);
             assert_eq!(stored.path, ready.path);
             assert_publication_events(&after.events, &reserved_id);
+            assert!(!workspace.get_bool("work_pending").unwrap());
+            assert!(stored.work_is_settled());
+            if let Some(incumbent) = incumbent {
+                let prior = &before.workspaces[0];
+                let allocator = prior.get_i64("next_worktree_number").unwrap();
+                if early_agent.is_some() {
+                    assert!(allocator > i64::try_from(incumbent.next_worktree_number).unwrap());
+                }
+                assert_eq!(
+                    workspace.get_i64("next_worktree_number").unwrap(),
+                    allocator
+                );
+                let initial_lease = prior.get_document("op_lease").unwrap();
+                assert_eq!(workspace.get_document("op_lease").unwrap(), initial_lease);
+                if matches!(occupancy, Occupancy::SameOriginThenRemove) {
+                    assert_next_remove_fence(&store, &database, &stored, initial_lease, &now).await;
+                }
+            }
             if let Some(agent) = early_agent {
                 assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
             }
@@ -274,8 +330,69 @@ async fn exercise(occupancy: Occupancy) {
                 "Phase C must classify {occupancy:?} as an identity conflict, got {result:?}"
             );
         }
+        Occupancy::InvalidSeed(_) => unreachable!("invalid seed is checked before Bootstrap"),
     }
     database.drop().await.unwrap();
+}
+
+async fn assert_invalid_seed(
+    store: &MongoSandboxStore,
+    database: &mongodb::Database,
+    ctx: &OperationContext,
+    service: &WorkspaceService,
+    parent: &Sandbox,
+    reference: &WorkspaceProfileRef,
+    change: SeedChange,
+) {
+    let update = match change {
+        SeedChange::Missing => doc! {"$unset": {"op_create_workspace": ""}},
+        SeedChange::Blank => doc! {"$set": {"op_create_workspace.id": "  "}},
+    };
+    let result = database
+        .collection::<Document>("sandboxes")
+        .update_one(doc! {"_id": ctx.sandbox_id.as_str()}, update)
+        .await
+        .unwrap();
+    assert_eq!(result.modified_count, 1);
+    let before = PhaseCSnapshot::read(store, database, ctx).await;
+    assert!(before.workspaces.is_empty());
+    let reservation = service.create_profile_workspace(parent, reference, 0).await;
+    let read = store.read_cold_create_workspace(ctx).await;
+    assert_eq!(PhaseCSnapshot::read(store, database, ctx).await, before);
+    assert!(
+        matches!(reservation, Err(WorkspaceServiceError::Corrupt(_))),
+        "{change:?} must be refused by catalogue admission"
+    );
+    assert!(
+        matches!(read, Err(SandboxStoreError::Corrupt(_))),
+        "{change:?} must be refused by the Phase B seed reader"
+    );
+}
+
+async fn assert_next_remove_fence(
+    store: &MongoSandboxStore,
+    database: &mongodb::Database,
+    workspace: &Workspace,
+    initial_lease: &Document,
+    at: &str,
+) {
+    let removal = store
+        .begin_workspace_removal(&workspace.id, &workspace.owner, at.into())
+        .await
+        .unwrap();
+    assert_eq!(removal.status, WorkspaceStatus::Removing);
+    let row = database
+        .collection::<Document>("workspaces")
+        .find_one(doc! {"_id": workspace.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let next = row.get_document("op_lease").unwrap();
+    assert_eq!(next.get_str("op_kind").unwrap(), "remove_workspace");
+    assert_eq!(
+        next.get_i64("op_fence").unwrap(),
+        initial_lease.get_i64("op_fence").unwrap() + 1
+    );
 }
 
 #[derive(Debug, PartialEq)]
