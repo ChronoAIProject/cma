@@ -5,6 +5,71 @@ import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { PlatformSettings } from './PlatformSettings';
 import { operatorClient, settings, stored } from './testFixtures';
+import { ApiError } from '@cma/client';
+
+async function reconnect() {
+  await act(async () => fireEvent(window, new Event('offline')));
+  await act(async () => fireEvent(window, new Event('online')));
+}
+
+it('retains the draft through a failed reconnect and reviews it against the recovered revision', async () => {
+  const client = operatorClient();
+  const recovered = {
+    ...stored,
+    revision: 9,
+    settings: { ...settings, retention: { agent_log_days: 35 } },
+  };
+  client.admin.readSettings
+    .mockResolvedValueOnce(stored)
+    .mockRejectedValueOnce(new ApiError(503, 'Settings temporarily unavailable'))
+    .mockResolvedValue(recovered);
+  render(<PlatformSettings client={client} />);
+  await openSettingsEditors();
+  const input = await screen.findByLabelText('Agent log retention (days)');
+  fireEvent.change(input, { target: { value: '45' } });
+
+  await reconnect();
+  const retry = await screen.findByRole('button', { name: 'Retry settings' });
+  expect(input).toHaveValue(45);
+  expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+
+  await userEvent.click(retry);
+  await screen.findByText(/The current revision is 9\./);
+  expect(input).toHaveValue(45);
+  expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Review retained draft' }));
+  expect(input).toHaveValue(45);
+  await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+  await waitFor(() =>
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 9,
+        settings: { ...recovered.settings, retention: { agent_log_days: 45 } },
+      },
+      { signal: expect.any(AbortSignal) },
+    ),
+  );
+});
+
+it.each([401, 403])('withdraws cached settings after a reconnect returns %s', async (status) => {
+  const client = operatorClient();
+  client.admin.readSettings
+    .mockResolvedValueOnce(stored)
+    .mockRejectedValue(new ApiError(status, 'Settings access denied'));
+  render(<PlatformSettings client={client} />);
+  await openSettingsEditors();
+  fireEvent.change(await screen.findByLabelText('Agent log retention (days)'), {
+    target: { value: '45' },
+  });
+
+  await reconnect();
+  await screen.findByRole('button', { name: 'Retry settings' });
+  expect(screen.queryByLabelText('Agent log retention (days)')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
+  expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+});
 
 it('refreshes clean settings after edited numeric values are restored', async () => {
   const client = operatorClient();

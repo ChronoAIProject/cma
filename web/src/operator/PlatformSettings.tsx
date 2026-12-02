@@ -1,7 +1,12 @@
 import { Presence } from '../ui/Presence';
 import { useContext, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
-import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
+import {
+  ApiError,
+  TransportError,
+  type PlatformSettings as Settings,
+  type StoredPlatformSettings,
+} from '@cma/client';
 import { platformSettings, type ReplaceSettingsRequest } from '../api-client/admin/settings';
 import { object } from '../api-client/schema';
 import { useCommand } from '../data/command';
@@ -50,7 +55,10 @@ export function PlatformSettings({
   readonly canReadAudit?: boolean;
 }) {
   const read = usePlatformSettings(client);
-  const stored = read.error === null ? read.editorBasis : undefined;
+  const readStale =
+    read.error instanceof TransportError ||
+    (read.error instanceof ApiError && (read.error.isRetryable || read.error.status === 408));
+  const stored = read.error === null || readStale ? read.editorBasis : undefined;
   const failure = read.isFetching || read.error === null ? undefined : operatorFailure(read.error);
   const heading = useRef<HTMLHeadingElement>(null);
   const rootRef = useRef<HTMLElement>(null);
@@ -70,26 +78,30 @@ export function PlatformSettings({
         Platform settings
       </h2>
       <FailureNotice failure={failure} />
-      {stored === undefined ? (
-        <>
-          {failure === undefined ? (
-            <div className="operator-skeleton" role="status" aria-label="Loading settings">
-              <span />
-              <span />
-              <span />
-            </div>
-          ) : (
-            <Button
-              icon={<IconRefreshOutline16 />}
-              ref={itemRef('retry')}
-              onClick={() => void read.refetch()}
-            >
-              Retry settings
-            </Button>
-          )}
-        </>
-      ) : (
-        <SettingsEditor client={client} initial={stored} canReadAudit={canReadAudit} />
+      {failure ? (
+        <Button
+          icon={<IconRefreshOutline16 />}
+          ref={itemRef('retry')}
+          onClick={() => void read.refetch()}
+        >
+          Retry settings
+        </Button>
+      ) : stored === undefined ? (
+        <div className="operator-skeleton" role="status" aria-label="Loading settings">
+          <span />
+          <span />
+          <span />
+        </div>
+      ) : null}
+      {stored === undefined ? null : (
+        <SettingsEditor
+          key={JSON.stringify(read.queryKey)}
+          client={client}
+          initial={stored}
+          canReadAudit={canReadAudit}
+          readStale={readStale}
+          readErrorAt={read.errorUpdatedAt}
+        />
       )}
     </section>
   );
@@ -119,10 +131,14 @@ function SettingsEditor({
   client,
   initial,
   canReadAudit,
+  readStale,
+  readErrorAt,
 }: {
   readonly client: OperatorClient;
   readonly initial: StoredPlatformSettings;
   readonly canReadAudit: boolean;
+  readonly readStale: boolean;
+  readonly readErrorAt: number;
 }) {
   const authority = useContext(QueryIdentity);
   const reads = useOperatorReadActions(client);
@@ -141,12 +157,17 @@ function SettingsEditor({
   const [base, setBase] = useState<Settings>(initial.settings);
   const [revision, setRevision] = useState(initial.revision);
   const [changes, setChanges] = useState(initial.setting_changes);
-  const [current, setCurrent] = useState<StoredPlatformSettings>();
+  const [checked, setCurrent] = useState<StoredPlatformSettings>();
   const [failure, setFailure] = useState<OperatorFailure>();
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [needsReview, setNeedsReview] = useState<'draft' | 'write'>();
+  const [review, setNeedsReview] = useState<'draft' | 'write'>();
+  const [reviewedReadErrorAt, setReviewedReadErrorAt] = useState(readErrorAt);
+  // A successful retry advances the server basis without replacing local edits.
+  const reviewReconnect = isDirty && readErrorAt !== reviewedReadErrorAt;
+  const needsReview = review ?? (reviewReconnect ? 'draft' : undefined);
+  const current = readStale ? undefined : reviewReconnect ? initial : checked;
   const [spendErrors, setSpendErrors] = useState<SpendErrors>({});
   const [validationAttempt, setValidationAttempt] = useState(0);
   const submitting = useRef(false);
@@ -173,7 +194,7 @@ function SettingsEditor({
     }
   };
   const refresh = async () => {
-    if (!authority.canRead() || submitting.current) return;
+    if (!authority.canRead() || submitting.current || readStale) return;
     // Uncertain writes still require review even when the visible draft is clean.
     const retainDraft = needsReview === 'write' || isDirty;
     submitting.current = true;
@@ -209,6 +230,7 @@ function SettingsEditor({
     if (
       !authority.canRead() ||
       submitting.current ||
+      readStale ||
       needsReview ||
       spendSaveBlocked ||
       hasNumericErrors
@@ -256,7 +278,7 @@ function SettingsEditor({
       setBusy(false);
     }
   };
-  const disabled = busy;
+  const disabled = busy || readStale;
   const listConflict =
     !!current &&
     spendListConflict(base.model_budget, draft.model_budget, current.settings.model_budget);
@@ -339,6 +361,7 @@ function SettingsEditor({
                     setAvailability(current);
                     setCurrent(undefined);
                     setNeedsReview(undefined);
+                    setReviewedReadErrorAt(readErrorAt);
                     setFailure(undefined);
                     setSpendErrors({});
                   }
@@ -359,6 +382,7 @@ function SettingsEditor({
                     setAvailability(current);
                     setCurrent(undefined);
                     setNeedsReview(undefined);
+                    setReviewedReadErrorAt(readErrorAt);
                     setFailure(undefined);
                     setSpendErrors({});
                   }
@@ -368,7 +392,7 @@ function SettingsEditor({
               </Button>
               {current === undefined ? (
                 <Button
-                  disabled={busy}
+                  disabled={disabled}
                   icon={<IconRefreshOutline16 />}
                   onClick={() => void reread()}
                 >
@@ -413,7 +437,7 @@ function SettingsEditor({
       availability.model_request_budget_writes_available !== true ||
       availability.platform_spend_writes_available !== true ? (
         <div className="operator-actions">
-          <Button disabled={busy} onClick={() => void refresh()}>
+          <Button disabled={disabled} onClick={() => void refresh()}>
             Refresh settings availability
           </Button>
           {spendSaveBlocked ? (
@@ -438,7 +462,7 @@ function SettingsEditor({
           type="submit"
           variant="primary"
           disabled={
-            busy ||
+            disabled ||
             needsReview !== undefined ||
             spendSaveBlocked ||
             hasNumericErrors ||
