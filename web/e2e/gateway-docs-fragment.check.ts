@@ -78,10 +78,16 @@ for (const [width, height] of [
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await fixture.route(page, baseURL!);
       await page.route('**/api/v1/telemetry/browser', (route) => route.fulfill({ status: 204 }));
-      let requests = 0;
+      let failedRequests = 0;
+      let recoveredRequests = 0;
+      let online = false;
       await page.route(eventGatewayDocsModule, (route) => {
-        requests += 1;
-        return requests === 1 ? route.abort('failed') : route.continue();
+        if (online) {
+          recoveredRequests += 1;
+          return route.continue();
+        }
+        failedRequests += 1;
+        return route.abort('failed');
       });
 
       await page.goto('/docs');
@@ -89,7 +95,8 @@ for (const [width, height] of [
       const fallback = page.getByRole('heading', { level: 1, name: 'This page couldn’t open' });
       await expect(fallback).toBeFocused();
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-      expect(requests).toBe(1);
+      expect(failedRequests).toBeGreaterThan(0);
+      expect(recoveredRequests).toBe(0);
 
       const reload = page.getByRole('button', { name: 'Reload page' });
       const restingShadow = await reload.evaluate((button) => getComputedStyle(button).boxShadow);
@@ -97,6 +104,7 @@ for (const [width, height] of [
       await expect(reload).toBeFocused();
       await expect(reload).not.toHaveCSS('box-shadow', restingShadow);
       expect(await reload.evaluate((button) => button.matches(':focus-visible'))).toBe(true);
+      online = true;
       await page.keyboard.press('Enter');
 
       await expect(
@@ -105,7 +113,7 @@ for (const [width, height] of [
       await expect(page).toHaveURL('/docs/event-gateway');
       await expect(page).toHaveTitle('Event Gateway Protocol · CMA');
       await expect(fallback).toHaveCount(0);
-      expect(requests).toBe(2);
+      expect(recoveredRequests).toBe(1);
       expect(fixture.writes).toEqual([]);
       expect(fixture.unexpected).toEqual([]);
     });

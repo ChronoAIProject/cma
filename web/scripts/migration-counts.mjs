@@ -26,6 +26,16 @@ const ownerMetrics = {
   data: ['abortController', 'busyState'],
   ui: ['focus', 'widgetRole'],
 };
+// The final migration PR targets a base that predates the reviewed owner manifest.
+const initialOwnerCeilings = new Map([
+  ['api-client/cancellation.ts', { abortController: 1 }],
+  ['data/profiles/editor.ts', { abortController: 3, busyState: 1 }],
+  ['ui/Menu.tsx', { focus: 6 }],
+  ['ui/MenuRow.tsx', { focus: 1 }],
+  ['ui/Popover.tsx', { focus: 2 }],
+  ['ui/Tree.tsx', { focus: 1, widgetRole: 1 }],
+  ['ui/focus/useFocusOnMount.ts', { focus: 1 }],
+]);
 
 function emptyCounts() {
   return Object.fromEntries(metrics.map((metric) => [metric, 0]));
@@ -189,6 +199,12 @@ function verifyRevision(revision) {
   git(['cat-file', '-e', `${revision}^{commit}`]);
 }
 
+function readRevisionOwnerSites(revision) {
+  const path = `web/${ownerSitesPath}`;
+  if (git(['ls-tree', revision, '--', path]).trim())
+    return readOwnerSites(git(['show', `${revision}:${path}`]));
+}
+
 function countRevision(revision) {
   const directory = mkdtempSync(join(tmpdir(), 'cma-migration-counts-'));
   try {
@@ -197,20 +213,16 @@ function countRevision(revision) {
       maxBuffer: 64 * 1024 * 1024,
     });
     execFileSync('tar', ['-xf', '-', '-C', directory], { input: archive });
-    const path = `web/${ownerSitesPath}`;
-    const ownerSites = git(['ls-tree', revision, '--', path]).trim()
-      ? readOwnerSites(git(['show', `${revision}:${path}`]))
-      : new Map();
+    const ownerSites = readRevisionOwnerSites(revision) ?? new Map();
     return countSource(join(directory, 'web/src'), ownerSites);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-function countWorktree() {
+function readWorktreeOwnerSites() {
   const path = join(webRoot, ownerSitesPath);
-  const ownerSites = existsSync(path) ? readOwnerSites(readFileSync(path, 'utf8')) : new Map();
-  return countSource(join(webRoot, 'src'), ownerSites);
+  return existsSync(path) ? readOwnerSites(readFileSync(path, 'utf8')) : new Map();
 }
 
 function parseBaseline(content, label) {
@@ -270,10 +282,24 @@ function checkCounts(actual, recorded, base) {
   return problems;
 }
 
+function checkOwnerCeilings(sites, base) {
+  const problems = [];
+  for (const [file, counts] of sites) {
+    for (const [metric, count] of Object.entries(counts)) {
+      const previous = base.get(file)?.[metric] ?? 0;
+      if (count > previous)
+        problems.push(`${file} ${metric} owner allowance increased from ${previous} to ${count}.`);
+    }
+  }
+  return problems;
+}
+
 function main(args) {
   if (args[0] === '--print' && args.length <= 2) {
     if (args[1]) verifyRevision(args[1]);
-    const counts = args[1] ? countRevision(args[1]) : countWorktree();
+    const counts = args[1]
+      ? countRevision(args[1])
+      : countSource(join(webRoot, 'src'), readWorktreeOwnerSites());
     console.log(JSON.stringify(counts, null, 2));
     return;
   }
@@ -281,7 +307,12 @@ function main(args) {
   const recorded = parseBaseline(readFileSync(join(webRoot, baselinePath), 'utf8'), 'Baseline');
   const revision = process.env.CMA_MIGRATION_COUNTS_BASE;
   const base = revision ? readBase(revision) : recorded;
-  const problems = checkCounts(countWorktree(), recorded, base);
+  const ownerSites = readWorktreeOwnerSites();
+  const baseOwnerSites = revision ? readRevisionOwnerSites(revision) : undefined;
+  const problems = [
+    ...checkOwnerCeilings(ownerSites, baseOwnerSites ?? initialOwnerCeilings),
+    ...checkCounts(countSource(join(webRoot, 'src'), ownerSites), recorded, base),
+  ];
   if (problems.length) {
     throw new Error(problems.join('\n'));
   }

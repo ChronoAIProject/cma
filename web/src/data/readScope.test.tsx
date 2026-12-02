@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { renderHookWithQueryClient as renderHook } from '../test/query';
 import { QueryIdentity, type QueryAuthority } from './queryIdentity';
 import { useDomainQuery, useReadVisible } from './readScope';
+import { useUsageRead } from './usage';
 
 afterEach(() => focusManager.setFocused(undefined));
 
@@ -50,4 +51,37 @@ it('clears an old authority result while the new scope is refused', async () => 
     await hook.result.current.refetch();
   });
   await waitFor(() => expect(hook.result.current.data).toEqual([]));
+});
+
+it('retains a Usage member through report replacement within the same authority', async () => {
+  let authority: QueryAuthority = { epoch: 0, ready: true, canRead: () => true };
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryIdentity value={authority}>{children}</QueryIdentity>
+  );
+  const source = {};
+  const read = vi
+    .fn<(signal: AbortSignal) => Promise<string>>()
+    .mockResolvedValueOnce('Confirmed member')
+    .mockImplementation(() => new Promise(() => {}));
+  const hook = renderHook(
+    ({ sandbox, report }) =>
+      useUsageRead(
+        ['sandbox-detail', sandbox, false, report],
+        read,
+        true,
+        source,
+        'report-refresh',
+      ),
+    { wrapper, initialProps: { sandbox: 'first', report: 'original' } },
+  );
+  await waitFor(() => expect(hook.result.current.data).toBe('Confirmed member'));
+  hook.rerender({ sandbox: 'first', report: 'replacement' });
+  expect(hook.result.current).toMatchObject({ data: 'Confirmed member', revalidating: true });
+  hook.rerender({ sandbox: 'second', report: 'replacement' });
+  expect(hook.result.current.data).toBeUndefined();
+  hook.rerender({ sandbox: 'first', report: 'replacement' });
+  expect(hook.result.current.data).toBe('Confirmed member');
+  authority = { ...authority, epoch: 1 };
+  hook.rerender({ sandbox: 'first', report: 'replacement' });
+  expect(hook.result.current.data).toBeUndefined();
 });

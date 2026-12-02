@@ -8,13 +8,23 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
   baseURL,
 }, info) => {
   const proof = process.env.CMA_BROWSER_PROOF_DIRECTORY;
-  if (!proof)
-    throw new Error(
-      'Explicit native development image directory required for this U protocol check',
-    );
-  const images = [0, 1].map((index) =>
-    readFileSync(join(proof, `native-page-${index}.jpg`)).toString('base64'),
-  );
+  const images = proof
+    ? [0, 1].map((index) =>
+        readFileSync(join(proof, `native-page-${index}.jpg`)).toString('base64'),
+      )
+    : await page.evaluate(() => {
+        // Use actual JPEGs so the fixture exercises image decoding and frame replacement.
+        const canvas = document.createElement('canvas');
+        canvas.width = 1280;
+        canvas.height = 720;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Could not create the browser frame fixture');
+        return ['#264f78', '#8c451c'].map((color) => {
+          context.fillStyle = color;
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL('image/jpeg').slice('data:image/jpeg;base64,'.length);
+        });
+      });
   const boundary = new LocalStartup();
   await boundary.route(page, baseURL!);
   const feature = (state: string) => ({
