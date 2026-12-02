@@ -1,10 +1,10 @@
 use super::*;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_keeps_the_admitted_image_when_the_runtime_default_changes() {
     let new_default = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let fixture =
-        NativeStartup::with_default_image(false, false, None, Some(new_default.clone())).await;
+    let fixture = FencedNativeStartup::open(false, false, Some(new_default.clone())).await;
     let binding = fixture.original.runtime.as_ref().unwrap();
     assert_ne!(binding.runtime_version, new_default);
     fixture.control.other_gate.add_permits(64);
@@ -32,20 +32,25 @@ async fn startup_keeps_the_admitted_image_when_the_runtime_default_changes() {
         layer2_core::sandbox::SandboxRuntimeUpdateService::new(fixture.store.clone(), new_default);
     assert!(updates.can_update(&retained));
     assert!(retained.runtime_update_request().is_none());
-    let state = fixture.native.api.state.lock().unwrap();
-    assert_eq!(state.assignments.len(), 1);
-    assert_eq!(
-        state.rows[api::MEMBER]["spec"]["podTemplate"]["spec"]["containers"][0]["image"],
-        binding.runtime_version
-    );
+    {
+        let state = fixture.native.api.state.lock().unwrap();
+        assert_eq!(state.assignments.len(), 1);
+        assert_eq!(
+            state.rows[api::MEMBER]["spec"]["podTemplate"]["spec"]["containers"][0]["image"],
+            binding.runtime_version
+        );
+    }
+    fixture.drop_database().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_holds_admitted_spec_drift_without_adopting_or_reclaiming_the_runtime() {
     check_startup_spec_drift("/spec/operatingMode", None).await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_holds_admitted_native_vct_memory_request_drift() {
     check_startup_spec_drift(
         "/spec/podTemplate/spec/containers/0/resources/requests/memory",
@@ -56,7 +61,7 @@ async fn startup_holds_admitted_native_vct_memory_request_drift() {
 
 async fn check_startup_spec_drift(path: &str, replacement: Option<serde_json::Value>) {
     let new_default = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let fixture = NativeStartup::with_default_image(false, false, None, Some(new_default)).await;
+    let fixture = FencedNativeStartup::open(false, false, Some(new_default)).await;
     let (original_member, provider_before) = {
         let mut state = fixture.native.api.state.lock().unwrap();
         let member = state.rows.get_mut(api::MEMBER).unwrap();
@@ -134,4 +139,5 @@ async fn check_startup_spec_drift(path: &str, replacement: Option<serde_json::Va
         .unwrap();
     assert_eq!(reconciled.runtime, fixture.original.runtime);
     assert_eq!(reconciled.lifecycle.home, fixture.original.lifecycle.home);
+    fixture.drop_database().await;
 }
