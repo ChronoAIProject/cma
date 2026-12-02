@@ -216,10 +216,10 @@
     "widgetRole": 0
   },
   "trigger-publisher": {
-    "focus": 6,
-    "statusRole": 6,
-    "busyState": 1,
-    "abortController": 9,
+    "focus": 5,
+    "statusRole": 0,
+    "busyState": 0,
+    "abortController": 5,
     "visibilityListener": 0,
     "storage": 0,
     "widgetRole": 0

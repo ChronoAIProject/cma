@@ -18,6 +18,7 @@ import {
   type SourceError,
 } from './sourceDraft';
 import { usePublisherCommand } from './transaction';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 
 export function Placements({
   client,
@@ -50,6 +51,13 @@ export function Placements({
 }) {
   const labelInput = useRef<HTMLInputElement>(null);
   const urlInput = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLElement>(null);
+  const hasDraft = hasSourceDraft(sourceDraft);
+  const { itemRef } = useFocusRecovery({
+    rootRef: root,
+    keys: hasDraft ? ['discard'] : [],
+    fallbackRef: labelInput,
+  });
   useEffect(() => {
     if (sourceError !== undefined)
       (sourceError.field === 'label' ? labelInput : urlInput).current?.focus();
@@ -94,7 +102,7 @@ export function Placements({
     });
   };
   return (
-    <section aria-label="Source URLs">
+    <section ref={root} aria-label="Source URLs">
       <ul className="trigger-placements">
         {sources.map((placement) => (
           <li key={placement.id}>
@@ -167,14 +175,8 @@ export function Placements({
       <Button icon={<IconPlusOutline16 />} disabled={locked || sources.length >= 32} onClick={add}>
         Add source URL
       </Button>
-      {hasSourceDraft(sourceDraft) ? (
-        <Button
-          disabled={locked}
-          onClick={() => {
-            labelInput.current?.focus();
-            onEdit(emptySourceDraft);
-          }}
-        >
+      {hasDraft ? (
+        <Button ref={itemRef('discard')} disabled={locked} onClick={() => onEdit(emptySourceDraft)}>
           Discard pending source
         </Button>
       ) : null}
