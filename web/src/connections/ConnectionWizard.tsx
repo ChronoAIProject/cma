@@ -3,6 +3,7 @@ import {
   navigateToServiceAuthorization,
   startServiceAuthorization,
 } from '../auth/serviceAuthorization';
+import { savedConnection, saveLegacyConnection } from '../state/connections';
 import {
   connectionClient,
   connectionUrl,
@@ -13,7 +14,7 @@ import {
   type StartedConnection,
 } from './client';
 import { ConnectionWizardView } from './ConnectionWizardView';
-import { ConnectionIntentRecovery, savedConnection } from './intentRecovery';
+import { ConnectionIntentRecovery } from './intentRecovery';
 import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { rememberSameTabReturn } from './sameTabReturn';
 import './Connections.css';
@@ -101,12 +102,7 @@ function ConnectionSequence({
   const persist = (value: StartedConnection | undefined) => {
     attempt.current = value;
     if (live.current) setHandoff(value);
-    try {
-      if (value === undefined) sessionStorage.removeItem(`cma.connection.${key}`);
-      else sessionStorage.setItem(`cma.connection.${key}`, JSON.stringify(value));
-    } catch {
-      /* The server owns connection authority even if browser storage is unavailable. */
-    }
+    if (!recoveryEnabled || value === undefined) saveLegacyConnection(key, value);
   };
 
   const openPopup = () => {
@@ -370,6 +366,7 @@ function ConnectionSequence({
       recoveryPopup.current?.close();
       recoveryPopup.current = null;
       clearTimeout(timer);
+      intentRecovery.close();
       popup.current?.close();
       popup.current = null;
     };

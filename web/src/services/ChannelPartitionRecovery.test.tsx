@@ -1,3 +1,4 @@
+import { renderWithQueryClient } from '../test/query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelPartitionRecovery } from './ChannelPartitionRecovery';
@@ -99,7 +100,7 @@ function recovery({
   permissions = session.permissions,
   writable = true,
 }: { value?: Channel; permissions?: string[]; writable?: boolean } = {}) {
-  return render(
+  return renderWithQueryClient(
     <ChannelPartitionRecovery
       channel={value}
       consumers={recoveryConsumers(value)}

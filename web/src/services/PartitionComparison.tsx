@@ -1,15 +1,21 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { ApiError } from '../api-client/errors';
 import type { PartitionInspection } from '../api-client/cmaeg/types';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import type { Denied } from './client';
-import { gateway } from './useChannelProfileRevision';
+import { usePartitionRead } from '../data/services/partitions';
 
 type Check =
   | { kind: 'idle' | 'unavailable' | 'failed' | 'stale' }
   | { kind: 'loading'; version: number; consumer: string }
-  | { kind: 'observed'; inspection: PartitionInspection; version: number; key: string };
+  | {
+      kind: 'observed';
+      inspection: PartitionInspection;
+      version: number;
+      key: string;
+      authority: ReturnType<typeof usePartitionRead>['authority'];
+    };
 
 type Consumer = { id: string; label: string };
 
@@ -93,12 +99,18 @@ function DriftFields({
 
 export function PartitionComparison({
   channelId,
+  record,
+  subject,
   version,
+  active,
   consumers,
   denied,
 }: {
   channelId: string;
+  record: string;
+  subject: string;
   version: number;
+  active: boolean;
   consumers: readonly Consumer[];
   denied: Denied;
 }) {
@@ -106,44 +118,50 @@ export function PartitionComparison({
   const [partitionKey, setPartitionKey] = useState('');
   const [selection, setSelection] = useState('default');
   const [check, setCheck] = useState<Check>({ kind: 'idle' });
-  const request = useRef<AbortController | null>(null);
+  const request = useRef<number | undefined>(undefined);
+  const nextRequest = useRef(0);
   const consumer = consumers.some(({ id }) => id === selection) ? selection : 'default';
-  useLayoutEffect(
-    () => () => {
-      request.current?.abort();
-      request.current = null;
-    },
-    [channelId, version, consumer],
+  const partition = usePartitionRead(
+    { subject, record, channel: channelId, version, consumer },
+    'comparison',
+    active,
   );
   const checking =
     check.kind === 'loading' && check.version === version && check.consumer === consumer;
   const validKey = partitionKey.length > 0 && new TextEncoder().encode(partitionKey).length <= 8192;
 
   async function inspect() {
-    if (request.current || !validKey) return;
-    const controller = new AbortController();
-    request.current = controller;
+    if (request.current || !partition.enabled || !validKey) return;
+    const attempt = ++nextRequest.current;
+    request.current = attempt;
     setCheck({ kind: 'loading', version, consumer });
     try {
-      const inspection = await gateway.inspectChannelPartition(channelId, partitionKey, {
-        consumerId: consumer,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
+      const inspection = await partition.read(partitionKey, consumer);
+      if (request.current !== attempt) return;
+      if (!inspection) {
+        setCheck({ kind: 'idle' });
+        return;
+      }
       setCheck(
         inspection.consumer_id !== consumer
           ? { kind: 'failed' }
-          : { kind: 'observed', inspection, version, key: partitionKey },
+          : {
+              kind: 'observed',
+              inspection,
+              version,
+              key: partitionKey,
+              authority: partition.authority,
+            },
       );
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (request.current !== attempt) return;
       const status = error instanceof ApiError ? error.status : undefined;
       if (status === 401 || status === 403) denied(status);
       setCheck({
         kind: status === 404 ? 'unavailable' : status === 409 ? 'stale' : 'failed',
       });
     } finally {
-      if (request.current === controller) request.current = null;
+      if (request.current === attempt) request.current = undefined;
     }
   }
 
@@ -186,12 +204,16 @@ export function PartitionComparison({
             ))}
           </select>
         </label>
-        <Button type="submit" variant="outline" aria-disabled={checking || !validKey}>
+        <Button
+          type="submit"
+          variant="outline"
+          aria-disabled={checking || !partition.enabled || !validKey}
+        >
           Check partition
         </Button>
       </form>
       {checking ? <p role="status">Checking partition…</p> : null}
-      {check.kind === 'observed' ? (
+      {partition.enabled && check.kind === 'observed' && check.authority === partition.authority ? (
         check.version === version && check.inspection.consumer_id === consumer ? (
           observations(check.inspection, check.key)
         ) : (

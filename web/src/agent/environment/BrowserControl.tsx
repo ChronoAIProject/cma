@@ -8,6 +8,7 @@ import {
   type BrowserInput,
 } from '@cma/client';
 import { Button } from '../../ui/Button';
+import { useAgentDetailRequest } from '../../data/agentDetails/request';
 import { controlRecovery } from './browserControlRecovery';
 
 type Phase = 'loading' | 'ready' | 'transferring' | 'unknown' | 'forbidden';
@@ -64,6 +65,7 @@ export function BrowserControl({
     [client, accountId, agentId, incarnation, contextId],
   );
   const { scope, recovery } = binding;
+  const readDetail = useAgentDetailRequest(agentId, accountId);
   const lifetime = useRef({ alive: true });
   const current = useRef<View>({ phase: 'loading' });
   const busy = useRef(false);
@@ -167,17 +169,17 @@ export function BrowserControl({
     setSending(true);
     try {
       const pending = current.current.pending ?? recovery.read();
-      const value = await client.read(
-        agentId,
-        pending
-          ? {
-              runtime_incarnation: pending.runtime_incarnation,
-              context_id: pending.context_id,
-              client_id: pending.client_id,
-              client_key: pending.client_key,
-              operation_id: pending.operation_id,
-            }
-          : scope,
+      const selection = pending
+        ? {
+            runtime_incarnation: pending.runtime_incarnation,
+            context_id: pending.context_id,
+            client_id: pending.client_id,
+            client_key: pending.client_key,
+            operation_id: pending.operation_id,
+          }
+        : scope;
+      const value = await readDetail('browser-control', undefined, (signal) =>
+        client.read(agentId, selection, { signal }),
       );
       recovery.clear(pending?.operation_id);
       if (version.alive) accept(value);
