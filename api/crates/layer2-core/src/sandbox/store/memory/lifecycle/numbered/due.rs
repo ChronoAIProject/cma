@@ -127,3 +127,84 @@ fn unassigned(lease: &ActiveOpLease) -> bool {
         && lease.op_fence == lease.originating_fence()
         && lease.phase == OpExecPhase::Executing
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::lifecycle_test_support::NOW;
+    use crate::sandbox::runtime_update_test_support::native;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+
+    #[tokio::test]
+    async fn retained_transition_replays_the_first_permit_after_takeover() {
+        let store = InMemorySandboxStore::default();
+        let now = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+        let mut pausing = native();
+        let runtime = pausing.runtime.as_ref().unwrap();
+        let handle = RuntimeHandle(runtime.runtime_id.clone());
+        let lease = ActiveOpLease::successor(
+            None,
+            "pause:fixture".into(),
+            MajorOpKind::PauseSandbox,
+            ADMISSION_MEMBER.into(),
+            now,
+        )
+        .unwrap();
+        pausing.begin_pause(NOW.into(), None, lease).unwrap();
+        store.create_sandbox(pausing.clone()).await.unwrap();
+
+        let first = store
+            .claim_numbered_sandbox_operation_for(&pausing.id, "first", now, |kind| {
+                kind == MajorOpKind::PauseSandbox
+            })
+            .unwrap()
+            .unwrap();
+        let old = first.in_flight_operation().unwrap();
+        let permit = RuntimeTransitionPermit {
+            runtime: handle,
+            generation: 1,
+            controller_uid: "fixture-controller".into(),
+            resource_version: "first-version".into(),
+            operation_id: old
+                .effect_keys(pausing.id.as_str())
+                .supervisor_operation_key("pause.suspend")
+                .to_string(),
+            action: RuntimeTransitionAction::Suspend,
+        };
+        assert_eq!(
+            store.numbered_retained_transition_permit(&first, old, now, None),
+            Ok(None)
+        );
+        assert_eq!(
+            store.numbered_retained_transition_permit(&first, old, now, Some(&permit)),
+            Ok(Some(permit.clone()))
+        );
+
+        let takeover_at = old.lease_until_ms;
+        let successor = store
+            .claim_numbered_sandbox_operation(&pausing.id, "successor", takeover_at)
+            .unwrap()
+            .unwrap();
+        let current = successor.in_flight_operation().unwrap();
+        assert_eq!(current.op_fence, old.op_fence + 1);
+        assert_eq!(current.deadline_at_ms, old.deadline_at_ms);
+        assert_eq!(successor.revision, first.revision);
+        assert_eq!(
+            store.numbered_retained_transition_permit(&first, old, takeover_at, None),
+            Err(SandboxStoreError::Conflict)
+        );
+        let changed = RuntimeTransitionPermit {
+            resource_version: "later-version".into(),
+            ..permit.clone()
+        };
+        assert_eq!(
+            store.numbered_retained_transition_permit(
+                &successor,
+                current,
+                takeover_at,
+                Some(&changed)
+            ),
+            Ok(Some(permit))
+        );
+    }
+}

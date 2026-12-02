@@ -1,6 +1,8 @@
 use super::*;
 use layer2_core::sandbox::store::{AgentConversationUpdateStore, SandboxLifecycleStore};
 use layer2_core::sandbox::AgentOperationStore;
+use layer3_adapter::hosted::{HostedBackend, RuntimeBackends, RuntimeRoutingStore};
+use layer3_adapter::RoutedHomeVolumes;
 
 mod numbered_create;
 pub(in crate::sandbox) use numbered_create::NumberedFixtureOperation;
@@ -44,12 +46,44 @@ impl LiveAgentStopper for AgentStopRecorder {
     }
 }
 
+struct FixtureRuntimeRoute;
+
+#[async_trait::async_trait]
+impl RuntimeRoutingStore for FixtureRuntimeRoute {
+    async fn select(
+        &self,
+        _sandbox: &str,
+        _generation: u64,
+        _default_new: bool,
+    ) -> layer3_adapter::Result<bool> {
+        Ok(false)
+    }
+}
+
+fn routed_fixture_adapter(
+    backend: Arc<dyn HostedBackend>,
+    home_routes: Arc<RoutedHomeVolumes>,
+) -> CodexAdapter {
+    CodexAdapter::with_backend(
+        RuntimeBackends {
+            agent_sandbox: None,
+            opensandbox: Some(backend),
+            allocate_agent_sandbox: false,
+            routing: Arc::new(FixtureRuntimeRoute),
+            home_routes: Some(home_routes.clone()),
+        },
+        CodexSandboxSpec::default(),
+    )
+    .with_home_volumes(home_routes)
+}
+
 pub(in crate::sandbox) struct Harness {
     pub(super) store: Arc<InMemorySandboxStore>,
     pub(super) service: Arc<SandboxService>,
     pub(in crate::sandbox) worker: Arc<SandboxWorker>,
     pub(super) credentials: Arc<MemoryCredentials>,
     pub(super) backend: InMemoryHostedBackend,
+    home_routes: Arc<RoutedHomeVolumes>,
     pub(super) adapter: Arc<dyn SandboxAdapter>,
     pub(super) registry: Arc<LiveAgentRegistry>,
     pub(super) actions: ActionLog,
@@ -101,9 +135,15 @@ impl Harness {
         );
         let actions = ActionLog::default();
         let credentials = MemoryCredentials::new(actions.clone());
-        let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+        let backend = InMemoryHostedBackend::default();
         let homes = home_tests::Homes::with_store(store.clone(), backend.clone());
-        let adapter: Arc<dyn SandboxAdapter> = Arc::new(adapter.with_home_volumes(homes));
+        let home_routes = Arc::new(
+            RoutedHomeVolumes::new(Some((homes, home_tests::home_policy())), None).unwrap(),
+        );
+        let adapter: Arc<dyn SandboxAdapter> = Arc::new(routed_fixture_adapter(
+            Arc::new(backend.clone()),
+            home_routes.clone(),
+        ));
         let registry = Arc::new(LiveAgentRegistry::default());
         let dependencies = SandboxWorkerDependencies {
             store: store.clone(),
@@ -131,6 +171,7 @@ impl Harness {
             worker,
             credentials,
             backend,
+            home_routes,
             adapter,
             registry,
             actions,
@@ -138,6 +179,13 @@ impl Harness {
             policy,
             numbered_create,
         }
+    }
+
+    pub(in crate::sandbox) fn adapter_with_hosted_backend(
+        &self,
+        backend: Arc<dyn HostedBackend>,
+    ) -> CodexAdapter {
+        routed_fixture_adapter(backend, self.home_routes.clone())
     }
 
     pub(in crate::sandbox) fn install_numbered_fixture(&self, worker: &SandboxWorker) {

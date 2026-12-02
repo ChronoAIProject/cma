@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::{lifecycle::OpExecPhase, WorkspaceStatus};
-use layer3_adapter::HomeVolumeRequest;
+use layer3_adapter::{HomeVolumeRequest, RuntimeTransitionPermit};
 
 mod due;
 
@@ -34,6 +34,39 @@ impl InMemorySandboxStore {
             row.hydrate_operation_lease(Some(renewed.clone()));
             Some(renewed)
         }))
+    }
+
+    /// Read or reserve the provider version before dispatching a retained transition.
+    pub fn numbered_retained_transition_permit(
+        &self,
+        expected: &Sandbox,
+        lease: &ActiveOpLease,
+        now_ms: i64,
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
+        let mut state = self.lock();
+        let current = state
+            .sandboxes
+            .get(&expected.id)
+            .ok_or(SandboxStoreError::NotFound)?;
+        if current != expected
+            || !holds_execution(current, lease, now_ms)
+            || !matches!(
+                lease.op_kind,
+                MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox
+            )
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let key = operation_custody_key(&expected.id, lease);
+        let permits = &mut state.sandbox_numbered_retained_permits;
+        if let Some(permit) = permits.get(&key) {
+            return Ok(Some(permit.clone()));
+        }
+        if let Some(permit) = proposed {
+            permits.insert(key, permit.clone());
+        }
+        Ok(proposed.cloned())
     }
 
     /// Publish progress under the exact numbered lease and aggregate revision.
@@ -85,7 +118,7 @@ impl InMemorySandboxStore {
         }
         let dispatch = state
             .sandbox_numbered_cold_dispatch
-            .entry(cold_dispatch_key(id, lease))
+            .entry(operation_custody_key(id, lease))
             .or_default();
         match home {
             Some(request) if dispatch.1.as_ref().is_none_or(|stored| stored == request) => {
@@ -140,7 +173,7 @@ impl InMemorySandboxStore {
         }
         Ok(state
             .sandbox_numbered_cold_dispatch
-            .get(&cold_dispatch_key(id, lease))
+            .get(&operation_custody_key(id, lease))
             .cloned()
             .unwrap_or_default())
     }
@@ -208,7 +241,7 @@ impl InMemorySandboxStore {
         };
         let at = proposed.updated_at.clone();
         let id = proposed.id.clone();
-        let dispatch = cold_dispatch_key(&id, current_lease);
+        let dispatch = operation_custody_key(&id, current_lease);
         let mut candidate = state.clone();
         for workspace in workspaces {
             if !matches!(
@@ -265,6 +298,9 @@ impl InMemorySandboxStore {
         save_record!(candidate, sandboxes, id.clone(), claimed.revision, proposed)?;
         append_sandbox_event(&mut candidate, &id, at, event)?;
         candidate.sandbox_numbered_cold_dispatch.remove(&dispatch);
+        candidate
+            .sandbox_numbered_retained_permits
+            .remove(&dispatch);
         *state = candidate;
         Ok(())
     }
@@ -282,7 +318,7 @@ impl InMemorySandboxStore {
         let Some(current) = state.sandboxes.get(id) else {
             return Ok(false);
         };
-        let key = cold_dispatch_key(id, lease);
+        let key = operation_custody_key(id, lease);
         if lease.op_kind != MajorOpKind::ProvisionSandbox
             || lease.phase != OpExecPhase::FencingRollback
             || Some(lease) != current.in_flight_operation()
@@ -315,7 +351,7 @@ impl InMemorySandboxStore {
     }
 }
 
-fn cold_dispatch_key(id: &SandboxId, lease: &ActiveOpLease) -> (SandboxId, String, u64) {
+fn operation_custody_key(id: &SandboxId, lease: &ActiveOpLease) -> (SandboxId, String, u64) {
     (id.clone(), lease.op_id.clone(), lease.originating_fence())
 }
 
