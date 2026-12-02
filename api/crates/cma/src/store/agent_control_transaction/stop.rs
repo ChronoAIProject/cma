@@ -22,18 +22,7 @@ pub(super) async fn schedule(
     store: &MongoSandboxStore,
     request: ControlRequest,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
-    let target = request.target();
-    let action = match &request {
-        ControlRequest::Stop(stop) => format!("stop-agent-{}", stop.reason.as_str()),
-        ControlRequest::Delete(_) => "delete-agent".into(),
-    };
-    let key = layer2_core::DeterministicKeyTree::ingress_scope_key(
-        target.owner.as_str(),
-        &action,
-        &format!("{}:{}", target.agent_id, target.expected_revision),
-    );
-    // Keep the receipt's existing 128-bit hexadecimal ID format.
-    let operation = ControlOperation::restore(request, format!("ctl_{}", &key.as_str()[..32]))?;
+    let operation = ControlOperation::for_owner_request(request)?;
     let target = operation.request.target();
     let _writer = store
         .agent_writes
