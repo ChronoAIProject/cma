@@ -580,9 +580,9 @@ async fn exercise_live_skill_install_replays_pinned_material_after_lost_response
     let target = Harness::target(&ready);
     let authority = fixture.authority(&ready).await;
     harness.registry.detach_owner(&authority.token);
-    assert!(!harness.registry.published_target_is_attached(&target));
+    assert!(!harness.registry.target_is_attached(&target));
     assert_eq!(fixture.reconcile_connections().await, 1);
-    assert!(harness.registry.published_target_is_attached(&target));
+    assert!(harness.registry.target_is_attached(&target));
     let resumed = harness.stored(&ready.id).await;
     assert_eq!(
         resumed.work.live_skills[0].status,
