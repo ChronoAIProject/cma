@@ -1,7 +1,10 @@
 //! Start-up hold integration at the discovery and claim boundaries.
-use super::startup_holds::{Admission, Binding, ProbePermit};
+use super::startup_holds::{Admission, Binding, Discovery};
 use super::*;
-use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter, MAX_PAGE_SIZE};
+use layer2_core::sandbox::store::StartupWorkFilter;
+#[cfg(test)]
+use layer2_core::sandbox::store::{AgentWorkDiscovery, MAX_PAGE_SIZE};
+#[cfg(test)]
 use std::collections::BTreeSet;
 use tokio::time::Instant;
 
@@ -23,6 +26,7 @@ impl AgentWorker {
         }
     }
 
+    #[cfg(test)]
     pub(super) async fn due_with_startup_holds(
         &self,
         now: &str,
@@ -39,29 +43,9 @@ impl AgentWorker {
             startup: StartupWorkFilter::All,
             acquisition_cooldowns: (!cooldowns.is_empty()).then_some(&cooldowns),
         };
-        let Some(holds) = self.startup_holds.as_ref().filter(|holds| holds.pending()) else {
+        let Some(discovery) = self.startup_hold_discovery(limit).await else {
             return store.due_agent_work_filtered(now, limit, filter).await;
         };
-        // These bounded, read-only checks also reopen discovery on a changed
-        // binding when every sibling is currently excluded from the normal page.
-        futures_util::future::join_all(holds.refresh_candidates(Instant::now()).into_iter().map(
-            |check| async move {
-                let current =
-                    tokio::time::timeout(BINDING_CHECK_TIMEOUT, store.get_sandbox(&check.id)).await;
-                let binding = match current {
-                    Ok(Ok(sandbox)) => sandbox.as_ref().and_then(Binding::current),
-                    Ok(Err(_)) | Err(_) => {
-                        tracing::debug!(
-                            "Agent startup hold binding proof unavailable during discovery"
-                        );
-                        None
-                    }
-                };
-                holds.refreshed(check, binding, Instant::now());
-            },
-        ))
-        .await;
-        let discovery = holds.discovery(Instant::now(), limit);
         let mut ids = Vec::new();
         if let Some(sandbox) = &discovery.probe {
             filter.startup = StartupWorkFilter::Probe(sandbox);
@@ -88,12 +72,35 @@ impl AgentWorker {
         Ok(ids)
     }
 
-    pub(super) async fn startup_admission<'a>(
-        &'a self,
-        id: &AgentId,
-        existing: Option<&ProbePermit<'_>>,
-        may_start_probe: bool,
-    ) -> Admission<'a> {
+    pub(super) async fn startup_hold_discovery(&self, limit: u16) -> Option<Discovery> {
+        let holds = self
+            .startup_holds
+            .as_ref()
+            .filter(|holds| holds.pending())?;
+        let store = &self.dependencies.store;
+        // These bounded, read-only checks also reopen discovery on a changed
+        // binding when every sibling is currently excluded from the normal page.
+        futures_util::future::join_all(holds.refresh_candidates(Instant::now()).into_iter().map(
+            |check| async move {
+                let current =
+                    tokio::time::timeout(BINDING_CHECK_TIMEOUT, store.get_sandbox(&check.id)).await;
+                let binding = match current {
+                    Ok(Ok(sandbox)) => sandbox.as_ref().and_then(Binding::current),
+                    Ok(Err(_)) | Err(_) => {
+                        tracing::debug!(
+                            "Agent startup hold binding proof unavailable during discovery"
+                        );
+                        None
+                    }
+                };
+                holds.refreshed(check, binding, Instant::now());
+            },
+        ))
+        .await;
+        Some(holds.discovery(Instant::now(), limit))
+    }
+
+    pub(super) async fn startup_admission(&self, id: &AgentId, now: SystemTime) -> Admission<'_> {
         let Some(holds) = self.startup_holds.as_ref().filter(|holds| holds.pending()) else {
             return Admission::Proceed;
         };
@@ -102,13 +109,26 @@ impl AgentWorker {
         let deadline = Instant::now() + BINDING_CHECK_TIMEOUT;
         let store = &self.dependencies.store;
         let agent = match tokio::time::timeout_at(deadline, store.get_agent(id)).await {
-            Ok(Ok(Some(agent))) if StartupWorkFilter::can_hold(&agent) => agent,
+            Ok(Ok(Some(agent))) => agent,
             Ok(Ok(_)) => return Admission::Proceed,
             Ok(Err(_)) | Err(_) => {
                 tracing::debug!("Agent startup hold could not validate the current work step");
                 return Admission::Proceed;
             }
         };
+        let now_ms = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()
+            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok());
+        // The durable deadline makes this attempt eligible for rollback.
+        if !StartupWorkFilter::can_hold(&agent)
+            || !agent
+                .operation_lease()
+                .zip(now_ms)
+                .is_some_and(|(lease, now)| now < lease.deadline_at_ms)
+        {
+            return Admission::Proceed;
+        }
         if !holds.holds(&agent.sandbox_id) {
             return Admission::Proceed;
         }
@@ -122,14 +142,7 @@ impl AgentWorker {
                     return Admission::Proceed;
                 }
             };
-        let decision = holds.admit(
-            &agent.sandbox_id,
-            id,
-            binding,
-            existing,
-            Instant::now(),
-            may_start_probe,
-        );
+        let decision = holds.admit(&agent.sandbox_id, id, binding, None, Instant::now(), true);
         match &decision {
             Admission::Hold => {
                 metrics::counter!("cma_agent_runtime_startup_hold_suppressed_total").increment(1)

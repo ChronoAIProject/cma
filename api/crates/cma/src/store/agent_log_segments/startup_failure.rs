@@ -313,6 +313,7 @@ impl Failure<'_> {
                     "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
                     "op_lease.phase": "", "op_lease.admitted_fence": "",
                     "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": "",
+                    (crate::store::startup_open::RESOLVED_SKILLS): "",
                     "startup_purge_reservation": "", "op_rollback_cause": "",
                 },
             },

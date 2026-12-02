@@ -214,11 +214,9 @@ async fn durable_eof_schedules_and_republishes_the_same_conversation() {
     let target = Harness::target(&ready);
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     let attachment = harness.registry.published_attachment(&target).unwrap();
+    let lost = attachment.identity();
     let original = fixture.settled_fence(&ready.id).await;
-    harness
-        .registry
-        .connection_ended(attachment.identity())
-        .await;
+    harness.registry.connection_ended(lost.clone()).await;
     assert!(harness.registry.resolve(&target).is_none());
     assert_eq!(harness.stored(&ready.id).await, ready);
 
@@ -228,6 +226,73 @@ async fn durable_eof_schedules_and_republishes_the_same_conversation() {
     assert_eq!(fixture.settled_fence(&ready.id).await, original);
     assert!(harness.registry.resolve(&target).is_some());
     assert_eq!(fixture.reconcile().await.unwrap(), 0);
+
+    let replacement = harness.registry.published_attachment(&target).unwrap();
+    let replacement = replacement.identity();
+    assert_eq!(replacement.authority_fence, lost.authority_fence);
+    assert_eq!(replacement.runtime_generation, lost.runtime_generation);
+    assert_eq!(replacement.conversation_id, lost.conversation_id);
+    assert_ne!(replacement.nonce, lost.nonce);
+    harness.registry.connection_ended(lost).await;
+    assert_eq!(
+        harness
+            .registry
+            .published_attachment(&target)
+            .unwrap()
+            .identity(),
+        replacement
+    );
+
+    let authority = fixture
+        .scope
+        .coordinator
+        .acquire_target(&layer2_core::agent_ownership::AgentPlacementTarget {
+            agent_id: ready.id.clone(),
+            sandbox_id: ready.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    authority
+        .run(async {
+            let runtime_target = AgentRuntimeTarget {
+                agent_id: target.agent_id.clone(),
+                conversation_id: target.conversation_id.clone(),
+                runtime_generation: target.runtime_generation,
+            };
+            harness
+                .registry
+                .request_reconnect(&runtime_target)
+                .await
+                .unwrap();
+            assert!(harness.registry.resolve(&target).is_none());
+
+            // The target-only reconnect invalidates the same authority even
+            // when the persisted attachment still agrees with the receiver.
+            let witness = harness
+                .store
+                .read_runtime_attachment(&authority.token, None)
+                .await
+                .unwrap()
+                .expect("the verified attachment survives an in-memory reconnect request");
+            assert_eq!(
+                witness.attachment.authority_fence,
+                replacement.authority_fence
+            );
+            let (input, updates, _sender) = channels();
+            assert_eq!(
+                harness
+                    .registry
+                    .attach_verified_runtime(&witness, input, updates, Arc::new(NoopRecorder),)
+                    .unwrap_err(),
+                LiveAgentRegistryError::StaleGeneration
+            );
+            assert!(harness.registry.resolve(&target).is_none());
+        })
+        .await
+        .unwrap();
+    assert_eq!(harness.stored(&ready.id).await, recovered);
+    assert_eq!(fixture.settled_fence(&ready.id).await, original);
     fixture.scope.database.drop().await.unwrap();
 }
 
