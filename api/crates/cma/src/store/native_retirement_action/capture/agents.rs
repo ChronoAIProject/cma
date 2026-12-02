@@ -66,7 +66,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
         .await?;
         store
             .agent_log
-            .clone_with_type::<bson::RawDocumentBuf>()
+            .clone_with_type::<mongodb::bson::RawDocumentBuf>()
             .insert_many(prepared.documents)
             .ordered(true)
             .session(&mut *tx)
