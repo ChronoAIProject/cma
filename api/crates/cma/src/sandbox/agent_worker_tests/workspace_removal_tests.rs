@@ -479,13 +479,14 @@ async fn workspace_removal_rejects_foreign_owner_and_does_not_stop_agents_elsewh
         .workspace;
     empty.resolved_commit = Some(receipt.resolved_commit);
     harness.store.create_workspace(empty.clone()).await.unwrap();
+    let now = SystemTime::now();
     harness
         .store
-        .begin_workspace_removal(&empty.id, &empty.owner, rfc3339_at(harness.now))
+        .begin_workspace_removal(&empty.id, &empty.owner, rfc3339_at(now))
         .await
         .unwrap();
     assert!(workspace_worker(&harness)
-        .run_one(&empty.id, harness.now)
+        .run_one(&empty.id, now)
         .await
         .unwrap());
     assert_eq!(
