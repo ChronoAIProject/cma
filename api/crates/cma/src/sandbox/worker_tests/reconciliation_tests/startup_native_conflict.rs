@@ -1,7 +1,7 @@
 //! Exercise real native adoption/status races without bypassing provider fences.
 use super::*;
 
-async fn change_parent(fixture: &NativeStartup, name: &str) -> Sandbox {
+async fn change_parent(fixture: &FencedNativeStartup, name: &str) -> Sandbox {
     let mut newer = fixture
         .store
         .inner
@@ -21,7 +21,7 @@ async fn change_parent(fixture: &NativeStartup, name: &str) -> Sandbox {
     newer
 }
 
-fn assert_retained(fixture: &NativeStartup) {
+fn assert_retained(fixture: &FencedNativeStartup) {
     assert!(!fixture
         .control
         .api
@@ -34,9 +34,10 @@ fn assert_retained(fixture: &NativeStartup) {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_native_parent_race_retries_read_and_cas_preserving_the_new_parent() {
     for record_boot in [false, true] {
-        let fixture = NativeStartup::new(record_boot, false).await;
+        let fixture = FencedNativeStartup::open(record_boot, false, None).await;
         let startup = fixture.reconciler.initialize_before_workers(fixture.now);
         tokio::pin!(startup);
         until(&mut startup, fixture.control.status_entered.notified()).await;
@@ -75,13 +76,15 @@ async fn startup_native_parent_race_retries_read_and_cas_preserving_the_new_pare
         assert!(fixture.control.cleanup.load(Ordering::SeqCst) > 0);
         assert!(!fixture.reconciler.binding_is_held(&newer.id));
         assert_retained(&fixture);
+        fixture.drop_database().await;
     }
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_native_repeated_parent_conflict_is_bounded_and_protected_until_fresh_retry() {
     for record_boot in [false, true] {
-        let fixture = NativeStartup::new(record_boot, false).await;
+        let fixture = FencedNativeStartup::open(record_boot, false, None).await;
         let startup = fixture.reconciler.initialize_before_workers(fixture.now);
         tokio::pin!(startup);
         until(&mut startup, fixture.control.status_entered.notified()).await;
@@ -154,12 +157,14 @@ async fn startup_native_repeated_parent_conflict_is_bounded_and_protected_until_
         assert_eq!(settled.name, latest.name);
         assert_eq!(settled.revision, latest.revision + u64::from(record_boot));
         assert_retained(&fixture);
+        fixture.drop_database().await;
     }
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_native_changed_binding_is_deferred_without_adopting_new_targets() {
-    let fixture = NativeStartup::new(false, false).await;
+    let fixture = FencedNativeStartup::open(false, false, None).await;
     let startup = fixture.reconciler.initialize_before_workers(fixture.now);
     tokio::pin!(startup);
     until(&mut startup, fixture.control.status_entered.notified()).await;
@@ -205,19 +210,23 @@ async fn startup_native_changed_binding_is_deferred_without_adopting_new_targets
     );
     fixture.control.assert_no_cleanup();
     assert_retained(&fixture);
+    fixture.drop_database().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn missing_native_home_defers_only_a_superseded_binding() {
     assert_missing_home_respects_durable_binding(false, false).await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn home_disappearance_during_status_defers_only_a_superseded_binding() {
     assert_missing_home_respects_durable_binding(true, false).await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_native_home_refusal_keeps_the_binding_held_when_enabled() {
     for status_in_flight in [false, true] {
         assert_missing_home_respects_durable_binding(status_in_flight, true).await;
@@ -229,7 +238,7 @@ async fn assert_missing_home_respects_durable_binding(
     native_home_hold_enabled: bool,
 ) {
     for binding_changed in [false, true] {
-        let mut fixture = NativeStartup::new(false, false).await;
+        let mut fixture = FencedNativeStartup::open(false, false, None).await;
         fixture.reconciler = fixture
             .reconciler
             .with_startup_native_home_hold(native_home_hold_enabled);
@@ -304,12 +313,14 @@ async fn assert_missing_home_respects_durable_binding(
             .iter()
             .any(|(kind, _)| kind == "DURABLE_CAS"));
         assert_retained(&fixture);
+        fixture.drop_database().await;
     }
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_native_refreshes_first_attempt_after_authority_advanced_past_startup_time() {
-    let fixture = NativeStartup::new(false, false).await;
+    let fixture = FencedNativeStartup::open(false, false, None).await;
     let durable_at = stamp_time(&fixture.original.updated_at);
     let startup_floor = durable_at - Duration::from_secs(1);
     // Lifecycle fixture timestamps can be ahead of the real clock. Let wall time
@@ -343,4 +354,5 @@ async fn startup_native_refreshes_first_attempt_after_authority_advanced_past_st
     assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
     assert!(fixture.control.cleanup.load(Ordering::SeqCst) > 0);
     assert_retained(&fixture);
+    fixture.drop_database().await;
 }
