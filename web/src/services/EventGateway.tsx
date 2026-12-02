@@ -80,6 +80,8 @@ function EventGatewayBody({
     canCreate ? readNewChannelDraft(session.subject) : undefined,
   );
   const [selected, setSelected] = useState<string>();
+  const [selectionRevision, setSelectionRevision] = useState(0);
+  const focusedSelectionRevision = useRef(0);
   const [visited, setVisited] = useState<readonly string[]>([]);
   const [creating, setCreating] = useState(recovered?.open ?? false);
   const contentId = useId();
@@ -102,6 +104,13 @@ function EventGatewayBody({
       focusElement(welcome ?? heading);
     }
   }, [active, creating, restoreRevision, createOrigin, contentId]);
+  useEffect(() => {
+    if (!active || creating || selectionRevision === focusedSelectionRevision.current) return;
+    focusedSelectionRevision.current = selectionRevision;
+    // Like creation focus, this runs after the drawer has released the workspace.
+    const content = document.getElementById(contentId);
+    focusElement(content?.querySelector<HTMLElement>('.gateway-detail:not([hidden]) h1'));
+  }, [active, creating, selectionRevision, contentId]);
   const [createStarted, setCreateStarted] = useState(recovered !== undefined);
   const [createPending, setCreatePending] = useState(false);
   const [created, setCreated] = useState<Channel>();
@@ -138,6 +147,8 @@ function EventGatewayBody({
     if (current) setVisited((previous) => [...new Set([...previous, current.record_id])]);
   };
   const select = (id: string) => {
+    if (sidebarRoot.current?.closest('[role="dialog"][aria-modal="true"]'))
+      setSelectionRevision((value) => value + 1);
     retain();
     setVisited((previous) => [...new Set([...previous, id])]);
     setSelected(id);
