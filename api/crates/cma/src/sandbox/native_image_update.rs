@@ -218,14 +218,24 @@ impl NativeImageUpdate {
             .await
             .map_err(adapter_error)?;
         let predecessor = if action == RuntimeTransitionAction::Resume {
-            let policy = self
-                .adapter
-                .retained_startup_policy()
-                .ok_or(PhaseBError::Fatal)?;
-            let observed = policy
-                .inspect_retained_startup_policy(predecessor)
-                .await
-                .map_err(adapter_error)?;
+            let scoped = super::worker::stopped_sandbox_provider(ctx).filter(|proof| {
+                proof.generation == predecessor.generation
+                    && predecessor.expected_image.as_ref() == Some(&proof.image)
+                    && predecessor.spec.home_volume.as_ref().is_some_and(|home| {
+                        home.identity()
+                            .is_ok_and(|identity| identity == proof.home_identity)
+                    })
+            });
+            let observed = match scoped {
+                Some(proof) => proof,
+                None => self
+                    .adapter
+                    .retained_startup_policy()
+                    .ok_or(PhaseBError::Fatal)?
+                    .inspect_retained_startup_policy(predecessor)
+                    .await
+                    .map_err(adapter_error)?,
+            };
             if observed.uid != transition.controller_uid
                 || observed.resource_version != transition.resource_version
             {
