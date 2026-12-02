@@ -169,7 +169,7 @@ impl From<Int> for i64 {
     }
 }
 
-fn required_option<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn required_option<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     Option::deserialize(d)

@@ -6,6 +6,7 @@ mod catalog;
 mod checksums;
 mod coverage;
 mod execute;
+mod global_evidence;
 mod human_report;
 mod redlines;
 mod report;

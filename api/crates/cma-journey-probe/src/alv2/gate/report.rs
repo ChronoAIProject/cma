@@ -34,7 +34,11 @@ pub(super) fn compute(root: &Path, bundle: &EvidenceBundle) -> Result<Report> {
         .iter()
         .map(|(&row, plans)| assess_row(root, bundle, &samples, row, plans))
         .collect();
-    let mut global_checks = vec![missing("physical_gates"), missing("cleanup_witness")];
+    let (cleanup_check, cleanup_ref) = super::global_evidence::cleanup(root, bundle);
+    let mut global_checks = vec![
+        super::global_evidence::physical_gates(root, bundle),
+        cleanup_check,
+    ];
     if bundle.manifest.purpose == Purpose::RowDiagnostic {
         global_checks.push(missing("full_gate_coverage"));
     }
@@ -80,7 +84,7 @@ pub(super) fn compute(root: &Path, bundle: &EvidenceBundle) -> Result<Report> {
         global_verdict: verdict,
         global_checks,
         rows,
-        cleanup_ref: None,
+        cleanup_ref,
         review_payload_sha256: evidence::digest(b""),
         finished_utc: bundle
             .samples
