@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Locator } from '@playwright/test';
 import { publisherFixture } from './public-journeys.fixture';
+import { expectFieldError, expectFieldErrorCleared } from './field-error';
 
 const longSourceUrl = 'https://example.org/release?name=' + 'x'.repeat(460) + '#intro';
 
@@ -65,13 +66,17 @@ for (const width of [390, 1600]) {
       const url = page.getByRole('textbox', { name: 'Source URL', exact: true });
       const sourcesHeading = page.getByRole('heading', { name: 'Where it lives', exact: true });
       await expect(sourcesHeading).toBeFocused();
-      await label.fill('Release  notes');
+      await label.fill('é'.repeat(41));
       await url.fill('http://example.org/release');
+      await next.press('Enter');
+      await expect(label).toBeFocused();
+      await expectFieldError(label, 'Keep the placement label within 80 bytes.');
+      await label.fill('Release  notes');
+      await expectFieldErrorCleared(label);
       await next.press('Enter');
       const error = 'Enter an HTTPS source URL within 512 bytes and without credentials.';
       await expect(page.getByRole('alert').filter({ hasText: error })).toBeVisible();
-      await expect(url).toHaveAccessibleDescription(error);
-      await expect(url).toHaveAttribute('aria-invalid', 'true');
+      await expectFieldError(url, error);
       await expect(url).toBeFocused();
       await expect(label).toHaveValue('Release  notes');
 
@@ -81,6 +86,7 @@ for (const width of [390, 1600]) {
       };
       expect(new TextEncoder().encode(source.source_url)).toHaveLength(499);
       await url.fill(source.source_url);
+      await expectFieldErrorCleared(url);
       await next.press('Enter');
       const publishHeading = page.getByRole('heading', { name: 'Publish', exact: true });
       const review = page.getByRole('region', { name: 'Source URLs', exact: true });

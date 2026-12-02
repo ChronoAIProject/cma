@@ -4,6 +4,7 @@ import { registerRedesignChannelCases } from './redesign-channel.cases';
 import { registerChannelActivityAccessibilityCases } from './channel-activity-accessibility.cases';
 import { registerChannelAdmissionCases } from './channel-admission.cases';
 import { registerChannelDefaultTargetsCases } from './channel-default-targets.cases';
+import { registerChannelExecutorReceiptCases } from './channel-executor-receipt.cases';
 import { registerChannelPartitionRecoveryCases } from './channel-partition-recovery.cases';
 import { expectFieldError, expectFieldErrorCleared } from './field-error';
 
@@ -12,6 +13,7 @@ registerChannelActivityAccessibilityCases();
 registerChannelAdmissionCases();
 registerChannelDefaultTargetsCases();
 registerChannelPartitionRecoveryCases();
+registerChannelExecutorReceiptCases();
 
 async function completeRequiredFields(page: Page) {
   await page.getByLabel('Channel name', { exact: true }).fill('Validation draft');
@@ -44,6 +46,14 @@ for (const width of [390, 1600]) {
       expect(nativeError).not.toBe('');
       await expectFieldError(wait, nativeError);
       expect(writes).toHaveLength(0);
+      const name = page.getByRole('textbox', { name: 'Channel name', exact: true });
+      await name.fill('   ');
+      await create.press('Enter');
+      await expect(name).toBeFocused();
+      await expectFieldError(name, 'Enter a channel name.', 'Required. Enter a channel name.');
+      expect(writes).toHaveLength(0);
+      await name.fill('Validation draft');
+      await expectFieldErrorCleared(name);
       await create.click();
       await expect(wait).toBeFocused();
       expect(writes).toHaveLength(0);

@@ -29,7 +29,6 @@ import { taskCreateRequest, useTaskTitleModeSupport } from './taskCreateRequest'
 import { useTaskTemplateDraftSwitch } from './TaskTemplateDraftSwitch';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { usePreparationDraft } from '../preparation/usePreparationDraft';
-import { PreparationDraft } from '../preparation/PreparationDraft';
 import { RepositoryConnectionRepair } from '../connections/ConnectionWizard';
 import '../ui/Input.css';
 import './AgentLifecycleCard.css';
@@ -96,20 +95,8 @@ function TaskHomeContent({
   const templateSupported =
     templateAvailability === 'checking' ? undefined : templateAvailability === 'supported';
   const form = useRef<HTMLFormElement>(null);
-  const templateDraft = useTaskTemplateDraftSwitch(
-    draft,
-    (template) => {
-      const previousFocus = document.activeElement;
-      requestAnimationFrame(() => {
-        if (document.activeElement !== previousFocus && document.activeElement !== document.body)
-          return;
-        (template
-          ? form.current?.querySelector<HTMLInputElement>('[data-template-field]')
-          : input.current
-        )?.focus();
-      });
-    },
-    () => setValidation(undefined),
+  const templateDraft = useTaskTemplateDraftSwitch(draft, form, input, () =>
+    setValidation(undefined),
   );
   const { supported, repositorySupported } = useTaskCreationSupport(client);
   const contextual = Boolean(workspaceId || sandboxId);
@@ -385,7 +372,7 @@ function TaskHomeContent({
         focusHeading={contextual}
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
         connectionRequired={Boolean(lifecycle.connection)}
-        draft={<PreparationDraft draft={preparationDraft} />}
+        draft={preparationDraft}
         intent={intent}
         operation={operation}
         failure={failure}
