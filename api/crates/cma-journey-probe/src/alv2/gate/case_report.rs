@@ -161,23 +161,23 @@ fn sandbox_findings(
         return Vec::new();
     }
 
-    use sandbox::Operation::{IdlePause, ManualPause, Retire};
+    use sandbox::Operation::{
+        ActiveUpdate, EraseAccount, IdlePause, ManualPause, ManualRevive, MessageRevive,
+        ObserveOutbox, PausedUpdate, Retire,
+    };
+    if case.class == CaseClass::Conformance {
+        return vec![(Verdict::Blocked, "operation_replay_witness")];
+    }
     let findings = match definition.operation {
-        ManualPause | IdlePause if case.class != CaseClass::Conformance => {
+        ManualPause | IdlePause => {
             sandbox::validate_imported_pause(definition, manifest, result, root)
         }
-        Retire if matches!(case.class, CaseClass::Sla | CaseClass::Fault) => {
-            let mut findings = vec![sandbox::Finding::Blocked(
-                "retirement_semantic_observations",
-            )];
-            if let Err(finding) =
-                sandbox::validate_imported_retirement_times(definition, manifest, result, root)
-            {
-                findings.push(finding);
-            }
-            findings
+        ManualRevive | MessageRevive | ActiveUpdate | PausedUpdate => {
+            sandbox::validate_imported_transition(definition, manifest, result, root)
         }
-        _ => vec![sandbox::Finding::Blocked("sandbox_semantic_observations")],
+        Retire | EraseAccount | ObserveOutbox => {
+            sandbox::validate_imported_retirement(definition, manifest, result, root)
+        }
     };
     findings
         .into_iter()

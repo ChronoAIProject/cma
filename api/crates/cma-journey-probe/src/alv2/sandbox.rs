@@ -3,7 +3,10 @@
 mod catalog;
 mod recorded;
 mod recorded_pause;
+mod recorded_retirement;
+mod recorded_transitions;
 mod retirement;
+mod timeline;
 mod transitions;
 
 pub use catalog::{cases, definitions, Case, Operation};
@@ -11,6 +14,8 @@ pub use recorded::{validate_imported_retirement_times, validate_imported_rollbac
 #[cfg(test)]
 pub(crate) use recorded_pause::tests::{pause_inventory_fixture, PauseInventoryMutation};
 pub use recorded_pause::validate_imported_pause;
+pub use recorded_retirement::validate_imported_retirement;
+pub use recorded_transitions::validate_imported_transition;
 pub use retirement::*;
 pub use transitions::*;
 
@@ -162,7 +167,15 @@ pub enum Observation<'a> {
         recreation: Option<&'a Recreation<'a>>,
         signed_ingress: Option<&'a SignedIngress<'a>>,
     },
+    #[expect(
+        dead_code,
+        reason = "erasure catalog and outbox alert producer contracts are pending"
+    )]
     Erase(&'a Erasure<'a>),
+    #[expect(
+        dead_code,
+        reason = "erasure catalog and outbox alert producer contracts are pending"
+    )]
     Outbox(&'a OutboxAlert<'a>),
 }
 
@@ -458,5 +471,11 @@ pub fn check_rollback(rollback: &Rollback<'_>) -> Evaluation {
 
 #[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+mod import_fixture;
+#[cfg(test)]
+mod import_retirement_tests;
+#[cfg(test)]
+mod import_tests;
 #[cfg(test)]
 mod tests;
