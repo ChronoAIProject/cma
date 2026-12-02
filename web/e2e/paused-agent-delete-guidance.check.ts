@@ -40,10 +40,11 @@ for (const width of [390, 1600]) {
             : resourceRow(page, 'agent', boundary.agent.id).getByRole('button', {
                 name: /^Options for /,
               });
-        const remove = page.getByRole('menuitem', {
+        const menu = page.getByRole('menu');
+        const remove = menu.getByRole('menuitem', {
           name: source === 'header' ? /^Delete task\b/ : /^Delete\b/,
         });
-        const recovery = page.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
+        const recovery = menu.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
         const reason = 'Resume the Sandbox before deleting this Agent and its Worktree.';
         await expect(async () => {
           if ((await trigger.getAttribute('aria-expanded')) === 'true') {
@@ -54,18 +55,19 @@ for (const width of [390, 1600]) {
         }).toPass({ timeout: 10_000 });
         await expect(remove).toHaveAttribute('aria-disabled', 'true');
 
+        await expect(recovery).toHaveCount(1);
         await expect(recovery).toHaveAttribute('href', `/sandboxes/${boundary.sandbox.id}`);
         await expect(recovery).toContainText(
           'To delete the Sandbox and all its Workspaces and Agents, open its page and choose Delete Sandbox.',
         );
         await page.keyboard.press('Home');
-        const menuItems = page.getByRole('menuitem');
+        const menuItems = menu.getByRole('menuitem');
         for (let index = 0; index < (await menuItems.count()); index += 1) {
           if (await recovery.evaluate((element) => element === document.activeElement)) break;
           await page.keyboard.press('ArrowDown');
         }
         await expect(recovery).toBeFocused();
-        await insideViewport(page.getByRole('menu'));
+        await insideViewport(menu);
         await page.screenshot({
           path: info.outputPath(`guidance-${source}-${width}-${theme}.png`),
         });

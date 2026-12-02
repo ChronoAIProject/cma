@@ -74,6 +74,9 @@ impl From<AdapterError> for AgentFileError {
             AdapterError::Rejected(detail) if detail.starts_with("file_not_found:") => {
                 Self::NotFound
             }
+            AdapterError::Rejected(detail) if detail.starts_with("file_name_taken:") => {
+                Self::NameTaken
+            }
             AdapterError::Rejected(detail) if detail.starts_with("file_too_large:") => {
                 Self::TooLarge
             }
