@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn cutover_preserves_home_release_evidence_and_credential_custody() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
     let runtime = doc! {
         "runtime_id": "fixture-runtime",
@@ -125,7 +125,7 @@ async fn cutover_preserves_home_release_evidence_and_credential_custody() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn obsolete_status_in_either_projection_prevents_a_ready_cutover() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     schema::register(&db).await.unwrap();
     let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
     let (runner, manifest) = runner(&db).await;
@@ -163,7 +163,7 @@ async fn obsolete_status_in_either_projection_prevents_a_ready_cutover() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn ambiguous_provisioning_allocation_blocks_completion_without_consuming_evidence() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     schema::register(&db).await.unwrap();
     let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
     let (runner, manifest) = runner(&db).await;
@@ -212,7 +212,7 @@ async fn ambiguous_provisioning_allocation_blocks_completion_without_consuming_e
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn forward_cutover_preserves_wave_one_receipts_and_repairs_bound_home_debt() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     crate::tests::grant_fixture_operator(&db, LEDGER).await;
     let previous = wave_one::MANIFEST;
     let previous_runner = Runner::new(&db, LEDGER, SERVICE, &[previous]);

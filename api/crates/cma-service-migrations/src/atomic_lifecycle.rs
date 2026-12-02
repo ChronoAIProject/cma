@@ -16,10 +16,20 @@ mod revive_drain;
 mod schema;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+async fn migration_fixture() -> Database {
+    let db = crate::tests::fixture().await;
+    db.collection::<Document>(convergence::SANDBOXES)
+        .create_index(revive_drain_index())
+        .await
+        .unwrap();
+    db
+}
 mod wave_one;
 
 pub use debts::{debt_key, sandbox_shard_id, OUTBOX_DEBTS};
-pub use revive_drain::{require_revive_predecessor_evidence, ReviveDrainError};
+pub use revive_drain::{require_revive_predecessor_evidence, revive_drain_index, ReviveDrainError};
 pub use schema::{agent_log_sequence_index, outbox_debt_indexes};
 
 pub const MIGRATION_ID: &str = "atomic-lifecycle-v2-convergence-safety";

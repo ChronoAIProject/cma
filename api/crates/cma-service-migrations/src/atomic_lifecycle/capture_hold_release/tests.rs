@@ -60,7 +60,7 @@ async fn assert_refused(db: &Database, snapshot: &Document, current: &Document, 
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn releases_predecessor_capture_holds_and_preserves_abandonment_evidence() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     let sandboxes = db.collection::<Document>(SANDBOXES);
     for (id, status, phase, generation, high_water) in [
         ("sbx_capture", "active", "capture", 0, 7_i64),
@@ -132,7 +132,7 @@ async fn releases_predecessor_capture_holds_and_preserves_abandonment_evidence()
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn refuses_a_stale_capture_fence_before_inspecting_the_predecessor_token() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     let sandboxes = db.collection::<Document>(SANDBOXES);
     let id = "sbx_stale_capture";
     let mut predecessor = predecessor(id, "resume_writers", 0);
@@ -167,7 +167,7 @@ async fn refuses_a_stale_capture_fence_before_inspecting_the_predecessor_token()
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn compares_whole_fence_fields_before_inspecting_the_predecessor_token() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     let sandboxes = db.collection::<Document>(SANDBOXES);
     let lease = doc! {"op_id": "$fixture-op", "op_fence": 7_i64, "admitted_fence": 6_i64};
     for (name, original, change) in [
@@ -266,7 +266,7 @@ async fn compares_whole_fence_fields_before_inspecting_the_predecessor_token() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn guards_parent_status_and_lifecycle_operation_in_the_release_write() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     let sandboxes = db.collection::<Document>(SANDBOXES);
     for (id, change) in [
         ("stored_status_changed", doc! {"status": "paused"}),
@@ -292,7 +292,7 @@ async fn guards_parent_status_and_lifecycle_operation_in_the_release_write() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn refuses_malformed_capture_holds_without_changing_checkpoint_history() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     let sandboxes = db.collection::<Document>(SANDBOXES);
     for (name, change) in [
         (

@@ -3,9 +3,27 @@ use std::fmt;
 use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, Bson, Document},
-    options::{ReadConcern, ReadPreference},
-    Database,
+    options::{Hint, IndexOptions, ReadConcern, ReadPreference},
+    Database, IndexModel,
 };
+
+const INDEX: &str = "sandboxes_maintenance_page";
+
+/// The existing status page index is provisioned by the startup schema migration.
+pub fn revive_drain_index() -> IndexModel {
+    IndexModel::builder()
+        .keys(doc! {"status": 1, "_id": 1})
+        .options(IndexOptions::builder().name(INDEX.to_owned()).build())
+        .build()
+}
+
+fn missing_predecessor_filter() -> Document {
+    doc! {
+        "status": "reviving",
+        "op_lease.op_kind": "revive_sandbox",
+        "op_revive_predecessor_operation": {"$exists": false},
+    }
+}
 
 /// A numbered Revive admitted by an older writer has lost its previous
 /// parent's operation identity. Require that cohort to drain before cutover.
@@ -36,11 +54,8 @@ impl std::error::Error for ReviveDrainError {}
 pub async fn require_revive_predecessor_evidence(db: &Database) -> Result<(), ReviveDrainError> {
     let mut rows = db
         .collection::<Document>(super::convergence::SANDBOXES)
-        .find(doc! {
-            "status": "reviving",
-            "op_lease.op_kind": "revive_sandbox",
-            "op_revive_predecessor_operation": {"$exists": false},
-        })
+        .find(missing_predecessor_filter())
+        .hint(Hint::Name(INDEX.into()))
         .projection(doc! {"_id": 1})
         .selection_criteria(ReadPreference::Primary.into())
         .read_concern(ReadConcern::majority())
@@ -79,7 +94,7 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
     use super::{apply, plan, runner, MIGRATION_ID};
     use crate::Release;
 
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     let sandboxes = db.collection::<Document>(super::convergence::SANDBOXES);
     let numbered = doc! {"op_id":"fixture-revive", "op_kind":"revive_sandbox", "op_fence":17_i64};
     sandboxes.insert_many([
@@ -89,6 +104,31 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
         doc! {"_id":"legacy", "status":"reviving"},
         doc! {"_id":"terminal", "status":"active", "op_lease": &numbered},
     ]).await.unwrap();
+    for offset in (0..49_995).step_by(1_000) {
+        let batch = (offset..(offset + 1_000).min(49_995)).map(|id| {
+            doc! {"_id": format!("historical-{id:05}"), "status": "paused"}
+        });
+        sandboxes.insert_many(batch).await.unwrap();
+    }
+    assert_eq!(sandboxes.count_documents(doc! {}).await.unwrap(), 50_000);
+    let explain = db.run_command(doc! {
+        "explain": {"find": super::convergence::SANDBOXES, "filter": missing_predecessor_filter(), "projection": {"_id": 1}, "hint": INDEX},
+        "verbosity": "executionStats",
+    }).await.unwrap();
+    let plan = explain
+        .get_document("queryPlanner")
+        .unwrap()
+        .get_document("winningPlan")
+        .unwrap()
+        .to_string();
+    assert!(plan.contains("IXSCAN") && plan.contains(INDEX), "{plan}");
+    assert!(!plan.contains("COLLSCAN"), "{plan}");
+    let stats = explain.get_document("executionStats").unwrap();
+    let examined = stats
+        .get_i64("totalDocsExamined")
+        .or_else(|_| stats.get_i32("totalDocsExamined").map(i64::from))
+        .unwrap();
+    assert_eq!(examined, 4);
     let error = require_revive_predecessor_evidence(&db).await.unwrap_err();
     assert!(
         matches!(&error, ReviveDrainError::MissingPredecessorEvidence { row_ids }

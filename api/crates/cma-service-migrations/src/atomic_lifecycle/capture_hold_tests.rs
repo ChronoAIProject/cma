@@ -64,7 +64,7 @@ fn predecessor_row(id: &str, mut record: Document) -> Document {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn cutover_releases_locked_base_capture_holds_and_preserves_checkpoint_history() {
-    let db = crate::tests::fixture().await;
+    let db = crate::atomic_lifecycle::migration_fixture().await;
     let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
     let [capture, resume]: [Document; 2] =
         serde_json::from_str(include_str!("capture_hold_legacy_fixtures.json")).unwrap();
