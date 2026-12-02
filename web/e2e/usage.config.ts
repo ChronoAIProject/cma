@@ -14,6 +14,7 @@ export default defineConfig({
     'account-usage.check.ts',
     'account-deletion-progress.check.ts',
     'account-deletion-scope.check.ts',
+    'account-export-pagination.check.ts',
     'account-quota.check.ts',
     'operations-usage.check.ts',
     'binding-holds.check.ts',
