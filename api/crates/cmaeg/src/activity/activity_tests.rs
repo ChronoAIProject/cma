@@ -6,7 +6,7 @@ use crate::{
     ingress::{
         launch::{LaunchOutcome, LaunchRequest, TurnLauncher},
         routing_plan::fixture,
-        routing_store::test_server::{Row, Server},
+        routing_store::test_server::Server,
     },
     providers::{ProviderClient, ProviderRegistry},
     turns::observer::{NoopObserver, ObservedLauncher},
@@ -15,12 +15,16 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
-use cmaeg_core::seal::{seal_blob, ChannelPointer};
+use cmaeg_core::seal::seal_blob;
 use futures_util::{future::BoxFuture, StreamExt};
 use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
+
+#[path = "activity_test_fixture.rs"]
+mod activity_test_fixture;
+use activity_test_fixture::insert_fixture_channel;
 
 #[path = "execution_tests.rs"]
 mod execution;
@@ -82,41 +86,22 @@ async fn live_auth(state: &mut ManagementState, creator: &mut Creator) -> AuthFi
 }
 
 async fn fixture_app() -> (Server, ManagementState, LaunchRequest, Creator) {
+    fixture_app_for(|_| {}, fixture::message("not copied into activity")).await
+}
+
+async fn fixture_app_for(
+    edit: impl FnOnce(&mut serde_json::Value),
+    activity: cmaeg_core::activity::Activity,
+) -> (Server, ManagementState, LaunchRequest, Creator) {
     let server = Server::start_realtime().await;
     let mut request = fixture::request(
-        |value| value["record_id"] = uuid::Uuid::new_v4().to_string().into(),
-        fixture::message("not copied into activity"),
-    );
-    let mut channel = (*request.channel).clone();
-    let url = server
-        .records
-        .record_url(channel.definition.record_id.as_str())
-        .unwrap();
-    channel.pointer = ChannelPointer {
-        v: 1,
-        record_id: channel.definition.record_id.clone(),
-        record_url: url.to_string(),
-    };
-    channel.id = channel.pointer.seal_id(&fixture::keys()).unwrap();
-    let creator = Creator {
-        subject: channel.definition.owner.subject.clone(),
-        token_hash: "fixture".into(),
-        organization: false,
-    };
-    server.memory.channels.lock().unwrap().insert(
-        channel.definition.record_id.to_string(),
-        Row {
-            owner: creator.subject.clone(),
-            blob: seal_blob(
-                &fixture::keys(),
-                &serde_json::to_vec(&channel.definition.to_blob_json()).unwrap(),
-            )
-            .unwrap(),
-            expiry: time::OffsetDateTime::now_utc().unix_timestamp() + 3600,
-            version: 1,
+        |value| {
+            value["record_id"] = uuid::Uuid::new_v4().to_string().into();
+            edit(value);
         },
+        activity,
     );
-    request.channel = Arc::new(channel);
+    let (creator, url) = insert_fixture_channel(&server, &mut request);
     let registry=ProviderRegistry::parse(r#"[{"slug":"cma_codex","base_url":"http://127.0.0.1:9","kind":"responses_http","paths":{"agent_card":"/card","binding":"/bindings/{binding_id}","conversation":"/bindings/{binding_id}/conversations/{conversation_id}","responses":"/responses"},"max_inflight":8}]"#).unwrap();
     let state = ManagementState::new(
         Arc::new(
