@@ -241,6 +241,9 @@ async fn forward_cutover_preserves_wave_one_receipts_and_repairs_bound_home_debt
         previous_runner.status(previous).await.unwrap()["completed"],
         true
     );
+    super::super::revive_drain::bootstrap(&runner, &release)
+        .await
+        .unwrap();
     let previous_receipts: Vec<_> = rows(&db, LEDGER)
         .await
         .into_iter()
