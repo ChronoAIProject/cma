@@ -6,12 +6,7 @@ import { test } from './screenshot-regression.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 
 for (const state of ['pending', 'failed'] as const) {
-  test(`Operations Activity refresh ${state}`, async ({
-    page,
-    baseURL,
-    capture,
-    openFixturePage,
-  }) => {
+  test(`Operations Activity refresh ${state}`, async ({ page, baseURL, capture }) => {
     const metrics = new LocalUsageMetrics();
     await new LocalStartup().route(page, baseURL!);
     await metrics.route(page);
@@ -32,7 +27,7 @@ for (const state of ['pending', 'failed'] as const) {
       });
     });
     try {
-      await openFixturePage('/operations?tab=activity');
+      await page.goto('/operations?tab=activity');
       const activity = page.getByRole('region', { name: 'Operator activity' });
       const initialRow = activity.getByRole('cell', { name: 'req-a11y-1' });
       await expect(initialRow).toBeVisible();

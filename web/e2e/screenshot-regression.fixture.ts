@@ -8,7 +8,6 @@ type Capture = (name: string, options?: { fullPage?: boolean; audit?: boolean })
 
 export const test = base.extend<{
   appearance: Appearance;
-  openFixturePage: (path: string) => Promise<void>;
   capture: Capture;
 }>({
   appearance: async ({ page, colorScheme, baseURL }, provide, { config }) => {
@@ -30,20 +29,6 @@ export const test = base.extend<{
     await page.clock.setFixedTime(new Date('2026-10-29T10:00:00Z'));
     await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), colorScheme);
     await provide(colorScheme);
-  },
-  openFixturePage: async ({ page, baseURL }, provide) => {
-    await provide(async (path) => {
-      // Register after the scenario routes because LocalStartup continues unmatched requests.
-      await page.route(
-        (url) => url.origin === baseURL && url.pathname === '/src/data/QueryDevtools.tsx',
-        (route) =>
-          route.fulfill({
-            contentType: 'application/javascript',
-            body: 'export default function QueryDevtools() { return null; }',
-          }),
-      );
-      await page.goto(path);
-    });
   },
   capture: async ({ page, appearance }, provide, info) => {
     await provide(async (name, { fullPage = false, audit = true } = {}) => {

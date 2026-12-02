@@ -5,9 +5,9 @@ import { expectFieldError } from './field-error';
 import { publisherFixture } from './public-journeys.fixture';
 import { test } from './screenshot-regression.fixture';
 
-test('Trigger Publisher title validation', async ({ page, baseURL, capture, openFixturePage }) => {
+test('Trigger Publisher title validation', async ({ page, baseURL, capture }) => {
   await publisherFixture(page, baseURL!, 'secondOwner');
-  await openFixturePage('/triggers/manage');
+  await page.goto('/triggers/manage');
   await page.getByLabel('Model', { exact: true }).fill('fixture-model');
   const next = page.getByRole('button', { name: 'Next', exact: true });
   await next.press('Enter');
@@ -19,7 +19,7 @@ test('Trigger Publisher title validation', async ({ page, baseURL, capture, open
   await capture('trigger-publisher-title-validation');
 });
 
-test('Public Trigger preview retry', async ({ page, baseURL, capture, openFixturePage }) => {
+test('Public Trigger preview retry', async ({ page, baseURL, capture }) => {
   await new LocalStartup().route(page, baseURL!);
   await page.route('**/auth/session', (route) =>
     route.fulfill({ status: 401, json: { authenticated: false } }),
@@ -37,7 +37,7 @@ test('Public Trigger preview retry', async ({ page, baseURL, capture, openFixtur
         })
       : route.fulfill({ json: preview }),
   );
-  await openFixturePage('/t/public_example');
+  await page.goto('/t/public_example');
   await expect(page.getByRole('heading', { name: 'Page unavailable' })).toBeVisible();
   await page.getByRole('banner').getByRole('link', { name: 'CMA', exact: true }).focus();
   await page.keyboard.press('Tab');

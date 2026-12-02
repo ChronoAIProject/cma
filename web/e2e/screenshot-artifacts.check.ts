@@ -3,9 +3,9 @@ import { LocalDocuments } from './documents.fixture';
 import { test } from './screenshot-regression.fixture';
 
 test.describe('Artifacts', () => {
-  test.beforeEach(async ({ page, baseURL, appearance, openFixturePage }) => {
+  test.beforeEach(async ({ page, baseURL, appearance }) => {
     await new LocalDocuments().route(page, baseURL!);
-    await openFixturePage('/artifacts');
+    await page.goto('/artifacts');
     await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
       appearance === 'dark' ? 1 : 0,
     );
@@ -14,7 +14,12 @@ test.describe('Artifacts', () => {
 
   test('search with no matches', async ({ page, capture }) => {
     await page.getByRole('searchbox', { name: 'Search artifacts' }).fill('missing');
-    await expect(page.getByText('No matching documents', { exact: true })).toBeVisible();
+    const heading = page.getByText('No matching documents', { exact: true });
+    await expect(heading).toBeVisible();
+    const clearSearch = page.getByRole('button', { name: 'Clear search', exact: true });
+    await clearSearch.scrollIntoViewIfNeeded();
+    await expect(clearSearch).toBeInViewport({ ratio: 1 });
+    await expect(heading).toBeInViewport({ ratio: 1 });
     await capture('artifacts-search-empty');
   });
 

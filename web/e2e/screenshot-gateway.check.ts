@@ -2,8 +2,8 @@ import { expect } from '@playwright/test';
 import { test } from './screenshot-regression.fixture';
 
 test.describe('Event Gateway', () => {
-  test.beforeEach(async ({ page, appearance, viewport, openFixturePage }) => {
-    await openFixturePage('/event-gateway');
+  test.beforeEach(async ({ page, appearance, viewport }) => {
+    await page.goto('/event-gateway');
     await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
       appearance === 'dark' ? 1 : 0,
     );
@@ -27,14 +27,16 @@ test.describe('Event Gateway', () => {
     await capture('gateway-channel-settings');
   });
 
-  test('Activity delivery', async ({ page, capture }) => {
+  test('Activity delivery', async ({ page, capture, viewport }) => {
     await page
       .getByRole('region', { name: 'Delivery map' })
       .getByRole('button', { name: 'Activity', exact: true })
       .click();
-    await expect(
-      page.getByRole('dialog').getByText('event-fixture', { exact: true }),
-    ).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('event-fixture', { exact: true })).toBeVisible();
+    const outcome = dialog.getByText('Delivery confirmed', { exact: true });
+    if (viewport!.width === 1600) await outcome.scrollIntoViewIfNeeded();
+    await expect(outcome).toBeInViewport({ ratio: 1 });
     await capture('gateway-activity');
   });
 });

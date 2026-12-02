@@ -46,7 +46,10 @@ import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
-const QueryDevtools = import.meta.env.DEV ? lazy(() => import('./data/QueryDevtools')) : null;
+const QueryDevtools =
+  import.meta.env.DEV && import.meta.env.MODE !== 'fixtures'
+    ? lazy(() => import('./data/QueryDevtools'))
+    : null;
 const EventGatewayPortal = lazyRoute(() =>
   import('./services/EventGatewayPortal').then((module) => ({
     default: module.EventGatewayPortal,

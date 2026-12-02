@@ -4,10 +4,18 @@ import { routeHistoryBot } from './bot-history.fixture';
 import { test } from './screenshot-regression.fixture';
 import { routePolicy, settleShell } from './shell-layout.fixture';
 
-test('component catalogue', async ({ page, appearance, viewport, capture, openFixturePage }) => {
-  await openFixturePage(`/_dev/components?theme=${appearance}`);
+test('component catalogue', async ({ page, appearance, viewport, capture }) => {
+  await page.goto(`/_dev/components?theme=${appearance}`);
   await expect(page.getByRole('heading', { name: 'Component catalogue', level: 1 })).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const lastIcon = page
+    .getByRole('region', { name: 'Icons', exact: true })
+    .getByRole('listitem')
+    .last();
+  await lastIcon.scrollIntoViewIfNeeded();
+  await expect(lastIcon).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(viewport!.height);
+  await page.evaluate(() => window.scrollTo(0, 0));
   const { width, height, contentHeight } = await page.getByRole('main').evaluate((main) => ({
     width: document.documentElement.scrollWidth,
     height: document.documentElement.scrollHeight,
@@ -18,10 +26,10 @@ test('component catalogue', async ({ page, appearance, viewport, capture, openFi
   await capture('component-catalogue', { fullPage: true, audit: false });
 });
 
-test('Home and navigation', async ({ page, baseURL, viewport, capture, openFixturePage }) => {
+test('Home and navigation', async ({ page, baseURL, viewport, capture }) => {
   await new LocalStartup().route(page, baseURL!);
   await routePolicy(page);
-  await openFixturePage('/');
+  await page.goto('/');
   await expect(page.getByLabel('Your task', { exact: true })).toBeVisible();
   const width = viewport!.width;
   await settleShell(page, width, width === 390 ? 0 : 264);
@@ -38,17 +46,17 @@ test('Home and navigation', async ({ page, baseURL, viewport, capture, openFixtu
   await capture('home-navigation');
 });
 
-test('Agent conversation', async ({ page, capture, openFixturePage }) => {
-  await openFixturePage('/agents/agt_contract');
+test('Agent conversation', async ({ page, capture }) => {
+  await page.goto('/agents/agt_contract');
   await expect(page.getByText('It passes locally.', { exact: false })).toBeInViewport();
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeInViewport();
   await capture('agent-conversation');
 });
 
-test('Consumers connection picker', async ({ page, baseURL, capture, openFixturePage }) => {
+test('Consumers connection picker', async ({ page, baseURL, capture }) => {
   await new LocalStartup().route(page, baseURL!);
   await routeHistoryBot(page);
-  await openFixturePage('/bots');
+  await page.goto('/bots');
   await page
     .getByRole('region', { name: 'Consumer workspace', exact: true })
     .getByRole('button', { name: 'New consumer', exact: true })
@@ -58,16 +66,16 @@ test('Consumers connection picker', async ({ page, baseURL, capture, openFixture
   await wizard
     .getByRole('button', { name: 'Event Gateway connection', exact: true })
     .press('Enter');
-  await expect(page.getByRole('option', { name: 'Research channel', exact: true })).toBeVisible();
+  const popup = page.locator('.picker__popup');
+  const option = popup.getByRole('option', { name: 'Research channel', exact: true });
+  await expect(option).toBeInViewport({ ratio: 1 });
+  await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(popup).toHaveCSS('border-top-width', '1px');
+  await expect(option).toHaveCSS('min-height', '40px');
   await capture('consumer-connection');
 });
 
-test('Organization Agents viewer inventory', async ({
-  page,
-  baseURL,
-  capture,
-  openFixturePage,
-}) => {
+test('Organization Agents viewer inventory', async ({ page, baseURL, capture }) => {
   await new LocalStartup().route(page, baseURL!);
   await page.route('**/api/v1/organizations', (route) =>
     route.fulfill({ json: { items: [{ id: 'org', role: 'viewer', display_name: 'Research' }] } }),
@@ -87,7 +95,7 @@ test('Organization Agents viewer inventory', async ({
       },
     }),
   );
-  await openFixturePage('/organizations/org/agents');
+  await page.goto('/organizations/org/agents');
   await expect(page.locator('.agent-inventory__scope')).toHaveText(
     'Research (Organization) · Organization viewer',
   );
