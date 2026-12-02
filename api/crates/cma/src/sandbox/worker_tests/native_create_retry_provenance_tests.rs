@@ -394,23 +394,43 @@ async fn native_create_retry_delayed_assignment_keeps_deadline_provenance() {
     for pending in [true, false] {
         let fixture = NumberedRetry::open().await;
         fixture.pools.pending_claim.store(true, Ordering::SeqCst);
-        if pending {
-            // Complete the first Pending read during the last 250 ms of the
-            // observation budget. The next poll belongs after the deadline.
-            fixture
-                .pools
-                .observation
-                .set_delay(Duration::from_millis(4_875));
-        }
-        let stall_after_pending = async {
+        let drive_cutoff = async {
+            fixture.pools.observed.notified().await;
+            let trace = &fixture.pools.observation;
+            assert_eq!(trace.started_reads(), 1);
+            assert_eq!(trace.active_reads(), 0);
+
+            tokio::time::pause();
+            let advance_from = Instant::now();
             if !pending {
-                tokio::time::timeout(Duration::from_secs(5), fixture.pools.observed.notified())
-                    .await
-                    .expect("the first Pending observation must complete");
                 fixture.pools.stall_observe.store(true, Ordering::SeqCst);
+                // Let the next scheduled poll enter the provider with time
+                // frozen well before the assignment timeout.
+                let cadence_step = Duration::from_millis(300);
+                tokio::time::advance(cadence_step).await;
+                trace.wait_until_started(2).await;
+                assert_eq!(Instant::now(), advance_from + cadence_step);
+                assert_eq!(trace.active_reads(), 1);
+                assert_eq!(call_count(&fixture.pools, "observe"), 1);
             }
+
+            // Cross the deadline after proving which read, if any, is in flight.
+            let cutoff_passed = advance_from + Duration::from_secs(5);
+            tokio::time::advance(cutoff_passed.duration_since(Instant::now())).await;
+            tokio::time::resume();
         };
-        let (timing, ()) = tokio::join!(fixture.schedule_retry(pending), stall_after_pending);
+        let mut retry = std::pin::pin!(fixture.schedule_retry(pending));
+        tokio::select! {
+            biased;
+            () = drive_cutoff => {}
+            _ = &mut retry => panic!("the retry resolved before the test advanced the cutoff"),
+        }
+        let timing = retry.await;
+        assert_eq!(
+            fixture.pools.observation.started_reads(),
+            if pending { 1 } else { 2 }
+        );
+        assert_eq!(fixture.pools.observation.active_reads(), 0);
         assert_eq!(call_count(&fixture.pools, "observe"), 1);
         let observation_ms = timing.observed_at_ms - timing.started_at_ms;
         assert!((5_000..6_000).contains(&observation_ms));

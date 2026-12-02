@@ -5,6 +5,7 @@ use tokio::time::Instant;
 #[derive(Default)]
 pub(super) struct ObservationTrace {
     starts: Mutex<Vec<Instant>>,
+    started: Notify,
     delay: Mutex<Duration>,
     active: AtomicUsize,
     peak: AtomicUsize,
@@ -20,8 +21,23 @@ impl ObservationTrace {
         self.starts.lock().unwrap().push(Instant::now());
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(active, Ordering::SeqCst);
+        self.started.notify_one();
         ObservationRead(self)
     }
+    pub(super) fn started_reads(&self) -> usize {
+        self.starts.lock().unwrap().len()
+    }
+
+    pub(super) fn active_reads(&self) -> usize {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    pub(super) async fn wait_until_started(&self, count: usize) {
+        while self.started_reads() < count {
+            self.started.notified().await;
+        }
+    }
+
     pub(super) async fn respond(&self) {
         let delay = *self.delay.lock().unwrap();
         if !delay.is_zero() {
