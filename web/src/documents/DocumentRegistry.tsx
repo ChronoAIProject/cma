@@ -1,5 +1,10 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useDocumentQuery, useDocumentSearch } from '../data/documents/query';
-import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
+import {
+  useDocumentCommand,
+  useDocumentOperation,
+  useDocumentRequest,
+} from '../data/documents/requests';
 import { DocsLink } from '../services/DocsLink';
 import { CreationRequestHelp } from './CreationRequestHelp';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
@@ -18,9 +23,7 @@ import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
-
 import { emptyState, searchStatusMessage, type DocumentScope } from './documentRegistryMessages';
-
 export function DocumentRegistry({
   client,
   viewer,
@@ -58,7 +61,7 @@ export function DocumentRegistry({
   const [create, setCreate] = useState(false);
   const [saved, setSaved] = useState(() => readCreationRecovery(viewer));
   const [title, setTitle] = useState(saved.recovery?.request.title ?? 'Untitled');
-  const [busy, setBusy] = useState(false);
+  const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [createError, setCreateError] = useState<string>();
   const { recovery, error: recoveryError } = saved;
   const intent = recovery?.request;
@@ -147,48 +150,50 @@ export function DocumentRegistry({
     const request = mutation.begin();
     if (!request) return;
     setSaved({ recovery: pending });
-    setBusy(true);
     setCreateError(undefined);
-    try {
-      const document = await runCreate(
-        (options) => client.create({ title: retained.title, markdown: '# Untitled\n' }, options),
-        request.signal,
-        retained.key,
-      );
-      if (!request.signal.aborted) {
-        const storageError = writeCreationRecovery(viewer);
-        if (storageError) {
-          setSaved({ recovery: pending, error: storageError });
-          return;
+    await perform(async () => {
+      try {
+        const document = await runCreate(
+          (options) => client.create({ title: retained.title, markdown: '# Untitled\n' }, options),
+          request.signal,
+          retained.key,
+        );
+        if (!request.signal.aborted) {
+          const storageError = writeCreationRecovery(viewer);
+          if (storageError) {
+            setSaved({ recovery: pending, error: storageError });
+            return;
+          }
+          setSaved({});
+          onNavigate({ kind: 'document', documentId: document.id });
         }
-        setSaved({});
-        onNavigate({ kind: 'document', documentId: document.id });
+      } catch (cause) {
+        if (!request.signal.aborted) {
+          const status = cause instanceof DocumentError ? cause.status : undefined;
+          const failed = {
+            request: retained,
+            uncertain: !!recovery?.uncertain || !documentWriteRefused(status) || status === 409,
+            status,
+            limit: documentLimit(cause),
+            limitReasons: cause instanceof DocumentError ? cause.limitReasons : undefined,
+          };
+          const storageError = writeCreationRecovery(viewer, failed);
+          setSaved({
+            recovery: storageError ? pending : failed,
+            error: storageError,
+          });
+          if (failed.limit) {
+            refreshQuota();
+            console.warn('Document creation refused by a limit.', { limit: failed.limit });
+          } else
+            setCreateError(
+              cause instanceof Error ? cause.message : 'No confirmation was received.',
+            );
+        }
+      } finally {
+        request.finish();
       }
-    } catch (cause) {
-      if (!request.signal.aborted) {
-        const status = cause instanceof DocumentError ? cause.status : undefined;
-        const failed = {
-          request: retained,
-          uncertain: !!recovery?.uncertain || !documentWriteRefused(status) || status === 409,
-          status,
-          limit: documentLimit(cause),
-          limitReasons: cause instanceof DocumentError ? cause.limitReasons : undefined,
-        };
-        const storageError = writeCreationRecovery(viewer, failed);
-        setSaved({
-          recovery: storageError ? pending : failed,
-          error: storageError,
-        });
-        if (failed.limit) {
-          refreshQuota();
-          console.warn('Document creation refused by a limit.', { limit: failed.limit });
-        } else
-          setCreateError(cause instanceof Error ? cause.message : 'No confirmation was received.');
-      }
-    } finally {
-      if (!request.signal.aborted) setBusy(false);
-      request.finish();
-    }
+    });
   };
   const empty = emptyState(scope, normalizedQuery);
   const searchStatus =
@@ -271,9 +276,9 @@ export function DocumentRegistry({
             ? 'Shared documents'
             : 'Your library'}
       </h2>
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      <AsyncStatus region="p" className="sr-only" aria-live="polite" aria-atomic="true">
         {searchStatus}
-      </p>
+      </AsyncStatus>
       {error ? (
         <Alert
           tone="error"
