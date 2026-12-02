@@ -38,6 +38,46 @@ test('shared collection examples respond to keyboard and pointer input', async (
   await expect(page.getByRole('tooltip')).toHaveText('Only people with access can open this item.');
 });
 
+test('catalogue menus reopen after keyboard navigation and return focus on dismissal', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto('/_dev/components');
+  const demo = page.getByRole('region', { name: 'Menu', exact: true });
+  await page.locator('a[href="#Menu"]').press('Enter');
+  await page.keyboard.press('Tab');
+
+  for (const example of [
+    { trigger: 'Open menu', menu: 'Example menu', choice: 'Remove' },
+    { trigger: 'Open menu rows', menu: 'Example menu rows', choice: 'Down' },
+  ]) {
+    const trigger = demo.getByRole('button', { name: example.trigger, exact: true });
+    const menu = page.getByRole('menu', { name: example.menu, exact: true });
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('menuitemradio', { name: 'Rename', exact: true })).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeVisible();
+    await menu.getByRole('menuitemradio', { name: example.choice, exact: true }).press('Enter');
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(
+      menu.getByRole('menuitemradio', { name: example.choice, exact: true }),
+    ).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Tab');
+  }
+});
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`Picker dismissal and styles at ${width}px in ${theme}`, async ({ page }) => {
