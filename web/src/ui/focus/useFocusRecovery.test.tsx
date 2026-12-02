@@ -75,6 +75,32 @@ describe('recoveryOrder', () => {
 });
 
 describe('useFocusRecovery', () => {
+  it('keeps focus through replacement of a fallback and yields to a new focus owner', () => {
+    function Surface({ title }: { readonly title?: string }) {
+      const rootRef = useRef<HTMLDivElement>(null);
+      useFocusRecovery({
+        rootRef,
+        keys: [],
+        findFallback: () => rootRef.current?.querySelector('main') ?? undefined,
+      });
+      return (
+        <div ref={rootRef}>
+          {title && <main key={title} aria-label={title} tabIndex={-1} />}
+          <button>Next</button>
+        </div>
+      );
+    }
+    const { rerender } = render(<Surface title="Loading" />);
+    screen.getByRole('main', { name: 'Loading' }).focus();
+    rerender(<Surface />);
+    expect(document.body).toHaveFocus();
+    rerender(<Surface title="Ready" />);
+    expect(screen.getByRole('main', { name: 'Ready' })).toHaveFocus();
+    button('Next').focus();
+    rerender(<Surface title="Updated" />);
+    expect(button('Next')).toHaveFocus();
+  });
+
   it('tracks focus when an item autofocuses as it mounts', () => {
     const { rerender } = render(<List keys={[]} />);
     rerender(<List keys={['Alpha']} autofocusKey="Alpha" />);
