@@ -19,6 +19,7 @@ import {
 import { BUILD_LOOKUP_TIMEOUT_MS, describeBuilds, readServiceBuilds } from './buildVersions';
 import { ServiceAuthorizationDialog } from './ServiceAuthorizationDialog';
 import { PrivacyExportDialog } from './PrivacyExportDialog';
+import { WebSwitchManifestDialog } from './WebSwitchManifestDialog';
 import './ProfileMenu.css';
 import {
   SYSTEM_TEXT_SIZES,
@@ -41,6 +42,8 @@ const MENU_ROUTES: Readonly<Record<string, AppRoute>> = {
   'account-deletion': { kind: 'account_deletion' },
 };
 
+const showSwitchManifest = import.meta.env.VITE_WEB_SWITCH_MANIFEST_ENABLED === 'true';
+
 export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>): string {
   const source =
     user.displayName?.trim() || user.email?.split('@')[0]?.trim() || user.handle.trim();
@@ -56,6 +59,7 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
   const [open, setOpen] = useState(false);
   const [authorizationOwner, setAuthorizationOwner] = useState<string>();
   const [exportOwner, setExportOwner] = useState<string>();
+  const [showBuildSwitches, setShowBuildSwitches] = useState(false);
   const appearance = useAppearance();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [avatarBroken, setAvatarBroken] = useState(false);
@@ -176,6 +180,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
         </span>
       ),
     },
+    ...(showSwitchManifest
+      ? [{ id: 'build-switches', icon: <IconBrowseOutline16 />, label: 'Web build switches' }]
+      : []),
     { id: 'sign-out', icon: <IconRightUpOutline16 />, label: 'Sign out' },
   ];
 
@@ -230,6 +237,11 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
         }
       };
       void copy();
+      return;
+    }
+    if (showSwitchManifest && id === 'build-switches') {
+      setOpen(false);
+      setShowBuildSwitches(true);
       return;
     }
     if (id === 'sign-out') {
@@ -299,6 +311,12 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
           </button>
         }
       />
+      {showSwitchManifest && showBuildSwitches && (
+        <WebSwitchManifestDialog
+          onClose={() => setShowBuildSwitches(false)}
+          getReturnFocus={() => triggerRef.current}
+        />
+      )}
       {user.serviceAuthorization === true && authorizationOwner === user.id && (
         <ServiceAuthorizationDialog
           key={user.id}
