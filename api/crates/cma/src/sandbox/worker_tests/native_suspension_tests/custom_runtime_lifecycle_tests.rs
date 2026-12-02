@@ -7,7 +7,8 @@ use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     runtime_migration_now_ms, AgentLogStore, RuntimeActivityCoverage, RuntimeActivityObservation,
     RuntimeActivityProof, RuntimeActivitySourceContext, RuntimeMigrationAdmissionBasis,
-    RuntimeMigrationClearance, SandboxCustomRuntimeMigrationAdmission, SandboxMaintenanceStore,
+    RuntimeMigrationClearance, SandboxCustomRuntimeMigrationAdmission,
+    SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult, SandboxMaintenanceStore,
     SandboxRuntimeActivityObservationStore, SandboxStore, WorktreeStore, RUNTIME_ACTIVITY_QUIET_MS,
 };
 use layer2_core::sandbox::{
@@ -485,11 +486,34 @@ async fn custom_runtime_second_migration_and_child_resume_use_effective_pin_with
     assert_eq!(runtime.update(&update).await, Outcome::Published);
     let second_complete = f.stored().await;
     f.assert_lineage(&second_complete, 'd').await;
-    let (paused, pause) = runtime.pause(&second_complete).await;
-    let revive = f
-        .store
-        .admit_updated_sandbox_revive_fixture(&paused, &pause.lease.owner_member, pause.owner_epoch)
-        .await;
+    let (paused, _) = runtime.pause(&second_complete).await;
+    let command = SandboxLifecycleCommand::revive(
+        paused.id.clone(),
+        paused.owner.clone(),
+        layer2_core::now_rfc3339(),
+        SandboxReviveCause::AgentMessage,
+    )
+    .at_revision(paused.revision);
+    let SandboxLifecycleCommandResult::Accepted(outcome) =
+        f.store.schedule_sandbox_lifecycle(command).await.unwrap()
+    else {
+        panic!("the AgentMessage must admit a numbered Revive");
+    };
+    assert_eq!(
+        outcome.disposition,
+        SandboxLifecycleCommandDisposition::Scheduled
+    );
+    assert_eq!(outcome.sandbox.status, SandboxStatus::Reviving);
+    assert_eq!(
+        outcome
+            .sandbox
+            .retained_runtime_binding()
+            .unwrap()
+            .runtime_version,
+        image('d')
+    );
+    let revive = f.claim().await;
+    assert_executing(&outcome.sandbox, &revive, MajorOpKind::ReviveSandbox);
     let resumed = runtime.revive(&revive).await;
     f.assert_lineage(&resumed, 'd').await;
     assert_eq!(f.store.released_runtime().agent, image('c'));
