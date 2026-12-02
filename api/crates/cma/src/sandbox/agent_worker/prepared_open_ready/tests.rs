@@ -12,7 +12,10 @@ use layer2_core::sandbox::store::{
     AgentWorkMutation, AgentWorkerStore, PreparedAgentOpenContext, SandboxStoreError,
     VersionedWorktree,
 };
-use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, SandboxEventKind, WorktreeStatus};
+use layer2_core::sandbox::{
+    Agent, AgentLogKind, AgentStatus, AgentTitle, AgentTitleStore, SandboxEventKind,
+    SetAgentTitleOutcome, WorktreeStatus,
+};
 use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder, FirstMessageRecord};
 use layer3_adapter::{ConversationInputSender, ConversationUpdate, RuntimeHandle};
 use std::sync::Arc;
@@ -252,14 +255,24 @@ async fn prepared_open_ready_preserves_first_message_race_and_staged_channel() {
     assert_eq!(current.status, AgentStatus::Starting);
     assert!(!fixture.is_attached(&target));
     assert_eq!(fixture.command(&agent).await.unwrap(), original);
-    let revision = current.revision;
-    current.title = Some("Owner title during Open".into());
-    current.revision += 1;
-    fixture
-        .store()
-        .save_agent(revision, current.clone())
-        .await
-        .unwrap();
+    // Owner titles use their own store, which records the title history event.
+    let title = AgentTitle::new("Owner title during Open").unwrap();
+    assert_eq!(
+        fixture
+            .store()
+            .set_user_agent_title(&agent.id, &title, layer2_core::now_rfc3339())
+            .await
+            .unwrap(),
+        SetAgentTitleOutcome::Set
+    );
+    let edited = fixture.stored(&agent.id).await;
+    assert_eq!(edited.title.as_deref(), Some(title.as_str()));
+    assert_eq!(edited.revision, current.revision + 1);
+    assert_eq!(
+        edited.conversation.last_seq,
+        current.conversation.last_seq + 1
+    );
+    current = edited;
     let outcome = opening.finish().await;
     let observed = fixture.stored(&agent.id).await;
     let ready = if observed.status == AgentStatus::Ready {
