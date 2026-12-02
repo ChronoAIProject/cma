@@ -128,7 +128,8 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
     let retry = repeat(&current, &marker, &lease, now);
     let history = store.agent_log(&current.id, 0, 10).await.unwrap();
     let persisted = store.get_agent(&current.id).await.unwrap().unwrap();
-    assert!(persisted.operation_lease().is_none());
+    assert_eq!(persisted.operation_lease(), Some(&lease));
+    assert!(store.lock().agents[&current.id].operation_lease().is_none());
     assert_eq!(persisted.revision, current.revision);
     assert_eq!(
         persisted.conversation.last_seq,
@@ -203,9 +204,12 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
         .commit_agent_work_repeated_failure(retry.clone(), None)
         .await
         .unwrap();
-    let mut published = retry.mutation.agent.clone();
-    published.hydrate_operation_lease(None);
+    let published = retry.mutation.agent.clone();
+    assert_eq!(published.operation_lease(), Some(&lease));
     assert_eq!(published.operation_fence(), lease.op_fence);
+    let mut stored = published.clone();
+    stored.hydrate_operation_lease(None);
+    assert_eq!(store.lock().agents[&current.id], stored);
     assert_eq!(
         store.get_agent(&current.id).await.unwrap(),
         Some(published.clone())

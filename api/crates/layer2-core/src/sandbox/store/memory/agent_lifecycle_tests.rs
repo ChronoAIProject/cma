@@ -61,6 +61,9 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
         .await
         .unwrap();
     let proof = fixture_startup_proof(&store, &claim);
+    let lease = claim.lease.clone();
+    let mut expected = creation.agent.clone();
+    expected.hydrate_operation_lease(Some(lease.clone()));
     let mut forged = claim;
     forged.agent.work.resolved_skills = Some(material.clone());
     assert_eq!(
@@ -72,7 +75,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
     );
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(creation.agent.clone())
+        Some(expected)
     );
     assert_eq!(
         store
@@ -95,6 +98,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
         .lock()
         .agents
         .insert(stored.id.clone(), stored.clone());
+    stored.hydrate_operation_lease(Some(lease));
     for variant in ["missing", "version", "digest", "name", "owner", "selection"] {
         let mut changed = stored.clone();
         changed.revision += 1;
@@ -235,7 +239,9 @@ async fn due_discovery_and_claim_are_bounded_and_fenced() {
     assert_eq!(takeover.lease.op_fence, 2);
     assert_eq!(takeover.lease.op_id, claimed.lease.op_id);
     assert_eq!(takeover.lease.originating_fence(), claimed.lease.op_fence);
-    assert_eq!(takeover.agent, claimed.agent);
+    let mut expected = claimed.agent;
+    expected.hydrate_operation_lease(Some(takeover.lease));
+    assert_eq!(takeover.agent, expected);
 }
 
 #[tokio::test]
@@ -265,7 +271,7 @@ async fn stale_holder_cannot_publish_after_lease_takeover() {
     );
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(creation.agent.clone())
+        Some(current.agent.clone())
     );
     assert_eq!(
         store.startup_custody(&current, None).await.unwrap(),
@@ -389,6 +395,7 @@ async fn publication_rejects_an_incorrect_agent_log_high_water_mark() {
             .await,
         Err(SandboxStoreError::SequenceConflict),
     );
+    persisted.hydrate_operation_lease(Some(claim.lease));
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
         Some(persisted)
@@ -429,9 +436,11 @@ async fn late_worktree_conflict_rolls_back_agent_log_and_event() {
             .unwrap(),
         AgentStartupPublication::Superseded,
     );
+    let mut expected = creation.agent.clone();
+    expected.hydrate_operation_lease(Some(claim.lease));
     assert_eq!(
-        store.get_agent(&creation.agent.id).await.unwrap().as_ref(),
-        Some(&creation.agent)
+        store.get_agent(&creation.agent.id).await.unwrap(),
+        Some(expected)
     );
     assert_eq!(
         store.get_worktree(&changed_tree.id).await.unwrap(),
