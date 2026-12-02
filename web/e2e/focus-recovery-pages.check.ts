@@ -1,5 +1,5 @@
-import { expect, type Page } from '@playwright/test';
-import { LocalStartup } from './agent-startup-fixtures';
+import { expect, test as historyTest, type Page } from '@playwright/test';
+import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { documentId, LocalDocuments } from './documents.fixture';
 import { expectFocusAndNextTab } from './helpers/ui-contracts';
 import { ADMIN_CAPABILITIES, initialStoredSettings } from './operations-a11y-copy.fixture';
@@ -160,6 +160,7 @@ test('LOCAL Account export keeps More Agents focused until the final page', asyn
   const dialog = page.getByRole('dialog', { name: 'Export account data' });
   const more = dialog.getByRole('button', { name: 'More Agents', exact: true });
   const agent = dialog.getByRole('combobox', { name: 'Agent', exact: true });
+  await agent.selectOption('agt_07');
   await more.press('Enter');
   await expect(more).toBeDisabled();
   await expect(more).toBeFocused();
@@ -169,7 +170,8 @@ test('LOCAL Account export keeps More Agents focused until the final page', asyn
   await expect(dialog.getByRole('alert')).toContainText('Select More Agents to try again');
   await expect(more).toBeFocused();
   await more.press('Enter');
-  await expect(agent).toHaveValue('agt_21');
+  await expect(agent.getByRole('option', { name: 'Last Agent' })).toHaveCount(1);
+  await expect(agent).toHaveValue('agt_07');
   await expectFocusAndNextTab(
     page,
     agent,
@@ -354,3 +356,96 @@ test('LOCAL document save retry returns to the title after acknowledgement', asy
   expect(fixture.writes).toHaveLength(2);
   expect(fixture.writes[0]?.key).toBe(fixture.writes[1]?.key);
 });
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    historyTest(
+      `LOCAL Personal inventory restores entry status on Back at ${width}px in ${theme}`,
+      async ({ page, baseURL }, info) => {
+        const boundary = new LocalStartup();
+        const paused = { ...boundary.agent, title: 'Paused example', status: 'paused' } as const;
+        const ready = {
+          ...boundary.agent,
+          id: 'agt_ready',
+          title: 'Ready example',
+          status: 'ready',
+        } as const;
+        boundary.agent = paused;
+        boundary.otherAgents = [ready];
+        const summary = boundary.workspace.agents.find(({ id }) => id === paused.id)!;
+        boundary.workspace = {
+          ...boundary.workspace,
+          agents: [
+            { ...summary, title: paused.title, status: paused.status },
+            { ...summary, id: ready.id, title: ready.title, status: ready.status },
+          ],
+          agent_count: 2,
+        };
+        await boundary.route(page, baseURL!);
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+        const rows = [paused, ready].map(({ id, title, status }) => ({
+          agent_id: id,
+          title,
+          status,
+          creation_origin: 'manual',
+          created_at: localTime,
+          updated_at: localTime,
+        }));
+        const statuses: (string | null)[] = [];
+        await page.route('**/api/v1/agents/provenance?*', (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          expect(params.has('shared')).toBe(false);
+          expect(params.has('organization')).toBe(false);
+          const status = params.get('status');
+          statuses.push(status);
+          return route.fulfill({
+            json: { items: rows.filter((row) => status === null || row.status === status) },
+          });
+        });
+        const inventory = page.getByRole('region', { name: 'Agents', exact: true });
+        const scope = inventory.getByRole('button', { name: 'Resource scope' });
+        const filter = inventory.getByRole('button', { name: 'Agent status' });
+        const links = inventory
+          .getByRole('list', { name: 'Agents in this scope' })
+          .getByRole('link');
+        for (const [label, agent] of [
+          ['Paused', paused],
+          ['Ready', ready],
+        ] as const) {
+          await page.goto('/agents');
+          await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+          await expect(filter).toHaveText('All statuses');
+          await expect(links).toHaveCount(2);
+          const length = await page.evaluate(() => history.length);
+          await filter.press('Enter');
+          await page.getByRole('menuitemradio', { name: label, exact: true }).press('Enter');
+          await expect(filter).toBeFocused();
+          await expect(links).toHaveText([agent.title]);
+          expect(await page.evaluate(() => history.length)).toBe(length);
+          await links.press('Enter');
+          await expect(page).toHaveURL(new URL(`/agents/${agent.id}`, baseURL).href);
+          await expect(page).toHaveTitle(new RegExp(agent.title));
+          const beforeBack = statuses.length;
+          await page.goBack();
+          await expect(page).toHaveURL(new URL('/agents', baseURL).href);
+          await expect(scope).toHaveText('Personal');
+          await expect(filter).toHaveText(label);
+          await expect(links).toHaveText([agent.title]);
+          expect(statuses.slice(beforeBack)).toEqual([agent.status]);
+          await page.screenshot({
+            path: info.outputPath(`back-${agent.status}.png`),
+            animations: 'disabled',
+          });
+          await page.goForward();
+          await expect(page).toHaveURL(new URL(`/agents/${agent.id}`, baseURL).href);
+          await expect(page).toHaveTitle(new RegExp(agent.title));
+        }
+        expect(boundary.writes).toEqual([]);
+        expect(boundary.errors).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+      },
+    );
+  }
+}

@@ -97,7 +97,9 @@ function verify(workflow, suite) {
     "agent-v2-queued-edit.check.ts",
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
+    "agent-tree-keyboard.check.ts",
     "assistant-avatar.check.ts",
+    "file-create-form.check.ts",
     "agent-computer-close-focus.check.ts",
   ])
     assert.ok(
@@ -131,19 +133,19 @@ function verifyUsageAccessibility(usageConfig) {
   assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
   assert.match(matches, /'binding-holds\.check\.ts'/);
   assert.match(matches, /'account-deletion-scope\.check\.ts'/);
+  assert.match(matches, /'account-export-pagination\.check\.ts'/);
 }
 
-test("Usage shards include the Activity, inventory sort and account deletion accessibility checks", () => {
+test("Usage shards include Activity, inventory sort and account accessibility checks", () => {
   const usageConfig = readFileSync(
     new URL("../../web/e2e/usage.config.ts", import.meta.url),
     "utf8",
   );
   verifyUsageAccessibility(usageConfig);
-  assert.throws(() =>
-    verifyUsageAccessibility(
-      usageConfig.replace("'account-deletion-scope.check.ts',", ""),
-    ),
-  );
+  for (const check of ["account-deletion-scope", "account-export-pagination"])
+    assert.throws(() =>
+      verifyUsageAccessibility(usageConfig.replace(`'${check}.check.ts',`, "")),
+    );
 });
 
 test("ESLint guards the action handle on a migrated refresh", async () => {
@@ -203,6 +205,7 @@ test("omitting, duplicating or filtering a shard fails the contract", () => {
     assert.throws(() =>
       verify(yaml.load(workflowText.replace(from, to)), config),
     );
+  assert.throws(() => verify(workflow, config.replace("'agent-tree-keyboard.check.ts',", "")));
 });
 test("a failed first shard cannot skip coverage, hide failure or overwrite evidence", () => {
   for (const mutate of [
@@ -223,6 +226,7 @@ test("omitting a test family, retrying or reusing another preview fails the cont
   for (const [from, to] of [
     ["'agent-v2-queued.check.ts'", "'other.check.ts'"],
     ["'assistant-avatar.check.ts'", "'other.check.ts'"],
+    ["'file-create-form.check.ts'", "'other.check.ts'"],
     ["'agent-computer-close-focus.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],

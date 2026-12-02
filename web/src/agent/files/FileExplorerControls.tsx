@@ -72,7 +72,9 @@ export function FileExplorerControls({
         noticeRef={notice.itemRef('notice')}
       />
       {children}
-      {creation ? <FileCreateForm {...creation} ref={form.itemRef('create')} /> : null}
+      {creation ? (
+        <FileCreateForm key={creation.kind} {...creation} ref={form.itemRef('create')} />
+      ) : null}
     </div>
   );
 }

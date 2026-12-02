@@ -96,6 +96,7 @@ pub fn frozen(
         idempotency_key: target.launch.idempotency_key.clone(),
         input: vec![json!({"role":"user","content":"x".repeat(size)})],
         metadata: std::collections::BTreeMap::new(),
+        execution_binding: None,
         event_context: EventContextSnapshot {
             schema_version: 1,
             channel_id: plan.identity.channel_id.clone(),

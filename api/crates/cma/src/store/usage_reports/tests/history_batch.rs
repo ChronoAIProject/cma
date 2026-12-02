@@ -213,7 +213,10 @@ async fn bucketed_dense_history_scans_long_range_once_before_daily_reuse() {
     });
     store.initialize_allocation_buckets(true).await.unwrap();
 
-    let day = (now() / DAY - 1) * DAY;
+    // These synthetic scan inputs bypass report admission. Anchor them tomorrow
+    // so the oldest 30-day slice survives the 31-day cache TTL, even if the test
+    // crosses UTC midnight.
+    let day = (now() / DAY + 1) * DAY;
     let to = day + 17 * 3_600;
     let created_at = to - EVENTS_PER_MEMBER * 60;
     let mut states = Vec::with_capacity(MEMBERS);
@@ -297,6 +300,17 @@ async fn bucketed_dense_history_scans_long_range_once_before_daily_reuse() {
             MEMBERS.div_ceil(8)
         );
 
+        // Exercise the TTL predicate before reuse instead of depending on the
+        // background monitor's schedule to expose an expired fixture.
+        let expired = store
+            .collection(crate::store::sandbox_usage_rollups::COLLECTION)
+            .delete_many(doc! {"expires_at": {"$lte": expires(now())}})
+            .await
+            .unwrap();
+        assert_eq!(
+            expired.deleted_count, 0,
+            "reuse fixture must remain retained"
+        );
         commands.event_reads.store(0, Ordering::SeqCst);
         let reused = store
             .bucketed_allocation_range(&mut store.snapshot().await.unwrap(), &states, range)
