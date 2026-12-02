@@ -98,3 +98,91 @@ it('carries a custom 503 floor between reader modes and starts fresh for a new g
   expect(recovery).toHaveBeenCalledTimes(1);
   expect(hook.result.current.state).toEqual({ status: 'ready', value: 'new generation' });
 });
+
+function concurrentReaders() {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const mount = (key: string) => {
+    let resolve!: (value: { value: string }) => void;
+    let reject!: (error: ApiError) => void;
+    const pending = new Promise<{ value: string }>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    const read = vi
+      .fn<(signal: AbortSignal) => Promise<{ value: string }>>()
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue({ value: key });
+    const hook = renderHook(
+      ({ authEpoch }) =>
+        useAuthorizedQuery({
+          identity: { userId: 'fixture-a', authEpoch },
+          key: [key],
+          retryKey: ['shared'],
+          read,
+        }),
+      { wrapper, initialProps: { authEpoch: 1 } },
+    );
+    expect(read).toHaveBeenCalledOnce();
+    return {
+      read,
+      hook,
+      succeed: () => act(async () => resolve({ value: key })),
+      fail: (status: number, after?: number) =>
+        act(async () => reject(new ApiError(status, 'Busy', undefined, undefined, after))),
+    };
+  };
+  return { first: mount('detail'), second: mount('list') };
+}
+
+it.each(['success', 'refusal'] as const)(
+  'preserves a shared retry floor after an older in-flight %s',
+  async (outcome) => {
+    const { first, second } = concurrentReaders();
+    await first.fail(429, 20_000);
+    if (outcome === 'success') await second.succeed();
+    else await second.fail(403);
+    await act(async () => first.hook.result.current.reload());
+    expect(first.read).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(first.read).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([false, true])(
+  'resumes both readers at the longer shared deadline (short response first: %s)',
+  async (shortFirst) => {
+    const { first, second } = concurrentReaders();
+    if (shortFirst) {
+      await second.fail(429, 1000);
+      await first.fail(429, 20_000);
+    } else {
+      await first.fail(429, 20_000);
+      await second.fail(429, 1000);
+    }
+    await act(() => vi.advanceTimersByTimeAsync(19_999));
+    expect(first.read).toHaveBeenCalledOnce();
+    expect(second.read).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(first.read).toHaveBeenCalledTimes(2);
+    expect(second.read).toHaveBeenCalledTimes(2);
+  },
+);
+
+it('ignores a cancelled older response after an authority generation change', async () => {
+  const { first, second } = concurrentReaders();
+  const oldSignal = second.read.mock.calls[0]?.[0];
+  await first.fail(429, 20_000);
+  second.hook.rerender({ authEpoch: 2 });
+  await act(async () => {});
+  expect(oldSignal?.aborted).toBe(true);
+  await second.fail(429, 50_000);
+  expect(second.hook.result.current.state).toEqual({ status: 'ready', value: 'list' });
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(first.read).toHaveBeenCalledTimes(2);
+  expect(second.read).toHaveBeenCalledTimes(2);
+});

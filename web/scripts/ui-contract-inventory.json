@@ -185,6 +185,14 @@
     "status": "planned"
   },
   {
+    "issue": 5364,
+    "source": "src/usage/metrics/MetricTable.tsx",
+    "primitive": "data",
+    "browserSpec": "migration/s2b-03a.check.ts",
+    "scenario": "Operations Usage reads the next Sandbox page for the same report",
+    "status": "migrated"
+  },
+  {
     "issue": 5363,
     "source": "src/resources/AgentInventory.tsx",
     "primitive": "data",

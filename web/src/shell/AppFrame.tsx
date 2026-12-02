@@ -264,18 +264,19 @@ export function AppFrame({
     setExpandedAnyway(false);
   }, [effectiveSidebarCollapsed, narrow, onSidebarCollapsedChange, sidebarLocked]);
 
+  const dismissSidebarForNavigation = () => {
+    if (narrow && !taskLayout) setExpandedAnyway(false);
+    if (taskLayout && phone) {
+      setTaskSidebarChoice(true);
+      onSidebarCollapsedChange?.(true);
+    }
+  };
   const sidebarOwnsToggle = typeof sidebar === 'function';
   const renderedSidebar = sidebarOwnsToggle
     ? sidebar({
         collapsed: effectiveSidebarCollapsed,
         onToggle: toggleSidebar,
-        onNavigate: () => {
-          if (narrow && !taskLayout) setExpandedAnyway(false);
-          if (taskLayout && phone) {
-            setTaskSidebarChoice(true);
-            onSidebarCollapsedChange?.(true);
-          }
-        },
+        onNavigate: dismissSidebarForNavigation,
       })
     : sidebar;
 
@@ -481,7 +482,13 @@ export function AppFrame({
     </div>
   );
   return (
-    <SidebarContext value={{ collapsed: effectiveSidebarCollapsed, toggle: toggleSidebar }}>
+    <SidebarContext
+      value={{
+        collapsed: effectiveSidebarCollapsed,
+        toggle: toggleSidebar,
+        onNavigate: dismissSidebarForNavigation,
+      }}
+    >
       {content}
     </SidebarContext>
   );

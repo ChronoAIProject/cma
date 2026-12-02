@@ -1,6 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
-const baseURL = 'http://127.0.0.1:4743';
+const port = process.env.CMA_CATALOGUE_PORT ?? '4743';
+if (!/^\d{1,5}$/.test(port)) throw new Error('The component catalogue needs a loopback port.');
+const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: '.',
@@ -10,7 +12,7 @@ export default defineConfig({
   outputDir: process.env.CMA_CATALOGUE_TEST_OUTPUT ?? 'test-results/component-catalogue',
   use: { baseURL, browserName: 'chromium', serviceWorkers: 'block' },
   webServer: {
-    command: 'npm run dev:fixtures -- --host 127.0.0.1 --port 4743 --strictPort',
+    command: `npm run dev:fixtures -- --host 127.0.0.1 --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: false,
   },

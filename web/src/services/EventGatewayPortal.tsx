@@ -123,6 +123,11 @@ export function EventGatewayPortal({
                   ? 'anonymous'
                   : undefined
             }
+            authority={
+              state.status === 'authenticated'
+                ? JSON.stringify([...state.user.capabilities].sort())
+                : undefined
+            }
             renderStatus={(content) => frame(content)}
           >
             {(session, denied, notice) => (
