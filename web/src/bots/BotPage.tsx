@@ -32,7 +32,7 @@ export function BotPage({
         <BotsList client={client} viewer={viewer} onNavigate={onNavigate} />
       ) : route.kind === 'bot' ? (
         <BotDetail
-          key={route.botId}
+          key={JSON.stringify([viewer, route.botId])}
           client={client}
           viewer={viewer}
           id={route.botId}

@@ -14,6 +14,11 @@ for (const width of [390, 1600]) {
       await expect(name).toBeFocused();
       await expect(name).toHaveAccessibleDescription(/up to 80 bytes/);
       await name.fill('Example worker');
+      await page.getByRole('button', { name: 'Back to profiles' }).press('Enter');
+      const confirmation = page.getByRole('dialog', { name: 'Leave without saving?' });
+      await expect(confirmation).toBeVisible();
+      await confirmation.getByRole('button', { name: 'Stay' }).click();
+      await expect(name).toHaveValue('Example worker');
       await name.press('Enter');
       const sandbox = page.getByRole('region', { name: 'Sandbox environment' });
       await expect(sandbox).toBeFocused();

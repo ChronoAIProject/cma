@@ -63,6 +63,10 @@
   min-width: 0;
   gap: 8px;
 }
+.operator-activity-actor {
+  flex-basis: 16rem;
+  grid-template-columns: minmax(0, 1fr);
+}
 .operator-field > span,
 .operator-field > label {
   font: var(--dsw-font-xxs-12);

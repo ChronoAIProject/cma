@@ -88,10 +88,15 @@ it.each(['title', 'body', 'both'])(
     back();
     fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
     expect(screen.getByLabelText('Document content')).toBe(body);
-    expect(title).toHaveValue(kind === 'body' ? 'Saved title' : 'Changed title');
+    expect(
+      screen.getByRole('heading', {
+        name: kind === 'body' ? 'Saved title' : 'Changed title',
+        level: 1,
+      }),
+    ).toBeVisible();
     expect(body).toHaveValue(kind === 'title' ? '# Saved body' : '# Changed body');
     expect(api.update).not.toHaveBeenCalled();
-    expect(title).toBeDisabled();
+    expect(title).not.toBeInTheDocument();
   },
 );
 
