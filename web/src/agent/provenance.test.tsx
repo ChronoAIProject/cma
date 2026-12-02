@@ -80,7 +80,11 @@ it('refuses a mismatched reply and ignores a late reply for a previous Agent', a
     initialProps: { id: 'agt_one' },
     wrapper,
   });
+  await waitFor(() => expect(readAgentProvenance).toHaveBeenCalledOnce());
   rerender({ id: 'agt_two' });
+  expect(readAgentProvenance).toHaveBeenNthCalledWith(1, 'agt_one', {
+    signal: expect.objectContaining({ aborted: true }),
+  });
   await waitFor(() => expect(result.current.status).toBe('unavailable'));
   await act(async () => pending.resolve(value));
   expect(result.current).toEqual({ status: 'unavailable', agentId: 'agt_two' });
