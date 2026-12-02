@@ -37,6 +37,12 @@ mod b4_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn image_update_replays_exact_launch_before_or_after_provider_application() {
+        worker_fixture::replay_launch_after_takeover().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn expired_rollback_anchor_without_permit_parks_the_stopped_target() {
         worker_fixture::run_expired_anchor(false).await;
     }

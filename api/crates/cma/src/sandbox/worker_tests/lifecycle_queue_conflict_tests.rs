@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
 
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::MongoSandboxStore;
@@ -65,7 +66,13 @@ async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
     );
     let (reply, ()) = tokio::time::timeout(Duration::from_secs(4), async {
         tokio::join!(
-            worker.dispatch_retained_reopen(&store, &context, &reviving, &handle, &observed, batch),
+            retained_dispatch_fixture_scope(
+                &store,
+                &context,
+                worker.dispatch_retained_reopen(
+                    &store, &context, &reviving, &handle, &observed, batch
+                )
+            ),
             adapter.before_releasing_reply(async {
                 match conflict {
                     PublicationConflict::Metadata => {
@@ -134,8 +141,12 @@ async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
             );
             assert!(tokio::time::timeout(
                 Duration::from_secs(2),
-                worker.dispatch_retained_reopen(
-                    &store, &context, &parent, &handle, &observed, changed,
+                retained_dispatch_fixture_scope(
+                    &store,
+                    &context,
+                    worker.dispatch_retained_reopen(
+                        &store, &context, &parent, &handle, &observed, changed,
+                    )
                 ),
             )
             .await
@@ -221,7 +232,11 @@ pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
         SandboxWorker::retained_reopen_fixture_batch(&lease, runtime, &agent, tombstones, now_ms);
     let (receipt, late) = tokio::time::timeout(Duration::from_secs(4), async {
         tokio::join!(
-            worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &status, batch),
+            retained_dispatch_fixture_scope(
+                &store,
+                &ctx,
+                worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &status, batch)
+            ),
             adapter.before_releasing_reply(async {
                 let late = store
                     .reserve_retained_reopen_fixture_command(&reviving, &agent)

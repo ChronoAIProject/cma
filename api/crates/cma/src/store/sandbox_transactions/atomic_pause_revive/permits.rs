@@ -17,6 +17,89 @@ use super::{
 };
 
 impl MongoSandboxStore {
+    /// Reconcile a committed Op 7 Resume before a replacement receiver is
+    /// published. Rollback can recover the same permit after dispatch as well.
+    pub(crate) async fn read_revive_resume_replay(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
+        let mut evidence = doc! {"op_runtime_transition_permit": {"$exists": true}};
+        if ctx.lease.phase == OpExecPhase::Executing {
+            evidence.insert("op_revive_dispatch", doc! {"$exists": false});
+            evidence.insert("op_revive_rollback_suspend_permit", doc! {"$exists": false});
+        }
+        let Some((sandbox, row)) = self.read_revive_provider_source(ctx, evidence).await? else {
+            return Ok(None);
+        };
+        let source = sandbox
+            .retained_runtime_binding()
+            .ok_or(SandboxStoreError::Conflict)?;
+        read_forward_permit(
+            ctx,
+            &sandbox,
+            source,
+            &row,
+            layer3_adapter::RuntimeTransitionAction::Resume,
+            "revive.resume",
+        )
+        .map(Some)
+    }
+
+    /// Recover the admitted Suspend after the original boot has stopped.
+    pub(crate) async fn read_pause_suspend_replay(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+
+        let QuiescenceTarget::RetainedRuntime {
+            runtime_id,
+            boot_id,
+            home_identity,
+        } = &ctx.quiescence_target
+        else {
+            return Ok(None);
+        };
+        let Some((sandbox, row)) = self
+            .read_retained_provider_row(
+                ctx,
+                MajorOpKind::PauseSandbox,
+                SandboxStatus::Pausing,
+                doc! {"op_runtime_transition_permit": {"$exists": true}},
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let source = sandbox
+            .runtime
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let home = sandbox
+            .retained_home_recovery()
+            .ok_or(SandboxStoreError::Conflict)?;
+        home.validate_for(&sandbox)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        if source.runtime_id != *runtime_id
+            || source.boot_id.as_ref() != Some(boot_id)
+            || home.home_identity != *home_identity
+            || Some(ctx.runtime_generation) != source.provision_generation
+            || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
+            || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        read_forward_permit(
+            ctx,
+            &sandbox,
+            source,
+            &row,
+            layer3_adapter::RuntimeTransitionAction::Suspend,
+            "pause.suspend",
+        )
+        .map(Some)
+    }
+
     /// Recover the original provider version or reserve the proposed version
     /// before the first runtime mutation. Only the committed version can be used.
     pub(crate) async fn retained_transition_permit(
@@ -220,4 +303,37 @@ impl MongoSandboxStore {
             }
         }
     }
+}
+
+fn read_forward_permit(
+    ctx: &OperationContext,
+    sandbox: &Sandbox,
+    source: &layer2_core::sandbox::RuntimeBinding,
+    row: &mongodb::bson::Document,
+    action: layer3_adapter::RuntimeTransitionAction,
+    effect: &str,
+) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
+    let native = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.receipt.as_ref())
+        .and_then(|receipt| receipt.native_authority.as_ref())
+        .ok_or(SandboxStoreError::Conflict)?;
+    let permit: RuntimeTransitionPermit = bson::deserialize_from_document(
+        row.get_document("op_runtime_transition_permit")
+            .map_err(|_| SandboxStoreError::Conflict)?
+            .clone(),
+    )
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    if permit.operation_id != ctx.keys().supervisor_operation_key(effect).as_str()
+        || permit.action != action
+        || permit.runtime.0 != source.runtime_id
+        || Some(permit.generation) != source.provision_generation
+        || permit.controller_uid != native.sandbox_uid
+        || permit.resource_version.is_empty()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(permit)
 }
