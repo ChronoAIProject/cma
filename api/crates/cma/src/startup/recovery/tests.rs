@@ -524,23 +524,38 @@ pub(super) async fn verify_shard_membership(
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let inventory = listener.local_addr().unwrap();
     let (entered, observed) = watch::channel(false);
-    let stub = Router::new().fallback(move || {
-        let entered = entered.clone();
-        async move {
-            entered.send_replace(true);
-            std::future::pending::<axum::http::StatusCode>().await
-        }
-    });
+    let stub = Router::new()
+        .route(
+            "/inventory-held",
+            get(move || {
+                let mut observed = observed.clone();
+                async move {
+                    observed.wait_for(|held| *held).await.unwrap();
+                    axum::http::StatusCode::NO_CONTENT
+                }
+            }),
+        )
+        .fallback(move |path: axum::extract::OriginalUri| {
+            let entered = entered.clone();
+            async move {
+                assert!(path.path().ends_with("/sandboxes"));
+                entered.send_replace(true);
+                std::future::pending::<axum::http::StatusCode>().await
+            }
+        });
     let provider = tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
     let mut command = fixture.command(bind, &inventory.to_string(), authority);
     command
         .env("CMA_E1_PROCESS_CHILD", "shard-membership")
+        .env(
+            "CMA_E1_INVENTORY_PROBE",
+            format!("http://{inventory}/inventory-held"),
+        )
         .env("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", replicas);
     let output = tokio::time::timeout(Duration::from_secs(35), command.output())
         .await
         .expect("shard membership check exceeded its deadline")
         .unwrap();
-    assert!(*observed.borrow(), "the provider must see a held request");
     assert!(
         output.status.success(),
         "shard membership with replicas={replicas}: {}",
@@ -577,8 +592,13 @@ async fn run_fixture_process() {
         manager.activate().await.unwrap();
     }
     let mut shutdown = ShutdownCoordinator::new();
-    composition.start_shard_membership(&mut shutdown);
     let membership = async {
+        let probe = std::env::var("CMA_E1_INVENTORY_PROBE").unwrap();
+        let response = timeout(Duration::from_secs(5), reqwest::get(probe))
+            .await
+            .expect("provider inventory must start")
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
         if let Some(initial_deadline) = initial {
             tokio::time::sleep_until(initial_deadline).await;
             assert!(router.snapshot(tokio::time::Instant::now()).is_some());
@@ -594,7 +614,7 @@ async fn run_fixture_process() {
     };
     tokio::select! {
         () = membership => (),
-        result = composition.verify_provider() => panic!("provider inventory must remain held: {result:?}"),
+        result = composition.initialize_provider(&mut shutdown) => panic!("provider inventory must remain held: {result:?}"),
     }
     super::withdraw_fixture_placement(router.clone());
     assert!(router.snapshot(tokio::time::Instant::now()).is_none());

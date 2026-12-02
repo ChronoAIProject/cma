@@ -203,7 +203,6 @@ pub(super) async fn serve(
                         let pointer = composition.runtime_pointer.clone();
                         let pools = config.runtime.agent_sandbox_home_policy.as_ref()
                             .map(|_| composition.native_warm_pools.clone());
-                        composition.start_shard_membership(&mut shutdown);
                         openapi.start(
                             dependency.clone(),
                             layer1_public::rest::openapi_cache::warm,
@@ -213,7 +212,7 @@ pub(super) async fn serve(
                             () = gate.stopped() => break 'published,
                             () = dependency_failed(probe, &dependency) => break 'published,
                             () = manager_failed(manager.as_deref()) => break 'published,
-                            result = composition.verify_provider() => result,
+                            result = composition.initialize_provider(&mut shutdown) => result,
                         };
                         if let Err(error) = verified {
                             dependency.incompatible();

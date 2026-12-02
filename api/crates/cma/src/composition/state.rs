@@ -80,7 +80,11 @@ pub(crate) struct ControlPlaneComposition {
 }
 
 impl ControlPlaneComposition {
-    pub(crate) async fn verify_provider(&mut self) -> Result<(), String> {
+    pub(crate) async fn initialize_provider(
+        &mut self,
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+    ) -> Result<(), String> {
+        self.start_shard_membership(shutdown);
         for verification in self.provider_verification.drain(..) {
             verification.await?;
         }
@@ -98,10 +102,7 @@ impl ControlPlaneComposition {
         Self::register_outbox_worker(&mut self.outbox, shutdown, OutboxWorker::spawn);
     }
 
-    pub(crate) fn start_shard_membership(
-        &mut self,
-        shutdown: &mut crate::shutdown::ShutdownCoordinator,
-    ) {
+    fn start_shard_membership(&mut self, shutdown: &mut crate::shutdown::ShutdownCoordinator) {
         if let Some(membership) = self.shard_membership.take() {
             membership.register(shutdown);
         }
