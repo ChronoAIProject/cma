@@ -16,6 +16,7 @@ mod settings;
 mod shared_settings;
 pub(super) mod skill_result_fixture;
 mod skills;
+mod stopped_stop;
 mod task_titles;
 pub(super) mod worktree_recovery;
 pub(crate) use conversation_fixtures::{
