@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { MenuRow } from './MenuRow';
 import { Input } from './Input';
@@ -126,6 +126,7 @@ interface MenuProps {
   readonly matchAnchorWidth?: boolean;
   /** The list's accessible name. */
   readonly label?: string;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 export function Menu({
@@ -144,6 +145,7 @@ export function Menu({
   placement,
   matchAnchorWidth = false,
   label,
+  returnFocusRef,
   search,
   footer,
 }: MenuProps) {
@@ -278,9 +280,9 @@ export function Menu({
     const active = document.activeElement;
     const inList = active !== null && listRef.current?.contains(active) === true;
     if (inList || active === document.body) {
-      rootRef.current?.querySelector('button')?.focus();
+      (returnFocusRef?.current ?? rootRef.current?.querySelector('button'))?.focus();
     }
-  }, [interactive, parentExiting]);
+  }, [interactive, parentExiting, returnFocusRef]);
 
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!interactive) return;
