@@ -1,4 +1,5 @@
 import { createRequestCancellation } from '../../api-client/cancellation';
+import { raceWithAbortSignal } from '@cma/client';
 import { useEffect, useRef } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import type { CommandOptions } from '../../api/client';
@@ -58,11 +59,13 @@ export function useDocumentCommand<Value>() {
     },
     Value
   >({
-    send: ({ send, signal }, context) =>
-      send({
-        idempotencyKey: context.idempotencyKey,
-        signal: AbortSignal.any([signal, context.signal]),
-      }),
+    send: ({ send, signal }, context) => {
+      const attempt = AbortSignal.any([signal, context.signal]);
+      // An interrupted attempt settles even if its transport still owes a receipt.
+      return raceWithAbortSignal(attempt, () =>
+        send({ idempotencyKey: context.idempotencyKey, signal: attempt }),
+      );
+    },
   });
   return (send: (options: CommandOptions) => Promise<Value>, signal: AbortSignal, key: string) =>
     run({ send, signal }, key);

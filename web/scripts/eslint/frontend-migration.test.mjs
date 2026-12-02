@@ -173,6 +173,42 @@ test('locks completed patterns in directories that still have other migration wo
   );
 });
 
+test.each(['src/operator/PlatformSettings.tsx', 'src/usage/metrics/UsageReceiptPanel.tsx'])(
+  'uses the shared data and state rules in %s',
+  async (filePath) => {
+    await expectDiagnostics(filePath, 'export const cancel = () => new window.AbortController();', [
+      'ui-contracts/no-local-abort-controller',
+    ]);
+    await expectDiagnostics(filePath, 'export const cancel = () => new AbortController();', [
+      'ui-contracts/no-local-abort-controller',
+    ]);
+    await expectDiagnostics(
+      filePath,
+      `const eventName = 'visibilitychange';
+       export const watch = (listener: () => void) => document.addEventListener(eventName, listener);`,
+      ['ui-contracts/no-local-visibility-change'],
+    );
+    await expectDiagnostics(
+      filePath,
+      "export const read = () => window.localStorage.getItem('draft');",
+      ['ui-contracts/no-direct-browser-storage'],
+    );
+  },
+);
+
+test.each(['src/operator/PlatformSettings.tsx', 'src/usage/metrics/UsageReceiptPanel.tsx'])(
+  'allows unrelated values and local bindings in %s',
+  async (filePath) => {
+    await expectDiagnostics(
+      filePath,
+      `export const describe = (label: (value: string) => string) => label('visibilitychange');
+       export const read = (localStorage: { draft: string }) => localStorage.draft;
+       export const create = (AbortController: new () => object) => new AbortController();`,
+      [],
+    );
+  },
+);
+
 test('preserves the transport, storage adapter, and fixture boundaries', async () => {
   const read = "export const read = () => sessionStorage.getItem('draft');";
   await expectDiagnostics('src/agent/transport/example.ts', read, []);

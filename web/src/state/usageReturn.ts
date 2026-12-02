@@ -1,5 +1,5 @@
-import { tabStorage } from './persisted';
-const key = 'cma:usage-sign-in-selection';
+import { usageReturnKey } from './navigationStorageKeys';
+import { ownedTabStorage, tabStorage } from './persisted';
 const lifetime = 10 * 60 * 1000;
 
 // This session record bridges sign-in. The Usage URL owns the live selection.
@@ -9,8 +9,8 @@ export function saveUsageReturn(principal: string, search: string): void {
     return;
   }
   try {
-    tabStorage().setItem(
-      key,
+    ownedTabStorage().setItem(
+      usageReturnKey,
       JSON.stringify({
         principal,
         search,
@@ -24,7 +24,7 @@ export function saveUsageReturn(principal: string, search: string): void {
 
 export function readUsageReturn(principal: string): string {
   try {
-    const saved: unknown = JSON.parse(tabStorage().getItem(key) ?? 'null');
+    const saved: unknown = JSON.parse(ownedTabStorage().getItem(usageReturnKey) ?? 'null');
     if (
       saved &&
       typeof saved === 'object' &&
@@ -46,7 +46,7 @@ export function readUsageReturn(principal: string): string {
 
 export function clearUsageReturn(): void {
   try {
-    tabStorage().removeItem(key);
+    tabStorage().removeItem(usageReturnKey);
   } catch {
     console.warn('Could not clear the Usage sign-in selection.');
   }

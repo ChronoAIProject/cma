@@ -5,6 +5,8 @@ import { agentDraftKey, saveAgentDraft } from '../agent/draftStorage';
 import { AuthContextProvider, useAuth } from './context';
 import { IdentityError, IdentityNotice } from './IdentityNotice';
 import type { AuthProvider, AuthState } from './types';
+import { readUsageReturn, saveUsageReturn } from '../state/usageReturn';
+import { navigationFiltersKey } from '../state/navigationStorageKeys';
 
 const signedIn: AuthState = {
   status: 'authenticated',
@@ -111,6 +113,10 @@ it('keeps the exact draft node through outage, automatic retries and recovery', 
   await act(async () => {});
   const draft = screen.getByRole('textbox', { name: 'Draft' });
   fireEvent.change(draft, { target: { value: 'My unsent message' } });
+  saveUsageReturn(signedIn.user.id, 'range=30d');
+  const filters = navigationFiltersKey(signedIn.user.id, '');
+  const preferences = '{"agent":"working","sandbox":"all"}';
+  sessionStorage.setItem(filters, preferences);
   current.mockResolvedValue(outage);
   await act(async () => {
     fireEvent(window, new Event('focus'));
@@ -122,6 +128,8 @@ it('keeps the exact draft node through outage, automatic retries and recovery', 
   });
   expect(current).toHaveBeenCalledTimes(3);
   expect(draft).toHaveValue('My unsent message');
+  expect(readUsageReturn(signedIn.user.id)).toBe('range=30d');
+  expect(sessionStorage.getItem(filters)).toBe(preferences);
   current.mockResolvedValue(signedIn);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(6000);
@@ -252,12 +260,19 @@ it.each([
   });
   const saved = sessionStorage.getItem(key);
   expect(saved).not.toBeNull();
+  saveUsageReturn(signedIn.user.id, 'range=30d');
+  const filters = navigationFiltersKey(signedIn.user.id, '');
+  const preferences = '{"agent":"working","sandbox":"all"}';
+  sessionStorage.setItem(filters, preferences);
+  expect(readUsageReturn(signedIn.user.id)).toBe('range=30d');
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
 
   expect(screen.getByRole('heading', { name: 'Sign-out did not complete' })).toBeVisible();
   expect(screen.getByText(/Your session may still be active/)).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(sessionStorage.getItem(key)).toBe(saved);
+  expect(readUsageReturn(signedIn.user.id)).toBe('range=30d');
+  expect(sessionStorage.getItem(filters)).toBe(preferences);
   await act(async () => {
     fireEvent(window, new Event('online'));
     fireEvent(window, new Event('focus'));
@@ -277,4 +292,6 @@ it.each([
   expect(current).toHaveBeenCalledTimes(1);
   expect(screen.getByText('anonymous')).toBeVisible();
   expect(sessionStorage.getItem(key)).toBeNull();
+  expect(sessionStorage.getItem(filters)).toBeNull();
+  expect(readUsageReturn(signedIn.user.id)).toBe('');
 });

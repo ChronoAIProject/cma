@@ -25,18 +25,42 @@ import { requestNavigation } from '../routing/navigationGuard';
 import './Publisher.css';
 import '../profiles/Profiles.css';
 
-export function TriggerPublisherPage({
-  client,
-  owner,
-  triggerId,
-  view = 'wizard',
-  onNavigate,
-}: {
+interface PublisherPageProps {
   readonly client: TriggerPublisherClient;
   readonly owner: string;
   readonly triggerId?: string;
   readonly view?: 'wizard' | 'embed';
   readonly onNavigate: (route: AppRoute) => void;
+}
+
+export function TriggerPublisherPage(props: PublisherPageProps) {
+  const [previousId, setPreviousId] = useState(props.triggerId);
+  const [arrival, setArrival] = useState<{ id: string; step: number }>();
+  if (previousId !== props.triggerId) {
+    setPreviousId(props.triggerId);
+    if (arrival?.id !== props.triggerId) setArrival(undefined);
+  }
+  return (
+    <PublisherEditor
+      key={props.triggerId ?? 'new'}
+      {...props}
+      arrivalStep={arrival?.id === props.triggerId ? (arrival?.step ?? 0) : 0}
+      onFirstSave={(id, step) => setArrival({ id, step })}
+    />
+  );
+}
+
+function PublisherEditor({
+  client,
+  owner,
+  triggerId,
+  view = 'wizard',
+  onNavigate,
+  arrivalStep,
+  onFirstSave,
+}: PublisherPageProps & {
+  readonly arrivalStep: number;
+  readonly onFirstSave: (id: string, step: number) => void;
 }) {
   const [readResult, setReadResult] = useState<{
     readonly key: string;
@@ -50,7 +74,7 @@ export function TriggerPublisherPage({
   const [listReload, setListReload] = useState(0);
   const [newVersion, setNewVersion] = useState(0);
   const discard = useRef<(() => void) | undefined>(undefined);
-  const [initialStep, setInitialStep] = useState(0);
+  const [initialStep, setInitialStep] = useState(arrivalStep);
   const [locked, setLocked] = useState(false);
   const detail = usePublisherRead(
     client,
@@ -272,7 +296,7 @@ export function TriggerPublisherPage({
                 }}
                 onSaved={(value, savedStep) => {
                   if (triggerId === undefined) {
-                    setInitialStep(savedStep);
+                    onFirstSave(value.id, savedStep);
                     onNavigate({ kind: 'trigger', triggerId: value.id });
                   }
                 }}

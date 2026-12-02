@@ -130,3 +130,42 @@ test('a second focus call fails even if the baseline rises or another directory 
   freeze();
   assert.equal(run([], baseline).status, 0);
 });
+
+test('measures owning-layer operations by file and keeps baseline equality and ceilings', (t) => {
+  const { write, run, freeze, git, commit } = fixture(t);
+  git('init', '-q');
+  write('src/ui/consumer.ts', 'button.focus();');
+  freeze();
+  const baseline = commit();
+
+  const contract = {
+    'ui/focus.ts': {
+      reason: 'The shared focus primitive makes the browser handoff.',
+      counts: { focus: 1 },
+    },
+  };
+  write('scripts/migration-counts-owner-sites.json', JSON.stringify(contract));
+  write('src/ui/focus.ts', 'target.focus();');
+  assert.equal(run([], baseline).status, 0, 'the named owner operation has an exact count');
+
+  write('src/ui/focus.ts', 'target.focus(); fallback.focus();');
+  const extraOwnerSite = run([], baseline);
+  assert.equal(extraOwnerSite.status, 1);
+  assert.match(extraOwnerSite.stderr, /ui\/focus\.ts focus is 2, owner contract records 1/);
+
+  write('src/ui/focus.ts', 'target.focus();');
+  write('src/ui/consumer.ts', 'button.focus(); other.focus();');
+  freeze();
+  const addedConsumerSite = run([], baseline);
+  assert.equal(addedConsumerSite.status, 1);
+  assert.match(addedConsumerSite.stderr, /ui focus increased from 1 to 2/);
+
+  write('src/ui/consumer.ts', 'export {};');
+  const stale = run([], baseline);
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /ui focus is 0, baseline records 2/);
+  freeze();
+  assert.equal(run([], baseline).status, 0);
+  const current = commit();
+  assert.deepEqual(JSON.parse(run(['--print', current]).stdout), freeze());
+});
