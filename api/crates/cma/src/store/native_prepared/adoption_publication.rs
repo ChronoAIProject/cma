@@ -6,8 +6,8 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker::native_create::{ColdCreateReceipt, PreparedCreateReceipt};
 use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_admission::atomic_create::{
-    create_publication_at, matches_prepared_agent, matches_prepared_workspace, settle_create_guard,
-    settle_create_work, CREATE_PUBLICATION_AT,
+    create_publication_at, matches_prepared_workspace, matches_unpublished_prepared_agent,
+    settle_create_guard, settle_create_work, CREATE_PUBLICATION_AT,
 };
 use crate::store::sandbox_mongo::{
     commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
@@ -321,7 +321,7 @@ impl MongoSandboxStore {
                 .clone(),
         )
         .map_err(create_corrupt)?;
-        if !matches_prepared_agent(&agent, &lease) {
+        if !matches_unpublished_prepared_agent(&agent, &lease) {
             return Err(conflict());
         }
         let child = workspace_row
