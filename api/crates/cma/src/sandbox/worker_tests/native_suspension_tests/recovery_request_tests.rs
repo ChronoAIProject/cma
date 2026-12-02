@@ -5,8 +5,9 @@ use crate::sandbox::runtime_attachment::{
 use layer2_core::sandbox::{SandboxUnpublishedRecoveryVerifier, TypedFailure};
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn exact_reserved_request_retains_all_source_fields_and_original_generation() {
-    let (_, snapshot, _, _) = nonexecuting_recovery_tests::stalled(Some(2)).await;
+    let (fixture, snapshot, _, _) = nonexecuting_recovery_tests::fenced_stalled(Some(2)).await;
     let binding = snapshot.sandbox.unpublished_recovery_binding().unwrap();
     let original = retained_runtime_request(&snapshot.sandbox, binding, "test").unwrap();
     let reserved = reserved_recovery_runtime_request(&snapshot, "test")
@@ -26,11 +27,14 @@ async fn exact_reserved_request_retains_all_source_fields_and_original_generatio
             .source_generation,
         1
     );
+    fixture.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn recovery_request_reloads_reserved_evidence_without_relabeling_retained_source() {
-    let (_, sandbox, _, _) = nonexecuting_recovery_tests::admitted_generation(Some(2)).await;
+    let (fixture, sandbox, _, _) = nonexecuting_recovery_tests::admitted_generation(Some(2)).await;
+    assert_eq!(fixture.stored(&sandbox.id).await, sandbox);
     let mut decoded: Sandbox =
         serde_json::from_slice(&serde_json::to_vec(&sandbox).unwrap()).unwrap();
     // The repository stores numbered custody and the rollback pin alongside the aggregate.
@@ -98,11 +102,13 @@ async fn recovery_request_reloads_reserved_evidence_without_relabeling_retained_
             "{change}"
         );
     }
+    fixture.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn observed_generation_without_a_reservation_never_grants_recovery_authority() {
-    let (fixture, mut snapshot, _, _) = nonexecuting_recovery_tests::stalled(Some(2)).await;
+    let (fixture, mut snapshot, _, _) = nonexecuting_recovery_tests::fenced_stalled(Some(2)).await;
     let sandbox = &mut snapshot.sandbox;
     sandbox.runtime = sandbox
         .lifecycle
@@ -135,15 +141,27 @@ async fn observed_generation_without_a_reservation_never_grants_recovery_authori
     );
     assert!(verifier.verify(&snapshot).await.is_err());
     assert_eq!(
-        *fixture.backend.inspected_generations.lock().unwrap(),
+        *fixture
+            .provider
+            .backend
+            .inspected_generations
+            .lock()
+            .unwrap(),
         vec![1]
     );
-    assert!(!fixture.backend.calls.snapshot().contains(&"suspend".into()));
+    assert!(!fixture
+        .provider
+        .backend
+        .calls
+        .snapshot()
+        .contains(&"suspend".into()));
+    fixture.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn changed_reservation_operation_and_high_water_refuse_before_provider_reads() {
-    let (fixture, snapshot, _, _) = nonexecuting_recovery_tests::stalled(Some(2)).await;
+    let (fixture, snapshot, _, _) = nonexecuting_recovery_tests::fenced_stalled(Some(2)).await;
     let verifier = crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
         fixture.adapter(&runtime_image()),
         "test".into(),
@@ -176,11 +194,13 @@ async fn changed_reservation_operation_and_high_water_refuse_before_provider_rea
         assert!(verifier.verify(&changed).await.is_err(), "{change}");
     }
     assert!(fixture
+        .provider
         .backend
         .inspected_generations
         .lock()
         .unwrap()
         .is_empty());
+    fixture.finish().await;
 }
 
 #[path = "evidence_diagnostics_tests.rs"]
