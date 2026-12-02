@@ -354,7 +354,7 @@ async fn assert_created_snapshot_reconciliation(
 }
 
 #[cfg(test)]
-pub(super) fn attach_startup_fixture_home(sandbox: &mut layer2_core::sandbox::Sandbox) {
+pub(in crate::store) fn attach_startup_fixture_home(sandbox: &mut layer2_core::sandbox::Sandbox) {
     let mut home = layer2_core::sandbox::SandboxHome::reserve(
         &sandbox.id,
         layer3_adapter::HomeVolumePolicy {

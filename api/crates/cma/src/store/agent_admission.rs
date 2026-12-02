@@ -25,6 +25,8 @@ pub(in crate::store) mod initial_integrity;
 
 pub(in crate::store) mod attribution;
 mod commit;
+#[cfg(test)]
+pub(super) use commit::attach_startup_fixture_home;
 pub(in crate::store) mod parent_fences;
 mod retry;
 pub(in crate::store) mod trigger_protocol;

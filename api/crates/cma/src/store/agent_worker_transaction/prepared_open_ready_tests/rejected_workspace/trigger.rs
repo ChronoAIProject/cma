@@ -45,7 +45,7 @@ pub(super) async fn assert_trigger_settlement() {
         provision_generation: Some(1),
         bound_at: at.clone(),
     });
-    crate::store::agent_admission::commit::attach_startup_fixture_home(&mut sandbox);
+    crate::store::agent_admission::attach_startup_fixture_home(&mut sandbox);
     store.save_sandbox(revision, sandbox.clone()).await.unwrap();
     let revision = workspace.revision;
     workspace.next_worktree_number += 1;
