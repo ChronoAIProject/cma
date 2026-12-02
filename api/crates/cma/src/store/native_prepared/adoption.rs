@@ -1,7 +1,6 @@
 //! Only the exact claimed lifecycle may adopt its reserved identities/session.
 use super::{document, model::Record, unavailable};
 use crate::sandbox::worker::native_create::{CreateStartup, PreparedCreateLineage};
-use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
