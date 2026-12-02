@@ -1,4 +1,6 @@
 import js from '@eslint/js';
+import query from '@tanstack/eslint-plugin-query';
+import jsxA11y from 'eslint-plugin-jsx-a11y';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
@@ -7,6 +9,46 @@ import { noWireEnumInUi } from './scripts/no-wire-enum-in-ui.mjs';
 
 const manualFieldAria = 'JSXAttribute[name.name=/^aria-(invalid|describedby)$/]';
 const fieldBindingMessage = 'Spread the FormField binding onto the validated control.';
+const appSource = 'src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
+const layerSource = (layer) => appSource.replace('src/', `src/${layer}/`);
+const importBoundaries = [
+  {
+    layer: 'ui',
+    restriction: {
+      regex: '^react-aria-components(?:/|$)',
+      message: 'Use the shared components from src/ui.',
+    },
+  },
+  {
+    layer: 'state',
+    restriction: {
+      regex: '^zustand(?:/|$)',
+      message: 'Use the shared stores from src/state.',
+    },
+  },
+  {
+    layer: 'data',
+    restriction: {
+      regex: '^@tanstack/react-query(?:/|$)',
+      importNames: ['useQuery'],
+      message: 'Define the query in src/data and import its hook.',
+    },
+  },
+];
+
+function restrictImports(files, boundaries, ignores = []) {
+  return {
+    files,
+    ignores,
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: boundaries.map(({ restriction }) => restriction) },
+      ],
+    },
+  };
+}
+
 const uiContracts = {
   rules: {
     'no-wire-enum-in-ui': noWireEnumInUi,
@@ -76,6 +118,28 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
     },
   },
+  {
+    ...jsxA11y.flatConfigs.recommended,
+    // Add each directory when its components satisfy the accessibility rules.
+    files: ['src/ui/actions/**/*.{jsx,tsx}'],
+  },
+  {
+    files: [layerSource('data')],
+    extends: query.configs['flat/recommended'],
+  },
+  restrictImports(
+    [appSource],
+    importBoundaries,
+    importBoundaries.map(({ layer }) => layerSource(layer)),
+  ),
+  // Flat config replaces rule options on overlap. Keep the other boundaries
+  // in scope when granting each implementation layer its own import.
+  ...importBoundaries.map(({ layer }) =>
+    restrictImports(
+      [layerSource(layer)],
+      importBoundaries.filter((boundary) => boundary.layer !== layer),
+    ),
+  ),
   {
     files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep,Placements,ProfilePicker}.tsx'],
     rules: {
