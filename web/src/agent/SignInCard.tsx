@@ -50,7 +50,13 @@ export function SignInCard({ notice }: { readonly notice: RecoveryNotice }) {
           />
         </div>
       )}
-      <Presence>{copied ? <AsyncStatus kind="complete" message="Copied" /> : null}</Presence>
+      <Presence>
+        {copied ? (
+          <AsyncStatus as="p" live="polite">
+            Copied
+          </AsyncStatus>
+        ) : null}
+      </Presence>
       <Presence>{copyError ? <p role="alert">The code could not be copied.</p> : null}</Presence>
       {url === undefined ? null : (
         <a href={url} target="_blank" rel="noreferrer noopener">

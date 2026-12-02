@@ -19,11 +19,8 @@ export function TurnCompletion({ conversation }: { readonly conversation: Conver
           ' ',
         );
   return (
-    <AsyncStatus
-      as="span"
-      className="agent-toolbar__completion"
-      kind="complete"
-      message={`Done in ${duration}`}
-    />
+    <AsyncStatus as="span" live="polite" className="agent-toolbar__completion" aria-atomic="true">
+      Done in {duration}
+    </AsyncStatus>
   );
 }

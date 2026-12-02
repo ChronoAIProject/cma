@@ -104,11 +104,9 @@ function StreamEntryView({
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}
           {message.livePrefixUnverified ? (
-            <AsyncStatus
-              className="message__delivery"
-              kind="complete"
-              message="Partial reply · The beginning may be missing."
-            />
+            <AsyncStatus as="p" live="polite" className="message__delivery">
+              Partial reply · The beginning may be missing.
+            </AsyncStatus>
           ) : null}
           {userMessage !== undefined ? (
             <UserMessage message={userMessage} />
@@ -128,26 +126,22 @@ function StreamEntryView({
             />
           ) : null}
           {verdict ? (
-            <AsyncStatus
-              className="message__delivery"
-              kind="complete"
-              message={[verdict, taskAcceptanceReason(taskAcceptance)].filter(Boolean).join(' · ')}
-            />
+            <AsyncStatus as="p" live="polite" className="message__delivery">
+              {[verdict, taskAcceptanceReason(taskAcceptance)].filter(Boolean).join(' · ')}
+            </AsyncStatus>
           ) : null}
           {message.retainedPartial?.loading ? (
-            <AsyncStatus
-              className="message__delivery"
-              kind="loading"
-              message="Loading retained output…"
-            />
+            <AsyncStatus as="p" live="polite" className="message__delivery">
+              Loading retained output…
+            </AsyncStatus>
           ) : null}
           {message.retainedPartial?.error ? (
-            <div className="message-footer__error">
-              <AsyncStatus as="span" kind="error" message={message.retainedPartial.error} />
+            <AsyncStatus live="polite" className="message-footer__error">
+              <span>{message.retainedPartial.error}</span>
               <Button size="sm" variant="ghost" onClick={message.retainedPartial.retry}>
                 Retry retained output
               </Button>
-            </div>
+            </AsyncStatus>
           ) : null}
           {footerMode === 'hidden' ? null : (
             <MessageFooter
@@ -193,7 +187,11 @@ function StreamEntryView({
   if (entry.kind === 'recovery') {
     const notice = entry.item;
     if (notice.clearsOn !== undefined)
-      return <AsyncStatus className="message__delivery" kind="complete" message={notice.title} />;
+      return (
+        <AsyncStatus as="p" live="polite" className="message__delivery">
+          {notice.title}
+        </AsyncStatus>
+      );
     if (notice.id.startsWith('sign-in:') || notice.id === 'live-sign-in')
       return <SignInCard notice={notice} />;
     return <RecoveryDetails notice={notice} action={recoveryAction} />;
@@ -219,14 +217,12 @@ function RecoveryDetails({ notice, action }: { notice: RecoveryNotice; action?: 
     : notice;
   const url = creditRefusal ? creditsManagementPage(recovery.url) : safeHttpUrl(recovery.url);
   return (
-    <div className="message-stream__recovery">
+    <AsyncStatus live="polite" className="message-stream__recovery">
       <IconWarningOutline16 aria-hidden="true" />
       <div>
         <strong>{recovery.title}</strong>
-        <AsyncStatus kind="complete" message={recovery.detail} />
-        {recovery.nextStep === undefined ? null : (
-          <AsyncStatus kind="complete" message={recovery.nextStep} />
-        )}
+        <p>{recovery.detail}</p>
+        {recovery.nextStep === undefined ? null : <p>{recovery.nextStep}</p>}
         {action}
         {recovery.technicalDetails === undefined ? null : (
           <details className="agent-event">
@@ -245,7 +241,7 @@ function RecoveryDetails({ notice, action }: { notice: RecoveryNotice; action?: 
           </a>
         )}
       </div>
-    </div>
+    </AsyncStatus>
   );
 }
 

@@ -156,13 +156,11 @@ it('recovers a double-clicked suggestion with its original request while retaini
   fireEvent.click(suggestion);
   fireEvent.click(suggestion);
   const group = screen.getByRole('region', { name: 'Next you can ask' });
-  expect(within(group).getByText('Sending suggestion…', { exact: true })).toBeVisible();
+  expect(within(group).getByRole('status')).toHaveTextContent('Sending suggestion');
   await screen.findByText('Awaiting confirmation');
-  expect(
-    within(group).getByText('Awaiting confirmation — recover the pending request.', {
-      exact: true,
-    }),
-  ).toBeVisible();
+  expect(within(group).getByRole('status')).toHaveTextContent(
+    'Awaiting confirmation — recover the pending request.',
+  );
   expect(field).toHaveValue('Keep the budget limit.');
   expect(suggestion).toBeDisabled();
   const original = fixture.post.mock.calls[0]![0]!;

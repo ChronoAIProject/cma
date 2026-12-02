@@ -76,7 +76,11 @@ export function SuggestedReplies({
       <span className="suggested-replies__source">
         {suggestions.source.kind === 'template' ? 'Scenario templates' : 'Suggested follow-ups'}
       </span>
-      {status && <AsyncStatus as="span" kind="loading" message={status} />}
+      {status && (
+        <AsyncStatus as="span" live="polite">
+          {status}
+        </AsyncStatus>
+      )}
       {suggestions.items.map((item, index) => (
         <div className="suggested-replies__item" key={item.id}>
           <button

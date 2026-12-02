@@ -57,10 +57,9 @@ function AttachmentDialog({
       {image != null ? (
         <ImagePreview expanded name={file.name} source={image} onToggle={close} />
       ) : (
-        <AsyncStatus
-          kind={image === null ? 'error' : 'loading'}
-          message={image === null ? 'Image preview unavailable.' : 'Loading image preview…'}
-        />
+        <AsyncStatus as="p" live="polite">
+          {image === null ? 'Image preview unavailable.' : 'Loading image preview…'}
+        </AsyncStatus>
       )}
     </Modal>
   );

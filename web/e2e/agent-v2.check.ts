@@ -244,7 +244,7 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
     await expect(recover(page)).toHaveCount(0);
     await expect.poll(() => fixture.reads).toContain('/api/v2/commands/cmd_control');
     await expect(
-      page.getByText('Your response action was delivered.', { exact: true }),
+      page.getByRole('status').filter({ hasText: 'Your response action was delivered.' }),
     ).toHaveCount(0);
     await expect(page.locator('.thinking').getByRole('status')).toHaveText('Stopping…');
     expect(fixture.writes).toHaveLength(3);
