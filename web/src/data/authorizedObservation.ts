@@ -1,6 +1,6 @@
 import { ApiError, TransportError } from '@cma/client';
 import type { QueryClient } from '@tanstack/react-query';
-import { rememberRetryFloor, retryFloor } from './authorizedRetry';
+import { clearObservedRetryFloor, rememberRetryFloor, retryFloor } from './authorizedRetry';
 import { readRetryDelay } from '../agent/transport/readRetry';
 import type { AuthorizedRead, AuthorizedValue } from '../resources/useAuthorizedRead';
 import { readableError } from '../vocabulary/errors';
@@ -75,7 +75,7 @@ export async function observeAuthority<Value>({
     if (!Number.isFinite(deadline) || deadline <= Date.now())
       throw new Error('Current resource access has expired. Try again.');
 
-    rememberRetryFloor(retry.client, retry.scope);
+    clearObservedRetryFloor(retry.client, retry.scope, floor);
     const refreshAt = Date.parse(result.refreshAt ?? '');
     return {
       kind: 'authorized',
@@ -91,23 +91,20 @@ export async function observeAuthority<Value>({
       apiError?.isRetryable ||
       error instanceof TransportError ||
       error instanceof TypeError;
-    const limited = apiError && (apiError.status === 429 || retryWhen?.(apiError));
+    const limited =
+      apiError && (apiError.status === 429 || retryWhen?.(apiError)) ? apiError : undefined;
     const failures = limited
       ? Math.max(floor?.failures ?? 0, previous?.kind === 'failure' ? previous.failures : 0) + 1
       : 0;
-    const retryAt = limited ? Date.now() + readRetryDelay(apiError, failures) : undefined;
-    rememberRetryFloor(
-      retry.client,
-      retry.scope,
-      retryAt !== undefined && apiError
-        ? {
-            retryAt,
-            failures,
-            httpStatus: apiError.status,
-            ...(transient ? { transient: true } : {}),
-          }
-        : undefined,
-    );
+    const retryAt = limited
+      ? rememberRetryFloor(retry.client, retry.scope, {
+          retryAt: Date.now() + readRetryDelay(limited, failures),
+          failures,
+          httpStatus: limited.status,
+          ...(transient ? { transient: true } : {}),
+        })
+      : undefined;
+    if (!limited) clearObservedRetryFloor(retry.client, retry.scope, floor);
     const priorLease = previous?.kind === 'failure' ? previous.retained : previous;
     return {
       kind: 'failure',

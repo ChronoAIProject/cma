@@ -157,14 +157,21 @@ export function useAuthorizedQuery<Value>(
       observation?.kind === 'authorized' && observation.refreshAt !== undefined
         ? setTimeout(check, Math.max(250, observation.refreshAt - Date.now()))
         : undefined;
-    const retry =
-      retryAt === undefined ? undefined : setTimeout(check, Math.max(0, retryAt - Date.now()));
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const retryWhenAllowed = () => {
+      // A different query in this retry scope can extend the deadline.
+      const remaining = (retryFloor(client, retryScope)?.retryAt ?? 0) - Date.now();
+      if (remaining > 0) retry = setTimeout(retryWhenAllowed, remaining);
+      else check();
+    };
+    if (retryAt !== undefined)
+      retry = setTimeout(retryWhenAllowed, Math.max(0, retryAt - Date.now()));
     return () => {
       clearTimeout(expire);
       clearTimeout(refresh);
       clearTimeout(retry);
     };
-  }, [check, lease, observation, retryAt]);
+  }, [check, client, lease, observation, retryAt, retryScope]);
 
   const refreshing = current?.fetchStatus === 'fetching';
   const state = project(observation, retainStale, refreshing);
