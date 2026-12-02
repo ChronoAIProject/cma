@@ -20,8 +20,7 @@ import { clearAgentTransport } from '../agent/transport/journal';
 import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
-import { clearPersistedOnSignOut, retainPersistedOwner } from '../state/persisted';
-import { tabStorage } from '../state/tabStorage';
+import { clearPersistedOnSignOut, retainPersistedOwner, tabStorage } from '../state/persisted';
 import { createRequestCancellation } from '../api-client/cancellation';
 import { subscribeToPageFocus } from '../data/pageFocus';
 import {
