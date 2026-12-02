@@ -145,12 +145,11 @@ async fn existing_debt_resumes_atomically_and_generic_writes_cannot_erase_it() {
     seed_historical_capture(&mut current, LATER);
     current.revision = 1;
     store.create_sandbox(current.clone()).await.unwrap();
-    let next = current.clone();
-    let mut erased = next.clone();
+    let mut erased = current.clone();
     erased.lifecycle.checkpoint_capture = None;
     erased.revision += 1;
     assert_eq!(
-        store.save_sandbox(next.revision, erased.clone()).await,
+        store.save_sandbox(current.revision, erased.clone()).await,
         Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
@@ -158,7 +157,7 @@ async fn existing_debt_resumes_atomically_and_generic_writes_cannot_erase_it() {
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
                 released_runtime: None,
-                expected_revision: next.revision,
+                expected_revision: current.revision,
                 sandbox: Box::new(erased),
                 event_at: LATER.into(),
                 event: SandboxEventKind::Created,
@@ -167,14 +166,14 @@ async fn existing_debt_resumes_atomically_and_generic_writes_cannot_erase_it() {
         Err(SandboxStoreError::Conflict)
     );
     assert!(store
-        .claim_sandbox_work(&next.id, HOLDER, LATER.into(), EXPIRES.into())
+        .claim_sandbox_work(&current.id, HOLDER, LATER.into(), EXPIRES.into())
         .await
         .unwrap()
         .is_none());
-    let mut claimed = next.clone();
+    let mut claimed = current.clone();
     claim(&mut claimed);
     store
-        .commit_sandbox_lifecycle(mutation(&next, claimed.clone()))
+        .commit_sandbox_lifecycle(mutation(&current, claimed.clone()))
         .await
         .unwrap();
     let mut resumed = claimed.clone();
@@ -183,7 +182,6 @@ async fn existing_debt_resumes_atomically_and_generic_writes_cannot_erase_it() {
         .unwrap();
     let mut writer = agent("agt_a", "conversation-a", 0);
     writer.revision = 1;
-    store.create_agent(writer.clone()).await.unwrap();
     let checkpoint = checkpoint(1, LATER);
     let mut forged = resumed.clone();
     forged
@@ -191,20 +189,31 @@ async fn existing_debt_resumes_atomically_and_generic_writes_cannot_erase_it() {
         .checkpoints
         .publish(checkpoint.clone())
         .unwrap();
-    let publication = SandboxCheckpointMutation {
+    let mut publication = SandboxCheckpointMutation {
         guard: SandboxMutationGuard::capture(&claimed),
-        agents: vec![SandboxCheckpointAgentGuard::capture(&writer)],
+        agents: Vec::new(),
         nonblocking: false,
         checkpoint,
         sandbox: forged,
         appended_at: LATER.into(),
     };
-    assert!(store.publish_sandbox_checkpoint(publication).await.is_err());
-    assert_eq!(
-        store.get_sandbox(&claimed.id).await.unwrap(),
-        Some(claimed.clone())
-    );
-    assert_eq!(store.get_agent(&writer.id).await.unwrap(), Some(writer));
+    for expected_writer in [None, Some(writer.clone())] {
+        if let Some(writer) = &expected_writer {
+            store.create_agent(writer.clone()).await.unwrap();
+            publication
+                .agents
+                .push(SandboxCheckpointAgentGuard::capture(writer));
+        }
+        assert_eq!(
+            store.publish_sandbox_checkpoint(publication.clone()).await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(
+            store.get_sandbox(&claimed.id).await.unwrap(),
+            Some(claimed.clone())
+        );
+        assert_eq!(store.get_agent(&writer.id).await.unwrap(), expected_writer);
+    }
 
     let resume = mutation(&claimed, resumed.clone());
     store
