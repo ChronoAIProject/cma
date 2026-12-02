@@ -292,10 +292,12 @@ pub(in crate::store) async fn verify_startup_source(
         ]},
     };
     // Numbered operation custody permits renewals independently of Agent writes.
-    if !crate::store::agent_log_segments::startup_failure::matches_startup_record(
+    let record_matches = crate::store::agent_log_segments::startup_failure::matches_startup_record(
         &row, &current, claim,
     )
     .map_err(invalid)?
+        || matches_title_update(&current, &claim.agent)?;
+    if !record_matches
         || current.requested_stop_reason.is_some()
         || store
             .agents
@@ -352,6 +354,22 @@ pub(in crate::store) async fn verify_startup_source(
         current,
         hierarchy,
     })))
+}
+
+fn matches_title_update(current: &Agent, claimed: &Agent) -> Result<bool, GuardedWriteError> {
+    if current.revision <= claimed.revision
+        || current.title == claimed.title
+        || current.conversation.first_message != claimed.conversation.first_message
+    {
+        return Ok(false);
+    }
+
+    // Ready writes from the fresh snapshot and fences that exact revision.
+    // Only the title and revision may differ here. Custody is checked separately.
+    let mut expected = claimed.clone();
+    expected.title.clone_from(&current.title);
+    expected.revision = current.revision;
+    Ok(record_bson(&expected).map_err(invalid)? == record_bson(current).map_err(invalid)?)
 }
 
 /// Renewal may extend the deadline of the lease, while the admitted effect
