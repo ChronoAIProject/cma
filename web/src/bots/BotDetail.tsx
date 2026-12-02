@@ -69,18 +69,21 @@ export function BotDetail({
     if (!authority.canRead() || submitting.current || !available || bot == null) return;
     submitting.current = true;
     setFailure(undefined);
-    setUncertain(undefined);
+    setUncertain({ action, before: bot });
     if (action === 'delete') setDeletionAttempted(true);
     try {
       await command.run({ action, before: bot });
       if (!authority.canRead()) return;
+      setUncertain(undefined);
       setConfirm(undefined);
     } catch (error) {
       if (!authority.canRead() || (error instanceof DOMException && error.name === 'AbortError'))
         return;
       setFailure(problem(error));
-      if (!definiteRefusal(error)) setUncertain({ action, before: bot });
-      else if (action === 'delete') setDeletionAttempted(false);
+      if (definiteRefusal(error)) {
+        setUncertain(undefined);
+        if (action === 'delete') setDeletionAttempted(false);
+      }
     } finally {
       submitting.current = false;
     }
@@ -196,7 +199,7 @@ export function BotDetail({
               </AsyncStatus>
             )}
             {failure === undefined ? null : <Alert tone="error">{failure}</Alert>}
-            {!unconfirmed ? null : (
+            {!unconfirmed || busy ? null : (
               <AsyncStatus as="p" live="polite">
                 The {uncertain.action === 'rotateKeys' ? 'key rotation' : uncertain.action} outcome
                 is unconfirmed. Refresh status to inspect recorded progress. This page will not
