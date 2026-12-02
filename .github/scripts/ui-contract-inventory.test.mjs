@@ -73,6 +73,20 @@ test("PR inventory keeps existing coverage and bounded exceptions", () => {
   assert.throws(() => validateInventory(duplicate), /Duplicate contract ID/);
 });
 
+function registeredCase(report, config) {
+  const [, project, file, title] = JSON.parse(
+    browserCoordinates(config).keys().next().value,
+  );
+  const suite = report.suites.find((suite) => `e2e/${suite.file}` === file);
+  const spec = suite?.specs.find((spec) => spec.title === title);
+  const run = spec?.tests.find((run) => run.projectName === project);
+  assert.ok(
+    run,
+    "Discovery must include the inventory case selected for mutation",
+  );
+  return { suite, spec, run };
+}
+
 test("discovery refuses omitted spec, a partial matrix and changed runner settings", () => {
   const [config] = browserConfigs();
   const { report, status } = browserReport(config, false);
@@ -82,9 +96,9 @@ test("discovery refuses omitted spec, a partial matrix and changed runner settin
     browserCoordinates(config).size,
   );
   for (const mutate of [
-    (data) => data.suites.shift(),
-    (data) => {
-      data.suites[0].specs.splice(1);
+    (data, { suite }) => data.suites.splice(data.suites.indexOf(suite), 1),
+    (_data, { suite, spec }) => {
+      suite.specs.splice(suite.specs.indexOf(spec), 1);
     },
     (data) => {
       data.config.projects[0].retries++;
@@ -95,13 +109,13 @@ test("discovery refuses omitted spec, a partial matrix and changed runner settin
     (data) => {
       data.config.forbidOnly = false;
     },
-    (data) => {
-      data.suites[0].specs[0].tests[0].expectedStatus = "skipped";
+    (_data, { run }) => {
+      run.expectedStatus = "skipped";
     },
-    (data) => data.suites[0].specs.push(data.suites[0].specs[0]),
+    (_data, { suite, spec }) => suite.specs.push(spec),
   ]) {
     const copy = structuredClone(report);
-    mutate(copy);
+    mutate(copy, registeredCase(copy, config));
     assert.throws(() => verifyBrowserReport(copy, { root, config }));
   }
 });
@@ -130,7 +144,7 @@ test("runtime evidence rejects skipped, failed, expected-failure and retried cas
     (run) => run.results.pop(),
   ]) {
     const copy = structuredClone(report);
-    mutate(copy.suites[0].specs[0].tests[0]);
+    mutate(registeredCase(copy, config).run);
     assert.throws(() => verifyBrowserReport(copy, { root, config, run: true }));
   }
 });
