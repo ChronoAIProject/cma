@@ -12,9 +12,15 @@ async fn bootstrap_wait_observes_real_readiness_then_startup_effects_run_once() 
     h.backend.record_receiver_observations();
     let agent = fixture.admit(None).await;
     let before = h.backend.requests().await.len();
+    let original_lease = h
+        .store
+        .startup_lease_for_test(&agent.id)
+        .expect("the admitted startup lease");
+    let mut expected = agent.clone();
+    expected.hydrate_operation_lease(Some(original_lease));
     assert!(try_claim_memory_startup(h, &agent).await.is_none());
     let waiting = h.stored(&agent.id).await;
-    assert_eq!(waiting, agent);
+    assert_eq!(waiting, expected);
     assert!(waiting.has_no_runtime_effects());
     fixture.ready().await;
     let claim = try_claim_memory_startup(h, &agent).await.unwrap();
