@@ -236,6 +236,17 @@ async fn supplemental_debt_is_payable_only_while_its_parent_seal_names_its_key()
         .seed_managed_material_fixture(&late_material)
         .await;
     assert_eq!(f.custody_rows().await, 2);
+    let local = f.database.collection::<Document>("sandbox_credentials");
+    let original_record = local
+        .find_one(doc! {"sandbox_id": parent.id.as_str(), "provider_key_id": ISSUED})
+        .await
+        .unwrap()
+        .unwrap();
+    let late_record = local
+        .find_one(doc! {"sandbox_id": parent.id.as_str(), "provider_key_id": LATE_KEY})
+        .await
+        .unwrap()
+        .unwrap();
     let keys = {
         let mut keys = f.ledger.keys.lock().unwrap();
         assert!(keys
@@ -261,6 +272,18 @@ async fn supplemental_debt_is_payable_only_while_its_parent_seal_names_its_key()
     assert_eq!(*f.ledger.keys.lock().unwrap(), expected_keys);
     assert_eq!(f.debt().await, original_debt);
     assert_eq!(f.custody_rows().await, 1);
+    assert_eq!(
+        local
+            .find_one(doc! {"_id": &original_record["_id"]})
+            .await
+            .unwrap(),
+        Some(original_record),
+    );
+    assert!(local
+        .find_one(doc! {"_id": &late_record["_id"]})
+        .await
+        .unwrap()
+        .is_none());
     let row = f
         .rows()
         .find_one(doc! {"_id": &key})
