@@ -1,7 +1,9 @@
 import { useContext } from 'react';
 import { ApiError, type Bot } from '@cma/client';
-import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QueryIdentity, runQueryRead, type QueryAuthority } from './queryIdentity';
+import { rememberRetryFloor, retryFloor, waitForRetryFloor } from './authorizedRetry';
+import { readRetryDelay } from '../agent/transport/readRetry';
 import { denied, problem, type BotClient } from '../bots/model';
 
 const sources = new WeakMap<BotClient, number>();
@@ -33,20 +35,43 @@ function useBotQuery<T>(
   queryKey: readonly unknown[],
   read: (signal: AbortSignal) => Promise<T>,
 ) {
+  const cache = useQueryClient();
+  const retryScope = hashKey(queryKey);
   // The scope includes the authorization epoch and the requested Bot inputs.
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useQuery({
     queryKey,
     enabled: authority.ready,
-    queryFn: async ({ signal }): Promise<BotRead<T>> => {
-      try {
-        return { value: await runQueryRead(authority, signal, read) };
-      } catch (error) {
-        // Replace the cached record on denial so a later outage cannot reveal it again.
-        if (error instanceof ApiError && denied(error)) return { denial: error };
-        throw error;
-      }
-    },
+    queryFn: ({ signal }) =>
+      runQueryRead(authority, signal, async (request): Promise<BotRead<T>> => {
+        await waitForRetryFloor(cache, retryScope, request);
+        try {
+          const value = await read(request);
+          request.throwIfAborted();
+          rememberRetryFloor(cache, retryScope);
+          return { value };
+        } catch (error) {
+          request.throwIfAborted();
+          if (
+            error instanceof ApiError &&
+            error.isRetryable &&
+            (error.status === 429 || error.retryAfterMs)
+          ) {
+            // A polling or user-triggered fetch can start a new Query retryer.
+            const failures = (retryFloor(cache, retryScope)?.failures ?? 0) + 1;
+            rememberRetryFloor(cache, retryScope, {
+              retryAt: Date.now() + readRetryDelay(error, failures),
+              failures,
+              httpStatus: error.status,
+            });
+          } else {
+            rememberRetryFloor(cache, retryScope);
+          }
+          // Replace the cached record on denial so a later outage cannot reveal it again.
+          if (error instanceof ApiError && denied(error)) return { denial: error };
+          throw error;
+        }
+      }),
     staleTime: 10_000,
     refetchInterval: 5_000,
     refetchOnWindowFocus: 'always',
