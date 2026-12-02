@@ -28,6 +28,7 @@ use layer2_core::{
     rfc3339_at, AgentId, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability, SandboxId,
     ServiceId, SubjectId, WorkspaceId, WorktreeId,
 };
+use sha2::{Digest, Sha256};
 
 use super::super::worker::{
     LaunchResourceDriver, LaunchResourceEffect, LaunchResourceError, LaunchWorker,
@@ -48,14 +49,18 @@ pub(super) fn seed_checkpoint_writer_debt(sandbox: &mut Sandbox, at: String) {
     assert!(sandbox.lifecycle.checkpoint_capture.is_none());
     let revision = sandbox.revision.checked_add(1).unwrap();
     let at = at.max(sandbox.updated_at.clone());
-    let capture_id =
-        layer2_core::DeterministicKeyTree::new(sandbox.id.as_str(), "checkpoint_capture", revision)
-            .supervisor_operation_key("release_writers")
-            .to_string();
+    let generation = sandbox.lifecycle.next_authority;
+    let operation_id = format!("sandbox-lifecycle-v1:{}:{generation}", sandbox.id);
+    let writer_resume_token = format!("{:x}", Sha256::digest(operation_id.as_bytes()));
     sandbox.lifecycle.checkpoint_capture = Some(
         serde_json::from_value(serde_json::json!({
-            "capture_id": capture_id,
-            "started_at": at,
+            "authority": {
+                "operation_id": operation_id,
+                "generation": generation,
+                "requested_at": at,
+                "writer_resume_token": writer_resume_token,
+                "writer_resume_generation": 0,
+            },
             "runtime": sandbox.runtime.as_ref().unwrap(),
             "checkpoint_epoch": sandbox.next_checkpoint_epoch().unwrap(),
             "phase": "resume_writers",
@@ -63,6 +68,7 @@ pub(super) fn seed_checkpoint_writer_debt(sandbox: &mut Sandbox, at: String) {
         }))
         .unwrap(),
     );
+    sandbox.lifecycle.next_authority = generation.checked_add(1).unwrap();
     sandbox.revision = revision;
     sandbox.updated_at = at;
     sandbox.validate().unwrap();
