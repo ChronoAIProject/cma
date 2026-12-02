@@ -410,7 +410,7 @@ impl Fixture {
         command
     }
 
-    fn configured_command(
+    pub(super) fn configured_command(
         &self,
         binary: std::ffi::OsString,
         bind: &str,
