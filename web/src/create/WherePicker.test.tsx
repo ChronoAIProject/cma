@@ -48,15 +48,15 @@ it('explains the location fields and excludes deleting/deleted choices', async (
   expect(screen.getByText('Sandbox environment')).toBeInTheDocument();
   expect(screen.getByText('Project workspace')).toBeInTheDocument();
   await actor.click(await screen.findByRole('button', { name: 'Sandbox' }));
-  expect(screen.getByRole('menuitemradio', { name: 'Atlas' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'Atlas' })).toBeInTheDocument();
   expect(
-    screen.queryByRole('menuitemradio', { name: /Deleted sandbox|Deleting sandbox/ }),
+    screen.queryByRole('option', { name: /Deleted sandbox|Deleting sandbox/ }),
   ).not.toBeInTheDocument();
   await actor.keyboard('{Escape}');
   await actor.click(screen.getByRole('button', { name: 'Workspace' }));
-  expect(screen.getByRole('menuitemradio', { name: 'chrono-bot' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'chrono-bot' })).toBeInTheDocument();
   expect(
-    screen.queryByRole('menuitemradio', { name: /Deleted workspace|Deleting workspace/ }),
+    screen.queryByRole('option', { name: /Deleted workspace|Deleting workspace/ }),
   ).not.toBeInTheDocument();
 });
 

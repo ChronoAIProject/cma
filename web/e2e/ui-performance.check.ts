@@ -38,7 +38,7 @@ test('Agent inventory first render and usable rows', async ({ page, baseURL }, i
   await page.getByRole('link', { name: 'Recorded Agent', exact: true }).waitFor();
   observed.mark('content');
   await page.getByRole('button', { name: 'Creation origin' }).click();
-  await page.getByRole('menuitemradio', { name: 'Created manually', exact: true }).waitFor();
+  await page.getByRole('option', { name: 'Created manually', exact: true }).waitFor();
   observed.mark('interactive');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(500);

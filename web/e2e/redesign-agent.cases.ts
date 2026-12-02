@@ -263,7 +263,7 @@ export function registerComputerSkillsRedesignCases() {
       const version = modal.getByRole('button', { name: 'Version for Review', exact: true });
       await expect(version).toBeEnabled();
       await version.click();
-      await page.getByRole('menuitemradio', { name: '1.1', exact: true }).click();
+      await page.getByRole('option', { name: '1.1', exact: true }).click();
       failure = 503;
       await modal.getByRole('button', { name: 'More Ornn skills' }).click();
       const retry = modal.getByRole('button', { name: 'Retry skill page' });
