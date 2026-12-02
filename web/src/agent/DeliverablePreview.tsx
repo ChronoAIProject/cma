@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { fileBase64 } from '../api/agentFiles';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -27,6 +28,7 @@ export function DeliverablePreview({
   const bytes = value?.bytes;
   const root = useRef<HTMLElement>(null);
   const { item, access, answerId } = selected;
+  const readDetail = useAgentDetailRequest(access.agentId);
   useEffect(() => {
     root.current?.querySelector('button')?.focus({ preventScroll: true });
     return () => pending.current?.abort();
@@ -37,11 +39,8 @@ export function DeliverablePreview({
     pending.current = abort;
     setDownloading(true);
     try {
-      const downloaded = await access.client.downloadAnswerDeliverable(
-        access.agentId,
-        answerId,
-        item,
-        { signal: abort.signal },
+      const downloaded = await readDetail('deliverable-download', abort.signal, (signal) =>
+        access.client.downloadAnswerDeliverable(access.agentId, answerId, item, { signal }),
       );
       if (!abort.signal.aborted) saveDelivery(downloaded, item.reference.name);
     } catch (error) {

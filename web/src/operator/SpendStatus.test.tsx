@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import { ApiError, type PlatformSpend } from '@cma/client';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';

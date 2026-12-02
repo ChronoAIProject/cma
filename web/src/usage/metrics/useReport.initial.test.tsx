@@ -1,4 +1,5 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -8,7 +9,7 @@ import {
   type UsageInitialView,
 } from './model';
 import { metricRow, metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
 
 function initialPage(reportId: string) {
   return {

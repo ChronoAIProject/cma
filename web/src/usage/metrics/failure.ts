@@ -1,6 +1,6 @@
 import { ApiError } from '@cma/client';
 import { UsageBackoff } from './request';
-import { UsageObservationLimit } from './retry';
+import { UsageObservationLimit } from '../../data/retry';
 
 export interface MetricsFailure {
   readonly title: string;

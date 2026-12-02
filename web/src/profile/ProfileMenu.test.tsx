@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { startAppearance } from '../theme/appearance';
 import { BUILD_LOOKUP_TIMEOUT_MS } from './buildVersions';
 import { ProfileMenu, initialsFor } from './ProfileMenu';
 
@@ -428,7 +429,10 @@ it('replaces Settings with Usage and focuses the retained trigger before navigat
   expect(onNavigate).toHaveBeenCalledWith({ kind: 'usage' });
   expect(focused).toBe(trigger);
 });
-it('offers one explicit Appearance group and synchronizes retained menus and storage', async () => {
+it('offers one explicit Appearance group and synchronizes retained menus and storage', async ({
+  onTestFinished,
+}) => {
+  onTestFinished(startAppearance());
   const actor = userEvent.setup();
   const one = render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   const two = render(
