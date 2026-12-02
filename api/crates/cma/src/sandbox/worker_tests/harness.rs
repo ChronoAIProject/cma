@@ -167,7 +167,7 @@ impl Harness {
         worker
             .install_fixture_operations(numbered_create.clone())
             .unwrap();
-        Self {
+        let harness = Self {
             store,
             service,
             worker,
@@ -180,7 +180,9 @@ impl Harness {
             reference,
             policy,
             numbered_create,
-        }
+        };
+        crate::sandbox::worker::lifecycle::register_numbered_pause_revive_fixture(&harness);
+        harness
     }
 
     pub(in crate::sandbox) fn adapter_with_hosted_backend(
