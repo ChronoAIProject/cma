@@ -111,6 +111,9 @@ async fn retained_connection_agent(
         active_sandbox, insert_agent, ready_agent,
     };
     let mut parent = active_sandbox(&format!("sbx_agent_work_{suffix}"));
+    parent.lifecycle.home = Some(Box::new(super::super::native_home_fixture::native_home(
+        &parent.id,
+    )));
     let runtime = parent.runtime.as_mut().unwrap();
     runtime.boot_id = Some("b".repeat(32));
     let binding = runtime.clone();
