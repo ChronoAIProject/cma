@@ -396,6 +396,8 @@ struct State {
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
     sandbox_numbered_cold_dispatch:
         HashMap<(SandboxId, String, u64), (bool, Option<layer3_adapter::HomeVolumeRequest>)>,
+    sandbox_numbered_retained_permits:
+        HashMap<(SandboxId, String, u64), layer3_adapter::RuntimeTransitionPermit>,
     runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
