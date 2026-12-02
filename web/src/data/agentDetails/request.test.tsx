@@ -10,6 +10,14 @@ it('returns the original result for an active Agent and viewer', async () => {
   expect(read).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
 });
 
+it('preserves real request failures for the active viewer', async () => {
+  const { result } = renderHook(() => useAgentDetailRequest('agent-one', 'viewer-one'));
+  const unavailable = new Error('Agent unavailable');
+  const read = vi.fn().mockRejectedValue(unavailable);
+
+  await expect(result.current('settings', undefined, read)).rejects.toBe(unavailable);
+});
+
 it('cancels in-flight reads and refuses callbacks retained by the old viewer', async () => {
   const { result, rerender } = renderHook(
     ({ viewer }) => useAgentDetailRequest('agent-one', viewer),
