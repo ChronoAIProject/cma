@@ -43,7 +43,7 @@ pub(super) async fn ensure_indexes(
         IndexModel::builder().keys(keys).options(opts).build()
     };
     crate::store::schema::startup_indexes(
-        &collection,
+        collection,
         [
             IndexModel::builder()
                 .keys(doc! { "profile_id": 1, "state": 1, "_id": 1 })

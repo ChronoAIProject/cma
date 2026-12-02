@@ -52,7 +52,7 @@ pub(in crate::store) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
     crate::store::schema::startup_indexes(
-        &collection,
+        collection,
         [IndexModel::builder()
             .keys(doc! { "command_id": 1, "_id": 1 })
             .build()],

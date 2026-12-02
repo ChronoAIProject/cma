@@ -119,7 +119,7 @@ pub(super) fn agent_indexes() -> Vec<IndexModel> {
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(&collection, agent_indexes())
+    crate::store::schema::startup_indexes(collection, agent_indexes())
         .await
         .map(|_| ())
         .map_err(|error| layer2_core::StoreError::Unavailable(format!("agent indexes: {error}")))

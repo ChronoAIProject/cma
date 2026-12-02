@@ -13,7 +13,7 @@ pub(super) async fn ensure_scope_index(
     operations: &Collection<LifecycleRecord>,
 ) -> Result<(), StoreError> {
     crate::store::schema::startup_indexes(
-        &operations,
+        operations,
         [IndexModel::builder()
             .keys(doc! { "ingress_scope": 1 })
             .options(

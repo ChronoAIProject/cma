@@ -18,7 +18,7 @@ pub(super) async fn ensure_indexes(
     collection: &mongodb::Collection<mongodb::bson::Document>,
 ) -> Result<(), layer2_core::StoreError> {
     crate::store::schema::startup_indexes(
-        &collection,
+        collection,
         [mongodb::IndexModel::builder()
             .keys(doc! {"agent_id": 1, "record.kind.type": 1, "seq": -1})
             .options(

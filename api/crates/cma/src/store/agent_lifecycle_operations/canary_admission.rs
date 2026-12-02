@@ -153,7 +153,7 @@ pub(super) async fn ensure_admission_indexes(
     operations: &Collection<LifecycleRecord>,
 ) -> Result<(), StoreError> {
     crate::store::schema::startup_indexes(
-        &operations,
+        operations,
         [IndexModel::builder()
             .keys(doc! { SANDBOX_PROFILE_ID: 1 })
             .options(
@@ -168,7 +168,7 @@ pub(super) async fn ensure_admission_indexes(
     .await
     .map_err(driver)?;
     crate::store::schema::startup_indexes(
-        &operations,
+        operations,
         [IndexModel::builder()
             .keys(doc! { MANIFEST_DIGEST: 1, "owner": 1 })
             .options(
@@ -183,7 +183,7 @@ pub(super) async fn ensure_admission_indexes(
     .await
     .map_err(driver)?;
     crate::store::schema::startup_indexes(
-        &operations,
+        operations,
         [IndexModel::builder()
             .keys(doc! { "owner": 1, REQUEST_KEY_DIGEST: 1 })
             .options(

@@ -47,6 +47,7 @@ impl MongoCheckpointObjectStore {
         .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn open_with_storage(
         client: &Client,
         database_name: &str,

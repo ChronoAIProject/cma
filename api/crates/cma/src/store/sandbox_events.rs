@@ -35,7 +35,7 @@ pub(super) fn sandbox_event_indexes() -> Vec<IndexModel> {
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(&collection, sandbox_event_indexes())
+    crate::store::schema::startup_indexes(collection, sandbox_event_indexes())
         .await
         .map(|_| ())
         .map_err(|error| {

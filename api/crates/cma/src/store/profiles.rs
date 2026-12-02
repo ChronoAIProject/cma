@@ -96,7 +96,7 @@ pub(super) async fn ensure_indexes(
         ),
     ];
     for (collection, indexes) in collections {
-        crate::store::schema::startup_indexes(&collection, indexes)
+        crate::store::schema::startup_indexes(collection, indexes)
             .await
             .map_err(|error| {
                 layer2_core::StoreError::Unavailable(format!(

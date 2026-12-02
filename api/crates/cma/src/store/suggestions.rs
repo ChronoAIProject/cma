@@ -20,7 +20,7 @@ pub(super) use context::enqueue;
 
 pub(super) async fn ensure_indexes(collection: &Collection<Document>) -> Result<(), StoreError> {
     crate::store::schema::startup_indexes(
-        &collection,
+        collection,
         [
             IndexModel::builder()
                 .keys(doc! {"owner":1,"agent_id":1,"answer_sequence":1,"version":1})

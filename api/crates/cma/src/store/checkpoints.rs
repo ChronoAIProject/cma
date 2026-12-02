@@ -38,7 +38,7 @@ struct CheckpointDoc {
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(&collection, checkpoint_indexes())
+    crate::store::schema::startup_indexes(collection, checkpoint_indexes())
         .await
         .map(|_| ())
         .map_err(|error| {

@@ -345,7 +345,7 @@ async fn ensure_index(
     keys: Document,
 ) -> Result<(), layer2_core::StoreError> {
     crate::store::schema::startup_indexes(
-        &collection,
+        collection,
         [IndexModel::builder()
             .keys(keys)
             .options(IndexOptions::builder().name(name.to_owned()).build())

@@ -30,7 +30,7 @@ struct Tombstone {
 
 pub(super) async fn ensure_indexes(collection: &Collection<Document>) -> Result<(), StoreError> {
     crate::store::schema::startup_indexes(
-        &collection,
+        collection,
         [IndexModel::builder()
             .keys(doc! { "next_attempt_at": 1, "_id": 1 })
             .build()],
