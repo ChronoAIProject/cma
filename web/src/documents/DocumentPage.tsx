@@ -50,8 +50,11 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [markdown, setMarkdown] = useState('');
   const pageRoot = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
-  const { commentsOpen, commentsButton, panelRef, closeComments, toggleComments } =
-    useCommentsPanel(pageRoot, backButton, loaded !== undefined);
+  const { open, present, overlay, button, panelRef, close, toggle } = useCommentsPanel(
+    pageRoot,
+    backButton,
+    loaded !== undefined,
+  );
   const [preview, setPreview] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -311,12 +314,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                   </Button>
                 </div>
               ) : null}
-              <Button
-                size="sm"
-                ref={commentsButton}
-                aria-expanded={commentsOpen}
-                onClick={toggleComments}
-              >
+              <Button size="sm" ref={button} aria-expanded={open} onClick={toggle}>
                 Comments
               </Button>
               {owner ? (
@@ -426,9 +424,12 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       {loaded || !error ? (
         <div
           className="document-workspace__body document-page__body"
-          data-comments={commentsOpen || undefined}
+          data-comments={overlay ? 'overlay' : open || undefined}
         >
-          <div className="document-workspace__canvas document-page__canvas">
+          <div
+            className="document-workspace__canvas document-page__canvas"
+            inert={overlay || undefined}
+          >
             {loaded ? (
               <Suspense
                 fallback={
@@ -454,12 +455,13 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           {loaded ? (
             <DocumentComments
               client={client}
-              open={commentsOpen}
+              open={open}
+              present={present}
               document={loaded.document}
               viewer={viewer}
               shareToken={shareToken}
               onUpdated={updateMetadata}
-              onClose={closeComments}
+              onClose={close}
               panelRef={panelRef}
             />
           ) : null}
