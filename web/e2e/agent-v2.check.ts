@@ -252,6 +252,12 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
       page.getByRole('region', { name: 'What the agent is working through' }),
     ).toHaveCount(0);
     expect(fixture.writes).toHaveLength(3);
+    expect(fixture.controlReceiptReads).toEqual(
+      [fixture.writes[0], fixture.writes[0]].map((write) => ({
+        ...write,
+        path: `${write!.path}/lookup`,
+      })),
+    );
     clean(fixture);
   } finally {
     await fixture.close(page);

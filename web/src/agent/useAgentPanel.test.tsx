@@ -1,4 +1,5 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { useRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useAgentPanel } from './useAgentPanel';
 
@@ -83,3 +84,36 @@ it('keeps the newest tab when an earlier open or automatic fallback is applied',
   act(() => setComputerOpen(true));
   expect(result.current.panel).toBe('browser');
 });
+
+it.each([true, false])(
+  'returns focus after the Computer button disappears (toolbar menu=%s)',
+  (hasMenu) => {
+    function Conversation() {
+      const main = useRef<HTMLElement>(null);
+      const { panel, closePanel, setComputerOpen } = useAgentPanel('owner', 'agent', main);
+      return (
+        <>
+          <main ref={main} tabIndex={-1}>
+            <header className="agent-toolbar">
+              <button aria-controls="agent-files-panel" hidden={panel === undefined}>
+                Computer
+              </button>
+              {hasMenu && <button aria-haspopup="menu">More Agent actions</button>}
+              <button onClick={() => setComputerOpen(true)}>Open Screen</button>
+            </header>
+          </main>
+          {panel && <button onClick={closePanel}>Close computer</button>}
+        </>
+      );
+    }
+    render(<Conversation />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open Screen' }));
+    const close = screen.getByRole('button', { name: 'Close computer' });
+    close.focus();
+    fireEvent.click(close);
+    const fallback = hasMenu
+      ? screen.getByRole('button', { name: 'More Agent actions' })
+      : screen.getByRole('main');
+    expect(fallback).toHaveFocus();
+  },
+);
