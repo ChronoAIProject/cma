@@ -25,7 +25,7 @@ const importBoundaries = [
   {
     layer: 'ui',
     restriction: {
-      regex: '^(?:react-aria-components|@react-aria/live-announcer)(?:/|$)',
+      regex: '^(?:react-aria|react-aria-components|@react-aria/live-announcer)(?:/|$)',
       message: 'Use the shared components from src/ui.',
     },
   },
