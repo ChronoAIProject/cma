@@ -11,7 +11,8 @@ use layer2_core::trigger_domain::{
 use layer2_core::{Capability, SandboxId, ServiceId, WorkspaceId};
 
 use super::fixtures_tests::{
-    reused_resolution, sandbox_resource, stamp, test_worker, time, workspace_resource, Harness,
+    reused_resolution, sandbox_resource, seed_checkpoint_writer_debt, stamp, test_worker, time,
+    workspace_resource, Harness,
 };
 
 #[tokio::test]
@@ -23,7 +24,7 @@ async fn checkpoint_held_child_creation_waits_without_spending_dependency_retrie
         }
         let sandbox_id = harness.launch().resolution.sandbox.id().unwrap().clone();
         harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
-            sandbox.begin_checkpoint_capture(stamp(start)).unwrap();
+            seed_checkpoint_writer_debt(sandbox, stamp(start));
         });
         let before = harness.launch();
         let calls = harness.driver.calls().len();
@@ -101,22 +102,6 @@ async fn checkpoint_racing_child_admission_preserves_effect_identity_across_wait
 
 fn release_checkpoint(harness: &Harness, sandbox_id: &SandboxId, minute: u64) {
     harness.driver.mutate_sandbox(sandbox_id, |sandbox| {
-        sandbox
-            .claim_checkpoint_capture("capture".into(), stamp(minute), stamp(minute + 1))
-            .unwrap();
-        let fence = sandbox
-            .lifecycle
-            .checkpoint_capture
-            .as_ref()
-            .unwrap()
-            .work
-            .lease
-            .as_ref()
-            .unwrap()
-            .fence;
-        sandbox
-            .require_checkpoint_writer_resume("capture", fence, stamp(minute))
-            .unwrap();
         sandbox
             .claim_checkpoint_capture("resume".into(), stamp(minute), stamp(minute + 1))
             .unwrap();
