@@ -76,6 +76,9 @@ pub(super) fn settle_offline_child(
     crate::sandbox::store::memory::agent_commands::settle_workspace_delete_commands(
         state, &agent, &lease, at,
     )?;
+    crate::sandbox::store::memory::bindings::retire_workspace_delete_bindings(
+        state, &agent, &lease, at,
+    )?;
     let tree = state
         .worktrees
         .get_mut(&agent.worktree_id)
