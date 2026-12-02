@@ -5,6 +5,7 @@ import { MoreActions } from '../ui/MoreActions';
 import { Modal } from '../ui/Modal';
 import { Popover } from '../ui/Popover';
 import { RiskConfirmation } from '../ui/RiskConfirmation';
+import { Tooltip } from '../ui/Tooltip';
 import { PlateScrim, usePlateFocus } from '../ui/plate';
 import { Sample, type Example } from './example';
 
@@ -224,4 +225,17 @@ export const overlayExamples: readonly Example[] = [
   { name: 'Modal', render: ModalExample },
   { name: 'RiskConfirmation', render: RiskExample },
   { name: 'PlateScrim', render: ScrimExample },
+  {
+    name: 'Tooltip',
+    render: () => (
+      <Sample state="Show on focus or hover">
+        <Tooltip
+          className="catalogue-tooltip"
+          trigger={<Button variant="outline">Sharing details</Button>}
+        >
+          Only people with access can open this item.
+        </Tooltip>
+      </Sample>
+    ),
+  },
 ];
