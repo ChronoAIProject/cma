@@ -1,4 +1,4 @@
-import { tabStorage } from './tabStorage';
+import { tabStorage } from './persisted';
 import { validAccessServices } from '../agent/accessRequests';
 
 export interface ScopeUpdateIntent {
