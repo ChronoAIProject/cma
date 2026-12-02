@@ -1,8 +1,5 @@
 //! Continue the receiver's fences when prepared children become ordinary owned work.
-use super::{
-    create_corrupt, create_guarded_error, MongoSandboxStore, OperationContext,
-    PreparedCreateReceipt,
-};
+use super::{create_corrupt, create_guarded_error, MongoSandboxStore};
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
@@ -13,30 +10,31 @@ use mongodb::{
     ClientSession,
 };
 
-pub(super) fn receiver_fence(
-    ctx: &OperationContext,
-    completed: &PreparedCreateReceipt,
-    workspace_lease: &ActiveOpLease,
-    agent_lease: &ActiveOpLease,
+pub(super) fn workspace_fence(
+    lease: &ActiveOpLease,
+    initialization_fence: Option<u64>,
     workspace: &mut Workspace,
+) -> Result<u64, ApplyError> {
+    let floor = lease.op_fence.max(initialization_fence.unwrap_or_default());
+    workspace.work.next_fence = workspace.work.next_fence.max(successor_fence(floor)?);
+    Ok(floor)
+}
+
+pub(super) fn agent_fence(
+    lease: &ActiveOpLease,
+    prepare_fence: u64,
     agent: &mut Agent,
 ) -> Result<u64, ApplyError> {
-    let Some(warm_fence) = completed.lineage.warm_receiver_fence else {
-        return Ok(agent_lease.op_fence);
-    };
-    if warm_fence.checked_add(1) != Some(ctx.lease.originating_fence())
-        || workspace_lease.op_fence != warm_fence
-    {
-        return Err(conflict());
-    }
-    let accepted = completed.resources.authority_fence;
-    let next_agent = accepted
+    let floor = lease.op_fence.max(prepare_fence);
+    agent.work.next_fence = agent.work.next_fence.max(successor_fence(floor)?);
+    Ok(floor)
+}
+
+fn successor_fence(floor: u64) -> Result<u64, ApplyError> {
+    floor
         .checked_add(1)
         .filter(|fence| *fence <= i64::MAX as u64)
-        .ok_or_else(conflict)?;
-    workspace.work.next_fence = workspace.work.next_fence.max(ctx.lease.originating_fence());
-    agent.work.next_fence = agent.work.next_fence.max(next_agent);
-    Ok(accepted)
+        .ok_or_else(conflict)
 }
 
 pub(super) async fn settle_agent(

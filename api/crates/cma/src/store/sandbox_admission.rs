@@ -370,7 +370,13 @@ where
     }
     if prepared_outcome == "hit" {
         store
-            .stage_prepared_create_children(&sandbox, &ctx, &admission.event_at, session)
+            .stage_prepared_create_children(
+                &sandbox,
+                &ctx,
+                warm_receiver_fence,
+                &admission.event_at,
+                session,
+            )
             .await?;
     }
     Ok(AdmissionReceipt::Created {

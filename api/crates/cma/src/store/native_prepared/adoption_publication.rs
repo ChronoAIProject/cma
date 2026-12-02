@@ -1,6 +1,7 @@
 //! Commits receipt-qualified parent and child readiness together.
 use super::{
-    claimed_transaction, create_corrupt, create_guarded_error, prepared_create_lineage, unavailable,
+    claimed_with_workspace_fence, create_corrupt, create_guarded_error, prepared_create_lineage,
+    unavailable,
 };
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker::native_create::{ColdCreateReceipt, PreparedCreateReceipt};
@@ -11,7 +12,9 @@ use crate::store::sandbox_admission::atomic_create::{
     CREATE_PUBLICATION_AT,
 };
 use crate::store::sandbox_mongo::{
-    commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
+    commit_transaction, confirm_precommit_abort, is_transaction_write_conflict,
+    start_transaction_with_phase, transient_retry_delay, CommitOutcome, MongoSandboxStore,
+    WorkFenceAbort,
 };
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -19,7 +22,7 @@ use crate::store::MongoSandboxCredentialStore;
 
 #[path = "adoption_settlement.rs"]
 mod settlement;
-use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     AgentOrigin, AgentStatus, Sandbox, SandboxCredentialAuthority, SandboxEventKind, SandboxStatus,
@@ -124,112 +127,166 @@ impl MongoSandboxStore {
         fields.insert(CREATE_PUBLICATION_AT, at);
         let phases = self.sandbox_phases("provisioning");
         let write = phases.prepare_phase_c(ctx, doc! {"$set": fields}, lineage.receipt()?)?;
-        let mut session = self.client.start_session().await.map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
-        let result = async {
-            let stored = self
-                .sandboxes
-                .find_one(doc! {"_id": parent.id.as_str()})
-                .session(&mut session)
-                .await
-                .map_err(ApplyError::Driver)?;
-            let result = phases
-                .publish_terminal_in_session(&write, &mut session)
-                .await?;
-            if result != Confirmed::Applied(()) {
-                return Ok(result);
-            }
-            let stored = stored.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-            let current =
-                crate::store::sandboxes::read_sandbox(&stored).map_err(ApplyError::Domain)?;
-            let mut snapshot = current.clone();
-            snapshot.hydrate_operation_lease(parent.operation_lease().cloned());
-            if &snapshot != parent {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-            }
-            let mut events = match lineage {
-                CreateSuccessLineage::Cold(workspace, _) => {
-                    let mut events = self
-                        .publish_cold_workspace(&mut session, &stored, workspace)
-                        .await?;
-                    events.extend(
-                        super::super::admission::publish_additional_workspaces(
-                            self,
-                            &mut session,
-                            &stored,
-                            parent,
-                            ctx,
-                            at,
-                        )
-                        .await?,
-                    );
-                    events
+        const MAX_ATTEMPTS: usize = 3;
+        for attempt in 1..=MAX_ATTEMPTS {
+            let mut session = self.client.start_session().await.map_err(unavailable)?;
+            if let Err(failure) =
+                start_transaction_with_phase(&mut session, WorkFenceAbort::ConfirmWriteConflict)
+                    .await
+            {
+                if failure.confirmed_fence_abort
+                    && retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await
+                {
+                    continue;
                 }
-                CreateSuccessLineage::Prepared(receipt) => {
-                    self.publish_prepared_children(&mut session, ctx, receipt, at)
+                return Err(unavailable(failure.error));
+            }
+            let result = async {
+                let stored = self
+                    .sandboxes
+                    .find_one(doc! {"_id": parent.id.as_str()})
+                    .session(&mut session)
+                    .await
+                    .map_err(ApplyError::Driver)?;
+                let result = phases
+                    .publish_terminal_in_session(&write, &mut session)
+                    .await?;
+                if result != Confirmed::Applied(()) {
+                    return Ok(result);
+                }
+                let stored = stored.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+                let current =
+                    crate::store::sandboxes::read_sandbox(&stored).map_err(ApplyError::Domain)?;
+                let mut snapshot = current.clone();
+                snapshot.hydrate_operation_lease(parent.operation_lease().cloned());
+                if &snapshot != parent {
+                    return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+                }
+                let mut events = match lineage {
+                    CreateSuccessLineage::Cold(workspace, _) => {
+                        let mut events = self
+                            .publish_cold_workspace(&mut session, &stored, workspace)
+                            .await?;
+                        events.extend(
+                            super::super::admission::publish_additional_workspaces(
+                                self,
+                                &mut session,
+                                &stored,
+                                parent,
+                                ctx,
+                                at,
+                            )
+                            .await?,
+                        );
+                        events
+                    }
+                    CreateSuccessLineage::Prepared(receipt) => {
+                        self.publish_prepared_children(&mut session, ctx, receipt, at)
+                            .await?
+                    }
+                };
+                settle_create_guard(self, &mut session, custody, parent, ctx, credential).await?;
+                crate::store::fresh_machine_origin::activate(
+                    self,
+                    &snapshot,
+                    &active,
+                    &ctx.lease,
+                    &mut session,
+                )
+                .await?;
+                events.push(SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Provisioning,
+                    to: SandboxStatus::Active,
+                });
+                for kind in events {
+                    let event = crate::store::sandbox_events::append_in_transaction(
+                        self,
+                        &mut session,
+                        &parent.id,
+                        at.to_owned(),
+                        kind,
+                    )
+                    .await?;
+                    crate::store::sandbox_usage::lifecycle_event(
+                        self,
+                        &mut session,
+                        &event,
+                        Some(parent.revision),
+                    )
+                    .await?;
+                }
+                Ok(result)
+            }
+            .await;
+            match result {
+                Ok(Confirmed::Applied(())) => {}
+                Err(ApplyError::Driver(error)) if is_transaction_write_conflict(&error) => {
+                    if confirm_precommit_abort(&mut session).await
+                        && retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await
+                    {
+                        continue;
+                    }
+                    return Err(unavailable(error));
+                }
+                other => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    return other.map_err(|err| match err {
+                        ApplyError::Domain(error) => error,
+                        ApplyError::Driver(error) => unavailable(error),
+                    });
+                }
+            }
+            let result = match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Confirmed::Applied(()),
+                CommitOutcome::Unknown(error) => {
+                    phases
+                        .confirm_terminal_commit(&session, &write, error)
                         .await?
                 }
+                CommitOutcome::Retry(error) if is_transaction_write_conflict(&error) => {
+                    if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
+                        continue;
+                    }
+                    return Err(unavailable(error));
+                }
+                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                    return Err(unavailable(error))
+                }
             };
-            settle_create_guard(self, &mut session, custody, parent, ctx, credential).await?;
-            crate::store::fresh_machine_origin::activate(
-                self,
-                &snapshot,
-                &active,
-                &ctx.lease,
-                &mut session,
-            )
-            .await?;
-            events.push(SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Provisioning,
-                to: SandboxStatus::Active,
-            });
-            for kind in events {
-                let event = crate::store::sandbox_events::append_in_transaction(
-                    self,
-                    &mut session,
-                    &parent.id,
-                    at.to_owned(),
-                    kind,
-                )
-                .await?;
-                crate::store::sandbox_usage::lifecycle_event(
-                    self,
-                    &mut session,
-                    &event,
-                    Some(parent.revision),
-                )
-                .await?;
+            if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+                self.sandbox_admitted.notify_one();
+                if matches!(lineage, CreateSuccessLineage::Prepared(_)) {
+                    self.agent_admitted.notify_one();
+                    self.notify_agent_command_admitted();
+                }
             }
-            Ok(result)
+            return Ok(result);
         }
-        .await;
-        if !matches!(result, Ok(Confirmed::Applied(()))) {
-            session.abort_guarded().await.map_err(unavailable)?;
-            return result.map_err(|err| match err {
-                ApplyError::Domain(error) => error,
-                ApplyError::Driver(error) => unavailable(error),
-            });
-        }
-        let result = match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Confirmed::Applied(()),
-            CommitOutcome::Unknown(error) => {
-                phases
-                    .confirm_terminal_commit(&session, &write, error)
-                    .await?
-            }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                return Err(unavailable(error))
-            }
-        };
-        if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
-            self.sandbox_admitted.notify_one();
-            if matches!(lineage, CreateSuccessLineage::Prepared(_)) {
-                self.agent_admitted.notify_one();
-                self.notify_agent_command_admitted();
-            }
-        }
-        Ok(result)
+        unreachable!("the last publication attempt returns its result")
     }
+}
+
+async fn retry_create_publication(ctx: &OperationContext, attempt: usize, max: usize) -> bool {
+    if attempt >= max {
+        return false;
+    }
+    let delay = transient_retry_delay(attempt);
+    let deadline = ctx.lease.deadline_at_ms.min(ctx.lease.lease_until_ms);
+    let now = || mongodb::bson::DateTime::now().timestamp_millis();
+    if now().saturating_add(delay.as_millis() as i64) >= deadline {
+        return false;
+    }
+    tokio::time::sleep(delay).await;
+    if now() >= deadline {
+        return false;
+    }
+    tracing::debug!(
+        op_kind = ?ctx.lease.op_kind,
+        op_fence = ctx.lease.op_fence,
+        attempt,
+        "Retrying Create Phase C after a confirmed write conflict"
+    );
+    true
 }
 
 enum CreateSuccessLineage<'a> {
@@ -269,7 +326,7 @@ impl MongoSandboxStore {
     ) -> Result<Vec<SandboxEventKind>, ApplyError> {
         let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
         let parent = &completed.parent;
-        let current = claimed_transaction(self, parent, session)
+        let (current, initialization_fence) = claimed_with_workspace_fence(self, parent, session)
             .await
             .map_err(|error| match error {
                 HelperError::Driver(error) => ApplyError::Driver(error),
@@ -353,14 +410,10 @@ impl MongoSandboxStore {
             .transition(WorkspaceStatus::Ready, at.to_owned(), None)
             .map_err(create_corrupt)?;
         workspace.work.reset_schedule(at.to_owned());
-        let receiver_fence = settlement::receiver_fence(
-            ctx,
-            completed,
-            &child_lease,
-            &lease,
-            &mut workspace,
-            &mut agent,
-        )?;
+        let workspace_floor =
+            settlement::workspace_fence(&child_lease, initialization_fence, &mut workspace)?;
+        let receiver_fence =
+            settlement::agent_fence(&lease, completed.resources.authority_fence, &mut agent)?;
         tree.transition(WorktreeStatus::Ready)
             .map_err(create_corrupt)?;
         tree.branch.clone_from(&provider.resources.branch);
@@ -398,24 +451,34 @@ impl MongoSandboxStore {
                 "stream_id": provider.output_stream_id.to_string(),
             },
         );
-        // Workspace removal derives its successor from the completed CreateWorkspace
-        // lease. Ready status and settled scheduling make the admitted pair inert.
+        let mut workspace_fields =
+            crate::store::workspaces::workspace_replacement_fields(&workspace)
+                .map_err(ApplyError::Domain)?;
+        let mut worktree_fields = crate::store::worktrees::worktree_replacement_fields(&tree)
+            .map_err(ApplyError::Domain)?;
+        if workspace_floor > child_lease.op_fence {
+            // Keep the original CreateWorkspace effect identity on the settled pair.
+            let floor = signed(workspace_floor)?;
+            let origin = signed(child_lease.originating_fence())?;
+            for fields in [&mut workspace_fields, &mut worktree_fields] {
+                fields.insert("op_lease.admitted_fence", origin);
+                fields.insert("op_lease.op_fence", floor);
+            }
+        }
         for (collection, row, fence, status, fields) in [
             (
                 &self.workspaces,
                 &workspace_row,
                 child_lease.op_fence,
                 "preparing",
-                crate::store::workspaces::workspace_replacement_fields(&workspace)
-                    .map_err(ApplyError::Domain)?,
+                workspace_fields,
             ),
             (
                 &self.worktrees,
                 &tree_row,
                 child_lease.op_fence,
                 "creating",
-                crate::store::worktrees::worktree_replacement_fields(&tree)
-                    .map_err(ApplyError::Domain)?,
+                worktree_fields,
             ),
             (
                 &self.agents,
@@ -428,22 +491,19 @@ impl MongoSandboxStore {
             let id = row.get_str("_id").map_err(create_corrupt)?;
             let revision = row.get_i64("revision").map_err(create_corrupt)?;
             let mut identity = doc! {"revision": revision, "owner": parent.owner.as_str(), "sandbox_id": parent.id.as_str()};
-            if let Some(lease) = row.get("op_lease") {
-                identity.insert("op_lease", lease.clone());
-            }
-            if transition_with_fence_where(
-                collection,
-                session,
-                id,
-                fence,
-                status,
-                identity,
-                doc! {"$set": fields},
-            )
-            .await
-            .map_err(create_guarded_error)?
-                != TransitionOutcome::Applied
-            {
+            identity.insert(
+                "op_lease",
+                row.get_document("op_lease").map_err(create_corrupt)?,
+            );
+            let filter = lifecycle_admission_filter(id, Some(fence), status, identity)
+                .map_err(create_guarded_error)?;
+            let updated = collection
+                .update_one(filter, doc! {"$set": fields})
+                .comment("lifecycle.transition")
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?;
+            if updated.matched_count != 1 {
                 return Err(conflict());
             }
         }

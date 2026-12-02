@@ -153,6 +153,18 @@ fn validate_settlement_marker(
 }
 
 fn read(document: &Document) -> Result<Record, SandboxStoreError> {
+    read_with_workspace_proof(document).map(|(record, _)| record)
+}
+
+fn read_with_workspace_proof(
+    document: &Document,
+) -> Result<
+    (
+        Record,
+        Option<workspace_proof::NativePreparedWorkspaceProof>,
+    ),
+    SandboxStoreError,
+> {
     let record: Record = read_record(document).map_err(SandboxStoreError::Corrupt)?;
     let channel = match document.get("machine") {
         None | Some(Bson::Boolean(false)) => false,
@@ -172,8 +184,8 @@ fn read(document: &Document) -> Result<Record, SandboxStoreError> {
         return Err(model::corrupt("query fields disagree with record"));
     }
     validate_settlement_marker(document, record.payload.state)?;
-    workspace_proof::read(document, &record.payload)?;
-    Ok(record)
+    let proof = workspace_proof::read(document, &record.payload)?;
+    Ok((record, proof))
 }
 
 fn exact_bson_type(value: &Bson) -> Option<&'static str> {

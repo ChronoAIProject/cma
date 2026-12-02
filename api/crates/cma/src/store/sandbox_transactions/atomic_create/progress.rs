@@ -40,7 +40,7 @@ impl MongoSandboxStore {
         .await
         .is_ok());
         assert!(self
-            .stage_prepared_create_children(parent, &ctx, at, &mut session)
+            .stage_prepared_create_children(parent, &ctx, None, at, &mut session)
             .await
             .is_ok());
         if commit {
@@ -348,7 +348,12 @@ pub(in crate::store) fn matches_prepared_workspace(
 }
 
 pub(in crate::store) fn prepared_workspace_predecessor(ctx: &OperationContext) -> u64 {
-    ctx.lease.originating_fence().saturating_sub(1).max(1)
+    // Current admissions put the warm bound in the initial parent fence minus one.
+    // Reserve child fence 1 for the historical admission that also starts at 1.
+    match ctx.lease.originating_fence() {
+        1 => 1,
+        fence => fence.saturating_sub(1).max(2),
+    }
 }
 
 pub(in crate::store) fn matches_prepared_agent(
