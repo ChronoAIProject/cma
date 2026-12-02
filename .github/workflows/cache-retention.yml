@@ -239,9 +239,11 @@ jobs:
         if: matrix.component == 'am' && steps.layer-candidate.outputs.artifact != ''
         timeout-minutes: 35
         env:
+          GH_TOKEN: ${{ github.token }}
           CD_COMPONENT: am
           CD_LAYER_ARCHIVE_CACHE: enabled
           CD_LAYER_CACHE_WRITER_FLOOR: ${{ vars.CMA_LAYER_CACHE_WRITER_FLOOR == 'true' && 'verified' || '' }}
+          CD_AM_RESUMED_DEPENDENCY_ARCHIVE: ${{ vars.CMA_AM_RESUMED_DEPENDENCY_ARCHIVE == 'true' && 'enabled' || '' }}
         run: python3 -B .github/scripts/staging_cd_am_dependency_archive.py
       - name: Validate candidate before reservation
         if: steps.layer-candidate.outputs.artifact != ''

@@ -239,12 +239,10 @@ def main(env, mode):
         print(json.dumps(result), flush=True)
         return
     ledger = BudgetRef(api.api, account_type=Account)
-    from staging_cd_layer_reuse import read_replay
+    from staging_cd_layer_reuse import matches_producer, read_replay
     replay = archive.with_name("replay.json")
     value = read_replay(replay, sealed=True)
-    reservation = value["reservation"]
-    require((reservation["component"], reservation["run_id"], reservation["run_attempt"])
-            == (component, run["id"], run["run_attempt"]), "Layer candidate replay differs")
+    require(matches_producer(value, component, run), "Layer candidate replay differs")
     with archive.open("rb") as stream:
         fingerprint = digest(stream)
     require(fingerprint == value["archive_digest"], "Layer candidate archive differs")
