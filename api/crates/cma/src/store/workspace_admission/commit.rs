@@ -12,8 +12,10 @@ use mongodb::options::{ReadConcern, WriteConcern};
 use std::collections::BTreeMap;
 
 mod effect_target;
+mod removal;
 mod renewal;
 pub(in crate::store) use effect_target::{effect_runtime_target, pin_effect_target};
+pub(in crate::store) use removal::stage_workspace_removal;
 pub(in crate::store) use renewal::{
     live_workspace_operation_claim, operation_binding_matches, renew_workspace_claim,
 };

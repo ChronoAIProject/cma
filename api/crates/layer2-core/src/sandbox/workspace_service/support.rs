@@ -148,9 +148,18 @@ impl WorkspaceService {
         if !caller.authorization.allows(Capability::ControlAnySandbox) {
             require(caller)?;
         }
-        self.store
+        let workspace = self
+            .store
             .begin_workspace_prepare_recovery(id, caller, operation_id, now_rfc3339())
             .await
-            .map_err(store_error)
+            .map_err(store_error)?;
+        if let Some(wake) = self
+            .prepare_recovery_wake
+            .get()
+            .filter(|_| workspace.status == WorkspaceStatus::Preparing)
+        {
+            wake.notify_one();
+        }
+        Ok(workspace)
     }
 }
