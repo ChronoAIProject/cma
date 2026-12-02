@@ -108,17 +108,47 @@ async fn failure_pacing_admission_racing_publication_cannot_reinstall_old_hold()
         let agent = idle_connection_fixture(&store, "admission_race", AgentStatus::Ready).await;
         establish_hold(&store, &agent).await;
         let observed = observation(&store, &agent.id, 750).await;
-        if before_publication {
-            admit_command(&store, &agent.id, 750).await;
+        let reservation = if before_publication {
+            let reservation = admit_command(&store, &agent.id, 750).await;
             assert!(!record(&store, &observed, 750, REFUSAL).await);
+            reservation
         } else {
             assert!(record(&store, &observed, 750, REFUSAL).await);
-            admit_command(&store, &agent.id, 750).await;
-        }
+            admit_command(&store, &agent.id, 750).await
+        };
+        let command_filter = doc! {"_id": reservation.envelope.command_id.as_str()};
+        let command = store
+            .agent_commands
+            .find_one(command_filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let history = store.agent_log(&agent.id, 0, 100).await.unwrap();
         assert!(!record(&store, &observed, 750, REFUSAL).await);
         let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
         fail(&reopened, &agent.id, 751, REFUSAL).await;
         assert_eq!(until(&reopened, &agent.id).await, stamp(781));
+        assert_eq!(
+            reopened
+                .agent_commands
+                .find_one(command_filter)
+                .await
+                .unwrap(),
+            Some(command)
+        );
+        assert_eq!(
+            reopened.get_agent(&agent.id).await.unwrap(),
+            Some(agent.clone())
+        );
+        assert_eq!(
+            reopened.agent_log(&agent.id, 0, 100).await.unwrap(),
+            history
+        );
+        assert!(reopened
+            .agent_log(&agent.id, agent.conversation.last_seq, 10)
+            .await
+            .unwrap()
+            .is_empty());
         assert_eq!(
             reopened
                 .agent_commands
