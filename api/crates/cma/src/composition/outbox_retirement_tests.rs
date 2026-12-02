@@ -50,7 +50,8 @@ use crate::{
     worker_supervision::{Activity, Workers},
 };
 
-const MINT: &str = "fixture-original-mint";
+// Issuance custody accepts only canonical mint operation identities.
+const MINT: &str = "mint_00000000-0000-4000-8000-000000000001";
 const ISSUED: &str = "fixture-issued-key";
 const DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const RETENTION: Duration = Duration::from_secs(60);
