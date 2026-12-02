@@ -12,6 +12,12 @@ use layer3_adapter::owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSI
 
 #[path = "phase_c_identity/inline_admission.rs"]
 mod inline_admission;
+#[path = "phase_c_identity/snapshot.rs"]
+mod snapshot;
+#[path = "phase_c_identity/write_conflict.rs"]
+mod write_conflict;
+use snapshot::{assert_publication_events, PhaseCSnapshot};
+use write_conflict::WriteConflict;
 
 const INLINE_ORIGIN: &str = "inline-create-fixture";
 
@@ -77,6 +83,10 @@ async fn cold_phase_c_inserts_slot_zero_without_an_early_reservation() {
 }
 
 async fn exercise(occupancy: Occupancy) {
+    exercise_with_write_conflict(occupancy, None).await;
+}
+
+async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteConflict>) {
     let (store, database) = create_store().await;
     let profiles = Arc::new(
         MongoProfileStore::open(database.client(), database.name())
@@ -266,10 +276,20 @@ async fn exercise(occupancy: Occupancy) {
     assert_eq!(before.parent.get_str("status").unwrap(), "provisioning");
     assert!(!before.parent.contains_key("op_terminal_result"));
     assert_eq!(before.workspaces.len(), usize::from(incumbent.is_some()));
-    let result = store
-        .commit_cold_create(&ctx, &custody, receipt, &now)
-        .await;
+    let result = match fault {
+        Some(fault) => Box::pin(fault.publish(&database, &ctx, receipt, &now)).await,
+        None => Box::pin(store.commit_cold_create(&ctx, &custody, receipt, &now)).await,
+    };
     let after = PhaseCSnapshot::read(&store, &database, &ctx).await;
+    if fault == Some(WriteConflict::ExhaustBudget) {
+        assert!(
+            matches!(result, Err(SandboxStoreError::Unavailable(_))),
+            "{result:?}"
+        );
+        assert_eq!(after, before, "exhaustion must leave Phase C unpublished");
+        database.drop().await.unwrap();
+        return;
+    }
     match occupancy {
         Occupancy::Empty | Occupancy::SameOrigin | Occupancy::SameOriginThenRemove => {
             let incumbent_id = incumbent.as_ref().map(|row| &row.id);
@@ -422,70 +442,4 @@ async fn assert_next_remove_fence(
         next.get_i64("op_fence").unwrap(),
         initial_lease.get_i64("op_fence").unwrap() + 1
     );
-}
-
-#[derive(Debug, PartialEq)]
-struct PhaseCSnapshot {
-    parent: Document,
-    workspaces: Vec<Document>,
-    events: Vec<layer2_core::sandbox::SandboxEvent>,
-}
-
-impl PhaseCSnapshot {
-    async fn read(
-        store: &MongoSandboxStore,
-        database: &mongodb::Database,
-        ctx: &OperationContext,
-    ) -> Self {
-        use futures_util::TryStreamExt as _;
-
-        let parent = database
-            .collection::<Document>("sandboxes")
-            .find_one(doc! {"_id": ctx.sandbox_id.as_str()})
-            .await
-            .unwrap()
-            .unwrap();
-        let workspaces = database
-            .collection::<Document>("workspaces")
-            .find(doc! {"sandbox_id": ctx.sandbox_id.as_str()})
-            .sort(doc! {"_id": 1})
-            .await
-            .unwrap()
-            .try_collect()
-            .await
-            .unwrap();
-        let events = store.sandbox_events(&ctx.sandbox_id, 0, 20).await.unwrap();
-        Self {
-            parent,
-            workspaces,
-            events,
-        }
-    }
-}
-
-fn assert_publication_events(events: &[layer2_core::sandbox::SandboxEvent], id: &WorkspaceId) {
-    let mut created = Vec::new();
-    let mut ready = Vec::new();
-    let mut activated = Vec::new();
-    for event in events {
-        match &event.kind {
-            SandboxEventKind::WorkspaceCreated { workspace_id } => {
-                assert_eq!(workspace_id, id);
-                created.push(event.seq);
-            }
-            SandboxEventKind::WorkspaceReady { workspace_id, .. } => {
-                assert_eq!(workspace_id, id);
-                ready.push(event.seq);
-            }
-            SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Provisioning,
-                to: SandboxStatus::Active,
-            } => activated.push(event.seq),
-            _ => {}
-        }
-    }
-    assert_eq!(created.len(), 1);
-    assert_eq!(ready.len(), 1);
-    assert_eq!(activated.len(), 1);
-    assert!(created[0] < ready[0] && ready[0] < activated[0]);
 }
