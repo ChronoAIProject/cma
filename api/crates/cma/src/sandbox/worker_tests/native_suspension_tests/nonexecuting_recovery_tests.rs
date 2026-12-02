@@ -297,13 +297,39 @@ pub(super) async fn admitted_generation(
     (f, next, workspace, now)
 }
 
+/// Commit only the real guarded quiescence receipt before the provider
+/// transition. The registered worker can then resume from this boundary.
+async fn record_quiescence(f: &FencedNativeFixture, admitted: &Sandbox) -> Sandbox {
+    let ctx = f.context(&admitted.id).await;
+    let current = f.stored(&admitted.id).await;
+    assert_eq!(current, *admitted);
+    f.worker(TARGET)
+        .quiesce_unpublished_runtime(&f.store, &ctx, current, SystemTime::now())
+        .await
+        .unwrap();
+    let recorded = f.stored(&admitted.id).await;
+    assert!(recorded
+        .lifecycle
+        .unpublished_recovery
+        .as_ref()
+        .unwrap()
+        .quiescence
+        .is_some());
+    assert_same_recovery_operation(admitted, &recorded, OpExecPhase::Executing);
+    assert!(!f
+        .provider
+        .backend
+        .calls
+        .snapshot()
+        .contains(&"suspend".into()));
+    recorded
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_reserved_floor() {
-    let (f, admitted, workspace, mut now) = admitted().await;
-    now += Duration::from_secs(6);
-    f.step(&admitted.id, now, TARGET).await;
-    let recorded = f.stored(&admitted.id).await;
+    let (f, admitted, workspace, _) = admitted().await;
+    let recorded = record_quiescence(&f, &admitted).await;
     assert!(recorded
         .lifecycle
         .unpublished_recovery
@@ -354,9 +380,8 @@ async fn no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_r
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn changed_or_running_container_after_receipt_never_authorizes_suspension() {
     for running in [false, true] {
-        let (f, admitted, workspace, mut now) = admitted().await;
-        now += Duration::from_secs(6);
-        f.step(&admitted.id, now, TARGET).await;
+        let (f, admitted, workspace, _) = admitted().await;
+        let recorded = record_quiescence(&f, &admitted).await;
         if running {
             f.provider
                 .backend
@@ -368,9 +393,18 @@ async fn changed_or_running_container_after_receipt_never_authorizes_suspension(
                 .change_before_suspend
                 .store(true, Ordering::SeqCst);
         }
-        now += Duration::from_secs(6);
-        f.step(&admitted.id, now, TARGET).await;
+        f.step(&admitted.id, SystemTime::now(), TARGET).await;
+        assert!(!f
+            .provider
+            .backend
+            .change_before_suspend
+            .load(Ordering::SeqCst));
+        assert!(!f.provider.backend.run_before_suspend.load(Ordering::SeqCst));
         let after = f.stored(&admitted.id).await;
+        assert_eq!(
+            after.lifecycle.unpublished_recovery,
+            recorded.lifecycle.unpublished_recovery
+        );
         assert_eq!(after.lifecycle.home, admitted.lifecycle.home);
         assert_eq!(
             after.lifecycle.suspended_runtime,
