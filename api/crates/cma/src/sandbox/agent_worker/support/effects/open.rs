@@ -272,7 +272,8 @@ impl AgentOperationClaim {
         lease: &ActiveOpLease,
     ) -> layer3_adapter::Result<RuntimeHandle> {
         let startup = self.startup.as_deref().ok_or(AdapterError::AccessRevoked)?;
-        let (runtime, _) = inspection_park::observe(
+        let started = tokio::time::Instant::now();
+        let inspected = inspection_park::observe(
             &startup.agent,
             &startup.sandbox,
             Some(lease),
@@ -283,7 +284,11 @@ impl AgentOperationClaim {
                 &worker.config.deployment_id,
             ),
         )
-        .await?;
+        .await;
+        if lease.phase == OpExecPhase::Executing {
+            worker.observe_runtime_startup(&startup.sandbox, started, &inspected);
+        }
+        let (runtime, _) = inspected?;
         if lease.phase == OpExecPhase::Executing {
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, lease)
