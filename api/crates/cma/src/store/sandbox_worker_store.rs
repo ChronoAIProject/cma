@@ -1,9 +1,7 @@
 //! Mongo work discovery, lease claims, and terminal sandbox purge.
 
 use futures_util::TryStreamExt as _;
-use layer2_core::sandbox::store::{
-    SandboxStore, SandboxStoreError, SandboxWorkerStore, MAX_PAGE_SIZE,
-};
+use layer2_core::sandbox::store::{SandboxStoreError, SandboxWorkerStore, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson};
