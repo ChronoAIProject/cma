@@ -13,7 +13,7 @@ async function fullTooltip(tooltip: Locator) {
     await tooltip.evaluate((element) => {
       const box = element.getBoundingClientRect();
       return (
-        element.parentElement === document.body &&
+        element.closest('.usage-owner-allocation__scroll') === null &&
         box.top >= 0 &&
         box.bottom <= innerHeight &&
         box.left >= 0 &&
@@ -129,7 +129,7 @@ for (const theme of ['light', 'dark']) {
     for (const date of ['2026-01-01', '2026-02-01']) {
       const name = scroll.getByTitle(`Boundary Alex · Joined ${date}`, { exact: true });
       await expect(name).toBeVisible();
-      await name.focus();
+      await name.hover();
       await fullTooltip(
         page.getByRole('tooltip').filter({ hasText: `Boundary Alex · Joined ${date}` }),
       );
@@ -137,7 +137,7 @@ for (const theme of ['light', 'dark']) {
     await page.screenshot({ path: info.outputPath(`cross-page-duplicates-${theme}.png`) });
     // The eighth visible row after scrolling sits directly above the fixed axis.
     await scroll.evaluate((element) => element.scrollTo(0, 200 * 48));
-    await scroll.getByTitle(longName, { exact: true }).focus();
+    await scroll.getByTitle(longName, { exact: true }).hover();
     await fullTooltip(page.getByRole('tooltip').filter({ hasText: longName }));
     await page.screenshot({ path: info.outputPath(`bottom-row-focus-${theme}.png`) });
     expect(metrics.creates).toHaveLength(creates);

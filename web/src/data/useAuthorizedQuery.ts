@@ -127,6 +127,7 @@ export function useAuthorizedQuery<Value>(
       if (data?.kind === 'authorized' && (data.deadline <= Date.now() || (manual && !retainStale)))
         // Reset discards the lease and aborts any in-flight refresh.
         query?.reset();
+      if (manual && data?.kind === 'failure' && data.error.retryAt === undefined) query?.reset();
       if (!visible()) return;
       if ((retryFloor(client, retryScope)?.retryAt ?? 0) > Date.now()) return;
       void client.refetchQueries(

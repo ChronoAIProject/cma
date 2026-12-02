@@ -300,6 +300,7 @@ export function ConsoleContent({
         <TriggerPublisherPage
           key={route.kind === 'triggers' ? 'new' : route.triggerId}
           client={publisher}
+          owner={user.id}
           triggerId={route.kind === 'triggers' ? undefined : route.triggerId}
           view={route.kind === 'trigger_embed' ? 'embed' : 'wizard'}
           onNavigate={onNavigate}
