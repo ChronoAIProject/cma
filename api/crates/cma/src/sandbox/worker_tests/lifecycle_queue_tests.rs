@@ -18,7 +18,8 @@ use layer3_adapter::{
 
 pub(super) mod b3_mongo_contracts {
     use super::*;
-    use crate::store::MongoSandboxStore;
+    use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
+    use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
     pub(in crate::sandbox::worker_tests) async fn retained_worker(
         store: Arc<MongoSandboxStore>,
@@ -48,6 +49,31 @@ pub(super) mod b3_mongo_contracts {
             },
             SandboxWorkerConfig::new(holder, "test", runtime_image(), harness.policy),
         )
+    }
+
+    async fn retained_effects(
+        worker: &Arc<SandboxWorker>,
+        store: Arc<MongoSandboxStore>,
+        adapter: Arc<dyn SandboxAdapter>,
+        custody: Arc<MongoSandboxCredentialStore>,
+    ) -> RetainedSandboxEffects {
+        let credentials = Harness::new(Vec::new(), 0, Duration::from_secs(60))
+            .await
+            .credentials;
+        RetainedSandboxEffects {
+            worker: Arc::downgrade(worker),
+            store: store.clone(),
+            managed_credentials: None,
+            credential_store: custody.clone(),
+            image_update: crate::sandbox::native_image_update::NativeImageUpdate::new(
+                store,
+                adapter,
+                Arc::new(crate::sandbox::funding::NoopFundingAdapter),
+                credentials,
+                custody,
+                "test".into(),
+            ),
+        }
     }
 
     #[tokio::test]
@@ -171,7 +197,7 @@ pub(super) mod b3_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn native_lifecycle_sweep_respects_active_lease_and_rejects_stale_completion() {
-        use crate::sandbox::scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver};
+        use crate::sandbox::scoped_sandbox_effects::SandboxReceiver;
         use crate::sandbox::worker::fenced_timeout::Outcome;
         use crate::sandbox::worker::SandboxReceiverCustody;
         use mongodb::bson::{doc, Document};
@@ -213,19 +239,12 @@ pub(super) mod b3_mongo_contracts {
         let custody =
             Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await);
         let receiver: Arc<dyn SandboxReceiverCustody> = Arc::new(PauseSuccessorReceiver);
-        let effects = |worker| RetainedSandboxEffects {
-            worker,
-            store: store.clone(),
-            managed_credentials: None,
-            credential_store: custody.clone(),
-            receiver: SandboxReceiver(Some(receiver.clone())),
-        };
+        let effects =
+            retained_effects(&worker, store.clone(), adapter.clone(), custody.clone()).await;
+        let previous_effects =
+            retained_effects(&previous_worker, store.clone(), adapter.clone(), custody).await;
         worker
-            .install_scoped_operations(
-                store.clone(),
-                SandboxReceiver(Some(receiver.clone())),
-                effects(Arc::downgrade(&worker)),
-            )
+            .install_scoped_operations(store.clone(), SandboxReceiver(receiver), effects)
             .unwrap();
         assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 0);
         assert_eq!(adapter.suspend_calls(), 0);
@@ -253,7 +272,7 @@ pub(super) mod b3_mongo_contracts {
         assert_eq!(adapter.suspend_calls(), 1);
 
         let outcome = previous_worker
-            .execute_admitted(&store, &stale, &effects(Arc::downgrade(&previous_worker)))
+            .execute_admitted(&store, &stale, &previous_effects)
             .await
             .unwrap();
         assert_eq!(outcome, Outcome::StaleFence);
@@ -536,7 +555,6 @@ pub(super) mod b3_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn supplied_credential_survives_pause_and_revive_without_a_managed_issuer() {
-        use crate::sandbox::scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver};
         use crate::sandbox::worker::fenced_timeout::Outcome;
         use crate::sandbox::SandboxCredentialCustody;
         use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
@@ -563,13 +581,13 @@ pub(super) mod b3_mongo_contracts {
         let pause_adapter = Arc::new(RetainedRuntimeObservation::default());
         pause_adapter.compute_absent.notify_one();
         let pause_worker = retained_worker(store.clone(), pause_adapter.clone()).await;
-        let pause_effects = RetainedSandboxEffects {
-            worker: Arc::downgrade(&pause_worker),
-            store: store.clone(),
-            managed_credentials: None,
-            credential_store: custody.clone(),
-            receiver: SandboxReceiver(None),
-        };
+        let pause_effects = retained_effects(
+            &pause_worker,
+            store.clone(),
+            pause_adapter.clone(),
+            custody.clone(),
+        )
+        .await;
         assert!(matches!(
             pause_worker
                 .execute_admitted(&store, &pause_context, &pause_effects)
@@ -621,13 +639,8 @@ pub(super) mod b3_mongo_contracts {
             ..Default::default()
         });
         let worker = retained_worker(store.clone(), adapter.clone()).await;
-        let effects = RetainedSandboxEffects {
-            worker: Arc::downgrade(&worker),
-            store: store.clone(),
-            managed_credentials: None,
-            credential_store: custody.clone(),
-            receiver: SandboxReceiver(None),
-        };
+        let effects =
+            retained_effects(&worker, store.clone(), adapter.clone(), custody.clone()).await;
         assert!(matches!(
             worker
                 .execute_admitted(&store, &context, &effects)
@@ -687,7 +700,6 @@ pub(super) mod b3_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn pause_waits_for_pod_absence_and_keeps_bound_home() {
-        use crate::sandbox::scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver};
         use crate::sandbox::worker::fenced_timeout::{Outcome, PhaseBError};
 
         let uri =
@@ -698,15 +710,13 @@ pub(super) mod b3_mongo_contracts {
         let (active, operation, live, terminal_agents) = store.admit_retained_pause_fixture().await;
         let adapter = Arc::new(RetainedRuntimeObservation::default());
         let worker = retained_worker(store.clone(), adapter.clone()).await;
-        let effects = RetainedSandboxEffects {
-            worker: Arc::downgrade(&worker),
-            store: store.clone(),
-            managed_credentials: None,
-            credential_store: Arc::new(
-                MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await,
-            ),
-            receiver: SandboxReceiver(None),
-        };
+        let effects = retained_effects(
+            &worker,
+            store.clone(),
+            adapter.clone(),
+            Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await),
+        )
+        .await;
         let paused = worker.execute_admitted(&store, &operation, &effects);
         tokio::pin!(paused);
         tokio::select! {
@@ -763,7 +773,6 @@ pub(super) mod b3_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
-        use crate::sandbox::scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver};
         use crate::sandbox::worker::fenced_timeout::{
             Confirmed, Outcome, RollbackCause, TimeoutPersistence,
         };
@@ -859,15 +868,13 @@ pub(super) mod b3_mongo_contracts {
             .await
             .unwrap()
             .unwrap();
-        let effects = RetainedSandboxEffects {
-            worker: Arc::downgrade(&restarted),
-            store: readback.clone(),
-            managed_credentials: None,
-            credential_store: Arc::new(
-                MongoSandboxStore::retained_revive_fixture_custody(&peer, &database).await,
-            ),
-            receiver: SandboxReceiver(None),
-        };
+        let effects = retained_effects(
+            &restarted,
+            readback.clone(),
+            adapter.clone(),
+            Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&peer, &database).await),
+        )
+        .await;
         assert!(matches!(
             restarted
                 .execute_admitted(&readback, &rollback, &effects)
