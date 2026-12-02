@@ -309,7 +309,10 @@ pub(super) async fn prepare_agent_with_conversation(
                         output_limit_bytes: 1024,
                     },
                 },
-                provenance.clone(),
+                MutationProvenance {
+                    workspace_id: None,
+                    ..provenance.clone()
+                },
             ),
         )
         .await

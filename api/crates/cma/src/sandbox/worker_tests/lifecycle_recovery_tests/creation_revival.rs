@@ -1,6 +1,15 @@
 use super::*;
+use crate::sandbox::agent_skills::AgentSkillResolver;
 use crate::sandbox::agent_skills::EmptyAgentSkillResolver;
+use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
+use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
 use crate::sandbox::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
+use crate::sandbox::worker_tests::native_suspension_tests::{
+    runtime_image as native_fixture_image, FencedNativeFixture,
+};
+use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
+use crate::store::MongoSandboxStore;
+use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
 use layer2_core::profiles::{WorkspaceProfileContent, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionStore, AgentControlStore, AgentControlTarget, AgentStopRequest,
@@ -12,6 +21,7 @@ use layer2_core::sandbox::{
 };
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn paused_create_survives_each_revive_restart_and_starts_after_checkpoint_agents() {
     // This scenario retains several complete generations across its awaits.
     // Keep the test's aggregate future off the small default test-thread stack.
@@ -19,37 +29,24 @@ async fn paused_create_survives_each_revive_restart_and_starts_after_checkpoint_
 }
 
 async fn paused_create_scenario() {
-    let harness = Harness::new(vec!["install-once".into()], 0, Duration::from_secs(60)).await;
-    harness.backend.record_credential_requests();
-    let created = harness.create().await;
+    let mut fixture = FencedNativeFixture::new_with_commands(vec!["install-once".into()]).await;
+    fixture.runtime_observations().record_credential_requests();
+    let created = fixture.create().await;
     let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let previous = prepare_agent(&harness, &active, now, 1).await;
-    let workspace = workspace_for(&previous, now);
-    harness
+    let image = native_fixture_image();
+    let active = fixture
+        .drive(&created.id, SandboxStatus::Active, &image)
+        .await;
+    let previous = fixture.prepare_agent(&active, now, 1).await;
+    let workspace = fixture
         .store
-        .create_workspace(workspace.clone())
+        .get_workspace(&previous.workspace_id)
         .await
+        .unwrap()
         .unwrap();
-    let pause_at = now + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(pause_at),
-            None,
-        ))
-        .await
-        .unwrap();
-    for _ in 0..4 {
-        harness.run(&active.id, pause_at).await;
-    }
-    assert_eq!(
-        harness.stored(&active.id).await.status,
-        SandboxStatus::Paused
-    );
-    let revive_at = pause_at + Duration::from_secs(1);
+    let paused = fixture.pause(&active).await;
+    assert_eq!(paused.status, SandboxStatus::Paused);
+    let revive_at = SystemTime::now();
     let request = AgentAdmission {
         binding: None,
         created_by: None,
@@ -72,7 +69,7 @@ async fn paused_create_scenario() {
         creation_key: "paused-create".into(),
         event_at: rfc3339_at(revive_at),
     };
-    let new_agent = harness
+    let new_agent = fixture
         .store
         .admit_agent(request.clone())
         .await
@@ -85,7 +82,7 @@ async fn paused_create_scenario() {
     cancelled_request.worktree_id = layer2_core::WorktreeId::generate();
     cancelled_request.creation_key = "cancelled-paused-create".into();
     cancelled_request.first_message = None;
-    let cancelled = harness
+    let cancelled = fixture
         .store
         .admit_agent(cancelled_request)
         .await
@@ -93,7 +90,7 @@ async fn paused_create_scenario() {
         .creation()
         .agent
         .clone();
-    harness
+    fixture
         .store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&cancelled),
@@ -102,20 +99,8 @@ async fn paused_create_scenario() {
         })
         .await
         .unwrap();
-    let registry = Arc::new(LiveAgentRegistry::default());
-    let mut config = AgentWorkerConfig::new("new-agent-worker", "test");
-    config.retry_delay = Duration::from_secs(1);
-    let agent_worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
-            operations: AgentOperationService::new(harness.store.clone(), registry.clone()),
-            registry,
-        },
-        config,
-    );
+    let agent_worker =
+        retained_agent_worker(&fixture, &image, Arc::new(EmptyAgentSkillResolver)).await;
     agent_worker
         .run_one(&new_agent.id, revive_at)
         .await
@@ -126,7 +111,7 @@ async fn paused_create_scenario() {
             .await
             .unwrap();
     }
-    assert!(harness
+    assert!(fixture
         .store
         .get_agent(&new_agent.id)
         .await
@@ -136,17 +121,34 @@ async fn paused_create_scenario() {
         .cleanup_debt
         .is_empty());
     for _ in 0..8 {
-        restarted_worker(&harness, revive_at)
+        let current = fixture.stored(&active.id).await;
+        let replay = fixture.store.admit_agent(request.clone()).await.unwrap();
+        assert_eq!(replay.creation().agent.id, new_agent.id);
+        if current.status == SandboxStatus::Active {
+            break;
+        }
+        let waiting = fixture
+            .store
+            .get_agent(&new_agent.id)
             .await
-            .run_one(&active.id, revive_at)
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiting.status, AgentStatus::Starting);
+        assert!(!waiting
+            .work
+            .receipts
+            .iter()
+            .any(|receipt| receipt.effect == AgentEffect::AddWorktree));
+        fixture
+            .worker(&image)
+            .run_one(&active.id, SystemTime::now())
             .await
             .unwrap();
-        let replay = harness.store.admit_agent(request.clone()).await.unwrap();
-        assert_eq!(replay.creation().agent.id, new_agent.id);
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let revived = harness.stored(&active.id).await;
+    let revived = fixture.stored(&active.id).await;
     assert_eq!(revived.status, SandboxStatus::Active);
-    let restored_previous = harness
+    let restored_previous = fixture
         .store
         .get_agent(&previous.id)
         .await
@@ -157,7 +159,7 @@ async fn paused_create_scenario() {
         restored_previous.conversation.conversation_id,
         previous.conversation.conversation_id
     );
-    let waiting = harness
+    let waiting = fixture
         .store
         .get_agent(&new_agent.id)
         .await
@@ -174,12 +176,15 @@ async fn paused_create_scenario() {
         .iter()
         .any(|receipt| receipt.effect == AgentEffect::AddWorktree));
     assert!(waiting.conversation.conversation_id.is_none());
-    let start_at = revive_at + Duration::from_secs(2);
     for _ in 0..3 {
-        agent_worker.run_one(&cancelled.id, start_at).await.unwrap();
+        agent_worker
+            .run_one(&cancelled.id, SystemTime::now())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(
-        harness
+        fixture
             .store
             .get_agent(&cancelled.id)
             .await
@@ -188,10 +193,28 @@ async fn paused_create_scenario() {
             .status,
         AgentStatus::Stopped
     );
-    for _ in 0..6 {
-        agent_worker.run_one(&new_agent.id, start_at).await.unwrap();
+    for _ in 0..12 {
+        agent_worker
+            .run_one(&new_agent.id, SystemTime::now())
+            .await
+            .unwrap();
+        let observed = fixture
+            .store
+            .get_agent(&new_agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        if observed
+            .conversation
+            .first_message
+            .as_ref()
+            .is_some_and(|message| message.state == FirstMessageDelivery::WriteConfirmed)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let started = harness
+    let started = fixture
         .store
         .get_agent(&new_agent.id)
         .await
@@ -206,7 +229,7 @@ async fn paused_create_scenario() {
     assert_eq!(message.state, FirstMessageDelivery::WriteConfirmed);
     assert_eq!(message.attempt, 1);
     assert_eq!(
-        harness
+        fixture
             .store
             .agent_log(&new_agent.id, 0, 100)
             .await
@@ -216,9 +239,76 @@ async fn paused_create_scenario() {
             .count(),
         1
     );
-    let bootstraps = harness.backend.bootstrap_requests();
+    let bootstraps = fixture.runtime_observations().bootstrap_requests();
     assert_eq!(bootstraps.len(), 1);
     assert_eq!(bootstraps[0].1.request.install.commands, ["install-once"]);
+    fixture.finish().await;
+}
+
+pub(super) const RETAINED_AGENT_MEMBER: &str = "retained-agent-fixture";
+
+pub(super) async fn retained_agent_worker(
+    fixture: &FencedNativeFixture,
+    image: &str,
+    skills: Arc<dyn AgentSkillResolver>,
+) -> Arc<AgentWorker> {
+    let database = fixture.database();
+    let store = Arc::new(
+        MongoSandboxStore::open(database.client(), database.name())
+            .await
+            .unwrap()
+            .enable_agent_ownership(RETAINED_AGENT_MEMBER.into())
+            .await
+            .unwrap(),
+    );
+    let ownership = store.agent_ownership.as_ref().unwrap().clone();
+    let coordinator = OwnershipCoordinator::register(
+        ownership.clone(),
+        Member {
+            instance_id: RETAINED_AGENT_MEMBER.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://retained-agent-fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 8,
+        },
+    )
+    .await
+    .unwrap();
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(coordinator.clone());
+    let mut config = AgentWorkerConfig::new(RETAINED_AGENT_MEMBER, "test")
+        .with_ownership(Some(coordinator))
+        .with_parent_readiness(store.agent_parent_ready.clone());
+    config.retry_delay = Duration::from_secs(1);
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: fixture.adapter(image),
+            skills,
+            updates: DurableAgentUpdateRecorder::new(store.clone()),
+            operations: AgentOperationService::new(store.clone(), registry.clone()),
+            registry,
+        },
+        config,
+    );
+    worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: worker.mongo_controls(store.clone()),
+                connections: worker.scoped_connections(store.clone()),
+            },
+            AgentStartupWrites::new(
+                database.client().clone(),
+                database.collection("agents"),
+                Arc::new(MongoAgentStartupCustody::new(store)),
+                ownership,
+            ),
+            CodexConfig::default(),
+        )
+        .unwrap();
+    worker
 }
 
 pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
@@ -257,41 +347,32 @@ pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn paused_workspace_create_restores_before_prepare_and_setup() {
     Box::pin(paused_workspace_create_scenario()).await;
 }
 
 async fn paused_workspace_create_scenario() {
     use layer3_adapter::hosted::HostedMutation;
+    use mongodb::bson::{doc, Document};
 
     use crate::sandbox::workspace_worker::{
         WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
     };
 
-    let harness = Harness::new(vec!["install-once".into()], 0, Duration::from_secs(60)).await;
-    harness.backend.record_credential_requests();
-    harness.backend.record_workspace_recovery_requests();
-    let created = harness.create().await;
+    let fixture = FencedNativeFixture::new_with_commands(vec!["install-once".into()]).await;
+    let backend = fixture.runtime_observations();
+    backend.record_credential_requests();
+    let created = fixture.create().await;
     let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let pause_at = now + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(pause_at),
-            None,
-        ))
-        .await
-        .unwrap();
-    for _ in 0..4 {
-        harness.run(&active.id, pause_at).await;
-    }
-    let paused = harness.stored(&active.id).await;
+    let active = fixture
+        .drive(&created.id, SandboxStatus::Active, &native_fixture_image())
+        .await;
+    backend.record_workspace_recovery_requests();
+    let paused = fixture.pause(&active).await;
     assert_eq!(paused.status, SandboxStatus::Paused);
-    assert!(harness.backend.workspace_recovery_requests().is_empty());
-    let revive_at = pause_at + Duration::from_secs(1);
+    assert!(backend.workspace_recovery_requests().is_empty());
+    let revive_at = SystemTime::now();
     let template = lifecycle_queue_tests::ready_agent(&active, now);
     let mut workspace = workspace_for(&template, revive_at);
     workspace.status = WorkspaceStatus::Preparing;
@@ -301,7 +382,7 @@ async fn paused_workspace_create_scenario() {
     workspace.profile.content.setup_commands = vec!["mkdir -p local".into()];
     workspace.profile.digest =
         layer2_core::profiles::content_digest(&workspace.profile.content).unwrap();
-    harness
+    fixture
         .store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -315,33 +396,51 @@ async fn paused_workspace_create_scenario() {
     config.retry_delay = Duration::from_secs(1);
     let worker = WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
-            store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
+            store: fixture.store.clone(),
+            adapter: fixture.adapter(&native_fixture_image()),
         },
         config,
     );
     worker.run_one(&workspace.id, revive_at).await.unwrap();
-    assert!(harness.backend.workspace_recovery_requests().is_empty());
-    for _ in 0..8 {
-        restarted_worker(&harness, revive_at)
-            .await
-            .run_one(&active.id, revive_at)
-            .await
-            .unwrap();
-    }
-    let revived = harness.stored(&active.id).await;
+    assert!(backend.workspace_recovery_requests().is_empty());
+    let revived = fixture
+        .drive(&active.id, SandboxStatus::Active, &native_fixture_image())
+        .await;
     assert_eq!(revived.status, SandboxStatus::Active);
-    let requests = harness.backend.workspace_recovery_requests();
+    let requests = backend.workspace_recovery_requests();
     assert!(matches!(
         requests.as_slice(),
         [(_, HostedMutation::RestoreAndReopen(_))]
     ));
-    let prepare_at = revive_at + Duration::from_secs(2);
-    for _ in 0..2 {
+    let workspaces = fixture.database().collection::<Document>("workspaces");
+    for _ in 0..8 {
+        let pending = fixture
+            .store
+            .get_workspace(&workspace.id)
+            .await
+            .unwrap()
+            .unwrap();
+        if pending.status == WorkspaceStatus::Ready {
+            break;
+        }
+        let row = workspaces
+            .find_one(doc! {"_id": workspace.id.as_str(), "revision": i64::try_from(pending.revision).unwrap()})
+            .projection(doc! {"op_lease.lease_until_ms": 1})
+            .await
+            .unwrap()
+            .unwrap();
+        let lease = row.get_document("op_lease").unwrap();
+        let lease_due = SystemTime::UNIX_EPOCH
+            + Duration::from_millis(
+                u64::try_from(lease.get_i64("lease_until_ms").unwrap()).unwrap(),
+            );
+        let due = stamp_time(&pending.work.ready_at).max(lease_due);
+        tokio::time::sleep(due.duration_since(SystemTime::now()).unwrap_or_default()).await;
+        let prepare_at = SystemTime::now();
         worker.run_one(&workspace.id, prepare_at).await.unwrap();
     }
     assert_eq!(
-        harness
+        fixture
             .store
             .get_workspace(&workspace.id)
             .await
@@ -350,7 +449,7 @@ async fn paused_workspace_create_scenario() {
             .status,
         WorkspaceStatus::Ready
     );
-    let requests = harness.backend.workspace_recovery_requests();
+    let requests = backend.workspace_recovery_requests();
     let [(restore_handle, HostedMutation::RestoreAndReopen(restored)), (prepare_handle, HostedMutation::InitializeWorkspace(initialized))] =
         requests.as_slice()
     else {
@@ -369,7 +468,8 @@ async fn paused_workspace_create_scenario() {
         workspace.id.as_str()
     );
     assert_eq!(initialized.request.setup.commands, ["mkdir -p local"]);
-    let bootstraps = harness.backend.bootstrap_requests();
+    let bootstraps = backend.bootstrap_requests();
     assert_eq!(bootstraps.len(), 1);
     assert_eq!(bootstraps[0].1.request.install.commands, ["install-once"]);
+    fixture.finish().await;
 }

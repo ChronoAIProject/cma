@@ -1,7 +1,36 @@
 use super::*;
-use layer3_adapter::wire::v4::AgentReopenOutcome;
+use layer3_adapter::wire::v4::{AgentReopenOutcome, RuntimeIdentity};
+use tokio::sync::oneshot;
+
+pub(in crate::sandbox::worker_tests) struct OpenedProcess {
+    pub pod: RuntimeHandle,
+    pub receiver: RuntimeIdentity,
+}
+
+pub(super) struct ReopenReplyPause {
+    entered: oneshot::Sender<OpenedProcess>,
+    release: oneshot::Receiver<()>,
+}
 
 impl NativeBackend {
+    pub(in crate::sandbox::worker_tests) fn pause_reopen_reply(
+        &self,
+    ) -> (oneshot::Receiver<OpenedProcess>, oneshot::Sender<()>) {
+        let (entered, opened) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        let pause = ReopenReplyPause {
+            entered,
+            release: resume,
+        };
+        assert!(self
+            .reopen_reply_pause
+            .lock()
+            .unwrap()
+            .replace(pause)
+            .is_none());
+        (opened, release)
+    }
+
     pub(super) async fn exchange_typed_mutation(
         &self,
         handle: &RuntimeHandle,
@@ -69,6 +98,39 @@ impl NativeBackend {
                         AgentReopenOutcome::AgentFault(_) => None,
                     }),
             );
+            let pause = self.reopen_reply_pause.lock().unwrap().take();
+            if let Some(pause) = pause {
+                let HostedMutation::RestoreAndReopen(request) = request else {
+                    unreachable!("reopen receipt came from a different mutation");
+                };
+                let receiver = request.provenance.as_ref().unwrap().runtime.clone();
+                pause
+                    .entered
+                    .send(OpenedProcess {
+                        pod: pod.clone(),
+                        receiver: receiver.clone(),
+                    })
+                    .map_err(|_| absent())?;
+                pause.release.await.map_err(|_| absent())?;
+                let current = self.row.lock().await.as_ref().is_some_and(|row| {
+                    row.observation.handle == *handle
+                        && row.observation.generation == receiver.generation
+                        && row.pod.as_ref() == Some(&pod)
+                });
+                if !current {
+                    return Err(absent());
+                }
+                let status = RequestFrame::RuntimeStatus(layer3_adapter::RuntimeStatusRequest {
+                    sandbox_id: receiver.sandbox_id,
+                    generation: receiver.generation,
+                    home_identity: receiver.home_identity,
+                });
+                if !matches!(self.inner.exchange(&pod, status).await?,
+                    ResponseFrame::RuntimeStatus(status) if status.boot_id == receiver.boot_id)
+                {
+                    return Err(absent());
+                }
+            }
         }
         Ok(response)
     }
