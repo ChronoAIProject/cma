@@ -49,7 +49,7 @@ impl StartupComposition {
 }
 
 pub(crate) struct ControlPlaneComposition {
-    pub(super) provider_verification: Option<ProviderVerification>,
+    pub(super) provider_verification: Vec<ProviderVerification>,
     pub creation_outcomes: Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
     pub document_reclaimer: Option<crate::document_artifacts::ReclamationWorker>,
     pub router: Router,
@@ -81,10 +81,10 @@ pub(crate) struct ControlPlaneComposition {
 
 impl ControlPlaneComposition {
     pub(crate) async fn verify_provider(&mut self) -> Result<(), String> {
-        match self.provider_verification.take() {
-            Some(verification) => verification.await,
-            None => Ok(()),
+        for verification in self.provider_verification.drain(..) {
+            verification.await?;
         }
+        Ok(())
     }
 
     pub(crate) fn start_lifecycle_generation(

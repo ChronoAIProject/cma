@@ -54,7 +54,7 @@ impl crate::agent_manager::takeover::SandboxEpochReceiver for SandboxEpochTransp
 }
 
 pub(super) struct ProductionAdapters {
-    pub verification: Option<ProviderVerification>,
+    pub verification: Vec<ProviderVerification>,
     pub model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
     pub runtime_capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
     pub owned: Arc<dyn layer3_adapter::SandboxAdapter>,
@@ -158,7 +158,7 @@ pub(super) async fn production_adapter(
         layer3_adapter::agent_sandbox::RuntimeCapacityAuthority::new(config.runtime.capacity)?;
     let mut native_homes = None;
     let mut pool_admission = None;
-    let mut verification = None;
+    let mut verification: Vec<ProviderVerification> = Vec::new();
     let separate_native = config.runtime.agent_sandbox_connection.is_some()
         || config
             .runtime
@@ -249,7 +249,7 @@ pub(super) async fn production_adapter(
             runtime_capacity.clone(),
         )
         .map_err(|e| e.to_string())?;
-        verification = Some(Box::pin(async move {
+        verification.push(Box::pin(async move {
             inventory
                 .inventory()
                 .await
@@ -259,7 +259,7 @@ pub(super) async fn production_adapter(
             }
             let _ = verified.set(());
             Ok(())
-        }) as ProviderVerification);
+        }));
         let client = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(
             serving_client,
             settings.clone(),
@@ -311,16 +311,35 @@ pub(super) async fn production_adapter(
     let mut home_store: Option<Arc<dyn layer3_adapter::HomeVolumeStore>> = None;
     let mut local_homes = None;
     if let Some(policy) = &config.runtime.home_policy {
-        let homes = layer3_adapter::provider::PersistentHomeVolumes::infer_namespaced(
-            &config.runtime.sandbox_namespace,
-            &config.deployment_id,
-        )
-        .await
-        .map_err(|e| format!("durable home authority is not usable: {e}"))?;
-        homes
-            .preflight(policy)
+        use layer3_adapter::provider::PersistentHomeVolumes;
+
+        let connection = kube::Config::infer()
             .await
-            .map_err(|e| format!("durable home seed is not usable: {e}"))?;
+            .map_err(|_| "durable home Kubernetes authority is unavailable")?;
+        let authority = connection.cluster_url.to_string();
+        let client = kube::Client::try_from(connection)
+            .map_err(|_| "durable home Kubernetes authority is unavailable")?;
+        let verified = Arc::new(OnceLock::new());
+        let build_homes = |client| {
+            PersistentHomeVolumes::namespaced(
+                client,
+                &config.runtime.sandbox_namespace,
+                &config.deployment_id,
+                &authority,
+            )
+            .map_err(|e| format!("durable home authority is not usable: {e}"))
+        };
+        let homes = build_homes(verified_kubernetes_client(&client, verified.clone()))?;
+        let proof = build_homes(client)?;
+        let preflight = policy.clone();
+        verification.push(Box::pin(async move {
+            proof
+                .preflight(&preflight)
+                .await
+                .map_err(|e| format!("durable home seed is not usable: {e}"))?;
+            let _ = verified.set(());
+            Ok(())
+        }));
         let homes = Arc::new(homes) as Arc<dyn layer3_adapter::HomeVolumeStore>;
         home_store = Some(homes.clone());
         local_homes = Some((homes, policy.clone()));
