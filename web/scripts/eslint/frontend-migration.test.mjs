@@ -162,6 +162,25 @@ test('allows each component and state library at its implementation boundary', a
   );
 });
 
+test.each(['react-aria', 'react-aria/useButton'])(
+  'keeps %s imports in the UI layer',
+  async (source) => {
+    const probes = [
+      [`import { useButton } from '${source}'; export { useButton };`, 'no-restricted-imports'],
+      [`export { useButton } from '${source}';`, 'no-restricted-imports'],
+      [`export * from '${source}';`, 'no-restricted-imports'],
+      [
+        `export const load = () => import('${source}');`,
+        'ui-contracts/no-restricted-dynamic-imports',
+      ],
+    ];
+    for (const [code, rule] of probes) {
+      await expectDiagnostics('src/ui/lintExample.ts', code, []);
+      await expectDiagnostics('src/bots/model.ts', code, [rule]);
+    }
+  },
+);
+
 test.each([
   ['react-aria-components', 'src/ui/example.ts'],
   ['@react-aria/live-announcer', 'src/ui/example.ts'],
