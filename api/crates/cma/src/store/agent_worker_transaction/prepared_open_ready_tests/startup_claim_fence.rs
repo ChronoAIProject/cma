@@ -364,8 +364,9 @@ async fn startup_custody_retries_aborted_member_effect_fence() {
     let claim = authority
         .run(scoped_claim(&store, &agent))
         .await
-        .unwrap()
-        .unwrap();
+        .expect("live receiver authority")
+        .expect("startup claim transaction")
+        .expect("startup claim acquired");
     assert_eq!(claim.receiver_epoch, Some(authority.token.epoch));
     let db = client.database(&database);
     let members = db.collection::<Document>(MEMBERS);
@@ -388,7 +389,10 @@ async fn startup_custody_retries_aborted_member_effect_fence() {
             })
             .await
             .unwrap();
-        let result = authority.run(store.startup_custody(&claim, None)).await;
+        let result = authority
+            .run(store.startup_custody(&claim, None))
+            .await
+            .expect("live receiver authority");
         let disarmed = admin
             .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
             .await
