@@ -20,6 +20,12 @@ interface Attempt<Input, Output> {
   readonly send: CommandOptions<Input, Output>['send'];
 }
 
+function commandRequest(session: AbortSignal | undefined) {
+  const controller = new AbortController();
+  const signal = session ? AbortSignal.any([controller.signal, session]) : controller.signal;
+  return { controller, signal };
+}
+
 /** Each invocation owns its variables. Only TanStack retries replay them automatically. */
 export function useCommand<Input, Output>({
   send,
@@ -68,10 +74,7 @@ export function useCommand<Input, Output>({
       if (!authority.enabled || authority.session?.aborted || committed.current !== authority)
         throw new DOMException('Command authority changed.', 'AbortError');
       if (active.current) throw new Error('Command is already pending.');
-      const controller = new AbortController();
-      const signal = authority.session
-        ? AbortSignal.any([controller.signal, authority.session])
-        : controller.signal;
+      const { controller, signal } = commandRequest(authority.session);
       const idempotencyKey = retainedKey ?? crypto.randomUUID();
       active.current = controller;
       try {
@@ -89,4 +92,55 @@ export function useCommand<Input, Output>({
   );
 
   return { run, isPending };
+}
+
+/** Independent commands, such as uploads and votes, each retain their own cancellation. */
+export function useConcurrentCommands() {
+  const client = useResourceQueryClient();
+  const { subject, epoch, session, enabled } = useResourceAuthority();
+  const authority = useMemo(
+    () => ({ subject, epoch, session, enabled }),
+    [subject, epoch, session, enabled],
+  );
+  const current = useRef<typeof authority | undefined>(undefined);
+  const active = useRef(new Set<AbortController>());
+  useLayoutEffect(() => {
+    current.current = authority;
+    const controllers = active.current;
+    return () => {
+      current.current = undefined;
+      for (const controller of controllers) controller.abort();
+      controllers.clear();
+    };
+  }, [authority]);
+
+  return useCallback(
+    function start<Value>(send: (signal: AbortSignal) => Promise<Value>) {
+      const { controller, signal } = commandRequest(authority.session);
+      const cancel = () => controller.abort();
+      if (!client || !authority.enabled || current.current !== authority || signal.aborted) {
+        cancel();
+        return { signal, cancel, result: Promise.reject(signal.reason) as Promise<Value> };
+      }
+      active.current.add(controller);
+      const cache = client.getMutationCache();
+      const mutation = cache.build<Value, unknown, void, unknown>(client, {
+        mutationFn: async () => {
+          signal.throwIfAborted();
+          const value = await send(signal);
+          signal.throwIfAborted();
+          return value;
+        },
+        networkMode: 'always',
+        retry: false,
+        gcTime: Infinity,
+      });
+      const result = mutation.execute(undefined).finally(() => {
+        active.current.delete(controller);
+        cache.remove(mutation);
+      });
+      return { signal, cancel, result };
+    },
+    [authority, client],
+  );
 }
