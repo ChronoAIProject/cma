@@ -156,6 +156,14 @@
     "status": "migrated"
   },
   {
+    "issue": 5363,
+    "source": "src/resources/AgentInventory.tsx",
+    "primitive": "useAuthorizedQuery",
+    "browserSpec": "agents-inventory-accessibility.check.ts",
+    "scenario": "LOCAL Agents announces filter results",
+    "status": "migrated"
+  },
+  {
     "issue": 5367,
     "source": "src/bots/BotsList.tsx",
     "primitive": "data",
