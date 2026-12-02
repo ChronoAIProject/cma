@@ -87,7 +87,7 @@ function EvidenceRow({
   const { isPending, isError } = useRevocationEffectsQuery(client, scope, evidence, retry);
   return (
     <div>
-      <AsyncStatus region="p">
+      <AsyncStatus as="p" live="polite">
         {revoked ? 'Access revoked.' : 'Access change confirmed.'} Previously submitted external
         requests may still complete.
       </AsyncStatus>

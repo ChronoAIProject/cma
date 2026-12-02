@@ -276,7 +276,7 @@ export function DocumentRegistry({
             ? 'Shared documents'
             : 'Your library'}
       </h2>
-      <AsyncStatus region="p" className="sr-only" aria-live="polite" aria-atomic="true">
+      <AsyncStatus as="p" live="polite" className="sr-only" aria-atomic="true">
         {searchStatus}
       </AsyncStatus>
       {error ? (

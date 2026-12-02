@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, type ComponentPropsWithoutRef } from 'react';
 import { announce } from '@react-aria/live-announcer';
 
-interface AnnouncedStatusProps {
-  readonly region?: false;
+interface AsyncStatusProps {
   readonly kind: 'loading' | 'error' | 'empty' | 'refresh' | 'complete';
   readonly message: string;
   /** A new completed result may have the same message as the previous one. */
@@ -11,15 +10,16 @@ interface AnnouncedStatusProps {
   readonly as?: 'p' | 'span';
 }
 
-interface LiveStatusProps extends Omit<ComponentPropsWithoutRef<'p'>, 'role'> {
-  readonly region: 'p' | 'span' | 'div';
-}
+type StatusRegionProps = Omit<ComponentPropsWithoutRef<'div'>, 'role'> & {
+  readonly as?: 'div' | 'p' | 'span' | 'section';
+  readonly live: 'polite';
+};
 
-export function AsyncStatus(props: AnnouncedStatusProps | LiveStatusProps) {
-  if (props.region) {
-    const { region: Element, ...content } = props;
-    // A status that changes in place needs a stable live-region node.
-    return <Element {...content} role="status" />;
+export function AsyncStatus(props: AsyncStatusProps | StatusRegionProps) {
+  if ('live' in props) {
+    const { as: Element = 'div', live, ...region } = props;
+    // A persistent region lets assistive technology observe updates to rich or named content.
+    return <Element {...region} role="status" aria-live={live} />;
   }
   // Each message gets its own reference so a deferred announcement cannot
   // accidentally read a later result.
@@ -28,7 +28,7 @@ export function AsyncStatus(props: AnnouncedStatusProps | LiveStatusProps) {
   );
 }
 
-function StatusMessage({ kind, message, className, as: Element = 'p' }: AnnouncedStatusProps) {
+function StatusMessage({ kind, message, className, as: Element = 'p' }: AsyncStatusProps) {
   const id = useId();
   const source = useRef<HTMLElement>(null);
   useEffect(() => {

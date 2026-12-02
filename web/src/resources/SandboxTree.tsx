@@ -70,7 +70,7 @@ function SandboxTreePage({
         {shared === true ? 'Refresh shared Sandboxes' : 'Refresh organization'}
       </Button>
       {current.state.status === 'loading' ? (
-        <AsyncStatus region="p">
+        <AsyncStatus as="p" live="polite">
           {shared === true ? 'Loading shared Sandboxes' : 'Loading organization Sandboxes'}
         </AsyncStatus>
       ) : current.state.status === 'error' ? (
@@ -92,7 +92,7 @@ function SandboxTreePage({
           ) : (
             <div>
               {accessSummaries.pending ? (
-                <AsyncStatus region="p" className="sr-only">
+                <AsyncStatus as="p" live="polite" className="sr-only">
                   Checking Sandbox access…
                 </AsyncStatus>
               ) : null}

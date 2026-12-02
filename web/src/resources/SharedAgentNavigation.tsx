@@ -64,7 +64,9 @@ export function SharedAgentNavigation({
         Refresh Agents
       </Button>
       {current.state.status === 'loading' ? (
-        <AsyncStatus region="p">Loading Agents</AsyncStatus>
+        <AsyncStatus as="p" live="polite">
+          Loading Agents
+        </AsyncStatus>
       ) : current.state.status === 'error' ? (
         <p role="alert">{current.state.message}</p>
       ) : (
@@ -75,7 +77,7 @@ export function SharedAgentNavigation({
           ) : (
             <>
               {accessPending ? (
-                <AsyncStatus region="p" className="sr-only">
+                <AsyncStatus as="p" live="polite" className="sr-only">
                   Checking Agent access…
                 </AsyncStatus>
               ) : null}

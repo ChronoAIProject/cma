@@ -135,7 +135,7 @@ export function WorkspaceContents({
   const agents = (
     <>
       {accessSummaries.pending ? (
-        <AsyncStatus region="p" className="sr-only">
+        <AsyncStatus as="p" live="polite" className="sr-only">
           Checking Agent access…
         </AsyncStatus>
       ) : null}
