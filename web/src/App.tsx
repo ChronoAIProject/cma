@@ -47,6 +47,7 @@ import { createQueryClient } from './data/queryClient';
 import { QueryIdentity, useQueryIdentity } from './data/queryIdentity';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
+const QueryDevtools = import.meta.env.DEV ? lazy(() => import('./data/QueryDevtools')) : null;
 
 export function App() {
   const { state: identity, outage, sessionReadSignal } = useAuth();
@@ -73,6 +74,11 @@ export function App() {
       <QueryIdentity value={authority}>
         <AppContent authEpoch={scope.epoch} />
       </QueryIdentity>
+      {QueryDevtools && (
+        <Suspense fallback={null}>
+          <QueryDevtools />
+        </Suspense>
+      )}
     </QueryClientProvider>
   );
 }

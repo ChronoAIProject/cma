@@ -33,6 +33,8 @@ function useBotQuery<T>(
   queryKey: readonly unknown[],
   read: (signal: AbortSignal) => Promise<T>,
 ) {
+  // The scope includes the authorization epoch and the requested Bot inputs.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useQuery({
     queryKey,
     enabled: authority.ready,

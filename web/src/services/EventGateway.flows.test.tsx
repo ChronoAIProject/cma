@@ -41,11 +41,12 @@ it('keeps the channel refresh focused when a read fails and can be retried', asy
   await actor.keyboard('{Enter} ');
   expect(read).toHaveBeenCalledTimes(2);
   await act(async () => rejectRead(new Error('Channel read failed')));
-  expect(sidebar.getByRole('alert')).toHaveTextContent('Channel read failed');
+  expect(sidebar.getByText('Channel read failed')).toBeVisible();
+  expect(await screen.findByRole('img', { name: 'Channel read failed' })).toBeInTheDocument();
   expect(refresh).toHaveFocus();
   await actor.keyboard('{Enter}');
   expect(await sidebar.findByText('No channels yet.')).toBeVisible();
-  expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
+  expect(sidebar.queryByText('Channel read failed')).not.toBeInTheDocument();
   expect(refresh).toHaveFocus();
   expect(read).toHaveBeenCalledTimes(3);
 });
