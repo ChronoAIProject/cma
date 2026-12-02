@@ -56,7 +56,9 @@ export function usePendingRevocationQuery(
       refetchOnReconnect: false,
       refetchOnWindowFocus: false,
       refetchInterval: ({ state }) =>
-        state.status === 'success' && state.data.retained && state.data.status.state !== 'effective'
+        state.status === 'success' &&
+        state.data?.retained &&
+        state.data.status.state !== 'effective'
           ? 2000
           : false,
       refetchIntervalInBackground: true,
