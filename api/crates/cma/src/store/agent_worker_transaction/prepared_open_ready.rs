@@ -25,6 +25,16 @@ pub(in crate::store) async fn startup_hierarchy(
     agent: &Agent,
     session: &mut mongodb::ClientSession,
 ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
+    Ok(observe_startup_hierarchy(store, agent, session)
+        .await?
+        .filter(|hierarchy| hierarchy.workspace.owner == agent.owner))
+}
+
+pub(in crate::store) async fn observe_startup_hierarchy(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    session: &mut mongodb::ClientSession,
+) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
     let sandbox = store
         .sandboxes
         .find_one(doc! {"_id": agent.sandbox_id.as_str()})
@@ -72,7 +82,6 @@ pub(in crate::store) async fn startup_hierarchy(
         )
         || worktree.agent_id.as_ref() != Some(&agent.id)
         || agent.owner != sandbox.owner
-        || workspace.owner != sandbox.owner
         || worktree.owner != sandbox.owner
         || workspace.sandbox_id != sandbox.id
         || worktree.sandbox_id != sandbox.id
@@ -103,10 +112,11 @@ pub(in crate::store) async fn pin_startup_hierarchy(
         workspace_fence,
         worktree,
     } = hierarchy;
-    for (collection, id, status, revision, fence) in [
+    for (collection, id, owner, status, revision, fence) in [
         (
             &store.sandboxes,
             sandbox.id.as_str(),
+            sandbox.owner.as_str(),
             "active",
             sandbox.revision,
             *sandbox_fence,
@@ -114,6 +124,7 @@ pub(in crate::store) async fn pin_startup_hierarchy(
         (
             &store.workspaces,
             workspace.id.as_str(),
+            workspace.owner.as_str(),
             "ready",
             workspace.revision,
             *workspace_fence,
@@ -121,6 +132,7 @@ pub(in crate::store) async fn pin_startup_hierarchy(
         (
             &store.worktrees,
             worktree.id.as_str(),
+            worktree.owner.as_str(),
             worktree.status.name(),
             worktree.revision,
             None,
@@ -130,7 +142,7 @@ pub(in crate::store) async fn pin_startup_hierarchy(
             .update_one(
                 doc! {
                     "_id": id,
-                    "owner": sandbox.owner.as_str(),
+                    "owner": owner,
                     "status": status,
                     "revision": i64::try_from(revision).map_err(invalid)?,
                     "op_lease.op_fence": record_bson(&fence).map_err(invalid)?,

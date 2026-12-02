@@ -42,7 +42,9 @@ pub(in crate::store) mod retry_audit;
 pub(super) use publication_transaction::commit_connection as commit_agent_connection_work;
 use publication_transaction::{PreparedPublication, PublicationGuards};
 pub(super) mod prepared_open_ready;
-pub(super) use prepared_open_ready::{pin_startup_hierarchy, startup_hierarchy};
+pub(super) use prepared_open_ready::{
+    observe_startup_hierarchy, pin_startup_hierarchy, startup_hierarchy, StartupHierarchy,
+};
 pub(super) use publication_transaction::publish_startup_ready;
 pub(super) use rebuild_parents::{fence_startup_receiver, startup_custody};
 pub(super) mod segmented;

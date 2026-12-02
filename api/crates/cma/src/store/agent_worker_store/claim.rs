@@ -1,6 +1,7 @@
 //! Fenced Agent writer claims and exact Workspace wait recovery.
 use std::time::SystemTime;
 
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::{
     agent_failure_pacing, agent_inspection_park, agent_worker_transaction, agents,
     child_writer_claims::{persist_observed, ChildWriterClaim},
@@ -21,12 +22,16 @@ use layer2_core::sandbox::{
 };
 use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::ClientSession;
 
-use crate::store::sandbox_mongo::{
-    commit_transaction, is_transient, start_transaction, CommitOutcome,
-};
+use crate::store::sandbox_mongo::{commit_transaction, is_transient, CommitOutcome};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+
+mod rejected_workspace;
+
+enum StartupClaim {
+    Claimed(Box<AgentStartupClaim>),
+    RejectedWorkspace,
+}
 
 impl MongoSandboxStore {
     pub(super) async fn claim_startup_in(
@@ -51,17 +56,23 @@ impl MongoSandboxStore {
         for attempt in 0..TRANSACTION_ATTEMPTS {
             crate::store::contention::backoff(attempt).await;
             let mut session = self.client.start_session().await.map_err(guard_error)?;
-            start_transaction(&mut session).await.map_err(guard_error)?;
-            match self
-                .try_claim_startup(scope, candidate, &now, retry_revision, &mut session)
+            let mut transaction = TransactionScope::start(&mut session)
                 .await
-            {
-                Ok(Some(claim)) => match commit_transaction(&mut session).await {
+                .map_err(guard_error)?;
+            let result = self
+                .try_claim_startup(scope, candidate, &now, retry_revision, &mut transaction)
+                .await;
+            let session = transaction.release();
+            match result {
+                Ok(Some(outcome)) => match commit_transaction(session).await {
                     CommitOutcome::Committed => {
+                        let StartupClaim::Claimed(claim) = outcome else {
+                            return Ok(None);
+                        };
                         tracing::debug!(agent_id = %claim.agent.id, sandbox_id = %claim.sandbox.id,
                             fence = claim.lease.op_fence, placement_revision = scope.placement_revision,
                             "Claimed Agent startup");
-                        return Ok(Some(claim));
+                        return Ok(Some(*claim));
                     }
                     CommitOutcome::Retry(_) => continue,
                     CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
@@ -90,9 +101,10 @@ impl MongoSandboxStore {
         candidate: &ScopedCandidate<AgentId>,
         now: &str,
         retry_revision: Option<u64>,
-        session: &mut ClientSession,
-    ) -> Result<Option<AgentStartupClaim>, GuardedWriteError> {
+        transaction: &mut TransactionScope<'_>,
+    ) -> Result<Option<StartupClaim>, GuardedWriteError> {
         use futures_util::TryStreamExt as _;
+        let session = transaction.session();
         let ready_at = doc! {"$dateFromString": {
             "dateString": "$work_ready_at", "onError": null, "onNull": null,
         }};
@@ -143,7 +155,7 @@ impl MongoSandboxStore {
             return Ok(None);
         }
         let Some(hierarchy) =
-            agent_worker_transaction::startup_hierarchy(self, &agent, session).await?
+            agent_worker_transaction::observe_startup_hierarchy(self, &agent, session).await?
         else {
             return Ok(None);
         };
@@ -151,6 +163,19 @@ impl MongoSandboxStore {
             && (!agent.has_no_runtime_effects() || !hierarchy.worktree.base_commit.is_empty())
         {
             return Ok(None);
+        }
+        if hierarchy.workspace.owner != agent.owner {
+            return rejected_workspace::Rejection {
+                row: &row,
+                agent: &agent,
+                lease: &original,
+                hierarchy: &hierarchy,
+                predicate,
+                now_ms,
+            }
+            .settle(self, scope.member_instance_id, transaction)
+            .await
+            .map(|settled| settled.then_some(StartupClaim::RejectedWorkspace));
         }
         let first = crate::store::agent_log_segments::admission::first_message::command_witness(
             self, &row, &agent, session,
@@ -271,7 +296,7 @@ impl MongoSandboxStore {
         }
         let mut agent = agent;
         agent.hydrate_operation_lease(Some(lease.clone()));
-        Ok(Some(AgentStartupClaim {
+        Ok(Some(StartupClaim::Claimed(Box::new(AgentStartupClaim {
             lease,
             receiver_epoch,
             agent,
@@ -282,7 +307,7 @@ impl MongoSandboxStore {
             worktree: hierarchy.worktree,
             first_command: first.receipt,
             first_command_hold: first.hold,
-        }))
+        }))))
     }
 }
 

@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod interruption;
 mod parents;
+mod rejected_workspace;
 pub(in crate::sandbox::store) use interruption::MemoryStartupInterruption;
 pub(in crate::sandbox::store::memory) use parents::current_hierarchy;
 use parents::same_parents;
@@ -54,7 +55,8 @@ pub(super) fn is_due(state: &State, agent: &Agent, now: &str, now_ms: i64) -> bo
             .get(&agent.id)
             .and_then(|startup| startup.lease.as_ref())
             .is_some_and(|lease| lease.lease_until_ms <= now_ms)
-        && hierarchy(state, agent, WorktreeStatus::Creating).is_some()
+        && (hierarchy(state, agent, WorktreeStatus::Creating).is_some()
+            || rejected_workspace::is_due(state, agent))
 }
 
 pub(super) fn includes(state: &State, agent: &Agent, filter: AgentWorkDiscovery<'_>) -> bool {
@@ -109,6 +111,14 @@ pub(super) fn claim(
     }
     let Some((sandbox, workspace, worktree)) = hierarchy(state, agent, WorktreeStatus::Creating)
     else {
+        if rejected_workspace::is_due(state, agent) {
+            rejected_workspace::settle(
+                state,
+                &candidate.id,
+                receiver_epoch,
+                &crate::rfc3339_at(now),
+            )?;
+        }
         return Ok(None);
     };
     let (sandbox, workspace, mut worktree) = (sandbox.clone(), workspace.clone(), worktree.clone());
@@ -355,6 +365,15 @@ fn hierarchy<'a>(
     agent: &Agent,
     status: WorktreeStatus,
 ) -> Option<(&'a Sandbox, &'a Workspace, &'a Worktree)> {
+    parent_rows(state, agent, status)
+        .filter(|(sandbox, workspace, _)| workspace.owner == sandbox.owner)
+}
+
+fn parent_rows<'a>(
+    state: &'a State,
+    agent: &Agent,
+    status: WorktreeStatus,
+) -> Option<(&'a Sandbox, &'a Workspace, &'a Worktree)> {
     let sandbox = state.sandboxes.get(&agent.sandbox_id)?;
     let workspace = state.workspaces.get(&agent.workspace_id)?;
     let worktree = state.worktrees.get(&agent.worktree_id)?;
@@ -363,7 +382,6 @@ fn hierarchy<'a>(
         && workspace.status == WorkspaceStatus::Ready
         && worktree.status == status
         && sandbox.owner == agent.owner
-        && workspace.owner == agent.owner
         && worktree.owner == agent.owner
         && workspace.sandbox_id == sandbox.id
         && worktree.sandbox_id == sandbox.id

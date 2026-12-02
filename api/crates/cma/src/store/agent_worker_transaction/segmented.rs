@@ -97,7 +97,7 @@ pub(in crate::store) async fn write_startup_legacy(
     session: &mut mongodb::ClientSession,
     current: &Agent,
     next: &Agent,
-    logs: &[AgentLogEntry; 2],
+    logs: &[AgentLogEntry],
     mut fields: Document,
     filter: Document,
 ) -> Result<TransitionOutcome, GuardedWriteError> {

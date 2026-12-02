@@ -9,6 +9,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::AgentStatus;
 
 mod commit_acknowledgement;
+mod rejected_workspace;
 mod snapshot;
 mod startup;
 mod startup_skill;

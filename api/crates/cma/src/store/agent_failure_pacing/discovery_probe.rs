@@ -246,20 +246,40 @@ pub(super) fn startup_pipeline(
         (store.sandboxes.name(), "sandbox_id", "active"),
         (store.workspaces.name(), "workspace_id", "ready"),
     ] {
-        let readiness = if field == "sandbox_id" {
-            doc! {"record.runtime": {"$type": "object"}}
+        let mut variables = doc! {"agent_owner": "$owner", "agent_sandbox": "$sandbox_id"};
+        let (readiness, owner) = if field == "sandbox_id" {
+            (
+                doc! {"record.runtime": {"$type": "object"}},
+                doc! {"$eq": ["$owner", "$$agent_owner"]},
+            )
         } else {
-            doc! {"record.resolved_commit": {"$type": "string"}}
+            // An effect-free startup also needs a turn to settle a foreign
+            // Workspace reference. The claim transaction rechecks the lineage.
+            variables.insert(
+                "can_reject_workspace",
+                doc! {"$and": [
+                    {"$eq": ["$op_lease.phase", "executing"]},
+                    {"$eq": [{"$type": "$startup_open_payload"}, "missing"]},
+                    {"$eq": [{"$type": "$runtime_attachment"}, "missing"]},
+                ]},
+            );
+            (
+                doc! {"record.resolved_commit": {"$type": "string"}},
+                doc! {"$or": [
+                    {"$eq": ["$owner", "$$agent_owner"]},
+                    {"$and": ["$$can_reject_workspace", {"$eq": [{"$type": "$owner"}, "string"]}]},
+                ]},
+            )
         };
         stages.extend([
             doc! {"$lookup": {
                 "from": collection, "localField": field, "foreignField": "_id",
-                "let": {"agent_owner": "$owner", "agent_sandbox": "$sandbox_id"},
+                "let": variables,
                 "pipeline": [
                     {"$match": {"$and": [readiness, {
                         "status": status,
                         "$expr": {"$and": [
-                            {"$eq": ["$owner", "$$agent_owner"]},
+                            owner,
                             {"$eq": [{"$ifNull": ["$sandbox_id", "$_id"]}, "$$agent_sandbox"]},
                         ]},
                     }]}},
