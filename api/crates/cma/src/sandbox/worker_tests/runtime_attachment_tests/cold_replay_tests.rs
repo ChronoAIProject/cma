@@ -9,14 +9,12 @@ use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::store::SandboxStore;
 use layer2_core::sandbox::{SandboxCredentialSource, SandboxStatus};
 use layer2_core::DeterministicKeyTree;
+use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
     SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
 };
-use layer3_adapter::{
-    CodexAdapter, CodexSandboxSpec, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
-    HomeVolumeScope,
-};
+use layer3_adapter::{HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 use std::sync::Mutex;
 
 const IMAGE: &str = "registry.example/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
