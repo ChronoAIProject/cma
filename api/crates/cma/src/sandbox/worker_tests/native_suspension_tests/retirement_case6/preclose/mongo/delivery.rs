@@ -12,7 +12,12 @@ async fn recovered_dispatch_resumes_graceful_stop_through_capture_outage() {
     for use_credential in [false, true] {
         let fixture = SealedFixture::open("retry_delivery").await;
         if use_credential {
-            seed_accepted_mint(&fixture.database, &fixture.parent, "fixture-delivery-mint").await;
+            seed_accepted_mint(
+                &fixture.database,
+                &fixture.parent,
+                "mint_00000000-0000-4000-8000-000000000033",
+            )
+            .await;
         }
         let receipt = fixture.seal().await;
         let target = RetireTarget {
@@ -259,7 +264,12 @@ async fn retirement_settles_all_sources_and_retries_only_remaining_exact_keys() 
         .save_sandbox(fixture.parent.revision, parent.clone())
         .await
         .unwrap();
-    seed_accepted_mint(&fixture.database, &parent, "fixture-replayed-mint").await;
+    seed_accepted_mint(
+        &fixture.database,
+        &parent,
+        "mint_00000000-0000-4000-8000-000000000034",
+    )
+    .await;
     let shard = sandbox_shard_id(parent.id.as_str());
     fixture
         .database
@@ -334,7 +344,7 @@ async fn retirement_settles_all_sources_and_retries_only_remaining_exact_keys() 
         provider_key_id: "fixture-current-key".into(),
     }));
     assert!(targets.contains(&CredentialTarget::Mint {
-        mint_op_id: "fixture-replayed-mint".into(),
+        mint_op_id: "mint_00000000-0000-4000-8000-000000000034".into(),
         provider_identity: "a".repeat(64),
         request_digest: "b".repeat(64),
     }));
