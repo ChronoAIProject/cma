@@ -13,7 +13,6 @@ import { checkSchema, type FormIssue } from './structuredValidation';
 import { formDraftDefaults, useFormDraft } from './useFormDraft';
 
 const initial = { name: '', summary: '', privateValue: '' };
-const scope = 'example-form';
 
 function required(value: unknown) {
   const result = text(value).trim();
@@ -64,9 +63,11 @@ function FormInput({
 export function FoundationExample({
   store,
   debounceMs,
+  scope = 'example-form',
 }: {
   readonly store: ReturnType<typeof createDraftsStore>;
   readonly debounceMs?: number;
+  readonly scope?: string;
 }) {
   const [defaults] = useState(() =>
     formDraftDefaults(store, scope, initial, (value) => {
@@ -107,6 +108,14 @@ export function FoundationExample({
         />
         <Button type="submit">Save</Button>
       </Form>
+      <Button
+        onClick={() => {
+          form.reset(initial);
+          clearDraft();
+        }}
+      >
+        Discard
+      </Button>
       <Button
         onClick={() =>
           requestNavigation({ url: '/elsewhere', state: null }, () => setStatus('Navigated'))
