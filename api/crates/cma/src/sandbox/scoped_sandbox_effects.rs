@@ -13,6 +13,7 @@ use layer2_core::{
         Sandbox,
     },
 };
+use layer3_adapter::RetainedStartupPolicyPredecessor;
 
 use super::{
     credential::ManagedSandboxCredentials,
@@ -134,6 +135,20 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
                 | MajorOpKind::ReviveSandbox
                 | MajorOpKind::UpdateSandboxImage
         )
+    }
+
+    async fn prove_stopped_source(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RetainedStartupPolicyPredecessor>, PhaseBError> {
+        match ctx.lease.op_kind {
+            MajorOpKind::UpdateSandboxImage => {
+                self.image_update
+                    .prove_stopped_without_image_update_launch(ctx)
+                    .await
+            }
+            _ => Ok(None),
+        }
     }
 
     async fn create(
