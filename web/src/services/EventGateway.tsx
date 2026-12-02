@@ -56,7 +56,7 @@ function EventGatewayBody({
   onNavigate,
   active = true,
 }: EventGatewayProps) {
-  const channels = usePage<ChannelListItem>('event-gateway', '/v1/channels', denied);
+  const channels = usePage<ChannelListItem>('event-gateway', '/v1/channels', session, denied);
   const canCreate = can(session, 'channels:create');
   const [recovered, setRecovered] = useState(() =>
     canCreate ? readNewChannelDraft(session.subject) : undefined,
