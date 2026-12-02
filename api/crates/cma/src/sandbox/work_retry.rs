@@ -2,7 +2,9 @@
 use layer2_core::sandbox::work_retry::{
     WorkRetryClass, WorkRetryDecision, WorkRetryFailure, WORK_RETRY_PROBE_INTERVAL,
 };
-use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
+use layer2_core::sandbox::{Agent, AgentStatus};
+#[cfg(test)]
+use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use std::time::SystemTime;
 
@@ -13,14 +15,13 @@ pub(crate) const fn agent_class(status: AgentStatus) -> WorkRetryClass {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn sandbox_class(sandbox: &Sandbox) -> WorkRetryClass {
     match sandbox.status {
         SandboxStatus::Provisioning | SandboxStatus::Reviving => WorkRetryClass::Interactive,
         _ => WorkRetryClass::Maintenance,
     }
 }
-
-pub(crate) const CLOSE_RECEIVER_UNAVAILABLE: &str = "agent_close_receiver_unavailable";
 
 pub(super) fn replaced_runtime(detail: &str) -> bool {
     matches!(
@@ -68,6 +69,7 @@ impl RetryTelemetry {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn sandbox(
         sandbox: &Sandbox,
         failure: WorkRetryFailure,

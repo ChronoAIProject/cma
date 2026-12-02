@@ -2,12 +2,16 @@
 
 use std::{sync::Arc, time::Duration};
 
+#[cfg(test)]
+use layer2_core::sandbox::WorkspaceService;
 use layer2_core::sandbox::{
     AgentOperationService, AgentService, AgentTitleService, AgentUpdateRecorder,
-    DurableAgentUpdateRecorder, SandboxPolicySource, WorkspaceService,
+    DurableAgentUpdateRecorder, SandboxPolicySource,
 };
 use layer3_adapter::SandboxAdapter;
 
+#[cfg(test)]
+use super::workspace_worker::DurableProfileWorkspaceProvisioner;
 use super::{
     agent_scheduler::AgentScheduler,
     agent_skills::AgentSkillResolver,
@@ -26,10 +30,7 @@ use super::{
     worker::{
         SandboxReceiverCustody, SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies,
     },
-    workspace_worker::{
-        DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
-        WorkspaceWorkerDependencies,
-    },
+    workspace_worker::{WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies},
     LiveAgentRegistry,
 };
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
@@ -47,6 +48,7 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub credential_store: Arc<MongoSandboxCredentialStore>,
     pub sandbox_receiver: Arc<dyn SandboxReceiverCustody>,
     pub registry: Arc<LiveAgentRegistry>,
+    #[cfg(test)]
     pub workspaces: Arc<WorkspaceService>,
     pub agents: Arc<AgentService>,
     pub operations: Arc<AgentOperationService>,
@@ -330,6 +332,7 @@ impl SandboxLifecycleComposition {
                 store: dependencies.store.clone(),
                 adapter: dependencies.adapter,
                 credentials: dependencies.credentials,
+                #[cfg(test)]
                 workspaces: Arc::new(DurableProfileWorkspaceProvisioner::new(
                     dependencies.workspaces,
                     Arc::clone(&workspace_worker),

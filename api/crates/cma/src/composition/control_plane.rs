@@ -220,6 +220,7 @@ impl ControlPlaneComposition {
                 credential_store: stores.sandbox_credentials.clone(),
                 sandbox_receiver: adapter::sandbox_receiver(&stores, &routing, &adapter),
                 registry: Arc::clone(&live_agents),
+                #[cfg(test)]
                 workspaces: Arc::clone(&workspace_service),
                 agents: projections.agents(),
                 operations: projections.operations(),

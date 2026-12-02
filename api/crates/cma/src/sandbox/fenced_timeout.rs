@@ -13,6 +13,7 @@ use tokio::time::Instant;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperationResource {
     Sandbox,
+    #[cfg(test)]
     Workspace(String),
     Agent(String),
 }
@@ -32,7 +33,9 @@ impl OperationContext {
     pub(crate) fn resource_id(&self) -> &str {
         match &self.resource {
             OperationResource::Sandbox => self.sandbox_id.as_str(),
-            OperationResource::Workspace(id) | OperationResource::Agent(id) => id,
+            #[cfg(test)]
+            OperationResource::Workspace(id) => id,
+            OperationResource::Agent(id) => id,
         }
     }
 
