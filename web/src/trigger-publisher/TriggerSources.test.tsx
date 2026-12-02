@@ -7,6 +7,8 @@ import type { AppRoute } from '../routing/routes';
 import { draft, publisherFixture } from './fixtures';
 import { blankContent } from './model';
 import { TriggerPublisherPage } from './TriggerPublisherPage';
+import { PublisherCommandProvider } from './PublisherCommandScope';
+import { QueryAuthorityEpoch } from '../data/queryIdentity';
 import { TriggerWizard } from './TriggerWizard';
 
 const initial = { ...draft, draft: { ...draft.draft, target: blankContent().target } };
@@ -161,4 +163,47 @@ it('stores the pending source before the first Save draft changes route', async 
     [draft.id, source, expect.anything()],
   ]);
   expect(fixture.triggers.publish).not.toHaveBeenCalled();
+});
+
+it('retries the original source after publishing access is restored and the editor remounts', async () => {
+  const user = userEvent.setup();
+  const fixture = publisherFixture(draft);
+  const owner = 'fixture-owner';
+  const navigate = vi.fn();
+  const view = (canPublish: boolean, epoch: number) => (
+    <QueryAuthorityEpoch value={epoch}>
+      <PublisherCommandProvider owner={owner}>
+        {canPublish && (
+          <TriggerPublisherPage
+            owner={owner}
+            client={fixture.client}
+            triggerId={draft.id}
+            onNavigate={navigate}
+          />
+        )}
+      </PublisherCommandProvider>
+    </QueryAuthorityEpoch>
+  );
+  const rendered = render(view(true, 0));
+  await screen.findByRole('heading', { name: 'What it opens' });
+  await next(user);
+  await next(user);
+  await next(user);
+  await user.type(label(), source.label);
+  await user.type(url(), source.source_url);
+  fixture.triggers.createPlacement.mockRejectedValueOnce(new ApiError(503, 'Uncertain'));
+  await user.click(button('Add source URL'));
+  await screen.findByRole('button', { name: 'Retry original request' });
+  rendered.rerender(view(false, 1));
+  expect(screen.queryByRole('button', { name: 'Retry original request' })).not.toBeInTheDocument();
+  expect(fixture.triggers.createPlacement).toHaveBeenCalledTimes(1);
+  rendered.rerender(view(true, 2));
+  const retry = await screen.findByRole('button', { name: 'Retry original request' });
+  expect(button('Add source URL')).toBeDisabled();
+  await user.click(retry);
+  await screen.findByText('plc_readme');
+  expect(fixture.triggers.createPlacement).toHaveBeenCalledTimes(2);
+  const [first, retried] = vi.mocked(fixture.client.triggers.createPlacement).mock.calls;
+  expect(retried?.slice(0, 2)).toEqual(first?.slice(0, 2));
+  expect(retried?.[2].idempotencyKey).toBe(first?.[2].idempotencyKey);
 });
