@@ -15,7 +15,7 @@ function fixture() {
   };
   const hook = renderHook(
     ({ viewer }) => {
-      const reads = useAgentFileReads(api, 'agent', viewer, false);
+      const reads = useAgentFileReads(api, 'agent', viewer);
       return { reads, progress: useAgentFileReadProgress(reads) };
     },
     { initialProps: { viewer: 'original' } },
