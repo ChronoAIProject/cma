@@ -199,12 +199,12 @@ async fn response(router: &Router, request: Request<Body>) -> (StatusCode, Heade
     (status, headers, body)
 }
 
-async fn json_response(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
+pub(super) async fn json_response(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
     let (status, _, body) = response(router, request).await;
     (status, serde_json::from_slice(&body).unwrap())
 }
 
-fn authenticated(
+pub(super) fn authenticated(
     method: Method,
     path: &str,
     body: Option<Value>,
@@ -315,7 +315,12 @@ fn sandbox_content(max_workspaces: u8) -> SandboxProfileContent {
     }
 }
 
-fn stored_sandbox(id: &str, owner: &str, status: SandboxStatus, max_workspaces: u8) -> Sandbox {
+pub(super) fn stored_sandbox(
+    id: &str,
+    owner: &str,
+    status: SandboxStatus,
+    max_workspaces: u8,
+) -> Sandbox {
     Sandbox {
         id: SandboxId(id.into()),
         owner: SubjectId::new(owner),
@@ -474,7 +479,7 @@ fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str) -> Agent {
     agent
 }
 
-fn failed_runtime_update_sandbox(id: &str, status: SandboxStatus) -> Sandbox {
+pub(super) fn failed_runtime_update_sandbox(id: &str, status: SandboxStatus) -> Sandbox {
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
     use layer2_core::sandbox::{
         SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, TypedFailure,
@@ -641,8 +646,14 @@ async fn sandbox_lifecycle_routes_enforce_auth_and_operation_keys() {
 #[tokio::test]
 async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed() {
     let fixture = fixture(10);
-    let active = stored_sandbox("sbx_pause", "owner", SandboxStatus::Active, 4);
-    let paused = paused_sandbox("sbx_revive", "owner");
+    let active = runtime_update_tests::native_runtime_update_sandbox(
+        stored_sandbox("sbx_pause", "owner", SandboxStatus::Active, 4),
+        false,
+    );
+    let paused = runtime_update_tests::retained::reopen::paused_with_retained_home(paused_sandbox(
+        "sbx_revive",
+        "owner",
+    ));
     fixture.store.create_sandbox(active.clone()).await.unwrap();
     fixture.store.create_sandbox(paused.clone()).await.unwrap();
 
