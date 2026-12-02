@@ -1,8 +1,7 @@
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{CommandRevivalStore, SandboxLifecycleCommandResult};
-use layer2_core::sandbox::{SandboxCheckpointRef, SandboxLifecycleCommandDisposition};
-use layer3_adapter::{CheckpointReceipt, WriterState};
+use layer2_core::sandbox::SandboxLifecycleCommandDisposition;
 
 struct Fixture {
     store: Arc<MongoSandboxStore>,
@@ -31,22 +30,13 @@ impl Fixture {
             .unwrap()
             .unwrap();
         let revision = parent.revision;
+        let retained = crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::paused_retained_sandbox(parent.id.as_str());
         parent.status = SandboxStatus::Paused;
         parent.runtime = None;
         parent.work = SandboxWorkState::settled(NOW.into());
-        parent.lifecycle.checkpoints.latest = Some(
-            SandboxCheckpointRef::seal(
-                &CheckpointReceipt {
-                    epoch: 1,
-                    object_reference: "checkpoints/revival".into(),
-                    sha256: "a".repeat(64),
-                    writers: WriterState::Resumed,
-                },
-                &[],
-                NOW,
-            )
-            .unwrap(),
-        );
+        parent.lifecycle.home = retained.lifecycle.home;
+        parent.lifecycle.suspended_runtime = retained.lifecycle.suspended_runtime;
+        parent.lifecycle.home_recovery = retained.lifecycle.home_recovery;
         parent.revision += 1;
         parent.validate().unwrap();
         store.save_sandbox(revision, parent.clone()).await.unwrap();
@@ -84,6 +74,7 @@ impl Fixture {
         )
         .unwrap();
         next.begin_revive(event_at.clone(), lease).unwrap();
+        next.lifecycle.runtime_generation_high_water += 1;
         SandboxTransaction::SaveSandboxAndAppend {
             command_revival: Some(proof),
             released_runtime: None,
@@ -161,6 +152,14 @@ async fn operator_stop_keeps_admitted_command_revival_exactly_once() {
 async fn run_shared_revival(stopped: bool) {
     let (client, name) = database("command_revival_prepare").await;
     let mut fixture = Fixture::new(&client, &name).await;
+    let revision = fixture.agent.revision;
+    fixture.agent.status = AgentStatus::Paused;
+    fixture.agent.revision += 1;
+    fixture
+        .store
+        .save_agent(revision, fixture.agent.clone())
+        .await
+        .unwrap();
     if stopped {
         use layer2_core::admission::AdmissionControlStore;
         crate::store::admission_control::MongoAdmissionControlStore::open(&client, &name)
@@ -197,14 +196,6 @@ async fn run_shared_revival(stopped: bool) {
             Some(first)
         );
     }
-    let revision = fixture.agent.revision;
-    fixture.agent.status = AgentStatus::Paused;
-    fixture.agent.revision += 1;
-    fixture
-        .store
-        .save_agent(revision, fixture.agent.clone())
-        .await
-        .unwrap();
     let execution = Arc::new(crate::commands::ResourceCommandExecution {
         source_guard: None,
         authority: Arc::new(ResourceAuthority),
@@ -237,6 +228,12 @@ async fn run_shared_revival(stopped: bool) {
         .unwrap()
         .unwrap();
     assert_eq!(first.status, SandboxStatus::Reviving);
+    let parent_lease = first.in_flight_operation().unwrap();
+    assert_eq!(parent_lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(parent_lease.op_fence, 1);
+    fixture
+        .agent
+        .hydrate_operation_lease(Some(parent_lease.clone()));
     let audits = fixture
         .store
         .command_authorization_audits(
@@ -351,6 +348,7 @@ mod commit_outcomes;
 pub(in crate::store::sandbox_mongo_integration_tests) async fn revive_managed_sandbox(
     source: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
 ) -> (Sandbox, Sandbox) {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
     use crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use mongodb::bson::doc;
@@ -396,7 +394,6 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn revive_managed_sa
         row.get_str("runtime_image").unwrap(),
         original.retained_runtime_binding().unwrap().runtime_version
     );
-    client.database(&name).drop().await.unwrap();
     let SandboxLifecycleCommandResult::Accepted(outcome) = result.unwrap() else {
         panic!("managed command revival must be admitted");
     };
@@ -406,5 +403,67 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn revive_managed_sa
     );
     assert_eq!(persisted, outcome.sandbox);
     assert_eq!(persisted.status, SandboxStatus::Reviving);
+    assert_eq!(
+        operation.runtime_generation,
+        original.lifecycle.runtime_generation_high_water + 1
+    );
+
+    let phases = store.sandbox_phases("reviving");
+    let now = phases.server_time_ms().await.unwrap();
+    let wait = operation.lease.lease_until_ms.saturating_sub(now);
+    if wait > 0 {
+        tokio::time::sleep(Duration::from_millis(u64::try_from(wait).unwrap() + 1)).await;
+    }
+    let Confirmed::Applied(claim) = phases
+        .claim_expired_operation(&operation, "revive-worker", operation.owner_epoch + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("worker must claim the command Revive");
+    };
+    assert_eq!(claim.lease.op_id, operation.lease.op_id);
+    assert_eq!(claim.lease.originating_fence(), operation.lease.op_fence);
+    assert_eq!(claim.lease.op_fence, operation.lease.op_fence + 1);
+    let claimed = store.get_sandbox(&original.id).await.unwrap().unwrap();
+    assert_eq!(claimed.in_flight_operation(), Some(&claim.lease));
+
+    let source = claimed.retained_runtime_binding().unwrap();
+    let runtime = layer3_adapter::RuntimeHandle::new(source.runtime_id.clone());
+    let boot = "b".repeat(32);
+    assert_ne!(source.boot_id.as_deref(), Some(boot.as_str()));
+    let observed: layer3_adapter::RuntimeStatus = serde_json::from_value(serde_json::json!({
+        "sandbox_id": claimed.id.as_str(),
+        "generation": claim.runtime_generation,
+        "home_identity": &claimed.retained_home_recovery().unwrap().home_identity,
+        "boot_id": &boot,
+        "installation_ready": true,
+        "credential_ready": true,
+        "restore_pending": false,
+        "agent_processes": 0,
+    }))
+    .unwrap();
+    let active = store
+        .publish_original_image_fixture(&claim, &claimed, &runtime, &observed)
+        .await;
+    assert_eq!(active.status, SandboxStatus::Active);
+    assert!(active.in_flight_operation().is_none());
+    assert_eq!(active.operation_lease(), Some(&claim.lease));
+    assert_eq!(active.lifecycle.home, original.lifecycle.home);
+    let reopened = active.runtime.as_ref().unwrap();
+    assert_eq!(reopened.runtime_id, source.runtime_id);
+    assert_eq!(reopened.runtime_version, source.runtime_version);
+    assert_eq!(reopened.boot_id, Some(boot));
+    assert_eq!(
+        reopened.provision_generation,
+        Some(claim.runtime_generation)
+    );
+    assert_eq!(
+        store
+            .get_command(&fixture.command.receipt.envelope.command_id)
+            .await
+            .unwrap(),
+        Some(fixture.command)
+    );
+    client.database(&name).drop().await.unwrap();
     (persisted, original)
 }

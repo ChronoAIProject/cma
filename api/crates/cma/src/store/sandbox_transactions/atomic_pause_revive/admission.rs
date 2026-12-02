@@ -169,6 +169,8 @@ impl MongoSandboxStore {
         use crate::store::agents::read_agent;
         use layer2_core::sandbox::AgentLogEntry;
 
+        self.verify_pause_profile_roster(&mut scope, expected)
+            .await?;
         let rows = self.retained_agents_in_scope(
             &mut scope,
             doc! {
@@ -378,6 +380,37 @@ impl MongoSandboxStore {
             .stage_same_image_revive(session, expected, &row, request, &lease)
             .await?;
         Ok((next, lease))
+    }
+
+    pub(in crate::store) async fn stage_command_revive(
+        &self,
+        session: &mut ClientSession,
+        current: &Sandbox,
+        row: &Document,
+        planned: &Sandbox,
+    ) -> Result<(), ApplyError> {
+        validate_retained_admission(row, current, AdmissionRequest::Revive)?;
+        let lease = planned.in_flight_operation().ok_or_else(conflict)?;
+        let next = self
+            .stage_same_image_revive(
+                session,
+                current,
+                row,
+                SameImageRevive {
+                    operation_id: &lease.op_id,
+                    owner_member: &lease.owner_member,
+                    owner_epoch: super::retained_command_epoch(row, current)?,
+                    cause: SandboxReviveCause::AgentMessage,
+                    at: &planned.updated_at,
+                    pending_followup_update: None,
+                },
+                lease,
+            )
+            .await?;
+        if next != *planned {
+            return Err(conflict());
+        }
+        Ok(())
     }
 
     pub(super) async fn stage_same_image_revive(

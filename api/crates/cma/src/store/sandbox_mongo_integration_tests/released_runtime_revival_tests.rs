@@ -511,7 +511,7 @@ impl MongoSandboxStore {
     }
 }
 
-fn paused_retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
+pub(super) fn paused_retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
     use layer2_core::sandbox::{SandboxHomeRecovery, SandboxStatus};
 
     let mut sandbox = retained_sandbox(id);
