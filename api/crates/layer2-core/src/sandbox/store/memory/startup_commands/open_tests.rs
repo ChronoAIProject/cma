@@ -241,8 +241,9 @@ async fn routed_open_takeover_reuses_the_exact_pin_and_committed_ready_outlives_
     };
     let second = super::tests::fixture_authority(&agent.id, second_scope.member_instance_id);
     let original_parent = store.lock().sandboxes[&agent.sandbox_id].clone();
+    // Box the multi-step future so the authority scopes carry only a pointer.
     let (taken, proof) = second
-        .run(async {
+        .run(Box::pin(async {
             {
                 let mut state = store.lock();
                 let parent = state.sandboxes.get_mut(&agent.sandbox_id).unwrap();
@@ -392,7 +393,7 @@ async fn routed_open_takeover_reuses_the_exact_pin_and_committed_ready_outlives_
                 AgentStartupPublication::Committed
             );
             (taken, ready)
-        })
+        }))
         .await
         .unwrap();
     second.revoke();
