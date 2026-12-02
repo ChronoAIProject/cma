@@ -1,3 +1,4 @@
+import { useBootstrapRead } from '../data/bootstrapRead';
 import { LaunchSubjectUnverifiedError } from '@cma/client';
 import { Presence } from '../ui/Presence';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -247,22 +248,23 @@ function Entry({
     },
     [allowed, client, onNavigate, owner, storageFailure],
   );
+  const read = useBootstrapRead();
   useEffect(() => {
-    const controller = new AbortController();
-    void client.requests.preview(route.publicId, { signal: controller.signal }).then(
+    const request = read((signal) => client.requests.preview(route.publicId, { signal }));
+    void request.result.then(
       (value) => {
-        if (!controller.signal.aborted) setPreview(value);
+        if (!request.cancelled) setPreview(value);
       },
       (cause: unknown) => {
-        if (controller.signal.aborted) return;
+        if (request.cancelled) return;
         setPreviewMissing(
           cause instanceof ApiError && cause.status === 404 && cause.code === 'trigger_not_found',
         );
         setError(refusalSentence(cause));
       },
     );
-    return () => controller.abort();
-  }, [client, route.publicId, revision]);
+    return request.cancel;
+  }, [client, route.publicId, revision, read]);
   useEffect(() => {
     if (
       preview?.availability !== 'published' ||
