@@ -20,7 +20,7 @@ use axum::{
     Json, Router,
 };
 use layer2_core::{
-    sandbox::{store::SandboxStore, SandboxStatus},
+    sandbox::{store::SandboxStore, Sandbox, SandboxCredentialAuthority, SandboxStatus},
     sandbox_shard_id, CompensationDebtKind, OutboxStatus, SubjectId,
 };
 use mongodb::bson::{doc, DateTime, Document};
@@ -37,15 +37,15 @@ use crate::{
             RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
             RetirementReceipt,
         },
-        OwnerTokenSource,
+        CredentialMaterial, OwnerTokenSource,
     },
     shutdown::ShutdownCoordinator,
     store::{
         outbox_debts::{
             AttemptResult, ClaimOutcome, CredentialTarget, DebtCandidate, DebtPayload,
-            WriteDisposition,
+            WriteDisposition, WriterError,
         },
-        MongoSandboxStore,
+        MongoSandboxCredentialStore, MongoSandboxStore,
     },
     worker_supervision::{Activity, Workers},
 };
@@ -54,6 +54,9 @@ const MINT: &str = "fixture-original-mint";
 const ISSUED: &str = "fixture-issued-key";
 const DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const RETENTION: Duration = Duration::from_secs(60);
+
+#[path = "outbox_custody_tests.rs"]
+mod custody_settlement;
 
 /// An issuer that serves only key creation, listing and deletion, as the
 /// deployed NyxID does. It counts every request and records any it cannot serve.
@@ -186,6 +189,15 @@ impl Sealed {
         .expect("the credential debt reaches the awaited state")
     }
 
+    /// Local credential material still held for this Sandbox.
+    async fn custody_rows(&self) -> u64 {
+        self.database
+            .collection::<Document>("sandbox_credentials")
+            .count_documents(doc! {"sandbox_id": self.receipt.sandbox_id.as_str()})
+            .await
+            .unwrap()
+    }
+
     async fn publish(&self) -> RetirementPublication {
         let now = DateTime::now().timestamp_millis();
         self.store
@@ -208,6 +220,11 @@ impl Sealed {
         assert_eq!(retired.status, SandboxStatus::Retired);
         assert_eq!(retired.purge_after.as_deref(), Some(purge_after.as_str()));
         assert_eq!(
+            self.custody_rows().await,
+            0,
+            "settlement finalized the exact retired local custody"
+        );
+        assert_eq!(
             self.ledger
                 .keys
                 .lock()
@@ -228,6 +245,29 @@ impl Sealed {
         self.server.abort();
         self.database.drop().await.unwrap();
     }
+}
+
+/// Managed material for the original issued key at one custody generation.
+fn material(parent: &Sandbox, generation: u64) -> CredentialMaterial {
+    CredentialMaterial {
+        source: parent.credential.source.clone(),
+        github_route: None,
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        authority: SandboxCredentialAuthority {
+            generation,
+            provider_key_id: ISSUED.into(),
+            provider_state_version: 1,
+            issued_at: "2025-03-01T00:00:00Z".into(),
+            expires_at: "2025-03-02T00:00:00Z".into(),
+            grant_fingerprint: "e".repeat(64),
+        },
+        value: SecretValue::new("synthetic-custody-value".into()),
+    }
+}
+
+async fn custody(database: &mongodb::Database) -> MongoSandboxCredentialStore {
+    MongoSandboxCredentialStore::open_maintenance_fixture(database.client(), database.name()).await
 }
 
 /// Seal a native retirement owing its original accepted mint and the key it
@@ -259,7 +299,7 @@ async fn sealed(id: &str) -> Sealed {
     database
         .collection::<Document>("sandbox_credential_issuance")
         .insert_one(doc! {
-            "_id": sandbox_id.as_str(), "record": {
+            "_id": sandbox_id.as_str(), "document_schema_version": 1_i64, "record": {
                 "operation_id": MINT, "sandbox_id": sandbox_id.as_str(),
                 "owner": owner.as_str(), "generation": 1_i64,
                 "identity": { "kind": "prepared", "provider_identity": issuer.provider_identity(),
@@ -271,14 +311,11 @@ async fn sealed(id: &str) -> Sealed {
         })
         .await
         .unwrap();
-    database
-        .collection::<Document>("sandbox_credentials")
-        .insert_one(doc! {
-            "_id": "fixture-custody-entry", "sandbox_id": sandbox_id.as_str(),
-            "owner": owner.as_str(), "provider_key_id": ISSUED, "generation": 1_i64,
-        })
+    let parent = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
+    custody(&database)
         .await
-        .unwrap();
+        .seed_managed_material_fixture(&material(&parent, 1))
+        .await;
 
     let request = RetireRequest {
         sandbox_id: &sandbox_id,
@@ -526,6 +563,11 @@ async fn disabled_reauthorization_holds_a_parked_debt_until_operator_resume() {
     let revision = held.get_i64("claim_revision").unwrap();
     assert_eq!(revision, parked.get_i64("claim_revision").unwrap() + 1);
     assert_eq!(f.publish().await, RetirementPublication::Pending);
+    assert_eq!(
+        f.custody_rows().await,
+        1,
+        "a held debt keeps its local custody"
+    );
 
     // Only an explicit resume under the exact claim revision reopens it.
     let outbox = f.store.outbox_debts();
