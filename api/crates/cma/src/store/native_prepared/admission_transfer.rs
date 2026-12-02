@@ -22,6 +22,7 @@ impl MongoSandboxStore {
         &self,
         sandbox: &Sandbox,
         ctx: &OperationContext,
+        warm_receiver_fence: Option<u64>,
         at: &str,
         session: &mut ClientSession,
     ) -> Result<(), AdmissionError> {
@@ -38,7 +39,7 @@ impl MongoSandboxStore {
             .map_err(domain)?
             .ok_or_else(conflict)?;
         let owned = record.ownership.as_mut().ok_or_else(conflict)?;
-        let expected_fence = match owned.warm_receiver_fence {
+        let expected_fence = match warm_receiver_fence {
             Some(fence) => fence.checked_add(1).ok_or_else(conflict)?,
             None => 1,
         };

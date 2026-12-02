@@ -291,7 +291,6 @@ fn settled_claimed_record(p: NativePreparedPlan) -> Record {
         workspace,
         agent_content,
         agent: None,
-        warm_receiver_fence: None,
     });
     record
 }

@@ -1,5 +1,5 @@
 //! Only the exact claimed lifecycle may adopt its reserved identities/session.
-use super::{document, model::Record, read, unavailable};
+use super::{document, model::Record, unavailable};
 use crate::sandbox::worker::native_create::{CreateStartup, PreparedCreateLineage};
 use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
@@ -28,7 +28,8 @@ impl MongoSandboxStore {
         };
         use layer2_core::resource_access::ResourceActor;
 
-        let mut record = read(&super::tests::settled_claimed_doc_for_sandbox(&parent)).unwrap();
+        let mut record =
+            super::read(&super::tests::settled_claimed_doc_for_sandbox(&parent)).unwrap();
         let ownership = record.ownership.as_mut().unwrap();
         ownership.owner.clone_from(&parent.owner);
         let database = self.client.database(&self.sandboxes.namespace().db);
@@ -161,7 +162,6 @@ fn prepared_create_lineage(record: Record) -> Result<PreparedCreateLineage, Sand
         ownership_operation: owned.operation_id,
         workspace_profile: owned.workspace,
         agent_profile: owned.agent.ok_or(SandboxStoreError::Conflict)?,
-        warm_receiver_fence: owned.warm_receiver_fence,
     })
 }
 
@@ -232,6 +232,16 @@ pub(super) async fn claimed_transaction(
     sandbox: &Sandbox,
     session: &mut ClientSession,
 ) -> Result<Option<Record>, HelperError> {
+    Ok(claimed_with_workspace_fence(store, sandbox, session)
+        .await?
+        .map(|(record, _)| record))
+}
+
+async fn claimed_with_workspace_fence(
+    store: &MongoSandboxStore,
+    sandbox: &Sandbox,
+    session: &mut ClientSession,
+) -> Result<Option<(Record, Option<u64>)>, HelperError> {
     let Some(value) = store
         .native_prepared
         .find_one(doc! {"_id":sandbox.id.as_str(),"state":"claimed"})
@@ -241,7 +251,7 @@ pub(super) async fn claimed_transaction(
     else {
         return Ok(None);
     };
-    let record = read(&value)?;
+    let (record, proof) = super::read_with_workspace_proof(&value)?;
     let owned = record
         .ownership
         .as_ref()
@@ -257,7 +267,8 @@ pub(super) async fn claimed_transaction(
     {
         return Ok(None);
     }
-    Ok(Some(record))
+    let workspace_fence = proof.and_then(|proof| proof.initialization_fence());
+    Ok(Some((record, workspace_fence)))
 }
 
 pub(super) fn same_runtime(record: &Record, sandbox: &Sandbox) -> bool {

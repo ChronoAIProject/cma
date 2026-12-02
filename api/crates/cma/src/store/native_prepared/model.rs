@@ -230,8 +230,6 @@ pub(super) struct Ownership {
     pub workspace: WorkspaceProfileSnapshot,
     pub agent_content: AgentProfileContent,
     pub agent: Option<AgentProfileSnapshot>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub warm_receiver_fence: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
