@@ -436,6 +436,58 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn workspace_removal_requires_historical_deleted_agent_worktree() {
+    let (client, name) = database("workspace_historical_delete").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let parent = sandbox("sbx_historical_delete");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let workspace = ready_workspace(&parent, "wks_atomic", "project");
+    store.create_workspace(workspace.clone()).await.unwrap();
+    let (mut worktree, mut agent) = worktree_and_agent(&parent.id);
+    let at = rfc3339_at(SystemTime::now());
+    agent.status = AgentStatus::Deleted;
+    agent.deleted_at = Some(at.clone());
+    worktree.status = WorktreeStatus::Removed;
+    store.create_agent(agent.clone()).await.unwrap();
+    for kind in [
+        AgentLogKind::Created {
+            workspace_id: workspace.id.clone(),
+            worktree_id: worktree.id.clone(),
+        },
+        AgentLogKind::Deleted,
+    ] {
+        store
+            .append_agent_log(&agent.id, at.clone(), kind)
+            .await
+            .unwrap();
+    }
+    let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert_eq!(
+        store
+            .begin_workspace_removal(&workspace.id, &workspace.owner, at.clone())
+            .await,
+        Err(SandboxStoreError::Conflict),
+    );
+    assert_eq!(
+        store.get_workspace(&workspace.id).await.unwrap(),
+        Some(workspace.clone())
+    );
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        events
+    );
+
+    store.create_worktree(worktree).await.unwrap();
+    let removal = store
+        .begin_workspace_removal(&workspace.id, &workspace.owner, at)
+        .await
+        .unwrap();
+    assert_eq!(removal.status, WorkspaceStatus::Removing);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn c2_workspace_mid_remove_recreate_survives_tombstone() {
     use crate::store::workspace_removal::TombstoneParent;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};

@@ -27,7 +27,7 @@ pub(super) fn qualified_child_delete(
 
     // Predecessor Delete used the ordinary Agent work lease. A top-level
     // operation envelope, including a retained fence, requires numbered finality.
-    (worktree.is_none() || removed_tree)
+    removed_tree
         && child
             .deleted_at
             .as_deref()
