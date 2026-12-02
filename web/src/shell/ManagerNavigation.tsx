@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { SidebarContext } from './sidebarContext';
 import {
   useContext,
@@ -423,9 +424,11 @@ function ViewerNavigation({
         }}
       />
       {filters.unavailable ? (
-        <p className="resource-tree__notice" role="status">
-          Filters apply now but cannot be remembered after refresh.
-        </p>
+        <AsyncStatus
+          className="resource-tree__notice"
+          kind="complete"
+          message="Filters apply now but cannot be remembered after refresh."
+        />
       ) : null}
       {view === 'sandbox' && !sidebar?.collapsed ? deletionNotice : null}
       <div

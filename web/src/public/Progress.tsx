@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useEffect, useState } from 'react';
 import type { Launch, TriggerPreview } from '@cma/client';
@@ -160,7 +161,9 @@ export function Progress({
               {failureRemediation(record.failure.code)}
             </Alert>
             <Presence>
-              {copyStatus === undefined ? null : <p role="status">{copyStatus}</p>}
+              {copyStatus === undefined ? null : (
+                <AsyncStatus kind="complete" message={copyStatus} />
+              )}
             </Presence>
           </div>
         )}

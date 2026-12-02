@@ -268,9 +268,9 @@ it('shows a storage failure notice and still filters immediately', async () => {
   const user = userEvent.setup();
   await environments(user);
   await chooseOption(user, 'Sandbox status filter', 'Installing');
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Filters apply now but cannot be remembered after refresh.',
-  );
+  const message = 'Filters apply now but cannot be remembered after refresh.';
+  expect(screen.getByText(message)).toBeVisible();
+  expect(await screen.findByRole('img', { name: message })).toBeInTheDocument();
   expect(
     screen
       .getByRole('tree', { name: 'Installing sandboxes' })

@@ -1,3 +1,4 @@
+import { AsyncStatus } from './ui/AsyncStatus';
 import { Suspense, useContext, useState } from 'react';
 import { useCmaClient, useCreationClient, useProfileViewsClient } from './api/context';
 import type { User } from './auth/types';
@@ -48,8 +49,8 @@ export function BotManagement({
       />
     );
   const loading = (
-    <section className="console__empty" role="status">
-      Loading Bots
+    <section className="console__empty">
+      <AsyncStatus as="span" kind="loading" message="Loading Bots" />
     </section>
   );
   return (
