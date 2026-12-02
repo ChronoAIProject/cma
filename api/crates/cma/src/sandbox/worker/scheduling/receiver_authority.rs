@@ -1,19 +1,24 @@
 use std::future::Future;
+use std::sync::Arc;
 
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
 use layer3_adapter::hosted::with_acknowledged_sandbox_owner;
+use layer3_adapter::wire::v4::RuntimeIdentity;
+use layer3_adapter::RuntimeHandle;
 use tokio::time::{sleep_until, Instant};
 
 use super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::agent_manager::takeover::SandboxOperationAuthority;
+use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 use crate::sandbox::worker::execution::{persisted_sandbox_status, SandboxOperationEffects};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
+use crate::sandbox::worker::SandboxReceiverCustody;
+use crate::store::MongoSandboxStore;
 
 fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAuthority) -> bool {
     match authority {
@@ -44,15 +49,110 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
 
 pub(in crate::sandbox::worker) struct SandboxDispatchAuthority {
     receiver: SandboxOperationAuthority,
+    scope: ReceiverScope,
+}
+
+#[derive(Clone)]
+struct ReceiverScope {
     routing: DispatchRouting,
     candidate: ScopedCandidate<SandboxId>,
+    store: Arc<MongoSandboxStore>,
+    custody: Arc<dyn SandboxReceiverCustody>,
+}
+
+tokio::task_local! {
+    static RECEIVER_SCOPE: ReceiverScope;
+}
+
+impl ReceiverScope {
+    fn accepts_placement(&self) -> bool {
+        placement_accepts(&self.routing, &self.candidate)
+    }
+
+    async fn confirm_receiver(
+        &self,
+        claim: &OperationContext,
+        handle: &RuntimeHandle,
+        identity: &RuntimeIdentity,
+    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
+        let Some(view) = self.routing.snapshot(Instant::now()) else {
+            return Ok(None);
+        };
+        let Some(scope) = view
+            .work_scope()
+            .filter(|scope| scope.accepts(&self.candidate))
+        else {
+            return Ok(None);
+        };
+        if claim.sandbox_id != self.candidate.id
+            || claim.lease.owner_member != scope.member_instance_id
+        {
+            return Ok(None);
+        }
+        let Some(committed) = self
+            .store
+            .read_admitted_sandbox_operation(&claim.sandbox_id, self.candidate.shard_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let mut expected = claim.clone();
+        expected.lease.lease_until_ms = committed.lease.lease_until_ms;
+        if committed != expected || !self.accepts_placement() {
+            return Ok(None);
+        }
+        let Some(authority) = self.custody.confirm_operation(&scope, &committed).await? else {
+            return Ok(None);
+        };
+        if !authorizes_operation(&committed, &authority) {
+            return Ok(None);
+        }
+        let SandboxOperationAuthority::Receiver(receiver) = authority else {
+            return Ok(None);
+        };
+        if receiver.handle != *handle || receiver.acknowledgement.owner.runtime != *identity {
+            return Ok(None);
+        }
+        let status = persisted_sandbox_status(committed.lease.op_kind)?;
+        let phases = self.store.sandbox_phases(status.as_str());
+        let valid = matches!(
+            phases.confirm_claim(&committed).await?,
+            Confirmed::Applied(()) | Confirmed::Replayed(())
+        ) && self.accepts_placement();
+        Ok(valid.then_some(receiver))
+    }
+}
+
+/// Obtain current authority for a known boot immediately before a slotless send.
+/// Provisioning can replace the boot during the enclosing operation.
+pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
+    claim: &OperationContext,
+    handle: &RuntimeHandle,
+    identity: &RuntimeIdentity,
+    effect: F,
+) -> Result<Option<F::Output>, SandboxStoreError> {
+    let Ok(scope) = RECEIVER_SCOPE.try_with(Clone::clone) else {
+        #[cfg(test)]
+        return Ok(Some(effect.await));
+        #[cfg(not(test))]
+        return Ok(None);
+    };
+    let Some(receiver) = scope.confirm_receiver(claim, handle, identity).await? else {
+        return Ok(None);
+    };
+    Ok(run_until(
+        receiver.valid_until,
+        with_acknowledged_sandbox_owner(handle, &receiver.acknowledgement, effect),
+    )
+    .await)
 }
 
 impl SandboxDispatchAuthority {
     pub(in crate::sandbox::worker) async fn run<F: Future>(&self, effect: F) -> Option<F::Output> {
-        if !placement_accepts(&self.routing, &self.candidate) {
+        if !self.scope.accepts_placement() {
             return None;
         }
+        let effect = RECEIVER_SCOPE.scope(self.scope.clone(), effect);
         match &self.receiver {
             SandboxOperationAuthority::Receiver(receiver) => {
                 let effect = with_acknowledged_sandbox_owner(
@@ -176,8 +276,12 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 context: claim,
                 authority: Some(SandboxDispatchAuthority {
                     receiver: authority,
-                    routing: routing.clone(),
-                    candidate: candidate.clone(),
+                    scope: ReceiverScope {
+                        routing: routing.clone(),
+                        candidate: candidate.clone(),
+                        store: self.store.clone(),
+                        custody: self.custody.clone(),
+                    },
                 }),
             }),
         )
