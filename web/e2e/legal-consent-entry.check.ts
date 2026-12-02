@@ -169,6 +169,10 @@ async function verifyConsentEntries(
     expect(acceptance).toBeUndefined();
 
     await page.keyboard.press('Shift+Tab');
+    await expect(privacy).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(review.getByRole('button', { name: 'Sign out' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(accept).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(review.getByRole('alert')).toContainText('These terms have been updated.');
