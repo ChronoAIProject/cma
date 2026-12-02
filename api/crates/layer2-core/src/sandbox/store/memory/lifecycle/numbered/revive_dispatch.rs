@@ -53,9 +53,17 @@ impl InMemorySandboxStore {
             || Some(permit.generation) != source.provision_generation
             || permit.operation_id != resume_key.as_str()
             || permit.controller_uid.is_empty()
+            || current
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.receipt.as_ref())
+                .and_then(|receipt| receipt.native_authority.as_ref())
+                .is_some_and(|authority| authority.sandbox_uid != permit.controller_uid)
             || permit.resource_version.is_empty()
             || receiver.sandbox_id != current.id.as_str()
             || receiver.generation != current.lifecycle.runtime_generation_high_water
+            || receiver.generation <= home.source_generation
             || receiver.home_identity != home.home_identity
             || source.boot_id.as_ref() == Some(&receiver.boot_id)
             || !lower_hex(&receiver.boot_id, 32)
