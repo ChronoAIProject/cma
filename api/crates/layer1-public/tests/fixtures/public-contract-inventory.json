@@ -3648,6 +3648,7 @@
       "source": "api/crates/layer1-public/src/rest/answer_deliverables.rs# Explicit selected-resource descriptors and completed-answer deliveries retain independent resource authority, revision/hash identity, opaque downloads and named refusals. Shared cases replay the real composition for documents, artifacts and mounted-home files.",
       "required_problems": [
         "agent_not_found",
+        "answer_preparation_required",
         "deliverable_not_found",
         "invalid_deliverable_reference",
         "not_authenticated"
@@ -3666,6 +3667,7 @@
       "source": "api/crates/layer1-public/src/rest/answer_deliverables.rs# Explicit selected-resource descriptors and completed-answer deliveries retain independent resource authority, revision/hash identity, opaque downloads and named refusals. Shared cases replay the real composition for documents, artifacts and mounted-home files.",
       "required_problems": [
         "agent_not_found",
+        "answer_preparation_required",
         "deliverable_changed",
         "deliverable_unavailable",
         "document_not_found",
