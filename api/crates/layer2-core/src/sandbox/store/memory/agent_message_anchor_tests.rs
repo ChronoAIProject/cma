@@ -1,4 +1,27 @@
 use super::*;
+use crate::sandbox::store::InMemorySandboxStore;
+use crate::SandboxId;
+
+impl InMemorySandboxStore {
+    /// Rehydrate historical capture debt at an admission race boundary.
+    pub(in crate::sandbox) fn load_historical_capture_for_test(
+        &self,
+        id: &SandboxId,
+        expected_revision: u64,
+        at: &str,
+    ) -> Result<(), SandboxStoreError> {
+        let mut state = self.lock();
+        let sandbox = state
+            .sandboxes
+            .get_mut(id)
+            .ok_or(SandboxStoreError::NotFound)?;
+        if sandbox.revision != expected_revision {
+            return Err(SandboxStoreError::Conflict);
+        }
+        crate::sandbox::checkpoint_capture::seed_historical_capture(sandbox, at);
+        Ok(())
+    }
+}
 
 async fn publish_legacy_connection(
     store: &super::super::super::InMemorySandboxStore,
