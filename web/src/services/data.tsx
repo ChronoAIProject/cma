@@ -1,10 +1,11 @@
 import { useRef, useState, type Ref } from 'react';
+import { useServiceWrite } from '../data/services/write';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { SkeletonRows } from '../ui/Skeleton';
 import { Input } from '../ui/Input';
-import { ServiceError, serviceRequest, type Denied, type Service } from './client';
+import { ServiceError, type Denied, type Service } from './client';
 export type { Page } from '../data/services/catalogue';
 export { useServiceCatalogue as usePage } from '../data/services/catalogue';
 export function PageStatus({
@@ -76,25 +77,18 @@ export function WriteForm({
   readonly method?: string;
   readonly revision?: number;
 }) {
-  const [pending, setPending] = useState<{ key: string; body: string }>();
-  const [busy, setBusy] = useState(false);
+  const [requestToRetry, setRequestToRetry] = useState<{ key: string; body: string }>();
   const [error, setError] = useState<string>();
   const submitting = useRef(false);
+  const { run, isPending: busy } = useServiceWrite(service, path, method, revision);
   async function send(request: { key: string; body: string }) {
     try {
-      await serviceRequest(service, path, {
-        method,
-        body: request.body,
-        headers: {
-          'Idempotency-Key': request.key,
-          ...(revision === undefined ? {} : { 'If-Match': String(revision) }),
-        },
-      });
-      setPending(undefined);
+      await run(request.body, request.key);
+      setRequestToRetry(undefined);
       onDone();
     } catch (e) {
       if (e instanceof ServiceError && e.status >= 400 && e.status < 500) {
-        setPending(undefined);
+        setRequestToRetry(undefined);
         if ([401, 403].includes(e.status)) denied(e.status);
       }
       setError(e instanceof Error ? e.message : 'The outcome is unknown. Retry this request.');
@@ -107,18 +101,16 @@ export function WriteForm({
         event.preventDefault();
         if (submitting.current) return;
         submitting.current = true;
-        setBusy(true);
         setError(undefined);
         try {
-          const request = pending ?? {
+          const request = requestToRetry ?? {
             key: crypto.randomUUID(),
             body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))),
           };
-          setPending(request);
+          setRequestToRetry(request);
           await send(request);
         } finally {
           submitting.current = false;
-          setBusy(false);
         }
       }}
     >
@@ -131,7 +123,7 @@ export function WriteForm({
               defaultValue={field.initial ?? ''}
               required={field.required}
               maxLength={field.maxLength}
-              disabled={busy || pending !== undefined}
+              disabled={busy || requestToRetry !== undefined}
             />
           ) : (
             <Input
@@ -141,7 +133,7 @@ export function WriteForm({
               required={field.required}
               pattern={field.pattern}
               maxLength={field.maxLength}
-              disabled={busy || pending !== undefined}
+              disabled={busy || requestToRetry !== undefined}
             />
           )}
         </label>
@@ -149,12 +141,12 @@ export function WriteForm({
       {error ? (
         <p role="alert">
           {error}
-          {pending ? ' The outcome is unconfirmed. Retry sends the same request.' : ''}
+          {requestToRetry ? ' The outcome is unconfirmed. Retry sends the same request.' : ''}
         </p>
       ) : null}
       <div>
         <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? 'Submitting…' : pending ? 'Retry same request' : label}
+          {busy ? 'Submitting…' : requestToRetry ? 'Retry same request' : label}
         </Button>
       </div>
     </form>
