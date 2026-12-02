@@ -418,18 +418,10 @@
         }
       },
       "response": {
-        "status": 409,
-        "headers": {
-          "content-type": "application/problem+json"
-        },
-        "body": {
-          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/agent-not-ready",
-          "title": "agent not ready",
-          "status": 409,
-          "detail": "The agent is not ready for this operation.",
-          "code": "agent_not_ready"
-        },
-        "bodyKind": "json"
+        "status": 202,
+        "headers": {},
+        "body": null,
+        "bodyKind": "empty"
       },
       "captures": {}
     },

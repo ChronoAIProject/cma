@@ -100,7 +100,28 @@ pub(super) async fn read_startup_witness(
     }) else {
         return Ok(StartupOutcome::Unresolved);
     };
-    if logs != super::prepared_replay::ready_logs(&claim.agent, proof, &logs[0].appended_at)?
+    let claimed_head = claim.agent.conversation.last_seq;
+    // Receipts written before the source head was recorded use the claim head.
+    let source_head = match (
+        witness.get("claim_log_head"),
+        witness.get("source_log_head"),
+    ) {
+        (None, None) => claimed_head,
+        (Some(Bson::Int64(claim_head)), Some(Bson::Int64(source_head)))
+            if u64::try_from(*claim_head).ok() == Some(claimed_head)
+                && source_head >= claim_head =>
+        {
+            u64::try_from(*source_head).map_err(invalid_startup)?
+        }
+        _ => return Ok(StartupOutcome::Unresolved),
+    };
+    if logs
+        != super::prepared_replay::ready_logs(
+            &claim.agent.id,
+            source_head,
+            proof,
+            &logs[0].appended_at,
+        )?
         || current.conversation.last_seq < logs[1].seq
     {
         return Ok(StartupOutcome::Unresolved);
