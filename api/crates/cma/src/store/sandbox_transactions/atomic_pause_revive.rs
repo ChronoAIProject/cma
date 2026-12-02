@@ -3,7 +3,7 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase, SandboxStatus};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause, Worktree};
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
@@ -170,9 +170,9 @@ pub(in crate::store) enum RetainedAgentPublication<'a> {
     PauseAdmission,
     PauseCancellation,
     UpdateAdmission,
-    Revive(Option<&'a Document>),
-    UpdateTarget(Option<&'a Document>),
-    UpdateRollback(Option<&'a Document>),
+    Revive(Option<&'a Document>, &'a str, Option<&'a ActiveOpLease>),
+    UpdateTarget(Option<&'a Document>, &'a str),
+    UpdateRollback(Option<&'a Document>, &'a str),
 }
 
 impl<'a> RetainedAgentPublication<'a> {
@@ -181,20 +181,35 @@ impl<'a> RetainedAgentPublication<'a> {
             Self::PauseAdmission => "pause.park_agent",
             Self::PauseCancellation => "pause.restore_agent",
             Self::UpdateAdmission => "update.park_agent",
-            Self::Revive(_) => "revive.publish_agent",
-            Self::UpdateTarget(_) => "update.publish_target_agent",
-            Self::UpdateRollback(_) => "update.publish_rollback_agent",
+            Self::Revive(..) => "revive.publish_agent",
+            Self::UpdateTarget(..) => "update.publish_target_agent",
+            Self::UpdateRollback(..) => "update.publish_rollback_agent",
         }
     }
 
     fn attachment(self) -> Option<Option<&'a Document>> {
         match self {
             Self::PauseAdmission | Self::PauseCancellation | Self::UpdateAdmission => None,
-            Self::Revive(attachment)
-            | Self::UpdateTarget(attachment)
-            | Self::UpdateRollback(attachment) => Some(attachment),
+            Self::Revive(attachment, ..)
+            | Self::UpdateTarget(attachment, _)
+            | Self::UpdateRollback(attachment, _) => Some(attachment),
         }
     }
+}
+
+// The previous Paused parent identifies the operation that parked its child.
+// Capture this before replacing the parent's lease with Op 7.
+fn revive_predecessor(source: &Sandbox) -> Result<Bson, ApplyError> {
+    let predecessor = source.operation_lease().filter(|previous| {
+        source.status == SandboxStatus::Paused
+            && matches!(
+                previous.op_kind,
+                MajorOpKind::PauseSandbox
+                    | MajorOpKind::ReviveSandbox
+                    | MajorOpKind::UpdateSandboxImage
+            )
+    });
+    bson::serialize_to_bson(&predecessor).map_err(|error| corrupt(error.to_string()))
 }
 
 fn command_apply_error(error: crate::store::agent_commands::ApplyError) -> ApplyError {
