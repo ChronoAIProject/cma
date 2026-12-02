@@ -32,6 +32,7 @@ async fn due_reserved_native_status_rechecks_every_authority_and_protects_cleanu
                 let mut active = MongoSandboxStore::retained_pause_fixture_sandbox();
                 let now = SystemTime::now();
                 active.updated_at = rfc3339_at(now);
+                active.last_activity_at = active.updated_at.clone();
                 let native = fixture::NativeFixture::new(&mut active).await;
                 store.create_sandbox(active.clone()).await.unwrap();
                 let active = store.get_sandbox(&active.id).await.unwrap().unwrap();
