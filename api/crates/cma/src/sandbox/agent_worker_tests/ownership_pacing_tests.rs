@@ -89,6 +89,7 @@ async fn paced_discovery_and_stale_queue_preserve_unclaimed_work_and_healthy_pee
         let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         h.backend.record_receiver_observations();
         let agent = h.admit("paced-agent", vec![]).await;
+        let agent = h.stored(&agent.id).await;
         let healthy = h.admit("healthy-agent", vec![]).await;
         let now = SystemTime::now();
         let (worker, coordinator, _) = runner(&h, &agent, &[&healthy], enabled, true).await;
@@ -270,8 +271,19 @@ async fn failed_agent_handoff_records_cleanup_debt_without_replaying_terminal_wo
         let mutations_before = receiver.mutations().len();
         let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
         let initial = attempt.terminated(false);
+        // Numbered dispatch only runs this handoff after work has completed.
+        // Exercise that same terminal completion boundary with the refusal
+        // active, without reissuing an already-settled StartAgent operation.
+        let authority = coordinator
+            .acquire_target(&AgentPlacementTarget {
+                agent_id: agent.id.clone(),
+                sandbox_id: agent.sandbox_id.clone(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
         let failure = worker
-            .run_scheduled_observed(&agent.id, h.now, &attempt)
+            .finish_ownership_attempt(&agent.id, &coordinator, &authority, &attempt)
             .await
             .unwrap_err();
         assert_eq!(failure.observation.origin, Origin::Handoff);

@@ -3,7 +3,7 @@ use super::*;
 use layer2_core::sandbox::AgentStatus;
 
 impl AgentWorker {
-    pub(super) async fn finish_ownership_attempt(
+    pub(in crate::sandbox) async fn finish_ownership_attempt(
         &self,
         id: &AgentId,
         coordinator: &layer2_core::agent_ownership::OwnershipCoordinator,
