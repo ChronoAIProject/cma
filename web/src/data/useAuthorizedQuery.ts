@@ -6,7 +6,7 @@ import {
   type QueryClient,
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import type { AuthorizedRead, AuthorizedValue } from '../resources/useAuthorizedRead';
+import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { observeAuthority, type Observation } from './authorizedObservation';
 import { retryFloor } from './authorizedRetry';
 import { useQuerySession } from './queryIdentity';

@@ -1,6 +1,7 @@
 import { Picker } from '../ui/Picker';
 import { Presence } from '../ui/Presence';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { usePublisherPages, usePublisherRead } from '../data/publisherReads';
 import type { TriggerDocument } from '@cma/client';
 import type { AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
@@ -37,14 +38,13 @@ export function TriggerPublisherPage({
   readonly view?: 'wizard' | 'embed';
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [items, setItems] = useState<readonly TriggerDocument[]>([]);
-  const [next, setNext] = useState<string>();
-  const [listLoading, setListLoading] = useState(true);
-  const [listFailure, setListFailure] = useState(false);
   const [readResult, setReadResult] = useState<{
     readonly key: string;
-    readonly document?: TriggerDocument;
-    readonly failure?: boolean;
+    readonly document: TriggerDocument;
+  }>();
+  const [edits, setEdits] = useState<{
+    readonly key: string;
+    readonly items: readonly TriggerDocument[];
   }>();
   const [reload, setReload] = useState(0);
   const [listReload, setListReload] = useState(0);
@@ -52,55 +52,40 @@ export function TriggerPublisherPage({
   const discard = useRef<(() => void) | undefined>(undefined);
   const [initialStep, setInitialStep] = useState(0);
   const [locked, setLocked] = useState(false);
-  const pagination = useRef<AbortController | undefined>(undefined);
-  const requestKey = `${triggerId ?? 'new'}:${String(reload)}`;
-  const document = readResult?.key === requestKey ? readResult.document : undefined;
-  const loading = triggerId !== undefined && readResult?.key !== requestKey;
-  const failure = readResult?.key === requestKey && readResult.failure === true;
-  useEffect(() => {
-    const request = new AbortController();
-    void client.triggers
-      .list({ signal: request.signal })
-      .then((page) => {
-        if (!request.signal.aborted) {
-          setItems(page.items);
-          setNext(page.next);
-          setListLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!request.signal.aborted) {
-          setListFailure(true);
-          setListLoading(false);
-        }
-      });
-    return () => {
-      request.abort();
-      pagination.current?.abort();
-    };
-  }, [client, listReload]);
-  useEffect(() => {
-    const request = new AbortController();
-    if (triggerId === undefined) {
-      return () => request.abort();
-    }
-    void client.triggers
-      .read(triggerId, { signal: request.signal })
-      .then((value) => {
-        if (!request.signal.aborted) {
-          setReadResult({ key: requestKey, document: value });
-        }
-      })
-      .catch(() => {
-        if (!request.signal.aborted) {
-          setReadResult({ key: requestKey, failure: true });
-        }
-      });
-    return () => request.abort();
-  }, [client, triggerId, requestKey]);
+  const detail = usePublisherRead(
+    client,
+    ['detail', owner, triggerId ?? null, reload],
+    triggerId === undefined ? undefined : (signal) => client.triggers.read(triggerId, { signal }),
+  );
+  const list = usePublisherPages(
+    client,
+    ['list', owner, listReload],
+    (cursor, signal) => client.triggers.list({ cursor, signal }),
+    (item) => item.id,
+  );
+  const requestKey = JSON.stringify([detail.authorityKey, owner, triggerId, reload]);
+  const listKey = JSON.stringify([detail.authorityKey, owner, listReload]);
+  const localItems = detail.active && edits?.key === listKey ? edits.items : [];
+  const items = [
+    ...localItems,
+    ...list.items.filter((item) => !localItems.some((edit) => edit.id === item.id)),
+  ];
+  const document =
+    detail.active && readResult?.key === requestKey ? readResult.document : detail.data;
+  const loading =
+    !detail.active || (triggerId !== undefined && document === undefined && !detail.failed);
+  const listLoading = list.loading;
+  const listFailure = list.failed;
+  const failure = document === undefined && detail.failed;
   const updateDocument = (value: TriggerDocument) => {
     setReadResult({ key: requestKey, document: value });
-    setItems((current) => [value, ...current.filter((item) => item.id !== value.id)]);
+    setEdits((previous) => ({
+      key: listKey,
+      items: [
+        value,
+        ...(previous?.key === listKey ? previous.items.filter((item) => item.id !== value.id) : []),
+      ],
+    }));
   };
   const navigate = (id: string) => {
     if (locked) return;
@@ -116,27 +101,6 @@ export function TriggerPublisherPage({
             triggerId: id,
           },
     );
-  };
-  const more = async () => {
-    if (next === undefined || listLoading) return;
-    const cursor = next;
-    const request = new AbortController();
-    pagination.current = request;
-    setListLoading(true);
-    try {
-      const page = await client.triggers.list({ cursor, signal: request.signal });
-      if (request.signal.aborted) return;
-      if (page.next === cursor) throw new Error('Pagination did not advance.');
-      setItems((current) => [
-        ...current,
-        ...page.items.filter((item) => !current.some((old) => old.id === item.id)),
-      ]);
-      setNext(page.next);
-    } catch {
-      if (!request.signal.aborted) setListFailure(true);
-    } finally {
-      if (!request.signal.aborted) setListLoading(false);
-    }
   };
   const selectedId = document?.id ?? triggerId ?? '';
   const selected = items.find((item) => item.id === selectedId) ?? document;
@@ -240,11 +204,7 @@ export function TriggerPublisherPage({
                   <Button
                     icon={<IconRefreshOutline16 />}
                     disabled={listLoading}
-                    onClick={() => {
-                      setListLoading(true);
-                      setListFailure(false);
-                      setListReload((value) => value + 1);
-                    }}
+                    onClick={() => setListReload((value) => value + 1)}
                   >
                     Try again
                   </Button>
@@ -254,8 +214,8 @@ export function TriggerPublisherPage({
               </Alert>
             ) : null}
           </Presence>
-          {next === undefined ? null : (
-            <Button disabled={listLoading} onClick={() => void more()}>
+          {!list.hasMore ? null : (
+            <Button disabled={listLoading} onClick={() => void list.more()}>
               Load more
             </Button>
           )}

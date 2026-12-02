@@ -1,4 +1,5 @@
 import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusTarget } from '../../ui/focus';
 import { memo, useEffect, useRef } from 'react';
 import type { ToolCall } from '../model';
 import { toolTimingLabel } from '../toolTiming';
@@ -54,7 +55,7 @@ export const OperationOutput = memo(function OperationOutput({
             align();
           });
     observer?.observe(scrollport);
-    block.focus({ preventScroll: true });
+    focusTarget(block, { preventScroll: true });
     applied.current = selected;
     for (const previous of root.current.querySelectorAll('[data-highlighted]'))
       previous.removeAttribute('data-highlighted');

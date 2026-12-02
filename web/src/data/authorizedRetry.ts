@@ -47,8 +47,10 @@ export function clearAuthorizedRetries(client: QueryClient) {
 
 export async function waitForRetryFloor(client: QueryClient, scope: string, signal: AbortSignal) {
   signal.throwIfAborted();
-  const delay = (retryFloor(client, scope)?.retryAt ?? 0) - Date.now();
-  if (delay <= 0) return;
+  // Return the floor that governed the wait so settlement cannot clear a concurrent update.
+  const observed = retryFloor(client, scope);
+  const delay = (observed?.retryAt ?? 0) - Date.now();
+  if (delay <= 0) return observed;
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', abort);
@@ -78,4 +80,5 @@ export async function waitForRetryFloor(client: QueryClient, scope: string, sign
     });
     signal.throwIfAborted();
   }
+  return observed;
 }

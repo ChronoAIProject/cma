@@ -9,6 +9,7 @@ import {
 } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusTarget } from '../../ui/focus';
 import { useCommand } from '../../data/command';
 import {
   browserControlConnected,
@@ -389,7 +390,7 @@ export function BrowserControl({
           if (!(event.target instanceof HTMLImageElement) || !canInput) return;
           const rectangle = event.target.getBoundingClientRect();
           if (!rectangle.width || !rectangle.height) return;
-          event.currentTarget.focus();
+          focusTarget(event.currentTarget);
           void enqueue({
             kind: 'click',
             x: Math.floor(((event.clientX - rectangle.left) * 1280) / rectangle.width),

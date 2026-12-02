@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { ConnectionTarget, GitHubScopeRequest } from './client';
 import { useGithubConnectionReport } from './useGithubConnectionReport';
 
@@ -30,7 +31,12 @@ export function GitHubScopeAssessment({
   readonly scope: GitHubScopeRequest;
 }) {
   const { report } = useGithubConnectionReport(owner, target, scope);
-  if (report.kind === 'loading') return <p role="status">Checking GitHub permissions…</p>;
+  if (report.kind === 'loading')
+    return (
+      <AsyncStatus as="p" live="polite">
+        Checking GitHub permissions…
+      </AsyncStatus>
+    );
   const assessment =
     report.source === 'projection' && report.canPreview ? report.assessment : undefined;
   if (
@@ -38,9 +44,13 @@ export function GitHubScopeAssessment({
     assessment.connection_id !== scope.github_connection_id ||
     assessment.operation !== scope.github_operation
   )
-    return <p role="status">GitHub permissions could not be checked for this connection.</p>;
+    return (
+      <AsyncStatus as="p" live="polite">
+        GitHub permissions could not be checked for this connection.
+      </AsyncStatus>
+    );
   return (
-    <div role="status">
+    <AsyncStatus as="div" live="polite">
       <p>{scopeLabels[assessment.scope_status]}</p>
       {assessment.accepted_scope_sets.length > 0 ? (
         <p>
@@ -50,6 +60,6 @@ export function GitHubScopeAssessment({
       ) : null}
       <p>Repository access · {resourceLabels[assessment.repository_status]}</p>
       <p>Ref access · {resourceLabels[assessment.reference_status]}</p>
-    </div>
+    </AsyncStatus>
   );
 }
