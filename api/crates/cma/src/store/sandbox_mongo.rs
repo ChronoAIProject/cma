@@ -342,6 +342,16 @@ impl MongoSandboxStore {
         let bindings = super::bindings::BindingCollections::open(&database, observer).await?;
         let mut store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
         store.startup_document_containment = startup_document_containment;
+        store.prepare_indexes_and_settings(initial_settings).await?;
+        tracing::info!(database = name, "sandbox-model Mongo store ready");
+        Ok(store)
+    }
+
+    pub(super) async fn prepare_indexes_and_settings(
+        &self,
+        initial_settings: super::settings_defaults::InitialSettings,
+    ) -> Result<(), StoreError> {
+        let store = self;
         super::budget::initialize_settings(&store, initial_settings).await?;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;
@@ -374,8 +384,7 @@ impl MongoSandboxStore {
         super::checkpoints::ensure_indexes(&store.checkpoints).await?;
         super::warm_sandboxes::ensure_indexes(&store.warm_sandboxes).await?;
         super::native_prepared::ensure_indexes(&store.native_prepared).await?;
-        tracing::info!(database = name, "sandbox-model Mongo store ready");
-        Ok(store.with_title_effect_custody(false))
+        Ok(())
     }
 }
 
