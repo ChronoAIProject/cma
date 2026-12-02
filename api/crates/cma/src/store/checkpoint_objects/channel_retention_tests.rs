@@ -11,7 +11,7 @@ async fn full_data_archive_hold_keeps_unconfirmed_uploads_and_refuses_purge() {
     let now = DateTime::now();
     let lease = ActiveOpLease::successor(
         parent.operation_lease(),
-        "fixture-archive-hold-retire".into(),
+        uuid::Uuid::new_v4().to_string(),
         MajorOpKind::RetireSandbox,
         "fixture-worker".into(),
         now.timestamp_millis(),
