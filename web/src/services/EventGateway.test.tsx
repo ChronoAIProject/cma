@@ -191,7 +191,8 @@ it('puts channels in the sidebar and shows only the selected channel details', a
   expect(screen.queryByRole('heading', { name: 'Existing channel' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Modern channel' })).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await userEvent.click(await screen.findByRole('button', { name: /Channel: Modern channel/ }));
+  const details = within(screen.getByRole('region', { name: 'Modern channel details' }));
+  await userEvent.click(await details.findByRole('button', { name: /Channel: Modern channel/ }));
   expect(screen.getByRole('button', { name: 'Send test event' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
   expect(within(sidebar).getByRole('button', { name: /Modern channel/ })).toHaveAttribute(

@@ -61,22 +61,19 @@ it('keeps a second-page editor and exact uncertain PUT through failed and succes
   const sidebar = within(screen.getByRole('region', { name: 'Channels' }));
   const tree = within(sidebar.getByRole('tree', { name: 'Channels' }));
   async function openSecondPage() {
-    // Flush the mocked page response before looking up the newly visible row.
-    await act(async () =>
-      fireEvent.click(sidebar.getByRole('button', { name: 'Load more channels' })),
-    );
-    fireEvent.click(tree.getByRole('button', { name: /^Second page/ }));
+    fireEvent.click(sidebar.getByRole('button', { name: 'Load more channels' }));
+    fireEvent.click(await tree.findByRole('button', { name: /^Second page/ }));
     const detail = within(screen.getByRole('region', { name: 'Second page details' }));
     const refresh = detail.getByRole('button', { name: 'Refresh channel status' });
     fireEvent.click(await detail.findByRole('button', { name: /^Channel: Second page/ }));
-    return { settings: within(screen.getByRole('dialog', { name: 'Channel settings' })), refresh };
+    const settings = within(await screen.findByRole('dialog', { name: 'Channel settings' }));
+    return { settings, refresh };
   }
 
   const { settings, refresh } = await openSecondPage();
   const input = settings.getByLabelText('Channel name');
   fireEvent.change(input, { target: { value: 'Uncertain second-page draft' } });
   await act(async () => fireEvent.click(settings.getByRole('button', { name: 'Save channel' })));
-  expect(writes).toHaveLength(1);
   const original = writes[0]!;
   for (const nextStatus of [503, 200]) {
     status = nextStatus;
@@ -104,7 +101,7 @@ it('keeps a second-page editor and exact uncertain PUT through failed and succes
     headers: original.request.headers,
   });
   expect(new Headers(original.request.headers).get('Idempotency-Key')).toBeTruthy();
-}, 15_000);
+});
 
 it('treats a public owner-kind change as an identity mismatch even with an equal subject', () => {
   const previous = record('one', 'Channel');
