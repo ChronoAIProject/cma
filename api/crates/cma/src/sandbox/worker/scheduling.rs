@@ -3,7 +3,6 @@ use super::execution::SandboxOperationEffects;
 use super::fenced_timeout::{ExecError, OperationContext, Outcome};
 use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::agent_manager::takeover::SandboxOperationAuthority;
 use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
 use crate::store::MongoSandboxStore;
 use futures_util::future::BoxFuture;
@@ -17,13 +16,14 @@ use tokio::sync::Mutex as AsyncMutex;
 mod credential_receiver;
 pub(super) mod receiver_authority;
 pub(super) use credential_receiver::RegisteredCredentialReceiver;
+use receiver_authority::SandboxDispatchAuthority;
 
 const SWEEP_PAGES: usize = 4;
 type SandboxDuePage = DuePage<SandboxId, (i64, SandboxId)>;
 
 pub(super) struct ScopedSandboxClaim {
     context: OperationContext,
-    authority: Option<SandboxOperationAuthority>,
+    authority: Option<SandboxDispatchAuthority>,
 }
 
 pub(super) struct SealedRetirements {

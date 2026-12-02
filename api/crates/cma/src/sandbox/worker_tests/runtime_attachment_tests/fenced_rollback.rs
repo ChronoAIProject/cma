@@ -170,7 +170,7 @@ fn fixture_receiver(claim: &OperationContext) -> SandboxOperationAuthority {
                 runtime: RuntimeIdentity {
                     sandbox_id: claim.sandbox_id.to_string(),
                     generation: claim.runtime_generation,
-                    home_identity: "fixture-home".into(),
+                    home_identity: "a".repeat(43),
                     boot_id: "fixture-boot".into(),
                 },
                 instance_id: claim.lease.owner_member.clone(),

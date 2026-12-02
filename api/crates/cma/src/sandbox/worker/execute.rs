@@ -1,9 +1,9 @@
+use super::scheduling::receiver_authority::SandboxDispatchAuthority;
 use super::{
     execution::{persisted_sandbox_status, SandboxOperationDispatcher, SandboxOperationEffects},
     fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome},
     SandboxWorker,
 };
-use crate::agent_manager::takeover::SandboxOperationAuthority;
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::OwnershipCoordinator;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -36,7 +36,7 @@ impl SandboxWorker {
         &self,
         store: &MongoSandboxStore,
         claimed: &OperationContext,
-        authority: Option<&SandboxOperationAuthority>,
+        authority: Option<&SandboxDispatchAuthority>,
         effects: &E,
     ) -> Result<Outcome, ExecError> {
         if claimed.lease.owner_member != self.config.holder {
