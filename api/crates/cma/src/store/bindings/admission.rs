@@ -1,7 +1,11 @@
 use super::*;
 use crate::store::agent_admission::helper_error::HelperError;
+use crate::store::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::binding::BindingAdmissionFence;
-use layer2_core::sandbox::store::{AgentAdmission, SandboxAdmission, WorkspaceAdmission};
+use layer2_core::sandbox::store::{
+    AgentAdmission, BindingSandboxRetirement, SandboxAdmission, WorkspaceAdmission,
+};
+use layer2_core::sandbox::Sandbox;
 use mongodb::ClientSession;
 
 impl BindingCollections {
@@ -136,5 +140,26 @@ impl BindingCollections {
         let fence = BindingAdmissionFence::environment(&binding);
         self.fence(&fence, session).await?;
         Ok(Some(false))
+    }
+}
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn fence_binding_retirement_in(
+        &self,
+        request: &BindingSandboxRetirement,
+        actual: &Sandbox,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        let binding = self
+            .bindings
+            .fence_transaction(&request.binding, session)
+            .await
+            .map_err(|error| match error {
+                HelperError::Domain(error) => ApplyError::Domain(error),
+                HelperError::Driver(error) => ApplyError::Driver(error),
+            })?;
+        request
+            .require_binding_authority(&binding, actual)
+            .map_err(ApplyError::Domain)
     }
 }
