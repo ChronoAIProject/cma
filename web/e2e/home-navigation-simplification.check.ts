@@ -176,7 +176,7 @@ for (const width of [1440, 390, 320]) {
       await sidebar.getByRole('button', { name: 'Environments', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Filter', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Sandbox status filter' }).click();
-      await page.getByRole('menuitemradio', { name: 'Paused', exact: true }).click();
+      await page.getByRole('option', { name: 'Paused', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Tasks', exact: true }).click();
       await navigation(page, false);
       await expect(
@@ -308,7 +308,7 @@ for (const width of [1440, 390, 320]) {
       await expect(sidebar.getByText('No other agents to show.')).toBeVisible();
       await sidebar.getByRole('button', { name: 'Filter', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Agent status filter' }).click();
-      await page.getByRole('menuitemradio', { name: 'Working', exact: true }).click();
+      await page.getByRole('option', { name: 'Working', exact: true }).click();
       await expect(sidebar.getByText('No agents match these filters.')).toBeVisible();
       await expect(group).toBeVisible();
       await sidebar.getByRole('button', { name: 'Show all', exact: true }).click();

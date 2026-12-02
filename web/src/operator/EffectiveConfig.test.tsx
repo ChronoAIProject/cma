@@ -54,7 +54,7 @@ describe('Effective configuration', () => {
     expect(within(table).getByText('9007199254740993')).toBeVisible();
     expect(within(table).getByText('Standalone override')).toBeVisible();
     expect(within(table).getByText('[REDACTED]')).toBeVisible();
-    expect(picker).toHaveFocus();
+    await waitFor(() => expect(picker).toHaveFocus());
   });
 
   it('keeps keyboard focus on refresh and clears rows when access is refused', async () => {

@@ -59,7 +59,7 @@ test('LOCAL selected Usage names survive Apply, reopen and exact URL recovery', 
   const dialog = page.getByRole('dialog', { name: 'Your usage' });
   await dialog.getByRole('button', { name: 'Sandbox: All my Sandboxes', exact: true }).click();
   await dialog.getByRole('button', { name: 'Choose sandbox', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Research Sandbox (sbx-1)', exact: true }).click();
+  await page.getByRole('option', { name: 'Research Sandbox (sbx-1)', exact: true }).click();
   const sandboxButton = dialog.getByRole('button', {
     name: 'Sandbox: Research Sandbox',
     exact: true,
@@ -72,7 +72,7 @@ test('LOCAL selected Usage names survive Apply, reopen and exact URL recovery', 
     .getByRole('button', { name: 'Agent: All Agents in this Sandbox', exact: true })
     .click();
   await dialog.getByRole('button', { name: 'Usage Agent', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: `${agentName} (agt_usage)`, exact: true }).click();
+  await page.getByRole('option', { name: `${agentName} (agt_usage)`, exact: true }).click();
   await expect(agentButton).toBeVisible();
   expect(new URL(page.url()).searchParams.has('agent')).toBe(false);
   metrics.pending = true;

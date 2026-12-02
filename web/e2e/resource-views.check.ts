@@ -142,7 +142,7 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
     }
   }
   await page.getByRole('button', { name: 'Creation origin' }).click();
-  await page.getByRole('menuitemradio', { name: 'Created manually', exact: true }).click();
+  await page.getByRole('option', { name: 'Created manually', exact: true }).click();
   await expect(
     page.getByText('No matches on this page. Continue to check the next page.'),
   ).toBeVisible();

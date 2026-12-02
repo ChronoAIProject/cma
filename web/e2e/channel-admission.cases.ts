@@ -131,9 +131,10 @@ async function readAdmission(page: Page, info: TestInfo, stage: string) {
   await expect(sender).toHaveValue('10001');
   await expect(admission.getByRole('textbox')).toHaveCount(1);
   await policy.click();
-  await expect(
-    page.getByRole('menuitemradio', { name: 'Allowed senders', exact: true }),
-  ).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('option', { name: 'Allowed senders', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await page.keyboard.press('Escape');
   writeFileSync(info.outputPath(`${stage}.png`), await admission.screenshot(), { mode: 0o600 });
   writeFileSync(info.outputPath(`${stage}.aria.yml`), await admission.ariaSnapshot(), {
@@ -230,7 +231,7 @@ export function registerChannelAdmissionCases() {
     const fixture = await savedChannel(page, baseURL!);
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: 'Admission policy', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Allowed senders', exact: true }).click();
+    await page.getByRole('option', { name: 'Allowed senders', exact: true }).click();
     await dialog.getByRole('button', { name: 'Add Allowed sender IDs', exact: true }).click();
     await dialog.getByLabel('Allowed sender IDs 1', { exact: true }).fill('10001');
     expect(fixture.writes).toHaveLength(0);
@@ -267,7 +268,7 @@ export function registerChannelAdmissionCases() {
     const dialog = page.getByRole('dialog');
     const readBack = [await readAdmission(page, info, 'before-rejection')];
     await dialog.getByRole('button', { name: 'Admission policy', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'All messages', exact: true }).click();
+    await page.getByRole('option', { name: 'All messages', exact: true }).click();
     await dialog.getByRole('button', { name: 'Save producer', exact: true }).click();
     await expect(dialog.getByRole('alert')).toContainText('this source requires an allowed sender');
     await expect(dialog.getByText('Changes saved.', { exact: true })).toHaveCount(0);

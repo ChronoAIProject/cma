@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Button } from './Button';
@@ -239,7 +239,7 @@ describe('the value picker', () => {
     const user = userEvent.setup();
     const onChange = renderPicker();
     await user.click(screen.getByRole('button', { name: 'Agent' }));
-    expect(screen.getByRole('menu', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('listbox', { name: 'Agent' })).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -252,10 +252,52 @@ describe('the value picker', () => {
 
     await user.click(screen.getByRole('button', { name: 'Agent' }));
     // Focus lands on the selected row, so arrows move from where you are.
-    expect(screen.getByRole('menuitemradio', { name: 'First option' })).toHaveFocus();
+    expect(screen.getByRole('option', { name: 'First option' })).toHaveFocus();
 
     await user.keyboard('{ArrowDown}{Enter}');
     expect(onChange).toHaveBeenCalledWith('b');
+  });
+
+  it('focuses a matching option by typeahead before selection', async () => {
+    const user = userEvent.setup();
+    const onChange = renderPicker();
+    await user.tab();
+    const trigger = screen.getByRole('button', { name: 'Agent' });
+    expect(trigger).toHaveFocus();
+
+    await user.keyboard('{Enter}s');
+    expect(screen.getByRole('option', { name: 'Second option' })).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('b');
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('focuses search, keeps it separate from selection and clears it after dismissal', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Picker label="Agent" value="a" options={OPTIONS} onChange={onChange} searchable />);
+    const trigger = screen.getByRole('button', { name: 'Agent' });
+
+    await user.click(trigger);
+    const search = screen.getByRole('textbox', { name: 'Search agent' });
+    expect(search).toHaveFocus();
+    await user.keyboard('absent');
+    expect(screen.getByRole('status')).toHaveTextContent('No matching choices.');
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(onChange).not.toHaveBeenCalled();
+
+    await user.click(trigger);
+    const reopened = screen.getByRole('textbox', { name: 'Search agent' });
+    expect(reopened).toHaveValue('');
+    await user.keyboard('second{ArrowDown}');
+    const option = screen.getByRole('option', { name: 'Second option' });
+    expect(reopened).toHaveAttribute('aria-activedescendant', option.id);
+    expect(option.style.boxShadow).toBe('var(--focus-ring)');
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('b');
   });
 
   it('wraps rather than stopping at the ends', async () => {
@@ -266,7 +308,7 @@ describe('the value picker', () => {
     await user.click(screen.getByRole('button', { name: 'Agent' }));
 
     await user.keyboard('{ArrowUp}');
-    expect(screen.getByRole('menuitemradio', { name: /Unavailable option/ })).toHaveFocus();
+    expect(screen.getByRole('option', { name: /Unavailable option/ })).toHaveFocus();
   });
 
   it('closes on Escape without choosing', async () => {
@@ -276,7 +318,7 @@ describe('the value picker', () => {
 
     await user.keyboard('{Escape}');
 
-    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryByRole('listbox')).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -287,7 +329,7 @@ describe('the value picker', () => {
     renderPicker();
     await user.click(screen.getByRole('button', { name: 'Agent' }));
 
-    const unavailable = screen.getByRole('menuitemradio', { name: /Unavailable option/ });
+    const unavailable = screen.getByRole('option', { name: /Unavailable option/ });
     expect(unavailable).toHaveAttribute('aria-disabled', 'true');
     expect(unavailable.textContent).toContain('not available');
 
@@ -296,7 +338,7 @@ describe('the value picker', () => {
     unavailable.focus();
     expect(unavailable).toHaveFocus();
     await user.click(unavailable);
-    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
   });
 
   it('marks the chosen option with a tick rather than a fill', () => {
