@@ -3,14 +3,14 @@ use super::*;
 impl Plan {
     async fn account_indexes_ready(&self, db: &Database) -> Result<bool> {
         cma_service_migrations::inspect(async {
-            for collection in [
-                crate::store::auth::ACTOR_LINKS,
-                crate::store::request_limits::COLLECTION,
-            ] {
-                let indexes = self
-                    .indexes
-                    .get(collection)
-                    .ok_or("missing account index definition")?;
+            for collection in crate::store::auth::AUTH_COLLECTIONS
+                .iter()
+                .copied()
+                .chain([crate::store::request_limits::COLLECTION])
+            {
+                let Some(indexes) = self.indexes.get(collection) else {
+                    continue;
+                };
                 cma_service_migrations::indexes(db, collection, indexes.clone())
                     .await
                     .map_err(startup_io)?;

@@ -11,7 +11,10 @@ pub(super) type ProviderVerification =
 
 pub(crate) enum StartupComposition {
     Execution(Box<ControlPlaneComposition>),
-    ReleaseQuarantined(Router),
+    ReleaseQuarantined(
+        Router,
+        Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
+    ),
 }
 
 impl StartupComposition {
@@ -33,7 +36,7 @@ impl StartupComposition {
         {
             return runtime_quarantine::compose(config, stores)
                 .await
-                .map(Self::ReleaseQuarantined);
+                .map(|(router, outcomes)| Self::ReleaseQuarantined(router, outcomes));
         }
         Ok(Self::Execution(Box::new(
             ControlPlaneComposition::assemble(
@@ -85,12 +88,6 @@ impl ControlPlaneComposition {
         shutdown: &mut crate::shutdown::ShutdownCoordinator,
     ) -> Result<(), String> {
         self.start_shard_membership(shutdown);
-        if let Some(creation_outcomes) = &self.creation_outcomes {
-            creation_outcomes
-                .persist_startup_hold()
-                .await
-                .map_err(|error| error.to_string())?;
-        }
         for verification in self.provider_verification.drain(..) {
             verification.await?;
         }

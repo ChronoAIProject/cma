@@ -67,11 +67,21 @@ async fn startup_document_containment_holds_coverage_across_epoch_rotation() {
         )
         .await
         .unwrap();
-    let old =
-        CreationOutcomes::open_with_containment(store.database.clone(), store.config.clone(), true)
-            .await
-            .unwrap();
+    let old = CreationOutcomes::open_existing(store.database.clone(), store.config.clone(), true)
+        .await
+        .unwrap();
     assert!(old.coverage_held);
+    assert!(old.has_pending_startup_hold());
+    let hold =
+        doc! {"_id":format!("coverage-hold:{}:{}", store.config.deployment, store.config.epoch)};
+    assert!(store
+        .records
+        .find_one(hold.clone())
+        .await
+        .unwrap()
+        .is_none());
+    old.persist_startup_hold().await.unwrap();
+    assert!(store.records.find_one(hold).await.unwrap().is_some());
     assert_eq!(rotated.lookup(&missing, &lookup).await.unwrap(), unknown);
 
     // Even a date that later passes ordinary validation cannot recertify a hold.

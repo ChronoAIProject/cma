@@ -35,6 +35,16 @@ pub(super) mod mongo {
         }
         let fixture = Fixture::start(COUNT, false).await;
         fixture.seed_migrated_runtime_routes(COUNT).await;
+        let before = fixture
+            .db
+            .collection::<Document>("sandboxes")
+            .find_one(doc! {"_id":"sbx_fixture_00000"})
+            .await
+            .unwrap()
+            .unwrap();
+        let canonical = historical_sandbox(0);
+        assert_eq!(before.get("revision"), canonical.get("revision"));
+        assert_eq!(before.get("record"), canonical.get("record"));
         fixture.db.run_command(doc! {"profile":2}).await.unwrap();
         let (release, held) = watch::channel(false);
         let (inventory_seen, mut observed) = watch::channel(0_u32);
@@ -82,7 +92,6 @@ pub(super) mod mongo {
             .await
             .unwrap();
         assert_eq!(admitted.status(), StatusCode::OK);
-        let before = historical_sandbox(0);
         assert_eq!(
             fixture
                 .db

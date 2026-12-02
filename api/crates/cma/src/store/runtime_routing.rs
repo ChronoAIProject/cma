@@ -117,38 +117,6 @@ impl MongoRuntimeRouting {
         }
     }
 
-    async fn record_initialization(&self) -> Result<(), String> {
-        let write = self.rows
-            .update_one(
-                self.initialization_key(),
-                doc! {"$setOnInsert":{"document_schema_version":1_i64,"deployment":&self.deployment}},
-            )
-            .upsert(true)
-            .await;
-        match write {
-            Ok(result) if result.upserted_id.is_some() => return Ok(()),
-            Ok(_) => (),
-            Err(error) => {
-                if !Dependency::observe_bounded_startup_io(&error, true)
-                    && !is_duplicate_key(&error)
-                {
-                    return Err("cannot record provider routing migration".into());
-                }
-            }
-        }
-        Dependency::record_startup_io(true);
-        tokio::time::timeout(Duration::from_millis(500), async {
-            while !self.initialized().await? {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Ok::<(), String>(())
-        })
-        .await
-        .map_err(|_| "cannot record provider routing migration")??;
-        Dependency::record_startup_io(false);
-        Ok(())
-    }
-
     pub(crate) fn start_reconciliation(
         config: &crate::config::Config,
         shutdown: &mut crate::shutdown::ShutdownCoordinator,
@@ -194,6 +162,15 @@ impl MongoRuntimeRouting {
         allocate_new: bool,
         pause: Option<Duration>,
     ) -> Result<(), String> {
+        self.reconcile_retained_rows(allocate_new, pause).await?;
+        self.record_initialization().await
+    }
+
+    async fn reconcile_retained_rows(
+        &self,
+        allocate_new: bool,
+        pause: Option<Duration>,
+    ) -> Result<(), String> {
         let initialized = self.initialized().await?;
         let mut rows = self
             .sandboxes
@@ -230,7 +207,7 @@ impl MongoRuntimeRouting {
             .await
             .map_err(|error| startup_io(&error, "cannot count quarantined Sandboxes"))?;
         metrics::gauge!("cma_retained_sandbox_quarantined").set(quarantined as f64);
-        self.record_initialization().await
+        Ok(())
     }
 
     async fn recorded(&self, key: &RouteKey<'_>) -> layer3_adapter::Result<Option<Backend>> {

@@ -222,7 +222,12 @@ impl Runner {
         if !self.completed(manifest).await? {
             return Err("migration completion is required before follow-up preparation");
         }
-        if inspect().await? {
+        let ready = inspect().await?;
+        let lock = self.lock().await?;
+        if ready
+            && lock.get("active") == Some(&Bson::Null)
+            && lock.get_bool("pending").ok() == Some(false)
+        {
             return Ok(json!({"migration":manifest.id,"outcome":"already_completed"}));
         }
         let lease = self.claim_followup(manifest, &release).await?;

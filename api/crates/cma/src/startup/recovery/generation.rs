@@ -1,5 +1,6 @@
 //! Build, activate and retire a single execution generation on the process listener.
 use super::*;
+mod quarantine;
 use crate::{
     agent_manager::{AgentManager, DrainCause},
     image_manager_retirement,
@@ -59,37 +60,8 @@ pub(super) async fn serve(
         Err(error) => return retry_if_temporary(Some(&dependency), gate, error),
     };
     let mut composition = match composition {
-        StartupComposition::ReleaseQuarantined(router) => {
-            let account_schema = during_startup(Some(&dependency), async {
-                crate::store::migrations::startup_schema::verify_accounts(&probe.database)
-                    .await
-                    .map_err(str::to_owned)
-            });
-            match finish_startup(gate, None, account_schema).await? {
-                Ok(()) => (),
-                Err(error) => return retry_if_temporary(Some(&dependency), gate, error),
-            }
-            let app = with_request_context(with_cors(router, config.cors_origins.clone()));
-            let mut openapi = OpenApi::default();
-            let service = gate::Generation::new(openapi.protect(app), None, None, None);
-            if gate.publish(service.clone()) {
-                openapi.start(dependency.clone(), layer1_public::rest::openapi_cache::warm);
-                tokio::select! {
-                    biased;
-                    () = gate.stopped() => (),
-                    () = dependency.failed() => (),
-                }
-            }
-            drain::teardown_with_openapi(
-                config,
-                gate,
-                service,
-                None,
-                ShutdownCoordinator::new(),
-                &mut openapi,
-            )
-            .await?;
-            return Ok(Outcome::Stopped);
+        StartupComposition::ReleaseQuarantined(router, outcomes) => {
+            return quarantine::serve(config, gate, probe, &dependency, router, outcomes).await;
         }
         StartupComposition::Execution(composition) => *composition,
     };
@@ -216,6 +188,9 @@ pub(super) async fn serve(
                             .record(startup_started.elapsed().as_secs_f64());
                         tracing::info!(generation = number, process_id = std::process::id(),
                             phase = "background_started", "Agent Manager starting supervised recovery");
+                        quarantine::coverage_hold(
+                            &mut shutdown, &dependency, composition.creation_outcomes.clone(),
+                        );
                         let pointer = composition.runtime_pointer.clone();
                         let pools = config.runtime.agent_sandbox_home_policy.as_ref()
                             .map(|_| composition.native_warm_pools.clone());

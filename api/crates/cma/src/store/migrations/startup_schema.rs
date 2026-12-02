@@ -187,22 +187,26 @@ impl Plan {
         {
             return Ok(false);
         }
+        let checks: Vec<_> = self
+            .indexes
+            .iter()
+            .filter(|(collection, _)| required(collection))
+            .map(|(collection, models)| {
+                let database = db.clone();
+                let collection = collection.clone();
+                let models = models.clone();
+                async move {
+                    cma_service_migrations::indexes(&database, &collection, models)
+                        .await
+                        .map_err(startup_io)
+                }
+            })
+            .collect();
         let indexes = cma_service_migrations::inspect(async {
-            stream::iter(
-                self.indexes
-                    .iter()
-                    .filter(|(collection, _)| required(collection))
-                    .map(|(collection, models)| {
-                        Ok(async move {
-                            cma_service_migrations::indexes(db, collection, models.clone())
-                                .await
-                                .map_err(startup_io)
-                        })
-                    }),
-            )
-            .try_buffer_unordered(12)
-            .try_collect::<Vec<_>>()
-            .await?;
+            stream::iter(checks.into_iter().map(Ok))
+                .try_buffer_unordered(12)
+                .try_collect::<Vec<_>>()
+                .await?;
             Ok(())
         })
         .await?;
@@ -359,9 +363,28 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
         }
         [command, _] if command == "--migration-status" => {
             let mut status = runner.status(manifest).await?;
-            status["deployment_prepared"] = Value::Bool(
-                runner.completed(manifest).await? && preparation()?.inspect(&db).await?,
-            );
+            let idle = status["active"].is_null()
+                && status["pending_effect"].is_null()
+                && status["latest_attempt"]["outcome"] != "running";
+            let inspection = async {
+                let configuration = preparation()?;
+                Ok::<_, &'static str>(
+                    schema_prepared(&db, &plan, &configuration).await?
+                        && configuration.inspect(&db).await?,
+                )
+            };
+            let prepared = if status["completed"] == true && idle {
+                match inspection.await {
+                    Ok(prepared) => prepared,
+                    Err(reason) => {
+                        status["deployment_error"] = Value::String(reason.into());
+                        false
+                    }
+                }
+            } else {
+                false
+            };
+            status["deployment_prepared"] = Value::Bool(prepared);
             Ok(status)
         }
         [command, _, checksum, image] if command == "--migration-apply" => {

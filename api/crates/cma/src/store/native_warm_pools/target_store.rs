@@ -166,7 +166,7 @@ impl PoolTargetStore for MongoNativeWarmPools {
                 .filter_map(|row| match decode_target(row) {
                     Ok(target) => Some(target),
                     Err(_) => {
-                        super::schema::log_held_document(COLLECTION, row.get("_id"));
+                        crate::store::schema::log_held_document(COLLECTION, row.get("_id"));
                         None
                     }
                 })

@@ -4,7 +4,12 @@ use crate::store::migrations::startup_schema;
 pub(super) const READINESS_TEST: &str =
     "startup::recovery::tests::mongo::readyz_50k_reaches_200_while_reconciliation_is_held";
 
-pub(super) async fn provision(db: &Database, uri: &str, operator: &str, empty: bool) -> Database {
+pub(super) async fn provision(
+    db: &Database,
+    uri: &str,
+    operator: &str,
+    empty: bool,
+) -> (Database, url::Url) {
     let binary = std::env::var_os("CMA_E1_PRODUCTION_BIN");
     let role = match &binary {
         Some(binary) => {
@@ -31,15 +36,7 @@ pub(super) async fn provision(db: &Database, uri: &str, operator: &str, empty: b
                 "a".repeat(64)
             );
             if empty {
-                interrupt_and_reconcile(
-                    &binary,
-                    db,
-                    schema_uri.as_str(),
-                    operator,
-                    checksum,
-                    &image,
-                )
-                .await;
+                verify_definite_failure(&binary, db, schema_uri.as_str(), checksum, &image).await;
             }
             let mut cli = command(&binary, db, Some(schema_uri.as_str()), empty);
             let outcome: serde_json::Value =
@@ -50,6 +47,17 @@ pub(super) async fn provision(db: &Database, uri: &str, operator: &str, empty: b
                 run(cli.args(["--migration-status", startup_schema::ID])).await;
             assert_eq!(status["completed"], true);
             assert_eq!(status["deployment_prepared"], true);
+            if empty {
+                verify_uncertain_followup(
+                    &binary,
+                    db,
+                    schema_uri.as_str(),
+                    operator,
+                    checksum,
+                    &image,
+                )
+                .await;
+            }
             let expected_visitors = if empty { 1 } else { 2 };
             assert_eq!(db.collection::<Document>("platform_settings").count_documents(doc! {
                 "_id":"platform", "settings.limits.visitor_max_sandboxes": expected_visitors,
@@ -70,20 +78,29 @@ pub(super) async fn provision(db: &Database, uri: &str, operator: &str, empty: b
                 assert!(!output.status.success());
                 assert!(String::from_utf8_lossy(&output.stderr)
                     .contains("existing default profiles do not match deployment configuration"));
+                let status: serde_json::Value =
+                    run(command(&binary, db, Some(schema_uri.as_str()), empty)
+                        .env("CHRONO_SANDBOX_CPU", "2")
+                        .args(["--migration-status", startup_schema::ID]))
+                    .await;
+                assert_eq!(status["deployment_prepared"], false);
+                assert_eq!(
+                    status["deployment_error"],
+                    "existing default profiles do not match deployment configuration"
+                );
             }
         }
         None => Box::pin(startup_schema::provision_fixture(&schema_db, empty))
             .await
             .unwrap(),
     }
-    schema_db
+    (schema_db, schema_uri)
 }
 
-async fn interrupt_and_reconcile(
+async fn verify_definite_failure(
     binary: &std::ffi::OsStr,
     db: &Database,
     writer: &str,
-    operator: &str,
     checksum: &str,
     image: &str,
 ) {
@@ -110,8 +127,56 @@ async fn interrupt_and_reconcile(
         .await;
     assert_eq!(status["completed"], false);
     assert_eq!(status["deployment_prepared"], false);
+    assert!(status["pending_effect"].is_null());
+    assert_eq!(status["latest_attempt"]["outcome"], "failed");
+}
+
+async fn verify_uncertain_followup(
+    binary: &std::ffi::OsStr,
+    db: &Database,
+    writer: &str,
+    operator: &str,
+    checksum: &str,
+    image: &str,
+) {
+    let completion = doc! {"_id":format!("completed:{}", startup_schema::ID)};
+    let history = db.collection::<Document>(atomic_lifecycle::LEDGER);
+    let original = history.find_one(completion.clone()).await.unwrap().unwrap();
+    let routes = db.collection::<Document>("runtime_backend_routes");
+    let id = doc! {"_id":"provider-routing-initialized:fixture"};
+    let marker = routes
+        .find_one_and_delete(id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    db.client().database("admin").run_command(doc! {
+        "configureFailPoint":"failCommand", "mode":{"times":2},
+        "data":{
+            "failCommands":["update"], "namespace":format!("{}.runtime_backend_routes", db.name()),
+            "appName":"fixture-routing-migrator", "closeConnection":true,
+        },
+    }).await.unwrap();
+    let attempt = || {
+        let mut cli = command(binary, db, Some(writer), true);
+        cli.args(["--migration-apply", startup_schema::ID, checksum, image]);
+        cli
+    };
+    assert!(!attempt().output().await.unwrap().status.success());
+    // Model a previously dispatched write becoming visible after its client exits.
+    routes.insert_one(marker.clone()).await.unwrap();
+    assert!(!attempt().output().await.unwrap().status.success());
+    let status: serde_json::Value =
+        run(command(binary, db, Some(writer), true)
+            .args(["--migration-status", startup_schema::ID]))
+        .await;
+    assert_eq!(status["completed"], true);
+    assert_eq!(status["deployment_prepared"], false);
     let pending = &status["pending_effect"];
     assert_eq!(pending["pending_label"], "prepareRuntimeRouting");
+    assert_eq!(
+        pending["pending_command"]["prepareRuntimeRouting"]["filter"]["_id"],
+        "provider-routing-initialized:fixture"
+    );
     let fence = pending["fence"].as_i64().unwrap().to_string();
     let result: serde_json::Value = run(command(binary, db, Some(operator), true).args([
         "--migration-reconcile",
@@ -119,10 +184,21 @@ async fn interrupt_and_reconcile(
         pending["holder"].as_str().unwrap(),
         &fence,
         pending["pending_checksum"].as_str().unwrap(),
-        "Disposable fixture migration process exited after a definite server refusal",
+        "Disposable fixture drained the failed migration process and observed the marker",
     ]))
     .await;
     assert_eq!(result["outcome"], "reconciled");
+    let result: serde_json::Value = run(&mut attempt()).await;
+    assert_eq!(result["outcome"], "prepared");
+    let status: serde_json::Value =
+        run(command(binary, db, Some(writer), true)
+            .args(["--migration-status", startup_schema::ID]))
+        .await;
+    assert_eq!(status["deployment_prepared"], true);
+    assert_eq!(status["latest_attempt"]["outcome"], "completed");
+    assert!(status["pending_effect"].is_null());
+    assert_eq!(history.find_one(completion).await.unwrap(), Some(original));
+    assert_eq!(routes.find_one(id).await.unwrap(), Some(marker));
 }
 
 fn command(
@@ -173,5 +249,61 @@ impl Fixture {
             .stderr(Stdio::inherit())
             .spawn()
             .unwrap()
+    }
+}
+
+impl Fixture {
+    pub(in crate::startup::recovery) async fn seed_migrated_runtime_routes(
+        &self,
+        sandbox_count: u32,
+    ) {
+        use crate::store::runtime_routing::MongoRuntimeRouting;
+        MongoRuntimeRouting::prepare_predecessor_routes(&self.db, "fixture")
+            .await
+            .unwrap();
+        let ledger = self.db.collection::<Document>(atomic_lifecycle::LEDGER);
+        let completion = doc! {"_id":format!("completed:{}", startup_schema::ID)};
+        let original = ledger.find_one(completion.clone()).await.unwrap().unwrap();
+        if let Some(binary) = std::env::var_os("CMA_E1_PRODUCTION_BIN") {
+            let uri = self.migration_uri.as_str();
+            let plan: serde_json::Value = run(command(&binary, &self.db, Some(uri), true)
+                .args(["--migration-plan", startup_schema::ID]))
+            .await;
+            assert_eq!(plan["postcondition_ready"], false);
+            let image = format!(
+                "ghcr.io/fixture/cma-agent-manager@sha256:{}",
+                "a".repeat(64)
+            );
+            let result: serde_json::Value =
+                run(command(&binary, &self.db, Some(uri), true).args([
+                    "--migration-apply",
+                    startup_schema::ID,
+                    plan["checksum"].as_str().unwrap(),
+                    &image,
+                ]))
+                .await;
+            assert_eq!(result["outcome"], "prepared");
+            let status: serde_json::Value = run(command(&binary, &self.db, Some(uri), true)
+                .args(["--migration-status", startup_schema::ID]))
+            .await;
+            assert_eq!(status["deployment_prepared"], true);
+            assert_eq!(status["latest_attempt"]["outcome"], "completed");
+            assert!(status["pending_effect"].is_null());
+        } else {
+            Box::pin(startup_schema::provision_fixture(&self.migration_db, true))
+                .await
+                .unwrap();
+        }
+        assert_eq!(ledger.find_one(completion).await.unwrap(), Some(original));
+        let routes = self.db.collection::<Document>("runtime_backend_routes");
+        let marker = doc! {"_id": "provider-routing-initialized:fixture"};
+        assert!(routes.find_one(marker).await.unwrap().is_some());
+        assert_eq!(
+            routes
+                .count_documents(doc! {"backend": "opensandbox"})
+                .await
+                .unwrap(),
+            u64::from(sandbox_count)
+        );
     }
 }

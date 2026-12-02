@@ -94,25 +94,27 @@ impl Preparation {
 
     pub(super) async fn apply(&self, db: &Database) -> Result<()> {
         if let Some(deployment) = &self.native {
-            effect(db, "prepareRuntimeRouting", async {
-                MongoRuntimeRouting::prepare_native_cutover(db, deployment).await
-            })
-            .await?;
+            MongoRuntimeRouting::prepare_native_cutover(db, deployment)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "native cutover preparation failed");
+                    "startup migration prerequisite failed"
+                })?;
         }
         if self.admissions {
-            effect(db, "prepareRegistrationCapacity", async {
+            effect(db, mongodb::bson::doc! {"prepareRegistrationCapacity":{"collection":"sandbox_admissions","id":{"scope":"registration_capacity"}}}, async {
                 MongoRegistrationCapacityStore::prepare_activation(db, self.settings).await
             })
             .await?;
         }
         if let Some(config) = &self.coverage {
-            effect(db, "prepareCreationCoverage", async {
+            effect(db, mongodb::bson::doc! {"prepareCreationCoverage":{"deployment":&config.deployment,"epoch":&config.epoch,"first_day":config.first_day}}, async {
                 CreationOutcomes::prepare_coverage(db, config.clone(), self.containment).await
             })
             .await?;
         }
         if let Some(namespace) = &self.reclamation {
-            effect(db, "prepareDocumentReclamation", async {
+            effect(db, mongodb::bson::doc! {"prepareDocumentReclamation":{"collection":crate::document_artifacts::QUOTA_COLLECTION,"namespace_sha256":namespace}}, async {
                 crate::document_artifacts::MongoDocumentStore::new(db.clone())
                     .prepare_reclamation(namespace.clone())
                     .await
@@ -125,16 +127,16 @@ impl Preparation {
 
 async fn effect<E: std::fmt::Display>(
     db: &Database,
-    operation: &'static str,
+    command: mongodb::bson::Document,
     work: impl std::future::Future<Output = std::result::Result<(), E>>,
 ) -> Result<()> {
-    cma_service_migrations::effect(db, mongodb::bson::doc! {(operation): 1}, async {
+    cma_service_migrations::effect(db, command, async {
         work.await
             .map_err(|error| mongodb::error::Error::custom(error.to_string()))
     })
     .await
     .map_err(|error| {
-        tracing::warn!(%error, operation, "startup migration prerequisite failed");
+        tracing::warn!(%error, "startup migration prerequisite failed");
         "startup migration prerequisite failed"
     })
 }

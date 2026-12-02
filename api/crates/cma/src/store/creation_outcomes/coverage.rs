@@ -75,6 +75,10 @@ impl CreationOutcomes {
         }
     }
 
+    pub(crate) fn has_pending_startup_hold(&self) -> bool {
+        self.pending_coverage_hold
+    }
+
     pub(crate) async fn persist_startup_hold(&self) -> Result<(), StoreError> {
         if self.pending_coverage_hold {
             self.persist_hold().await?;

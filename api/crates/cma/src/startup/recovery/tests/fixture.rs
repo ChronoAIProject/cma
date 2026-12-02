@@ -86,6 +86,7 @@ pub(in crate::startup::recovery) struct Fixture {
     pub db: Database,
     pub uri: String,
     pub(super) migration_db: Database,
+    migration_uri: url::Url,
     auth_key: String,
     files: std::path::PathBuf,
 }
@@ -101,22 +102,6 @@ impl Fixture {
             .write_concern(mongodb::options::WriteConcern::majority())
             .await
             .unwrap();
-    }
-
-    pub(super) async fn seed_migrated_runtime_routes(&self, sandbox_count: u32) {
-        crate::store::runtime_routing::MongoRuntimeRouting::open(&self.db, "fixture", false)
-            .await
-            .unwrap();
-        let routes = self.db.collection::<Document>("runtime_backend_routes");
-        let marker = doc! {"_id": "provider-routing-initialized:fixture"};
-        assert!(routes.find_one(marker).await.unwrap().is_some());
-        assert_eq!(
-            routes
-                .count_documents(doc! {"backend": "opensandbox"})
-                .await
-                .unwrap(),
-            u64::from(sandbox_count)
-        );
     }
 
     pub(super) async fn verify_receipt_types(&self) {
@@ -351,7 +336,7 @@ impl Fixture {
         )
         .await
         .unwrap();
-        let migration_db =
+        let (migration_db, migration_uri) =
             startup_schema::provision(&db, &uri, operator_uri.as_str(), count == 0).await;
         if count > 0 {
             crate::store::prepare_startup_floor_for_test(&db).await;
@@ -376,6 +361,7 @@ impl Fixture {
         Self {
             db,
             migration_db,
+            migration_uri,
             uri: uri.to_string(),
             auth_key: base64::engine::general_purpose::STANDARD.encode(id.as_bytes()),
             files,
