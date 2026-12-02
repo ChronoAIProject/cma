@@ -40,8 +40,7 @@ export function matchOperation(rows, kind, sandbox) {
   if (!terminals.length) return undefined;
   assert.equal(terminals.length, 1, kind + ' applied more than once');
   const terminal = terminals[0];
-  const custody = scoped.find(row => (row.event === 'custody_confirmed'
-    || (kind === 'ProvisionSandbox' && row.event === 'undispatched_create_confirmed'))
+  const custody = scoped.find(row => row.event === 'custody_confirmed'
     && row.operation_sha256 === terminal.operation_sha256
     && row.op_fence === terminal.op_fence
     && row.receiver_epoch === terminal.receiver_epoch
@@ -336,21 +335,20 @@ async function testWitness() {
     assert.deepEqual(matchAdmission([replay, cold, replay], hash), cold);
     assert.throws(() => matchAdmission([cold, row('hit', sandbox)], hash), /conflicting Sandbox Create/);
   });
-  test('matches a cold Create terminal to its own durable allocation authority', () => {
+  test('requires the accepted receiver for a cold Create terminal', () => {
     const admission = parseAdmission(admissionTrace + ': native prepared admission completed '
       + 'outcome="miss_no_candidate" sandbox_id=fixture-sandbox');
     assert.equal(admission.outcome, 'miss_no_candidate');
     const identity = {kind: 'ProvisionSandbox', sandbox_sha256: admission.sandbox_sha256,
       operation_sha256: digest('fixture-operation'), op_fence: 1, receiver_epoch: 1, runtime_generation: 1};
-    const proof = {...identity, event: 'undispatched_create_confirmed'};
+    const allocation = {...identity, event: 'undispatched_create_confirmed'};
+    const receiver = {...identity, event: 'custody_confirmed'};
     const terminal = {...identity, event: 'terminal_applied'};
-    assert.equal(matchOperation([proof, terminal], identity.kind, identity.sandbox_sha256).authority,
-      proof.event);
-    assert.equal(matchOperation([{...proof, op_fence: 2}, terminal], identity.kind, identity.sandbox_sha256),
-      undefined);
-    const pauseProof = {...proof, kind: 'PauseSandbox'};
-    assert.equal(matchOperation([pauseProof, {...terminal, kind: 'PauseSandbox'}],
-      pauseProof.kind, identity.sandbox_sha256), undefined);
+    const match = rows => matchOperation(rows, identity.kind, identity.sandbox_sha256);
+    assert.equal(match([allocation, terminal]), undefined);
+    assert.equal(match([allocation, {...receiver, op_fence: 2}, terminal]), undefined);
+    assert.equal(match([allocation, receiver, terminal]).authority, receiver.event);
+    assert.throws(() => match([allocation, terminal, receiver]), /applied before custody confirmation/);
   });
   const identity = 'kind=PauseSandbox sandbox_sha256=' + digest('fixture-sandbox')
     + ' operation_sha256=' + digest('fixture-operation')
