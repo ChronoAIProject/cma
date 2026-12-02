@@ -17,6 +17,8 @@ use layer2_core::sandbox::{
 use layer2_core::SandboxId;
 use layer3_adapter::{RuntimeHandle, SandboxAdapter};
 
+use crate::agent_manager::takeover::SandboxOperationAuthority;
+
 use super::credential::SandboxCredentialController;
 use super::funding::SandboxFundingAdapter;
 use super::live_agents::LiveAgentRegistry;
@@ -97,13 +99,13 @@ pub(crate) trait LiveAgentStopper: Send + Sync {
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxReceiverCustody: Send + Sync {
-    /// Confirm the current member at the recorded receiver. Transfer can
-    /// return a successor epoch only after durable confirmation.
-    async fn confirm_epoch(
+    /// Return the exact receiver or prove that a cold Create has no dispatch
+    /// under the already committed claim.
+    async fn confirm_operation(
         &self,
         scope: &WorkScope<'_>,
-        incumbent: &fenced_timeout::OperationContext,
-    ) -> Result<Option<u64>, SandboxStoreError>;
+        claim: &fenced_timeout::OperationContext,
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError>;
 
     /// An absent historical epoch is passed as zero. The implementation must
     /// durably establish a positive epoch before returning receiver custody.

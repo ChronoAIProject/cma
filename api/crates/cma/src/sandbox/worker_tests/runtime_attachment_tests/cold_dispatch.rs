@@ -15,6 +15,7 @@ use layer3_adapter::{
 use mongodb::bson::{self, doc, Document};
 
 use super::fenced_rollback::{reopen, routing, unused_revive_effects};
+use crate::agent_manager::takeover::SandboxOperationAuthority;
 use crate::sandbox::funding::NoopFundingAdapter;
 use crate::sandbox::native_image_update::NativeImageUpdate;
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
@@ -26,7 +27,7 @@ use crate::sandbox::worker_tests::harness::{
     fenced_mongo::{Fixture, LeaseTiming},
     Harness,
 };
-use crate::store::{DefaultProfileSpec, MongoProfileStore};
+use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxStore};
 
 struct AllocationCounter {
     adapter: Arc<dyn SandboxAdapter>,
@@ -73,24 +74,39 @@ impl SandboxAdapter for AllocationCounter {
     }
 }
 
-#[derive(Clone, Default)]
-struct NoReceiver(Arc<AtomicUsize>);
+#[derive(Clone)]
+struct NoReceiver {
+    store: MongoSandboxStore,
+    calls: Arc<AtomicUsize>,
+}
 
 #[async_trait::async_trait]
 impl SandboxReceiverCustody for NoReceiver {
-    async fn confirm_epoch(
+    async fn confirm_operation(
         &self,
         _: &WorkScope<'_>,
-        _: &OperationContext,
-    ) -> Result<Option<u64>, SandboxStoreError> {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        claim: &OperationContext,
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+        if self.store.confirm_unbound_cold_create(claim).await? {
+            return Ok(Some(SandboxOperationAuthority::UndispatchedCreate {
+                valid_until: tokio::time::Instant::now() + Duration::from_secs(3),
+            }));
+        }
+        self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(None)
     }
 }
 
 impl NoReceiver {
+    fn new(store: MongoSandboxStore) -> Self {
+        Self {
+            store,
+            calls: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
     fn calls(&self) -> usize {
-        self.0.load(Ordering::Relaxed)
+        self.calls.load(Ordering::Relaxed)
     }
 }
 
@@ -225,7 +241,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_expired_cold_create_uses_ex
                 harness.policy.clone(),
             ),
         );
-        let receiver = NoReceiver::default();
+        let receiver = NoReceiver::new(fixture.store.clone());
         worker
             .install_scoped_operations(
                 store.clone(),
@@ -309,7 +325,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_zero_epoch_predecessor_cann
         };
         let (_, dispatch) = routing(&fixture, member);
         let worker = fixture.worker_for(member).await;
-        let receiver = NoReceiver::default();
+        let receiver = NoReceiver::new(fixture.store.clone());
         worker
             .install_scoped_operations(
                 Arc::new(fixture.store.clone()),

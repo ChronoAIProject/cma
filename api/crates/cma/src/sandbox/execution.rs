@@ -1,15 +1,19 @@
 //! Dispatch admitted Sandbox operations from their persisted kind and phase.
 
+use crate::agent_manager::takeover::SandboxOperationAuthority;
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{OwnershipCoordinator, TrackedLifecycleLease};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus as OperationStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use super::fenced_timeout::{
     Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
     PhaseBError, QuiescenceProof, RollbackCause, TimeoutPersistence,
 };
+
+use super::scheduling::receiver_authority::run_with_receiver_authority;
 
 #[path = "execution/renewal.rs"]
 mod renewal;
@@ -91,6 +95,7 @@ pub(crate) struct SandboxOperationDispatcher<'a, E> {
     timeout: FencedTimeoutGuard<'a>,
     now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
     renewal: Option<(&'a OwnershipCoordinator, &'a MongoSandboxStore)>,
+    authority: Option<&'a SandboxOperationAuthority>,
     effects: &'a E,
 }
 
@@ -104,6 +109,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
             timeout: FencedTimeoutGuard::new(store, now_ms),
             now_ms,
             renewal: None,
+            authority: None,
             effects,
         }
     }
@@ -115,6 +121,21 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
     ) -> Self {
         self.renewal = Some((ownership, store));
         self
+    }
+
+    pub(super) fn with_receiver_authority(
+        mut self,
+        authority: Option<&'a SandboxOperationAuthority>,
+    ) -> Self {
+        self.authority = authority;
+        self
+    }
+
+    async fn run_effect<F: Future>(&self, effect: F) -> Option<F::Output> {
+        match self.authority {
+            Some(authority) => run_with_receiver_authority(authority, effect).await,
+            None => Some(effect.await),
+        }
     }
 
     pub(crate) async fn run(&self, ctx: &OperationContext) -> Result<Outcome, ExecError> {
@@ -167,16 +188,19 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                         () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => {
                             Err(PhaseBError::CustodyLost)
                         }
-                        output = effect => {
-                            if self.current(ctx, &lease).is_none() {
-                                Err(PhaseBError::CustodyLost)
-                            } else {
-                                output
-                            }
+                        output = self.run_effect(effect) => {
+                            output
+                                .filter(|_| self.current(ctx, &lease).is_some())
+                                .unwrap_or(Err(PhaseBError::CustodyLost))
                         }
                     }
                 },
                 async |rollback| {
+                    // Entering R1 invalidates the executing effect's proof. The
+                    // next sweep qualifies the receiver or allocation for R1.
+                    if self.authority.is_some() && rollback.lease.phase != ctx.lease.phase {
+                        return Ok(None);
+                    }
                     let mut rollback = rollback.clone();
                     if let Some((_, store)) = self.renewal {
                         let id = &rollback.sandbox_id;
@@ -201,7 +225,9 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                     tokio::select! {
                         biased;
                         () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => Ok(None),
-                        output = self.effects.fence_and_confirm(&rollback) => output,
+                        output = self.run_effect(self.effects.fence_and_confirm(&rollback)) => {
+                            output.unwrap_or(Ok(None))
+                        },
                     }
                 },
                 async |receipt| {

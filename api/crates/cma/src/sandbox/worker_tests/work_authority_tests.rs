@@ -9,6 +9,7 @@ mod b1_mongo_contracts {
     use super::super::lifecycle_failure_clock_tests::assert_delayed_effect_retry_preserves_the_admission_clock;
     use super::super::runtime_attachment_tests::cold_dispatch;
     use super::super::runtime_attachment_tests::fenced_rollback;
+    use crate::agent_manager::takeover::SandboxOperationAuthority;
     use crate::sandbox::worker::credential_rotation::CredentialReceiverProof;
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
@@ -31,11 +32,11 @@ mod b1_mongo_contracts {
 
     #[async_trait::async_trait]
     impl SandboxReceiverCustody for ActiveCredentialReceiver {
-        async fn confirm_epoch(
+        async fn confirm_operation(
             &self,
             _: &WorkScope<'_>,
             _: &OperationContext,
-        ) -> Result<Option<u64>, SandboxStoreError> {
+        ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
             panic!("credential maintenance must not claim a Sandbox lifecycle operation");
         }
 

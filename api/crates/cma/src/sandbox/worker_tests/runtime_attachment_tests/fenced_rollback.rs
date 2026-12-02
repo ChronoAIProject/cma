@@ -1,5 +1,6 @@
 use super::{Arc, SystemTime};
 use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 use crate::sandbox::worker::execution::{CreatePath, SandboxOperationEffects};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, Outcome, PhaseBError, QuiescenceProof, RollbackCause,
@@ -155,19 +156,44 @@ pub(in crate::sandbox::worker_tests) async fn assert_elapsed_waits_for_pods(fixt
     );
 }
 
+fn fixture_receiver(claim: &OperationContext) -> SandboxOperationAuthority {
+    use layer3_adapter::owner_protocol::{
+        SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+    };
+    use layer3_adapter::{wire::v4::RuntimeIdentity, RuntimeHandle};
+
+    SandboxOperationAuthority::Receiver(ConfirmedSandboxReceiver {
+        handle: RuntimeHandle::new("fixture-revive-handle"),
+        acknowledgement: SandboxOwnerAcknowledgement {
+            owner: SandboxTransportOwner {
+                protocol: OWNER_PROTOCOL_VERSION,
+                runtime: RuntimeIdentity {
+                    sandbox_id: claim.sandbox_id.to_string(),
+                    generation: claim.runtime_generation,
+                    home_identity: "fixture-home".into(),
+                    boot_id: "fixture-boot".into(),
+                },
+                instance_id: claim.lease.owner_member.clone(),
+                epoch: claim.owner_epoch,
+            },
+        },
+        valid_until: Instant::now() + Duration::from_secs(4),
+    })
+}
+
 struct ConfirmedFixtureReceiver(MongoSandboxStore);
 
 #[async_trait::async_trait]
 impl SandboxReceiverCustody for ConfirmedFixtureReceiver {
-    async fn confirm_epoch(
+    async fn confirm_operation(
         &self,
         scope: &WorkScope<'_>,
         incumbent: &OperationContext,
-    ) -> Result<Option<u64>, SandboxStoreError> {
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
         assert_eq!(scope.member_instance_id, incumbent.lease.owner_member);
         assert_eq!(incumbent.lease.phase, OpExecPhase::FencingRollback);
         assert_eq!(read_operation(&self.0, incumbent).await, *incumbent);
-        Ok(Some(incumbent.owner_epoch))
+        Ok(Some(fixture_receiver(incumbent)))
     }
 }
 
@@ -376,17 +402,17 @@ struct WaitingReceiver {
 
 #[async_trait::async_trait]
 impl SandboxReceiverCustody for WaitingReceiver {
-    async fn confirm_epoch(
+    async fn confirm_operation(
         &self,
         scope: &WorkScope<'_>,
         claim: &OperationContext,
-    ) -> Result<Option<u64>, SandboxStoreError> {
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
         assert_eq!(scope.member_instance_id, claim.lease.owner_member);
         assert_eq!(claim.lease.phase, OpExecPhase::FencingRollback);
         assert_eq!(read_operation(&self.store, claim).await, *claim);
         self.entered.notify_one();
         self.release.notified().await;
-        Ok(Some(claim.owner_epoch))
+        Ok(Some(fixture_receiver(claim)))
     }
 }
 
