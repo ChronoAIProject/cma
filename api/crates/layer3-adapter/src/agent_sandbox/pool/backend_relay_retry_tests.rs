@@ -133,7 +133,6 @@ async fn relay_readiness_retry_opens_new_container_after_acknowledged_restart() 
         crate::agent_sandbox::PodBinding {
             runtime_container_id: Some(format!("containerd://{:064x}", 1)),
             runtime_restart_count: Some(1),
-            runtime_generation: None,
             ..original
         }
     );

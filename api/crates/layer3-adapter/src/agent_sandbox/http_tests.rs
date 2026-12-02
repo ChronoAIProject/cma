@@ -414,5 +414,8 @@ async fn pvc_mount_requires_the_exact_admitted_uid_even_with_identical_labels() 
 #[path = "suspension_http_tests.rs"]
 mod suspension;
 
+#[path = "paused_receiver_tests.rs"]
+mod paused_receiver_tests;
+
 #[path = "funding_http_tests.rs"]
 mod funding_http_tests;
