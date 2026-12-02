@@ -117,7 +117,6 @@ pub(in crate::store) async fn seal_children_and_inventory(
 
 pub(super) const OBSERVATION: &str = "native_retirement_receiver_v1";
 const CHILD_WRITE_FENCE: &str = "native_retirement_writer_fence";
-const WORKSPACE_ADMISSION_FENCE: &str = "workspace_admission_fence";
 
 pub(crate) type RetirementFences = [Option<i64>; 2];
 
