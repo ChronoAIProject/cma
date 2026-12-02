@@ -34,9 +34,17 @@ fn lease_deadline() -> String {
 }
 
 pub(in crate::store) fn plan() -> NativePreparedPlan {
-    let sandbox = crate::store::agent_access_fixtures::sandbox("prepared")
+    plan_with_services(Vec::new(), Vec::new())
+}
+
+fn plan_with_services(
+    service_scopes: Vec<ServiceId>,
+    reaches: Vec<ServiceId>,
+) -> NativePreparedPlan {
+    let mut sandbox = crate::store::agent_access_fixtures::sandbox("prepared")
         .profile
         .content;
+    sandbox.service_scopes = service_scopes;
     NativePreparedPlan::new(
         sandbox,
         WorkspaceProfileContent {
@@ -48,7 +56,7 @@ pub(in crate::store) fn plan() -> NativePreparedPlan {
             agent_profiles: vec![],
         },
         crate::agent_lifecycle::prepared_default_agent_profile().unwrap(),
-        vec![],
+        reaches,
         format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
         Default::default(),
         HomeVolumePolicy {
@@ -176,7 +184,19 @@ pub(in crate::store) fn unsettled_ready_doc() -> Document {
 }
 
 pub(in crate::store) fn settled_claimed_doc() -> Document {
-    let p = plan();
+    settled_claimed_doc_for_plan(plan())
+}
+
+pub(in crate::store) fn settled_claimed_doc_for_sandbox(sandbox: &Sandbox) -> Document {
+    // The plan drives both the installation digest and the subsequent credential grant.
+    let plan = plan_with_services(
+        sandbox.profile.content.service_scopes.clone(),
+        sandbox.credential.reaches.clone(),
+    );
+    settled_claimed_doc_for_plan(plan)
+}
+
+fn settled_claimed_doc_for_plan(p: NativePreparedPlan) -> Document {
     let mut record = ready(Record {
         payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
         plan: p,
