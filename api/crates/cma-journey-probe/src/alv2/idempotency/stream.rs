@@ -57,6 +57,13 @@ pub(crate) struct LiveStream<'a> {
     pub reconnects: Vec<Reconnect<'a>>,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "live 8.3-5 stream resume is not yet wired into qualify"
+    )
+)]
 pub(crate) fn observe_live_stream(scope: &str, trial: &LiveStream<'_>) -> Verdict<Value> {
     evaluate_stream(scope, trial, true)
 }

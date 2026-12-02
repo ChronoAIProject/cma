@@ -366,6 +366,43 @@ pub(in crate::alv2::multireplica) fn match_projection(
     )
 }
 
+pub(in crate::alv2::multireplica) fn validate_populations(
+    trials: &[Trial<'_>],
+    claimed: &[SlaSample<'_>],
+) -> Checked<()> {
+    let mut claims = BTreeSet::new();
+    let mut operations = BTreeSet::new();
+    let mut attempts = BTreeSet::new();
+    let mut samples = Vec::new();
+    for trial in trials {
+        require(
+            trial.operation_ids.iter().all(|id| operations.insert(id))
+                && trial.attempts.iter().all(|id| attempts.insert(id)),
+            "duplicate_mixed_operation_across_trials",
+        )?;
+        samples.extend(trial.samples.iter().copied());
+    }
+    let observed: BTreeMap<_, _> = samples
+        .iter()
+        .map(|sample| ((sample.population, sample.subject), sample))
+        .collect();
+    for sample in claimed {
+        require(
+            claims.insert((sample.population, sample.subject)),
+            "duplicate_projected_mixed_sla",
+        )?;
+        let actual = present(
+            observed.get(&(sample.population, sample.subject)),
+            "mixed_sla_without_measured_attempt",
+        )?;
+        require(
+            *actual == sample,
+            "projected_mixed_sla_disagrees_with_attempt",
+        )?;
+    }
+    mixed_populations(&samples)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,41 +452,4 @@ mod tests {
             Err(CheckError::Failed("worker_query_outside_confirmed_shards"))
         );
     }
-}
-
-pub(in crate::alv2::multireplica) fn validate_populations(
-    trials: &[Trial<'_>],
-    claimed: &[SlaSample<'_>],
-) -> Checked<()> {
-    let mut claims = BTreeSet::new();
-    let mut operations = BTreeSet::new();
-    let mut attempts = BTreeSet::new();
-    let mut samples = Vec::new();
-    for trial in trials {
-        require(
-            trial.operation_ids.iter().all(|id| operations.insert(id))
-                && trial.attempts.iter().all(|id| attempts.insert(id)),
-            "duplicate_mixed_operation_across_trials",
-        )?;
-        samples.extend(trial.samples.iter().copied());
-    }
-    let observed: BTreeMap<_, _> = samples
-        .iter()
-        .map(|sample| ((sample.population, sample.subject), sample))
-        .collect();
-    for sample in claimed {
-        require(
-            claims.insert((sample.population, sample.subject)),
-            "duplicate_projected_mixed_sla",
-        )?;
-        let actual = present(
-            observed.get(&(sample.population, sample.subject)),
-            "mixed_sla_without_measured_attempt",
-        )?;
-        require(
-            *actual == sample,
-            "projected_mixed_sla_disagrees_with_attempt",
-        )?;
-    }
-    mixed_populations(&samples)
 }

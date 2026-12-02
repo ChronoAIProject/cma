@@ -57,9 +57,9 @@ impl FrozenInput {
                 &manifest.preflight.fixture_capacity_ref,
                 &manifest.policy.cpu_basis_approval,
                 &manifest.policy.memory_policy_approval,
+                &manifest.policy.cas_conflict_policy_ref,
             ])
-            .chain(&manifest.policy.deadline_interpretation_ref)
-            .chain(&manifest.policy.cas_conflict_policy_ref);
+            .chain(&manifest.policy.deadline_interpretation_ref);
         for artifact in supporting_artifacts {
             let path = source.join(&artifact.path);
             fs::write(&path, path.file_stem().unwrap().to_str().unwrap()).unwrap();
@@ -326,7 +326,7 @@ fn f57_unadapted_elapsed_ns_fails_the_schema_and_canonical_measure_keeps_precisi
         EvidenceBundle::read(frozen.refresh_checksums())
             .unwrap()
             .samples,
-        [frozen.sample.clone()]
+        std::slice::from_ref(&frozen.sample)
     );
     let mut legacy = serde_json::to_value(&frozen.sample).unwrap();
     legacy["elapsed_ns"] = json!(40_000_001);

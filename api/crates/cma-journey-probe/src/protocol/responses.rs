@@ -174,6 +174,13 @@ pub(crate) struct ResponsesReplay {
 }
 
 impl Protocol {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "live 8.3-5 stream resume is not yet wired into qualify"
+        )
+    )]
     pub(crate) fn responses_replay(agent: &str, response: &str) -> Result<ResponsesReplay, Reason> {
         Ok(ResponsesReplay::new(
             http::id(&Value::from(agent))?,
@@ -182,6 +189,13 @@ impl Protocol {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "live 8.3-5 stream resume is not yet wired into qualify"
+    )
+)]
 impl ResponsesReplay {
     fn new(agent: &str, id: &str) -> Self {
         Self {
@@ -203,6 +217,13 @@ impl ResponsesReplay {
     }
 
     // A second Protocol instance can target a different verified serving replica.
+    #[cfg_attr(
+        test,
+        expect(
+            dead_code,
+            reason = "live 8.3-5 stream resume is not yet wired into qualify"
+        )
+    )]
     pub(crate) async fn resume(
         &mut self,
         replica: &Protocol,

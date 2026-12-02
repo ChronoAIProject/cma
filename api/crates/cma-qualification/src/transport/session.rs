@@ -6,7 +6,7 @@ enum Session {
     Empty,
     Control {
         arm: ArmedControl,
-        reached: Option<ReachedControl>,
+        reached: Option<Box<ReachedControl>>,
     },
     Renewal(RenewalArm),
     Handoff(ArmedControl),
@@ -97,7 +97,7 @@ impl Session {
                     agent_revision: receipt.schedule.agent_revision,
                     scheduled: receipt.schedule.effect == ScheduleEffect::Scheduled,
                 };
-                *reached = Some(receipt);
+                *reached = Some(Box::new(receipt));
                 Ok(reply)
             }
             Self::Renewal(arm) => {

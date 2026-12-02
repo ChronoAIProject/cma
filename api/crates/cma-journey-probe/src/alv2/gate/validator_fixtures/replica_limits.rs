@@ -55,7 +55,11 @@ fn rollout(readiness_ns: [u64; 3]) -> Result<(), CheckError> {
             handoffs: &[Handoff {
                 from: old[0],
                 to: new[1],
+                subject: "fixture-turn-subject",
+                agent: "fixture-agent",
                 turn: "fixture-turn",
+                before_cursor: 4,
+                after_cursor: 5,
                 first_sequence: 4,
                 last_sequence: 6,
                 received_sequences: &[4, 5, 6],

@@ -1,6 +1,6 @@
 use super::{require, ReplicaIdentity};
 use crate::alv2::{
-    evidence::{artifact_path, decode, digest, Error, Result},
+    evidence::{artifact_path, decode, digest, Result},
     types::*,
 };
 use serde::{Deserialize, Serialize};

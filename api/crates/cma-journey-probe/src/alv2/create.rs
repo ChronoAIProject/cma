@@ -10,7 +10,7 @@ mod validate;
 use super::evidence::Result;
 use super::types::{CaseClass, CaseContext, CaseSpec, OperationResult, PlanCase};
 
-pub use catalog::{CreationVariant, LatencyBounds};
+pub use catalog::CreationVariant;
 pub use replay::validate_creation_replays;
 pub use validate::validate_creation;
 

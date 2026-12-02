@@ -60,7 +60,6 @@ pub(in crate::alv2) async fn execute(lane: &Path, scope: Scope, evidence: &Path)
                     (_, Some(spec)) => idempotency::run(spec, &context),
                 }
             }
-            _ => Err(Error::Invalid("planned case has no runner")),
         };
         if let Err(error) = observed.and_then(|observed| record_case(&sink, &observed)) {
             tracing::error!(case = %case.case_id.as_str(), reason = %error, "qualification case evidence is incomplete");

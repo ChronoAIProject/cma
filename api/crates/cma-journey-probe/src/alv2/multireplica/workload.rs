@@ -1,4 +1,11 @@
 //! Execute a finite set of predeclared ordinary operations on the synthetic lane.
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the live 8.2-2 workload driver is not yet wired into qualify"
+    )
+)]
 use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 use tokio::{
     task::JoinSet,
@@ -14,6 +21,10 @@ pub(crate) struct PlannedAttempt<T> {
     pub(crate) request: T,
 }
 
+#[cfg_attr(
+    test,
+    expect(dead_code, reason = "tests assert timing and outcomes, not identities")
+)]
 #[derive(Debug)]
 pub(crate) struct AttemptObservation<R> {
     pub(crate) id: String,

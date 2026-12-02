@@ -12,7 +12,9 @@ use super::{
     types::{CaseClass, CaseContext, OperationResult, PlanCase, SubjectRole},
 };
 
-pub(crate) use assessment::{assess, assess_manifest, assess_population};
+pub(crate) use assessment::assess_manifest;
+#[cfg(test)]
+pub(crate) use assessment::{assess, assess_population};
 pub(crate) use catalog::cases;
 pub(crate) use predicates::Rejection;
 pub(crate) use replay::assess_replays;

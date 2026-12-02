@@ -101,6 +101,7 @@ impl CreationVariant {
         }
     }
 
+    #[cfg(test)]
     pub const fn required_trials(self) -> usize {
         if self.bounds().is_some() {
             100
@@ -150,13 +151,7 @@ impl CreationVariant {
         matches!(self, Self::WarmDesktop | Self::DesktopReadiness)
     }
 
-    pub const fn attempt_count(self) -> usize {
-        match self {
-            Self::TenFailuresThenSuccess => 11,
-            _ => 1,
-        }
-    }
-
+    #[cfg(test)]
     pub const fn hard_observation_ns(self) -> u64 {
         if self.warm() {
             WARM.cap_ns

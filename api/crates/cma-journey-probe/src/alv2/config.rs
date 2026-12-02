@@ -1,10 +1,9 @@
 //! Private configuration for a finite qualification run.
-mod preflight;
+pub(crate) mod preflight;
 use super::{
     evidence::{decode, digest, validate_manifest, Error, Result},
     types::*,
 };
-pub use preflight::{IndexObservation, MigrationEvidence, OperatorStatus};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,

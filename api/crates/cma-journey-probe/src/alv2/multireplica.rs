@@ -17,7 +17,7 @@ mod recorded;
 pub(crate) mod takeover;
 pub(crate) mod workload;
 
-pub(crate) use imported::{validate_bundle_case, validate_imported, Projection};
+pub(crate) use imported::validate_bundle_case;
 
 pub(crate) const SECOND: u64 = 1_000_000_000;
 const MIN_REPLICAS: usize = 3;
@@ -163,6 +163,10 @@ fn ready_replicas(processes: &[Process<'_>], minimum: usize) -> Checked<()> {
 
 pub(crate) enum Observations<'a> {
     Readiness(readiness::Evidence<'a>),
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "8.2-2 is assessed from imported scoped records")
+    )]
     Mixed(mixed::Evidence<'a>),
     Idle(idle::Evidence<'a>),
     Takeover(takeover::Evidence<'a>),

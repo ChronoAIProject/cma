@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,6 +21,7 @@ pub(super) fn require(condition: bool, key: &'static str) -> Check {
     }
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct WorkspaceRecreation<'a> {
     pub(crate) old_ref: Option<&'a str>,
@@ -36,6 +38,7 @@ pub(crate) struct WorkspaceRecreation<'a> {
     pub(crate) stuck_removing: Option<u64>,
 }
 
+#[cfg(test)]
 pub(crate) fn workspace_recreation(o: &WorkspaceRecreation<'_>) -> Check {
     let old = observe(o.old_ref, "old_workspace_ref")?;
     let new = observe(o.new_ref, "new_workspace_ref")?;
@@ -71,6 +74,7 @@ pub(crate) fn workspace_recreation(o: &WorkspaceRecreation<'_>) -> Check {
     )
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct OfflineRemoval<'a> {
     pub(crate) removed_ref: Option<&'a str>,
@@ -82,6 +86,7 @@ pub(crate) struct OfflineRemoval<'a> {
     pub(crate) old_directory_after_revive: Option<bool>,
 }
 
+#[cfg(test)]
 pub(crate) fn offline_removal(o: &OfflineRemoval<'_>) -> Check {
     require(
         observe(o.actual_runtime_calls, "offline_runtime_rpc_count")? == 0,
@@ -107,18 +112,21 @@ pub(crate) fn offline_removal(o: &OfflineRemoval<'_>) -> Check {
     )
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StartTerminal {
     Failed,
     Deleted,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FirstCommandTerminal {
     Failed,
     Interrupted,
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct StartRollback<'a> {
     pub(crate) agent_ref: Option<&'a str>,
@@ -134,6 +142,7 @@ pub(crate) struct StartRollback<'a> {
     pub(crate) delete_to_terminal_ns: Option<u128>,
 }
 
+#[cfg(test)]
 pub(crate) fn start_rollback(o: &StartRollback<'_>, terminal: StartTerminal) -> Check {
     require(
         observe(o.agent_ref, "agent_ref")? == observe(o.starting_agent_ref, "starting_agent_ref")?,
@@ -178,6 +187,7 @@ pub(crate) fn start_rollback(o: &StartRollback<'_>, terminal: StartTerminal) -> 
     Ok(())
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct TurnTimeline {
     pub(crate) dispatch: Option<u128>,
@@ -187,10 +197,12 @@ pub(crate) struct TurnTimeline {
     pub(crate) agent_ready: Option<u128>,
 }
 
+#[cfg(test)]
 fn elapsed(start: u128, end: u128, name: &'static str) -> Result<u128, Rejection> {
     end.checked_sub(start).ok_or(Rejection::Contradicted(name))
 }
 
+#[cfg(test)]
 impl TurnTimeline {
     pub(crate) fn admission_ns(&self) -> Result<u128, Rejection> {
         elapsed(
@@ -210,6 +222,7 @@ impl TurnTimeline {
     }
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct TurnInterruption<'a> {
     pub(crate) target_turn: Option<&'a str>,
@@ -224,6 +237,7 @@ pub(crate) struct TurnInterruption<'a> {
     pub(crate) post_cutoff_tokens: Option<u64>,
 }
 
+#[cfg(test)]
 pub(crate) fn turn_interruption(o: &TurnInterruption<'_>, timeline: &TurnTimeline) -> Check {
     let turn = observe(o.target_turn, "target_turn_ref")?;
     require(
@@ -256,6 +270,7 @@ pub(crate) fn turn_interruption(o: &TurnInterruption<'_>, timeline: &TurnTimelin
     )
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct StopRestart<'a> {
     pub(crate) home_before: Option<&'a str>,
@@ -274,6 +289,7 @@ pub(crate) struct StopRestart<'a> {
     pub(crate) restart_conflicts: Option<u64>,
 }
 
+#[cfg(test)]
 pub(crate) fn stop_restart(o: &StopRestart<'_>) -> Check {
     require(
         observe(o.post_stop_pids, "post_stop_pid_count")? == 0,
@@ -309,6 +325,7 @@ pub(crate) fn stop_restart(o: &StopRestart<'_>) -> Check {
     )
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct GatewayUnbind<'a> {
     pub(crate) target_binding: Option<&'a str>,
@@ -322,6 +339,7 @@ pub(crate) struct GatewayUnbind<'a> {
     pub(crate) failures_503: Option<u64>,
 }
 
+#[cfg(test)]
 pub(crate) fn gateway_unbind(o: &GatewayUnbind<'_>) -> Check {
     let target = observe(o.target_binding, "target_binding_ref")?;
     let before = observe(o.active_before, "active_binding_ids_before")?;

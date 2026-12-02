@@ -3,7 +3,7 @@ use super::{
     catalog::{rules, Mark},
     predicates::{observe, require, Check, Rejection},
 };
-use crate::alv2::{evidence::sample_latency, reconcile, types::*};
+use crate::alv2::{evidence::sample_latency, types::*};
 
 pub(super) struct Evidence<'a> {
     pub(super) result: &'a OperationResult,
@@ -220,6 +220,7 @@ pub(crate) fn assess_manifest(
     checks
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Population {
     pub(crate) p50_ns: u128,
@@ -227,6 +228,7 @@ pub(crate) struct Population {
     pub(crate) max_ns: u128,
 }
 
+#[cfg(test)]
 pub(crate) fn assess_population(
     variant: &str,
     measured_ns: &[u128],
@@ -246,7 +248,7 @@ pub(crate) fn assess_population(
             "operation_cap",
         )?;
     }
-    if measured_ns.len() < usize::from(rule.minimum_trials) {
+    if measured_ns.is_empty() || measured_ns.len() < usize::from(rule.minimum_trials) {
         return Err(Rejection::Missing("sla_population"));
     }
     let mut measured = measured_ns.to_vec();

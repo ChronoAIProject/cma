@@ -189,6 +189,13 @@ pub(crate) struct AguiReplay {
 }
 
 impl Protocol {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "live 8.3-5 stream resume is not yet wired into qualify"
+        )
+    )]
     pub(crate) fn agui_replay(agent: &str, turn: u64) -> Result<AguiReplay, Reason> {
         Ok(AguiReplay {
             agent: http::id(&Value::from(agent))?.to_owned(),
@@ -201,6 +208,13 @@ impl Protocol {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "live 8.3-5 stream resume is not yet wired into qualify"
+    )
+)]
 impl AguiReplay {
     pub(crate) fn cursor(&self) -> Option<u64> {
         self.started.then_some(self.cursor)
@@ -212,6 +226,13 @@ impl AguiReplay {
 
     // Only the last frame of a projected log entry carries the durable SSE ID.
     // An unfinished message belongs to this connection and is replayed in full.
+    #[cfg_attr(
+        test,
+        expect(
+            dead_code,
+            reason = "live 8.3-5 stream resume is not yet wired into qualify"
+        )
+    )]
     pub(crate) async fn resume(
         &mut self,
         replica: &Protocol,

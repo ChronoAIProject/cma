@@ -342,6 +342,7 @@ impl EvidenceSink {
         })
     }
 
+    #[cfg(test)]
     pub fn directory(&self) -> &Path {
         &self.directory
     }
@@ -433,6 +434,7 @@ impl EvidenceSink {
     }
 }
 
+#[cfg(test)]
 pub fn sample_for_case(
     manifest: &Manifest,
     manifest_sha256: &Sha,

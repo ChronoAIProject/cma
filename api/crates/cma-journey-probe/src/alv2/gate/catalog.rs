@@ -1,12 +1,12 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Class {
+pub(in crate::alv2) enum Class {
     Sla,
     FaultOrConformance,
     Workload,
     Conformance,
 }
 
-pub(super) struct Measurement {
+pub(in crate::alv2) struct Measurement {
     pub key: &'static str,
     pub p50_max_ns: Option<u64>,
     pub p95_max_ns: Option<u64>,
@@ -27,7 +27,7 @@ impl Measurement {
     }
 }
 
-pub(super) struct Variant {
+pub(in crate::alv2) struct Variant {
     pub name: &'static str,
     pub class: Class,
     pub minimum_cases: usize,

@@ -17,16 +17,6 @@ impl Elapsed {
             Verdict::Blocked
         }
     }
-
-    pub fn at_most(self, limit: Ns) -> Verdict {
-        if self.upper_ns < 0 || self.lower_ns > limit.get() as i128 {
-            Verdict::Fail
-        } else if self.lower_ns < 0 || self.upper_ns > limit.get() as i128 {
-            Verdict::Blocked
-        } else {
-            Verdict::Pass
-        }
-    }
 }
 
 pub fn validate_stamp(stamp: &Stamp, clocks: &[Clock]) -> Result<()> {

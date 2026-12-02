@@ -11,24 +11,31 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use authority::{AuthorityTrial, OriginalAuthority, StaleDecision, Successor};
-pub(crate) use common::{cases, run, validate_bundle_case, validate_imported};
+pub(crate) use authority::AuthorityTrial;
+#[cfg(test)]
+pub(crate) use authority::{OriginalAuthority, StaleDecision, Successor};
+pub(crate) use common::{cases, run, validate_bundle_case};
 pub(crate) use projection::{
     project_operation_replay, project_trial, read_projection, read_replay_projection,
-    PROJECTION_LOCATOR, REPLAY_PROJECTION_LOCATOR,
+    PROJECTION_LOCATOR,
 };
 pub(crate) use replay::{
-    check_operation_replay, Admission, AttemptResponse, Effects, FollowupReplay, OperationIdentity,
-    OperationReplay, PublicAttempt, PublicReplay, ReceiptPhase, ReceiptTransition, ReplayEffects,
-    ReplayExpectation, TerminalReceipt, OPERATION_SUFFIXES,
+    check_operation_replay, OperationIdentity, OperationReplay, PublicReplay, ReceiptPhase,
+    ReplayExpectation, TerminalReceipt,
 };
+#[cfg(test)]
+pub(crate) use replay::{
+    Admission, AttemptResponse, Effects, PublicAttempt, ReceiptTransition, ReplayEffects,
+};
+pub(crate) use settlement::{Compensation, RuntimeRecovery};
+#[cfg(test)]
 pub(crate) use settlement::{
-    Compensation, CredentialSettlement, DelayedIssuance, LocalRelease, RetirementDisposition,
-    RuntimeEffect, RuntimeLedger, RuntimeRecovery, RuntimeUncertainty, SettlementAttempt,
+    CredentialSettlement, DelayedIssuance, LocalRelease, RetirementDisposition, RuntimeEffect,
+    RuntimeLedger, RuntimeUncertainty, SettlementAttempt,
 };
-pub(crate) use stream::{
-    observe_handoff, observe_live_stream, Handoff, LiveStream, LogWitness, OutputUnit, Reconnect,
-};
+pub(crate) use stream::{observe_handoff, LiveStream, Reconnect};
+#[cfg(test)]
+pub(crate) use stream::{observe_live_stream, Handoff, LogWitness, OutputUnit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Case {
@@ -61,6 +68,7 @@ const fn conformance_cases() -> [Case; 10] {
 }
 
 impl Case {
+    #[cfg(test)]
     pub(crate) const fn row(self) -> &'static str {
         use Case::*;
         match self {
@@ -88,10 +96,12 @@ impl Case {
         }
     }
 
+    #[cfg(test)]
     pub(crate) const fn required_trials(self) -> usize {
         3
     }
 
+    #[cfg(test)]
     pub(crate) const fn required_realism_per_row(self) -> usize {
         1
     }

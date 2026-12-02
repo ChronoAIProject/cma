@@ -17,6 +17,7 @@ impl Window {
 
 /// Endpoints have already been checked against the shared clock registry. The
 /// caller must use exact local ticks or conservative cross-clock bounds.
+#[cfg(test)]
 pub(crate) fn elapsed_from_aligned_utc(
     start_ns: i128,
     start_uncertainty_ns: u64,

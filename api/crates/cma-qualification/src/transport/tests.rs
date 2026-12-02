@@ -278,7 +278,15 @@ async fn typed_renewal_socket_reports_the_exact_store_outcome_and_owner() {
             assert_eq!(result["committed"]["expires_at_ms"], lease.expires_at_ms);
         }
         drop(peer);
-        timeout(IO_TIMEOUT, worker).await.unwrap().unwrap().unwrap();
+        // A committed renewal withholds its reply from the caller, so the
+        // coordinator returns only after its own store deadline expires.
+        let caller_deadline =
+            Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS);
+        timeout(caller_deadline + IO_TIMEOUT, worker)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
     }
 }
 

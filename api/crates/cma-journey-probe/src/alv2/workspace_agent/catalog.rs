@@ -25,6 +25,10 @@ pub(crate) struct Latency {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Rule {
     pub(crate) spec: CaseSpec,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read only by the population assessment tests")
+    )]
     pub(crate) minimum_trials: u16,
     pub(crate) latency: Option<Latency>,
     pub(crate) scenario_offset_ms: Option<u64>,

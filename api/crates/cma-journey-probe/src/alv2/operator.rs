@@ -1,4 +1,11 @@
 //! Project independently pinned qualification receipts into the common evidence schema.
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "operator receipt intake is not yet wired into qualify"
+    )
+)]
 use super::{
     evidence::{decode, validate_stamp, Error, Result},
     types::*,
@@ -10,6 +17,7 @@ pub use qualification::{
     TimestampNs, UnavailableReason, WitnessError, WitnessExpectation, WitnessInput,
 };
 
+#[cfg_attr(test, expect(dead_code, reason = "tests assert the outcome kind only"))]
 #[derive(Debug)]
 pub enum OperatorObservation {
     Complete(Box<ObservedReceipt>),
@@ -17,6 +25,7 @@ pub enum OperatorObservation {
     Unavailable(UnavailableReason),
 }
 
+#[cfg_attr(test, expect(dead_code, reason = "tests assert the outcome kind only"))]
 #[derive(Debug)]
 pub struct ObservedReceipt {
     pub qualified: Box<QualifiedWitness>,

@@ -126,7 +126,7 @@ pub(crate) fn long_stimulus_reference(slot_marker: &str) -> Option<String> {
     }
     let mut output = String::new();
     for index in 0..LONG_CHUNKS {
-        write!(output, "unit {index:03} {slot_marker}\n").expect("String writes cannot fail");
+        writeln!(output, "unit {index:03} {slot_marker}").expect("String writes cannot fail");
     }
     Some(output)
 }

@@ -51,7 +51,7 @@ pub(super) fn verify(directory: &Path) -> Result<(), &'static str> {
         Ok(inputs) => verify_frozen_bundle(directory, &inputs),
         Err(checksums::Error::Malformed) => Err("qualification evidence checksum index is invalid"),
         Err(checksums::Error::DigestMismatch) => Err("qualification evidence checksum mismatch"),
-        Err(checksums::Error::Io(kind)) if kind == io::ErrorKind::NotFound => {
+        Err(checksums::Error::Io(io::ErrorKind::NotFound)) => {
             Err("qualification evidence bundle is incomplete")
         }
         Err(checksums::Error::Io(_)) => Err("cannot read qualification evidence bundle"),

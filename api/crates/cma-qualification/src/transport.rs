@@ -9,7 +9,7 @@ use layer2_core::{
     },
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read},
