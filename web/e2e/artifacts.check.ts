@@ -192,18 +192,16 @@ test('LOCAL shared Agent artifact read announces through the application announc
     await page.getByRole('button', { name: 'Artifacts', exact: true }).press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Agent artifacts' });
     await expect(dialog.getByText('Loading approved artifacts')).toBeVisible();
-    await expect(polite.getByRole('img', { name: 'Loading approved artifacts' })).toHaveCount(1);
+    await expect(polite.getByText('Loading approved artifacts', { exact: true })).toHaveCount(1);
     releaseRead();
     await expect(dialog.getByText('No published artifacts on this page.')).toBeVisible();
     await expect(
-      polite.getByRole('img', { name: 'No published artifacts on this page.' }),
+      polite.getByText('No published artifacts on this page.', { exact: true }),
     ).toHaveCount(1);
     await expect(announcer).toHaveCount(1);
     await dialog.getByRole('button', { name: 'Close', exact: true }).press('Enter');
     await expect(dialog).toHaveCount(0);
-    await expect(
-      polite.getByRole('img', { name: 'No published artifacts on this page.' }),
-    ).toHaveCount(0);
+    await expect(polite.getByRole('img')).toHaveCount(0);
   } finally {
     releaseRead();
   }

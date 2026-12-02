@@ -47,8 +47,8 @@ it('shares a single announcer, with polite loading and empty messages and assert
   );
   flushAnnouncements();
   expect(document.querySelectorAll('[data-live-announcer]')).toHaveLength(1);
-  expect(channel('polite').getByRole('img', { name: 'Loading items' })).toBeInTheDocument();
-  expect(channel('polite').getByRole('img', { name: 'No records' })).toBeInTheDocument();
+  expect(channel('polite').getByText('Loading items', { exact: true })).toBeInTheDocument();
+  expect(channel('polite').getByText('No records', { exact: true })).toBeInTheDocument();
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
   view.rerender(
     <StrictMode>
@@ -57,12 +57,11 @@ it('shares a single announcer, with polite loading and empty messages and assert
     </StrictMode>,
   );
   flushAnnouncements();
-  expect(channel('assertive').getByRole('img', { name: 'Read failed' })).toBeInTheDocument();
-  expect(channel('polite').queryByRole('img', { name: 'Loading items' })).not.toBeInTheDocument();
-  expect(channel('polite').getAllByRole('img', { name: 'No records' })).toHaveLength(1);
+  expect(channel('assertive').getByText('Read failed', { exact: true })).toBeInTheDocument();
+  expect(channel('polite').getAllByText('No records', { exact: true })).toHaveLength(1);
 });
 
-it('does not announce an abandoned or hidden request, or retain its accessible message', () => {
+it('does not announce an abandoned or hidden request', () => {
   const view = render(<AsyncStatus kind="loading" message="Abandoned request" />);
   view.rerender(
     <div hidden>
@@ -71,11 +70,16 @@ it('does not announce an abandoned or hidden request, or retain its accessible m
   );
   flushAnnouncements();
   expect(document.querySelector('[data-live-announcer]')).not.toBeInTheDocument();
-  view.rerender(<AsyncStatus kind="empty" message="No records" />);
+});
+
+it('keeps a text announcement readable after its source unmounts, then expires it', () => {
+  const view = render(<AsyncStatus kind="empty" message="No records" />);
   flushAnnouncements();
-  expect(channel('polite').getByRole('img', { name: 'No records' })).toBeInTheDocument();
   view.unmount();
-  expect(channel('polite').queryByRole('img', { name: 'No records' })).not.toBeInTheDocument();
+  expect(channel('polite').queryByRole('img')).not.toBeInTheDocument();
+  expect(channel('polite').getByText('No records', { exact: true })).toBeInTheDocument();
+  act(() => vi.advanceTimersByTime(7000));
+  expect(channel('polite').queryByText('No records', { exact: true })).not.toBeInTheDocument();
 });
 
 it('announces refresh and completion once while a separate operation remains pending', () => {
@@ -86,7 +90,7 @@ it('announces refresh and completion once while a separate operation remains pen
     </>,
   );
   flushAnnouncements();
-  expect(channel('polite').getAllByRole('img', { name: 'Refreshing records' })).toHaveLength(1);
+  expect(channel('polite').getAllByText('Refreshing records', { exact: true })).toHaveLength(1);
   view.rerender(
     <>
       <AsyncStatus kind="complete" message="Records refreshed" />
@@ -94,11 +98,8 @@ it('announces refresh and completion once while a separate operation remains pen
     </>,
   );
   flushAnnouncements();
-  expect(channel('polite').getAllByRole('img', { name: 'Records refreshed' })).toHaveLength(1);
-  expect(channel('polite').getAllByRole('img', { name: 'Loading report' })).toHaveLength(1);
-  expect(
-    channel('polite').queryByRole('img', { name: 'Refreshing records' }),
-  ).not.toBeInTheDocument();
+  expect(channel('polite').getAllByText('Records refreshed', { exact: true })).toHaveLength(1);
+  expect(channel('polite').getAllByText('Loading report', { exact: true })).toHaveLength(1);
   view.rerender(
     <>
       <AsyncStatus kind="complete" message="Records refreshed" />
@@ -106,8 +107,8 @@ it('announces refresh and completion once while a separate operation remains pen
     </>,
   );
   flushAnnouncements();
-  expect(channel('polite').getAllByRole('img', { name: 'Records refreshed' })).toHaveLength(1);
-  expect(channel('polite').getAllByRole('img', { name: 'Loading report' })).toHaveLength(1);
+  expect(channel('polite').getAllByText('Records refreshed', { exact: true })).toHaveLength(1);
+  expect(channel('polite').getAllByText('Loading report', { exact: true })).toHaveLength(1);
 });
 
 it.each(['empty', 'error'] as const)(
@@ -116,13 +117,15 @@ it.each(['empty', 'error'] as const)(
     const priority = kind === 'error' ? 'assertive' : 'polite';
     const view = render(<AsyncStatus kind={kind} message="Same outcome" revision={1} />);
     flushAnnouncements();
-    const first = channel(priority).getByRole('img', { name: 'Same outcome' });
+    const first = channel(priority).getByText('Same outcome', { exact: true });
     view.rerender(<AsyncStatus kind={kind} message="Same outcome" revision={1} />);
     flushAnnouncements();
-    expect(channel(priority).getByRole('img', { name: 'Same outcome' })).toBe(first);
+    expect(channel(priority).getByText('Same outcome', { exact: true })).toBe(first);
     view.rerender(<AsyncStatus kind={kind} message="Same outcome" revision={2} />);
     flushAnnouncements();
-    expect(channel(priority).getByRole('img', { name: 'Same outcome' })).not.toBe(first);
+    const repeated = channel(priority).getAllByText('Same outcome', { exact: true });
+    expect(repeated).toHaveLength(2);
+    expect(repeated[0]).toBe(first);
     view.rerender(
       <div hidden>
         <AsyncStatus kind={kind} message="Hidden outcome" revision={3} />
@@ -130,7 +133,7 @@ it.each(['empty', 'error'] as const)(
     );
     flushAnnouncements();
     expect(
-      channel(priority).queryByRole('img', { name: 'Hidden outcome' }),
+      channel(priority).queryByText('Hidden outcome', { exact: true }),
     ).not.toBeInTheDocument();
   },
 );

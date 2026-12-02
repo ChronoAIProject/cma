@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useState } from 'react';
 import { ProtocolError } from '@cma/client';
 import type { UsageClient } from './client';
@@ -90,7 +91,11 @@ function AgentChoices({
         <>
           <p>Shared Sandbox usage. Selecting an Agent reports its Sandbox's shared resources.</p>
           <MetricsNotice failure={page.error} onRetry={page.retry} />
-          {page.loading && <p role="status">Loading owned Sandbox Agents…</p>}
+          {page.loading && (
+            <AsyncStatus as="p" live="polite">
+              Loading owned Sandbox Agents…
+            </AsyncStatus>
+          )}
           {page.data && (
             <>
               <Picker

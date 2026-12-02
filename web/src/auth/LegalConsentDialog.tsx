@@ -1,3 +1,4 @@
+import { useBootstrapRead } from '../data/bootstrapRead';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
@@ -61,6 +62,7 @@ export function LegalConsentDialog({
   readonly checkingFallback?: ReactNode;
   readonly children?: ReactNode;
 }) {
+  const read = useBootstrapRead();
   const [phase, setPhase] = useState<Phase>({ kind: 'checking' });
   const [terms, setTerms] = useState(initialTerms);
   const [check, setCheck] = useState<{ rejectedVersion?: string }>({});
@@ -74,10 +76,10 @@ export function LegalConsentDialog({
       termsLink.current?.focus();
   }, [phase]);
   useEffect(() => {
-    const controller = new AbortController();
-    client.status({ signal: controller.signal }).then(
+    const request = read((signal) => client.status({ signal }));
+    void request.result.then(
       (status) => {
-        if (controller.signal.aborted) return;
+        if (request.cancelled) return;
         const current = legalTermsFrom(status);
         if (check.rejectedVersion !== undefined) {
           // Replicas can briefly disagree during a rollout. Keep the rejected version blocked.
@@ -102,7 +104,7 @@ export function LegalConsentDialog({
         setPhase(accepted ? { kind: 'done' } : { kind: 'required', accepting: false });
       },
       (error: unknown) => {
-        if (controller.signal.aborted) return;
+        if (request.cancelled) return;
         const exempt = check.rejectedVersion === undefined && notRequired(error);
         if (exempt) onTermsResolved?.(undefined);
         setPhase(
@@ -114,8 +116,8 @@ export function LegalConsentDialog({
         );
       },
     );
-    return () => controller.abort();
-  }, [client, initialTerms.version, owner, check, onTermsResolved]);
+    return request.cancel;
+  }, [client, initialTerms.version, owner, check, onTermsResolved, read]);
 
   if (phase.kind === 'checking') return checkingFallback ?? null;
   if (phase.kind === 'done') return children ?? null;

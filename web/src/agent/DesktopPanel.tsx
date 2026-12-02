@@ -1,5 +1,6 @@
 import { ComputerRecoveryPanel } from './environment/ComputerRecoveryPanel';
 import { Modal } from '../ui/Modal';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
@@ -127,7 +128,7 @@ export function DesktopPanel({
       <header className="agent-desktop__header">
         <div>
           {embedded && ready ? (
-            <p className="workspace-control-status" role="status">
+            <AsyncStatus as="p" className="workspace-control-status" live="polite">
               <span
                 className={`workspace-control-dot${running && !control ? ' workspace-control-dot--running' : ''}`}
                 aria-hidden="true"
@@ -137,7 +138,7 @@ export function DesktopPanel({
                 : running
                   ? `Agent is in control · Working in ${application}`
                   : 'Agent paused · Desktop is idle'}
-            </p>
+            </AsyncStatus>
           ) : (
             <>
               <div className="agent-desktop__title">
@@ -163,7 +164,7 @@ export function DesktopPanel({
                           : 'Connecting'}
                 </span>
               </div>
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 {phase === 'waiting'
                   ? 'Waiting for your machine to be ready…'
                   : phase === 'connecting'
@@ -181,11 +182,15 @@ export function DesktopPanel({
                     : control
                       ? ' · You are controlling the desktop.'
                       : ' · Ask the Agent to use this desktop, or take control.')}
-              </p>
+              </AsyncStatus>
             </>
           )}
           {!hidden ? <DesktopLocalTime /> : null}
-          {fullScreenError ? <p role="status">{fullScreenError}</p> : null}
+          {fullScreenError ? (
+            <AsyncStatus as="p" live="polite">
+              {fullScreenError}
+            </AsyncStatus>
+          ) : null}
         </div>
         <div className="agent-desktop__actions">
           <Button

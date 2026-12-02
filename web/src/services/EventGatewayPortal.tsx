@@ -1,15 +1,14 @@
 import { QueryIdentity } from '../data/queryIdentity';
 import { useContext, useState, type ReactNode } from 'react';
-import { BotManagement, canManageBots, isBotRoute } from '../BotManagement';
+import { BotManagement, canManageBots } from '../BotManagement';
 import { useCmaClient } from '../api/context';
 import { useAuth } from '../auth/context';
 import { IdentityError } from '../auth/IdentityNotice';
-import type { BotRoute } from '../bots/BotPage';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { ShellLoading } from '../ui/Skeleton';
 import { SignInLanding } from '../landing/SignInLanding';
 import { ReferenceProvider } from '../profiles/ReferenceLink';
-import { routePath, type AppRoute } from '../routing/routes';
+import { isBotRoute, routePath, type AppRoute, type BotRoute } from '../routing/routes';
 import { PortalFrame } from '../shell/PortalFrame';
 import { SIDEBAR_AUTO_COLLAPSE } from '../shell/columns';
 import { NavigationViews } from '../shell/NavigationViews';
