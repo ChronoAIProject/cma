@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -121,12 +122,25 @@ export function DeliveryFlowCanvas({
   const overlayElement = useRef<HTMLDivElement>(null);
   const [overlayHeight, setOverlayHeight] = useState(0);
   const hasOverlay = overlay !== undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = overlayElement.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => setOverlayHeight(element.clientHeight));
+    let frame: number | undefined;
+    const measure = () => setOverlayHeight(element.clientHeight);
+    measure();
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return;
+      // The overlay height sizes its observed map ancestor. Resize it after this delivery.
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        measure();
+      });
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [hasOverlay]);
   // React Flow can use these options while a resize fit is queued.
   const automaticFitOptions = useMemo(
