@@ -19,8 +19,9 @@ pub(super) async fn exercise_live_skill_install_replays_pinned_material_after_lo
         Authorization::new([Capability::UseOwnSandboxes]),
     );
     let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
-    let admitted_skill = operations
-        .install_skill(
+    let authority = fixture.authority(&ready).await;
+    let admitted_skill = authority
+        .run(operations.install_skill(
             &caller,
             &ready.id,
             SkillRef {
@@ -28,8 +29,9 @@ pub(super) async fn exercise_live_skill_install_replays_pinned_material_after_lo
                 id: SkillId::new("research"),
                 version: Some("7.0".into()),
             },
-        )
+        ))
         .await
+        .expect("current Agent owner admits the skill request")
         .unwrap();
     let key = install_skill_key(&admitted_skill);
     harness.backend.record_install_skill_requests();
