@@ -7,7 +7,7 @@ descriptor families checked separately against source declarations.
 
 # Review source and membership changes with the mapping's input list before
 # refreshing this digest with legacy_scope.workspace_digest.
-LEGACY_SCOPE_DIGEST = "47351eac3336120e5a9b0a65a0e4e3b937e7309ed66a00597370ba56ef026c8f"
+LEGACY_SCOPE_DIGEST = "afc0886dfdf990d17719f890704bba8584801a020033f172b107ca224fdaea9a"
 
 ADAPTERS = {
     (

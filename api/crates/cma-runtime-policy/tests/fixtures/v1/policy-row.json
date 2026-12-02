@@ -1,0 +1,19 @@
+{
+  "_id": "platform",
+  "epoch": "00000000-0000-0000-0000-000000000001",
+  "revision": {
+    "$numberLong": "9007199254740993"
+  },
+  "document_schema_version": 1,
+  "registry_version": 1,
+  "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0",
+  "overrides": {
+    "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED": false
+  },
+  "updated_at": {
+    "$date": {
+      "$numberLong": "1234"
+    }
+  },
+  "last_change_id": "00000000-0000-0000-0000-000000000002"
+}

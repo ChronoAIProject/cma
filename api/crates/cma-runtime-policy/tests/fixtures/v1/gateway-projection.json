@@ -1,0 +1,18 @@
+{
+  "version": {
+    "epoch": "00000000-0000-0000-0000-000000000001",
+    "revision": "9007199254740993",
+    "document_schema_version": 1,
+    "registry_version": 1,
+    "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"
+  },
+  "scope": "event_gateway",
+  "values": {
+    "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED": false,
+    "CMAEG_CONTEXT_RETRY_ENABLED": false,
+    "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED": false
+  },
+  "digest": "44ec5a18327442bd451d948ca9998a2b5d7aae0e7639c3ef179e053776d3bcd3",
+  "source_age_ms": 7,
+  "stale": false
+}

@@ -1,0 +1,35 @@
+{
+  "_id": "00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-000000000002",
+  "epoch": "00000000-0000-0000-0000-000000000001",
+  "revision": {
+    "$numberLong": "9007199254740993"
+  },
+  "document_schema_version": 1,
+  "registry_version": 1,
+  "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0",
+  "operation_id": "00000000-0000-0000-0000-000000000002",
+  "actor": "fixture-operator",
+  "committed_at": {
+    "$date": {
+      "$numberLong": "1234"
+    }
+  },
+  "reason_code": "configure",
+  "diff": [
+    {
+      "key": "CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED",
+      "before_override": false,
+      "after_override": null,
+      "before_effective": false,
+      "after_effective": true
+    },
+    {
+      "key": "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
+      "before_override": null,
+      "after_override": false,
+      "before_effective": true,
+      "after_effective": false
+    }
+  ],
+  "request_digest": "60fefed1070eeca2f99d2d6950f89defab3606333b479372b7031cb0dfac06a0"
+}
