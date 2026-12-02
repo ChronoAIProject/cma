@@ -319,7 +319,7 @@ pub(super) fn settle_offline_memory(
     }
     if parent.status == SandboxStatus::Retired {
         if !victims_are_terminal(state, workspace, effect) {
-            return Err(SandboxStoreError::Conflict);
+            return Err(SandboxStoreError::SandboxNotReady);
         }
         return finish_memory_removal(state, workspace, at);
     }

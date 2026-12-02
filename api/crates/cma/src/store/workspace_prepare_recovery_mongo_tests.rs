@@ -1030,6 +1030,28 @@ async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() 
         let remove = || store.begin_workspace_removal(&target.id, &target.owner, NOW.into());
         let removing = remove().await.unwrap();
         assert_eq!(removing.status, WorkspaceStatus::Removing);
+        let orphan = if status == SandboxStatus::Retired {
+            let mut orphan_parent = target.clone();
+            orphan_parent.id = WorkspaceId("wks_retired_orphan".into());
+            orphan_parent.name = "retired-orphan".into();
+            orphan_parent.path = "/home/cma/retired-orphan".into();
+            store.create_workspace(orphan_parent.clone()).await.unwrap();
+            let mut orphan = admitted_worktree.clone();
+            orphan.id = WorktreeId("wkt_retired_orphan".into());
+            orphan.workspace_id = orphan_parent.id.clone();
+            orphan.path = format!("{}/.worktrees/{}", orphan_parent.path, orphan.name);
+            orphan.agent_id = None;
+            orphan.status = WorktreeStatus::Ready;
+            store.create_worktree(orphan.clone()).await.unwrap();
+            let admission = store
+                .begin_workspace_removal(&orphan_parent.id, &orphan_parent.owner, NOW.into())
+                .await
+                .unwrap();
+            assert_eq!(admission.status, WorkspaceStatus::Removing);
+            Some((admission, orphan))
+        } else {
+            None
+        };
 
         let mut offline = sandbox(
             id,
@@ -1066,6 +1088,32 @@ async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() 
             .update_one(doc! {"_id": id}, doc! {"$set": fields})
             .await
             .unwrap();
+
+        if let Some((admission, worktree)) = orphan {
+            let settle =
+                || store.begin_workspace_removal(&admission.id, &admission.owner, NOW.into());
+            assert_eq!(settle().await, Err(SandboxStoreError::SandboxNotReady));
+            assert_eq!(
+                store.get_workspace(&admission.id).await.unwrap().as_ref(),
+                Some(&admission)
+            );
+            assert_eq!(
+                store.get_worktree(&worktree.id).await.unwrap().as_ref(),
+                Some(&worktree)
+            );
+            let mut settled = worktree.clone();
+            settled.revision += 1;
+            settled.status = WorktreeStatus::Removed;
+            store
+                .save_worktree(worktree.revision, settled.clone())
+                .await
+                .unwrap();
+            assert_eq!(settle().await.unwrap().status, WorkspaceStatus::Removed);
+            assert_eq!(
+                store.get_worktree(&worktree.id).await.unwrap(),
+                Some(settled)
+            );
+        }
 
         let mut other_worktree = admitted_worktree.clone();
         other_worktree.id = WorktreeId("wkt_substitute".into());

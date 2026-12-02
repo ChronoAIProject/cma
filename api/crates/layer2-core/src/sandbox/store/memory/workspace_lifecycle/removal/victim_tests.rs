@@ -132,3 +132,67 @@ fn workspace_removal_requires_the_guarded_memory_delete_publication() {
     state.worktrees.insert(tree.id.clone(), tree);
     assert!(qualified_child_delete(&state, &child));
 }
+
+#[test]
+fn retired_workspace_removal_requires_terminal_orphan_worktree() {
+    let mut parent = sandbox();
+    parent.status = SandboxStatus::Retired;
+    parent.runtime = None;
+    parent.retired_at = Some(NOW.into());
+    assert!(offline_parent(&parent));
+    let mut workspace = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_retired_orphan".into()),
+            revision: 1,
+        },
+    );
+    workspace.status = WorkspaceStatus::Removing;
+    let tree = Worktree {
+        id: WorktreeId("wkt_retired_orphan".into()),
+        workspace_id: workspace.id.clone(),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        name: "wt-1".into(),
+        path: format!("{}/.worktrees/wt-1", workspace.path),
+        branch: "cma/wt-1".into(),
+        base_commit: "a".repeat(40),
+        status: WorktreeStatus::Ready,
+        agent_id: None,
+        revision: 1,
+    };
+    let mut state = State::default();
+    state.sandboxes.insert(parent.id.clone(), parent.clone());
+    state
+        .workspaces
+        .insert(workspace.id.clone(), workspace.clone());
+    state.worktrees.insert(tree.id.clone(), tree.clone());
+    let mut effect =
+        WorkspaceEffectState::admitted(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
+    effect.worktrees.push(tree.id.clone());
+    state.workspace_effects.insert(workspace.id.clone(), effect);
+
+    assert_eq!(
+        settle_offline_memory(&mut state, &workspace, NOW),
+        Err(SandboxStoreError::SandboxNotReady)
+    );
+    assert_eq!(state.workspaces.get(&workspace.id), Some(&workspace));
+    assert_eq!(state.worktrees.get(&tree.id), Some(&tree));
+    assert!(state.sandbox_events.get(&parent.id).is_none());
+
+    let mut settled = tree;
+    settled.revision += 1;
+    settled.status = WorktreeStatus::Removed;
+    state.worktrees.insert(settled.id.clone(), settled.clone());
+    assert_eq!(
+        settle_offline_memory(&mut state, &workspace, NOW)
+            .unwrap()
+            .status,
+        WorkspaceStatus::Removed
+    );
+    assert_eq!(state.worktrees.get(&settled.id), Some(&settled));
+    assert!(state.workspace_effects[&workspace.id]
+        .directory_removal
+        .is_none());
+    assert_eq!(state.sandbox_events[&parent.id].len(), 1);
+}
