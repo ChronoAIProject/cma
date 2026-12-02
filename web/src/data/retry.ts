@@ -32,7 +32,7 @@ export function waitForUsageRetry(milliseconds: number, signal: AbortSignal): Pr
   });
 }
 
-export function isTransientUsageFailure(error: unknown): boolean {
+function isTransientUsageFailure(error: unknown): boolean {
   return (
     error instanceof UsageBackoff ||
     error instanceof TransportError ||

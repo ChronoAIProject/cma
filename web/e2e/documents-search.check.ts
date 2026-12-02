@@ -1,6 +1,24 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalDocuments } from './documents.fixture';
 
+test('restores Artifact ownership and exact search text on Back', async ({ page, baseURL }) => {
+  const fixture = new LocalDocuments();
+  await fixture.route(page, baseURL!);
+  await page.goto('/artifacts');
+  const yours = page.getByRole('button', { name: 'Yours', exact: true });
+  const search = page.getByRole('searchbox', { name: 'Search artifacts' });
+  await yours.click();
+  await search.fill('  Product  ');
+  await expect.poll(() => lastQuery(fixture).get('q')).toBe('Product');
+  await page.getByRole('link', { name: /Product brief/ }).click();
+  await expect(page).toHaveURL(/\/artifacts\/doc_/);
+  await page.goBack();
+  await expect(yours).toHaveAttribute('aria-pressed', 'true');
+  await expect(search).toHaveValue('  Product  ');
+  await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
+  await expect(page).toHaveURL(/\/artifacts$/);
+});
+
 const scopes = [
   {
     value: 'all',
