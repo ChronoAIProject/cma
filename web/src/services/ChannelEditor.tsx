@@ -17,7 +17,9 @@ import { ChannelSaveFeedback, type PendingChannelSave } from './channelForm/Chan
 import { ValidationError } from './channelForm/ValidationError';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Form } from '../ui/Form';
+import { focusElement } from '../ui/focus/focusElement';
 import { useChannelForm, type ChannelFormValues } from './channelForm/formState';
 import { prepareChannelSave } from './channelForm/prepareSave';
 import { useChannelSave, useChannelRecoveryCheck } from '../data/services/channels/save';
@@ -305,10 +307,10 @@ export function ChannelEditor({
   return (
     <div className="channel-node-editor" ref={editor}>
       {create && initialDraft?.privateFields ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           Draft restored. Re-enter any private credentials, environment overrides or MCP server
           settings before creating.
-        </p>
+        </AsyncStatus>
       ) : null}
       {!additional ? (
         <Form
@@ -318,7 +320,7 @@ export function ChannelEditor({
               'input:invalid, textarea:invalid',
             );
             revealInvalidField(first ?? (event.target as HTMLElement));
-            first?.focus();
+            focusElement(first);
           }}
           onSubmit={(event) => {
             event.preventDefault();
@@ -348,15 +350,17 @@ export function ChannelEditor({
             </ValidationMessageScope>
           </fieldset>
           {defaultModel.status === 'loading' ? (
-            <p role="status">Loading deployment default…</p>
+            <AsyncStatus as="p" live="polite">
+              Loading deployment default…
+            </AsyncStatus>
           ) : null}
           {defaultModel.status === 'missing' || defaultModel.status === 'unavailable' ? (
             <div>
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 {defaultModel.status === 'missing'
                   ? 'No deployment default model is configured. Enter a model.'
                   : 'The deployment default model is unavailable. Enter a model or retry.'}
-              </p>
+              </AsyncStatus>
               <Button type="button" onClick={defaultModel.retry}>
                 Retry default model
               </Button>
