@@ -9,7 +9,7 @@ import type {
 } from '@cma/client';
 import type { OperatorClient } from '../operator/client';
 import { operatorFailure } from '../operator/failure';
-import { QueryIdentityReady } from './queryIdentity';
+import { QueryIdentity, runQueryRead } from './queryIdentity';
 import { useDomainQuery, useReadScope } from './readScope';
 
 export function useEffectiveConfig(
@@ -26,13 +26,20 @@ export function useEffectiveConfig(
 }
 
 export function usePlatformSettings(client: OperatorClient) {
-  return useDomainQuery(
+  const clientCache = useQueryClient();
+  const query = useDomainQuery(
     'operator',
     client,
     ['platform-settings'],
     (signal) => client.admin.readSettings({ signal }),
     { retry: false, gcTime: 0, refetchOnWindowFocus: false },
   );
+  return {
+    ...query,
+    editorBasis: query.authority.ready
+      ? query.data
+      : clientCache.getQueryData<NonNullable<typeof query.data>>(query.queryKey),
+  };
 }
 
 export function useOperatorSandbox(client: OperatorClient, id: string, after: number) {
@@ -56,10 +63,12 @@ export function useOperatorSandbox(client: OperatorClient, id: string, after: nu
       update: (
         detail: NonNullable<typeof current.data>['detail'],
       ) => NonNullable<typeof current.data>['detail'],
-    ) =>
+    ) => {
+      if (!current.authority.canRead()) return;
       cache.setQueryData<typeof current.data>(current.queryKey, (value) =>
         value === undefined ? undefined : { ...value, detail: update(value.detail) },
-      ),
+      );
+    },
   };
 }
 
@@ -86,15 +95,18 @@ export function useBindingObservations(client: OperatorClient) {
 export function useOperatorReadActions(client: OperatorClient) {
   const queryClient = useQueryClient();
   const scope = useReadScope('operator', client);
-  const ready = useContext(QueryIdentityReady);
+  const authority = useContext(QueryIdentity);
   const read = <Value>(
     key: readonly unknown[],
     request: (signal: AbortSignal) => Promise<Value>,
   ) => {
-    if (!ready) return Promise.reject(new Error('The operator identity is changing.'));
+    if (!authority.canRead())
+      return Promise.reject(new Error('The operator identity is changing.'));
+    // The explicit key includes every request input and the authorization epoch.
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps
     return queryClient.fetchQuery({
       queryKey: [...scope, 'explicit', ...key],
-      queryFn: ({ signal }) => request(signal),
+      queryFn: ({ signal }) => runQueryRead(authority, signal, request),
       staleTime: 0,
       gcTime: 0,
       retry: false,
@@ -116,27 +128,31 @@ export function useOperatorReadActions(client: OperatorClient) {
 export function useDefaultProfiles(client: OperatorClient, kind: ProfileKind, search: string) {
   const cache = useQueryClient();
   const scope = useReadScope('operator', client);
-  const ready = useContext(QueryIdentityReady);
+  const authority = useContext(QueryIdentity);
   const queryKey = [...scope, 'default-profiles', kind, search];
+  // The scope includes the authorization epoch, and page parameters are tracked by the query.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam, signal }) =>
-      client.listPublicProfiles(kind, {
-        q: search || undefined,
-        cursor: pageParam,
-        limit: 50,
-        signal,
-      }),
+      runQueryRead(authority, signal, (signal) =>
+        client.listPublicProfiles(kind, {
+          q: search || undefined,
+          cursor: pageParam,
+          limit: 50,
+          signal,
+        }),
+      ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page, _, cursor, cursors) =>
       page.next && page.next !== cursor && !cursors.includes(page.next) ? page.next : undefined,
-    enabled: ready,
+    enabled: authority.ready,
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
   const items = new Map<string, MarketplaceSummary>();
-  for (const page of ready ? (query.data?.pages ?? []) : []) {
+  for (const page of authority.ready ? (query.data?.pages ?? []) : []) {
     for (const item of page.items) {
       const key = JSON.stringify([item.id, item.latest_revision]);
       if (!items.has(key)) items.set(key, item);
@@ -144,11 +160,14 @@ export function useDefaultProfiles(client: OperatorClient, kind: ProfileKind, se
   }
   return {
     items: [...items.values()],
-    next: ready && query.hasNextPage,
+    next: authority.ready && query.hasNextPage,
     loading: query.isFetching,
-    error: query.error === null ? undefined : operatorFailure(query.error),
-    more: () => void query.fetchNextPage({ cancelRefetch: false }),
+    error: !authority.ready || query.error === null ? undefined : operatorFailure(query.error),
+    more: () => {
+      if (authority.canRead()) void query.fetchNextPage({ cancelRefetch: false });
+    },
     refresh: () => {
+      if (!authority.canRead()) return;
       cache.setQueryData<typeof query.data>(
         queryKey,
         (current) =>
@@ -178,8 +197,10 @@ export function useWarmPools(client: OperatorClient) {
     isFetching: query.isFetching,
     refetch: query.refetch,
     accept: async (pool: WarmPoolView) => {
+      if (!query.authority.canRead()) return;
       const wasRefreshing = cache.getQueryState(query.queryKey)?.fetchStatus === 'fetching';
       await cache.cancelQueries({ queryKey: query.queryKey, exact: true });
+      if (!query.authority.canRead()) return;
       cache.setQueryData<WarmPoolList>(query.queryKey, (current) =>
         current === undefined
           ? current

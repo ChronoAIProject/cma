@@ -94,15 +94,9 @@ export function UsageReceiptPanel({
           {receipt && (
             <UsageReceiptDetail
               key={receipt.evidence_id}
+              api={api}
+              sandbox={sandbox}
               receipt={receipt}
-              readExact={(signal) =>
-                api.receipt?.(sandbox, {
-                  atMs: receipt.from_ms,
-                  revision: receipt.revision,
-                  expectedEvidence: receipt,
-                  signal,
-                })
-              }
               onPrevious={() => {
                 if (!receipt.correction_of) return;
                 setQuery({
