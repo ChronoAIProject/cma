@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
+import { QueryIdentity } from '../data/queryIdentity';
 import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
 import { renderWithQueryClient as render } from '../test/query';
 import { PlatformSettings } from './PlatformSettings';
@@ -50,4 +51,31 @@ it('protects an unconfirmed clean write until explicit discard', async () => {
   expect(proceed).toHaveBeenCalledOnce();
   expect(needsNavigationConfirmation(destination)).toBe(false);
   expect(warnsOnReload()).toBe(false);
+});
+
+it('keeps navigation protection while the same session is being verified', async () => {
+  const user = userEvent.setup();
+  const client = operatorClient();
+  const editor = (ready: boolean) => (
+    <QueryIdentity value={{ epoch: 0, ready, canRead: () => ready }}>
+      <PlatformSettings client={client} />
+    </QueryIdentity>
+  );
+  const { rerender } = render(editor(true));
+  await openSettingsEditors();
+  const retentionLabel = 'Agent log retention (days)';
+  const field = screen.getByLabelText(retentionLabel, { selector: 'input' });
+  fireEvent.change(field, { target: { value: '45' } });
+
+  rerender(editor(false));
+  expect(screen.queryByLabelText(retentionLabel, { selector: 'input' })).toBeNull();
+  expect(warnsOnReload()).toBe(true);
+  const proceed = vi.fn();
+  act(() => requestNavigation(destination, proceed));
+  await user.click(await screen.findByRole('button', { name: 'Stay' }));
+  expect(proceed).not.toHaveBeenCalled();
+
+  rerender(editor(true));
+  await openSettingsEditors();
+  expect(screen.getByLabelText(retentionLabel, { selector: 'input' })).toHaveValue(45);
 });
