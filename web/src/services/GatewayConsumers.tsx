@@ -8,6 +8,7 @@ import { IconRefreshOutline16 } from '../ui/icons';
 import '../shell/Tree.css';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { GatewayRecordMeta } from './GatewayRecordMeta';
 
 export function GatewayConsumers({
@@ -68,13 +69,15 @@ export function GatewayConsumers({
         </button>
       </div>
       {error ? (
-        <Alert tone="error" actions={<Button onClick={refresh}>Try again</Button>}>
-          {error}
+        <Alert tone="error" live={false} actions={<Button onClick={refresh}>Try again</Button>}>
+          <AsyncStatus kind="error" as="span" message={error} />
         </Alert>
       ) : null}
-      {busy && items.length === 0 ? <p role="status">Loading consumers…</p> : null}
+      {busy && items.length === 0 ? (
+        <AsyncStatus kind="loading" message="Loading consumers…" />
+      ) : null}
       {!busy && !error && items.length === 0 ? (
-        <p className="gateway-sidebar__empty">No consumers yet.</p>
+        <AsyncStatus kind="empty" className="gateway-sidebar__empty" message="No consumers yet." />
       ) : null}
       <div
         className="agent-navigation"

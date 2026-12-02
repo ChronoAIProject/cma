@@ -3,6 +3,7 @@ import { ApiError, type AgentArtifactMetadata, type EffectiveAccess } from '@cma
 import type { ResourceViewsClient } from './client';
 import { useAuthorizedRead } from './useAuthorizedRead';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import './AgentArtifacts.css';
 
 function deadline(access: EffectiveAccess, started: number) {
@@ -146,13 +147,13 @@ export function AgentArtifacts({
       </Button>
       {active?.message === undefined ? null : <p role="alert">{active.message}</p>}
       {current.state.status === 'loading' ? (
-        <p role="status">Loading approved artifacts</p>
+        <AsyncStatus kind="loading" message="Loading approved artifacts" />
       ) : current.state.status === 'error' ? (
-        <p role="alert">{current.state.message}</p>
+        <AsyncStatus kind="error" message={current.state.message} />
       ) : (
         <>
           {current.state.value.items.length === 0 ? (
-            <p>No published artifacts on this page.</p>
+            <AsyncStatus kind="empty" message="No published artifacts on this page." />
           ) : (
             <ul>
               {current.state.value.items.map((artifact) => (

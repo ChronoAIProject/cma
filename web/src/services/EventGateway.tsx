@@ -12,6 +12,7 @@ import { can, type Denied, type ServiceSession } from './client';
 import { PageStatus, usePage } from './data';
 import { ChannelEditor, type Channel, type ChannelListItem } from './ChannelEditor';
 import { GatewayWelcome } from './GatewayWelcome';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { GatewayRecordMeta } from './GatewayRecordMeta';
 import { ChannelDetail } from './ChannelDetail';
 import { ChannelLifecycleStatus } from './ChannelLifecycleStatus';
@@ -190,7 +191,7 @@ function EventGatewayBody({
       </div>
       <PageStatus error={welcomeError ? undefined : channels.error} retry={requestRefresh} />
       {channels.value && items.length === 0 ? (
-        <p className="gateway-sidebar__empty">No channels yet.</p>
+        <AsyncStatus kind="empty" className="gateway-sidebar__empty" message="No channels yet." />
       ) : null}
       <div
         className="agent-navigation"
