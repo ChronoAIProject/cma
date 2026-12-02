@@ -34,7 +34,7 @@ use super::{
 use crate::agent_manager::takeover::SandboxOperationAuthority;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
-fn trace_dispatch(ctx: &OperationContext, event: &'static str) {
+pub(in crate::sandbox) fn trace_dispatch(ctx: &OperationContext, event: &'static str) {
     if tracing::enabled!(target: "cma_sandbox_dispatch", tracing::Level::DEBUG) {
         use sha2::{Digest, Sha256};
         tracing::debug!(
@@ -62,19 +62,7 @@ impl SandboxReceiverCustody for SandboxReceiver {
         scope: &WorkScope<'_>,
         claim: &OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
-        let authority = self.0.confirm_operation(scope, claim).await?;
-        if let Some(SandboxOperationAuthority::Receiver(confirmed)) = &authority {
-            let owner = &confirmed.acknowledgement.owner;
-            if claim.owner_epoch > 0
-                && owner.epoch == claim.owner_epoch
-                && owner.instance_id == scope.member_instance_id
-                && owner.runtime.sandbox_id == claim.sandbox_id.as_str()
-                && tokio::time::Instant::now() < confirmed.valid_until
-            {
-                trace_dispatch(claim, "custody_confirmed");
-            }
-        }
-        Ok(authority)
+        self.0.confirm_operation(scope, claim).await
     }
 
     async fn confirm_active_credential_receiver(
