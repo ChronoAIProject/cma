@@ -1,9 +1,6 @@
 //! A retained browser observation never grants runtime input authority (#1801).
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::store::{
-    SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
-};
 
 async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str) {
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
@@ -11,12 +8,21 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
     parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
     parent.runtime.as_mut().unwrap().provision_generation = Some(1);
     parent.lifecycle.runtime_generation_high_water = 1;
+    if state == "lifecycle" {
+        use crate::sandbox::lifecycle_test_support::retained_launch_home;
+        parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+    }
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
     let at = crate::now_rfc3339();
     let mut next = parent.clone();
     match state {
-        "checkpoint" => next.begin_checkpoint_capture(at.clone()).unwrap(),
+        "checkpoint" => {
+            store
+                .load_historical_capture_for_test(&parent.id, parent.revision, &at)
+                .unwrap();
+            return;
+        }
         "lifecycle" => {
             let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
             let lease = ActiveOpLease::successor(
@@ -27,9 +33,7 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
                 now_ms,
             )
             .unwrap();
-            next.transition(SandboxStatus::Pausing, at.clone(), None)
-                .unwrap();
-            next.hydrate_operation_lease(Some(lease));
+            next.begin_pause(at.clone(), None, lease).unwrap();
         }
         "failed" => {
             next.status = SandboxStatus::Failed;
@@ -48,21 +52,7 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
     }
     next.updated_at = at.clone();
     next.validate().unwrap();
-    if state != "checkpoint" {
-        store.save_sandbox(parent.revision, next).await.unwrap();
-        return;
-    }
-    store
-        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(&parent),
-            sandbox: next,
-            agents: vec![],
-            agent_scope: SandboxLifecycleAgentScope::Touched,
-            appended_at: at,
-            events: Vec::new(),
-        })
-        .await
-        .unwrap();
+    store.save_sandbox(parent.revision, next).await.unwrap();
 }
 
 #[tokio::test]

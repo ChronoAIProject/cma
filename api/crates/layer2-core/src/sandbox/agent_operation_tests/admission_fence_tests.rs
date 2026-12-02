@@ -4,10 +4,7 @@ use async_trait::async_trait;
 use layer3_adapter::{ConversationInputSender, ConversationUpdate, PromptResponse, TurnStopReason};
 
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::store::{
-    AgentConversationMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
-    SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
-};
+use crate::sandbox::store::{AgentConversationMutation, SandboxMutationGuard, SandboxStore};
 use crate::SandboxId;
 
 use super::*;
@@ -41,7 +38,9 @@ impl AgentRuntimeRegistry for ChangingParentRegistry {
             let expected = sandbox.revision;
             match self.change {
                 ParentChange::Checkpoint => {
-                    begin_capture(&self.store, sandbox).await;
+                    self.store
+                        .load_historical_capture_for_test(&sandbox.id, expected, LATER)
+                        .unwrap();
                     return Ok(AgentRuntimeConnection {
                         capabilities: full_capabilities(),
                         input: self.sender.clone(),
@@ -137,22 +136,6 @@ fn parent_change_lease(sandbox: &Sandbox, name: &str, kind: MajorOpKind) -> Acti
         now_ms,
     )
     .unwrap()
-}
-
-async fn begin_capture(store: &InMemorySandboxStore, parent: Sandbox) {
-    let mut next = parent.clone();
-    next.begin_checkpoint_capture(LATER.into()).unwrap();
-    store
-        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(&parent),
-            sandbox: next,
-            agents: vec![],
-            agent_scope: SandboxLifecycleAgentScope::Touched,
-            appended_at: LATER.into(),
-            events: Vec::new(),
-        })
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
