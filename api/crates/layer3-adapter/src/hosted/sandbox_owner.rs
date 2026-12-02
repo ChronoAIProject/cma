@@ -1,6 +1,8 @@
 use std::future::Future;
 
-use crate::owner_protocol::{SandboxOwnerAcknowledgement, SANDBOX_OWNER_HEADER};
+use crate::owner_protocol::{
+    SandboxOwnerAcknowledgement, SandboxTransportOwner, SANDBOX_OWNER_HEADER,
+};
 use crate::wire::v4::RuntimeIdentity;
 use crate::{AdapterError, RuntimeHandle};
 
@@ -30,29 +32,41 @@ pub async fn with_acknowledged_sandbox_owner<F: Future>(
         .await
 }
 
-pub(super) fn sandbox_owner_header(
+pub(super) fn matching_sandbox_owner(
     handle: &RuntimeHandle,
     runtime: &RuntimeIdentity,
-) -> crate::Result<Option<(&'static str, http::HeaderValue)>> {
+) -> crate::Result<Option<SandboxTransportOwner>> {
     SANDBOX_OWNER
         .try_with(|scope| {
             let owner = &scope.acknowledgement.owner;
             if &scope.handle != handle || &owner.runtime != runtime {
                 return Err(AdapterError::AccessRevoked);
             }
+            owner.validate()?;
+            Ok(owner.clone())
+        })
+        .ok()
+        .transpose()
+}
+
+pub(super) fn sandbox_owner_header(
+    handle: &RuntimeHandle,
+    runtime: &RuntimeIdentity,
+) -> crate::Result<Option<(&'static str, http::HeaderValue)>> {
+    matching_sandbox_owner(handle, runtime)?
+        .map(|owner| {
             let mut header = http::HeaderValue::from_str(&owner.header()?)
                 .map_err(|_| AdapterError::AccessRevoked)?;
             header.set_sensitive(true);
             Ok((SANDBOX_OWNER_HEADER, header))
         })
-        .ok()
         .transpose()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION};
+    use crate::owner_protocol::OWNER_PROTOCOL_VERSION;
 
     #[tokio::test]
     async fn slotless_owner_header_keeps_the_acknowledged_handle_and_generation() {
@@ -72,6 +86,10 @@ mod tests {
             },
         };
         with_acknowledged_sandbox_owner(&handle, &acknowledgement, async {
+            assert_eq!(
+                matching_sandbox_owner(&handle, &runtime).unwrap().as_ref(),
+                Some(&acknowledgement.owner)
+            );
             let (name, header) = sandbox_owner_header(&handle, &runtime).unwrap().unwrap();
             assert_eq!(name, SANDBOX_OWNER_HEADER);
             assert!(header.is_sensitive());
@@ -87,6 +105,12 @@ mod tests {
             successor.generation += 1;
             assert!(matches!(
                 sandbox_owner_header(&handle, &successor),
+                Err(AdapterError::AccessRevoked)
+            ));
+            let mut replaced = runtime.clone();
+            replaced.boot_id = "boot-2".into();
+            assert!(matches!(
+                matching_sandbox_owner(&handle, &replaced),
                 Err(AdapterError::AccessRevoked)
             ));
         })
