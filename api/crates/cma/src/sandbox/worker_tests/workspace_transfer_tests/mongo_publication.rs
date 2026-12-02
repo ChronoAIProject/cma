@@ -141,7 +141,7 @@ async fn setup_and_prepared_completion_obey_parent_commit_order() {
 
 async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: PublicationRace) {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, parent, mut workspace, completed, _) = owned(&harness).await;
+    let (pools, mut parent, mut workspace, completed, _) = owned(&harness).await;
     let now = SystemTime::now();
     let at = rfc3339_at(now);
     assert_eq!(parent.status, SandboxStatus::Provisioning);
@@ -200,6 +200,9 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         .await
         .unwrap();
     let database = admin.database(&name);
+    // The prepared fixture was updated in memory. Its first Mongo publication
+    // starts at revision one with the same runtime and numbered operation.
+    parent.revision = 1;
     store.create_sandbox(parent.clone()).await.unwrap();
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
     database
