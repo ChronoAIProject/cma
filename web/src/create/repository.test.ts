@@ -55,11 +55,34 @@ it('keeps the existing optional HTTPS validation and naming contract', () => {
   expect(agentNameFor('https://github.com/owner/repo.git/')).toBe('repo');
 });
 
-it.each(['main', 'feature/branch', 'v1.2.3', 'a'.repeat(255)])('accepts ref %s', (ref) => {
+it.each([
+  '',
+  'main',
+  'feature/qa-test',
+  'release./next',
+  'nested/branch.locked',
+  'v1.2.3',
+  'refs/tags/v1.2.3',
+  'a'.repeat(255),
+])('accepts ref %s', (ref) => {
   expect(validRepositoryRef(ref)).toBe(true);
 });
 it.each([
   '-main',
+  'dev//main',
+  'feature/test.lock',
+  'feature.lock/test',
+  '/main',
+  'feature/',
+  '.hidden/main',
+  'feature/.hidden',
+  'feature/trailing.',
+  '@',
+  'a'.repeat(256),
+  '\u0001',
+  '\u0085',
+  '\u00a0',
+  '\ufeff',
   'two words',
   'a..b',
   'a@{b',

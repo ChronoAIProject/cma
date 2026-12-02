@@ -100,6 +100,9 @@ pub struct AgentLifecycleImageReference {
 #[serde(deny_unknown_fields)]
 pub struct AgentLifecycleRepository {
     pub url: String,
+    /// Literal Git ref, up to 255 UTF-8 bytes. Omit it to use the default branch.
+    /// Follows Git ref naming rules, including single-component names, and
+    /// disallows leading dashes, control characters and whitespace.
     #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
     /// Credential scope required by the repository work.

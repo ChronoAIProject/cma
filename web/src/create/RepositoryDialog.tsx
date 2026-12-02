@@ -28,7 +28,7 @@ export function RepositoryDialog({
   const id = useId();
   const canonical = parseRepository(repository);
   const invalidRepository = repositoryTouched && canonical === undefined;
-  const invalidRef = ref !== '' && !validRepositoryRef(ref);
+  const invalidRef = !validRepositoryRef(ref);
   const valid = canonical !== undefined && !invalidRef;
   return (
     <Modal open onClose={onClose} title="Add git repo" headless presentation="repository">
@@ -102,7 +102,8 @@ export function RepositoryDialog({
           />
           {invalidRef ? (
             <p id={`${id}-error`} role="alert">
-              Enter a valid repository ref.
+              Enter a valid repository ref, such as feature/qa-test. Avoid repeated slashes and
+              parts ending in .lock.
             </p>
           ) : null}
         </div>
