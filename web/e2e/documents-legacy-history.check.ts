@@ -2,6 +2,54 @@ import { test, expect, type Dialog } from '@playwright/test';
 import { LocalDocuments, documentId } from './documents.fixture';
 import { routeHistoryBot } from './bot-history.fixture';
 
+for (const width of [390, 1600]) {
+  test(`LOCAL Back restores the Artifact library ownership and search at ${width}px`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalDocuments();
+    fixture.markdown = 'A saved brief';
+    fixture.registryDocuments = [
+      fixture.document,
+      { ...fixture.document, id: `doc_${'b'.repeat(32)}`, title: 'Product plan', access: 'read' },
+      { ...fixture.document, id: `doc_${'c'.repeat(32)}`, title: 'Release notes' },
+    ];
+    await page.setViewportSize({ width, height: 900 });
+    await fixture.route(page, baseURL!);
+    await page.goto('/artifacts');
+    await expect(page.getByRole('link', { name: /Release notes/ })).toBeVisible();
+
+    const yours = page.getByRole('button', { name: 'Yours', exact: true });
+    const search = page.getByRole('searchbox', { name: 'Search artifacts' });
+    await yours.click();
+    await search.fill('Product');
+    await expect(page.getByRole('status').filter({ hasText: '1 document found' })).toBeAttached();
+    await page.getByRole('link', { name: /Product brief/ }).click();
+    const title = page.getByRole('textbox', { name: 'Document title' });
+    await expect(title).toHaveValue('Product brief');
+
+    const readsBeforeBack = fixture.reads.length;
+    await page.goBack();
+    await expect(page).toHaveURL(/\/artifacts$/);
+    await expect(yours).toHaveAttribute('aria-pressed', 'true');
+    await expect(search).toHaveValue('Product');
+    await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Product plan|Release notes/ })).toHaveCount(0);
+    const libraryReads = fixture.reads
+      .slice(readsBeforeBack)
+      .filter((read) => read.path === '/api/v1/documents');
+    expect(libraryReads.map((read) => Object.fromEntries(new URLSearchParams(read.query)))).toEqual(
+      [{ scope: 'owned', q: 'Product' }],
+    );
+
+    await page.goForward();
+    await expect(title).toHaveValue('Product brief');
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.boundary.errors).toEqual([]);
+    expect(fixture.boundary.unexpected).toEqual([]);
+  });
+}
+
 test('LOCAL legacy history without a native index preserves Stay, Back, Forward and every entry', async ({
   page,
   baseURL,
