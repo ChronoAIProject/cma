@@ -74,7 +74,11 @@ async fn retirement_retains_unresolved_issuance_before_and_after_late_result() {
     }]);
     for late_result in [None, Some((mint, issuing))] {
         if let Some((mint, issuing)) = late_result {
+            let owner_grant = mint.headers[axum::http::header::AUTHORIZATION].clone();
             accepted(mint);
+            let revoke = f.peer.next().await;
+            late_mint_cleanup::assert_revoke(&revoke, &owner_grant);
+            revoke.respond(204, "");
             assert!(!matches!(issuing.await.unwrap(), Ok(Ok(_))));
         }
         let due = successor
