@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::outbox::credential::{CredentialRetirement, CredentialSettlement};
+use crate::sandbox::{CredentialRevocation, SandboxCredentialCustody};
 use crate::store::outbox_debts::{AttemptResult, ClaimToken, WriterError};
 use crate::store::MongoSandboxCredentialStore;
 use mongodb::bson::Bson;
@@ -19,6 +20,20 @@ pub(super) async fn seed_key_material(database: &Database, sandbox: &Sandbox) {
             value: SecretValue::new("synthetic-retirement-material".into()),
         })
         .await;
+    custody
+        .queue_revocation(CredentialRevocation {
+            sandbox_id: sandbox.id.clone(),
+            owner: sandbox.owner.clone(),
+            provider_key_id: sandbox
+                .credential
+                .current
+                .as_ref()
+                .unwrap()
+                .provider_key_id
+                .clone(),
+        })
+        .await
+        .unwrap();
 }
 
 async fn settle_at_provider(fixture: &mut Fixture, debt: &DebtCandidate) -> AttemptResult {
@@ -117,6 +132,14 @@ async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
         .database
         .collection::<Document>("sandbox_credentials");
     let custody_filter = doc! {"sandbox_id": id.as_str(), "provider_key_id": KEY};
+    let revocations = fixture
+        .database
+        .collection::<Document>("sandbox_credential_revocations");
+    let original_revocation = revocations
+        .find_one(custody_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
     let original_material = custody
         .find_one(custody_filter.clone())
         .await
@@ -169,6 +192,10 @@ async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
         custody.find_one(custody_filter.clone()).await.unwrap(),
         Some(original_material),
     );
+    assert_eq!(
+        revocations.find_one(custody_filter.clone()).await.unwrap(),
+        Some(original_revocation),
+    );
     let blocked = fixture
         .store
         .get_sandbox(&fixture.parent.id)
@@ -195,18 +222,203 @@ async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
             .unwrap(),
         WriteDisposition::Applied(OutboxStatus::Settled)
     );
-    assert!(custody.find_one(custody_filter).await.unwrap().is_none());
+    assert!(custody
+        .find_one(custody_filter.clone())
+        .await
+        .unwrap()
+        .is_none());
+    assert!(revocations
+        .find_one(custody_filter)
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(
         issuance.find_one(audit_filter).await.unwrap(),
         Some(original_issuance)
     );
     let settled = rows.find_one(row_filter).await.unwrap().unwrap();
     assert!(matches!(settled.get("settlement"), Some(Bson::Document(_))));
-    fixture.assert_retired(now).await;
+    let retired = fixture.assert_retired(now).await;
+    assert_eq!(
+        retired.purge_after.as_deref(),
+        Some(retired.work.ready_at.as_str())
+    );
     assert_eq!(
         fixture
             .peer
             .count_route("DELETE", &format!("/api/v1/api-keys/{KEY}")),
+        1
+    );
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked() {
+    use crate::store::account_erasure::PurgeOutcome;
+    use futures_util::TryStreamExt as _;
+
+    const LATE_KEY: &str = "fixture-late-provider-key";
+    const LATE_MINT: &str = "mint_00000000-0000-4000-8000-000000000002";
+    let mut fixture = Fixture::open().await;
+    let due = fixture.due(DateTime::now().timestamp_millis()).await;
+    let [original_credential] = due.as_slice() else {
+        panic!("expected the original credential debt");
+    };
+    fixture.revoke(original_credential, 204).await;
+    let published_at = DateTime::now().timestamp_millis();
+    let retired = fixture.assert_retired(published_at).await;
+    let purge_at = retired.purge_after.as_deref().unwrap();
+    assert_eq!(purge_at, retirement_time(published_at, GRACE).unwrap());
+    let early = retirement_time(published_at, GRACE - Duration::from_secs(1)).unwrap();
+    assert!(matches!(
+        fixture
+            .store
+            .purge_sandbox_with_outcome(&retired.id, retired.revision, &early)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    let parents = fixture.database.collection::<Document>("sandboxes");
+    let parent_query = doc! {"_id": retired.id.as_str()};
+    let original_parent = parents
+        .find_one(parent_query.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let debts = fixture.database.collection::<Document>("outbox_debts");
+    let original_query = doc! {
+        "sandbox_id": retired.id.as_str(),
+        "retirement_credential_supplement": {"$exists": false},
+    };
+    let original_debts: Vec<Document> = debts
+        .find(original_query.clone())
+        .sort(doc! {"_id": 1})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    let events = fixture
+        .store
+        .sandbox_events(&retired.id, 0, 50)
+        .await
+        .unwrap();
+
+    let mut late = fixture.parent.clone();
+    let authority = late.credential.current.as_mut().unwrap();
+    authority.generation = 2;
+    authority.provider_state_version = 2;
+    authority.provider_key_id = LATE_KEY.into();
+    seed_key_material(&fixture.database, &late).await;
+    let changed = fixture
+        .database
+        .collection::<Document>("sandbox_credential_issuance")
+        .update_one(
+            parent_query.clone(),
+            doc! {
+                "$set": {"record.generation": 2_i64, "record.operation_id": LATE_MINT},
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.matched_count, 1);
+
+    for _ in 0..2 {
+        assert_eq!(
+            fixture
+                .store
+                .purge_sandbox_with_outcome(&retired.id, retired.revision, purge_at)
+                .await
+                .unwrap(),
+            PurgeOutcome::Deferred
+        );
+    }
+    let surviving = fixture
+        .store
+        .get_sandbox(&retired.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(surviving.status, SandboxStatus::Retired);
+    assert_eq!(surviving.purge_after, retired.purge_after);
+    assert_eq!(
+        fixture
+            .store
+            .sandbox_events(&retired.id, 0, 50)
+            .await
+            .unwrap(),
+        events
+    );
+    let surviving_row = parents.find_one(parent_query).await.unwrap().unwrap();
+    for field in ["retirement_seal", "retirement_expected_debt_groups"] {
+        assert!(original_parent.contains_key(field));
+        assert_eq!(surviving_row.get(field), original_parent.get(field));
+    }
+    let surviving_debts: Vec<Document> = debts
+        .find(original_query)
+        .sort(doc! {"_id": 1})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(surviving_debts, original_debts);
+    assert_eq!(
+        fixture
+            .peer
+            .count_route("DELETE", &format!("/api/v1/api-keys/{LATE_KEY}")),
+        0
+    );
+
+    let due = fixture.due(DateTime::now().timestamp_millis()).await;
+    let [supplemental] = due.as_slice() else {
+        panic!("exactly one supplemental debt must be due");
+    };
+    assert_eq!(supplemental.owner_id, retired.owner);
+    assert_eq!(supplemental.origin_fence, Some(fixture.receipt.op_fence));
+    assert_eq!(
+        supplemental.payload,
+        DebtPayload::Credentials(vec![CredentialTarget::Key {
+            provider_identity: fixture.provider.0.provider_identity(),
+            provider_key_id: LATE_KEY.into(),
+        }])
+    );
+    assert_eq!(
+        surviving_row
+            .get_array("retirement_credential_supplement_keys")
+            .unwrap(),
+        &[Bson::String(supplemental.debt_key.clone())]
+    );
+    let claim = claim(&fixture, supplemental).await;
+    let evidence = settle_at_provider(&mut fixture, supplemental).await;
+    assert_eq!(
+        fixture
+            .store
+            .outbox_debts()
+            .finish_claim(&claim, evidence, DateTime::now().timestamp_millis())
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
+    assert_eq!(
+        fixture
+            .store
+            .purge_sandbox_with_outcome(&retired.id, retired.revision, purge_at)
+            .await
+            .unwrap(),
+        PurgeOutcome::Purged
+    );
+    assert!(fixture
+        .store
+        .get_sandbox(&retired.id)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        fixture
+            .peer
+            .count_route("DELETE", &format!("/api/v1/api-keys/{LATE_KEY}")),
         1
     );
     fixture.database.drop().await.unwrap();
