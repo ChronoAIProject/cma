@@ -57,7 +57,7 @@ impl ScopedSandboxOperations for Pages {
         _: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
-    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+    ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
         if self.claim_error {
             return Err(SandboxStoreError::Corrupt("stored claim is invalid".into()));
         }
@@ -75,24 +75,27 @@ impl ScopedSandboxOperations for Pages {
             return Ok(None);
         }
         *self.ready_claim_at.lock().unwrap() = Some(tokio::time::Instant::now());
-        Ok(Some(OperationContext {
-            sandbox_id: candidate.id.clone(),
-            resource: OperationResource::Sandbox,
-            lease: ActiveOpLease::successor(
-                None,
-                "fixture-revive".into(),
-                MajorOpKind::ReviveSandbox,
-                scope.member_instance_id.into(),
-                1,
-            )
-            .unwrap(),
-            owner_epoch: 1,
-            runtime_generation: 1,
-            attempt: 0,
-            quiescence_target: QuiescenceTarget::Allocation {
-                allocation_id: "fixture-allocation".into(),
-                claim: None,
-                controller: None,
+        Ok(Some(ScopedSandboxClaim {
+            authority: None,
+            context: OperationContext {
+                sandbox_id: candidate.id.clone(),
+                resource: OperationResource::Sandbox,
+                lease: ActiveOpLease::successor(
+                    None,
+                    "fixture-revive".into(),
+                    MajorOpKind::ReviveSandbox,
+                    scope.member_instance_id.into(),
+                    1,
+                )
+                .unwrap(),
+                owner_epoch: 1,
+                runtime_generation: 1,
+                attempt: 0,
+                quiescence_target: QuiescenceTarget::Allocation {
+                    allocation_id: "fixture-allocation".into(),
+                    claim: None,
+                    controller: None,
+                },
             },
         }))
     }
@@ -100,9 +103,9 @@ impl ScopedSandboxOperations for Pages {
     async fn execute_claimed(
         &self,
         _: &SandboxWorker,
-        claim: &OperationContext,
+        claim: &ScopedSandboxClaim,
     ) -> Result<Outcome, SandboxStoreError> {
-        assert_eq!(claim.sandbox_id.as_str(), "sandbox-ready");
+        assert_eq!(claim.context.sandbox_id.as_str(), "sandbox-ready");
         self.executed.fetch_add(1, Ordering::Relaxed);
         if self.execution_error {
             return Err(SandboxStoreError::Conflict);

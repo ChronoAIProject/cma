@@ -7,7 +7,123 @@ use super::super::SandboxWorker;
 use super::support::RetainedEffectError;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
 
+/// The durable dispatch and the outbound payload must name the same receiver.
+pub(super) fn revive_receiver_identity(
+    batch: &super::reopen_owned::RetainedReopenBatch,
+    observed: &RuntimeStatus,
+) -> Result<layer3_adapter::wire::v4::RuntimeIdentity, RetainedEffectError> {
+    let identity = layer3_adapter::wire::v4::RuntimeIdentity {
+        sandbox_id: observed.sandbox_id.clone(),
+        generation: observed.generation,
+        home_identity: observed.home_identity.clone(),
+        boot_id: observed.boot_id.clone(),
+    };
+    if batch
+        .request()
+        .provenance
+        .as_ref()
+        .is_none_or(|provenance| provenance.runtime != identity)
+    {
+        return Err(AdapterError::Rejected(
+            "Revive payload receiver differs from verified boot".into(),
+        )
+        .into());
+    }
+    Ok(identity)
+}
+
 impl SandboxWorker {
+    /// Reconfirm the exact replacement boot immediately before sending the
+    /// already durably admitted batch.
+    pub(super) async fn send_confirmed_revive_batch(
+        &self,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        runtime: &RuntimeHandle,
+        receiver: &layer3_adapter::wire::v4::RuntimeIdentity,
+        batch: super::reopen_owned::RetainedReopenBatch,
+        dispatch: &super::conversations::RetainedReopenDispatch,
+    ) -> Result<super::conversations::DispatchedRetainedReopen, RetainedEffectError> {
+        use layer2_core::sandbox::store::SandboxStoreError;
+
+        crate::sandbox::worker::with_confirmed_sandbox_receiver(
+            ctx,
+            runtime,
+            receiver,
+            batch.send(self.dependencies.adapter.as_ref(), runtime, dispatch),
+        )
+        .await
+        .map_err(|error| match error {
+            SandboxStoreError::Conflict | SandboxStoreError::NotFound => {
+                RetainedEffectError::CustodyLost
+            }
+            SandboxStoreError::Unavailable(message) => AdapterError::Unavailable(message).into(),
+            other => AdapterError::Rejected(other.to_string()).into(),
+        })?
+        .ok_or(RetainedEffectError::CustodyLost)?
+        .map_err(RetainedEffectError::from)
+    }
+
+    /// Qualify the stopped native predecessor before any Op 7 launch exists.
+    /// Receiver-bound effects require their own fresh boot authority.
+    pub(in crate::sandbox) async fn prove_stopped_without_revive_launch(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) -> Result<
+        Option<layer3_adapter::RetainedStartupPolicyPredecessor>,
+        crate::sandbox::worker::fenced_timeout::PhaseBError,
+    > {
+        use crate::sandbox::worker::fenced_timeout::PhaseBError;
+        use layer2_core::sandbox::store::SandboxStoreError;
+
+        let store_error = |error| match error {
+            SandboxStoreError::Conflict | SandboxStoreError::NotFound => PhaseBError::CustodyLost,
+            SandboxStoreError::Unavailable(_) => {
+                PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
+            }
+            _ => PhaseBError::Fatal,
+        };
+        let Some(admission) = store
+            .read_revive_unlaunched_source(ctx)
+            .await
+            .map_err(store_error)?
+        else {
+            return Ok(None);
+        };
+        let binding = admission
+            .retained_runtime_binding()
+            .ok_or(PhaseBError::CustodyLost)?;
+        let source = retained_runtime_request(&admission, binding, &self.config.deployment_id)
+            .map_err(super::support::retained_phase_b_error)?;
+        let Some(policy) = self.dependencies.adapter.retained_startup_policy() else {
+            return Ok(None);
+        };
+        let Some(home) = source.spec.home_volume.as_ref() else {
+            return Ok(None);
+        };
+        let Some(native) = home.receipt.native_authority.as_ref() else {
+            return Ok(None);
+        };
+        let Ok(observed) = policy.inspect_retained_startup_policy(&source).await else {
+            return Ok(None);
+        };
+        if observed.uid != native.sandbox_uid
+            || home.identity().ok().as_ref() != Some(&observed.home_identity)
+            || observed.generation != source.generation
+            || source.expected_image.as_ref() != Some(&observed.image)
+            || observed.resource_version.is_empty()
+            || store
+                .read_revive_unlaunched_source(ctx)
+                .await
+                .map_err(store_error)?
+                .as_ref()
+                != Some(&admission)
+        {
+            return Ok(None);
+        }
+        Ok(Some(observed))
+    }
+
     /// The dispatcher supplies the image and generation from the fenced
     /// admission document. Return the observed boot for the reopen batch.
     #[allow(dead_code, reason = "B1 wires the scoped Op 7 effects at cutover")]
@@ -59,19 +175,30 @@ impl SandboxWorker {
         );
         successor.funded_until = funded_until;
         let adapter = &self.dependencies.adapter;
-        let permit = self
-            .retained_transition_permit(
-                store,
-                ctx,
-                sandbox,
-                &previous,
-                layer3_adapter::RuntimeTransitionAction::Resume,
-                "revive.resume",
-            )
-            .await?;
-        let handle = adapter
-            .resume_runtime_with_permit(&previous, &successor, &permit)
-            .await?;
+        let dispatched = store
+            .read_revive_receiver_dispatch(ctx)
+            .await
+            .map_err(super::support::retained_store_error)?;
+        let handle = if let Some(dispatch) = &dispatched {
+            // The replacement boot already exists. Reconfirm it below
+            // without issuing a second provider mutation.
+            RuntimeHandle(dispatch.runtime_id.clone())
+        } else {
+            let permit = self
+                .retained_transition_permit(
+                    store,
+                    ctx,
+                    sandbox,
+                    &previous,
+                    layer3_adapter::RuntimeTransitionAction::Resume,
+                    "revive.resume",
+                )
+                .await?;
+            require_provider_placement(ctx)?;
+            adapter
+                .resume_runtime_with_permit(&previous, &successor, &permit)
+                .await?
+        };
         if handle != previous.handle {
             return Err(
                 AdapterError::Rejected("Op 7 changed the retained runtime handle".into()).into(),
@@ -86,6 +213,9 @@ impl SandboxWorker {
         if !status.installation_ready
             || status.restore_pending
             || binding.boot_id.as_ref() == Some(&status.boot_id)
+            || dispatched
+                .as_ref()
+                .is_some_and(|dispatch| dispatch.boot_id != status.boot_id)
         {
             return Err(AdapterError::Rejected(
                 "Op 7 successor boot did not confirm the retained home".into(),
@@ -115,22 +245,41 @@ impl SandboxWorker {
         action: layer3_adapter::RuntimeTransitionAction,
         effect: &str,
     ) -> std::result::Result<layer3_adapter::RuntimeTransitionPermit, RetainedEffectError> {
-        use crate::sandbox::worker::fenced_timeout::Confirmed;
-        let unavailable = |error: layer2_core::sandbox::store::SandboxStoreError| {
-            AdapterError::Unavailable(error.to_string())
+        use crate::sandbox::worker::{
+            fenced_timeout::Confirmed, pause_suspend_replay_permit, revive_resume_replay_permit,
+            stopped_sandbox_provider,
         };
+        use layer3_adapter::RuntimeTransitionAction;
+
+        require_provider_placement(ctx)?;
+        let scoped_replay = match action {
+            RuntimeTransitionAction::Resume => revive_resume_replay_permit(ctx),
+            RuntimeTransitionAction::Suspend => pause_suspend_replay_permit(ctx),
+        }
+        .map_err(super::support::retained_scope_error)?;
+        let stopped = if action == RuntimeTransitionAction::Resume && scoped_replay.is_none() {
+            Some(
+                stopped_sandbox_provider(ctx)
+                    .map_err(super::support::retained_scope_error)?
+                    .ok_or(RetainedEffectError::CustodyLost)?,
+            )
+        } else {
+            None
+        };
+
         match store
             .retained_transition_permit(ctx, sandbox, None)
             .await
-            .map_err(unavailable)?
+            .map_err(super::support::retained_store_error)?
         {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+                if scoped_replay.as_ref() != Some(&permit) {
+                    return Err(RetainedEffectError::CustodyLost);
+                }
                 return Ok(permit);
             }
-            Confirmed::Applied(None) | Confirmed::Replayed(None) => {}
-            Confirmed::StaleFence | Confirmed::Superseded => {
-                return Err(RetainedEffectError::CustodyLost);
-            }
+            Confirmed::Applied(None) | Confirmed::Replayed(None) if scoped_replay.is_none() => {}
+            _ => return Err(RetainedEffectError::CustodyLost),
         }
         let key = ctx.keys().supervisor_operation_key(effect);
         let proposed = self
@@ -138,18 +287,83 @@ impl SandboxWorker {
             .adapter
             .prepare_runtime_transition(adoption, key.as_str(), action)
             .await?;
+        if let Some(stopped) = &stopped {
+            if proposed.controller_uid != stopped.uid
+                || proposed.resource_version != stopped.resource_version
+            {
+                return Err(AdapterError::Rejected(
+                    "Op 7 retained provider revision changed before Resume admission".into(),
+                )
+                .into());
+            }
+        }
+        require_provider_placement(ctx)?;
         match store
             .retained_transition_permit(ctx, sandbox, Some(&proposed))
             .await
-            .map_err(unavailable)?
+            .map_err(super::support::retained_store_error)?
         {
-            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => Ok(permit),
-            Confirmed::StaleFence | Confirmed::Superseded => Err(RetainedEffectError::CustodyLost),
+            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
+                if permit == proposed =>
+            {
+                Ok(permit)
+            }
+            Confirmed::StaleFence
+            | Confirmed::Superseded
+            | Confirmed::Applied(Some(_))
+            | Confirmed::Replayed(Some(_)) => Err(RetainedEffectError::CustodyLost),
             Confirmed::Applied(None) | Confirmed::Replayed(None) => Err(AdapterError::Rejected(
                 "retained transition permit is absent after reservation".into(),
             )
             .into()),
         }
+    }
+}
+
+pub(super) fn require_provider_placement(
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+) -> Result<(), RetainedEffectError> {
+    crate::sandbox::worker::require_sandbox_provider_placement(ctx)
+        .map_err(super::support::retained_scope_error)
+}
+
+/// Rollback confirmation reports a withdrawn claim as an absent proof.
+pub(super) fn rollback_provider_placement(
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+) -> layer3_adapter::Result<bool> {
+    rollback_scope_result(
+        crate::sandbox::worker::require_sandbox_provider_placement(ctx).map(|()| true),
+    )
+}
+
+pub(super) fn provider_replay_authorized(
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    permit: &layer3_adapter::RuntimeTransitionPermit,
+) -> layer3_adapter::Result<bool> {
+    use crate::sandbox::worker::{pause_suspend_replay_permit, revive_resume_replay_permit};
+    let scoped = match permit.action {
+        layer3_adapter::RuntimeTransitionAction::Suspend => pause_suspend_replay_permit(ctx),
+        layer3_adapter::RuntimeTransitionAction::Resume => revive_resume_replay_permit(ctx),
+    };
+    if !rollback_scope_result(scoped.map(|scoped| scoped.as_ref() == Some(permit)))? {
+        return Ok(false);
+    }
+    rollback_provider_placement(ctx)
+}
+
+fn rollback_scope_result(
+    result: Result<bool, crate::sandbox::worker::fenced_timeout::PhaseBError>,
+) -> layer3_adapter::Result<bool> {
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    match result {
+        Ok(valid) => Ok(valid),
+        Err(PhaseBError::CustodyLost) => Ok(false),
+        Err(PhaseBError::RetryAfter(_)) => Err(AdapterError::Unavailable(
+            "retained provider scope temporarily unavailable".into(),
+        )),
+        Err(PhaseBError::Fatal) => Err(AdapterError::Rejected(
+            "retained provider scope refused".into(),
+        )),
     }
 }
 

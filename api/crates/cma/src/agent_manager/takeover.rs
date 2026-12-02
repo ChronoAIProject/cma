@@ -312,19 +312,12 @@ fn custody_timeout() -> SandboxStoreError {
 
 #[async_trait::async_trait]
 impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
-    async fn confirm_epoch(
+    async fn confirm_operation(
         &self,
         scope: &WorkScope<'_>,
         committed: &OperationContext,
-    ) -> Result<Option<u64>, SandboxStoreError> {
-        Ok(match self.confirm_operation(scope, committed).await? {
-            Some(SandboxOperationAuthority::Receiver(confirmed))
-                if Instant::now() < confirmed.valid_until =>
-            {
-                Some(confirmed.acknowledgement.owner.epoch)
-            }
-            _ => None,
-        })
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+        DurableSandboxReceiverCustody::confirm_operation(self, scope, committed).await
     }
 
     async fn confirm_active_credential_receiver(

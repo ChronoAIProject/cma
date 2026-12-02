@@ -366,7 +366,7 @@ pub(super) async fn verify_create_rollback(
             async {
                 if source == Source::Binding {
                     changed_provider
-                        .execute_cold_create(
+                        .execute_cold_create_in_fixture_scope(
                             &store,
                             Some(credentials.controller.as_ref()),
                             &custody,
