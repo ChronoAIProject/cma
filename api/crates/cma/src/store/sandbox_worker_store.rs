@@ -4,7 +4,7 @@ use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::store::{
     SandboxStore, SandboxStoreError, SandboxWorkerStore, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::SandboxStatus;
+use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson};
 
@@ -15,6 +15,7 @@ use super::sandbox_mongo::{
 };
 use super::sandboxes::read_sandbox;
 use super::work_claim_authority::without_ledger_maintenance;
+use super::work_schema::admitted::SealedRetirement;
 
 #[async_trait::async_trait]
 impl SandboxWorkerStore for MongoSandboxStore {
@@ -125,74 +126,8 @@ impl SandboxWorkerStore for MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Sandbox>, SandboxStoreError> {
-        for _ in 0..TRANSACTION_ATTEMPTS {
-            let Some(mut sandbox) = self.ordinary_work_sandbox(id).await? else {
-                return Ok(None);
-            };
-            let retired = sandbox.status == SandboxStatus::Retired;
-            if (retired && !purge_due(&sandbox, &now))
-                || !sandbox.work.is_due(&now)
-                || sandbox.lifecycle.checkpoint_capture.is_some()
-                || sandbox.retirement_archive_pending()
-            {
-                return Ok(None);
-            }
-            let expires_at = sandbox.work.claim_expiry(
-                self.renewable_work || retired,
-                &now,
-                lease_expires_at.clone(),
-            )?;
-            let acquisition = super::work_claim_authority::eligible(&expires_at)?;
-            let acquisition = if retired {
-                let Some(fence) = grace::retired_purge_claim(&sandbox, acquisition)? else {
-                    return Ok(None);
-                };
-                fence
-            } else {
-                acquisition
-            };
-            let expected = sandbox.revision;
-            sandbox
-                .work
-                .claim(holder.to_string(), &now, expires_at)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            sandbox.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-            sandbox.updated_at = now.clone();
-            match self
-                .save_sandbox_validated(expected, sandbox.clone(), Some(&acquisition))
-                .await
-            {
-                Ok(()) => {
-                    if sandbox.work.authority_protocol.is_none() {
-                        return Ok(Some(sandbox));
-                    }
-                    let stored = self
-                        .ordinary_work_sandbox(id)
-                        .await?
-                        .ok_or(SandboxStoreError::Conflict)?;
-                    if stored
-                        .work
-                        .lease
-                        .as_ref()
-                        .map(|lease| (&lease.holder, lease.fence))
-                        != sandbox
-                            .work
-                            .lease
-                            .as_ref()
-                            .map(|lease| (&lease.holder, lease.fence))
-                        || stored.status != sandbox.status
-                        || stored.operation_lease() != sandbox.operation_lease()
-                        || stored.owner != sandbox.owner
-                    {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    return Ok(Some(stored));
-                }
-                Err(SandboxStoreError::Conflict) => tokio::task::yield_now().await,
-                Err(error) => return Err(error),
-            }
-        }
-        Err(SandboxStoreError::Conflict)
+        self.claim_sandbox_work_inner(id, holder, &now, &lease_expires_at, None)
+            .await
     }
 
     async fn renew_sandbox_work(
@@ -238,6 +173,100 @@ impl SandboxWorkerStore for MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn claim_retired_purge(
+        &self,
+        retirement: &SealedRetirement,
+        holder: &str,
+        now: &str,
+        lease_expires_at: &str,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.claim_sandbox_work_inner(
+            &retirement.sandbox_id,
+            holder,
+            now,
+            lease_expires_at,
+            Some(retirement),
+        )
+        .await
+    }
+
+    async fn claim_sandbox_work_inner(
+        &self,
+        id: &SandboxId,
+        holder: &str,
+        now: &str,
+        lease_expires_at: &str,
+        retirement: Option<&SealedRetirement>,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        for _ in 0..TRANSACTION_ATTEMPTS {
+            let Some(mut sandbox) = self.ordinary_work_sandbox(id).await? else {
+                return Ok(None);
+            };
+            if !sandbox.work.is_due(now)
+                || sandbox.lifecycle.checkpoint_capture.is_some()
+                || sandbox.retirement_archive_pending()
+            {
+                return Ok(None);
+            }
+            let expires_at = sandbox.work.claim_expiry(
+                self.renewable_work || retirement.is_some(),
+                now,
+                lease_expires_at.to_owned(),
+            )?;
+            let acquisition = super::work_claim_authority::eligible(&expires_at)?;
+            let acquisition = if let Some(retirement) = retirement {
+                let Some(fence) = grace::retired_purge_claim(&sandbox, retirement, acquisition)?
+                else {
+                    return Ok(None);
+                };
+                fence
+            } else {
+                acquisition
+            };
+            let expected = sandbox.revision;
+            sandbox
+                .work
+                .claim(holder.to_string(), now, expires_at)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            sandbox.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+            sandbox.updated_at = now.to_owned();
+            match self
+                .save_sandbox_validated(expected, sandbox.clone(), Some(&acquisition))
+                .await
+            {
+                Ok(()) => {
+                    if sandbox.work.authority_protocol.is_none() {
+                        return Ok(Some(sandbox));
+                    }
+                    let stored = self
+                        .ordinary_work_sandbox(id)
+                        .await?
+                        .ok_or(SandboxStoreError::Conflict)?;
+                    if stored
+                        .work
+                        .lease
+                        .as_ref()
+                        .map(|lease| (&lease.holder, lease.fence))
+                        != sandbox
+                            .work
+                            .lease
+                            .as_ref()
+                            .map(|lease| (&lease.holder, lease.fence))
+                        || stored.status != sandbox.status
+                        || stored.operation_lease() != sandbox.operation_lease()
+                        || stored.owner != sandbox.owner
+                    {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    return Ok(Some(stored));
+                }
+                Err(SandboxStoreError::Conflict) => tokio::task::yield_now().await,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(SandboxStoreError::Conflict)
+    }
+
     async fn ordinary_work_sandbox(
         &self,
         id: &SandboxId,
