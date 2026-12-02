@@ -10,7 +10,6 @@ import type { AuthorizedRead, AuthorizedValue } from '../resources/useAuthorized
 import { observeAuthority, type Observation } from './authorizedObservation';
 import { retryFloor } from './authorizedRetry';
 import { useQuerySession } from './queryIdentity';
-import { subscribeForeground } from './foreground';
 
 export interface AuthorizedIdentity {
   readonly userId: string;
@@ -141,7 +140,15 @@ export function useAuthorizedQuery<Value>(
 
   useEffect(() => {
     if (!enabled) return;
-    return subscribeForeground(() => check());
+    const foreground = () => {
+      if (visible()) check();
+    };
+    document.addEventListener('visibilitychange', foreground);
+    window.addEventListener('focus', foreground);
+    return () => {
+      document.removeEventListener('visibilitychange', foreground);
+      window.removeEventListener('focus', foreground);
+    };
   }, [check, enabled]);
 
   useEffect(() => {
