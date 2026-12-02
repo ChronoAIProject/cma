@@ -52,23 +52,6 @@ pub(crate) enum AgentOpenError {
     Superseded,
 }
 
-impl From<PhaseBError> for AgentOpenError {
-    fn from(error: PhaseBError) -> Self {
-        Self::Effect(error)
-    }
-}
-
-impl From<SandboxStoreError> for AgentOpenError {
-    fn from(error: SandboxStoreError) -> Self {
-        match error {
-            SandboxStoreError::Unavailable(_) | SandboxStoreError::Conflict => {
-                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
-            }
-            _ => PhaseBError::Fatal.into(),
-        }
-    }
-}
-
 /// Only a reply that matches the admitted open can reach Ready publication.
 #[derive(Debug)]
 pub(crate) struct VerifiedAgentOpen(AgentStartupReady);

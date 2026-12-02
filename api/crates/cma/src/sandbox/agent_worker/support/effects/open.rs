@@ -20,6 +20,23 @@ use crate::sandbox::agent_worker::{
 use crate::store::startup_open::{StartupSkillFailure, StartupWorktreeRefusal, INVALID_SKILL_PIN};
 use layer2_core::sandbox::AgentEffect;
 
+impl From<PhaseBError> for AgentOpenError {
+    fn from(error: PhaseBError) -> Self {
+        Self::Effect(error)
+    }
+}
+
+impl From<SandboxStoreError> for AgentOpenError {
+    fn from(error: SandboxStoreError) -> Self {
+        match error {
+            SandboxStoreError::Unavailable(_) | SandboxStoreError::Conflict => {
+                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
+            }
+            _ => PhaseBError::Fatal.into(),
+        }
+    }
+}
+
 impl From<AdapterError> for AgentOpenError {
     fn from(error: AdapterError) -> Self {
         match error {
