@@ -1,4 +1,7 @@
 use super::*;
+use crate::store::sandbox_credentials::retirement_identity::{
+    retirement_material_projection, RetirementMaterial,
+};
 
 pub(super) async fn delete_retired_key(
     session: &mut ClientSession,
@@ -7,27 +10,32 @@ pub(super) async fn delete_retired_key(
     key: &str,
     generation: Option<u64>,
     sealed_generation: Option<u64>,
+    connection_ref: Option<&str>,
 ) -> Result<(), WriterError> {
-    let material = database.collection::<CredentialDocument>(SANDBOX_CREDENTIALS);
+    let material = database.collection::<RetirementMaterial>(SANDBOX_CREDENTIALS);
     let identity = doc! {"sandbox_id": sandbox.id.as_str(), "provider_key_id": key};
     let mut query = identity.clone();
     if let Some(generation) = sealed_generation {
         query =
             doc! {"$or": [identity.clone(), doc! {"_id": credential_id(&sandbox.id, generation)}]};
     }
-    let mut rows = material.find(query).limit(2).session(&mut *session).await?;
+    let mut rows = material
+        .find(query)
+        .projection(retirement_material_projection())
+        .limit(2)
+        .session(&mut *session)
+        .await?;
     if let Some(row) = rows.next(&mut *session).await.transpose()? {
-        let current_generation =
-            u64::try_from(row.generation).map_err(|_| retirement_authority_error())?;
+        let current_generation = row.qualify(&sandbox.id, &sandbox.owner)?;
         if rows.next(&mut *session).await.transpose()?.is_some()
-            || row.document_schema_version != DOCUMENT_SCHEMA_VERSION
-            || row.owner != sandbox.owner.as_str()
-            || row.sandbox_id != sandbox.id.as_str()
             || row.provider_key_id != key
-            || !row.source.is_managed()
-            || current_generation == 0
             || generation != Some(current_generation)
-            || row.id != credential_id(&sandbox.id, current_generation)
+            || connection_ref.is_some_and(|expected| {
+                row.github_route
+                    .as_ref()
+                    .map(|route| route.service_id.as_str())
+                    != Some(expected)
+            })
         {
             return Err(retirement_authority_error());
         }
@@ -53,12 +61,9 @@ pub(super) async fn delete_retired_key(
         .await?;
     if let Some(row) = rows.next(&mut *session).await.transpose()? {
         if rows.next(&mut *session).await.transpose()?.is_some()
-            || row.document_schema_version != DOCUMENT_SCHEMA_VERSION
-            || row.owner != sandbox.owner.as_str()
-            || row.sandbox_id != sandbox.id.as_str()
+            || !row.qualifies_retirement(&sandbox.id, &sandbox.owner)
             || row.provider_key_id != key
             || generation.is_none()
-            || row.id != id
         {
             return Err(retirement_authority_error());
         }

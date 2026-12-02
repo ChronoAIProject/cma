@@ -311,39 +311,10 @@ pub(in crate::store) async fn retirement_inventory(
         .filter(|_| sandbox.credential.source.is_managed())
         .collect();
     if sandbox.credential.source.is_managed() {
-        for name in [
-            crate::store::sandbox_credentials::SANDBOX_CREDENTIALS,
-            crate::store::sandbox_credentials::SANDBOX_CREDENTIAL_REVOCATIONS,
-        ] {
-            let mut rows = database
-                .collection::<Document>(name)
-                .find(doc! { "sandbox_id": retire.sandbox_id.as_str() })
-                .projection(
-                    doc! { "owner": 1, "provider_key_id": 1, "generation": 1, "github_route": 1 },
-                )
-                .session(&mut *tx)
-                .await
-                .map_err(RetirementApplyError::Driver)?;
-            while let Some(row) = rows
-                .next(&mut *tx)
-                .await
-                .transpose()
-                .map_err(RetirementApplyError::Driver)?
-            {
-                if row.get_str("owner").ok() != Some(retire.owner_id.as_str()) {
-                    return Err(invalid("retirement credential custody crosses owner"));
-                }
-                let generation = row
-                    .contains_key("generation")
-                    .then(|| super::transaction::positive_integer(&row, "generation"))
-                    .transpose()?;
-                let key = row.get_str("provider_key_id").map_err(invalid)?;
-                inventory
-                    .credential_authority
-                    .record_key_custody(key, generation, &row)?;
-                keys.insert((key.into(), generation));
-            }
-        }
+        inventory
+            .credential_authority
+            .collect_keys(&database, tx, retire, &mut keys)
+            .await?;
     }
     let mut generations_by_key = BTreeMap::new();
     for (key, _) in keys.iter().filter(|(_, generation)| generation.is_some()) {

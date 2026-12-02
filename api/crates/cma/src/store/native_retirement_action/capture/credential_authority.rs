@@ -1,11 +1,17 @@
 use std::collections::BTreeSet;
 
+use crate::store::sandbox_credentials::{
+    retirement_identity::{
+        qualify_retirement_revocation, retirement_material_projection, RetirementMaterial,
+    },
+    SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS,
+};
 use layer2_core::sandbox::{RetirementAuthorityVersion, Sandbox};
 use layer3_adapter::GithubCredentialRoute;
+use mongodb::{bson::doc, ClientSession, Database};
 
 use super::{
-    decode, invalid, BTreeMap, CredentialIssuance, CredentialTarget, Document, Origin,
-    RetirementApplyError,
+    invalid, BTreeMap, CredentialIssuance, CredentialTarget, Document, Origin, RetirementApplyError,
 };
 use crate::store::outbox_debts::{
     SealedCredentialAuthority, SealedCredentialIssuance, SealedCredentialTargetAuthority,
@@ -39,35 +45,75 @@ impl OriginalIssuance {
         self.issuance_connection = crate::sandbox::issuance_connection_ref(sandbox, issuance);
     }
 
-    pub(super) fn record_key_custody(
+    pub(super) async fn collect_keys(
+        &mut self,
+        database: &Database,
+        session: &mut ClientSession,
+        retire: &Origin,
+        keys: &mut BTreeSet<(String, Option<u64>)>,
+    ) -> Result<(), RetirementApplyError> {
+        let filter = doc! {"sandbox_id": retire.sandbox_id.as_str()};
+        let mut materials = database
+            .collection::<RetirementMaterial>(SANDBOX_CREDENTIALS)
+            .find(filter.clone())
+            .projection(retirement_material_projection())
+            .session(&mut *session)
+            .await
+            .map_err(RetirementApplyError::Driver)?;
+        while let Some(row) = materials
+            .next(&mut *session)
+            .await
+            .transpose()
+            .map_err(RetirementApplyError::Driver)?
+        {
+            let generation = row
+                .qualify(&retire.sandbox_id, &retire.owner_id)
+                .map_err(super::debt_writer_error)?;
+            if self
+                .issuance
+                .as_ref()
+                .is_some_and(|issued| issued.generation == generation)
+            {
+                if let Some(route) = row.github_route {
+                    self.record_connection(&row.provider_key_id, route)?;
+                }
+            }
+            keys.insert((row.provider_key_id, Some(generation)));
+        }
+        let mut revocations = database
+            .collection::<Document>(SANDBOX_CREDENTIAL_REVOCATIONS)
+            .find(filter)
+            .session(&mut *session)
+            .await
+            .map_err(RetirementApplyError::Driver)?;
+        while let Some(row) = revocations
+            .next(&mut *session)
+            .await
+            .transpose()
+            .map_err(RetirementApplyError::Driver)?
+        {
+            let key = qualify_retirement_revocation(row, &retire.sandbox_id, &retire.owner_id)
+                .map_err(super::debt_writer_error)?;
+            keys.insert((key, None));
+        }
+        Ok(())
+    }
+
+    fn record_connection(
         &mut self,
         key: &str,
-        generation: Option<u64>,
-        row: &Document,
+        route: GithubCredentialRoute,
     ) -> Result<(), RetirementApplyError> {
         if self
-            .issuance
+            .issuance_connection
             .as_ref()
-            .is_some_and(|issued| Some(issued.generation) == generation)
-            && row
-                .get("github_route")
-                .is_some_and(|route| *route != mongodb::bson::Bson::Null)
+            .is_some_and(|connection| connection != &route.service_id)
         {
-            let route: GithubCredentialRoute = decode(row, "github_route")?;
-            if !route.is_valid() {
-                return Err(invalid("invalid retirement credential route"));
-            }
-            if self
-                .issuance_connection
-                .as_ref()
-                .is_some_and(|connection| connection != &route.service_id)
-            {
-                return Err(invalid(
-                    "retirement credential connection crosses original issuance",
-                ));
-            }
-            self.connections.insert(key.to_owned(), route.service_id);
+            return Err(invalid(
+                "retirement credential connection crosses original issuance",
+            ));
         }
+        self.connections.insert(key.to_owned(), route.service_id);
         Ok(())
     }
 
