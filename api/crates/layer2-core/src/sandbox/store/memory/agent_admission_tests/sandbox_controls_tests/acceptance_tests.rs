@@ -92,9 +92,23 @@ async fn queued_control_keeps_original_result_deadline_when_applied_later() {
         Some(original.clone())
     );
     let parent = f.store.get_sandbox(&sandbox(4).id).await.unwrap().unwrap();
+    let now_ms = i64::try_from(
+        now.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = crate::sandbox::lifecycle::ActiveOpLease::successor(
+        parent.operation_lease(),
+        format!("pause:{}", parent.id),
+        crate::sandbox::lifecycle::MajorOpKind::PauseSandbox,
+        "unclaimed".into(),
+        now_ms,
+    )
+    .unwrap();
     let SandboxControlPlan::Transition {
         sandbox: applied, ..
-    } = plan_sandbox_control(&record, &parent, &crate::rfc3339_at(now), None).unwrap()
+    } = plan_sandbox_control(&record, &parent, &crate::rfc3339_at(now), Some(lease)).unwrap()
     else {
         panic!("expected pause")
     };

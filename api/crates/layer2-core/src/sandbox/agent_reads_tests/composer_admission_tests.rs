@@ -18,6 +18,9 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
     match state {
         "checkpoint" => next.begin_checkpoint_capture(at.clone()).unwrap(),
         "lifecycle" => {
+            next.lifecycle.home = Some(Box::new(
+                crate::sandbox::lifecycle_test_support::retained_launch_home(&next.id),
+            ));
             let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
             let lease = ActiveOpLease::successor(
                 next.operation_lease(),
@@ -27,9 +30,7 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
                 now_ms,
             )
             .unwrap();
-            next.transition(SandboxStatus::Pausing, at.clone(), None)
-                .unwrap();
-            next.hydrate_operation_lease(Some(lease));
+            next.begin_pause(at.clone(), None, lease).unwrap();
         }
         "failed" => {
             next.status = SandboxStatus::Failed;

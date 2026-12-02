@@ -79,8 +79,8 @@ async fn live_upgrade_is_idempotent_busy_refusal_is_accurate_and_retry_keeps_his
 fn upgrade_admission_requires_exact_previous_evidence_and_retains_failed_attempts() {
     let ready = installed();
     let mut next = ready.clone();
-    let mut item = AgentSkillInstallation::new(reference("1.1"));
-    item.previous = Some(material("1.0"));
+    let item = agent_live_skills::admitted_intent(&ready, reference("1.1"));
+    assert_eq!(item.previous, Some(material("1.0")));
     next.work.live_skills.push(item);
     next.work.ready_at = next.updated_at.clone();
     assert!(agent_live_skills::is_install_admission(&ready, &next));
@@ -100,8 +100,8 @@ fn upgrade_admission_requires_exact_previous_evidence_and_retains_failed_attempt
         Some(&material("1.0"))
     );
     let mut retry = next.clone();
-    let mut item = AgentSkillInstallation::new(reference("1.2"));
-    item.previous = Some(material("1.0"));
+    let item = agent_live_skills::admitted_intent(&next, reference("1.2"));
+    assert_eq!(item.previous, Some(material("1.0")));
     retry.work.live_skills.push(item);
     retry.work.ready_at.clone_from(&next.updated_at);
     assert!(agent_live_skills::is_install_admission(&next, &retry));
@@ -148,8 +148,8 @@ fn skill_slots_count_effective_identifiers_not_upgrade_history() {
     }
     assert_eq!(agent_live_skills::capacity(&ready), (false, true));
     let mut next = ready.clone();
-    let mut item = AgentSkillInstallation::new(reference("1.1"));
-    item.previous = Some(material("1.0"));
+    let item = agent_live_skills::admitted_intent(&ready, reference("1.1"));
+    assert_eq!(item.previous, Some(material("1.0")));
     next.work.live_skills.push(item);
     next.work.ready_at = next.updated_at.clone();
     assert!(agent_live_skills::is_install_admission(&ready, &next));

@@ -401,20 +401,25 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
     let revision = parent.revision;
     parent.status = SandboxStatus::Active;
     parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
-    parent.runtime.as_mut().unwrap().provision_generation =
-        Some(parent.lifecycle.runtime_generation_high_water);
+    parent.lifecycle.home = Some(Box::new(
+        crate::sandbox::lifecycle_test_support::retained_launch_home(&parent.id),
+    ));
+    parent.lifecycle.runtime_generation_high_water =
+        parent.lifecycle.runtime_generation_high_water.max(1);
+    let binding = parent.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(parent.lifecycle.runtime_generation_high_water);
+    binding.boot_id = Some("a".repeat(32));
     let at = crate::now_rfc3339();
-    parent
-        .transition(SandboxStatus::Pausing, at.clone(), None)
-        .unwrap();
     let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1000;
-    parent.hydrate_operation_lease(ActiveOpLease::successor(
+    let lease = ActiveOpLease::successor(
         parent.operation_lease(),
         format!("pause:{}", parent.id),
         MajorOpKind::PauseSandbox,
         "fixture-member".into(),
         now_ms,
-    ));
+    )
+    .unwrap();
+    parent.begin_pause(at, None, lease).unwrap();
     store.save_sandbox(revision, parent.clone()).await.unwrap();
     let authority = parent.operation_lease().unwrap().clone();
     let proof = proof(&access, &command).await;

@@ -167,10 +167,12 @@ pub(super) fn claim(
     }
     startup.lease = Some(lease.clone());
     startup.receiver_epoch = receiver_epoch;
+    let mut agent = agent.clone();
+    agent.hydrate_operation_lease(Some(lease.clone()));
     Ok(Some(AgentStartupClaim {
         lease,
         receiver_epoch,
-        agent: agent.clone(),
+        agent,
         sandbox,
         sandbox_fence: None,
         workspace,
@@ -357,7 +359,7 @@ pub(super) fn publish(
     Ok(Committed)
 }
 
-fn hierarchy<'a>(
+pub(super) fn hierarchy<'a>(
     state: &'a State,
     agent: &Agent,
     status: WorktreeStatus,
