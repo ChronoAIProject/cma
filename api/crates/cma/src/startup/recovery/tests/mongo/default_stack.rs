@@ -9,16 +9,26 @@ use super::{
 
 mod identity;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+const CHILD: &str = "CMA_E1_DEFAULT_STACK_CHILD";
+
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn composed_http_create_and_get_use_default_tokio_stack() {
-    const CHILD: &str = "CMA_E1_DEFAULT_STACK_CHILD";
+fn composed_http_create_and_get_use_default_tokio_stack() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     if std::env::var_os(CHILD).is_some() {
         assert!(std::env::var_os("RUST_MIN_STACK").is_none());
-        crate::startup::serve().await.unwrap();
-        return;
+        // Keep both serving and its connection tasks on Tokio workers.
+        let serving = runtime.spawn(Box::pin(crate::startup::serve()));
+        runtime.block_on(serving).unwrap().unwrap();
+    } else {
+        runtime.block_on(Box::pin(exercise_composed_http()));
     }
+}
 
+async fn exercise_composed_http() {
     let fixture = Box::pin(Fixture::start(0, false)).await;
     let sandboxes = fixture.db.collection::<Document>("sandboxes");
     assert_eq!(sandboxes.count_documents(doc! {}).await.unwrap(), 0);
