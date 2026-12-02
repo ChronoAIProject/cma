@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::profiles::store::AgentProfileStore as _;
 
 pub(super) async fn private_profile(
     store: &MongoSandboxStore,
