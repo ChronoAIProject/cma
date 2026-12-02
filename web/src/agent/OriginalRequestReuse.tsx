@@ -1,5 +1,6 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ApiError } from '@cma/client';
+import { ApiError, TimeoutError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { prepareHomeRequestImport, type HomeRequestImport } from '../create/taskDraftImport';
 import { useOriginalRequestRead } from '../data/agentAuxiliary/originalRequest';
@@ -24,24 +25,24 @@ export function OriginalRequestReuse({
   readonly identity: RetiredAgentIdentity;
   readonly onImported: () => void;
 }) {
-  const { ready, read: source } = useOriginalRequestRead(client, identity);
+  const { ready, read: source, cancel: cancelRequest } = useOriginalRequestRead(client, identity);
   const identityKey = JSON.stringify(identity);
   const scope = useMemo(
     () => ({ client, identityKey, source, ready }),
     [client, identityKey, source, ready],
   );
   const active = useRef<typeof scope | undefined>(undefined);
-  const request = useRef<AbortController | undefined>(undefined);
+  const request = useRef<symbol | undefined>(undefined);
   const retry = useRef<{ scope: typeof scope; at: number } | undefined>(undefined);
   const [state, setState] = useState<{ scope: typeof scope; value: Result }>();
   useLayoutEffect(() => {
     active.current = scope;
     return () => {
       active.current = undefined;
-      request.current?.abort();
+      cancelRequest();
       request.current = undefined;
     };
-  }, [scope]);
+  }, [scope, cancelRequest]);
   const current = () => ready && active.current === scope;
   const publish = (value: Result) => {
     if (current()) setState({ scope, value });
@@ -92,17 +93,12 @@ export function OriginalRequestReuse({
       publish({ kind: 'unavailable' });
       return;
     }
-    const operation = new AbortController();
+    const operation = Symbol();
     request.current = operation;
     publish({ kind: 'loading' });
-    let timedOut = false;
-    const timeout = window.setTimeout(() => {
-      timedOut = true;
-      operation.abort();
-    }, 120_000);
     try {
-      const result = await source(operation.signal);
-      if (!current() || operation.signal.aborted) return;
+      const result = await source();
+      if (!current() || request.current !== operation) return;
       if (result.agentId !== identity.agentId)
         throw new Error('The original request did not match this Agent.');
       if (result.kind === 'unavailable') {
@@ -112,7 +108,7 @@ export function OriginalRequestReuse({
       if (result.source !== 'admitted-first-task') throw new Error('Original request unavailable');
       offerText(result.text);
     } catch (error) {
-      if (!current() || (operation.signal.aborted && !timedOut)) return;
+      if (!current() || request.current !== operation) return;
       if (error instanceof ApiError && error.status === 404) publish({ kind: 'unavailable' });
       else {
         const retryAt = Date.now() + rateLimitDelay(error, 0);
@@ -120,21 +116,21 @@ export function OriginalRequestReuse({
         publish({
           kind: 'error',
           retryAt,
-          message: timedOut
-            ? 'The original request read timed out. Try again.'
-            : error instanceof Error
-              ? error.message
-              : 'The original request could not be loaded.',
+          message:
+            error instanceof TimeoutError
+              ? 'The original request read timed out. Try again.'
+              : error instanceof Error
+                ? error.message
+                : 'The original request could not be loaded.',
         });
       }
     } finally {
-      window.clearTimeout(timeout);
       if (request.current === operation) request.current = undefined;
     }
   };
   const cancel = () => {
     if (!current()) return;
-    request.current?.abort();
+    cancelRequest();
     request.current = undefined;
     publish({ kind: 'idle' });
   };
@@ -157,7 +153,11 @@ export function OriginalRequestReuse({
           : 'Start a new agent with this request'}
       </Button>
       {value.kind === 'loading' ? <Button onClick={cancel}>Cancel</Button> : null}
-      {value.kind === 'unavailable' ? <p role="status">Original request unavailable</p> : null}
+      {value.kind === 'unavailable' ? (
+        <AsyncStatus as="p" live="polite">
+          Original request unavailable
+        </AsyncStatus>
+      ) : null}
       {value.kind === 'error' ? <p role="alert">{value.message}</p> : null}
       {value.kind === 'save-error' ? (
         <div className="retained-agent__request">
@@ -209,7 +209,11 @@ function CopyRequest({ text }: { readonly text: string }) {
       >
         Copy request
       </Button>
-      {message ? <p role="status">{message}</p> : null}
+      {message ? (
+        <AsyncStatus as="p" live="polite">
+          {message}
+        </AsyncStatus>
+      ) : null}
     </>
   );
 }
