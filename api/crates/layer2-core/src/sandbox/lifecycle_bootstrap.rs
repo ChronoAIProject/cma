@@ -98,7 +98,7 @@ impl Agent {
             && parent.retired_at.is_none()
             && parent.failure.is_none()
             && self.status == AgentStatus::Starting
-            && self.operation_lease().is_none_or(|lease| {
+            && self.operation_lease().is_some_and(|lease| {
                 lease.op_kind == MajorOpKind::StartAgent && lease.phase == OpExecPhase::Executing
             })
             && self.ready_at.is_none()
