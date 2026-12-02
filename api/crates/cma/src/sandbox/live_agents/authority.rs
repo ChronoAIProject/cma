@@ -249,7 +249,7 @@ impl LiveAgentRegistry {
             runtime_generation,
             authority_fence,
             capabilities: connection.capabilities,
-            input: AttachmentInput::Connected {
+            input: AttachmentInput {
                 input: connection.input,
                 activation: Some(activate),
             },

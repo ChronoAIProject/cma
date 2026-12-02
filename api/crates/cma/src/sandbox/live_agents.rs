@@ -18,7 +18,8 @@ mod capacity;
 mod ownership;
 mod publication;
 mod recovery;
-mod recovery_output;
+#[cfg(test)]
+mod recovery_output_tests;
 mod updates;
 pub(crate) use recovery::{
     DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler,
@@ -61,12 +62,6 @@ pub(crate) struct LiveAgentAttachment {
     inserted: bool,
 }
 
-impl LiveAgentAttachment {
-    pub(crate) fn inserted(&self) -> bool {
-        self.inserted
-    }
-}
-
 struct RegistryEntry {
     manager_authority: Option<Arc<layer2_core::agent_ownership::Authority>>,
     conversation_id: String,
@@ -79,20 +74,14 @@ struct RegistryEntry {
     task: AbortHandle,
 }
 
-enum AttachmentInput {
-    Opening,
-    Connected {
-        input: ConversationInputSender,
-        activation: Option<oneshot::Sender<LiveAgentAttachmentIdentity>>,
-    },
+struct AttachmentInput {
+    input: ConversationInputSender,
+    activation: Option<oneshot::Sender<LiveAgentAttachmentIdentity>>,
 }
 
 impl AttachmentInput {
     fn sender(&self) -> Option<&ConversationInputSender> {
-        match self {
-            Self::Connected { input, .. } if !input.is_closed() => Some(input),
-            Self::Opening | Self::Connected { .. } => None,
-        }
+        (!self.input.is_closed()).then_some(&self.input)
     }
 }
 
@@ -128,10 +117,6 @@ impl LiveAgentRegistry {
         })
     }
 
-    pub(crate) fn published_target_is_attached(&self, target: &LiveAgentTarget) -> bool {
-        target_matches_published(&self.lock().entries, target)
-    }
-
     pub(crate) fn target_is_attached(&self, target: &LiveAgentTarget) -> bool {
         target_matches_published(&self.lock().entries, target)
     }
@@ -150,72 +135,6 @@ impl LiveAgentRegistry {
     #[cfg(test)]
     pub(crate) fn target_is_staged(&self, target: &LiveAgentTarget) -> bool {
         target_matches(&self.lock().staged, target)
-    }
-
-    pub(crate) fn attachment(
-        &self,
-        target: &LiveAgentTarget,
-        authority_fence: u64,
-    ) -> Result<Option<LiveAgentAttachment>, LiveAgentRegistryError> {
-        if authority_fence == 0 {
-            return Err(LiveAgentRegistryError::StaleGeneration);
-        }
-        let mut state = self.lock();
-        validate_authority(
-            &state,
-            &target.agent_id,
-            target.runtime_generation,
-            authority_fence,
-        )?;
-        accept_authority(
-            &mut state,
-            &target.agent_id,
-            target.runtime_generation,
-            authority_fence,
-        );
-        if let Some(entry) = state.staged.get_mut(&target.agent_id).filter(|entry| {
-            entry.input.sender().is_some()
-                && (matches!(
-                    entry.input,
-                    AttachmentInput::Connected {
-                        activation: Some(_),
-                        ..
-                    }
-                ) || entry.authority_fence == authority_fence)
-                && entry.conversation_id == target.conversation_id
-                && entry.runtime_generation == target.runtime_generation
-        }) {
-            if entry.authority_fence > authority_fence {
-                return Err(LiveAgentRegistryError::StaleGeneration);
-            }
-            entry.authority_fence = authority_fence;
-            let attachment = attachment(&target.agent_id, entry, false);
-            accept_authority(
-                &mut state,
-                &target.agent_id,
-                target.runtime_generation,
-                authority_fence,
-            );
-            return Ok(Some(attachment));
-        }
-        let Some(entry) = state.entries.get(&target.agent_id).filter(|entry| {
-            entry.conversation_id == target.conversation_id
-                && entry.runtime_generation == target.runtime_generation
-                && entry.input.sender().is_some()
-        }) else {
-            return Ok(None);
-        };
-        if entry.authority_fence > authority_fence {
-            return Err(LiveAgentRegistryError::StaleGeneration);
-        }
-        let attachment = attachment(&target.agent_id, entry, false);
-        accept_authority(
-            &mut state,
-            &target.agent_id,
-            target.runtime_generation,
-            authority_fence,
-        );
-        Ok(Some(attachment))
     }
 
     pub(crate) fn rollback(&self, attachment: &LiveAgentAttachment) {

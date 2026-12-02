@@ -81,10 +81,7 @@ impl LiveAgentRegistry {
             .staged
             .remove(&attachment.agent_id)
             .ok_or(LiveAgentRegistryError::NotAttached)?;
-        let AttachmentInput::Connected { input, activation } = &mut entry.input else {
-            entry.task.abort();
-            return Err(LiveAgentRegistryError::NotAttached);
-        };
+        let AttachmentInput { input, activation } = &mut entry.input;
         if input.is_closed() || entry.task.is_finished() {
             entry.task.abort();
             return Err(LiveAgentRegistryError::NotAttached);
@@ -100,54 +97,5 @@ impl LiveAgentRegistry {
             replaced.task.abort();
         }
         Ok(())
-    }
-
-    /// Reuse only an unpublished connection that this process still owns.
-    /// Published streams and recovery after a restart use the reconnect protocol.
-    pub(crate) fn staged_attachment(
-        &self,
-        target: &LiveAgentTarget,
-        authority_fence: u64,
-    ) -> Result<Option<LiveAgentAttachment>, LiveAgentRegistryError> {
-        if authority_fence == 0 {
-            return Err(LiveAgentRegistryError::StaleGeneration);
-        }
-        let mut state = self.lock();
-        validate_authority(
-            &state,
-            &target.agent_id,
-            target.runtime_generation,
-            authority_fence,
-        )?;
-        let Some(entry) = state.staged.get_mut(&target.agent_id) else {
-            return Ok(None);
-        };
-        validate_replacement(
-            entry,
-            &target.conversation_id,
-            target.runtime_generation,
-            authority_fence,
-        )?;
-        if !matches!(
-            entry.input,
-            AttachmentInput::Connected {
-                activation: Some(_),
-                ..
-            }
-        ) || entry.runtime_generation != target.runtime_generation
-            || entry.input.sender().is_none()
-            || entry.task.is_finished()
-        {
-            return Ok(None);
-        }
-        entry.authority_fence = authority_fence;
-        let attachment = attachment(&target.agent_id, entry, false);
-        accept_authority(
-            &mut state,
-            &target.agent_id,
-            target.runtime_generation,
-            authority_fence,
-        );
-        Ok(Some(attachment))
     }
 }
