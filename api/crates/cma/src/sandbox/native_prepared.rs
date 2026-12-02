@@ -45,6 +45,26 @@ pub(crate) async fn prepare_step_with_proof(
     home_policy: &HomeVolumePolicy,
     workspace_proof: Option<NativePreparedWorkspaceProof>,
 ) -> layer3_adapter::Result<(WarmSandbox, Option<NativePreparedWorkspaceProof>)> {
+    prepare_fixture_at_fence(
+        adapter,
+        deployment_id,
+        record,
+        home_policy,
+        workspace_proof,
+        1,
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(crate) async fn prepare_fixture_at_fence(
+    adapter: &dyn SandboxAdapter,
+    deployment_id: &str,
+    record: &WarmSandbox,
+    home_policy: &HomeVolumePolicy,
+    workspace_proof: Option<NativePreparedWorkspaceProof>,
+    write_fence: u64,
+) -> layer3_adapter::Result<(WarmSandbox, Option<NativePreparedWorkspaceProof>)> {
     prepare_claim(
         adapter,
         deployment_id,
@@ -53,7 +73,7 @@ pub(crate) async fn prepare_step_with_proof(
         PreparationAuthority {
             operation_id: &format!("native-preparation:{}", record.id),
             originating_fence: 1,
-            write_fence: 1,
+            write_fence,
         },
         workspace_proof,
     )

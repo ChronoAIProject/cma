@@ -74,7 +74,7 @@ impl Fixture {
         let mut parent = self.harness.stored(&self.parent_id).await;
         let revision = parent.revision;
         mutate(&mut parent);
-        parent.revision += 1;
+        parent.revision = revision + 1;
         self.harness
             .store
             .save_sandbox(revision, parent.clone())
@@ -83,8 +83,16 @@ impl Fixture {
         parent
     }
 
+    async fn mark_parent_retiring(&self) -> Sandbox {
+        self.save_parent(|parent| stage_retirement(parent, self.now))
+            .await
+    }
+
     async fn retire_parent(&self) -> Sandbox {
-        let current = self.harness.stored(&self.parent_id).await;
+        let mut current = self.harness.stored(&self.parent_id).await;
+        if current.status != SandboxStatus::Retiring {
+            current = self.mark_parent_retiring().await;
+        }
         if let Some(binding) = &current.runtime {
             self.harness
                 .backend
@@ -93,12 +101,12 @@ impl Fixture {
                 .unwrap();
         }
         self.save_parent(|parent| {
-            parent.status = SandboxStatus::Retired;
-            parent.retired_at = Some(rfc3339_at(self.now));
+            let at = rfc3339_at(self.now);
             parent.runtime = None;
             parent.lifecycle.checkpoint_capture = None;
             parent.lifecycle.runtime_provision = None;
-            parent.work.settle(rfc3339_at(self.now));
+            parent.work.settle(at.clone());
+            parent.transition(SandboxStatus::Retired, at, None).unwrap();
         })
         .await
     }
@@ -119,6 +127,28 @@ impl Fixture {
     async fn stored_workspace(&self, id: &WorkspaceId) -> Workspace {
         self.harness.store.get_workspace(id).await.unwrap().unwrap()
     }
+}
+
+fn stage_retirement(parent: &mut Sandbox, now: SystemTime) {
+    let now_ms = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        layer2_core::DeterministicKeyTree::ingress_scope_key(
+            parent.owner.as_str(),
+            "retire_sandbox",
+            parent.id.as_str(),
+        ),
+        MajorOpKind::RetireSandbox,
+        "fixture-workspace-retirement".into(),
+        now_ms,
+    )
+    .unwrap();
+    parent.begin_retirement(rfc3339_at(now), lease).unwrap();
 }
 
 fn assert_parent_retired_failure(workspace: &Workspace) {
@@ -244,11 +274,7 @@ async fn preparing_workspace_on_retired_parent_fails_terminally_across_all_prepa
 async fn preparing_workspace_on_retiring_parent_fails_terminally_and_stops_polling() {
     let f = Fixture::new().await;
     let workspace = f.create_preparing("retiring-child", false).await;
-    f.save_parent(|parent| {
-        parent.status = SandboxStatus::Retiring;
-        parent.lifecycle.checkpoint_capture = None;
-    })
-    .await;
+    f.mark_parent_retiring().await;
 
     let worker = f.worker("retiring-worker");
     assert!(worker.run_one(&workspace.id, f.now).await.unwrap());
@@ -303,7 +329,8 @@ async fn preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents() {
                 let mut held_parent = f.harness.stored(&f.parent_id).await;
                 held_parent.id = SandboxId("sbx_archive_held".into());
                 held_parent.name = "archive-held".into();
-                held_parent.status = SandboxStatus::Retiring;
+                held_parent.hydrate_operation_lease(None);
+                stage_retirement(&mut held_parent, f.now);
                 held_parent.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
                     format: 1,
                     operation_id: "11111111-1111-4111-8111-111111111111".into(),
@@ -331,8 +358,17 @@ async fn preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents() {
             _ => {
                 let workspace = f.create_preparing("retry-child", true).await;
                 f.save_parent(|parent| match state {
-                    ParentState::Paused => parent.status = SandboxStatus::Paused,
-                    ParentState::Failed => parent.status = SandboxStatus::Failed,
+                    ParentState::Paused => {
+                        parent.status = SandboxStatus::Paused;
+                        parent.runtime = None;
+                    }
+                    ParentState::Failed => {
+                        parent.status = SandboxStatus::Failed;
+                        parent.failure = Some(TypedFailure {
+                            class: "fixture_parent_failure".into(),
+                            detail: "parent failed before Workspace preparation".into(),
+                        });
+                    }
                     ParentState::Provisioning => parent.status = SandboxStatus::Provisioning,
                     ParentState::ProvisioningWithoutCredential => {
                         parent.status = SandboxStatus::Provisioning;
@@ -378,10 +414,7 @@ async fn removing_workspace_stays_retryable_while_parent_is_retiring_and_complet
         .unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
 
-    f.save_parent(|parent| {
-        parent.status = SandboxStatus::Retiring;
-    })
-    .await;
+    f.mark_parent_retiring().await;
     assert!(worker.run_one(&workspace.id, f.now).await.unwrap());
     let still_removing = f.stored_workspace(&workspace.id).await;
     assert_eq!(still_removing.status, WorkspaceStatus::Removing);

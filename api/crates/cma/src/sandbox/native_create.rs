@@ -2,14 +2,11 @@
 
 use std::time::{Duration, SystemTime};
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProfileSnapshot, WorkspaceLocation, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::agent_io::AdmissionReceipt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{
-    Agent, RuntimeBinding, Sandbox, SandboxCredentialAuthority, WarmSandbox,
-};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialAuthority, WarmSandbox};
 use layer2_core::WorkspaceId;
 use layer3_adapter::wire::v4::{
     BootstrapRuntimeResponse, PrepareAgentResourcesResponse, WorkspacePlan,
@@ -20,7 +17,7 @@ use layer3_adapter::{
 
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::provision_timing::ProvisionTiming;
-use super::support::{adapter_failure, credential_failure, funding_failure};
+use super::support::{adapter_failure, credential_failure};
 use super::SandboxWorker;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::runtime_mapping::sandbox_spec;
@@ -277,123 +274,6 @@ impl SandboxWorker {
         })
     }
 
-    async fn bind_cold_runtime(
-        &self,
-        store: &MongoSandboxStore,
-        ctx: &OperationContext,
-        mut parent: Sandbox,
-    ) -> Result<(), PhaseBError> {
-        if parent.runtime.is_some() {
-            return Ok(());
-        }
-        confirm_allocation_dispatch(store, ctx).await?;
-        if parent.work.execution.is_none() {
-            parent.work.execution = Some(self.config.execution);
-            save_progress(store, ctx, &mut parent).await?;
-        }
-        let adapter = self.dependencies.adapter.as_ref();
-        if parent.lifecycle.home.is_none() {
-            let policy = self.config.home_policy.clone().ok_or(PhaseBError::Fatal)?;
-            let key = ctx.keys().supervisor_operation_key("home-allocation");
-            let home = layer2_core::sandbox::SandboxHome {
-                request: layer3_adapter::HomeVolumeRequest {
-                    volume_id: format!("home_{key}"),
-                    sandbox_id: parent.id.to_string(),
-                    policy,
-                    scope: None,
-                },
-                receipt: None,
-                released: false,
-                native_pool: None,
-            };
-            home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
-            let mut request = self.cold_provision_request(ctx, &parent).await?;
-            request.native_canary_image = self
-                .dependencies
-                .store
-                .canary_runtime_image(&parent)
-                .await
-                .map_err(|_| retry(ctx))?;
-            let home = crate::sandbox::home_native::reserve(adapter, &request, home)
-                .await
-                .map_err(|error| provider_failure(ctx, error))?;
-            parent.lifecycle.home = Some(Box::new(home));
-            save_progress(store, ctx, &mut parent).await?;
-        }
-        loop {
-            if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
-                home.native_pool.is_none() && home.receipt.is_none() && !home.released
-            }) {
-                // Rollback must be able to find the exact allocation even if prepare's
-                // reply never reaches a worker. Recheck the persisted route on takeover.
-                let scope = home.request.scope.as_ref().ok_or(PhaseBError::Fatal)?;
-                if !adapter
-                    .home_volumes()
-                    .is_some_and(|storage| storage.accepts_scope(scope))
-                {
-                    return Err(PhaseBError::Fatal);
-                }
-                confirmed_dispatch(
-                    ctx,
-                    store.begin_cold_home_dispatch(ctx, &home.request).await,
-                )?;
-            }
-            let Some(next) = crate::sandbox::home::next_home(
-                adapter,
-                &parent.id,
-                parent.lifecycle.home.as_deref(),
-                None,
-            )
-            .await
-            .map_err(|error| provider_failure(ctx, error))?
-            else {
-                break;
-            };
-            parent.lifecycle.home = Some(Box::new(next));
-            save_progress(store, ctx, &mut parent).await?;
-        }
-        let mut request = self.cold_provision_request(ctx, &parent).await?;
-        let runtime_version = request
-            .spec
-            .runtime_image
-            .clone()
-            .ok_or(PhaseBError::Fatal)?;
-        request.funded_until = self
-            .funding
-            .ensure_coverage(&parent, SystemTime::now())
-            .await
-            .map_err(|error| {
-                if funding_failure(error).is_retryable() {
-                    retry(ctx)
-                } else {
-                    PhaseBError::Fatal
-                }
-            })?;
-        confirm_allocation_dispatch(store, ctx).await?;
-        let handle = adapter
-            .provision_runtime(&request)
-            .await
-            .map_err(|error| provider_failure(ctx, error))?;
-        let status = crate::sandbox::runtime_attachment::provisioned_runtime_status(
-            adapter,
-            &request.spec,
-            &handle,
-            request.generation,
-        )
-        .await
-        .map_err(|error| provider_failure(ctx, error))?
-        .ok_or(PhaseBError::Fatal)?;
-        parent.runtime = Some(RuntimeBinding {
-            boot_id: Some(status.boot_id),
-            runtime_id: handle.0,
-            runtime_version,
-            provision_generation: Some(ctx.runtime_generation),
-            bound_at: layer2_core::now_rfc3339(),
-        });
-        parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
-        save_progress(store, ctx, &mut parent).await
-    }
-
     pub(in crate::sandbox) async fn cold_provision_request(
         &self,
         ctx: &OperationContext,
@@ -414,43 +294,6 @@ impl SandboxWorker {
             ));
         request.released = released;
         Ok(request)
-    }
-}
-
-async fn confirm_allocation_dispatch(
-    store: &MongoSandboxStore,
-    ctx: &OperationContext,
-) -> Result<(), PhaseBError> {
-    confirmed_dispatch(ctx, store.begin_cold_create_allocation(ctx).await)
-}
-
-fn confirmed_dispatch(
-    ctx: &OperationContext,
-    outcome: Result<TransitionOutcome, layer2_core::sandbox::SandboxStoreError>,
-) -> Result<(), PhaseBError> {
-    match outcome.map_err(|_| retry(ctx))? {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::StaleFence => Err(PhaseBError::CustodyLost),
-        TransitionOutcome::Superseded => Err(retry(ctx)),
-    }
-}
-
-async fn save_progress(
-    store: &MongoSandboxStore,
-    ctx: &OperationContext,
-    parent: &mut Sandbox,
-) -> Result<(), PhaseBError> {
-    let revision = parent.revision;
-    parent.revision = revision.checked_add(1).ok_or(PhaseBError::Fatal)?;
-    parent.updated_at = parent.updated_at.clone().max(layer2_core::now_rfc3339());
-    match store
-        .save_cold_create_progress(ctx, revision, parent)
-        .await
-        .map_err(|_| retry(ctx))?
-    {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::StaleFence => Err(PhaseBError::CustodyLost),
-        TransitionOutcome::Superseded => Err(retry(ctx)),
     }
 }
 
@@ -475,6 +318,160 @@ pub(in crate::sandbox) fn provider_failure(
         retry(ctx)
     } else {
         PhaseBError::Fatal
+    }
+}
+
+#[cfg(test)]
+struct FixtureColdCreateProgress<'a> {
+    store: &'a layer2_core::sandbox::InMemorySandboxStore,
+    now: SystemTime,
+    started: tokio::time::Instant,
+}
+
+#[cfg(test)]
+impl FixtureColdCreateProgress<'_> {
+    fn now_ms(&self) -> i64 {
+        let elapsed = super::home::ColdCreateProgress::now(self)
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .expect("fixture clock is after Unix epoch");
+        i64::try_from(elapsed.as_millis()).expect("fixture clock fits an operation timestamp")
+    }
+
+    fn read_executing(&self, ctx: &OperationContext) -> Result<Sandbox, PhaseBError> {
+        self.store
+            .read_numbered_sandbox_execution(&ctx.sandbox_id, &ctx.lease, self.now_ms())
+            .ok_or(PhaseBError::CustodyLost)
+    }
+}
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl super::home::ColdCreateProgress for FixtureColdCreateProgress<'_> {
+    fn now(&self) -> SystemTime {
+        self.now + self.started.elapsed()
+    }
+
+    async fn record_dispatch(
+        &self,
+        ctx: &OperationContext,
+        home: Option<&layer3_adapter::HomeVolumeRequest>,
+    ) -> Result<
+        cma_am_mongo_primitives::guarded::TransitionOutcome,
+        layer2_core::sandbox::SandboxStoreError,
+    > {
+        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use layer2_core::sandbox::SandboxStoreError;
+        match self.store.record_numbered_cold_dispatch(
+            &ctx.sandbox_id,
+            &ctx.lease,
+            home,
+            self.now_ms(),
+        ) {
+            Ok(()) => Ok(TransitionOutcome::Applied),
+            Err(SandboxStoreError::Conflict) => Ok(TransitionOutcome::StaleFence),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn save_progress(
+        &self,
+        ctx: &OperationContext,
+        revision: u64,
+        parent: &Sandbox,
+    ) -> Result<
+        cma_am_mongo_primitives::guarded::TransitionOutcome,
+        layer2_core::sandbox::SandboxStoreError,
+    > {
+        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use layer2_core::sandbox::SandboxStoreError;
+        match self.store.save_numbered_sandbox_progress(
+            &ctx.lease,
+            revision,
+            parent.clone(),
+            self.now_ms(),
+        ) {
+            Ok(()) => Ok(TransitionOutcome::Applied),
+            Err(SandboxStoreError::Conflict) => Ok(if self.read_executing(ctx).is_ok() {
+                TransitionOutcome::Superseded
+            } else {
+                TransitionOutcome::StaleFence
+            }),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+#[cfg(test)]
+impl SandboxWorker {
+    pub(in crate::sandbox) async fn execute_fixture_cold_create(
+        &self,
+        store: &layer2_core::sandbox::InMemorySandboxStore,
+        ctx: &OperationContext,
+        workspace: ColdWorkspaceSeed,
+        now: SystemTime,
+    ) -> Result<ColdCreateReceipt, PhaseBError> {
+        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+        {
+            return Err(PhaseBError::CustodyLost);
+        }
+        let progress = FixtureColdCreateProgress {
+            store,
+            now,
+            started: tokio::time::Instant::now(),
+        };
+        let parent = progress.read_executing(ctx)?;
+        let execution = parent.work.execution.unwrap_or(self.config.execution);
+        let plan = workspace.plan(execution.clone_depth)?;
+        let credentials = self.dependencies.credentials.as_ref();
+        let mint = async {
+            let material = if parent.credential.source.is_managed() {
+                credentials.issue(&parent, 1, now).await
+            } else {
+                credentials
+                    .material(&parent.id, 1)
+                    .await
+                    .and_then(|material| {
+                        material.ok_or_else(|| {
+                            crate::sandbox::credential::CredentialError::Unavailable(
+                                "provided fixture credential is absent".into(),
+                            )
+                        })
+                    })
+            };
+            material.map_err(|error| {
+                if credential_failure(error).is_retryable() {
+                    retry(ctx)
+                } else {
+                    PhaseBError::Fatal
+                }
+            })
+        };
+        let allocate = crate::store::native_pool_admission::COLD_CREATE_LEASE.scope(
+            ctx.clone(),
+            self.bind_cold_runtime(&progress, ctx, parent.clone()),
+        );
+        let (bound, material) = tokio::join!(allocate, mint);
+        bound?;
+        let material = material?;
+        let parent = progress.read_executing(ctx)?;
+        let credential = material.authority.clone();
+        let checked = super::initial_runtime::bootstrap_credential_at(
+            &parent,
+            material,
+            super::home::ColdCreateProgress::now(&progress),
+        )
+        .map_err(|error| provider_failure(ctx, error))?;
+        let bootstrap = self
+            .dispatch_cold_bootstrap(&parent, ctx, plan, checked)
+            .await
+            .map_err(|error| provider_failure(ctx, error))?;
+        Ok(ColdCreateReceipt {
+            parent,
+            credential,
+            bootstrap,
+            workspace,
+        })
     }
 }
 
