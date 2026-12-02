@@ -14,19 +14,21 @@ function queryWrapper(Outer?: RenderOptions['wrapper']) {
   const defaults = client.getDefaultOptions();
   client.setDefaultOptions({ queries: { ...defaults.queries, retry: false } });
   flushQueryNotificationsInAct();
-  return function Wrapper({ children }: { children: ReactNode }) {
+  function Wrapper({ children }: { children: ReactNode }) {
     const content = <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     return Outer ? <Outer>{content}</Outer> : content;
-  };
+  }
+  return { client, Wrapper };
 }
 
 export function renderWithQueryClient(view: ReactElement, options?: RenderOptions) {
-  return render(view, { ...options, wrapper: queryWrapper(options?.wrapper) });
+  const { client, Wrapper } = queryWrapper(options?.wrapper);
+  return { ...render(view, { ...options, wrapper: Wrapper }), queryClient: client };
 }
 
 export function renderHookWithQueryClient<Result, Props>(
   hook: (props: Props) => Result,
   options?: RenderHookOptions<Props>,
 ) {
-  return renderHook(hook, { ...options, wrapper: queryWrapper(options?.wrapper) });
+  return renderHook(hook, { ...options, wrapper: queryWrapper(options?.wrapper).Wrapper });
 }
