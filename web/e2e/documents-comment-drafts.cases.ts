@@ -5,6 +5,72 @@ import { LocalDocuments, documentId } from './documents.fixture';
 export function registerDocumentCommentDraftCases() {
   for (const width of [390, 1600]) {
     for (const theme of ['light', 'dark'] as const) {
+      test(`LOCAL document comments respect keyboard focus at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }) => {
+        const fixture = new LocalDocuments();
+        fixture.markdown = '# Local test document';
+        await documentCapacityAppearance(page, width, theme);
+        await fixture.route(page, baseURL!);
+        await page.goto(`/artifacts/${documentId}`);
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+
+        const opener = page.getByRole('button', { name: 'Comments', exact: true });
+        const comments = page.getByRole('region', { name: 'Document comments' });
+        const close = comments.getByRole('button', { name: 'Close comments' });
+        const toolbar = page.getByRole('toolbar', { name: 'Document formatting' });
+        const bold = toolbar.getByRole('button', { name: 'Bold', exact: true });
+        await expect(bold).toBeVisible();
+        await opener.focus();
+        await page.keyboard.press('Enter');
+        await expect(close).toBeVisible();
+
+        const formattingStops: string[] = [];
+        for (let step = 0; step < 25; step++) {
+          await page.keyboard.press('Tab');
+          if (await close.evaluate((node) => node === document.activeElement)) break;
+          const name = await toolbar.evaluateAll(([node]) =>
+            node?.contains(document.activeElement)
+              ? (document.activeElement?.getAttribute('aria-label') ??
+                document.activeElement?.textContent ??
+                '')
+              : null,
+          );
+          if (name !== null) formattingStops.push(name);
+        }
+        await expect(close).toBeFocused();
+        if (width === 390) {
+          expect(formattingStops).toEqual([]);
+        } else {
+          expect(formattingStops).toContain('Bold');
+          await expect(bold).toBeInViewport();
+        }
+        const cdp = await page.context().newCDPSession(page);
+        try {
+          const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+          expect(
+            nodes.some(
+              (node) =>
+                !node.ignored &&
+                node.role?.value === 'toolbar' &&
+                node.name?.value === 'Document formatting',
+            ),
+          ).toBe(width === 1600);
+        } finally {
+          await cdp.detach();
+        }
+
+        await page.keyboard.press('Enter');
+        await expect(opener).toBeFocused();
+        await expect(page.locator('.document-comments')).toHaveCount(0);
+        await expect(bold).toBeVisible();
+        await bold.focus();
+        await expect(bold).toBeFocused();
+        expect(fixture.writes).toEqual([]);
+        expect(fixture.boundary.errors).toEqual([]);
+      });
+
       test(`LOCAL closing document comments retains its draft at ${width}px in ${theme}`, async ({
         page,
         baseURL,

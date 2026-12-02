@@ -5,13 +5,14 @@ import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Alert } from '../ui/Alert';
-import { presenceAttributes, usePresence } from '../ui/Presence';
+import { presenceAttributes } from '../ui/Presence';
 
 const MAX_COMMENT_BYTES = 8192;
 
 export function DocumentComments({
   client,
   open,
+  present,
   document,
   viewer,
   shareToken,
@@ -21,6 +22,7 @@ export function DocumentComments({
 }: {
   readonly client: DocumentsClient;
   readonly open: boolean;
+  readonly present: boolean;
   readonly document: DocumentView;
   readonly viewer: string;
   readonly shareToken?: string;
@@ -28,7 +30,6 @@ export function DocumentComments({
   readonly onClose: () => void;
   readonly panelRef?: Ref<HTMLElement>;
 }) {
-  const { present, exiting } = usePresence(open);
   const [wasOpen, setWasOpen] = useState(open);
   const [comments, setComments] = useState<readonly DocumentComment[]>([]);
   const [text, setText] = useState('');
@@ -139,7 +140,7 @@ export function DocumentComments({
       ref={panelRef}
       className="document-comments"
       aria-label="Document comments"
-      {...presenceAttributes(exiting)}
+      {...presenceAttributes(!open)}
     >
       <header>
         <h2>Comments</h2>
