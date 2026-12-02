@@ -27,10 +27,10 @@ struct Row {
 
 #[derive(Clone, Default)]
 pub(in crate::sandbox::worker_tests) struct NativeBackend {
-    pub retirement_records: Arc<super::retirement_case6::records::FixtureRecords>,
+    pub(super) retirement_records: Arc<super::retirement_case6::records::FixtureRecords>,
     pub retirement_receiver_url: Arc<Mutex<Option<String>>>,
     pub retirement_incarnation: Arc<AtomicUsize>,
-    pub retirement_probe_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
+    pub(super) retirement_probe_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
     inner: InMemoryHostedBackend,
     pub pools: Option<Arc<super::super::native_pool_tests::Pools>>,
     row: Arc<tokio::sync::Mutex<Option<Row>>>,
@@ -41,10 +41,10 @@ pub(in crate::sandbox::worker_tests) struct NativeBackend {
     pub lose_delete: Arc<AtomicBool>,
     pub reject_reopen: Arc<AtomicBool>,
     pub fail_reopen_transiently: Arc<AtomicBool>,
-    pub reopen_output: Arc<reopen_fixture::StartupOutput>,
+    pub(super) reopen_output: Arc<reopen_fixture::StartupOutput>,
     reopened_conversations: Arc<Mutex<BTreeSet<ReopenedConversation>>>,
     reopen_reply_pause: Arc<Mutex<Option<typed_mutations::ReopenReplyPause>>>,
-    pub adoption_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
+    pub(super) adoption_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
     pub hold_reopen: Arc<AtomicBool>,
     pub reopen_entered: Arc<Notify>,
     pub reopen_release: Arc<Notify>,
@@ -70,7 +70,7 @@ pub(in crate::sandbox::worker_tests) struct NativeBackend {
         Arc<Mutex<Option<Arc<layer3_adapter::agent_sandbox::AgentSandboxClient>>>>,
     pub timeout_inventory: Arc<AtomicBool>,
     pub nonexecuting: Arc<AtomicBool>,
-    pub nonexecuting_inspection_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
+    pub(super) nonexecuting_inspection_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
     pub proof_revision: Arc<AtomicU64>,
     numbered_permits: Arc<
         Mutex<
