@@ -1,70 +1,30 @@
-import { useContext, useEffect, useState } from 'react';
-import type { Bot } from '@cma/client';
+import { useGatewayConsumers } from '../data/services/topology';
 import type { BotClient } from '../bots/model';
 import type { AppRoute } from '../routing/routes';
 import { TreeRow } from '../shell/TreeRow';
-import { keyboardNavigation } from '../shell/treePresentation';
+import { Tree } from '../ui/Tree';
 import { IconRefreshOutline16 } from '../ui/icons';
 import '../shell/Tree.css';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { GatewayRecordMeta } from './GatewayRecordMeta';
-import { QueryIdentity, runQueryRead } from '../data/queryIdentity';
 
 export function GatewayConsumers({
   client,
   selected,
+  viewer,
   onNavigate,
 }: {
   readonly client: BotClient;
   readonly selected?: string;
+  readonly viewer?: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const authority = useContext(QueryIdentity);
-  const [storedItems, setItems] = useState<readonly Bot[]>([]);
-  const [cursor, setCursor] = useState<string>();
-  const [next, setNext] = useState<string>();
-  const [revision, setRevision] = useState(0);
-  const [errorRevision, setErrorRevision] = useState(0);
-  const [storedError, setError] = useState<string>();
-  const [loading, setBusy] = useState(true);
-  const items = authority.ready ? storedItems : [];
-  const error = authority.ready ? storedError : undefined;
-  const busy = !authority.ready || loading;
-  useEffect(() => {
-    if (!authority.ready) return;
-    const controller = new AbortController();
-    void runQueryRead(authority, controller.signal, (signal) =>
-      client.bots.list({ after: cursor, limit: 50, signal }),
-    )
-      .then((page) => {
-        if (controller.signal.aborted || !authority.canRead()) return;
-        setItems((previous) =>
-          cursor
-            ? [...new Map([...previous, ...page.items].map((item) => [item.bot_id, item])).values()]
-            : page.items,
-        );
-        setNext(page.next_after ?? undefined);
-        setError(undefined);
-      })
-      .catch((cause: unknown) => {
-        if (!controller.signal.aborted && authority.canRead()) {
-          setError(cause instanceof Error ? cause.message : 'Consumers could not be loaded.');
-          setErrorRevision((previous) => previous + 1);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted && authority.canRead()) setBusy(false);
-      });
-    return () => controller.abort();
-  }, [authority, client, cursor, revision]);
-  const refresh = () => {
-    if (!authority.canRead()) return;
-    setBusy(true);
-    setCursor(undefined);
-    setRevision((value) => value + 1);
-  };
+  const { items, next, busy, error, errorRevision, refresh, loadMore } = useGatewayConsumers(
+    client,
+    viewer,
+  );
   return (
     <section className="gateway-sidebar" aria-label="Consumers">
       <div className="gateway-sidebar__heading">
@@ -90,11 +50,10 @@ export function GatewayConsumers({
       {!busy && !error && items.length === 0 ? (
         <AsyncStatus kind="empty" className="gateway-sidebar__empty" message="No consumers yet." />
       ) : null}
-      <div
+      <Tree
         className="agent-navigation"
-        role="tree"
         aria-label="Consumers"
-        onKeyDown={keyboardNavigation}
+        selectedKey={selected === undefined ? undefined : 'consumer:' + selected}
       >
         {items.map((item) => (
           <TreeRow
@@ -110,15 +69,9 @@ export function GatewayConsumers({
             meta={<GatewayRecordMeta compact createdAt={item.created_at} owner={item.owner} />}
           />
         ))}
-      </div>
-      {authority.ready && next ? (
-        <Button
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            setCursor(next);
-          }}
-        >
+      </Tree>
+      {next ? (
+        <Button disabled={busy} onClick={loadMore}>
           Load more consumers
         </Button>
       ) : null}

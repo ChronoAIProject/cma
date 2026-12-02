@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import type { ChannelListItem } from './channelTypes';

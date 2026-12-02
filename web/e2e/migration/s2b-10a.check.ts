@@ -47,7 +47,10 @@ test('opens a file preview through the current directory query', async ({ page, 
       });
     });
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    const showComputer = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+    const hideComputer = page.getByRole('button', { name: 'Hide Agent computer', exact: true });
+    await expect(showComputer.or(hideComputer)).toBeVisible();
+    if (await showComputer.isVisible()) await showComputer.click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
     await computer.getByRole('tab', { name: 'Files', exact: true }).click();
     await expect(computer.getByLabel('Current directory')).toContainText('/home/example');

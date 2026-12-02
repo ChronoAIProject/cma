@@ -21,6 +21,7 @@ export default defineConfig({
     'command-search-selection.check.ts',
     'gateway-docs-fragment.check.ts',
     'bot-query-identity.check.ts',
+    'bot-create-form.check.ts',
   ],
   workers: 1,
   retries: 0,

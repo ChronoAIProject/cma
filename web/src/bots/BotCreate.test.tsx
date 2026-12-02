@@ -126,6 +126,22 @@ it('shows the public problem detail and permits correction after an explicit ref
   expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
 });
 
+it('uses the UTF-8 name limit and accepts Enter once the current connection is valid', async () => {
+  const user = userEvent.setup();
+  const create = vi.fn();
+  const client = botClient({ create });
+  render(<Form client={client} navigate={vi.fn()} />);
+  const name = screen.getByLabelText('Consumer name');
+  await user.type(name, '猫'.repeat(27));
+  await chooseOption(user, 'Event Gateway connection', 'Research channel');
+  expect(name).toHaveAccessibleDescription(/80 bytes/);
+  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  await user.clear(name);
+  await user.type(name, `${'猫'.repeat(26)}AB{Enter}`);
+  await screen.findByRole('heading', { name: 'Configure the Agent inline' });
+  expect(create).not.toHaveBeenCalled();
+});
+
 it('creates a default-image consumer without contacting the catalog', async () => {
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);

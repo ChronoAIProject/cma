@@ -73,6 +73,7 @@ export function EventGatewayPortal({
       ) : canManage && client.botViews ? (
         <GatewayConsumers
           key={authority.epoch}
+          viewer={state.status === 'authenticated' ? state.user.id : undefined}
           client={client.botViews}
           selected={consumerRoute?.kind === 'bot' ? consumerRoute.botId : undefined}
           onNavigate={onNavigate}
@@ -122,6 +123,11 @@ export function EventGatewayPortal({
                 : state.status === 'anonymous'
                   ? 'anonymous'
                   : undefined
+            }
+            authority={
+              state.status === 'authenticated'
+                ? JSON.stringify([...state.user.capabilities].sort())
+                : undefined
             }
             renderStatus={(content) => frame(content)}
           >

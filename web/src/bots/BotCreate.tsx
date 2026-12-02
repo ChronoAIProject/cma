@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { CreateBot } from '@cma/client';
@@ -6,21 +7,31 @@ import { routePath, type AppRoute } from '../routing/routes';
 import type { CreationClient, CreationProfile } from '../create/client';
 import '../create/Create.css';
 import { Button } from '../ui/Button';
+import { Form } from '../ui/Form';
 import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
-import { admissionFor, definiteRefusal, problem, type BotClient } from './model';
-import { BotPolicy, type PolicyDraft } from './BotPolicy';
+import { FormField } from '../ui/forms/FormField';
+import { fieldState } from '../ui/forms/fieldBinding';
+import { triggerFormStep } from '../ui/forms/structuredResolver';
+import { definiteRefusal, problem, type BotClient } from './model';
+import { BotPolicy } from './BotPolicy';
+import {
+  consumerConnectionStep,
+  consumerPolicyStep,
+  effortChoices,
+  validateConsumerConnection,
+  validateConsumerPolicy,
+  type BotCreationDraft,
+} from './BotCreateForm';
 import { QueryIdentity } from '../data/queryIdentity';
 import { useBotConnections } from '../data/bots';
 import { useProfileViewsClient } from '../api/context';
 import { ServicePicker } from '../profiles/pickers/ServicePicker';
 import { SkillPicker } from '../profiles/pickers/SkillPicker';
-import type { SkillReference } from '../profiles/client';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { connectionTargetFrom } from './connectionTarget';
 import type { ConnectionTarget } from '../connections/client';
 const SYSTEM_IMAGE_NAME = 'System default image';
-const EFFORT_CHOICES = ['minimal', 'low', 'medium', 'high', 'x_high'] as const;
 
 export interface CreationIntent {
   readonly body: CreateBot;
@@ -52,28 +63,30 @@ export function BotCreate({
   // Keep the creation client in the boundary for historical setup links.
   void _profiles;
   const [step, setStep] = useState(intent === undefined ? 0 : 3);
-  const [name, setName] = useState(initialName);
-  const [botId, setBotId] = useState('');
   const catalog = useProfileViewsClient()?.authoring;
-  const [repository, setRepository] = useState('');
   const initialAgent =
     _initialProfile?.kind === 'agent' ? _initialProfile.revision.content : undefined;
-  const [model, setModel] = useState(initialAgent?.model ?? '');
-  const [effort, setEffort] = useState<(typeof EFFORT_CHOICES)[number]>(
-    (initialAgent?.thinkingEffort as (typeof EFFORT_CHOICES)[number] | undefined) ?? 'medium',
-  );
-  const [permission, setPermission] = useState<'guarded' | 'autonomous'>(
-    initialAgent?.permissionLevel ?? 'guarded',
-  );
-  const [systemPrompt, setSystemPrompt] = useState(initialAgent?.systemPrompt ?? '');
-  const [scopes, setScopes] = useState<readonly string[]>([]);
-  const [skills, setSkills] = useState<readonly SkillReference[]>([]);
-  const [policy, setPolicy] = useState<PolicyDraft>({
-    admission: '',
-    senders: '',
-    autoFinal: true,
-    ackSeconds: '2',
+  const form = useForm<BotCreationDraft>({
+    defaultValues: {
+      name: initialName,
+      botId: '',
+      repository: '',
+      model: initialAgent?.model ?? '',
+      effort: initialAgent?.thinkingEffort ?? 'medium',
+      permission: initialAgent?.permissionLevel ?? 'guarded',
+      systemPrompt: initialAgent?.systemPrompt ?? '',
+      scopes: [],
+      skills: [],
+      admission: '',
+      senders: '',
+      autoFinal: true,
+      ackSeconds: '2',
+    },
   });
+  const { control, setValue } = form;
+  const draft = useWatch({ control, compute: (values) => values });
+  const { name, botId, repository, model, effort, permission, systemPrompt, scopes, skills } =
+    draft;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [connectionTarget, setConnectionTarget] = useState<ConnectionTarget>();
@@ -81,54 +94,59 @@ export function BotCreate({
   const heading = useRef<HTMLHeadingElement>(null);
   const authority = useContext(QueryIdentity);
   const choices = useBotConnections(viewer, client);
-  const selected = choices.value?.find((connection) => connection.connection_ref === botId);
+  const connectionFor = (id: string) =>
+    choices.fresh
+      ? choices.value?.find((connection) => connection.connection_ref === id)
+      : undefined;
+  const selected = connectionFor(botId);
   const historicalRevision =
     intent?.body.event_worker_profile?.revision ?? intent?.body.profile?.revision;
-  const admission = admissionFor(policy.admission, policy.senders);
-  const ack = Math.round(Number(policy.ackSeconds) * 1000);
-  const validName =
-    name.trim().length > 0 && new TextEncoder().encode(name).length <= 80 && !/\p{Cc}/u.test(name);
-  const validPolicy =
-    admission !== undefined &&
-    /^\d+(?:\.\d{1,3})?$/.test(policy.ackSeconds) &&
-    Number.isSafeInteger(ack) &&
-    ack >= 0 &&
-    ack <= 60000;
-  const ready = [validName && selected !== undefined && choices.fresh, true, validPolicy];
+  const connection = validateConsumerConnection(draft, selected !== undefined);
+  const policy = validateConsumerPolicy(draft);
+  const ready = [connection.valid, true, policy.valid];
   useEffect(() => () => active.current?.abort(), []);
   useEffect(() => {
     heading.current?.focus();
   }, [step]);
   const submit = async () => {
-    if (
-      !authority.canRead() ||
-      active.current ||
-      busy ||
-      (intent === undefined && !ready.every(Boolean))
-    )
+    if (!authority.canRead() || active.current || busy) return;
+    const values = form.getValues();
+    const selected = connectionFor(values.botId);
+    const connectionStep = consumerConnectionStep(selected !== undefined);
+    if (step < 3) {
+      if (step === 0 && !triggerFormStep(form, connectionStep)) return;
+      if (step === 2 && !triggerFormStep(form, consumerPolicyStep)) return;
+      setStep(step + 1);
+      return;
+    }
+    const policy = validateConsumerPolicy(values);
+    const reply = policy.valid ? policy.value : undefined;
+    if (intent === undefined && (!connectionStep.validate(values).valid || !reply?.admission))
       return;
     const command =
       intent ??
-      (admission === undefined || selected === undefined
+      (!reply?.admission || selected === undefined
         ? undefined
         : {
             key: crypto.randomUUID(),
             profileName: SYSTEM_IMAGE_NAME,
             botName: selected.label,
             body: {
-              name,
+              name: values.name,
               connection_ref: selected.connection_ref,
-              ...(repository.trim() === '' ? {} : { repository: { url: repository.trim() } }),
+              ...(values.repository.trim() === ''
+                ? {}
+                : { repository: { url: values.repository.trim() } }),
               agent: {
-                model: model.trim() || undefined,
-                reasoning_effort: effort,
-                permission_mode: permission,
-                system_prompt: systemPrompt,
-                skills: skills.map(({ id, version }) => ({ id, version })),
-                permissions: { services: scopes },
+                model: values.model.trim() || undefined,
+                reasoning_effort: values.effort,
+                permission_mode: values.permission,
+                system_prompt: values.systemPrompt,
+                skills: values.skills.map(({ id, version }) => ({ id, version })),
+                permissions: { services: values.scopes },
               },
-              admission,
-              reply: { auto_final: policy.autoFinal, ack_after_ms: ack },
+              admission: reply.admission,
+              reply: { auto_final: values.autoFinal, ack_after_ms: reply.ack },
             } as CreateBot,
           });
     if (command === undefined) return;
@@ -180,7 +198,14 @@ export function BotCreate({
         />
       </div>
       <div className="bots__body">
-        <div className="bots__form">
+        <Form
+          className="bots__form"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
           <ol className="bots__steps" aria-label="Consumer creation steps">
             {labels.map((label, index) => (
               <li key={label} aria-current={step === index ? 'step' : undefined}>
@@ -193,15 +218,26 @@ export function BotCreate({
           </h2>
           {step !== 0 ? null : (
             <>
-              <label className="bots__field">
-                Consumer name
-                <Input
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  aria-describedby="bot-name-help"
-                />
-              </label>
-              <p id="bot-name-help">Use a short name on one line.</p>
+              <FormField
+                className="bots__field"
+                label="Consumer name"
+                hint="Use a short name on one line."
+                revision={name}
+                state={fieldState(
+                  name,
+                  name
+                    ? connection.issues.find((issue) => issue.path[0] === 'name')?.message
+                    : undefined,
+                )}
+              >
+                {(binding) => (
+                  <Input
+                    {...binding}
+                    value={name}
+                    onChange={(event) => setValue('name', event.target.value)}
+                  />
+                )}
+              </FormField>
               <div className="bots__field">
                 <span>Event Gateway connection</span>
                 <Picker
@@ -220,7 +256,7 @@ export function BotCreate({
                       label: connection.label,
                     })),
                   ]}
-                  onChange={setBotId}
+                  onChange={(value) => setValue('botId', value)}
                   disabled={!choices.fresh}
                 />
               </div>
@@ -245,7 +281,7 @@ export function BotCreate({
                   type="url"
                   placeholder="https://github.com/org/repository"
                   value={repository}
-                  onChange={(event) => setRepository(event.target.value)}
+                  onChange={(event) => setValue('repository', event.target.value)}
                 />
               </label>
               <div className="agent-lifecycle-grid">
@@ -253,7 +289,7 @@ export function BotCreate({
                   Model
                   <Input
                     value={model}
-                    onChange={(event) => setModel(event.target.value)}
+                    onChange={(event) => setValue('model', event.target.value)}
                     placeholder="System default"
                   />
                 </label>
@@ -261,16 +297,16 @@ export function BotCreate({
                   Reasoning effort
                   <Picker
                     value={effort}
-                    onChange={(choice) => setEffort(choice as typeof effort)}
+                    onChange={(choice) => setValue('effort', choice)}
                     label="Reasoning effort"
-                    options={EFFORT_CHOICES.map((choice) => ({ value: choice, label: choice }))}
+                    options={effortChoices.map((choice) => ({ value: choice, label: choice }))}
                   />
                 </label>
                 <label>
                   Permission level
                   <Picker
                     value={permission}
-                    onChange={(choice) => setPermission(choice as typeof permission)}
+                    onChange={(choice) => setValue('permission', choice)}
                     label="Permission level"
                     options={[
                       { value: 'guarded', label: 'Guarded' },
@@ -285,7 +321,7 @@ export function BotCreate({
                   className="profile-textarea"
                   rows={4}
                   value={systemPrompt}
-                  onChange={(event) => setSystemPrompt(event.target.value)}
+                  onChange={(event) => setValue('systemPrompt', event.target.value)}
                   maxLength={32768}
                 />
               </label>
@@ -294,7 +330,7 @@ export function BotCreate({
                 <ServicePicker
                   catalog={catalog}
                   value={scopes}
-                  onChange={setScopes}
+                  onChange={(value) => setValue('scopes', value)}
                   disabled={busy}
                 />
               </fieldset>
@@ -303,13 +339,15 @@ export function BotCreate({
                 <SkillPicker
                   catalog={catalog}
                   value={skills}
-                  onChange={setSkills}
+                  onChange={(value) => setValue('skills', value)}
                   disabled={busy}
                 />
               </fieldset>
             </div>
           )}
-          {step !== 2 ? null : <BotPolicy value={policy} onChange={setPolicy} />}
+          {step !== 2 ? null : (
+            <BotPolicy draft={draft} issues={policy.issues} setValue={setValue} />
+          )}
           {step !== 3 ? null : (
             <>
               <dl className="bots__facts">
@@ -347,17 +385,21 @@ export function BotCreate({
                 <dt>Message access</dt>
                 <dd>
                   {intent === undefined
-                    ? policy.admission === 'mention'
+                    ? draft.admission === 'mention'
                       ? 'Private chats and groups with a mention'
-                      : policy.admission === 'allowlist'
+                      : draft.admission === 'allowlist'
                         ? 'Selected senders in private chats'
                         : 'Private chats only'
                     : 'Recovering the original message rules'}
                 </dd>
                 <dt>Automatic final answer</dt>
-                <dd>{(intent?.body.reply.auto_final ?? policy.autoFinal) ? 'On' : 'Off'}</dd>
+                <dd>{(intent?.body.reply.auto_final ?? draft.autoFinal) ? 'On' : 'Off'}</dd>
                 <dt>Acknowledgement delay</dt>
-                <dd>{(intent?.body.reply.ack_after_ms ?? ack) / 1000} seconds</dd>
+                <dd>
+                  {(intent?.body.reply.ack_after_ms ?? (policy.valid ? policy.value.ack : 0)) /
+                    1000}{' '}
+                  seconds
+                </dd>
               </dl>
               <p>
                 The consumer uses your account and the Agent setup shown above. Connect any selected
@@ -372,18 +414,6 @@ export function BotCreate({
             </>
           )}
           {failure === undefined ? null : <p role="alert">{failure}</p>}
-          {connectionTarget === undefined ? null : (
-            <ConnectionWizard
-              target={connectionTarget}
-              presentation="dialog"
-              dialogTitle="Connect services required by this Agent"
-              onReady={() => {
-                setConnectionTarget(undefined);
-                setFailure('Connections verified. Select Create consumer again to continue.');
-              }}
-              onCancel={() => setConnectionTarget(undefined)}
-            />
-          )}
           <footer className="bots__actions">
             <Button
               disabled={busy || intent !== undefined || step === 0}
@@ -392,20 +422,16 @@ export function BotCreate({
               Back
             </Button>
             {step < 3 ? (
-              <Button
-                variant="primary"
-                disabled={!ready[step]}
-                onClick={() => setStep((current) => current + 1)}
-              >
+              <Button type="submit" variant="primary" disabled={!authority.ready || !ready[step]}>
                 Continue
               </Button>
             ) : (
               <Button
+                type="submit"
                 variant="primary"
                 disabled={
                   !authority.ready || busy || (intent === undefined && !ready.every(Boolean))
                 }
-                onClick={() => void submit()}
               >
                 {busy
                   ? 'Creating consumer'
@@ -415,7 +441,19 @@ export function BotCreate({
               </Button>
             )}
           </footer>
-        </div>
+        </Form>
+        {connectionTarget === undefined ? null : (
+          <ConnectionWizard
+            target={connectionTarget}
+            presentation="dialog"
+            dialogTitle="Connect services required by this Agent"
+            onReady={() => {
+              setConnectionTarget(undefined);
+              setFailure('Connections verified. Select Create consumer again to continue.');
+            }}
+            onCancel={() => setConnectionTarget(undefined)}
+          />
+        )}
       </div>
     </section>
   );

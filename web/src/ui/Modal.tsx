@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useInsertionEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Dialog, Modal as AriaModal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
@@ -59,6 +59,11 @@ export function Modal({
 }: ModalProps) {
   const parentExiting = usePresenceExiting();
   const active = open && !parentExiting;
+  const opener = useRef<Element | null>(null);
+  useInsertionEffect(() => {
+    // A descendant can claim focus during the layout phase of the opening commit.
+    if (active) opener.current = document.activeElement;
+  }, [active]);
   const [hasOpened, setHasOpened] = useState(active);
   if (active && !hasOpened) setHasOpened(true);
   const close = () => {
@@ -86,6 +91,7 @@ export function Modal({
       <AriaModal>
         <ModalPanel
           active={active}
+          opener={opener}
           restoreOnClose={keepMounted}
           getReturnFocus={getReturnFocus}
           recoverFocusOnContentChange={recoverFocusOnContentChange}
@@ -123,6 +129,7 @@ export function Modal({
 
 function ModalPanel({
   active,
+  opener,
   restoreOnClose,
   getReturnFocus,
   recoverFocusOnContentChange,
@@ -132,11 +139,12 @@ function ModalPanel({
   children,
 }: Pick<ModalProps, 'getReturnFocus' | 'title' | 'placement' | 'layout' | 'children'> & {
   readonly active: boolean;
+  readonly opener: React.RefObject<Element | null>;
   readonly restoreOnClose: boolean;
   readonly recoverFocusOnContentChange: boolean;
 }) {
   const panel = useRef<HTMLElement>(null);
-  useModalFocus(panel, active, restoreOnClose, getReturnFocus, recoverFocusOnContentChange);
+  useModalFocus(panel, opener, active, restoreOnClose, getReturnFocus, recoverFocusOnContentChange);
   return (
     <Dialog
       ref={panel}
