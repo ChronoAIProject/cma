@@ -1,4 +1,4 @@
-import { hashKey, useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useMemo, useSyncExternalStore } from 'react';
 import type { TaskExperienceCapabilities } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
@@ -24,7 +24,7 @@ function subscribeOnline(notify: () => void) {
 }
 
 export function useTaskExperience(client: CmaWebClient, accountId?: string) {
-  const cacheClient = useResourceQueryClient();
+  const cacheClient = useQueryClient(useResourceQueryClient());
   const authority = useResourceAuthority();
   const observer = useId();
   const connected = useSyncExternalStore(subscribeOnline, online, online);
@@ -37,12 +37,13 @@ export function useTaskExperience(client: CmaWebClient, accountId?: string) {
     () => [
       'task-experience',
       accountId,
+      resourceScopeId(client),
       resourceScopeId(reader),
       authority.epoch,
       resourceScopeId(authority.session),
       observer,
     ],
-    [accountId, reader, authority.epoch, authority.session, observer],
+    [accountId, client, reader, authority.epoch, authority.session, observer],
   );
   const hash = hashKey(key);
   const cache = cacheClient.getQueryCache();
