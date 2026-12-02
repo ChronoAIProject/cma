@@ -148,10 +148,30 @@ impl<S: FixtureStore> Harness<S> {
         services: Option<Vec<ServiceId>>,
         persistent_home: bool,
     ) -> Self {
+        Self::with_store_services_home_and_workspace(
+            store,
+            skills,
+            generation,
+            services,
+            persistent_home,
+            |_| WorkspaceId::generate(),
+        )
+        .await
+    }
+
+    async fn with_store_services_home_and_workspace(
+        store: Arc<S>,
+        skills: Arc<dyn AgentSkillResolver>,
+        generation: u64,
+        services: Option<Vec<ServiceId>>,
+        persistent_home: bool,
+        workspace_id_for_sandbox: impl FnOnce(&SandboxId) -> WorkspaceId,
+    ) -> Self {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_788_537_600);
         let stamp = rfc3339_at(now);
         let owner = SubjectId::new("owner");
         let sandbox_id = SandboxId::generate();
+        let workspace_id = workspace_id_for_sandbox(&sandbox_id);
         let mut sandbox = sandbox(&sandbox_id, owner.clone(), &stamp);
         if let Some(mut services) = services {
             services.sort();
@@ -170,7 +190,6 @@ impl<S: FixtureStore> Harness<S> {
             .await
             .unwrap();
         let status = adapter.runtime_status(&runtime).await.unwrap();
-        let workspace_id = WorkspaceId::generate();
         let rt_op_id =
             layer2_core::DeterministicKeyTree::new(sandbox_id.as_str(), "fixture-bootstrap", 1)
                 .supervisor_operation_key("bootstrap_runtime");
