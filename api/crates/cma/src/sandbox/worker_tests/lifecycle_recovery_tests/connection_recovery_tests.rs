@@ -193,7 +193,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         assert!(waiting.failure.is_none());
         let waiting_agent = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(waiting_agent.status, AgentStatus::Paused);
-        fixture.backend().restart_process().await;
+        fixture.backend().lose_process().await;
         assert!(!fixture
             .worker(&image)
             .run_one(&active.id, SystemTime::now())
