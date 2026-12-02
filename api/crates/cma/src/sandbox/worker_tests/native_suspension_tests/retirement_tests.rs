@@ -425,7 +425,7 @@ mod b5_mongo_contracts {
         else {
             panic!("expected a fresh retirement seal");
         };
-        assert_eq!(wakes, [parent.id.clone()]);
+        assert_eq!(wakes.as_slice(), std::slice::from_ref(&parent.id));
         let retained = store.get_sandbox(&parent.id).await.unwrap().unwrap();
         assert_eq!(
             retained.status,
@@ -499,7 +499,7 @@ mod b5_mongo_contracts {
                     mongodb::bson::Bson::Array(targets.clone()),
                 )
                 .unwrap();
-                assert_eq!(targets, [route.clone()]);
+                assert_eq!(targets.as_slice(), std::slice::from_ref(&route));
             }
         }
         assert_eq!(
