@@ -276,7 +276,11 @@ pub fn reset_eligibility(
     if agent.status != AgentStatus::Deleted {
         return Err(refuse("partition_reset_agent_not_deleted"));
     }
-    if !agent.work.is_settled() || agent.requested_stop_reason.is_some() {
+    // The persisted skill claim is separate from numbered lifecycle custody.
+    if !agent.work.is_settled()
+        || agent.work.lease.is_some()
+        || agent.requested_stop_reason.is_some()
+    {
         return Err(refuse("partition_reset_cleanup_pending"));
     }
     let (Some(sandbox), Some(workspace)) = (sandbox, workspace) else {

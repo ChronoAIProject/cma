@@ -2,6 +2,11 @@ use super::*;
 
 #[tokio::test]
 async fn partition_reset_eligibility_distinguishes_absence_lifecycle_and_cleanup() {
+    use crate::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        AgentCleanupDebt, AgentEffect, AgentWorkLease,
+    };
+
     let f = fixture();
     let binding = f.ready().await;
     let mapping = resource_access::ready_conversation(&f, &binding).await;
@@ -46,14 +51,46 @@ async fn partition_reset_eligibility_distinguishes_absence_lifecycle_and_cleanup
             ))
         ));
     }
-    let mut value = agent.clone();
-    value.requested_stop_reason = Some(crate::sandbox::AgentStopReason::Owner);
-    assert!(matches!(
-        check(&binding, Some(&value)),
-        Err(BindingError::ResetRefused(
-            "partition_reset_cleanup_pending"
-        ))
+    let mut pending_stop = agent.clone();
+    pending_stop.requested_stop_reason = Some(crate::sandbox::AgentStopReason::Owner);
+    let mut held_delete = agent.clone();
+    held_delete.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "retained-delete".into(),
+        MajorOpKind::DeleteAgent,
+        "worker".into(),
+        1,
     ));
+    assert!(held_delete.operation_lease().is_some());
+    let mut pending_cleanup = agent.clone();
+    pending_cleanup.work.cleanup_debt.push(AgentCleanupDebt {
+        effect: AgentEffect::RemoveWorktree,
+        operation_id: "retained-remove-worktree".into(),
+        request_sha256: "a".repeat(64),
+    });
+    let mut held_skill = agent.clone();
+    held_skill.work.lease = Some(AgentWorkLease {
+        holder: "worker".into(),
+        fence: 1,
+        expires_at: "2026-09-05T00:00:01Z".into(),
+    });
+    for (case, value) in [
+        ("pending Stop", pending_stop),
+        ("numbered Delete lease", held_delete),
+        ("cleanup debt", pending_cleanup),
+        ("retained skill claim", held_skill),
+    ] {
+        let result = check(&binding, Some(&value));
+        assert!(
+            matches!(
+                result,
+                Err(BindingError::ResetRefused(
+                    "partition_reset_cleanup_pending"
+                ))
+            ),
+            "{case}: {result:?}",
+        );
+    }
     let mut value = binding.clone();
     value.profile.session_affinity = SessionAffinity::SourceUser;
     assert!(matches!(
