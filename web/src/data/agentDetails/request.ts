@@ -1,5 +1,5 @@
 import { raceWithAbortSignal } from '@cma/client';
-import { useQueryClient } from '@tanstack/react-query';
+import { isCancelledError, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { useQuerySession } from '../queryIdentity';
 import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
@@ -73,6 +73,13 @@ export function useAgentDetailRequest(agentId: string, viewer?: string) {
           throw new DOMException('Agent read is no longer active.', 'AbortError');
         if (!response) throw new Error('Agent read completed without a response.');
         return response.value;
+      } catch (error) {
+        if (isCancelledError(error)) {
+          signal?.throwIfAborted();
+          sessionSignal?.throwIfAborted();
+          throw new DOMException('Agent read is no longer active.', 'AbortError');
+        }
+        throw error;
       } finally {
         current.cancel.delete(cancel);
         cancel();
