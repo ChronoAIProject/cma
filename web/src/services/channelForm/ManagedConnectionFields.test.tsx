@@ -387,18 +387,25 @@ it.each([
           name: 'New channel',
         }),
       );
-    const picker = () => screen.getByRole('button', { name: 'Saved Telegram connection' });
+    const editor = () =>
+      within(screen.getByRole('heading', { name: 'New channel' }).closest('section')!);
+    const openPicker = () => {
+      fireEvent.click(editor().getByRole('button', { name: 'Saved Telegram connection' }));
+      return within(screen.getByRole('listbox', { name: 'Saved Telegram connection' }));
+    };
     const { rerender } = await act(async () => render(view(true)));
     openEditor();
-    fireEvent.change(screen.getByLabelText('Channel name'), {
+    const fields = editor();
+    fireEvent.change(fields.getByLabelText('Channel name'), {
       target: { value: 'Retained draft' },
     });
-    fireEvent.change(screen.getByLabelText('Route IDs 1'), { target: { value: 'retained-route' } });
-    fireEvent.click(screen.getByLabelText(toggleLabel));
+    fireEvent.change(fields.getByLabelText('Route IDs 1'), { target: { value: 'retained-route' } });
+    await act(async () => {
+      fireEvent.click(fields.getByLabelText(toggleLabel));
+    });
     if (continuation) {
-      const more = await screen.findByRole('button', { name: 'Load more connections' });
-      fireEvent.click(picker());
-      fireEvent.click(screen.getByRole('option', { name: 'My Telegram bot' }));
+      const more = fields.getByRole('button', { name: 'Load more connections' });
+      fireEvent.click(openPicker().getByRole('option', { name: 'My Telegram bot' }));
       fireEvent.click(more);
     }
     const oldSignal = lists.mock.lastCall?.[1]?.signal;
@@ -420,12 +427,12 @@ it.each([
     } else {
       openEditor();
     }
-    expect(screen.getByLabelText(toggleLabel)).toBeChecked();
-    expect(screen.getByLabelText('Channel name')).toHaveValue('Retained draft');
-    expect(screen.queryByText('Loading your connections…')).not.toBeInTheDocument();
-    expect(screen.queryByText(/No saved CMA connections/)).not.toBeInTheDocument();
+    expect(fields.getByLabelText(toggleLabel)).toBeChecked();
+    expect(fields.getByLabelText('Channel name')).toHaveValue('Retained draft');
+    expect(fields.queryByText('Loading your connections…')).not.toBeInTheDocument();
+    expect(fields.queryByText(/No saved CMA connections/)).not.toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole('button', {
+      fields.getByRole('button', {
         name: continuation ? 'Load more connections' : 'Load connections',
       }),
     );
@@ -447,12 +454,12 @@ it.each([
     );
     expect(denied).not.toHaveBeenCalled();
     expect(freshSignal?.aborted).toBe(false);
-    expect(screen.getByText('Loading your connections…')).toBeVisible();
-    expect(screen.getByLabelText('Channel name')).toHaveValue('Retained draft');
-    fireEvent.click(picker());
-    expect(screen.queryByRole('option', { name: 'Cancelled bot' })).not.toBeInTheDocument();
+    expect(fields.getByText('Loading your connections…')).toBeVisible();
+    expect(fields.getByLabelText('Channel name')).toHaveValue('Retained draft');
+    const options = openPicker();
+    expect(options.queryByRole('option', { name: 'Cancelled bot' })).not.toBeInTheDocument();
     if (continuation) {
-      expect(screen.getByRole('option', { name: 'My Telegram bot' })).toHaveAttribute(
+      expect(options.getByRole('option', { name: 'My Telegram bot' })).toHaveAttribute(
         'aria-selected',
         'true',
       );
@@ -465,12 +472,13 @@ it.each([
         }),
       ),
     );
-    expect(screen.getAllByRole('option', { name: 'Fresh bot' })).toHaveLength(1);
-    expect(screen.queryByText('Loading your connections…')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Load more connections' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('option', { name: 'Fresh bot' }));
-    fireEvent.click(screen.getByLabelText(toggleLabel));
-    expect(screen.getByLabelText('Route IDs 1')).toHaveValue('retained-route');
+    const freshOptions = options.getAllByRole('option', { name: 'Fresh bot' });
+    expect(freshOptions).toHaveLength(1);
+    expect(fields.queryByText('Loading your connections…')).not.toBeInTheDocument();
+    expect(fields.queryByRole('button', { name: 'Load more connections' })).not.toBeInTheDocument();
+    fireEvent.click(freshOptions[0]!);
+    fireEvent.click(fields.getByLabelText(toggleLabel));
+    expect(fields.getByLabelText('Route IDs 1')).toHaveValue('retained-route');
     expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
   },
 );

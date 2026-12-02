@@ -78,7 +78,6 @@ it('discards a GitHub-waiting task across history, reload, and New agent from an
       </CmaClientProvider>
     </AuthContextProvider>
   );
-  const actor = userEvent.setup();
   const newAgent = () =>
     within(screen.getByRole('complementary', { name: 'Application navigation' })).getByRole(
       'button',
@@ -86,39 +85,41 @@ it('discards a GitHub-waiting task across history, reload, and New agent from an
     );
   const first = render(app());
   await screen.findByRole('heading', { name: AGENT_DETAIL.title });
-  await actor.click(newAgent());
-  const composer = await screen.findByLabelText('Your task');
+  fireEvent.click(newAgent());
+  const composer = await screen.findByLabelText<HTMLTextAreaElement>('Your task');
+  const task = within(composer.form!);
   fireEvent.change(composer, { target: { value: 'Inspect the repository' } });
-  await actor.click(screen.getByRole('button', { name: 'Add git repo' }));
+  fireEvent.click(task.getByRole('button', { name: 'Add git repo' }));
   fireEvent.change(screen.getByLabelText('GitHub repository'), {
     target: { value: 'https://github.com/example/project' },
   });
-  await actor.click(screen.getByRole('button', { name: 'Add repo' }));
-  const start = screen.getByRole('button', { name: 'Start task' });
+  fireEvent.click(screen.getByRole('button', { name: 'Add repo' }));
+  const start = task.getByRole('button', { name: 'Start task' });
   await waitFor(() => expect(start).toBeEnabled());
-  await actor.click(start);
+  fireEvent.click(start);
 
-  await actor.click(await screen.findByRole('button', { name: 'Continue original task' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue original task' }));
   const wizard = await screen.findByRole('dialog', { name: 'Connect your accounts' });
   expect(check).toHaveBeenCalledWith(target, undefined, expect.any(AbortSignal));
-  await actor.click(within(wizard).getByRole('button', { name: 'Close' }));
+  fireEvent.click(within(wizard).getByRole('button', { name: 'Close' }));
 
   const storageKey = lifecycleStorageKey('mock-subject');
   const original = sessionStorage.getItem(storageKey);
   expect(original).toContain('repository-operation');
-  await actor.click(screen.getByRole('button', { name: 'Discard task' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard task' }));
   const confirmation = screen.getByText('Discard this saved task and start over in this tab?');
   expect(confirmation).toBeVisible();
-  await actor.click(screen.getByRole('button', { name: 'Keep it' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
   expect(sessionStorage.getItem(storageKey)).toBe(original);
   expect(screen.getByRole('button', { name: 'Continue original task' })).toBeVisible();
-  await actor.click(screen.getByRole('button', { name: 'Discard task' }));
-  await actor.click(screen.getByRole('button', { name: 'Discard task' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard task' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard task' }));
 
   const expectFreshForm = async () => {
-    expect(await screen.findByLabelText('Your task')).toHaveValue('');
+    const fresh = await screen.findByLabelText<HTMLTextAreaElement>('Your task');
+    expect(fresh).toHaveValue('');
     expect(screen.queryByRole('region', { name: 'Submitted task' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add git repo' })).toBeVisible();
+    expect(within(fresh.form!).getByRole('button', { name: 'Add git repo' })).toBeVisible();
     expect(sessionStorage.getItem(storageKey)).toBeNull();
   };
   await expectFreshForm();
@@ -128,7 +129,7 @@ it('discards a GitHub-waiting task across history, reload, and New agent from an
   await expectFreshForm();
   window.history.back();
   await screen.findByRole('heading', { name: AGENT_DETAIL.title });
-  await actor.click(newAgent());
+  fireEvent.click(newAgent());
   await expectFreshForm();
   first.unmount();
   render(app());
@@ -137,7 +138,7 @@ it('discards a GitHub-waiting task across history, reload, and New agent from an
   fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Write an outline' } });
   const next = screen.getByRole('button', { name: 'Start task' });
   await waitFor(() => expect(next).toBeEnabled());
-  await actor.click(next);
+  fireEvent.click(next);
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(create.mock.calls[1]?.[0]).toEqual({
     name: 'New task',
