@@ -45,6 +45,17 @@ jobs:
         name: "Install (lockfile integrity)"
         run: "npm ci"
       -
+        name: "Frontend migration counts"
+        timeout-minutes: 5
+        env:
+          CMA_MIGRATION_COUNTS_BASE: "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+        run: |
+          if [ -n "$CMA_MIGRATION_COUNTS_BASE" ]; then
+            git fetch --no-tags --depth=1 origin "$CMA_MIGRATION_COUNTS_BASE"
+          fi
+          node --test scripts/migration-counts.test.mjs
+          node scripts/migration-counts.mjs
+      -
         name: "Format"
         run: "npx prettier --check ."
       -
