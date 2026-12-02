@@ -128,7 +128,8 @@ impl Bridge {
                     "native initialization returned another protocol",
                 ));
             }
-            let mut params = json!({ "cwd": cwd, "mcpServers": [] });
+            let servers: Vec<_> = crate::link::startup_access_tool().into_iter().collect();
+            let mut params = json!({ "cwd": cwd, "mcpServers": servers });
             let (method, expected) = match conversation {
                 StartupConversation::New => ("session/new", None),
                 StartupConversation::Load(id) if valid_conversation_id(&id.0) => {
