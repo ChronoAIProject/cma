@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { browserPreference } from './browserPreference';
@@ -38,13 +38,15 @@ export function useTreeCollapse(viewerId: string) {
       ),
     [viewerId],
   );
+  useEffect(() => preference.start(), [preference]);
   const value = preference.useValue();
   const collapsed = useMemo(() => new Set(decodeCollapsed(value)), [value]);
   return {
     collapsed,
     toggle(node: string) {
       const next = new Set(decodeCollapsed(preference.read()));
-      if (next.has(node)) next.delete(node);
+      // Merge unrelated updates from storage while honoring the action the user saw.
+      if (collapsed.has(node)) next.delete(node);
       else next.add(node);
       preference.set(JSON.stringify([...next]));
     },
