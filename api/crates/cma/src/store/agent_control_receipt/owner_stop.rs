@@ -1,8 +1,10 @@
 //! Qualify and persist the receiver acknowledgement for a retained Agent Stop.
 
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+use cma_am_mongo_primitives::guarded::GuardedWriteError;
+#[cfg(test)]
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
@@ -15,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
-const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
+pub(in crate::store) const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
 
 pub(in crate::store) async fn observe_owner_stop_receipt(
     store: &MongoSandboxStore,
@@ -111,6 +113,7 @@ impl OwnerStopAcknowledgement {
 impl MongoSandboxStore {
     /// Publish a Stop and its receipt in the caller's settlement transaction.
     /// The caller must fence the retained runtime and the owning parent records.
+    #[cfg(test)]
     pub(crate) async fn publish_owner_stop_with_acknowledgement(
         &self,
         session: &mut mongodb::ClientSession,
@@ -203,7 +206,7 @@ impl MongoSandboxStore {
     }
 }
 
-fn settlement_predicate(
+pub(in crate::store) fn settlement_predicate(
     agent: &Agent,
     lease: &ActiveOpLease,
 ) -> Result<Document, GuardedWriteError> {

@@ -21,11 +21,14 @@ pub(super) const DELETE_RECEIPT_FIELD: &str = "control_delete_receipt";
 const CONTROL_OPERATION_PREFIX: &str = "ctl_";
 
 mod owner_stop;
-pub(super) use owner_stop::{observe_owner_stop_receipt, read_owner_stop_acknowledgement};
+pub(super) use owner_stop::{
+    observe_owner_stop_receipt, read_owner_stop_acknowledgement, settlement_predicate,
+    OwnerStopAcknowledgement, OWNER_STOP_ACKNOWLEDGEMENT,
+};
 
 #[path = "agent_restart_control_predecessor.rs"]
 mod restart;
-pub(super) use restart::{restore_owner_stop, FIELD as RESTART_PREDECESSOR_FIELD};
+pub(super) use restart::FIELD as RESTART_PREDECESSOR_FIELD;
 
 pub(super) fn has_owner_stop_receipt(row: &Document, agent: &Agent) -> bool {
     read_owner_stop_acknowledgement(row, agent).is_ok_and(|receipt| receipt.is_some())

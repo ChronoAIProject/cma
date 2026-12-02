@@ -453,6 +453,7 @@ async fn exercise_owner_stop_restart(
             ready.conversation.last_seq,
             stopped.conversation.last_seq + 2
         );
+        runtime_boundary.wait_for_restart_replay().await;
         let checkpoint = store
             .agent_message_checkpoint(&agent.id)
             .await
