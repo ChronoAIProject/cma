@@ -397,7 +397,7 @@ impl<'session> TransactionScope<'session> {
         &mut self,
         collection: &Collection<Document>,
         filter: Document,
-        update: Document,
+        update: impl Into<mongodb::options::UpdateModifications>,
     ) -> Result<mongodb::results::UpdateResult, mongodb::error::Error> {
         collection
             .update_one(

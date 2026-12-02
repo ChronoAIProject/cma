@@ -58,7 +58,39 @@ async fn rejected_checkout_retains_git_and_allows_a_numbered_successor() {
     );
     assert_eq!(git(&["rev-parse", &branch]), commit);
 
-    let mut successor = fixture.open(3, 'b', "1");
+    let absent = fixture.request(
+        4,
+        3,
+        PurgeAgentSlotPayload {
+            rt_op_id: "d".repeat(64),
+            slot: AgentSlot::new(SLOT),
+            worktree: Some(WorktreeTarget {
+                workspace: "project".into(),
+                name: "expired-replacement".into(),
+            }),
+        },
+    );
+    let response: PurgeAgentSlotResponse = fixture
+        .post(&path, &absent)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response.authority_fence, absent.authority_fence);
+    assert_eq!(response.receipt.rt_op_id, absent.request.rt_op_id);
+    assert_eq!(git(&["rev-parse", &branch]), commit);
+    let binding = crate::supervisor::agent::receipts::SlotBinding::read(
+        &fixture.config,
+        &AgentSlot::new(SLOT),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(binding.operation, original.request.rt_op_id);
+    assert!(binding.checkout_refusal.is_some());
+
+    let mut successor = fixture.open(5, 'b', "1");
     successor.request.resources.worktree.name = "replacement".into();
     let response: OpenAgentCompleteResponse = fixture
         .post(OPEN_AGENT_COMPLETE_PATH, &successor)
@@ -68,12 +100,12 @@ async fn rejected_checkout_retains_git_and_allows_a_numbered_successor() {
         .json()
         .await
         .unwrap();
-    assert_eq!(response.authority_fence, 3);
+    assert_eq!(response.authority_fence, 5);
     assert_eq!(response.receipt.rt_op_id, successor.request.rt_op_id);
     assert_eq!(git(&["rev-parse", &branch]), commit);
 
     let response = fixture.post(OPEN_AGENT_COMPLETE_PATH, &original).await;
     assert!(!response.status().is_success());
     assert_eq!(git(&["rev-parse", &branch]), commit);
-    fixture.stop(4).await;
+    fixture.stop(6).await;
 }
