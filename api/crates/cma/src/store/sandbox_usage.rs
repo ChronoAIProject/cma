@@ -1,7 +1,7 @@
 //! Transactional lifecycle middleware and retained allocation usage ledger.
 
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEvent};
+use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind};
 use layer2_core::sandbox_usage::{
     observe, observe_capture_checkpoint, observe_funded_checkpoint, rebaseline, SandboxUsage,
     UsageEvent,
@@ -127,6 +127,42 @@ pub(super) async fn lifecycle_event(
     event: &SandboxEvent,
     expected_revision: Option<u64>,
 ) -> Result<(), TransactionEventError> {
+    lifecycle_event_with(
+        store,
+        session,
+        event,
+        expected_revision,
+        super::sandboxes::read_sandbox,
+    )
+    .await
+}
+
+pub(super) async fn lifecycle_event_for_access_grant(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    event: &SandboxEvent,
+    expected_revision: Option<u64>,
+) -> Result<(), TransactionEventError> {
+    if !matches!(&event.kind, SandboxEventKind::ServiceAccessRevised { .. }) {
+        return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+    }
+    lifecycle_event_with(
+        store,
+        session,
+        event,
+        expected_revision,
+        super::agent_access_requests::grant::read_sandbox_for_access_grant,
+    )
+    .await
+}
+
+async fn lifecycle_event_with(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    event: &SandboxEvent,
+    expected_revision: Option<u64>,
+    read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+) -> Result<(), TransactionEventError> {
     let document = store
         .sandboxes
         .find_one(doc! { "_id": event.sandbox_id.as_str() })
@@ -134,8 +170,7 @@ pub(super) async fn lifecycle_event(
         .await
         .map_err(TransactionEventError::Driver)?
         .ok_or(TransactionEventError::Domain(SandboxStoreError::NotFound))?;
-    let sandbox =
-        super::sandboxes::read_sandbox(&document).map_err(TransactionEventError::Domain)?;
+    let sandbox = read_sandbox(&document).map_err(TransactionEventError::Domain)?;
     record(
         store,
         session,
