@@ -294,7 +294,9 @@ impl MongoReconciliation {
 
 pub(super) async fn runtime_loss_restores_verified_home_and_holds_historical_unknowns() {
     use crate::sandbox::worker::fenced_timeout::PhaseBError;
-    use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
+    use crate::sandbox::worker_tests::native_suspension_tests::{
+        runtime_image, FencedNativeFixture,
+    };
     use layer2_core::sandbox::store::{
         SandboxEventStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
         SandboxRuntimeLossRequest, SandboxWorkerStore,
