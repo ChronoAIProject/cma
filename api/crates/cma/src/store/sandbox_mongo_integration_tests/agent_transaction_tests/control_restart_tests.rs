@@ -209,12 +209,15 @@ async fn owner_restart_admission_respects_the_shared_creation_capacity() {
     ));
     scope.release().abort_transaction().await.unwrap();
 
+    let fresh_id = fresh_creation.agent_id.clone();
     let (restarted, created) = tokio::join!(
         store.schedule_agent_restart(request(&stopped, &source, "restart", [3; 32])),
         store.admit_agent(fresh_creation),
     );
-    match (restarted, created) {
-        (Ok(_), Err(SandboxStoreError::AgentLimitReached { limit: 1, live: 1 })) => {}
+    let (restart_status, created_status) = match (restarted, created) {
+        (Ok(_), Err(SandboxStoreError::AgentLimitReached { limit: 1, live: 1 })) => {
+            (AgentStatus::Restarting, None)
+        }
         (
             Err(
                 AgentControlStoreError::Conflict
@@ -240,22 +243,16 @@ async fn owner_restart_admission_respects_the_shared_creation_capacity() {
                     .await,
                 Err(AgentControlStoreError::LimitReached { limit: 1, live: 1 }),
             );
+            (AgentStatus::Stopped, Some(AgentStatus::Starting))
         }
         (restarted, created) => panic!(
             "expected exactly one live slot reservation, restart {restarted:?}, create: {created:?}"
         ),
-    }
-    assert_eq!(
-        store
-            .agents
-            .count_documents(doc! {
-                "workspace_id": stopped.workspace_id.as_str(),
-                "status": {"$in": crate::store::agents::LIVE_STATUSES},
-            })
-            .await
-            .unwrap(),
-        1
-    );
+    };
+    let persisted_restart = store.get_agent(&stopped.id).await.unwrap().unwrap();
+    let persisted_creation = store.get_agent(&fresh_id).await.unwrap();
+    assert_eq!(persisted_restart.status, restart_status);
+    assert_eq!(persisted_creation.map(|agent| agent.status), created_status);
     client.database(&name).drop().await.unwrap();
 }
 
