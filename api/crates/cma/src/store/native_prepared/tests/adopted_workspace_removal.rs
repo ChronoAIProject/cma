@@ -60,16 +60,16 @@ async fn first_adopted_workspace_removal_exceeds_warm_initialization_fence() {
         panic!("expected a fresh prepared adoption");
     };
     assert_eq!(admitted.id, record.payload.id);
-    let lease = admitted.operation_lease().unwrap();
-    assert_eq!(lease.op_kind, MajorOpKind::ClaimPreparedSandbox);
-    let mut ctx = crate::store::sandbox_admission::atomic_create::create_admission_context(
-        &store,
-        &admitted,
-        true,
-        DateTime::now(),
-    )
-    .unwrap();
-    ctx.lease = lease.clone();
+    let ctx = store
+        .read_admitted_sandbox_operation(
+            &admitted.id,
+            layer2_core::sandbox_shard_id(admitted.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(Some(&ctx.lease), admitted.operation_lease());
+    assert_eq!(ctx.lease.op_kind, MajorOpKind::ClaimPreparedSandbox);
     let parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
     let lineage = store
         .read_owned_prepared_create(&parent)
