@@ -6,6 +6,9 @@ export interface TemplateIssue {
   readonly message: string;
 }
 const field = (key: string, label: string, placeholder: string) => ({ key, label, placeholder });
+const legacyWebsiteTemplate = 'Build a one-page website for [project] and share a preview link.';
+const websitePrompt = (project: string) =>
+  `Build a one-page website for ${project}. Deliver a standalone index.html file that I can download and open directly in my browser.`;
 export const taskTemplates = [
   {
     id: 'research',
@@ -33,7 +36,7 @@ export const taskTemplates = [
     id: 'website',
     name: 'Build a website',
     fields: [field('project', 'Project', '[project]')],
-    legacy: 'Build a one-page website for [project] and share a preview link.',
+    legacy: websitePrompt('[project]'),
   },
   {
     id: 'code',
@@ -56,6 +59,7 @@ export function emptyTemplate(id: TaskTemplateId, version: 1 | 2 = 1): TaskTempl
   });
 }
 export function legacyTemplate(text: string): TaskTemplate | undefined {
+  if (text === legacyWebsiteTemplate) return emptyTemplate('website');
   const match = taskTemplates.find((template) => template.legacy === text);
   return match ? emptyTemplate(match.id) : undefined;
 }
@@ -68,11 +72,16 @@ export function changeTemplateField(
   if ((template.fields as Readonly<Record<string, string>>)[field] === value) return template;
   return taskTemplate({
     ...template,
-    version: allowV2 ? 2 : template.version,
+    version: allowV2 && template.version === 1 ? 2 : template.version,
     fields: { ...template.fields, [field]: value },
   });
 }
 const trim = (value: string) => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+
+export function editableTaskTemplate(template: TaskTemplate): TaskTemplate {
+  return template.id === 'website' ? { ...template, version: 3 } : template;
+}
+
 export function compileTaskTemplate(template: TaskTemplate): {
   text: string;
   issue?: TemplateIssue;
@@ -103,7 +112,9 @@ export function compileTaskTemplate(template: TaskTemplate): {
       case 'document':
         return `Write a ${value('type')} about ${value('subject')} for ${value('audience')}.`;
       case 'website':
-        return `Build a one-page website for ${value('project')} and share a preview link.`;
+        return template.version === 3
+          ? websitePrompt(value('project'))
+          : `Build a one-page website for ${value('project')} and share a preview link.`;
       case 'code':
         if (template.version === 2) {
           const behavior = value('behavior');

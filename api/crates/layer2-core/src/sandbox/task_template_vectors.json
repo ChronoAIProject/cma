@@ -43,6 +43,26 @@
   },
   {
     "template": {
+      "id": "website",
+      "version": 2,
+      "fields": {
+        "project": " synthetic project "
+      }
+    },
+    "message": "Build a one-page website for synthetic project and share a preview link."
+  },
+  {
+    "template": {
+      "id": "website",
+      "version": 3,
+      "fields": {
+        "project": " synthetic project "
+      }
+    },
+    "message": "Build a one-page website for synthetic project. Deliver a standalone index.html file that I can download and open directly in my browser."
+  },
+  {
+    "template": {
       "id": "code",
       "version": 1,
       "fields": {
