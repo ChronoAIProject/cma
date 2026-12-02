@@ -4,12 +4,13 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{bson::Document, options::ReadConcern};
 
 impl MongoSandboxStore {
-    pub(super) async fn read_terminal_retirement(
+    pub(in crate::store) async fn read_retirement_receipt(
         &self,
+        context: &'static str,
         predicate: Document,
     ) -> std::result::Result<Option<Document>, SandboxStoreError> {
         let parents = self.sandboxes.clone();
-        wait_for_reconciliation("terminal retirement commit", async move {
+        wait_for_reconciliation(context, async move {
             // The committed row can become majority-visible after the reply fails.
             // Confirm the same receipt without replaying the write.
             for attempt in 0..TRANSACTION_ATTEMPTS {

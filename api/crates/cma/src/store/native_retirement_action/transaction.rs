@@ -16,6 +16,7 @@ use mongodb::Collection;
 use std::collections::BTreeSet;
 
 mod attempts;
+mod reconciliation;
 pub(super) use attempts::{RetirementAttemptError, RetirementTransactionStart};
 
 pub(super) fn positive_integer(row: &Document, field: &str) -> Result<u64, ApplyError> {
