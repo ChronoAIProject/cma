@@ -474,7 +474,12 @@ async fn paused_workspace_create_scenario() {
     let receiver = &initialized.provenance.as_ref().unwrap().runtime;
     let runtime = revived.runtime.as_ref().unwrap();
     assert_eq!(restore_handle, prepare_handle);
-    assert_eq!(prepare_handle.0, runtime.runtime_id);
+    let revived_pod = fixture
+        .backend()
+        .pod(&RuntimeHandle::new(runtime.runtime_id.clone()))
+        .await
+        .unwrap();
+    assert_eq!(prepare_handle, &revived_pod);
     assert_eq!(&restored.provenance.as_ref().unwrap().runtime, receiver);
     assert_eq!(receiver.sandbox_id, active.id.as_str());
     assert_eq!(Some(receiver.generation), runtime.provision_generation);
