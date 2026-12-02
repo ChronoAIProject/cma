@@ -1,5 +1,33 @@
 # Validate cache authority and the independently scheduled Web jobs.
 
+def check_staging_image_adoption(documents)
+  develop = "vars.CMA_STAGING_RELEASE_ARCHIVE_HANDOFF == 'true' && github.event_name == 'push' && " \
+    "github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma' && "
+  changed_am = "matrix.component == 'api' && contains(fromJSON(inputs.changed_deployables), 'cma-agent-manager')"
+  image_job = documents.fetch('ci-images').fetch('jobs').fetch('images')
+  require_check(image_job['timeout-minutes'].to_s.gsub(/\s+/, ' ').strip ==
+    "${{ #{develop}#{changed_am} && 127 || 95 }}", 'the longer AM image budget must be limited to changed develop images')
+  inputs = {
+    'ci-images' => ['images', '${{ matrix.component }}',
+      "((#{changed_am}) || (matrix.component == 'runtime' && contains(fromJSON(inputs.changed_deployables), 'cma-runtime')))",
+      "${{ matrix.component == 'api' && 64 || 32 }}"],
+    'ci-omarchy' => ['omarchy', 'runtime-omarchy', "(inputs.staging_lane_changed || github.workflow == 'Runtime Omarchy')", 32]
+  }
+  inputs.each do |file, (job, component, changed, timeout)|
+    steps = documents.fetch(file).fetch('jobs').fetch(job).fetch('steps')
+    adopters = steps.select { |step| step['id'] == 'staging-image' }
+    require_check(adopters.length == 1, "#{file} must have one staging-image loader")
+    loader = adopters.first
+    require_check(loader['if'].gsub(/\s+/, ' ').strip == develop + changed &&
+      loader['env'] == {'IMAGE_COMPONENT' => component, 'GH_TOKEN' => '${{ github.token }}'} &&
+      loader['timeout-minutes'] == timeout && loader['run'] == 'python3 -B .github/scripts/ci_staging_image.py' &&
+      !loader.key?('continue-on-error'), "#{file} may adopt only changed develop images with bounded read authority")
+    builds = steps.select { |step| step.fetch('uses', '').start_with?('docker/build-push-action@') }
+    require_check(!builds.empty? && builds.all? { |step| step['if'] == STAGING_IMAGE_FALLBACK &&
+      steps.index(loader) < steps.index(step) }, "#{file} builds from source only when there is no verified adoption")
+  end
+end
+
 def check_component_cache_writers(documents)
   develop = "github.event_name == 'push' && github.ref == 'refs/heads/develop'"
   writer = "${{ #{develop} }}"
