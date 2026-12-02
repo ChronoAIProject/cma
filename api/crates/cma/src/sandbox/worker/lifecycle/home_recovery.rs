@@ -1,13 +1,39 @@
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer3_adapter::{
     AdapterError, RetainedStartupPolicyControl, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeProvisionRequest, RuntimeStatus, RuntimeStatusRequest,
+    RuntimeProvisionRequest, RuntimeStatus, RuntimeStatusRequest, RuntimeTransitionPermit,
 };
 
 use super::super::support::WorkerFailure;
 use super::super::SandboxWorker;
 use super::support::RetainedEffectError;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::store::MongoSandboxStore;
+
+#[async_trait::async_trait]
+pub(super) trait RetainedTransitionPermitStore: Sync {
+    async fn read_or_reserve(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError>;
+}
+
+#[async_trait::async_trait]
+impl RetainedTransitionPermitStore for MongoSandboxStore {
+    async fn read_or_reserve(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
+        self.retained_transition_permit(ctx, expected, proposed)
+            .await
+    }
+}
 
 impl SandboxWorker {
     pub(super) fn retained_startup_policy(
@@ -68,6 +94,26 @@ impl SandboxWorker {
         generation: u64,
         funded_until: Option<u64>,
     ) -> std::result::Result<(RuntimeHandle, RuntimeStatus), RetainedEffectError> {
+        self.resume_retained_sandbox_with(
+            store,
+            ctx,
+            sandbox,
+            admitted_image,
+            generation,
+            funded_until,
+        )
+        .await
+    }
+
+    pub(super) async fn resume_retained_sandbox_with(
+        &self,
+        store: &impl RetainedTransitionPermitStore,
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        admitted_image: &str,
+        generation: u64,
+        funded_until: Option<u64>,
+    ) -> Result<(RuntimeHandle, RuntimeStatus), RetainedEffectError> {
         if sandbox.status != SandboxStatus::Reviving
             || ctx.sandbox_id != sandbox.id
             || ctx.runtime_generation != generation
@@ -156,19 +202,18 @@ impl SandboxWorker {
 
     pub(super) async fn retained_transition_permit(
         &self,
-        store: &crate::store::MongoSandboxStore,
-        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        store: &impl RetainedTransitionPermitStore,
+        ctx: &OperationContext,
         sandbox: &Sandbox,
         adoption: &layer3_adapter::RuntimeAdoptionRequest,
         action: layer3_adapter::RuntimeTransitionAction,
         effect: &str,
     ) -> std::result::Result<layer3_adapter::RuntimeTransitionPermit, RetainedEffectError> {
-        use crate::sandbox::worker::fenced_timeout::Confirmed;
         let unavailable = |error: layer2_core::sandbox::store::SandboxStoreError| {
             AdapterError::Unavailable(error.to_string())
         };
         match store
-            .retained_transition_permit(ctx, sandbox, None)
+            .read_or_reserve(ctx, sandbox, None)
             .await
             .map_err(unavailable)?
         {
@@ -187,7 +232,7 @@ impl SandboxWorker {
             .prepare_runtime_transition(adoption, key.as_str(), action)
             .await?;
         match store
-            .retained_transition_permit(ctx, sandbox, Some(&proposed))
+            .read_or_reserve(ctx, sandbox, Some(&proposed))
             .await
             .map_err(unavailable)?
         {

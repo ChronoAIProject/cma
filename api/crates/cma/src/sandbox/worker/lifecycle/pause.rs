@@ -11,7 +11,9 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::store::MongoSandboxStore;
 
-use super::{support::RetainedEffectError, SandboxWorker};
+use super::{
+    home_recovery::RetainedTransitionPermitStore, support::RetainedEffectError, SandboxWorker,
+};
 
 pub(in crate::sandbox) struct RetainedPauseReceipt {
     runtime: layer2_core::sandbox::RuntimeBinding,
@@ -76,9 +78,9 @@ impl SandboxWorker {
         Ok(receipt)
     }
 
-    async fn suspend_admitted_sandbox(
+    pub(super) async fn suspend_admitted_sandbox(
         &self,
-        store: &MongoSandboxStore,
+        store: &impl RetainedTransitionPermitStore,
         sandbox: &Sandbox,
         ctx: &OperationContext,
     ) -> std::result::Result<RetainedPauseReceipt, RetainedEffectError> {
