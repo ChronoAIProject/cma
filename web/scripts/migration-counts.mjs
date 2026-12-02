@@ -220,9 +220,12 @@ function countRevision(revision) {
   }
 }
 
-function readWorktreeOwnerSites() {
+function readWorktreeOwnerSites(required = false) {
   const path = join(webRoot, ownerSitesPath);
-  return existsSync(path) ? readOwnerSites(readFileSync(path, 'utf8')) : new Map();
+  if (existsSync(path)) return readOwnerSites(readFileSync(path, 'utf8'));
+  // Deleting the manifest would let future comparisons reuse the initial ceilings.
+  if (required) throw new Error('Keep the owner sites manifest as {} when all allowances retire.');
+  return new Map();
 }
 
 function parseBaseline(content, label) {
@@ -307,8 +310,8 @@ function main(args) {
   const recorded = parseBaseline(readFileSync(join(webRoot, baselinePath), 'utf8'), 'Baseline');
   const revision = process.env.CMA_MIGRATION_COUNTS_BASE;
   const base = revision ? readBase(revision) : recorded;
-  const ownerSites = readWorktreeOwnerSites();
   const baseOwnerSites = revision ? readRevisionOwnerSites(revision) : undefined;
+  const ownerSites = readWorktreeOwnerSites(baseOwnerSites !== undefined);
   const problems = [
     ...checkOwnerCeilings(ownerSites, baseOwnerSites ?? initialOwnerCeilings),
     ...checkCounts(countSource(join(webRoot, 'src'), ownerSites), recorded, base),

@@ -222,3 +222,35 @@ test('uses the original owner ceilings when the base predates the manifest', (t)
     /api-client\/cancellation\.ts abortController owner allowance increased from 1 to 2/,
   );
 });
+
+test('keeps a retired owner allowance frozen at zero', (t) => {
+  const { write, run, freeze, git, commit } = fixture(t);
+  git('init', '-q');
+  const manifest = 'scripts/migration-counts-owner-sites.json';
+  const source = 'src/api-client/cancellation.ts';
+  const contract = JSON.stringify({
+    'api-client/cancellation.ts': {
+      reason: 'The shared request cancellation implementation.',
+      counts: { abortController: 1 },
+    },
+  });
+  write(manifest, contract);
+  write(source, 'new AbortController();');
+  freeze();
+  const base = commit();
+
+  git('rm', `web/${manifest}`);
+  write(source, 'export {};');
+  const deletedManifest = run([], base);
+  assert.equal(deletedManifest.status, 1, 'deleting the manifest would reset the frozen ceiling');
+  assert.match(deletedManifest.stderr, /Keep the owner sites manifest/);
+
+  write(manifest, '{}');
+  assert.equal(run([], base).status, 0, 'an empty manifest records all retired allowances');
+  const retired = commit();
+  write(source, 'new AbortController();');
+  write(manifest, contract);
+  const restoredAllowance = run([], retired);
+  assert.equal(restoredAllowance.status, 1);
+  assert.match(restoredAllowance.stderr, /abortController owner allowance increased from 0 to 1/);
+});
