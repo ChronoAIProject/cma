@@ -110,6 +110,33 @@ impl Seal {
             .is_closed())
     }
 
+    pub(in crate::store) fn authorizes_credential_debt(
+        &self,
+        row: &Document,
+        debt: &super::super::outbox_debts::DebtCandidate,
+    ) -> bool {
+        use super::super::outbox_debts::ExpectedDebtGroup;
+
+        if matches!(&self.debts.credential, ExpectedDebtGroup::Debts { debts } if debts.iter().any(|reference| {
+            reference.key == debt.debt_key
+                && reference.kind == debt.kind
+                && Some(reference.origin_fence) == debt.origin_fence
+        })) {
+            return true;
+        }
+        debt.origin.as_ref().is_some_and(|origin| {
+            origin.sandbox_id == self.receipt.sandbox_id
+                && origin.owner_id == self.receipt.owner
+                && origin.op_id == self.receipt.op_id
+                && origin.op_fence == self.receipt.op_fence
+        }) && row
+            .get_array("retirement_credential_supplement_keys")
+            .is_ok_and(|keys| {
+                keys.iter()
+                    .any(|key| key.as_str() == Some(debt.debt_key.as_str()))
+            })
+    }
+
     pub(in crate::store) fn read_snapshot(
         row: &Document,
     ) -> Result<(layer2_core::sandbox::Sandbox, ActiveOpLease, Self), SandboxStoreError> {

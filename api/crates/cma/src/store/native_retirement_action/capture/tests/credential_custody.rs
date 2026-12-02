@@ -93,6 +93,13 @@ pub(super) async fn prove_finalization(
     let filter = doc! {"sandbox_id": parent.id.as_str(), "provider_key_id": KEY};
     let original = credentials.find_one(filter.clone()).await.unwrap().unwrap();
     let mut session = credential_transaction(database, parent).await;
+    let mut unlinked = debt.clone();
+    unlinked.debt_key = "unlinked-credential-debt".into();
+    assert!(matches!(
+        finalize_retired_credential_custody(&mut session, database, &unlinked, Some(authority))
+            .await,
+        Err(WriterError::Superseded)
+    ));
     finalize_retired_credential_custody(&mut session, database, debt, Some(authority))
         .await
         .unwrap();
@@ -135,18 +142,22 @@ pub(super) async fn prove_finalization(
     );
 
     credentials.delete_one(filter.clone()).await.unwrap();
-    {
-        let issuance = database.collection::<Document>("sandbox_credential_issuance");
-        let issuance_filter = doc! {"_id": parent.id.as_str()};
-        let original_issuance = issuance
-            .find_one(issuance_filter.clone())
+    let mut unrelated = original.clone();
+    unrelated.insert("provider_key_id", "fixture-unrelated-key");
+    let unrelated_filter = doc! {
+        "sandbox_id": parent.id.as_str(),
+        "provider_key_id": "fixture-unrelated-key",
+    };
+    credentials.insert_one(&unrelated).await.unwrap();
+    settle_historical(database, parent, debt).await;
+    assert_eq!(
+        credentials
+            .find_one(unrelated_filter.clone())
             .await
-            .unwrap()
-            .unwrap();
-        issuance.delete_one(issuance_filter).await.unwrap();
-        settle_historical(database, parent, debt).await;
-        issuance.insert_one(original_issuance).await.unwrap();
-    }
+            .unwrap(),
+        Some(unrelated)
+    );
+    credentials.delete_one(unrelated_filter).await.unwrap();
     credentials.insert_one(original).await.unwrap();
     settle_historical(database, parent, debt).await;
     assert!(credentials.find_one(filter).await.unwrap().is_none());

@@ -11,7 +11,7 @@ pub(super) async fn exercise_credential_hold() {
     seed_accepted_mint(
         &fixture.database,
         &fixture.parent,
-        "fixture-held-original-mint",
+        "mint_00000000-0000-4000-8000-000000000035",
     )
     .await;
     let receipt = fixture.seal().await;
