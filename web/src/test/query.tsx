@@ -7,7 +7,7 @@ import {
 } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 import { createQueryClient } from '../data/queryClient';
-import { flushQueryNotificationsInAct } from '../data/testing/suspenseQuery';
+import { flushQueryNotificationsInAct } from '../data/testing/queryNotifications.test-support';
 
 function queryWrapper(Outer?: RenderOptions['wrapper']) {
   const client = createQueryClient();

@@ -47,3 +47,29 @@ it('moves focus without activating in manual mode, skips disabled tabs, and adap
   expect(screen.getByRole('tabpanel', { name: 'First' })).toBeVisible();
   expect(screen.queryByRole('tab', { name: 'Last' })).toBeNull();
 });
+
+it('relinks a panel rendered for the current selection after switching tabs', async () => {
+  function CurrentPanel() {
+    const [selected, select] = useState('first');
+    return (
+      <Tabs selected={selected} onSelect={select}>
+        <TabList className="views" label="Views">
+          <Tab id="first">First</Tab>
+          <Tab id="last">Last</Tab>
+        </TabList>
+        <TabPanel id={selected}>{selected} content</TabPanel>
+      </Tabs>
+    );
+  }
+
+  const user = userEvent.setup();
+  render(<CurrentPanel />);
+  await user.tab();
+  for (const name of ['Last', 'First']) {
+    await user.keyboard('{ArrowRight}');
+    const tab = screen.getByRole('tab', { name, selected: true });
+    const panel = screen.getByRole('tabpanel', { name });
+    expect(tab).toHaveAttribute('aria-controls', panel.id);
+    expect(panel).toHaveAttribute('aria-labelledby', tab.id);
+  }
+});
