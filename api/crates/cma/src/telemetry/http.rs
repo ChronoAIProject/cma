@@ -7,6 +7,7 @@ use axum::{
     response::Response,
 };
 use http_body::{Body as _, Frame, SizeHint};
+use layer1_public::http_error::HttpErrorCode;
 use layer1_public::stream_telemetry::{BodyEnd, CloseReason, Contract};
 use std::{
     pin::Pin,
@@ -17,6 +18,19 @@ use std::{
 #[path = "http/context.rs"]
 mod context;
 pub(crate) use context::RuntimePolicy as ContextRuntimePolicy;
+
+pub(crate) async fn count_errors(request: Request, next: Next) -> Response {
+    let response = next.run(request).await;
+    if response.status().is_client_error() || response.status().is_server_error() {
+        let code = response
+            .extensions()
+            .get::<HttpErrorCode>()
+            .map_or("unclassified", |code| code.label());
+        metrics::counter!("cma_errors_total", "component" => "am", "error_code" => code, "boundary" => "http")
+            .increment(1);
+    }
+    response
+}
 
 pub(crate) async fn observe(mut request: Request, next: Next) -> Response {
     let route = request

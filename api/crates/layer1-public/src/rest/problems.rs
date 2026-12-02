@@ -10,6 +10,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::PROBLEM_BASE;
+use crate::http_error::HttpErrorCode;
 
 pub(super) const SANDBOX_CREDENTIAL_SETUP_DETAIL: &str = "Sign in to CMA through /auth/login with this same account to authorize renewable Sandbox credentials. For keyed operations, retry this refused command with a new Idempotency-Key after sign-in succeeds.";
 
@@ -41,7 +42,11 @@ pub(crate) fn problem_document(
 }
 
 pub(crate) fn problem_response(status: StatusCode, body: serde_json::Value) -> Response {
+    let error_code = body["code"].as_str().and_then(HttpErrorCode::classify);
     let mut response = (status, Json(body)).into_response();
+    if let Some(code) = error_code {
+        response.extensions_mut().insert(code);
+    }
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/problem+json"),
@@ -241,6 +246,20 @@ mod credential_prerequisite_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn unrecognized_problem_code_is_preserved_in_json_only() {
+        let status = StatusCode::BAD_GATEWAY;
+        let code = "synthetic_dynamic_code";
+        let response =
+            problem_response(status, problem_document(status, "example", "detail", code));
+        assert!(response.extensions().get::<HttpErrorCode>().is_none());
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["code"], code);
+    }
 
     #[test]
     fn every_http_problem_is_machine_readable() {

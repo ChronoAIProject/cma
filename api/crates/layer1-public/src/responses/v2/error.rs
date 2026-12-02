@@ -13,6 +13,8 @@ use layer2_core::sandbox::{
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::http_error::HttpErrorCode;
+
 #[derive(Serialize, ToSchema)]
 pub(super) struct ResponsesV2ErrorEnvelope<'a> {
     error: ResponsesV2Error<'a>,
@@ -51,6 +53,9 @@ pub(super) fn error(
         }),
     )
         .into_response();
+    if let Some(code) = HttpErrorCode::classify(code) {
+        response.extensions_mut().insert(code);
+    }
     if matches!(
         status,
         StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE

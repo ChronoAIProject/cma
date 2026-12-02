@@ -1,6 +1,7 @@
 use super::*;
 use axum::{
     http::{Request, StatusCode},
+    response::IntoResponse,
     routing::get,
     Router,
 };
@@ -83,7 +84,8 @@ async fn sse_body_drop_and_body_error_are_observation_outcomes_after_http_200() 
                 )
             }),
         )
-        .layer(axum::middleware::from_fn(observe));
+        .layer(axum::middleware::from_fn(observe))
+        .layer(axum::middleware::from_fn(count_errors));
     let response = app
         .clone()
         .oneshot(Request::builder().uri("/sse").body(Body::empty()).unwrap())
@@ -107,8 +109,70 @@ async fn sse_body_drop_and_body_error_are_observation_outcomes_after_http_200() 
     let text = handle.render();
     assert!(text.contains("cma_sse_observation_closed_total{route=\"/sse\",reason=\"dropped\"} 1"));
     assert!(text.contains("cma_sse_observation_closed_total{route=\"/error\",reason=\"error\"} 1"));
+    assert!(!text.contains("cma_errors_total"));
     assert!(!text.contains("private upstream"));
     assert!(!text.contains("terminal"));
+}
+
+#[tokio::test]
+async fn final_http_errors_export_only_bounded_codes() {
+    use layer1_public::{responses::v2, rest::HttpProblem};
+
+    let recorder = recorder();
+    let handle = recorder.handle();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    let app = Router::new()
+        .route(
+            "/limited",
+            get(|| async {
+                HttpProblem::RateLimited {
+                    retry_after_seconds: 5,
+                }
+            }),
+        )
+        .route("/responses", get(|| async { v2::resource_not_found() }))
+        .route(
+            "/raw",
+            get(|| async {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({"code": "synthetic_dynamic_code"})),
+                )
+                    .into_response()
+            }),
+        )
+        .route("/ok", get(|| async { StatusCode::OK }))
+        .layer(axum::middleware::from_fn(count_errors));
+    for (path, status) in [
+        ("/limited", 429),
+        ("/limited", 429),
+        ("/responses", 404),
+        ("/raw", 503),
+        ("/ok", 200),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
+    let text = handle.render();
+    let samples: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("cma_errors_total{"))
+        .collect();
+    assert_eq!(samples.len(), 3, "{text}");
+    for (code, count) in [
+        ("rate_limited", 2),
+        ("response_not_found", 1),
+        ("unclassified", 1),
+    ] {
+        let expected = format!(
+            "cma_errors_total{{component=\"am\",error_code=\"{code}\",boundary=\"http\"}} {count}"
+        );
+        assert!(samples.contains(&expected.as_str()), "{text}");
+    }
 }
 
 #[tokio::test]

@@ -360,26 +360,23 @@ fn start_workers(composition: ControlPlaneComposition, shutdown: &mut ShutdownCo
 
 type HttpServer = Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>>;
 
-fn http_server(
+pub(crate) fn http_server(
     listener: TcpListener,
     app: Router,
     max_age: Option<Duration>,
-    http_signal: watch::Receiver<bool>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> HttpServer {
+    // The recovery gate can replace a generation's response or return before it completes.
+    let app = app.layer(axum::middleware::from_fn(telemetry::http::count_errors));
     match max_age {
         // Bounded connection age lets long-lived clients rebalance across replicas.
-        Some(age) => Box::pin(crate::http_serving::serve(
-            listener,
-            app,
-            age,
-            signalled(http_signal),
-        )),
+        Some(age) => Box::pin(crate::http_serving::serve(listener, app, age, shutdown)),
         None => Box::pin(
             axum::serve(
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
-            .with_graceful_shutdown(signalled(http_signal))
+            .with_graceful_shutdown(shutdown)
             .into_future(),
         ),
     }

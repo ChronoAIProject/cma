@@ -12,6 +12,19 @@ use tower_http::{
 };
 use tracing::Instrument;
 
+pub(crate) async fn count_errors(request: Request, next: Next) -> Response {
+    let response = next.run(request).await;
+    if response.status().is_client_error() || response.status().is_server_error() {
+        let code = response
+            .extensions()
+            .get::<cmaeg_core::problem::ProblemCode>()
+            .map_or_else(|| "unclassified".to_owned(), ToString::to_string);
+        metrics::counter!("cma_errors_total", "component" => "eg", "error_code" => code, "boundary" => "http")
+            .increment(1);
+    }
+    response
+}
+
 #[derive(Clone)]
 struct Observed;
 #[derive(Clone)]

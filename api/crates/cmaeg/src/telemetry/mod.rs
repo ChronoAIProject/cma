@@ -44,6 +44,10 @@ pub fn install() -> Result<PrometheusHandle, String> {
             let handle = recorder.handle();
             metrics::set_global_recorder(recorder)
                 .map_err(|_| "a metrics recorder is already installed".to_owned())?;
+            metrics::describe_counter!(
+                "cma_errors_total",
+                "Errors observed at a terminal boundary, by component and bounded error code"
+            );
             for name in names::HISTOGRAMS {
                 metrics::describe_histogram!(
                     name,

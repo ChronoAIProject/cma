@@ -1,13 +1,12 @@
 //! Compose CMAEG and drain turns, deliveries and connections on termination.
 use std::sync::Arc;
 use tokio::sync::oneshot;
-use tower_http::{catch_panic::CatchPanicLayer, limit::RequestBodyLimitLayer};
 
 use crate::{
     connections, console, delivery,
     effective_config::{effect, registry},
     http, ingress, interactions, media, router_with_state, service_auth, telegram, telemetry,
-    tools, turns, Config, REQUEST_BODY_LIMIT_BYTES,
+    tools, turns, Config,
 };
 
 /// Compose CMAEG from `config` and run it until a process termination signal arrives.
@@ -419,9 +418,7 @@ pub(crate) async fn serve(
             resource_connections,
         ))
         .merge(http::connection_browser::router(connections))
-        .merge(http::tools::gateway_router(tools_state, side_messages))
-        .layer(RequestBodyLimitLayer::new(REQUEST_BODY_LIMIT_BYTES))
-        .layer(CatchPanicLayer::custom(http::problems::panic_response));
+        .merge(http::tools::gateway_router(tools_state, side_messages));
     let router = public_routes::mount(router, browser, console, request_audit);
     listener::drive_http(
         listener,

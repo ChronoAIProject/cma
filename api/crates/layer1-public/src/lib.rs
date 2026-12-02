@@ -8,6 +8,7 @@ pub mod auth;
 mod conversation;
 #[path = "rest/desktop_telemetry.rs"]
 pub mod desktop_telemetry;
+pub mod http_error;
 pub mod mcp;
 mod model_budget_problem;
 mod model_funding_problem;

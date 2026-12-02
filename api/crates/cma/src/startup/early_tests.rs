@@ -90,7 +90,7 @@ async fn same_connection_uses_current_phase_and_preserves_peer_on_both_servers()
             listener,
             admission.wrap(app, None),
             connection_age,
-            stopped,
+            signalled(stopped),
         ));
         let conn = TcpStream::connect(address).await.unwrap();
         let peer = conn.local_addr().unwrap();
