@@ -193,6 +193,25 @@ impl<S: FixtureStore> Harness<S> {
         .await
     }
 
+    /// A persistent-Home harness whose retained Home carries an exact
+    /// native-pool claim, as a numbered retained Pause of the parent requires.
+    pub(super) async fn with_store_native_pool_home(
+        store: Arc<S>,
+        skills: Arc<dyn AgentSkillResolver>,
+        generation: u64,
+    ) -> Self {
+        Self::with_store_home(
+            store,
+            skills,
+            generation,
+            None,
+            true,
+            |_| WorkspaceId::generate(),
+            true,
+        )
+        .await
+    }
+
     async fn with_store_services_home_and_workspace(
         store: Arc<S>,
         skills: Arc<dyn AgentSkillResolver>,
@@ -201,6 +220,28 @@ impl<S: FixtureStore> Harness<S> {
         persistent_home: bool,
         workspace_id_for_sandbox: impl FnOnce(&SandboxId) -> WorkspaceId,
     ) -> Self {
+        Self::with_store_home(
+            store,
+            skills,
+            generation,
+            services,
+            persistent_home,
+            workspace_id_for_sandbox,
+            false,
+        )
+        .await
+    }
+
+    async fn with_store_home(
+        store: Arc<S>,
+        skills: Arc<dyn AgentSkillResolver>,
+        generation: u64,
+        services: Option<Vec<ServiceId>>,
+        persistent_home: bool,
+        workspace_id_for_sandbox: impl FnOnce(&SandboxId) -> WorkspaceId,
+        native_pool_home: bool,
+    ) -> Self {
+        assert!(persistent_home || !native_pool_home);
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_788_537_600);
         let stamp = rfc3339_at(now);
         let owner = SubjectId::new("owner");
@@ -215,11 +256,24 @@ impl<S: FixtureStore> Harness<S> {
                 layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
         }
         let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-        let adapter = Arc::new(skill_home::attach(adapter, &mut sandbox));
+        let adapter = Arc::new(if native_pool_home {
+            skill_home::attach_native_pool(adapter, &mut sandbox)
+        } else {
+            skill_home::attach(adapter, &mut sandbox)
+        });
+        // A pooled Home runs the pool's digest-pinned image, which its bound
+        // runtime records; inspection renders that exact image again.
+        let pooled_image = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.native_pool.as_ref())
+            .map(|native| native.request.pool.spec.image.uri.clone());
+        let mut spec = sandbox_spec(&sandbox);
+        spec.runtime_image.clone_from(&pooled_image);
         let runtime = adapter
             .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
-                generation,
-                sandbox_spec(&sandbox),
+                generation, spec,
             ))
             .await
             .unwrap();
@@ -276,7 +330,8 @@ impl<S: FixtureStore> Harness<S> {
             boot_id: persistent_home.then_some(status.boot_id),
             provision_generation: Some(generation),
             runtime_id: runtime.0.clone(),
-            runtime_version: CodexSandboxSpec::default().deployment.image.uri,
+            runtime_version: pooled_image
+                .unwrap_or_else(|| CodexSandboxSpec::default().deployment.image.uri),
             bound_at: stamp.clone(),
         });
         sandbox.lifecycle.runtime_generation_high_water = generation;
