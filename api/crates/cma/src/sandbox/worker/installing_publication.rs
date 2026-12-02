@@ -114,3 +114,24 @@ impl ColdCreateReceipt {
         Ok(workspace)
     }
 }
+
+#[cfg(test)]
+impl ColdCreateReceipt {
+    pub(crate) fn for_publication_fixture(
+        parent: layer2_core::sandbox::Sandbox,
+        credential: layer2_core::sandbox::SandboxCredentialAuthority,
+        bootstrap: layer3_adapter::wire::v4::BootstrapRuntimeResponse,
+        workspace_id: layer2_core::WorkspaceId,
+        profile: layer2_core::profiles::WorkspaceProfileSnapshot,
+    ) -> Self {
+        Self {
+            parent,
+            credential,
+            bootstrap,
+            workspace: super::native_create::ColdWorkspaceSeed {
+                id: workspace_id,
+                profile,
+            },
+        }
+    }
+}
