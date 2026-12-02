@@ -82,6 +82,9 @@ impl Fixture {
                 .await
                 .unwrap(),
         );
+        resources
+            .install_sandbox_admission_routing_fixture()
+            .unwrap();
         let definitions = Arc::new(seed.store.clone());
         let service = LaunchService::new(
             definitions.clone(),
@@ -268,6 +271,7 @@ impl Fixture {
         ready.status = active.status;
         ready.runtime = active.runtime;
         ready.lifecycle = active.lifecycle;
+        ready.hydrate_operation_lease(sandbox.operation_lease().cloned());
         let mut credential = active.credential;
         credential.source = ready.credential.source.clone();
         credential.reaches = ready.credential.reaches.clone();

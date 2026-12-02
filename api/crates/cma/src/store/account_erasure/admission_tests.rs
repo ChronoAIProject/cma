@@ -27,6 +27,7 @@ async fn catalogue_sandbox_pins_require_unfenced_root_and_inherited_profiles() {
             .await
             .unwrap(),
     );
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let service = SandboxService::new(
         store,
         seed.profiles.clone(),
@@ -234,7 +235,6 @@ async fn profile_and_trigger_publication_cannot_add_fenced_child_pins() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn catalogue_workspace_and_agent_admissions_reject_fenced_pins_but_inline_workspace_survives()
 {
-    use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::{
         AgentOrigin, AgentService, CreateAgent, CreateInlineWorkspace, CreateWorkspace,
         InlineWorkspaceSource, WorkspaceService,
@@ -250,8 +250,7 @@ async fn catalogue_workspace_and_agent_admissions_reject_fenced_pins_but_inline_
         "sbx_pin_parent",
     );
     parent.owner = SubjectId::new("visitor");
-    super::tests::retain_workspace_fixture_runtime(&mut parent);
-    store.create_sandbox(parent.clone()).await.unwrap();
+    super::tests::seed_active_workspace_parent(&store, &mut parent).await;
     let caller = Caller::new(
         parent.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),
@@ -449,9 +448,12 @@ async fn d5_erasure_refuses_partial_native_retirement_on_historical_path() {
             .await
             .unwrap();
     }
-    let batch = once(&db, &owner, &ErasureInventory::default(), NOW)
-        .await
-        .unwrap();
+    let mut inventory = ErasureInventory::default();
+    let batch = once(&db, &owner, &inventory, NOW).await.unwrap();
+    assert!(batch.waiting);
+    super::progress::acknowledge(&mut inventory, &batch, owner.as_str());
+    assert_eq!(inventory.sandboxes, [id]);
+    let batch = once(&db, &owner, &inventory, NOW).await.unwrap();
     assert!(!batch.waiting);
     parents
         .update_one(

@@ -16,7 +16,7 @@ use layer2_core::{
             AgentWorkDiscovery, AgentWorkerStore, SandboxStore, SandboxStoreError,
             StartupWorkFilter, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
         },
-        AgentOrigin, SandboxOrigin, SandboxStatus, WorkspaceOrigin,
+        AgentOrigin, SandboxStatus, WorkspaceOrigin,
     },
     AgentId, RuntimeCapabilities, RuntimeCapability, WorktreeId,
 };
@@ -64,15 +64,8 @@ async fn continuation(organization: bool, finish_erasure: bool) {
     } else {
         "visitor"
     });
-    parent.origin = SandboxOrigin::Lifecycle {
-        operation_id: "fixture-profile-bootstrap".into(),
-    };
     parent.profile = SandboxProfileSnapshot::from(&revision);
-    tests::retain_workspace_fixture_runtime(&mut parent);
-    parent.status = SandboxStatus::Provisioning;
-    tests::idle_fixture_sandbox(&mut parent);
-    parent.validate().unwrap();
-    store.create_sandbox(parent.clone()).await.unwrap();
+    tests::seed_admitted_provisioning_parent(&db, &mut parent).await;
     if organization {
         let policy = ResourcePolicyRecord {
             sandbox_id: parent.id.clone(),
@@ -281,10 +274,10 @@ async fn continuation(organization: bool, finish_erasure: bool) {
         .await
         .unwrap()
         .is_some());
-    finish_declared_agent_startup(&store, &parent.id).await;
+    let startup_at = finish_declared_agent_startup(&store, &parent.id).await;
     use sandbox::store::{SandboxInactivityPauseRequest, SandboxMaintenanceStore};
-    // Profile Agent admission records the owner's activity on the Sandbox at
-    // admission time; inactivity is measured a full interval after it (#1330).
+    // The pause requires a full idle interval after both Sandbox admission
+    // activity and the Agent's Ready log. Erasure can delay the publication.
     let activity = store
         .get_sandbox(&parent.id)
         .await
@@ -296,6 +289,7 @@ async fn continuation(organization: bool, finish_erasure: bool) {
             + std::time::Duration::from_secs(
                 layer2_core::seconds_from_rfc3339(&activity)
                     .unwrap()
+                    .max(layer2_core::seconds_from_rfc3339(&startup_at).unwrap())
                     .saturating_add(901)
                     .max(layer2_core::seconds_from_rfc3339("2026-11-14T01:00:00Z").unwrap()),
             ),
@@ -340,7 +334,10 @@ async fn continuation(organization: bool, finish_erasure: bool) {
     db.drop().await.unwrap();
 }
 
-async fn finish_declared_agent_startup(store: &MongoSandboxStore, parent: &layer2_core::SandboxId) {
+async fn finish_declared_agent_startup(
+    store: &MongoSandboxStore,
+    parent: &layer2_core::SandboxId,
+) -> String {
     const MEMBER: &str = "fixture-manager";
     let store = Arc::new(
         store
@@ -441,16 +438,18 @@ async fn finish_declared_agent_startup(store: &MongoSandboxStore, parent: &layer
                 worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
                 worktree_base_commit: base_commit,
             };
+            let published_at = layer2_core::rfc3339_at(now);
             assert_eq!(
                 store
-                    .publish_startup_ready(&claim, &proof, &layer2_core::rfc3339_at(now))
+                    .publish_startup_ready(&claim, &proof, &published_at)
                     .await
                     .unwrap(),
                 AgentStartupPublication::Committed,
             );
+            published_at
         })
         .await
-        .unwrap();
+        .unwrap()
 }
 
 #[tokio::test]
