@@ -4,7 +4,7 @@ use crate::sandbox::worker::{
     execution::persisted_sandbox_status,
     fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
 };
-use crate::store::MongoSandboxStore;
+use crate::store::{ImageUpdateEffect, MongoSandboxStore};
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
@@ -54,16 +54,101 @@ impl MongoOperationGrant {
                 .read_rollback_create(ctx)
                 .await?
                 .and_then(|(parent, _)| ReceiverTarget::allocated_operation(ctx, &parent)),
-            (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage, _) => self
-                .store
-                .read_image_update_target(ctx)
-                .await?
-                .and_then(|(parent, _)| ReceiverTarget::allocated_operation(ctx, &parent)),
+            (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage, _) => {
+                return self.observe_image_update(scope, ctx, until).await;
+            }
             _ => None,
         };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         Ok(target.and_then(|target| {
             let until = until.min(self.placement_deadline(scope, shard)?);
+            (Instant::now() < until).then_some(ReceiverGrant {
+                target,
+                write_fence: ctx.lease.op_fence,
+                until,
+            })
+        }))
+    }
+
+    async fn observe_image_update(
+        &self,
+        scope: &WorkScope<'_>,
+        ctx: &OperationContext,
+        until: Instant,
+    ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
+        let Some((parent, admitted)) = self.store.read_image_update_target(ctx).await? else {
+            return Ok(None);
+        };
+        let Some(original) = ReceiverTarget::image_update_original(
+            ctx,
+            &parent,
+            &admitted.original,
+            admitted.generation,
+        ) else {
+            return Ok(None);
+        };
+        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
+        let dispatch = self.store.read_image_update_receiver_dispatch(ctx).await?;
+        let (target, until) = if let Some(dispatch) = dispatch {
+            let Some(target) = original.replacement(ctx, dispatch.runtime_id, dispatch.receiver)
+            else {
+                return Ok(None);
+            };
+            let until = match ctx.lease.phase {
+                OpExecPhase::Executing => until,
+                OpExecPhase::FencingRollback => {
+                    let started = Instant::now();
+                    let now = self
+                        .store
+                        .sandbox_phases("rotating")
+                        .server_time_ms()
+                        .await?;
+                    let Some(anchor) = self.store.read_anchored_image_rollback(ctx).await? else {
+                        return Ok(None);
+                    };
+                    if target.runtime.generation != anchor.generation {
+                        return Ok(None);
+                    }
+                    let Some(anchor_until) =
+                        self.active_deadline(scope, shard, started, now, anchor.deadline_at_ms)
+                    else {
+                        return Ok(None);
+                    };
+                    until.min(anchor_until)
+                }
+            };
+            (target, until)
+        } else {
+            let prior_launch = match ctx.lease.phase {
+                OpExecPhase::Executing => {
+                    self.store
+                        .image_update_permit(ctx, ImageUpdateEffect::StartTarget, None)
+                        .await?
+                }
+                OpExecPhase::FencingRollback => {
+                    if self
+                        .store
+                        .read_anchored_image_rollback(ctx)
+                        .await?
+                        .is_some()
+                    {
+                        return Ok(None);
+                    }
+                    self.store
+                        .image_update_launch_permit_for_rollback(
+                            ctx,
+                            ImageUpdateEffect::StartTarget,
+                        )
+                        .await?
+                }
+            };
+            if !matches!(prior_launch, Confirmed::Replayed(None)) {
+                return Ok(None);
+            }
+            (original, until)
+        };
+        Ok(self.placement_deadline(scope, shard).and_then(|placement| {
+            let until = until.min(placement);
             (Instant::now() < until).then_some(ReceiverGrant {
                 target,
                 write_fence: ctx.lease.op_fence,
@@ -220,7 +305,6 @@ impl ReceiverGrantStore for MongoOperationGrant {
             OpExecPhase::FencingRollback => {
                 self.store.confirm_undispatched_create_rollback(ctx).await?
             }
-            _ => false,
         };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         Ok(self

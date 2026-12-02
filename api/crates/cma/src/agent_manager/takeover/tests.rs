@@ -9,9 +9,14 @@ use layer2_core::{
 };
 use std::sync::Mutex;
 
+const ORIGINAL_BOOT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const REPLACEMENT_BOOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
 #[derive(Default)]
 struct Fixture {
     parent: Option<Sandbox>,
+    image_update_original: Option<RuntimeBinding>,
+    replacement_boot: Option<&'static str>,
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
     calls: Mutex<Vec<&'static str>>,
@@ -29,10 +34,13 @@ impl ReceiverGrantStore for Fixture {
         let CustodyRequest::Operation(ctx) = request else {
             panic!("expected an operation")
         };
-        let target = self
-            .parent
-            .as_ref()
-            .and_then(|parent| ReceiverTarget::allocated_operation(ctx, parent));
+        let target = self.parent.as_ref().and_then(|parent| {
+            if let Some(original) = &self.image_update_original {
+                ReceiverTarget::image_update_original(ctx, parent, original, ctx.runtime_generation)
+            } else {
+                ReceiverTarget::allocated_operation(ctx, parent)
+            }
+        });
         Ok(target.map(|target| ReceiverGrant {
             target,
             write_fence: ctx.lease.op_fence,
@@ -72,7 +80,6 @@ impl SandboxEpochReceiver for Fixture {
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.calls.lock().unwrap().push("challenge");
         assert_eq!(handle.as_str(), "prepared-runtime");
-        assert_eq!(owner.runtime.boot_id, "prepared-boot");
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
             nonce: "fixture-challenge".into(),
@@ -87,9 +94,11 @@ impl SandboxEpochReceiver for Fixture {
     ) -> Result<SandboxOwnerAcknowledgement, SandboxStoreError> {
         self.calls.lock().unwrap().push("acknowledged");
         assert_eq!(confirmation.nonce, "fixture-challenge");
-        let acknowledgement = SandboxOwnerAcknowledgement {
-            owner: confirmation.owner.clone(),
-        };
+        let mut owner = confirmation.owner.clone();
+        if let Some(boot) = self.replacement_boot {
+            owner.runtime.boot_id = boot.into();
+        }
+        let acknowledgement = SandboxOwnerAcknowledgement { owner };
         *self.acknowledged.lock().unwrap() = Some((handle.clone(), acknowledgement.clone()));
         Ok(acknowledgement)
     }
@@ -131,11 +140,14 @@ fn prepared() -> (OperationContext, Sandbox) {
     parent.runtime = Some(RuntimeBinding {
         runtime_id: "prepared-runtime".into(),
         runtime_version: claim.request.pool.spec.image.uri.clone(),
-        boot_id: Some("prepared-boot".into()),
+        boot_id: Some(ORIGINAL_BOOT.into()),
         provision_generation: Some(ctx.runtime_generation),
         bound_at: parent.created_at.clone(),
     });
     parent.lifecycle.home = Some(Box::new(home));
+    parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+    parent.validate().unwrap();
     (ctx, parent)
 }
 
@@ -179,6 +191,7 @@ async fn claim_backed_create_preserves_the_receiver_acknowledgement_after_readba
         (proof.handle, proof.acknowledgement.clone()),
         port.acknowledged.lock().unwrap().take().unwrap(),
     );
+    assert_eq!(proof.acknowledgement.owner.runtime.boot_id, ORIGINAL_BOOT);
     assert_eq!(proof.acknowledgement.owner.epoch, ctx.owner_epoch);
     assert_eq!(
         proof.acknowledgement.owner.instance_id,
@@ -264,6 +277,123 @@ async fn unbound_cold_rollback_requires_a_live_undispatched_proof() {
         assert!(confirm(&port, &ctx).await.is_none());
         assert_eq!(*port.calls.lock().unwrap(), ["undispatched", "committed"]);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn image_update_qualifies_only_the_admitted_original_boot() {
+    let (mut ctx, mut parent) = prepared();
+    parent.status = SandboxStatus::Rotating;
+    let original = parent.runtime.as_ref().unwrap().clone();
+    let QuiescenceTarget::Allocation { allocation_id, .. } = &mut ctx.quiescence_target else {
+        panic!("expected an allocation")
+    };
+    *allocation_id = parent.id.to_string();
+    ctx.runtime_generation = 2;
+    ctx.lease = ActiveOpLease::successor(
+        Some(&ctx.lease),
+        "image-update".into(),
+        MajorOpKind::UpdateSandboxImage,
+        "manager".into(),
+        0,
+    )
+    .unwrap();
+    parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
+    parent.lifecycle.rollback_image = Some(original.runtime_version.clone());
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+    parent.validate().unwrap();
+
+    let port = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        image_update_original: Some(original.clone()),
+        ..Fixture::default()
+    });
+    let Some(SandboxOperationAuthority::Receiver(proof)) = confirm(&port, &ctx).await else {
+        panic!("expected authority for the admitted original receiver");
+    };
+    assert_eq!(proof.handle.as_str(), original.runtime_id);
+    assert_eq!(proof.acknowledgement.owner.runtime.generation, 1);
+    assert_eq!(proof.acknowledgement.owner.runtime.boot_id, ORIGINAL_BOOT);
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "committed",
+            "challenge",
+            "readback",
+            "acknowledged",
+            "readback"
+        ]
+    );
+
+    let port = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        image_update_original: Some(original.clone()),
+        replacement_boot: Some(REPLACEMENT_BOOT),
+        ..Fixture::default()
+    });
+    assert!(confirm(&port, &ctx).await.is_none());
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        ["committed", "challenge", "readback", "acknowledged"]
+    );
+
+    let binding = parent.runtime.as_mut().unwrap();
+    binding.boot_id = Some(REPLACEMENT_BOOT.into());
+    binding.provision_generation = Some(ctx.runtime_generation);
+    let port = Arc::new(Fixture {
+        parent: Some(parent),
+        image_update_original: Some(original),
+        ..Fixture::default()
+    });
+    assert!(confirm(&port, &ctx).await.is_none());
+    assert_eq!(*port.calls.lock().unwrap(), ["committed"]);
+}
+
+#[test]
+fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
+    let (mut ctx, parent) = prepared();
+    ctx.runtime_generation = 2;
+    let original = ReceiverTarget::allocated_operation(
+        &OperationContext {
+            runtime_generation: 1,
+            ..ctx.clone()
+        },
+        &parent,
+    )
+    .unwrap();
+    let previous = original.runtime.clone();
+    let handle = original.handle.as_str().to_owned();
+    let make_target = || ReceiverTarget {
+        runtime: previous.clone(),
+        handle: RuntimeHandle::new(&handle),
+        member: ctx.lease.owner_member.clone(),
+        epoch: ctx.owner_epoch,
+    };
+    let mut replacement = previous.clone();
+    replacement.generation = ctx.runtime_generation;
+    assert!(make_target()
+        .replacement(&ctx, handle.clone(), replacement.clone())
+        .is_none());
+    replacement.boot_id = REPLACEMENT_BOOT.into();
+    let executing = make_target()
+        .replacement(&ctx, handle.clone(), replacement.clone())
+        .unwrap();
+    assert_eq!(executing.runtime, replacement);
+    let mut foreign_home = replacement.clone();
+    foreign_home.home_identity = "other-home".into();
+    assert!(make_target()
+        .replacement(&ctx, handle.clone(), foreign_home)
+        .is_none());
+
+    let mut rollback = ctx.clone();
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+    assert!(make_target()
+        .replacement(&rollback, handle.clone(), replacement.clone())
+        .is_none());
+    replacement.generation += 1;
+    let anchor = make_target()
+        .replacement(&rollback, handle, replacement.clone())
+        .unwrap();
+    assert_eq!(anchor.runtime, replacement);
 }
 
 use layer2_core::sandbox::{SandboxHome, SandboxNativePool};

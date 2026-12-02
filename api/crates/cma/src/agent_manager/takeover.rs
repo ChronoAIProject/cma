@@ -5,7 +5,11 @@ use crate::sandbox::worker::{
 };
 use layer2_core::{
     agent_ownership::{WorkScope, PROTOCOL_VERSION},
-    sandbox::{store::SandboxStoreError, Sandbox},
+    sandbox::{
+        lifecycle::{MajorOpKind, OpExecPhase},
+        store::SandboxStoreError,
+        Sandbox,
+    },
     sandbox_shard_id, SandboxId,
 };
 use layer3_adapter::{
@@ -59,12 +63,25 @@ impl CustodyRequest<'_> {
                 grant.write_fence == ctx.lease.op_fence
                     && grant.target.member == ctx.lease.owner_member
                     && grant.target.epoch == ctx.owner_epoch
-                    && grant.target.runtime.generation == ctx.runtime_generation
                     && match &ctx.quiescence_target {
                         QuiescenceTarget::RetainedRuntime { .. } => {
                             ReceiverTarget::retained_operation(ctx).as_ref() == Some(&grant.target)
                         }
-                        QuiescenceTarget::Allocation { .. } => true,
+                        QuiescenceTarget::Allocation { .. }
+                            if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage =>
+                        {
+                            let generation = grant.target.runtime.generation;
+                            generation < ctx.runtime_generation
+                                || match ctx.lease.phase {
+                                    OpExecPhase::Executing => generation == ctx.runtime_generation,
+                                    OpExecPhase::FencingRollback => {
+                                        Some(generation) == ctx.runtime_generation.checked_add(1)
+                                    }
+                                }
+                        }
+                        QuiescenceTarget::Allocation { .. } => {
+                            grant.target.runtime.generation == ctx.runtime_generation
+                        }
                         QuiescenceTarget::AgentSlot { .. } => false,
                     }
             }

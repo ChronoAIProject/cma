@@ -2,13 +2,16 @@ use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
 use layer2_core::{
-    sandbox::{lifecycle::MajorOpKind, Sandbox, SandboxStatus},
+    sandbox::{
+        lifecycle::{MajorOpKind, OpExecPhase},
+        RuntimeBinding, Sandbox, SandboxStatus,
+    },
     DeterministicKeyTree,
 };
 use layer3_adapter::{
     owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION},
     wire::v4::RuntimeIdentity,
-    RuntimeHandle,
+    HomeVolumeAttachment, RuntimeHandle,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,6 +31,76 @@ impl ReceiverTarget {
     }
 
     pub(super) fn allocated_operation(ctx: &OperationContext, sandbox: &Sandbox) -> Option<Self> {
+        let allocation_id = DeterministicKeyTree::runtime_allocation_name(sandbox.id.as_str());
+        let attachment = Self::allocated_home(ctx, sandbox, &allocation_id)?;
+        let binding = sandbox.runtime.as_ref()?;
+        if binding.provision_generation != Some(ctx.runtime_generation) {
+            return None;
+        }
+        Self::allocated_receiver(ctx, binding, attachment)
+    }
+
+    pub(super) fn image_update_original(
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        original: &RuntimeBinding,
+        target_generation: u64,
+    ) -> Option<Self> {
+        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
+            || sandbox.status != SandboxStatus::Rotating
+            || sandbox.runtime.as_ref() != Some(original)
+            || target_generation != ctx.runtime_generation
+            || original.provision_generation? >= target_generation
+        {
+            return None;
+        }
+        let attachment = Self::allocated_home(ctx, sandbox, sandbox.id.as_str())?;
+        attachment.receipt.native_authority.as_ref()?;
+        Self::allocated_receiver(ctx, original, attachment)
+    }
+
+    /// The B4 dispatcher qualifies the ready boot against this attempt's
+    /// durable launch permit. A replacement cannot borrow the old receipt.
+    pub(super) fn replacement(
+        self,
+        ctx: &OperationContext,
+        runtime_id: String,
+        runtime: RuntimeIdentity,
+    ) -> Option<Self> {
+        let generation = match ctx.lease.phase {
+            OpExecPhase::Executing => ctx.runtime_generation,
+            OpExecPhase::FencingRollback => ctx.runtime_generation.checked_add(1)?,
+        };
+        if self.handle.as_str() != runtime_id
+            || self.runtime.sandbox_id != runtime.sandbox_id
+            || self.runtime.home_identity != runtime.home_identity
+            || self.runtime.boot_id == runtime.boot_id
+            || runtime.generation != generation
+        {
+            return None;
+        }
+        Some(Self { runtime, ..self })
+    }
+
+    fn allocated_receiver(
+        ctx: &OperationContext,
+        binding: &RuntimeBinding,
+        attachment: HomeVolumeAttachment,
+    ) -> Option<Self> {
+        Self::from_runtime_binding(
+            &ctx.sandbox_id,
+            binding,
+            attachment.identity().ok()?,
+            &ctx.lease.owner_member,
+            ctx.owner_epoch,
+        )
+    }
+
+    fn allocated_home(
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        expected_allocation_id: &str,
+    ) -> Option<HomeVolumeAttachment> {
         let QuiescenceTarget::Allocation {
             allocation_id,
             claim,
@@ -38,7 +111,7 @@ impl ReceiverTarget {
         };
         if ctx.resource != OperationResource::Sandbox
             || sandbox.id != ctx.sandbox_id
-            || *allocation_id != DeterministicKeyTree::runtime_allocation_name(sandbox.id.as_str())
+            || allocation_id != expected_allocation_id
             || controller.is_some()
         {
             return None;
@@ -70,12 +143,28 @@ impl ReceiverTarget {
             }
             _ => return None,
         }
-        let target = Self::from_binding(sandbox, &ctx.lease.owner_member, ctx.owner_epoch)?;
-        (target.runtime.generation == ctx.runtime_generation).then_some(target)
+        Some(attachment)
     }
 
     fn from_binding(sandbox: &Sandbox, member: &str, epoch: u64) -> Option<Self> {
         let binding = sandbox.runtime.as_ref()?;
+        let identity = sandbox
+            .lifecycle
+            .home
+            .as_ref()?
+            .attachment()?
+            .identity()
+            .ok()?;
+        Self::from_runtime_binding(&sandbox.id, binding, identity, member, epoch)
+    }
+
+    fn from_runtime_binding(
+        sandbox_id: &layer2_core::SandboxId,
+        binding: &RuntimeBinding,
+        home_identity: String,
+        member: &str,
+        epoch: u64,
+    ) -> Option<Self> {
         let generation = binding
             .provision_generation
             .filter(|generation| *generation > 0)?;
@@ -86,17 +175,10 @@ impl ReceiverTarget {
         if binding.runtime_id.is_empty() {
             return None;
         }
-        let home_identity = sandbox
-            .lifecycle
-            .home
-            .as_ref()?
-            .attachment()?
-            .identity()
-            .ok()?;
         Some(Self {
             handle: RuntimeHandle::new(&binding.runtime_id),
             runtime: RuntimeIdentity {
-                sandbox_id: sandbox.id.to_string(),
+                sandbox_id: sandbox_id.to_string(),
                 generation,
                 boot_id: boot_id.clone(),
                 home_identity,
