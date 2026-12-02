@@ -186,6 +186,13 @@ async fn mongo_workspace_removal_matrix_retired_and_removed() {
             .unwrap()
             .unwrap();
         assert_eq!(remove().await, Ok(removed.clone()));
+        let event_filter = doc! {"sandbox_id": parent.id.as_str()};
+        let persisted_event = store
+            .sandbox_events
+            .find_one(event_filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
         store.sandboxes.delete_one(parent_filter).await.unwrap();
         assert_eq!(remove().await, Ok(removed));
         assert_eq!(
@@ -193,8 +200,16 @@ async fn mongo_workspace_removal_matrix_retired_and_removed() {
             Some(terminal)
         );
         assert_eq!(
-            store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
-            events
+            store
+                .sandbox_events
+                .count_documents(event_filter.clone())
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            store.sandbox_events.find_one(event_filter).await.unwrap(),
+            Some(persisted_event)
         );
         client.database(&name).drop().await.unwrap();
     }

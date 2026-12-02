@@ -122,7 +122,10 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         assert_eq!(tree.status, WorktreeStatus::Ready);
         None
     } else {
-        tree.status = if matches!(case, ReplayCase::Eligible | ReplayCase::MixedOrphan) {
+        tree.status = if matches!(
+            case,
+            ReplayCase::Eligible | ReplayCase::MixedOrphan | ReplayCase::FencingRollback
+        ) {
             WorktreeStatus::Removed
         } else {
             WorktreeStatus::Creating
@@ -183,12 +186,16 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         .unwrap()
         .timestamp_millis();
     case.timing().apply(&mut lease, at_ms);
+    let mut custody = doc! {"op_lease": mongodb::bson::serialize_to_bson(&lease).unwrap()};
+    if case == ReplayCase::FencingRollback {
+        let target =
+            crate::store::workspace_admission::commit::effect_runtime_target(&lease, &parent)
+                .unwrap();
+        custody.insert("workspace_effect_target", target);
+    }
     store
         .workspaces
-        .update_one(
-            workspace_filter.clone(),
-            doc! {"$set": {"op_lease": mongodb::bson::serialize_to_bson(&lease).unwrap()}},
-        )
+        .update_one(workspace_filter.clone(), doc! {"$set": custody})
         .await
         .unwrap();
     let before = store
@@ -200,7 +207,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     assert_eq!(
         before.get_document("workspace_removal_victims").unwrap(),
         &doc! {"agents": child.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
-        "worktrees": [tree.id.as_str()]}
+        "worktrees": admitted_trees.iter().map(|id| id.as_str()).collect::<Vec<_>>()}
     );
     let operation: ActiveOpLease =
         mongodb::bson::deserialize_from_bson(before.get("op_lease").unwrap().clone()).unwrap();
@@ -292,7 +299,9 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     };
     let removing = store.get_workspace(&workspace.id).await.unwrap().unwrap();
     if case.finishes() {
-        let removed = remove().await.unwrap();
+        let removed = remove()
+            .await
+            .unwrap_or_else(|error| panic!("{case:?}: {error}"));
         assert_eq!(removed.status, WorkspaceStatus::Removed, "{case:?}");
         assert_eq!(removed.revision, removing.revision + 1);
         let finished_events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
