@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { channelActivity, teamChannel } from '../../build/fixtures/eventGateway';
+import { fixtureReply } from '../../build/devFixtures';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -21,7 +22,11 @@ for (const width of [390, 1600]) {
           writes.push(request.method());
           return route.abort();
         }
-        return route.continue();
+        const reply = fixtureReply(request.method(), url.pathname, url.search);
+        if (!reply) return route.continue();
+        if ('stream' in reply)
+          return route.fulfill({ contentType: 'text/event-stream', body: reply.stream });
+        return route.fulfill({ status: reply.status, json: reply.json });
       });
       let snapshotReads = 0;
       await page.route('**/api/event-gateway/**/activity/stream', (route) => {
