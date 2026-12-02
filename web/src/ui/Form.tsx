@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ComponentPropsWithoutRef } from 'react';
-import { focusElement } from './focus/focusElement';
+import { isFocusAvailable } from './plate';
 
 export interface FormProps extends ComponentPropsWithoutRef<'form'> {
   /** Pass the submit count after validation fails and fields have rendered their errors. */
@@ -13,8 +13,9 @@ export function Form({ invalidSubmit, ...props }: FormProps) {
     if (!invalidSubmit || !element.current) return;
     const fields = element.current.querySelectorAll<HTMLElement>('[aria-invalid="true"]');
     for (const field of fields) {
-      if (field.closest('[aria-hidden="true"], [aria-disabled="true"]')) continue;
-      focusElement(field);
+      if (!isFocusAvailable(field) || field.closest('[aria-hidden="true"], [aria-disabled="true"]'))
+        continue;
+      field.focus();
       if (field.ownerDocument.activeElement === field) break;
     }
   }, [invalidSubmit]);
