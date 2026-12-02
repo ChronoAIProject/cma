@@ -239,6 +239,7 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
     ] {
         let fixture = ScopedDeleteFixture::new().await;
         let h = &fixture.harness;
+        h.store.install_sandbox_admission_routing_fixture().unwrap();
         let source = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         let mut parent = source
             .store
