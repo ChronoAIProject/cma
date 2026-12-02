@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { signInPath } from '../auth/nyxid';
 import {
   navigateToServiceAuthorization,
@@ -29,6 +30,7 @@ function AuthorizationAction({ agentId, owner }: AuthorizationProps) {
         'skill_catalog',
       ),
   });
+  const redirected = useRef(false);
   const pendingLabel = 'Opening authorization…';
   const failure = 'Ornn authorization could not start.';
   const action = useAsyncAction({
@@ -37,9 +39,11 @@ function AuthorizationAction({ agentId, owner }: AuthorizationProps) {
     unknownMessage: failure,
     reportUnexpectedError,
     async execute() {
+      if (redirected.current) return { kind: 'succeeded', message: pendingLabel };
       try {
         const destination = await run(undefined);
         navigateToServiceAuthorization(window, destination);
+        redirected.current = true;
         return { kind: 'succeeded', message: pendingLabel };
       } catch (error) {
         if (!(error instanceof DOMException && error.name === 'AbortError'))
