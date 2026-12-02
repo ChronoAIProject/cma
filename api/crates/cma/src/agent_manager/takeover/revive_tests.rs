@@ -125,6 +125,9 @@ fn idle_reopen_matches_the_admitted_boot_and_current_home() {
     assert_eq!(target.epoch, ctx.owner_epoch);
     assert_eq!(target.runtime.boot_id, ORIGINAL_BOOT);
     assert_eq!(target.runtime.home_identity, receipt.proof.home_identity);
+    let mut earlier = receipt.clone();
+    earlier.accepted.operation_id = "earlier-idle-reopen".into();
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &earlier).is_none());
     receipt.proof.observed_boot = REPLACEMENT_BOOT.into();
     assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
     parent.runtime = None;

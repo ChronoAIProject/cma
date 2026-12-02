@@ -9,7 +9,7 @@ use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-        store::{SandboxStore, SandboxStoreError},
+        store::SandboxStoreError,
         Sandbox,
     },
     sandbox_shard_id,
@@ -93,25 +93,11 @@ impl MongoOperationGrant {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<ReceiverTarget>, SandboxStoreError> {
-        let Some(receipt) = self.store.retained_reopen_receipt(&ctx.sandbox_id).await? else {
-            return Ok(None);
-        };
-        let Some(parent) = self.store.get_sandbox(&ctx.sandbox_id).await? else {
-            return Ok(None);
-        };
-        let target = ReceiverTarget::idle_reopen(ctx, &parent, &receipt);
-        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
-        if target.is_none()
-            || self
-                .store
-                .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
-                .await?
-                .as_ref()
-                != Some(ctx)
-        {
-            return Ok(None);
-        }
-        Ok(target)
+        Ok(self
+            .store
+            .read_admitted_idle_reopen(ctx)
+            .await?
+            .and_then(|(parent, receipt)| ReceiverTarget::idle_reopen(ctx, &parent, &receipt)))
     }
 
     async fn observe_image_update(
