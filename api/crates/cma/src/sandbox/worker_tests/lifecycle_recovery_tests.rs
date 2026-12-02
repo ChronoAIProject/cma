@@ -1,6 +1,6 @@
 use super::*;
 
-use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorkspaceStore, WorktreeStore};
 use layer2_core::sandbox::{
     Agent, AgentEffect, AgentLogKind, AgentStatus, AgentWorkReceipt, FirstMessageRecord, Worktree,
     WorktreeStatus,
@@ -32,8 +32,8 @@ async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversati
         .save_sandbox(revision, active.clone())
         .await
         .unwrap();
-    let first = prepare_agent(&harness, &active, now, 1).await;
-    let second = prepare_agent(&harness, &active, now, 2).await;
+    let first = prepare_replay_agent(&harness, &active, now, 1).await;
+    let second = prepare_replay_agent(&harness, &active, now, 2).await;
     let original = harness
         .backend
         .snapshot(&RuntimeHandle(
@@ -140,8 +140,8 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
-    let live = prepare_agent(&harness, &active, now, 1).await;
-    let stopped = prepare_agent(&harness, &active, now, 2).await;
+    let live = prepare_replay_agent(&harness, &active, now, 1).await;
+    let stopped = prepare_replay_agent(&harness, &active, now, 2).await;
     let pause_at = now + Duration::from_secs(1);
     harness
         .store
@@ -261,6 +261,15 @@ pub(super) async fn prepare_agent(
     prepare_agent_with_conversation(harness, sandbox, now, number, None, None).await
 }
 
+async fn prepare_replay_agent(
+    harness: &Harness,
+    sandbox: &Sandbox,
+    now: SystemTime,
+    number: u64,
+) -> Agent {
+    prepare_agent_fixture(harness, sandbox, now, number, None, None, true).await
+}
+
 pub(super) async fn prepare_agent_with_conversation(
     harness: &Harness,
     sandbox: &Sandbox,
@@ -268,6 +277,18 @@ pub(super) async fn prepare_agent_with_conversation(
     number: u64,
     conversation: Option<String>,
     settings: Option<layer2_core::sandbox::AgentSettings>,
+) -> Agent {
+    prepare_agent_fixture(harness, sandbox, now, number, conversation, settings, false).await
+}
+
+async fn prepare_agent_fixture(
+    harness: &Harness,
+    sandbox: &Sandbox,
+    now: SystemTime,
+    number: u64,
+    conversation: Option<String>,
+    settings: Option<layer2_core::sandbox::AgentSettings>,
+    persist_workspace: bool,
 ) -> Agent {
     let mut agent = lifecycle_queue_tests::ready_agent(sandbox, now);
     agent.conversation.settings = settings;
@@ -343,7 +364,7 @@ pub(super) async fn prepare_agent_with_conversation(
     let payload = render_open_agent_plan(
         &home,
         WorktreeTarget {
-            workspace: workspace.name,
+            workspace: workspace.name.clone(),
             name: worktree.name.clone(),
         },
         worktree.base_commit.clone(),
@@ -391,6 +412,18 @@ pub(super) async fn prepare_agent_with_conversation(
     agent.conversation.conversation_id = Some(native_conversation);
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 2;
+    if persist_workspace {
+        let mut row = workspace_for(&agent, now);
+        row.name.clone_from(&workspace.name);
+        row.path = workspace.path;
+        row.resolved_commit = Some(worktree.base_commit.clone());
+        row.profile.content.name.clone_from(&row.name);
+        row.profile.content.location = WorkspaceLocation::Directory {
+            name: row.name.clone(),
+        };
+        row.profile.digest = layer2_core::profiles::content_digest(&row.profile.content).unwrap();
+        harness.store.create_workspace(row).await.unwrap();
+    }
     harness.store.create_worktree(worktree).await.unwrap();
     harness.store.create_agent(agent.clone()).await.unwrap();
     for kind in [
