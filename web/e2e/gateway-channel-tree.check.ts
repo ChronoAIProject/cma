@@ -18,11 +18,15 @@ for (const width of [390, 1600]) {
       await boundary.route(page, baseURL!);
       await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
       const unexpected: string[] = [];
-      await page.route('**/api/event-gateway/**', (route) => {
+      await page.route('**/api/event-gateway/**', async (route) => {
         const { pathname } = new URL(route.request().url());
         const method = route.request().method();
         if (method === 'GET') {
-          if (pathname.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+          if (pathname.endsWith('/auth/session')) {
+            // Exercise the transition from the loading shell to the ready Gateway.
+            await new Promise<void>((resolve) => setTimeout(resolve, 1500));
+            return route.fulfill({ json: gatewaySession });
+          }
           if (pathname.endsWith('/v1/channels'))
             return route.fulfill({
               json: { items: [teamChannel, reviewChannel], next_cursor: null },
@@ -41,6 +45,13 @@ for (const width of [390, 1600]) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), scheme);
       await page.goto('/event-gateway');
+      await expect(page.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
+      // On mobile the populated tree is mounted inside the closed drawer.
+      await expect(
+        page
+          .getByRole('tree', { name: 'Channels', exact: true, includeHidden: true })
+          .getByRole('treeitem', { includeHidden: true }),
+      ).toHaveCount(2);
       const toggle = page.getByRole('button', { name: 'Show navigation', exact: true });
       if (width === 390) await toggle.press('Enter');
       const tree = page.getByRole('tree', { name: 'Channels', exact: true });
