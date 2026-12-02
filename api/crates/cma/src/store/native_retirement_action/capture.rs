@@ -432,6 +432,8 @@ pub(super) async fn close_agents(
                         op_fence: fence,
                     },
                     CommandCutoff { event_cursor, at },
+                    &next,
+                    lease,
                 )
                 .await?;
         }
