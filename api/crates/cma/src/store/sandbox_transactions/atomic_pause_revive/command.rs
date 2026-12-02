@@ -188,7 +188,7 @@ impl MongoSandboxStore {
                     })
                     .to_string();
             Some(
-                self.retained_successor(&row, kind, &operation_id, &member)
+                self.retained_successor(&row, kind, &operation_id, &member, None)
                     .await?,
             )
         } else {

@@ -26,6 +26,18 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .await
     }
 
+    async fn park_retained_policy_with_home(
+        &self,
+        handle: &RuntimeHandle,
+        previous: &ProviderSandboxRequest,
+        home: &crate::HomeVolumeAttachment,
+        admission: &crate::RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<()> {
+        crate::hosted::retained_startup_policy::require(self.for_handle(handle)?)?
+            .park_retained_policy_with_home(handle, previous, home, admission)
+            .await
+    }
+
     async fn verify_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,
