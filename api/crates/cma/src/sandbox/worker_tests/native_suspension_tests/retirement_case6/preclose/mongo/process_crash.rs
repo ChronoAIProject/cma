@@ -101,7 +101,7 @@ async fn retirement_capture_survives_manager_process_loss() {
     Box::pin(exercise(test, true)).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn both_manager_drain_policies_join_capture_before_releasing_ownership() {
     let client = Client::with_uri_str(mongo_uri()).await.unwrap();
@@ -110,7 +110,7 @@ async fn both_manager_drain_policies_join_capture_before_releasing_ownership() {
         MaintenancePolicy::ContainFailures,
     ] {
         let database = client.database(&format!("b5b_drain_{}", uuid::Uuid::new_v4().simple()));
-        let tasks = crate::agent_lifecycle::LifecycleDrain::completing(1);
+        let tasks = crate::agent_lifecycle::LifecycleDrain::fixture(1);
         let (_, manager) = register_manager(
             &database,
             "fixture-draining-member",
@@ -121,8 +121,19 @@ async fn both_manager_drain_policies_join_capture_before_releasing_ownership() {
         .await;
         let child = AgentId("fixture-owned-agent".into());
         manager.coordinator.acquire(&child).await.unwrap().unwrap();
+        let (entered, started) = tokio::sync::oneshot::channel();
         let (release, wait) = tokio::sync::oneshot::channel();
-        assert!(tasks.spawn_fixture(async move { wait.await.unwrap() }));
+        assert!(tasks.spawn_fixture(async move {
+            // A started blocking call keeps its join even after cancellation.
+            tokio::task::block_in_place(|| {
+                entered.send(()).unwrap();
+                wait.blocking_recv().unwrap();
+            });
+        }));
+        timeout(Duration::from_secs(3), started)
+            .await
+            .unwrap()
+            .unwrap();
         let draining = tokio::spawn({
             let manager = manager.clone();
             async move { manager.drain().await }

@@ -331,7 +331,8 @@ fn expired_and_draining_members_own_no_buckets() {
     assert_eq!(view.valid_until(), now + Duration::from_millis(10));
     assert!((0..SHARD_BUCKET_COUNT).all(|bucket| view.owner_of(bucket) == Some(&live)));
     assert!(router.snapshot(view.valid_until()).is_none());
-    assert!(!router.is_local(&SandboxId("sbx-fixture".into()), now));
+    let bucket = sandbox_shard_id("sbx-fixture");
+    assert!(!view.my_assigned_buckets().contains(&bucket));
 }
 
 #[test]

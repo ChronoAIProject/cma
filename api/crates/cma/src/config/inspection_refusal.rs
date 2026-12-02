@@ -9,14 +9,7 @@ const MAX_WINDOW: Duration = Duration::from_secs(45 * 60);
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct InspectionRefusalControl {
     sandbox_id: SandboxId,
-    target: InspectionRefusalTarget,
     expires_at: SystemTime,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum InspectionRefusalTarget {
-    ProcessClose,
-    ConnectionPublication,
 }
 
 impl InspectionRefusalControl {
@@ -31,7 +24,7 @@ impl InspectionRefusalControl {
             return Ok(None);
         }
         Self::parse(&value, now).map(Some).ok_or_else(|| {
-            format!("{SETTING} requires one exact Sandbox ID, CloseProcess or PublishConnection, and a Unix expiry no more than 45 minutes ahead")
+            format!("{SETTING} requires one exact Sandbox ID, CloseProcess, and a Unix expiry no more than 45 minutes ahead")
         })
     }
 
@@ -45,40 +38,19 @@ impl InspectionRefusalControl {
         {
             return None;
         }
-        let (target, expires_at) = rest.split_once(':')?;
-        let target = match target {
-            "CloseProcess" => InspectionRefusalTarget::ProcessClose,
-            "PublishConnection" => InspectionRefusalTarget::ConnectionPublication,
-            _ => return None,
-        };
+        let expires_at = rest.strip_prefix("CloseProcess:")?;
         let expires_at = UNIX_EPOCH.checked_add(Duration::from_secs(expires_at.parse().ok()?))?;
         if expires_at > now.checked_add(MAX_WINDOW)? {
             return None;
         }
         Some(Self {
             sandbox_id: SandboxId(sandbox_id.into()),
-            target,
             expires_at,
         })
     }
 
     pub(crate) fn process_close_expiry(&self, sandbox_id: &SandboxId) -> Option<SystemTime> {
-        self.expiry_for_target(sandbox_id, InspectionRefusalTarget::ProcessClose)
-    }
-
-    pub(crate) fn connection_publication_expiry(
-        &self,
-        sandbox_id: &SandboxId,
-    ) -> Option<SystemTime> {
-        self.expiry_for_target(sandbox_id, InspectionRefusalTarget::ConnectionPublication)
-    }
-
-    fn expiry_for_target(
-        &self,
-        sandbox_id: &SandboxId,
-        target: InspectionRefusalTarget,
-    ) -> Option<SystemTime> {
-        (&self.sandbox_id == sandbox_id && self.target == target).then_some(self.expires_at)
+        (&self.sandbox_id == sandbox_id).then_some(self.expires_at)
     }
 }
 
