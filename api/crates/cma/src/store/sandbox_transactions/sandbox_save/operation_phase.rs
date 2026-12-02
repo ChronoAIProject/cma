@@ -27,7 +27,25 @@ enum PhaseWrite<T> {
     Unknown {
         session: ClientSession,
         error: mongodb::error::Error,
+        applied: T,
     },
+}
+
+struct RollbackMarker {
+    cause: RollbackCause,
+    failure: Option<bson::Bson>,
+}
+
+impl RollbackMarker {
+    fn qualify(self, phase: Document) -> Result<Document, SandboxStoreError> {
+        let Some(failure) = self.failure else {
+            return Ok(phase);
+        };
+        Ok(doc! {"$and": [phase, {"$expr": {"$and": [
+            {"$eq": ["$op_rollback_cause", {"$literal": value(&self.cause)?}]},
+            {"$eq": ["$record.lifecycle.runtime_update.request.failure", {"$literal": failure}]},
+        ]}}]})
+    }
 }
 
 fn domain_error(error: ApplyError) -> SandboxStoreError {
@@ -133,7 +151,7 @@ impl MongoSandboxPhases<'_> {
         ctx: &OperationContext,
         session: &mut ClientSession,
         cause: Option<RollbackCause>,
-    ) -> Result<Confirmed<RollbackCause>, ApplyError> {
+    ) -> Result<Confirmed<RollbackMarker>, ApplyError> {
         let collection: &Collection<Document> = &self.store.sandboxes;
         match check_fence(collection, session, ctx.resource_id(), ctx.lease.op_fence)
             .await
@@ -163,7 +181,10 @@ impl MongoSandboxPhases<'_> {
                     .write_rollback_marker(ctx, session, rollback, persisted_cause, next)
                     .await;
             }
-            return Ok(Confirmed::Replayed(persisted_cause));
+            return Ok(Confirmed::Replayed(RollbackMarker {
+                cause: persisted_cause,
+                failure: None,
+            }));
         }
         let Some(cause) = cause else {
             return Ok(Confirmed::Superseded);
@@ -203,7 +224,7 @@ impl MongoSandboxPhases<'_> {
         mut predicate: Document,
         cause: RollbackCause,
         next: Option<Sandbox>,
-    ) -> Result<Confirmed<RollbackCause>, ApplyError> {
+    ) -> Result<Confirmed<RollbackMarker>, ApplyError> {
         let mut fields = match &next {
             Some(sandbox) => {
                 predicate.insert(
@@ -235,9 +256,19 @@ impl MongoSandboxPhases<'_> {
             )
             .await?;
         }
+        let receipt = RollbackMarker {
+            cause,
+            failure: next
+                .as_ref()
+                .and_then(Sandbox::runtime_update_request)
+                .and_then(|request| request.failure.as_ref())
+                .map(value)
+                .transpose()
+                .map_err(ApplyError::Domain)?,
+        };
         Ok(match result {
-            Confirmed::Applied(()) => Confirmed::Applied(cause),
-            Confirmed::Replayed(()) => Confirmed::Replayed(cause),
+            Confirmed::Applied(()) => Confirmed::Applied(receipt),
+            Confirmed::Replayed(()) => Confirmed::Replayed(receipt),
             Confirmed::StaleFence => Confirmed::StaleFence,
             Confirmed::Superseded => Confirmed::Superseded,
         })
@@ -342,7 +373,7 @@ impl MongoSandboxPhases<'_> {
                 Err(error) => return Err(unavailable(error)),
             }
             let applied = match write(self, ctx, &mut session).await {
-                Ok(applied @ Confirmed::Applied(_)) => applied,
+                Ok(Confirmed::Applied(applied)) => applied,
                 Ok(refusal) => {
                     session.abort_guarded().await.map_err(unavailable)?;
                     return Ok(PhaseWrite::Known(refusal));
@@ -358,8 +389,16 @@ impl MongoSandboxPhases<'_> {
                 }
             };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(PhaseWrite::Known(applied)),
-                CommitOutcome::Unknown(error) => return Ok(PhaseWrite::Unknown { session, error }),
+                CommitOutcome::Committed => {
+                    return Ok(PhaseWrite::Known(Confirmed::Applied(applied)))
+                }
+                CommitOutcome::Unknown(error) => {
+                    return Ok(PhaseWrite::Unknown {
+                        session,
+                        error,
+                        applied,
+                    })
+                }
                 CommitOutcome::Retry(error) => last_error = Some(error),
                 CommitOutcome::Failed(error) => return Err(unavailable(error)),
             }
@@ -383,15 +422,22 @@ impl TimeoutPersistence for MongoSandboxPhases<'_> {
             })
             .await?
         {
-            PhaseWrite::Known(result) => Ok(result),
-            PhaseWrite::Unknown { session, error } => {
+            PhaseWrite::Known(result) => Ok(match result {
+                Confirmed::Applied(marker) => Confirmed::Applied(marker.cause),
+                Confirmed::Replayed(marker) => Confirmed::Replayed(marker.cause),
+                Confirmed::StaleFence => Confirmed::StaleFence,
+                Confirmed::Superseded => Confirmed::Superseded,
+            }),
+            PhaseWrite::Unknown {
+                session,
+                error,
+                applied,
+            } => {
+                let predicate =
+                    applied.qualify(self.filters(ctx, OpExecPhase::FencingRollback, true)?)?;
                 let row = self
                     .store
-                    .read_sandbox_operation_commit(
-                        &session,
-                        self.filters(ctx, OpExecPhase::FencingRollback, true)?,
-                        error,
-                    )
+                    .read_sandbox_operation_commit(&session, predicate, error)
                     .await?;
                 Ok(Confirmed::Replayed(Self::cause(&row)?))
             }
@@ -423,7 +469,7 @@ impl TimeoutPersistence for MongoSandboxPhases<'_> {
             .await?
         {
             PhaseWrite::Known(result) => Ok(result),
-            PhaseWrite::Unknown { session, error } => {
+            PhaseWrite::Unknown { session, error, .. } => {
                 let mut predicate = self.filters(&next, OpExecPhase::Executing, true)?;
                 predicate.insert(RETRY_AT, ready_at_ms);
                 self.store
