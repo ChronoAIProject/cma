@@ -282,11 +282,12 @@ pub fn apply_sandbox_runtime_loss(
             .as_ref()
             .is_some_and(|home| home.native_pool.is_some())
     {
-        sandbox.lifecycle.runtime_generation_high_water = sandbox
-            .lifecycle
-            .runtime_generation_high_water
-            .checked_add(1)
-            .ok_or_else(|| corrupt("runtime generation exhausted"))?;
+        sandbox.lifecycle.runtime_generation_high_water =
+            crate::sandbox::next_replacement_runtime_generation(
+                sandbox.lifecycle.runtime_generation_high_water,
+                &recovered,
+            )
+            .map_err(|error| corrupt(&error.to_string()))?;
     }
     if current.status != SandboxStatus::Retiring {
         sandbox.lifecycle.interruption = Some(super::super::SandboxInterruption {

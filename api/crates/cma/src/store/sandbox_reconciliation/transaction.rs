@@ -21,7 +21,10 @@ use super::super::sandbox_mongo::{
     record_bson, signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 use super::super::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use super::agents::{load_agents, publish_agents, AgentPublications, RetiredStopReceipt};
+use super::agents::{
+    load_agents, native_revive_lease, prepare_revive_children, publish_agents, AgentPublications,
+    RetiredStopReceipt,
+};
 use super::telemetry::measure;
 use crate::store::sandbox_controls::atomic_pause_revive::{
     retained_command_epoch, retained_revive_fields, RETAINED_OPERATION_RESET_FIELDS,
@@ -158,7 +161,7 @@ pub(super) async fn apply(
         .map(|(agent, source)| (agent.clone(), source.through()))
         .collect::<Vec<_>>();
     validate_retirement_children(&current, &evidence, retirement)?;
-    let mutation = match apply_sandbox_runtime_loss(&current, &evidence, request)
+    let mut mutation = match apply_sandbox_runtime_loss(&current, &evidence, request)
         .map_err(ApplyError::Domain)?
     {
         SandboxRuntimeLossApplication::Complete(outcome) => {
@@ -166,6 +169,7 @@ pub(super) async fn apply(
         }
         SandboxRuntimeLossApplication::Persist(mutation) => mutation,
     };
+    prepare_revive_children(&mut mutation, &evidence, request)?;
     let published = measure(
         "agent_writes",
         publish_agents(store, &current, rows, &mutation.agents, request, session),
@@ -229,12 +233,7 @@ async fn persist_sandbox(
                 "image": image,
             });
         }
-        if let Some(lease) = mutation.sandbox.in_flight_operation().filter(|lease| {
-            lease.op_kind == MajorOpKind::ReviveSandbox
-                && request.retain_runtime
-                && mutation.sandbox.lifecycle.suspended_runtime.is_some()
-                && mutation.sandbox.lifecycle.home.as_ref().is_some_and(|home| home.native_pool.is_some())
-        }) {
+        if let Some(lease) = native_revive_lease(&mutation.sandbox, request) {
             let epoch = retained_command_epoch(row, current).map_err(admission_error)?;
             let mut admission = retained_revive_fields(row, current, &mutation.sandbox, lease, epoch).map_err(admission_error)?;
             admission.insert("op_lease", record_bson(lease).map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?);
@@ -325,73 +324,7 @@ fn admission_error(error: crate::store::sandbox_transactions::ApplyError) -> App
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use layer2_core::sandbox::store::{SandboxReconciliationStore, SandboxStore};
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn native_runtime_loss_publishes_discoverable_revive_authority() {
-        let (client, database, store) =
-            crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
-        let active = MongoSandboxStore::retained_pause_fixture_sandbox();
-        store.create_sandbox(active.clone()).await.unwrap();
-        let source = active.runtime.as_ref().unwrap();
-        let request = SandboxRuntimeLossRequest {
-            sandbox_id: active.id.clone(),
-            expected_revision: active.revision,
-            expected_runtime: active.runtime.clone(),
-            native_retirement_finality: false,
-            retain_runtime: true,
-            interruption_cause: Default::default(),
-            observed_at: layer2_core::now_rfc3339(),
-        };
-        assert_eq!(
-            store.recover_runtime_loss(request).await.unwrap(),
-            SandboxRuntimeLossOutcome::RecoveryScheduled
-        );
-        let recovered = store.get_sandbox(&active.id).await.unwrap().unwrap();
-        let ctx = store
-            .read_admitted_sandbox_operation(
-                &active.id,
-                layer2_core::sandbox_shard_id(active.id.as_str()),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(Some(&ctx.lease), recovered.in_flight_operation());
-        assert_eq!(ctx.lease.op_kind, MajorOpKind::ReviveSandbox);
-        assert_eq!(
-            ctx.runtime_generation,
-            source.provision_generation.unwrap() + 1
-        );
-        assert_eq!(
-            ctx.runtime_generation,
-            recovered.lifecycle.runtime_generation_high_water
-        );
-        assert_eq!(ctx.owner_epoch, 1);
-        assert_eq!(ctx.attempt, 0);
-        assert_eq!(
-            store.read_revive_unlaunched_source(&ctx).await.unwrap(),
-            Some(recovered.clone())
-        );
-        let inputs = store
-            .read_retained_revive_inputs(&ctx)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(inputs.sandbox, recovered);
-        assert_eq!(inputs.lease, ctx.lease);
-        assert_eq!(inputs.sandbox.retained_runtime_binding(), Some(source));
-        assert_eq!(inputs.sandbox.lifecycle.home, active.lifecycle.home);
-        assert_eq!(
-            inputs.sandbox.lifecycle.checkpoints,
-            active.lifecycle.checkpoints
-        );
-        assert!(inputs.slots.is_empty());
-        client.database(&database).drop().await.unwrap();
-    }
-}
+mod tests;
 
 impl MongoSandboxStore {
     pub(crate) async fn guarded_recovery_replacement(

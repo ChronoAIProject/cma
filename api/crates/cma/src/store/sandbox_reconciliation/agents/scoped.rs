@@ -80,6 +80,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         None => (change.agent.clone(), None, None),
     };
     let mut fields = agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
+    super::stage_initial_revive_child(current, &next_agent, &mut filter, &mut fields)?;
     let retired_stop = super::settle_retired_stop(current, &next_agent, &mut filter, &mut fields)?;
     if let Some(extra_fields) = extra_fields {
         fields.extend(extra_fields);
