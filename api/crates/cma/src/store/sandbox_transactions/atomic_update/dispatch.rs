@@ -1,7 +1,7 @@
 use super::permits::{read_permit, read_rollback, validate_permit, ImageUpdateEffect};
 use super::{
     conflict, corrupt, guarded, read_sandbox, read_target, valid_digest, ApplyError,
-    ImageUpdateTarget,
+    ImageUpdateRollback, ImageUpdateTarget,
 };
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
@@ -135,6 +135,52 @@ impl MongoSandboxStore {
         .map_err(store_error)?;
         validate_receiver(ctx, &sandbox, &target, generation, &dispatch).map_err(store_error)?;
         Ok(Some(dispatch))
+    }
+
+    /// The stored absence of a launch permit is useful only alongside a fresh
+    /// provider observation of the stopped native member.
+    pub(crate) async fn read_image_update_unlaunched_source(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<(Sandbox, ImageUpdateTarget, Option<ImageUpdateRollback>)>, SandboxStoreError>
+    {
+        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+            return Ok(None);
+        }
+        let (effect, dispatch) = match ctx.lease.phase {
+            OpExecPhase::Executing => (ImageUpdateEffect::StartTarget, TARGET_DISPATCH),
+            OpExecPhase::FencingRollback => (ImageUpdateEffect::StartAnchor, ANCHOR_DISPATCH),
+        };
+        let phase = sandbox_phase_filter("rotating", ctx, ctx.lease.phase, true)?;
+        let permit = effect.field();
+        let mut filter = doc! {
+            "$and": [phase, {permit: {"$exists": false}, dispatch: {"$exists": false}}],
+        };
+        if ctx.lease.phase == OpExecPhase::Executing {
+            filter.insert(
+                "$expr",
+                doc! {"$lt": [{"$toLong": "$$NOW"}, ctx.lease.deadline_at_ms]},
+            );
+        }
+        let Some(row) = self
+            .sandboxes
+            .find_one(filter)
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(None);
+        };
+        let target = read_target(&row, ctx)?;
+        let rollback = read_rollback(&row, &target).map_err(store_error)?;
+        if ctx.lease.phase == OpExecPhase::FencingRollback
+            && rollback.is_none()
+            && (row.contains_key(ImageUpdateEffect::StartTarget.field())
+                || row.contains_key(TARGET_DISPATCH))
+        {
+            return Ok(None);
+        }
+        Ok(Some((read_sandbox(&row)?, target, rollback)))
     }
 
     pub(crate) async fn read_image_update_participants(
