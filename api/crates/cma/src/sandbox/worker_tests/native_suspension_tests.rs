@@ -18,6 +18,7 @@ mod reserved_recovery_tests;
 mod retained_reopen_tests;
 mod retire_action_matrix_tests;
 mod retirement_case6;
+pub(super) use retirement_case6::faults::RecordingRetirementProvider;
 #[path = "native_suspension_tests/binding_authority_transport.rs"]
 mod transport;
 pub(crate) use retirement_case6::exercise_native_retirement_finality;
@@ -193,111 +194,8 @@ impl Fixture {
     }
 }
 
-#[tokio::test]
-async fn native_pause_resume_survives_lost_responses_and_each_control_plane_restart() {
-    let mut fixture = Fixture::new().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
-    let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
-        .await;
-    fixture.harness.adapter = fixture.adapter(&runtime_image());
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        fixture.harness.adapter.as_ref(),
-        &active,
-        "test",
-    )
-    .await
-    .unwrap();
-    let first = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
-    let second = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 2).await;
-    let original = fixture.backend.snapshot().await;
-    fixture.backend.lose_suspend.store(true, Ordering::SeqCst);
-    let paused = fixture.pause(&active, &mut now).await;
-    assert!(paused.runtime.is_none());
-    assert_eq!(
-        paused.lifecycle.suspended_runtime.as_deref(),
-        active.runtime.as_ref()
-    );
-    assert_eq!(paused.lifecycle.home, active.lifecycle.home);
-    assert!(paused.lifecycle.checkpoints.latest.is_none());
-    fixture.backend.lose_resume.store(true, Ordering::SeqCst);
-    fixture
-        .harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            paused.id.clone(),
-            paused.owner.clone(),
-            rfc3339_at(now),
-            SandboxReviveCause::ExplicitRequest,
-        ))
-        .await
-        .unwrap();
-    let resumed = fixture
-        .drive(
-            &paused.id,
-            &mut now,
-            SandboxStatus::Active,
-            "cma-runtime:changed-default",
-        )
-        .await;
-    let previous = active.runtime.unwrap();
-    let current = resumed.runtime.unwrap();
-    assert_eq!(current.runtime_id, previous.runtime_id);
-    assert_eq!(current.runtime_version, previous.runtime_version);
-    assert!(current.provision_generation > previous.provision_generation);
-    assert_ne!(current.boot_id, previous.boot_id);
-    assert!(resumed.lifecycle.suspended_runtime.is_none());
-    assert_eq!(resumed.lifecycle.home, paused.lifecycle.home);
-    let restored = fixture.backend.snapshot().await;
-    assert_eq!(restored.workspaces, original.workspaces);
-    assert_eq!(restored.worktrees, original.worktrees);
-    assert_eq!(restored.homes, original.homes);
-    for before in [first, second] {
-        let after = fixture
-            .harness
-            .store
-            .get_agent(&before.id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(after.status, AgentStatus::Ready);
-        assert_eq!(
-            after.conversation.conversation_id,
-            before.conversation.conversation_id
-        );
-        assert!(after.conversation.runtime_generation > before.conversation.runtime_generation);
-    }
-    let calls = fixture.backend.calls.snapshot();
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|action| action.as_str() == "create")
-            .count(),
-        1
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|action| action.as_str() == "suspend")
-            .count(),
-        1
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|action| action.as_str() == "resume")
-            .count(),
-        1
-    );
-    assert!(calls.contains(&"resume-replay".into()));
-    assert!(!calls.contains(&"delete-retained".into()));
-}
+#[path = "native_suspension_tests/fenced_pause_revive.rs"]
+mod fenced_pause_revive;
 
 #[tokio::test]
 async fn deleting_a_paused_native_sandbox_removes_its_crd_before_releasing_the_home() {
