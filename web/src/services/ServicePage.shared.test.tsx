@@ -1,5 +1,5 @@
 import { act, fireEvent, screen } from '@testing-library/react';
-import { renderWithQueryClient as render } from '../test/query';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ServicePage } from './ServicePage';
 import type { Denied } from './client';
