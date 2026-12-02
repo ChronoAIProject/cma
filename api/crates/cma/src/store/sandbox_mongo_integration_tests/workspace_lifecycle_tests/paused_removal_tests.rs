@@ -352,10 +352,25 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
     store.create_workspace(sibling.clone()).await.unwrap();
     store.create_worktree(worktree.clone()).await.unwrap();
     store.create_agent(agent.clone()).await.unwrap();
+    // A materialized Worktree needs its original Open identity for offline purge.
+    store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"startup_open_payload": {
+                "rt_op_id": "c".repeat(64),
+                "resources": {"agent_id": agent.id.as_str(), "worktree": {
+                    "workspace": &removed.name, "name": &worktree.name,
+                }},
+            }}},
+        )
+        .await
+        .unwrap();
 
     let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    let at = rfc3339_at(SystemTime::now());
     let receipt = store
-        .begin_workspace_removal(&removed.id, &removed.owner, NOW.into())
+        .begin_workspace_removal(&removed.id, &removed.owner, at.clone())
         .await
         .unwrap();
     assert_eq!(receipt.status, WorkspaceStatus::Removed);
@@ -394,7 +409,7 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
     assert!(backend.requests().await.is_empty());
     assert_eq!(
         store
-            .begin_workspace_removal(&removed.id, &removed.owner, NOW.into())
+            .begin_workspace_removal(&removed.id, &removed.owner, at)
             .await
             .unwrap(),
         receipt
@@ -411,13 +426,17 @@ async fn c2_workspace_mid_remove_recreate_survives_tombstone() {
 
     let (client, name) = database("paused_removal_worker").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
     let mut parent = sandbox("sbx_mongo_paused_removal");
-    retain_test_home(&mut parent);
+    parent.lifecycle.home = Some(Box::new(
+        crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(&parent.id),
+    ));
+    parent.lifecycle.runtime_generation_high_water = 1;
     parent.runtime = Some(RuntimeBinding {
         boot_id: Some("a".repeat(32)),
         runtime_id: "fixture-original-runtime".into(),
-        runtime_version: "fixture-image".into(),
+        runtime_version: format!("fixture-image@sha256:{}", "a".repeat(64)),
         provision_generation: Some(1),
         bound_at: NOW.into(),
     });
@@ -446,7 +465,7 @@ async fn c2_workspace_mid_remove_recreate_survives_tombstone() {
 
     let mut paused = parent.clone();
     paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
+    paused.lifecycle.suspended_runtime = paused.runtime.take().map(Box::new);
     paused.work = SandboxWorkState::settled(at.clone());
     paused.revision += 1;
     store
@@ -468,6 +487,7 @@ async fn c2_workspace_mid_remove_recreate_survives_tombstone() {
             doc! {"$set": {
                 "op_lease": serialize_to_bson(&pause).unwrap(),
                 "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+                "owner_epoch": 1_i64,
             }},
         )
         .await
@@ -514,9 +534,13 @@ async fn c2_workspace_mid_remove_recreate_survives_tombstone() {
     );
 
     let current = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(current.status, SandboxStatus::Reviving);
+    let revive = current.in_flight_operation().unwrap();
+    assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
+    assert!(revive.op_fence > pause.op_fence);
     let authority = TombstoneParent {
         sandbox: &current,
-        op_fence: pause.op_fence,
+        op_fence: revive.op_fence,
     };
     let mut tx = client.start_session().await.unwrap();
     start_transaction(&mut tx).await.unwrap();

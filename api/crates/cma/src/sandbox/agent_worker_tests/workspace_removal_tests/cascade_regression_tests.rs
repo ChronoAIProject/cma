@@ -93,9 +93,13 @@ async fn active_workspace_removal_stops_and_deletes_a_paused_agent() {
 #[tokio::test]
 async fn paused_workspace_removal_refuses_a_parent_without_pause_custody() {
     let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    let workspace = &harness.workspace;
     let child = harness.admit("unproved-offline-removal", Vec::new()).await;
     let store = &harness.store;
+    let workspace = store
+        .get_workspace(&harness.workspace.id)
+        .await
+        .unwrap()
+        .unwrap();
     let mut parent = store
         .get_sandbox(&workspace.sandbox_id)
         .await
@@ -121,7 +125,7 @@ async fn paused_workspace_removal_refuses_a_parent_without_pause_custody() {
     );
     assert_eq!(
         store.get_workspace(&workspace.id).await.unwrap().as_ref(),
-        Some(workspace)
+        Some(&workspace)
     );
     assert_eq!(harness.stored(&child.id).await, child);
     assert_eq!(
