@@ -389,6 +389,14 @@ fn read_isolation_record(path: &Path) -> Result<Option<StageIsolation>> {
     }
 }
 
+fn remove_record(path: &Path) -> Result<()> {
+    match crate::fs_durability::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io(error)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,13 +424,5 @@ mod tests {
         assert_eq!(restored.original_digest, record.original_digest);
         assert!(!restored.reclaim && !restored.isolated);
         fs::remove_dir_all(directory).unwrap();
-    }
-}
-
-fn remove_record(path: &Path) -> Result<()> {
-    match crate::fs_durability::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(io(error)),
     }
 }
