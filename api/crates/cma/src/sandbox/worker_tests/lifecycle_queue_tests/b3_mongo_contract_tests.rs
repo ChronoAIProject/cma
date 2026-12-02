@@ -7,6 +7,8 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 #[path = "provider_replay_tests.rs"]
 mod provider_replay_tests;
+#[path = "ready_settlement_tests.rs"]
+mod ready_settlement_tests;
 
 pub(in crate::sandbox::worker_tests) async fn retained_worker(
     store: Arc<MongoSandboxStore>,
@@ -1739,7 +1741,17 @@ async fn verify_mixed_reopen(failed_index: usize) {
         doc! {"$set": {"agent_message_checkpoint": mongodb::bson::serialize_to_document(&checkpoint).unwrap()}},
     ).await.unwrap();
     assert_eq!(saved.matched_count, 1);
+    let mut child_leases = std::collections::BTreeMap::new();
     for agent in &agents {
+        let row = agent_rows
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        child_leases.insert(
+            agent.id.clone(),
+            row.get_document("op_lease").unwrap().clone(),
+        );
         let prior_attachment = doc! {
             "version": 1_i64,
             "runtime_id": &reviving.retained_runtime_binding().unwrap().runtime_id,
@@ -1901,7 +1913,10 @@ async fn verify_mixed_reopen(failed_index: usize) {
             .unwrap();
         let status = if &original.id == bad {
             assert!(!authority.contains_key("runtime_attachment"));
-            assert_eq!(published.failure.unwrap().class, "conversation_unavailable");
+            assert_eq!(
+                published.failure.as_ref().unwrap().class,
+                "conversation_unavailable"
+            );
             assert_eq!(
                 published.conversation.runtime_generation,
                 original.conversation.runtime_generation
@@ -1930,6 +1945,14 @@ async fn verify_mixed_reopen(failed_index: usize) {
             );
             AgentStatus::Ready
         };
+        ready_settlement_tests::assert_retained_child_settlement(
+            &peer,
+            &agent_rows,
+            &published,
+            &authority,
+            &child_leases[&original.id],
+        )
+        .await;
         assert_eq!(published.status, status);
         assert_eq!(
             published.conversation.conversation_id,
