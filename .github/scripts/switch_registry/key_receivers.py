@@ -19,6 +19,7 @@ from .key_types import (
     option,
     result,
     sequence_element,
+    standard_iterator,
     standard_result,
 )
 from .source_index import ancestry, text
@@ -194,7 +195,7 @@ class KeyReceivers:
         if (
             not paths
             and len(parts) == 1
-            and parts[0] in PRELUDE | {"Iterator", "IntoIterator"}
+            and parts[0] in PRELUDE | {"IntoIterator"}
             and not self.unresolved_import(path, node, parts[0])
         ):
             return RustType(parts[0], parameters)
@@ -349,7 +350,13 @@ class KeyReceivers:
             elif value is not None:
                 inferred = self.infer(path, value)
                 if declaration.type == "for_expression":
-                    inferred = sequence_element(inferred)
+                    # The associated type describes the loop binding. It
+                    # does not prove the implementation of iteration.
+                    inferred = (
+                        inferred.parameter()
+                        if inferred and inferred.name == "IntoIterator"
+                        else sequence_element(inferred)
+                    )
             else:
                 inferred = self.closure_parameter(path, declaration)
             return pattern_binding(pattern, name, inferred)
@@ -405,9 +412,7 @@ class KeyReceivers:
             if target == ("std", "env", "var"):
                 return result(STRING)
             if target == ("std", "env", "vars_os"):
-                return RustType(
-                    "Iterator", (RustType("tuple", (OS_STRING, OS_STRING)),)
-                )
+                return standard_iterator(RustType("tuple", (OS_STRING, OS_STRING)))
             if target == ("std", "collections", "BTreeMap", "new"):
                 return RustType("BTreeMap")
             return self.return_type(self.index.items.get(target, ()))

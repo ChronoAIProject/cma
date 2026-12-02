@@ -30,11 +30,13 @@ STANDARD_PATHS = {
     ("std", "result", "Result"): "Result",
     ("core", "result", "Result"): "Result",
     ("std", "collections", "BTreeMap"): "BTreeMap",
-    ("std", "iter", "Iterator"): "Iterator",
-    ("core", "iter", "Iterator"): "Iterator",
     ("std", "iter", "IntoIterator"): "IntoIterator",
     ("core", "iter", "IntoIterator"): "IntoIterator",
 }
+
+COLLECTIONS = {"array", "BTreeMap", "Option", "Result"}
+STANDARD_ITERATOR = "standard_iterator"
+PROVEN_ITERABLES = COLLECTIONS | {STANDARD_ITERATOR, "json_stream"}
 
 
 def option(value):
@@ -45,19 +47,17 @@ def result(value, error=None):
     return RustType("Result", (value, error))
 
 
+def standard_iterator(element):
+    # Only expressions with known iteration dispatch can produce this type.
+    return RustType(STANDARD_ITERATOR, (element,))
+
+
 def sequence_element(value):
     if value is None:
         return None
     if value.name == "BTreeMap":
         return RustType("tuple", value.parameters)
-    if value.name in {
-        "array",
-        "Iterator",
-        "IntoIterator",
-        "Option",
-        "Result",
-        "json_stream",
-    }:
+    if value.name in PROVEN_ITERABLES:
         return value.parameter()
     return None
 
@@ -105,12 +105,12 @@ def standard_result(receiver, method, generic=None, output=None):
         if method == "concat" and element in {STR, STRING}:
             return STRING
         if method in {"contains", "iter"}:
-            return BOOL if method == "contains" else RustType("Iterator", (element,))
+            return BOOL if method == "contains" else standard_iterator(element)
     if name == "BTreeMap":
         if method in {"insert", "get", "remove"}:
             return option(receiver.parameter(1))
         if method == "into_values":
-            return RustType("Iterator", (receiver.parameter(1),))
+            return standard_iterator(receiver.parameter(1))
     if name in {"Option", "Result"}:
         if method in {"is_none", "is_some"} and name == "Option":
             return BOOL
@@ -132,19 +132,23 @@ def standard_result(receiver, method, generic=None, output=None):
                 return option(element)
             if method == "map_err":
                 return result(element, output)
-    if method == "into_iter" and name in {"array", "BTreeMap", "Option", "Result"}:
-        return RustType("Iterator", (sequence_element(receiver),))
-    if name == "Iterator":
+    if method == "into_iter" and name in COLLECTIONS:
+        return standard_iterator(sequence_element(receiver))
+    if name == STANDARD_ITERATOR:
         if method in {"map", "filter_map"}:
             if method == "filter_map":
                 output = (
                     output.parameter() if output and output.name == "Option" else None
                 )
-            return RustType("Iterator", (output,))
+            return standard_iterator(output)
         if method == "find":
             return option(element)
-        if method == "flatten":
-            return RustType("Iterator", (sequence_element(element),))
+        if (
+            method == "flatten"
+            and element is not None
+            and element.name in PROVEN_ITERABLES
+        ):
+            return standard_iterator(sequence_element(element))
         if method == "collect":
             return generic or RustType("collect_result", (element,))
     if name == "json_deserializer" and method == "into_iter" and generic == STRING:

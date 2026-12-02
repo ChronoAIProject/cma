@@ -454,3 +454,41 @@ impl<T> SelectKey for T {
             + consumer,
             "unresolved method in switch key source",
         )
+
+    def test_opaque_iterator_cannot_hide_key_source_in_next(self):
+        selector = "api/crates/demo/src/selector.rs"
+        source = """\
+pub struct Selector { emitted: bool }
+pub fn make() -> impl Iterator<Item = String> { Selector { emitted: false } }
+impl Iterator for Selector {
+    type Item = String;
+    fn next(&mut self) -> Option<String> {
+        if self.emitted { return None; }
+        self.emitted = true;
+        Some(["CMA_TEST_", "ENABLED"].concat())
+    }
+}
+"""
+        self.write(selector, source)
+        base = (self.root / self.entrypoint).read_text()
+        self.write(self.entrypoint, base + "\nmod selector;\n")
+        standard = 'Some(["CMA_TEST_", "ENABLED"]).into_iter().flatten()'
+        consumer = CONSUMER_SOURCE.replace(
+            "    lookup(",
+            f"    let selected = {standard}.collect::<String>();\n"
+            '    let selected_result = lookup(&selected).as_deref() == Some("true");\n'
+            "    lookup(",
+        ).replace(
+            "relay::receives(&mut lookup)",
+            "relay::receives(&mut lookup) || selected_result",
+        )
+        callback_fixture(self, self.entrypoint, consumer=consumer)
+        changed = source.replace('"CMA_TEST_", "ENABLED"', '"CMA_REVIEW_", "CAPTURE"')
+        factory = "super::selector::make()"
+        for receiver in (factory, f"Some({factory}).into_iter().flatten()"):
+            self.write(CONSUMER, consumer.replace(standard, receiver))
+            with self.subTest(receiver=receiver):
+                self.write(selector, source)
+                self.gate(1, "unresolved method in switch key source")
+                self.write(selector, changed)
+                self.gate(1, "unresolved method in switch key source")
