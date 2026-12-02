@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
-import { defaultSelection, sorts, statuses, type Range, type Selection } from './model';
+import {
+  defaultSelection,
+  sorts,
+  statuses,
+  type Range,
+  type Selection,
+} from '../usage/metrics/model';
 
 const ranges: readonly Range[] = ['1h', '24h', '7d', '30d', 'custom'];
 const fields = [

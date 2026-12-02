@@ -10,7 +10,7 @@ import { MetricsNotice } from './MetricsNotice';
 import { displayQuantity, type Metric, type MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
 import { invalidatesUsageReport, type MetricsFailure } from './failure';
-import { useOwnerAllocations } from './useOwnerAllocations';
+import { useOwnerAllocations } from '../../data/usage';
 import { allocationCoverage } from './allocationCoverage';
 import { AllocationCoverageNote } from './AllocationCoverageStatus';
 

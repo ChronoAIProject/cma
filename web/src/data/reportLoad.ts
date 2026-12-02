@@ -9,23 +9,23 @@ import {
   type UsageMetricReport,
   type UsageMetricViewQuery,
 } from '@cma/client';
-import { metricQuery, type MetricsClient, type Selection } from './model';
-import { invalidatesUsageReport, metricsFailure } from './failure';
+import { metricQuery, type MetricsClient, type Selection } from '../usage/metrics/model';
+import { invalidatesUsageReport, metricsFailure } from '../usage/metrics/failure';
 import {
   latestQuery,
   unsupportedLatestRoute,
   type LatestMetricsClient,
   type LatestUsageMetricView,
-} from './latest';
-import { jitteredRetryDelay } from './request';
+} from '../usage/metrics/latest';
+import { jitteredRetryDelay } from '../usage/metrics/request';
 import {
   retryUsageRead,
   waitForUsageRetry as waitForRetry,
   REPORT_OBSERVATION_MS,
   UsageObservationLimit,
 } from './retry';
-import { reportRequest } from './reportRequests';
-import { observeUsageView, viewUnavailable } from './viewCapability';
+import { reportRequest } from '../usage/metrics/reportRequests';
+import { observeUsageView, viewUnavailable } from '../usage/metrics/viewCapability';
 import {
   abortWhenIdle,
   clearReportOwner,

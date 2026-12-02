@@ -1,11 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { UsageReceiptQuery } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { MetricsNotice } from './MetricsNotice';
 import { localDateTimeInput, utcDateTimeValue } from './CustomRangeFields';
 import { type MetricsClient } from './model';
-import { useUsageRead } from './useReport';
+import { useUsageReceipt } from '../../data/usageMembers';
 import { UsageReceiptDetail } from './UsageReceiptDetail';
 
 export function UsageReceiptPanel({
@@ -25,13 +25,7 @@ export function UsageReceiptPanel({
   const [time, setTime] = useState(() =>
     localDateTimeInput(new Date(atMs).toISOString(), 'second'),
   );
-  const load = useCallback(
-    async (signal: AbortSignal) => ({
-      view: await api.receipt?.(sandbox, { ...query, signal }),
-    }),
-    [api, sandbox, query],
-  );
-  const result = useUsageRead(load, open && active, api);
+  const result = useUsageReceipt(api, sandbox, query, open && active);
   const receipt = result.revalidating ? undefined : result.data?.view?.receipt;
   const unavailable = result.data !== undefined && result.data.view === undefined;
   const requestedTime = Date.parse(utcDateTimeValue(time));
@@ -53,7 +47,8 @@ export function UsageReceiptPanel({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (Number.isFinite(requestedTime) && requestedTime >= 0) {
-                  setQuery({ atMs: requestedTime });
+                  if (query.atMs === requestedTime && query.revision === undefined) result.retry();
+                  else setQuery({ atMs: requestedTime });
                 }
               }}
             >

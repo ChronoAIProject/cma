@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { UsageReceipt, UsageReceiptView } from '@cma/client';
+import { useReceiptDownload } from '../../data/usage';
 import { Button } from '../../ui/Button';
 import { downloadSavedDocument } from '../../documents/savedExport';
 
@@ -54,30 +55,23 @@ export function UsageReceiptDetail({
   readonly onPrevious: () => void;
   readonly readExact: (signal: AbortSignal) => Promise<UsageReceiptView | undefined> | undefined;
 }) {
-  const request = useRef<AbortController | null>(null);
-  const [exportState, setExportState] = useState<'idle' | 'loading' | 'unavailable'>('idle');
-  useEffect(() => () => request.current?.abort(), []);
+  const downloadRead = useReceiptDownload([receipt.from_ms, receipt.revision], readExact);
+  const [unavailable, setUnavailable] = useState(false);
   async function download() {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setExportState('loading');
+    if (downloadRead.pending) return;
+    setUnavailable(false);
     try {
-      const confirmed = await readExact(controller.signal);
-      if (controller.signal.aborted) return;
+      const confirmed = await downloadRead.fetch();
       if (!confirmed?.receipt) {
-        setExportState('unavailable');
+        setUnavailable(true);
         return;
       }
       downloadSavedDocument({
         blob: new Blob([JSON.stringify(confirmed, null, 2)], { type: 'application/json' }),
         filename: `cma-usage-receipt-${receipt.from_ms}-r${receipt.revision}.json`,
       });
-      setExportState('idle');
     } catch {
-      if (!controller.signal.aborted) setExportState('unavailable');
-    } finally {
-      request.current = null;
+      setUnavailable(true);
     }
   }
 
@@ -94,11 +88,11 @@ export function UsageReceiptDetail({
           View previous revision
         </Button>
       )}
-      <Button size="sm" aria-disabled={exportState === 'loading'} onClick={() => void download()}>
+      <Button size="sm" aria-disabled={downloadRead.pending} onClick={() => void download()}>
         Download usage receipt JSON
       </Button>
-      <div role="status">{exportState === 'loading' && 'Preparing usage receipt…'}</div>
-      {exportState === 'unavailable' && (
+      <div role="status">{downloadRead.pending && 'Preparing usage receipt…'}</div>
+      {unavailable && (
         <p role="alert">This receipt could not be downloaded. Retry or reopen the period.</p>
       )}
       {receipt.metrics.map((metric) => (

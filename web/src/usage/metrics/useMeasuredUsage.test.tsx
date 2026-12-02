@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useMeasuredUsage, usageSettingsChanged } from './useMeasuredUsage';
+import { useMeasuredUsage, usageSettingsChanged } from '../../data/usage';
 
 afterEach(() => vi.useRealTimers());
 it('requires an effective true and returns to allocation after a failed refresh', async () => {

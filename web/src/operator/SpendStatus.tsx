@@ -1,3 +1,4 @@
+import { useOperatorReadActions } from '../data/operator';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { PlatformSpend, SpendClosure } from '@cma/client';
 import { Button } from '../ui/Button';
@@ -42,6 +43,7 @@ export function SpendStatus({
   readonly client: OperatorClient;
   readonly disabled: boolean;
 }) {
+  const reads = useOperatorReadActions(client);
   const [spend, setSpend] = useState<PlatformSpend>();
   const [failure, setFailure] = useState<OperatorFailure>();
   const [busy, setBusy] = useState(false);
@@ -144,11 +146,7 @@ export function SpendStatus({
     <div>
       <h4>Platform spend status</h4>
       <div className="operator-actions">
-        <Button
-          ref={checkButtonRef}
-          disabled={busy}
-          onClick={() => void run(() => client.admin.readSpend(), false)}
-        >
+        <Button ref={checkButtonRef} disabled={busy} onClick={() => void run(reads.spend, false)}>
           Check platform spend
         </Button>
       </div>
