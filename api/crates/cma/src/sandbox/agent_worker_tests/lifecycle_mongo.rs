@@ -8,6 +8,104 @@ async fn startup_write_readback_requires_exact_evidence_and_current_custody() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_retry_pages_exclude_future_rows_within_the_same_second() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{AgentWorkDiscovery, AgentWorkerStore, StartupWorkFilter};
+    use mongodb::bson::{doc, DateTime, Document};
+    use std::collections::BTreeSet;
+    use std::time::Duration;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let fixture = Fixture::new(client).await;
+    let retry = fixture.admit("fractional-startup-retry", None).await;
+    let peer = fixture.admit("whole-second-startup-peer", None).await;
+    let agents = fixture.database.collection::<Document>("agents");
+    let whole_second = "2020-01-01T00:00:00Z";
+    let fractional = "2020-01-01T00:00:00.900Z";
+    for (agent, ready_at) in [(&retry, fractional), (&peer, whole_second)] {
+        let updated = agents
+            .update_one(
+                doc! {"_id": agent.id.as_str()},
+                doc! {"$set": {
+                    "work_ready_at": ready_at,
+                    "record.work.ready_at": ready_at,
+                    "op_lease.lease_until_ms": 0_i64,
+                }},
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.matched_count, 1);
+    }
+
+    let bucket = layer2_core::sandbox_shard_id(retry.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: &fixture.coordinator.instance_id,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[bucket],
+        placement_revision: 1,
+    };
+    let start = DateTime::parse_rfc3339_str(whole_second)
+        .unwrap()
+        .to_system_time();
+    let holds = BTreeSet::new();
+    let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+    let before = fixture
+        .store()
+        .due_in(&scope, start + Duration::from_millis(100), None, 1, filter)
+        .await
+        .unwrap();
+    assert_eq!(before.candidates.len(), 1);
+    assert_eq!(before.candidates[0].id, peer.id);
+    assert!(before.next.is_none());
+
+    let boundary = start + Duration::from_millis(900);
+    let first = fixture
+        .store()
+        .due_in(&scope, boundary, None, 1, filter)
+        .await
+        .unwrap();
+    let cursor = first
+        .next
+        .as_ref()
+        .expect("both rows are due at the boundary");
+    let second = fixture
+        .store()
+        .due_in(&scope, boundary, Some(cursor), 1, filter)
+        .await
+        .unwrap();
+    assert_eq!(first.candidates.len(), 1);
+    assert_eq!(second.candidates.len(), 1);
+    assert_eq!(
+        BTreeSet::from([
+            first.candidates[0].id.clone(),
+            second.candidates[0].id.clone()
+        ]),
+        BTreeSet::from([retry.id.clone(), peer.id.clone()]),
+    );
+    assert!(second.next.is_none());
+
+    agents
+        .update_one(
+            doc! {"_id": retry.id.as_str()},
+            doc! {"$set": {"work_ready_at": "2020-01-01T00:00:00.000junkZ"}},
+        )
+        .await
+        .unwrap();
+    let page = fixture
+        .store()
+        .due_in(&scope, boundary, None, 1, filter)
+        .await
+        .unwrap();
+    assert_eq!(page.candidates.len(), 1);
+    assert_eq!(page.candidates[0].id, peer.id);
+    assert!(page.next.is_none());
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c3_failed_startup_settles_exact_custody_atomically() {
     for prompt in [
         StartupPrompt::Api,
