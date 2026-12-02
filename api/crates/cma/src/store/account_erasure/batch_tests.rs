@@ -272,14 +272,17 @@ async fn diagnostic_bindings_are_personal_but_control_authority_survives() {
 async fn lease_expiry_uses_instant_equality_across_timezone_offsets() {
     let db = database().await;
     sandbox(&db, "a", "sbx_a").await;
-    db.collection::<Document>("sandboxes").update_one(doc! {"_id":"sbx_a"},doc! {"$set":{"record.work.lease":{"holder":"worker","fence":1_i64,"expires_at":"2026-11-14T00:30:00+08:00"},"work_lease_expires_at":"2026-11-14T00:30:00+08:00"}}).await.unwrap();
+    db.collection::<Document>("sandboxes").update_one(doc! {"_id":"sbx_a"},doc! {"$set":{"work_pending":true,"record.work.next_fence":2_i64,"record.work.lease":{"holder":"worker","fence":1_i64,"expires_at":"2026-11-14T00:30:00+08:00"},"work_lease_expires_at":"2026-11-14T00:30:00+08:00"}}).await.unwrap();
     drain(&db, "a", &mut ErasureInventory::default()).await;
     assert_eq!(count(&db, "sandboxes").await, 0);
     sandbox(&db, "a", "sbx_a").await;
-    db.collection::<Document>("sandboxes").update_one(doc! {"_id":"sbx_a"},doc! {"$set":{"record.work.lease":{"holder":"worker","fence":1_i64,"expires_at":"2026-11-13T23:00:00-08:00"},"work_lease_expires_at":"2026-11-13T23:00:00-08:00"}}).await.unwrap();
+    db.collection::<Document>("sandboxes").update_one(doc! {"_id":"sbx_a"},doc! {"$set":{"work_pending":true,"record.work.next_fence":2_i64,"record.work.lease":{"holder":"worker","fence":1_i64,"expires_at":"2026-11-13T23:00:00-08:00"},"work_lease_expires_at":"2026-11-13T23:00:00-08:00"}}).await.unwrap();
     let mut cursor = Cursor::default();
     let subject = SubjectId::new("a");
-    let inventory = ErasureInventory::default();
+    let inventory = ErasureInventory {
+        sandboxes: vec!["sbx_a".into()],
+        ..Default::default()
+    };
     let batch = erase_records(
         &db,
         &[Target {

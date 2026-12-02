@@ -212,3 +212,20 @@ pub(super) fn admission_control(
             .with_writes_enabled(config.features.admission_control_writes_enabled),
     )
 }
+
+pub(super) fn verify_native_pool_schema(
+    stores: &MongoStores,
+    mut verification: Vec<super::state::ProviderVerification>,
+) -> Vec<super::state::ProviderVerification> {
+    let native_pools = stores.native_warm_pools.clone();
+    verification.insert(
+        0,
+        Box::pin(async move {
+            native_pools
+                .verify_startup_schema()
+                .await
+                .map_err(|error| error.to_string())
+        }),
+    );
+    verification
+}

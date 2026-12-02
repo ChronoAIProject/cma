@@ -2,8 +2,9 @@
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
-    Agent, Sandbox, SandboxModelError, SandboxRecoveryPause, SandboxReviveFailureClass,
-    SandboxRotationIdentity, SandboxStatus, SandboxWorkState,
+    Agent, Sandbox, SandboxInterruption, SandboxInterruptionCause, SandboxModelError,
+    SandboxRecoveryPause, SandboxReviveFailureClass, SandboxRotationIdentity, SandboxStatus,
+    SandboxWorkState,
 };
 
 impl Sandbox {
@@ -48,10 +49,27 @@ impl Sandbox {
     }
 
     /// Reset runtime authority while preserving checkpoint history and lifecycle purpose.
+    #[cfg(test)]
     pub(crate) fn recover_runtime_loss(
         &mut self,
         recovered_agents: &[Agent],
         retain_runtime: bool,
+        at: String,
+    ) -> Result<(), SandboxModelError> {
+        self.recover_runtime_loss_with_cause(
+            recovered_agents,
+            retain_runtime,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            at,
+        )
+    }
+
+    /// Reset runtime authority while recording the exact observed interruption cause.
+    pub(crate) fn recover_runtime_loss_with_cause(
+        &mut self,
+        recovered_agents: &[Agent],
+        retain_runtime: bool,
+        cause: SandboxInterruptionCause,
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
@@ -79,6 +97,11 @@ impl Sandbox {
             *self = next;
             return Ok(());
         }
+        next.lifecycle.interruption = Some(SandboxInterruption {
+            cause,
+            detected_at: at.clone(),
+            memory_limit_mib: self.profile.content.memory_mib,
+        });
         if self.runtime_loss_retains_home() {
             if retain_runtime {
                 // Preserve storage-owning authority until the old incarnation is quiescent.

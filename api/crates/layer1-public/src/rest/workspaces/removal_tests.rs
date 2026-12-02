@@ -19,10 +19,46 @@ use layer2_core::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+use super::super::instances_tests::prepare_recovery_tests::recovery_fixture;
 use super::super::instances_tests::{fixture, publish_workspace_profile};
 use crate::AuthenticatedSubject;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
+
+#[tokio::test]
+async fn workspace_prepare_recovery_api_refuses_unknown_outcome_without_writes() {
+    let fixture = recovery_fixture().await;
+    let id = WorkspaceId("wks_recovery".into());
+    let mut failed = fixture.store.get_workspace(&id).await.unwrap().unwrap();
+    let revision = failed.revision;
+    failed.revision += 1;
+    failed.failed = Some(TypedFailure {
+        class: "workspace_prepare_outcome_unknown".into(),
+        detail: "initialization cleanup was never verified".into(),
+    });
+    fixture
+        .store
+        .save_workspace(revision, failed.clone())
+        .await
+        .unwrap();
+    let (status, media_type, problem) = send(
+        &fixture.router,
+        owner_request(
+            Method::POST,
+            "/api/v1/workspaces/wks_recovery/recover-prepare",
+            None,
+            Some("unknown-outcome"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(media_type, "application/problem+json");
+    assert_eq!(problem["code"], "workspace_prepare_recovery_conflict");
+    assert_eq!(
+        fixture.store.get_workspace(&id).await.unwrap(),
+        Some(failed)
+    );
+}
 
 fn owner_request(
     method: Method,

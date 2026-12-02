@@ -127,6 +127,7 @@ impl SandboxWorker {
                 agent.work.next_fence,
             );
         }
+        super::home_recovery::require_provider_placement(ctx)?;
         self.dependencies
             .adapter
             .suspend_runtime_with_permit(&adoption, &permit)
@@ -216,6 +217,9 @@ impl SandboxWorker {
             .map_err(|error| AdapterError::Unavailable(error.to_string()))?
         {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+                if !super::home_recovery::provider_replay_authorized(ctx, &permit)? {
+                    return Ok(None);
+                }
                 adapter.fence_runtime_transition(&request, &permit).await?;
             }
             Confirmed::Applied(None) | Confirmed::Replayed(None) => {}

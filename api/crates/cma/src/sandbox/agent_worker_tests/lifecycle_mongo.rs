@@ -106,6 +106,67 @@ async fn startup_retry_pages_exclude_future_rows_within_the_same_second() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_hold_keeps_expired_operations_visible_for_rollback() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{AgentWorkDiscovery, AgentWorkerStore, StartupWorkFilter};
+    use mongodb::bson::{doc, DateTime, Document};
+    use std::collections::BTreeSet;
+    use std::time::SystemTime;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let fixture = Fixture::new(mongodb::Client::with_uri_str(&uri).await.unwrap()).await;
+    let agent = fixture.admit("held-startup", None).await;
+    let scope = WorkScope {
+        member_instance_id: &fixture.coordinator.instance_id,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())],
+        placement_revision: 1,
+    };
+    let held_parents = BTreeSet::from([agent.sandbox_id.clone()]);
+    let holds = BTreeSet::new();
+    let exclude = AgentWorkDiscovery::new(&holds, StartupWorkFilter::Exclude(&held_parents));
+    let probe = AgentWorkDiscovery::new(&holds, StartupWorkFilter::Probe(&agent.sandbox_id));
+    let store = fixture.store();
+    let before = store
+        .due_in(&scope, SystemTime::now(), None, 1, exclude)
+        .await
+        .unwrap();
+    assert!(before.candidates.is_empty());
+    let directed = store
+        .due_in(&scope, SystemTime::now(), None, 1, probe)
+        .await
+        .unwrap();
+    assert_eq!(directed.candidates.len(), 1);
+    assert_eq!(directed.candidates[0].id, agent.id);
+
+    let expired = DateTime::now().timestamp_millis() - 1;
+    let updated = fixture
+        .database
+        .collection::<Document>("agents")
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"op_lease.deadline_at_ms": expired}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.modified_count, 1);
+    let after = store
+        .due_in(&scope, SystemTime::now(), None, 1, exclude)
+        .await
+        .unwrap();
+    assert_eq!(after.candidates.len(), 1);
+    assert_eq!(after.candidates[0].id, agent.id);
+    let directed = store
+        .due_in(&scope, SystemTime::now(), None, 1, probe)
+        .await
+        .unwrap();
+    assert!(directed.candidates.is_empty());
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c3_failed_startup_settles_exact_custody_atomically() {
     for prompt in [
         StartupPrompt::Api,
@@ -171,6 +232,59 @@ async fn c3_open_complete_lost_reply_one_session() {
     super::settings_replay_tests::exercise_lost_open_reply().await;
 }
 
+pub(super) async fn assert_upgrade_uses_open_material(
+    fixture: &super::first_message_contention_tests::scoped_startup::Fixture,
+    ready: &super::Agent,
+    reference: super::SkillRef,
+    selected: &super::ResolvedAgentSkill,
+) {
+    use super::AgentOperationService;
+    use layer2_core::profiles::SkillRef;
+    use layer2_core::{Authorization, Caller, Capability};
+
+    let harness = &fixture.harness;
+    let caller = Caller::new(
+        ready.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone())
+        .with_skill_upgrades_enabled(true);
+    let authority = fixture.authority(ready).await;
+    let upgrade = authority
+        .run(operations.install_skill(
+            &caller,
+            &ready.id,
+            SkillRef {
+                version: Some("2.0".into()),
+                ..reference
+            },
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        upgrade.work.live_skills.last().unwrap().previous.as_ref(),
+        Some(selected)
+    );
+}
+
+pub(super) fn assert_open_rejects_literal_mismatch(
+    agent: &super::Agent,
+    row: &mongodb::bson::Document,
+    payload: &layer3_adapter::wire::v4::OpenAgentCompletePayload,
+) {
+    let mut mismatched = agent.clone();
+    mismatched.profile.content.skills[0].version = Some("9.0".into());
+    assert!(matches!(
+        crate::store::startup_open::resolved_skills(row, &mismatched, payload, None),
+        Err(
+            layer2_core::sandbox::store::SandboxStoreError::InvalidTransaction(
+                crate::store::startup_open::INVALID_SKILL_PIN
+            )
+        )
+    ));
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c3_delete_during_open_never_resurrects() {
@@ -187,4 +301,136 @@ async fn c3_corrupt_attachment_does_not_starve_later_agents() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c3_reconcile_replaces_unowned_recording_and_keeps_current_recording() {
     super::settings_replay_tests::exercise_unowned_recording().await;
+}
+
+pub(super) fn install_mongo_worker(
+    fixture: &mut super::first_message_contention_tests::scoped_startup::Fixture,
+    skills: std::sync::Arc<dyn super::AgentSkillResolver>,
+) {
+    use super::{
+        AgentOperationService, AgentWorker, AgentWorkerConfig, AgentWorkerDependencies,
+        DEPLOYMENT_ID,
+    };
+    use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
+
+    let store = fixture.harness.store.clone();
+    let startup_writes = store.scoped_agent_startup_writes().unwrap();
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: fixture.harness.adapter.clone(),
+            skills,
+            registry: fixture.harness.registry.clone(),
+            updates: fixture.harness.updates.clone(),
+            operations: AgentOperationService::new(store.clone(), fixture.harness.registry.clone()),
+        },
+        AgentWorkerConfig::new(fixture.coordinator.instance_id.clone(), DEPLOYMENT_ID)
+            .with_ownership(Some(fixture.coordinator.clone())),
+    );
+    worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: worker.mongo_controls(store.clone()),
+                connections: worker.scoped_connections(store.clone()),
+            },
+            startup_writes,
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
+    fixture.harness.worker = worker;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_invalid_and_missing_skill_material_fail_before_open_intent() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use super::settings_replay_tests::test_client;
+    use super::skill_material_tests::runtime_skill;
+    use super::{AgentStatus, ScriptedSkills, SkillId, SkillRef, SkillSource};
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use layer2_core::sandbox::AgentCleanupDebt;
+    use mongodb::bson::{doc, serialize_to_bson, Document};
+
+    for legacy in [false, true] {
+        let mut invalid = runtime_skill("7.0", 'a', "fixture");
+        invalid.source_url = "http://skills.example/archive".into();
+        let skills = ScriptedSkills::new(if legacy {
+            vec![]
+        } else {
+            vec![Ok(vec![invalid])]
+        });
+        let mut fixture =
+            Fixture::with_skills(test_client().await, false, false, skills.clone()).await;
+        install_mongo_worker(&mut fixture, skills.clone());
+        let harness = &fixture.harness;
+        let admitted = harness
+            .admit(
+                "invalid-startup-material",
+                vec![SkillRef {
+                    source: SkillSource::Ornn,
+                    id: SkillId::new("research"),
+                    version: None,
+                }],
+            )
+            .await;
+        let agents = fixture.database.collection::<Document>("agents");
+        let filter = doc! {"_id": admitted.id.as_str()};
+        let mut retained = Vec::new();
+        if legacy {
+            retained.push(AgentCleanupDebt::materialize_home(
+                "legacy-home".into(),
+                "c".repeat(64),
+            ));
+            let update = agents
+                .update_one(
+                    filter.clone(),
+                    doc! {"$set": {
+                        "record.work.cleanup_debt": serialize_to_bson(&retained).unwrap(),
+                        (crate::store::startup_open::RECORD_SKILLS): mongodb::bson::Bson::Null,
+                    }},
+                )
+                .await
+                .unwrap();
+            assert_eq!(update.modified_count, 1);
+        }
+
+        assert_eq!(
+            fixture.run_startup(&admitted.id).await,
+            ScheduleOutcome::Completed
+        );
+        let failed = harness.stored(&admitted.id).await;
+        assert_eq!(failed.status, AgentStatus::Failed);
+        let expected = if legacy {
+            "agent_skill_material_missing"
+        } else {
+            "agent_skill_invalid"
+        };
+        assert_eq!(failed.failure.unwrap().class, expected);
+        assert!(failed.work.resolved_skills.is_none());
+        assert_eq!(failed.work.cleanup_debt, retained);
+        assert_eq!(
+            skills.calls.load(std::sync::atomic::Ordering::Relaxed),
+            usize::from(!legacy)
+        );
+        assert_eq!(fixture.open_calls(), 0);
+        let row = agents.find_one(filter).await.unwrap().unwrap();
+        let reservation = row
+            .get_document("startup_failure_receipt")
+            .unwrap()
+            .get_document("reservation")
+            .unwrap();
+        assert_eq!(
+            reservation.get("open_payload_sha256"),
+            Some(&mongodb::bson::Bson::Null)
+        );
+        assert!(!reservation.contains_key(crate::store::startup_open::RESOLVED_SKILLS));
+        assert!(harness
+            .backend
+            .snapshot(&harness.runtime)
+            .await
+            .unwrap()
+            .homes
+            .is_empty());
+        fixture.database.drop().await.unwrap();
+    }
 }

@@ -369,69 +369,6 @@ async fn finish(
 }
 
 #[cfg(test)]
-async fn verify_fixture_shard_membership(mut command: tokio::process::Command, replicas: &str) {
-    command
-        .env("CMA_E1_PROCESS_CHILD", "shard-membership")
-        .env("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", replicas);
-    let output = tokio::time::timeout(Duration::from_secs(35), command.output())
-        .await
-        .expect("shard membership check exceeded its deadline")
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "shard membership with replicas={replicas}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-#[cfg(test)]
-async fn run_fixture_process() {
-    if std::env::var("CMA_E1_PROCESS_CHILD").as_deref() != Ok("shard-membership") {
-        serve().await.unwrap();
-        return;
-    }
-    let StartupConfig::Execution(config) = StartupConfig::from_env().unwrap() else {
-        panic!("fixture requires the execution composition");
-    };
-    let StartupComposition::Execution(composition) = StartupComposition::build(
-        &config,
-        #[cfg(feature = "qualification-hooks")]
-        None,
-    )
-    .await
-    .unwrap() else {
-        panic!("fixture requires the execution generation");
-    };
-    let manager = composition.agent_manager.clone();
-    let router = composition.shard_router.clone();
-    let initial = router
-        .snapshot(tokio::time::Instant::now())
-        .map(|view| view.valid_until());
-    assert_eq!(initial.is_some(), manager.is_none());
-    if let Some(manager) = &manager {
-        manager.activate().await.unwrap();
-    }
-    let mut shutdown = ShutdownCoordinator::new();
-    start_workers(*composition, &mut shutdown);
-    if let Some(initial_deadline) = initial {
-        tokio::time::sleep_until(initial_deadline).await;
-        assert!(router.snapshot(tokio::time::Instant::now()).is_some());
-    } else {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while router.snapshot(tokio::time::Instant::now()).is_none() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("the generation must publish distributed placement");
-    }
-    recovery::withdraw_fixture_placement(router.clone());
-    assert!(router.snapshot(tokio::time::Instant::now()).is_none());
-    assert_eq!(shutdown.drain().await, 0);
-    assert!(router.snapshot(tokio::time::Instant::now()).is_none());
-}
-
-#[cfg(test)]
 async fn verify_schema_retry(
     db: &mongodb::Database,
     bind: &str,

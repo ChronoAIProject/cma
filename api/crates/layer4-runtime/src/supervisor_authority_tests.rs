@@ -10,7 +10,8 @@ use layer3_adapter::wire::FencedReceipt;
 use sha2::{Digest, Sha256};
 
 use super::indexed_tests::fixture::{
-    commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
+    commands, fenced_v4, receipt, restart_after_ledger_release, retained_config, submit,
+    test_credential, workspace_plan,
 };
 use super::*;
 use crate::mutation_ledger::{
@@ -170,9 +171,8 @@ async fn cleanup_blocks_delayed_creates_for_every_resource_across_restart() {
     let boot = supervisor.boot_id().to_owned();
     assert_child_refused(&supervisor).await;
     fixture.assert_absent(&supervisor).await;
-    drop(supervisor);
 
-    let supervisor = fixture.start().await;
+    let supervisor = restart_after_ledger_release(supervisor).await;
     assert_ne!(supervisor.boot_id(), boot);
     assert_child_refused(&supervisor).await;
     fixture.assert_absent(&supervisor).await;
@@ -194,8 +194,7 @@ async fn newer_cleanup_supersedes_a_started_create_before_restart_recovery() {
         MutationEntry::New
     ));
     let removed = remove_workspace(&supervisor, 20).await;
-    drop(supervisor);
-    let supervisor = fixture.start().await;
+    let supervisor = restart_after_ledger_release(supervisor).await;
 
     let error = supervisor
         .mutations

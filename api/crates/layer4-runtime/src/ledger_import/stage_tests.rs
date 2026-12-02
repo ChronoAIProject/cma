@@ -228,7 +228,7 @@ async fn sqlite_allocation_failure_keeps_the_import_unpublished() {
     }
     let (plan, digest) = plan(&fixture);
     let output = fixture.root.join("full");
-    let result = stage::create_checked(fixture.config.clone(), &plan, &digest, &output, 16, |_| {
+    let result = stage::create_checked(fixture.config.clone(), &plan, &digest, &output, 24, |_| {
         Ok(())
     })
     .await;

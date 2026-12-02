@@ -18,6 +18,14 @@ pub(in crate::sandbox::store::memory) use offline_worktree::offline_worktree_mat
 pub(in crate::sandbox::store::memory) use parents::current_hierarchy;
 use parents::same_parents;
 
+#[cfg(any(test, feature = "test-support"))]
+impl InMemorySandboxStore {
+    /// Inspect the stored StartAgent lease before its parents become claimable.
+    pub fn startup_lease_for_test(&self, id: &AgentId) -> Option<ActiveOpLease> {
+        self.lock().agent_startup.get(id)?.lease.clone()
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::sandbox::store) struct MemoryAgentStartup {
     pub lease: Option<ActiveOpLease>,
@@ -167,10 +175,12 @@ pub(super) fn claim(
     }
     startup.lease = Some(lease.clone());
     startup.receiver_epoch = receiver_epoch;
+    let mut agent = agent.clone();
+    agent.hydrate_operation_lease(Some(lease.clone()));
     Ok(Some(AgentStartupClaim {
         lease,
         receiver_epoch,
-        agent: agent.clone(),
+        agent,
         sandbox,
         sandbox_fence: None,
         workspace,
@@ -357,7 +367,7 @@ pub(super) fn publish(
     Ok(Committed)
 }
 
-fn hierarchy<'a>(
+pub(super) fn hierarchy<'a>(
     state: &'a State,
     agent: &Agent,
     status: WorktreeStatus,

@@ -236,6 +236,7 @@ async fn closed_miss_uses_one_read_only_snapshot_with_point_reads() {
         database,
         config: store.config.clone(),
         coverage_held: false,
+        pending_coverage_hold: false,
         contain_documents: false,
     };
     assert!(matches!(

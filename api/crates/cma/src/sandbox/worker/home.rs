@@ -8,7 +8,7 @@ use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::native_create::{provider_failure, retry};
 use super::support::funding_failure;
-use super::SandboxWorker;
+use super::{require_sandbox_provider_placement, SandboxWorker};
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
@@ -49,6 +49,7 @@ impl SandboxWorker {
                 .canary_runtime_image(&parent)
                 .await
                 .map_err(|_| retry(ctx))?;
+            require_sandbox_provider_placement(ctx)?;
             let home = crate::sandbox::home_native::reserve(adapter, &request, home)
                 .await
                 .map_err(|error| provider_failure(ctx, error))?;
@@ -73,6 +74,7 @@ impl SandboxWorker {
                     store.begin_cold_home_dispatch(ctx, &home.request).await,
                 )?;
             }
+            require_sandbox_provider_placement(ctx)?;
             let Some(next) = crate::sandbox::home::next_home(
                 adapter,
                 &parent.id,
@@ -105,6 +107,7 @@ impl SandboxWorker {
                 }
             })?;
         confirm_allocation_dispatch(store, ctx).await?;
+        require_sandbox_provider_placement(ctx)?;
         let handle = adapter
             .provision_runtime(&request)
             .await

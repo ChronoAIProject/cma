@@ -55,6 +55,7 @@ pub(super) async fn dispatch<P, R>(
         name: action,
         descendants,
         home_bound,
+        sandbox_owner_for_slot,
         effect,
         checks,
     }: Action<P, R>,
@@ -73,10 +74,13 @@ where
         let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
         supervisor.verify_mutation_runtime(&provenance.runtime)?;
         let target = target.resolve(&supervisor, provenance)?;
-        let owner = MutationOwner::from_headers(&headers, provenance, target.slot)?;
+        let owner =
+            MutationOwner::from_headers(&headers, provenance, target.slot, sandbox_owner_for_slot)?;
         observation.presented_owner_epoch = match &owner {
             MutationOwner::Agent(_, owner) => owner.as_ref().map(|owner| owner.epoch),
-            MutationOwner::Sandbox(_, owner) => owner.as_ref().map(|owner| owner.epoch),
+            MutationOwner::Sandbox(_, owner) | MutationOwner::PreparedSlot { owner, .. } => {
+                owner.as_ref().map(|owner| owner.epoch)
+            }
         };
         let mutation = Mutation {
             scope: target.scope,
@@ -112,6 +116,19 @@ where
     let result = tokio::spawn(async move {
         let result = STARTUP_ACCESS_TOOL
             .scope(request.startup_access_tool, async {
+                // Hold the unowned Agent permit through Sandbox-authorized
+                // adoption so Agent confirmation cannot race the mutation.
+                let _prepared_slot_permit = match &owner {
+                    MutationOwner::PreparedSlot { slot, .. } => Some(
+                        supervisor
+                            .manager_ownership
+                            .session(slot, None)
+                            .await?
+                            .permit()
+                            .await?,
+                    ),
+                    _ => None,
+                };
                 let session = owner.session(&supervisor).await?;
                 observation.confirmed_owner_epoch = observation.presented_owner_epoch;
                 let payload = request.request;

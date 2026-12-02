@@ -69,7 +69,7 @@ fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
             .begin_image_rotation("image-v2".into(), NOW.into(), lease)
             .unwrap();
         let runtime = sandbox.runtime.as_mut().unwrap();
-        runtime.runtime_id = "agent-sandbox:replacement:replacement-uid".into();
+        runtime.runtime_id = "runtime-replacement-2".into();
         runtime.runtime_version = "image-v2".into();
         runtime.boot_id = Some("c".repeat(32));
         runtime.provision_generation = Some(2);

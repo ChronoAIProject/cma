@@ -15,12 +15,6 @@ const recovery = [
     proof,
   },
   { type: 'runtime_recovery_quiesced', receipt },
-  {
-    type: 'work_step_failed',
-    step: { kind: 'run_lifecycle_operation' },
-    failure: { class: 'temporary', detail: 'private failure' },
-  },
-  { type: 'work_step_completed', step: { kind: 'run_lifecycle_operation' } },
   { type: 'status_changed', from: 'rotating', to: 'active' },
   { type: 'rotated', runtime_version: 'runtime-next' },
   {
@@ -66,10 +60,9 @@ it('reads the complete recovery history through the real decoder after every rem
     const view = render(<SandboxActivity client={client} sandboxId="sbx_1" settled />);
     expect(await screen.findByText('Runtime recovery requested')).toBeVisible();
     expect(screen.getByText('Runtime recovery prepared')).toBeVisible();
-    expect(screen.getByText('Sandbox operation stage: needs attention')).toBeVisible();
     expect(screen.getByText('Sandbox updated')).toBeVisible();
     expect(screen.getByText('Sandbox home restored')).toBeVisible();
-    expect(screen.getAllByRole('listitem')).toHaveLength(7);
+    expect(screen.getAllByRole('listitem')).toHaveLength(5);
     expect(screen.queryByText('No activity recorded yet.')).not.toBeInTheDocument();
     expect(view.container).not.toHaveTextContent(
       /private|runtime-fixture|home-fixture|conversation-fixture/,
@@ -104,5 +97,5 @@ it('keeps valid activity visible when a later recovery page is malformed', async
   expect(screen.getByText('Sandbox updated')).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(screen.getByText('Activity updates interrupted. Reconnecting.')).toBeVisible();
-  expect(screen.getAllByRole('listitem')).toHaveLength(7);
+  expect(screen.getAllByRole('listitem')).toHaveLength(5);
 });

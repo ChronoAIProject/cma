@@ -422,6 +422,8 @@ pub(crate) trait DebtWriter {
     ) -> Result<u64, WriterError>;
 }
 
+mod authority;
+mod claim_metadata;
 mod identity;
 mod quota;
 mod row_state;
@@ -429,9 +431,11 @@ mod settlement;
 mod worker;
 mod writer;
 
+pub(crate) use authority::{ChannelRouteStore, CleanupCheckpoint, HomeAllocationFence};
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use row_state::{HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality};
+pub(super) use worker::decode_migrated_credential;
 
 fn signed(value: u64) -> Result<i64, WriterError> {
     i64::try_from(value).map_err(|_| WriterError::Invalid("BSON integer range"))

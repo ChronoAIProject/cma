@@ -478,7 +478,7 @@ async fn non_owner_stop_admission_does_not_claim_remote_attachment_termination()
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c5_stop_first_prompt_restart_without_conflict() {
-    crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::exercise_c5_stop_first_prompt_restart_without_conflict().await;
+    super::receiver_fixture::exercise_c5_stop_first_prompt_restart_without_conflict().await;
 }
 
 #[tokio::test]

@@ -83,7 +83,18 @@ impl ProviderHostedControlTransport {
         provenance: &crate::wire::v4::MutationProvenance,
         dispatch_started: &AtomicBool,
     ) -> crate::Result<HostedMutationReceipt> {
-        if let Some(router) = &self.owner_router {
+        let slot = mutation.slot();
+        let sandbox_owner = match (slot, mutation) {
+            (None, _) | (_, HostedMutation::PrepareResources(_)) => {
+                super::super::sandbox_owner::sandbox_owner_header(handle, &provenance.runtime)?
+            }
+            _ => None,
+        };
+        if let Some(router) = self
+            .owner_router
+            .as_ref()
+            .filter(|_| sandbox_owner.is_none())
+        {
             if let Some(request) = mutation.control_request() {
                 dispatch_started.store(true, Ordering::Relaxed);
                 if let Some(response) = router.route_v4(handle, &request).await {
@@ -100,8 +111,12 @@ impl ProviderHostedControlTransport {
             ));
         }
         let endpoint = self.endpoint(handle).await?;
-        let slot = mutation.slot();
         let authority = crate::owner_protocol::current_authority();
+        let endpoint = match (sandbox_owner, authority.as_ref()) {
+            (Some(header), None) => endpoint.with_sandbox_owner(header),
+            (None, _) => endpoint,
+            (Some(_), Some(_)) => return Err(AdapterError::AccessRevoked),
+        };
         let receiver = match (slot, authority.as_ref()) {
             (Some(slot), Some(authority)) if authority.owner().agent_id == slot.as_str() => {
                 self.receiver_lease(&endpoint).await?
@@ -200,7 +215,9 @@ impl ProviderHostedControlTransport {
                 .header(name, token)
                 .header(http::header::CONTENT_TYPE, "application/json")
                 .body(body);
-            if let Some(owner) = crate::owner_protocol::current_header()? {
+            if let Some((name, owner)) = endpoint.sandbox_owner() {
+                request = request.header(name, owner);
+            } else if let Some(owner) = crate::owner_protocol::current_header()? {
                 request = request.header(crate::owner_protocol::OWNER_HEADER, owner);
             }
             let response = request.send().await.map_err(|_| {

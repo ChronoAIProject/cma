@@ -25,17 +25,18 @@ pub(super) async fn reconcile(
         .snapshot_time(snapshot_time)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let sandbox = store
+    let row = store
         .sandboxes
         .find_one(doc! { "_id": receipt.sandbox.id.as_str() })
         .read_concern(ReadConcern::snapshot())
         .session(&mut session)
         .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()?;
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let sandbox = row.as_ref().map(read_sandbox).transpose()?;
     if !crate::store::work_lease_update::sandbox_matches(sandbox.as_ref(), &receipt.sandbox) {
+        return Ok(false);
+    }
+    if !receipt.matches_revive_admission(row.as_ref()) {
         return Ok(false);
     }
     let mut segmented_agents = BTreeSet::new();

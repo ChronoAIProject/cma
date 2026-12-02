@@ -112,10 +112,18 @@ async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
         let mut newer = before.clone();
         newer.revision += 1;
         newer.updated_at = OBSERVED.into();
-        store
-            .save_agent(before.revision, newer.clone())
-            .await
-            .unwrap();
+        let save_preimage = async |next| {
+            if segmented {
+                crate::store::agents::save::save_connection_recovery(&store, before, next).await
+            } else {
+                store.save_agent(before.revision, next).await
+            }
+        };
+        save_preimage(newer.clone()).await.unwrap();
+        assert_eq!(
+            store.get_agent(&before.id).await.unwrap(),
+            Some(newer.clone())
+        );
         let history = store.agent_log(&before.id, 0, 100).await.unwrap();
         let request = request(&parent);
         let result = store
@@ -127,10 +135,7 @@ async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
         assert_eq!(retired.revision, newer.revision + 1);
         let logs = store.agent_log(&before.id, 0, 100).await.unwrap();
         assert_eq!(&logs[..history.len()], history);
-        assert_eq!(
-            store.save_agent(before.revision, newer).await,
-            Err(SandboxStoreError::Conflict)
-        );
+        assert_eq!(save_preimage(newer).await, Err(SandboxStoreError::Conflict));
         assert_eq!(
             store
                 .seal_retirement_with_wake(&request, |_, _| {})
@@ -306,10 +311,15 @@ async fn retirement_custody_fences_earlier_and_prestarted_child_writers() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatched_action() {
+    use AgentLogKind::Deleted;
     for committed in [false, true] {
         let (admin, client, name, app) = fault_client("custody").await;
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let (parent, children) = seed(&store, committed).await;
+        let mut original_logs = Vec::with_capacity(children.len());
+        for child in &children {
+            original_logs.push(store.agent_log(&child.id, 0, 100).await.unwrap());
+        }
         let request = request(&parent);
         let mut data = doc! {"failCommands":["commitTransaction"],"appName":&app};
         if committed {
@@ -344,10 +354,16 @@ async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatc
                 restarted.get_sandbox(&parent.id).await.unwrap(),
                 Some(parent.clone())
             );
-            assert_eq!(
-                restarted.get_agent(&children[0].id).await.unwrap(),
-                Some(children[0].clone())
-            );
+            for (child, history) in children.iter().zip(&original_logs) {
+                assert_eq!(
+                    restarted.get_agent(&child.id).await.unwrap().as_ref(),
+                    Some(child)
+                );
+                assert_eq!(
+                    &restarted.agent_log(&child.id, 0, 100).await.unwrap(),
+                    history
+                );
+            }
             restarted
                 .seal_retirement_with_wake(&request, |_, _| {})
                 .await
@@ -402,15 +418,14 @@ async fn retirement_custody_reconciles_admission_and_atomically_releases_dispatc
         assert_eq!(after.purge_after.as_deref(), Some(purge_after.as_str()));
         assert!(after.runtime.is_none());
         assert!(after.lifecycle.home.as_ref().unwrap().released);
-        assert_eq!(
-            restarted
-                .get_agent(&children[0].id)
-                .await
-                .unwrap()
-                .unwrap()
-                .status,
-            AgentStatus::Deleted
-        );
+        for (child, history) in children.iter().zip(original_logs) {
+            let retired = restarted.get_agent(&child.id).await.unwrap().unwrap();
+            assert_eq!(retired.status, AgentStatus::Deleted);
+            let logs = restarted.agent_log(&child.id, 0, 100).await.unwrap();
+            assert_eq!(&logs[..history.len()], &history);
+            let deleted = logs.iter().filter(|entry| entry.kind == Deleted);
+            assert_eq!(deleted.count(), 1);
+        }
         client.database(&name).drop().await.unwrap();
     }
 }

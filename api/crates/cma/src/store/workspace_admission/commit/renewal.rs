@@ -1,6 +1,9 @@
 //! Renew canonical Workspace custody and its ordinary claim in the same transaction.
 
 use super::*;
+use crate::store::work_publication::{workspace::classify_guard_miss, FenceError};
+use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use layer2_core::sandbox::store::WorkLeaseGrant;
 
 pub(in crate::store) async fn renew_workspace_claim(
     store: &MongoSandboxStore,
@@ -9,17 +12,13 @@ pub(in crate::store) async fn renew_workspace_claim(
     short: bool,
 ) -> Result<Option<layer2_core::sandbox::store::WorkLeaseGrant>, SandboxStoreError> {
     use crate::store::work_publication::{
-        renewal_parent_is_covered, retry_workspace_write, workspace_deadline, FenceError,
+        renewal_parent_is_covered, retry_workspace_write, workspace_deadline,
     };
-    use layer2_core::sandbox::store::{WorkAuthority, WorkLeaseGrant, WORK_RENEW_SECONDS};
+    use layer2_core::sandbox::store::{WorkAuthority, WORK_RENEW_SECONDS};
     use std::time::Duration;
     use tokio::time::Instant;
 
-    let deadline = if short
-        && store.workspace_authority_retry
-        && claimed.operation_kind() == Some(MajorOpKind::CreateWorkspace)
-        && claimed.work.prepare_recovery.is_none()
-    {
+    let deadline = if short {
         workspace_deadline(claimed)?
             .map(|until| until.min(Instant::now() + Duration::from_secs(WORK_RENEW_SECONDS)))
     } else {
@@ -48,18 +47,18 @@ pub(in crate::store) async fn renew_workspace_claim(
             }
 
             let identity = crate::store::work_claim_authority::workspace_claim(claimed)?;
-            let row = store
-                .workspaces
-                .find_one(identity.clone())
-                .projection(doc! {"op_lease": 1, "workspace_operation_claim": 1})
-                .session(&mut session)
-                .await?;
-            let Some(row) = row else {
-                return Ok(None);
-            };
-            if row.contains_key("op_lease") || row.contains_key("workspace_operation_claim") {
-                return renew_workspace_operation(store, identity, requested_until, &mut session)
-                    .await;
+            if let Some(operation) = claimed.operation_lease() {
+                return match renew_workspace_operation(
+                    store, claimed, operation, identity, requested_until, &mut session,
+                )
+                .await?
+                {
+                    NumberedRenewal::Applied(grant) => Ok(Some(grant)),
+                    NumberedRenewal::Refused(outcome) => {
+                        tracing::debug!(workspace_id = %claimed.id, ?outcome, "Workspace operation renewal refused");
+                        Ok(None)
+                    }
+                };
             }
 
             let legacy = doc! {"$and": [identity, {
@@ -111,16 +110,20 @@ pub(in crate::store) async fn renew_workspace_claim(
     .await
 }
 
-async fn renew_workspace_operation(
+#[derive(Debug)]
+pub(in crate::store) enum NumberedRenewal {
+    Applied(WorkLeaseGrant),
+    Refused(TransitionOutcome),
+}
+
+pub(in crate::store) async fn renew_workspace_operation(
     store: &MongoSandboxStore,
+    claimed: &Workspace,
+    operation: &ActiveOpLease,
     identity: mongodb::bson::Document,
     requested_until: &str,
     session: &mut mongodb::ClientSession,
-) -> Result<
-    Option<layer2_core::sandbox::store::WorkLeaseGrant>,
-    crate::store::work_publication::FenceError,
-> {
-    use layer2_core::sandbox::store::WorkLeaseGrant;
+) -> Result<NumberedRenewal, FenceError> {
     use mongodb::{bson::DateTime, options::ReturnDocument};
 
     let requested = layer2_core::seconds_from_rfc3339(requested_until)
@@ -139,20 +142,38 @@ async fn renew_workspace_operation(
         ]},
         "timezone": "UTC",
     }};
+    let revision =
+        signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?;
+    let origin = signed(operation.originating_fence(), "Workspace originating fence")
+        .map_err(SandboxStoreError::Corrupt)?;
+    let kind = mongodb::bson::serialize_to_bson(&operation.op_kind)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let guard = lifecycle_admission_filter(
+        claimed.id.as_str(),
+        Some(operation.op_fence),
+        claimed.status.name(),
+        doc! {"$and": [identity, {
+            "revision": revision,
+            "op_lease.op_id": &operation.op_id,
+            "op_lease.op_kind": kind,
+            "op_lease.owner_member": &operation.owner_member,
+            "workspace_operation_claim.originating_fence": origin,
+            "document_schema_version": crate::store::work_schema::versions(),
+            "$expr": {"$and": [
+                live_workspace_operation_claim(),
+                {"$lte": ["$op_lease.lease_until_ms", next.clone()]},
+                {"$gt": [requested, "$$NOW"]},
+                {"$gt": [until.clone(), {"$dateToString": {
+                    "date": "$$NOW", "format": "%Y-%m-%dT%H:%M:%SZ", "timezone": "UTC",
+                }}]},
+            ]},
+        }]},
+    )
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let row = store
         .workspaces
         .find_one_and_update(
-            doc! {"$and": [identity, {
-                "document_schema_version": crate::store::work_schema::versions(),
-                "$expr": {"$and": [
-                    live_workspace_operation_claim(),
-                    {"$lte": ["$op_lease.lease_until_ms", next.clone()]},
-                    {"$gt": [requested, "$$NOW"]},
-                    {"$gt": [until.clone(), {"$dateToString": {
-                        "date": "$$NOW", "format": "%Y-%m-%dT%H:%M:%SZ", "timezone": "UTC",
-                    }}]},
-                ]},
-            }]},
+            guard,
             vec![doc! {"$set": {
                 "op_lease.lease_until_ms": next,
                 "work_lease_expires_at": until.clone(),
@@ -164,19 +185,29 @@ async fn renew_workspace_operation(
             "work_lease_expires_at": 1,
             "remaining_millis": {"$subtract": [{"$toDate": "$work_lease_expires_at"}, "$$NOW"]},
         })
-        .session(session)
+        .session(&mut *session)
         .await?;
-    row.map(|row| {
-        let until = row
-            .get_str("work_lease_expires_at")
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let remaining = row
-            .get_i64("remaining_millis")
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        WorkLeaseGrant::new(until.to_owned(), remaining)
-    })
-    .transpose()
-    .map_err(Into::into)
+    let Some(row) = row else {
+        let outcome = classify_guard_miss(store, session, claimed, operation)
+            .await
+            .map_err(|error| match error {
+                GuardedWriteError::Invalid(detail) => {
+                    FenceError::Domain(SandboxStoreError::Corrupt(detail))
+                }
+                GuardedWriteError::Mongo(error) => FenceError::Driver(error),
+            })?;
+        return Ok(NumberedRenewal::Refused(outcome));
+    };
+    let until = row
+        .get_str("work_lease_expires_at")
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let remaining = row
+        .get_i64("remaining_millis")
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(NumberedRenewal::Applied(WorkLeaseGrant::new(
+        until.to_owned(),
+        remaining,
+    )?))
 }
 
 pub(super) fn operation_fence_matches_claim() -> mongodb::bson::Document {

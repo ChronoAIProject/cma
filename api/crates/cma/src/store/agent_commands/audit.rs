@@ -51,17 +51,17 @@ pub(in crate::store) async fn append(
 pub(in crate::store) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_index(
-            IndexModel::builder()
-                .keys(doc! { "command_id": 1, "_id": 1 })
-                .build(),
-        )
-        .await
-        .map(|_| ())
-        .map_err(|_| {
-            layer2_core::StoreError::Unavailable("create command authorization audit index".into())
-        })
+    crate::store::schema::startup_indexes(
+        collection,
+        [IndexModel::builder()
+            .keys(doc! { "command_id": 1, "_id": 1 })
+            .build()],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|_| {
+        layer2_core::StoreError::Unavailable("create command authorization audit index".into())
+    })
 }
 
 #[async_trait::async_trait]

@@ -18,20 +18,9 @@ it('advances only recorded Sandbox steps and ignores another Sandbox history', (
   expect(sandboxProgress(sandbox, []).map((step) => step.status)).toEqual([
     'In progress',
     'Waiting',
-    'Waiting',
-    'Waiting',
-    'Waiting',
   ]);
-  const events = ['provision_runtime', 'run_install', 'deliver_initial_credential'].map(
-    (kind, index) => event(index + 1, { type: 'work_step_completed', step: { kind } }),
-  );
-  expect(sandboxProgress(sandbox, events).map((step) => step.status)).toEqual([
-    'Done',
-    'Done',
-    'Done',
-    'In progress',
-    'Waiting',
-  ]);
+  const events = [event(1, { type: 'status_changed', from: 'provisioning', to: 'active' })];
+  expect(sandboxProgress(sandbox, events).map((step) => step.status)).toEqual(['Done', 'Done']);
   expect(
     sandboxProgress(
       sandbox,
@@ -46,14 +35,14 @@ it('advances only recorded Sandbox steps and ignores another Sandbox history', (
 it('attributes a failure only to the recorded work step', () => {
   const failure = { class: 'install_failed', detail: 'Software installation did not complete.' };
   const steps = sandboxProgress({ ...sandboxFixture('failed'), failure }, [
-    event(1, { type: 'work_step_completed', step: { kind: 'provision_runtime' } }),
-    event(2, { type: 'work_step_failed', step: { kind: 'run_install' }, failure }),
+    event(1, { type: 'failed', failure }),
   ]);
-  expect(steps[1]).toMatchObject({
-    label: 'Installing software',
+  expect(steps[0]).toMatchObject({
+    label: 'Preparing the Sandbox',
     status: "Didn't work",
     detail: failure.detail,
   });
+  expect(steps[1]).toMatchObject({ label: 'Ready', status: 'Waiting' });
 });
 
 it('renders server-provided remediation and keeps a fallback for older failure records', () => {
@@ -167,7 +156,7 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   );
   expect(
     within(screen.getByRole('region', { name: 'Sandbox preparation' })).getByText(
-      'Starting the sandbox',
+      'Preparing the Sandbox',
     ),
   ).toBeInTheDocument();
   await act(async () => {

@@ -4,6 +4,8 @@ use super::*;
 mod bootstrap;
 #[path = "b2_mongo_contracts/cold_faults.rs"]
 mod cold_faults;
+#[path = "b2_mongo_contracts/prepared_publication_tests.rs"]
+mod prepared_publication_tests;
 #[path = "b2_mongo_contracts/rollback.rs"]
 mod rollback;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
@@ -126,7 +128,12 @@ async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof
         assert!(matches!(
             harness
                 .worker
-                .execute_prepared_create(&store, &provider.controller, &custody, &ctx)
+                .execute_prepared_create_in_fixture_scope(
+                    &store,
+                    &provider.controller,
+                    &custody,
+                    &ctx
+                )
                 .await,
             Err(PhaseBError::Fatal)
         ));
@@ -174,6 +181,8 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
         ("agents", member.id.as_str(), "starting", "ready"),
     ];
     let at = layer2_core::now_rfc3339();
+    let commands = database.collection::<Document>("agent_commands");
+    let command_filter = doc! {"agent_id": member.id.as_str()};
     store
         .stage_prepared_create_fixture(&parent, &at, false)
         .await;
@@ -187,6 +196,13 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
             0
         );
     }
+    assert_eq!(
+        commands
+            .count_documents(command_filter.clone())
+            .await
+            .unwrap(),
+        0
+    );
     let ctx = store
         .stage_prepared_create_fixture(&parent, &at, true)
         .await;
@@ -204,8 +220,9 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
             document.get_document("op_lease").unwrap().clone(),
         );
     }
-    let commands = database.collection::<Document>("agent_commands");
-    let command_filter = doc! {"agent_id": member.id.as_str()};
+    let waiting = store.get_agent(&member.id).await.unwrap().unwrap();
+    assert_eq!(waiting.work.resolved_skills, member.skills);
+    assert_eq!(waiting.work.warm_conversation_id, member.conversation_id);
     let admitted_command = commands
         .find_one(command_filter.clone())
         .await

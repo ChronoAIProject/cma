@@ -16,9 +16,7 @@ use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::{
-    SandboxLifecycleAgentMutation, SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS,
-};
+use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{
     Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxHomeRecovery,
     SandboxStatus,
@@ -120,7 +118,7 @@ impl MongoSandboxStore {
                 .map_err(|error| corrupt(error.to_string()))?;
             next.validate().map_err(|error| corrupt(error.to_string()))?;
             let (write, _) = self.prepare_image_update_terminal(ctx, &row, &current, ImageUpdateTerminal {
-                next: &next,
+                next: &mut next,
                 dispatch: None,
                 receipt_sha256: &receipt_sha256,
                 companions: doc! {"suspended_generation": super::signed(generation, "suspended generation").map_err(corrupt)?},
@@ -260,18 +258,10 @@ impl MongoSandboxStore {
         };
         require_dispatch(&row, field, Some(publication.dispatch))?;
         let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
-        let rows = scope
-            .find_page(
-                &self.agents,
-                doc! {"sandbox_id": id, "status": "paused"},
-                doc! {"_id": 1},
-                MAX_SANDBOX_LIFECYCLE_AGENTS as u32 + 1,
-            )
-            .await
-            .map_err(ApplyError::Driver)?;
-        if rows.len() > MAX_SANDBOX_LIFECYCLE_AGENTS {
-            return Err(conflict());
-        }
+        let rows = self
+            .try_retained_agents_in_scope(&mut scope, doc! {"sandbox_id": id, "status": "paused"})
+            .await?
+            .ok_or_else(conflict)?;
         let agents = rows
             .iter()
             .map(read_agent)
@@ -295,7 +285,7 @@ impl MongoSandboxStore {
                 output_streams.insert(agent.id.clone(), stream);
             }
         }
-        let changes = verify(ImageUpdateReopenSnapshot {
+        let mut changes = verify(ImageUpdateReopenSnapshot {
             sandbox: sandbox.clone(),
             agents: agents.clone(),
             output_streams,
@@ -331,7 +321,7 @@ impl MongoSandboxStore {
             &row,
             &sandbox,
             ImageUpdateTerminal {
-                next: &changes.next,
+                next: &mut changes.next,
                 dispatch: Some(publication.dispatch),
                 receipt_sha256: publication.receipt_sha256,
                 companions,

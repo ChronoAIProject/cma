@@ -4,7 +4,7 @@ use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::store::{
     AgentAdmission, AgentConnectionRecoveryCandidate, AgentStartupClaim, AgentStartupPublication,
     AgentStartupReady, AgentWorkClaimError, AgentWorkDiscovery, AgentWorkMutation,
-    AgentWorkerStore, PendingAgentWork,
+    AgentWorkerStore, PendingAgentWork, StartupWorkFilter,
 };
 use crate::sandbox::{AgentStatus, WorkspaceStatus};
 
@@ -114,9 +114,17 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let mut entries: Vec<_> = state
             .agents
             .values()
+            .filter(|agent| startup::is_due(&state, agent, &now, now_ms))
             .filter(|agent| {
-                startup::is_due(&state, agent, &now, now_ms)
-                    && startup::includes(&state, agent, filter)
+                let expired = state.agent_startup[&agent.id]
+                    .lease
+                    .as_ref()
+                    .is_some_and(|lease| lease.deadline_at_ms <= now_ms);
+                if expired {
+                    !matches!(filter.startup, StartupWorkFilter::Probe(_))
+                } else {
+                    startup::includes(&state, agent, filter)
+                }
             })
             .filter_map(|agent| {
                 let candidate = ScopedCandidate {

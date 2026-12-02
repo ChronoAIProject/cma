@@ -50,7 +50,7 @@ mod sign_in;
 mod skill_result;
 #[cfg(test)]
 pub(crate) mod skill_result_test_support;
-mod startup_open;
+pub(crate) mod startup_open;
 use super::agent_log_segments::transaction_scope::TransactionScope;
 use publication_log::{final_agent_and_logs, insert_logs};
 #[cfg(test)]

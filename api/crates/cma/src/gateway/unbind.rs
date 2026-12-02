@@ -281,3 +281,50 @@ async fn problem_code(mut response: Response) -> Result<Option<String>, UnbindFa
         .filter(|problem| problem.status == status)
         .map(|problem| problem.code))
 }
+
+#[cfg(test)]
+impl GatewayBots {
+    /// An Outbox fixture delivers unbind effects only. Any other Bot effect
+    /// would need an owner token, which this fixture refuses to supply.
+    pub(crate) fn unbind_fixture(gateway_base: &str) -> std::sync::Arc<Self> {
+        struct NoBotTokens;
+
+        #[async_trait::async_trait]
+        impl super::OwnerTokens for NoBotTokens {
+            async fn bot_owner_token(&self, _: &SubjectId) -> Result<SecretValue, BotError> {
+                Err(BotError::Forbidden)
+            }
+        }
+
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .build()
+            .unwrap();
+        let identity = "https://identity.invalid";
+        std::sync::Arc::new(Self {
+            auth: std::sync::Arc::new(NoBotTokens),
+            gateway: GatewayClient::new(
+                http.clone(),
+                &crate::config::GatewayConfig {
+                    binding_preparation_enabled: false,
+                    conversation_reset_enabled: false,
+                    base_url: gateway_base.into(),
+                    public_url: gateway_base.into(),
+                    public_api_url: gateway_base.into(),
+                    public_api_aliases: vec![],
+                },
+                identity.into(),
+            )
+            .unwrap(),
+            nyxid: super::nyxid::NyxidClient {
+                http: http.clone(),
+                base: identity.into(),
+            },
+            connections: ChannelConnections::new(http.clone(), gateway_base, gateway_base).unwrap(),
+            issuer: crate::auth::keys::KeyIssuer::new(http, identity, "fixture"),
+            public: gateway_base.into(),
+        })
+    }
+}

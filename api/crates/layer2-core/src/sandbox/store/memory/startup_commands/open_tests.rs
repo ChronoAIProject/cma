@@ -22,6 +22,9 @@ async fn expired_startup_allows_only_live_recovery_custody() {
     let deadline = super::super::agent_lifecycle::startup::millis(SystemTime::now());
     claim.lease.deadline_at_ms = deadline;
     claim.lease.lease_until_ms = deadline + 60_000;
+    claim
+        .agent
+        .hydrate_operation_lease(Some(claim.lease.clone()));
     store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
 
     assert_eq!(
@@ -48,6 +51,9 @@ async fn expired_startup_allows_only_live_recovery_custody() {
 
     let executing = claim.clone();
     claim.lease.phase = OpExecPhase::FencingRollback;
+    claim
+        .agent
+        .hydrate_operation_lease(Some(claim.lease.clone()));
     store.lock().agent_startup.get_mut(&agent.id).unwrap().lease = Some(claim.lease.clone());
     assert_eq!(
         store.startup_recovery_custody(&claim).await.unwrap(),
@@ -74,7 +80,7 @@ async fn expired_startup_allows_only_live_recovery_custody() {
         .unwrap()
         .is_none());
     assert_eq!(
-        store.lock().agent_startup[&agent.id].lease,
+        store.startup_lease_for_test(&agent.id),
         Some(claim.lease.clone())
     );
 

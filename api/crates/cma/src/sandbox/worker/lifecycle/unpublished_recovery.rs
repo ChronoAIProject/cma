@@ -248,6 +248,14 @@ impl RetainedReviveRollback {
     }
 }
 
+pub(super) fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &OperationContext) -> bool {
+    sandbox
+        .lifecycle
+        .home_restore
+        .as_ref()
+        .is_some_and(|restore| restore.receipt.is_none() || restore.operation_id == ctx.lease.op_id)
+}
+
 impl SandboxWorker {
     /// Fence the original resume and confirm that the exact retained
     /// predecessor or attempted successor has no surviving compute.
@@ -263,6 +271,7 @@ impl SandboxWorker {
             || ctx.lease.phase != OpExecPhase::FencingRollback
             || sandbox.status != SandboxStatus::Reviving
             || ctx.runtime_generation != sandbox.lifecycle.runtime_generation_high_water
+            || retained_revive_has_restore_pin(sandbox, ctx)
         {
             return Ok(None);
         }
@@ -298,6 +307,9 @@ impl SandboxWorker {
             .map_err(|error| AdapterError::Unavailable(error.to_string()))?
         {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+                if !super::home_recovery::provider_replay_authorized(ctx, &permit)? {
+                    return Ok(None);
+                }
                 adapter.fence_runtime_transition(&source, &permit).await?;
             }
             Confirmed::Applied(None) | Confirmed::Replayed(None) => {
@@ -318,6 +330,9 @@ impl SandboxWorker {
             else {
                 return Ok(None);
             };
+            if !super::home_recovery::rollback_provider_placement(ctx)? {
+                return Ok(None);
+            }
             adapter
                 .suspend_runtime_with_permit(&attempted, &permit)
                 .await?;
@@ -355,6 +370,9 @@ impl SandboxWorker {
             .adapter
             .prepare_runtime_transition(attempted, key.as_str(), RuntimeTransitionAction::Suspend)
             .await?;
+        if !super::home_recovery::rollback_provider_placement(ctx)? {
+            return Ok(None);
+        }
         match store
             .retained_revive_rollback_permit(ctx, sandbox, Some(&proposed))
             .await

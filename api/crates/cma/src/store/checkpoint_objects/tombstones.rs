@@ -29,16 +29,16 @@ struct Tombstone {
 }
 
 pub(super) async fn ensure_indexes(collection: &Collection<Document>) -> Result<(), StoreError> {
-    collection
-        .create_index(
-            IndexModel::builder()
-                .keys(doc! { "next_attempt_at": 1, "_id": 1 })
-                .build(),
-        )
-        .await
-        .map_err(|_| {
-            StoreError::Unavailable("checkpoint cleanup tombstone indexes are not usable".into())
-        })?;
+    crate::store::schema::startup_indexes(
+        collection,
+        [IndexModel::builder()
+            .keys(doc! { "next_attempt_at": 1, "_id": 1 })
+            .build()],
+    )
+    .await
+    .map_err(|_| {
+        StoreError::Unavailable("checkpoint cleanup tombstone indexes are not usable".into())
+    })?;
     Ok(())
 }
 

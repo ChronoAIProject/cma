@@ -65,7 +65,7 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
             legacy.push(agent);
         }
     }
-    let mutation = match apply_sandbox_runtime_loss(&current, &evidence, request)
+    let mut mutation = match apply_sandbox_runtime_loss(&current, &evidence, request)
         .map_err(ApplyError::Domain)?
     {
         SandboxRuntimeLossApplication::Complete(outcome) => {
@@ -75,6 +75,7 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
         }
         SandboxRuntimeLossApplication::Persist(mutation) => mutation,
     };
+    prepare_revive_children(&mut mutation, &evidence, request)?;
     let mut published = AgentPublications::default();
     let mut receipts = Vec::new();
     for (agent, source) in segmented {
@@ -112,15 +113,7 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
         .logs
         .sort_by(|left, right| (&left.agent_id, left.seq).cmp(&(&right.agent_id, right.seq)));
     let mut result = persist_sandbox(
-        store,
-        request,
-        retirement,
-        &current,
-        row.get("op_lease"),
-        last_seq,
-        *mutation,
-        published,
-        session,
+        store, request, retirement, &current, &row, last_seq, *mutation, published, session,
     )
     .await?;
     if let RecoveryApplication::Persist(receipt) = &mut result {

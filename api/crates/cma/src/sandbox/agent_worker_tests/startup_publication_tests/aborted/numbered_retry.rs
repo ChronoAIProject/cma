@@ -227,35 +227,42 @@ async fn expire(database: &mongodb::Database, claim: &AgentStartupClaim, expecte
     expected.hydrate_operation_lease(Some(expired));
 }
 
-async fn apply_owner_title(store: &MongoSandboxStore, expected: &mut Agent, attempt: usize) {
+async fn check_owner_title_during_abort(
+    store: &MongoSandboxStore,
+    expected: &mut Agent,
+    before_title: u64,
+    attempt: usize,
+) {
     let title = AgentTitle::new(format!("Owner title {attempt}")).unwrap();
     let set_at = rfc3339_at(SystemTime::now());
-    let previous_log_head = expected.conversation.last_seq;
-    assert_eq!(
-        store
-            .set_user_agent_title(&expected.id, &title, set_at.clone())
-            .await
-            .unwrap(),
-        SetAgentTitleOutcome::Set
-    );
+    let outcome = store
+        .set_user_agent_title(&expected.id, &title, set_at.clone())
+        .await
+        .unwrap();
 
-    expected.title = Some(title.as_str().to_owned());
-    expected.updated_at.clone_from(&set_at);
-    expected.revision += 1;
-    expected.conversation.last_seq += 1;
+    // The initial title is write-once while the Agent is still Starting.
+    if attempt == 0 {
+        assert_eq!(outcome, SetAgentTitleOutcome::Set);
+        expected.title = Some(title.as_str().to_owned());
+        expected.updated_at = set_at;
+        expected.revision += 1;
+        expected.conversation.last_seq += 1;
+    } else {
+        assert_eq!(outcome, SetAgentTitleOutcome::AlreadySet);
+    }
     let current = store.get_agent(&expected.id).await.unwrap().unwrap();
     assert_eq!(&current, &*expected);
     assert_eq!(
         store
-            .agent_log(&expected.id, previous_log_head, 2)
+            .agent_log(&expected.id, before_title, 2)
             .await
             .unwrap(),
         vec![AgentLogEntry {
             agent_id: expected.id.clone(),
             seq: expected.conversation.last_seq,
-            appended_at: set_at,
+            appended_at: expected.updated_at.clone(),
             kind: AgentLogKind::TitleSet {
-                title: title.as_str().to_owned(),
+                title: expected.title.clone().unwrap(),
                 source: AgentTitleSource::User.as_str().into(),
             },
         }]
@@ -294,6 +301,7 @@ pub(super) async fn exercise(failure: Failure) {
     let proof = open_fixture(&fixture, client, &claim).await;
     let command = fixture.command(&agent).await.unwrap();
     let mut expected = fixture.stored(&agent.id).await;
+    let before_title = expected.conversation.last_seq;
     let database = outside.database(fixture.database.name());
     if matches!(failure, Failure::ExpiredBeforePublication) {
         expire(&database, &claim, &mut expected).await;
@@ -349,7 +357,7 @@ pub(super) async fn exercise(failure: Failure) {
         match failure {
             Failure::MetadataConflict => {
                 let store = title_store.as_ref().expect("outside title store");
-                apply_owner_title(store, &mut expected, attempt).await;
+                check_owner_title_during_abort(store, &mut expected, before_title, attempt).await;
             }
             Failure::ParentRetirement => {
                 assert_eq!(

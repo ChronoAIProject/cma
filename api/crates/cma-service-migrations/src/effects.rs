@@ -20,7 +20,8 @@ pub(super) async fn scope<T>(
 pub(super) fn active() -> bool {
     CURRENT.try_with(|_| ()).is_ok()
 }
-pub(super) async fn check_fence() -> mongodb::error::Result<()> {
+/// Renew the current migration lease during a scan between durable effects.
+pub async fn check_fence() -> mongodb::error::Result<()> {
     if let Ok(context) = CURRENT.try_with(Clone::clone) {
         context
             .runner
@@ -107,8 +108,11 @@ pub async fn effect<T>(
     // generic migration can re-inspect and resume after such a reply.
     if result.is_ok()
         || result.as_ref().err().is_some_and(|error| {
-            matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Command(_))
-                && !error.contains_label("UnknownTransactionCommitResult")
+            matches!(
+                error.kind.as_ref(),
+                mongodb::error::ErrorKind::Command(_)
+                    | mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(_))
+            ) && !error.contains_label("UnknownTransactionCommitResult")
                 && !error.contains_label("RetryableWriteError")
         })
     {

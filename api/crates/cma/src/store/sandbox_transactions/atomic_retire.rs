@@ -3,27 +3,24 @@
 use std::time::Duration;
 
 use cma_am_mongo_primitives::guarded::{
-    check_fence, preempt_with_fence, FenceCheck, GuardedWriteError, PreemptionOutcome,
-    TransitionOutcome,
+    check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
-use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
+use layer2_core::{SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 use serde::Serialize;
 
 use super::{append_in_transaction, ApplyError, MongoSandboxStore};
 use crate::sandbox::native_retire::{
-    retirement_time, RetireAdmission, RetireRequest, RetireTarget, RetirementOutcome,
-    RetirementPublication, RetirementReceipt,
+    retirement_time, RetireTarget, RetirementPublication, RetirementReceipt,
 };
 
 use crate::store::native_retirement_action::{
-    advance_past_migrated_debt, debt_writer_error, settled_home_fields, slot_release_origin,
-    validate_expected_debts,
+    debt_writer_error, settled_home_fields, validate_expected_debts,
 };
 use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
 pub(in crate::store) use crate::store::retirement_archive::retirement_allows_removal;
@@ -160,185 +157,8 @@ impl Seal {
     }
 }
 
-/// W44/W45. The failed-create and reviewed routes can join their already-open
-/// session so authorization evidence and child closure cannot commit separately.
-pub(in crate::store) async fn seal_in_transaction(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    request: &RetireRequest<'_>,
-) -> Result<RetirementOutcome, ApplyError> {
-    let parent = Parent::load(store, tx, request.sandbox_id, request.owner)
-        .await?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let lease = match request
-        .admit(parent.status, parent.lease.as_ref())
-        .map_err(ApplyError::Domain)?
-    {
-        RetireAdmission::Seal(lease) => lease,
-        RetireAdmission::Replay => {
-            let lease = parent
-                .lease
-                .as_ref()
-                .ok_or_else(|| corrupt("retirement lease is missing"))?;
-            if lease.op_kind != MajorOpKind::RetireSandbox
-                || check_fence(
-                    &store.sandboxes,
-                    tx,
-                    request.sandbox_id.as_str(),
-                    lease.op_fence,
-                )
-                .await
-                .map_err(guard_error)?
-                    != FenceCheck::Current
-            {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-            }
-            let receipt =
-                Seal::read(&parent.row, request.sandbox_id, request.owner, lease)?.receipt;
-            if parent.status == SandboxStatus::Retired {
-                return Ok(RetirementOutcome::Retired {
-                    receipt,
-                    purge_after: parent
-                        .aggregate
-                        .purge_after
-                        .ok_or_else(|| corrupt("retirement deadline is missing"))?,
-                });
-            }
-            return Ok(RetirementOutcome::Replayed(receipt));
-        }
-    };
-
-    let first_fence = lease.op_fence;
-    let lease =
-        advance_past_migrated_debt(store, tx, request, lease, parent.lease.is_some()).await?;
-    let now = retirement_time(request.now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
-    let receipt = RetirementReceipt {
-        sandbox_id: request.sandbox_id.clone(),
-        owner: request.owner.clone(),
-        op_id: lease.op_id.clone(),
-        op_fence: lease.op_fence,
-        accepted_at_ms: request.now_ms,
-    };
-    let origin = origin(&receipt, lease.op_fence);
-    // Create and retirement serialize on this owner record. Retire releases
-    // the slot here without charging or waiting on physical-home cleanup.
-    store
-        .sandbox_admissions
-        .update_one(
-            doc! { "_id": request.owner.as_str() },
-            doc! {
-                "$inc": { "fence": 1_i64 },
-                "$setOnInsert": { "document_schema_version": super::DOCUMENT_SCHEMA_VERSION },
-            },
-        )
-        .upsert(true)
-        .session(&mut *tx)
-        .await
-        .map_err(ApplyError::Driver)?;
-
-    let mut fields = status_fields(&parent, SandboxStatus::Retiring, &now)?;
-    fields.extend(doc! {
-        "owner_slot_released": true,
-        "shard_id": i32::from(sandbox_shard_id(request.sandbox_id.as_str())),
-        "work_pending": false,
-        "work_ready_at": &now,
-        "work_lease_expires_at": Bson::Null,
-        "record.work.ready_at": &now,
-        "record.work.attempts": 0,
-    });
-    fields.insert(
-        SLOT_RELEASE_ORIGIN,
-        slot_release_origin(&parent.row, &receipt)?,
-    );
-    if let Some(predecessor) = parent
-        .lease
-        .as_ref()
-        .filter(|_| lease.op_fence != first_fence)
-    {
-        fields.extend(doc! {
-            "retirement_preemption.predecessor_op_id": &predecessor.op_id,
-            "retirement_preemption.predecessor_write_fence": i64::try_from(predecessor.op_fence).map_err(corrupt)?,
-            "retirement_preemption.retire_op_id": &receipt.op_id,
-            "retirement_preemption.retire_fence": i64::try_from(receipt.op_fence).map_err(corrupt)?,
-        });
-    }
-    let mutation = doc! {
-        "$set": fields,
-        "$unset": {
-            "pending_followup_update": "",
-            "rollback_image": "",
-            "record.lifecycle.pending_followup_update": "",
-            "record.lifecycle.rollback_image": "",
-            "record.lifecycle.operation": "",
-            "record.lifecycle.runtime_provision": "",
-            "record.lifecycle.home_recovery": "",
-            "record.lifecycle.paused_notice": "",
-            "record.work.lease": "",
-            "record.work.retirement_credential_recovery": "",
-            "record.failure": "",
-        },
-    };
-    match preempt_with_fence(
-        &store.sandboxes,
-        tx,
-        request.sandbox_id.as_str(),
-        encode(&lease)?,
-        mutation,
-    )
-    .await
-    .map_err(guard_error)?
-    {
-        PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {}
-        _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-    }
-
-    let inventory = crate::store::native_retirement_action::seal_children_and_inventory(
-        store,
-        tx,
-        &parent.row,
-        &origin,
-        &now,
-        request.now_ms,
-        request.member,
-    )
-    .await?;
-    let (debts, no_effect) = inventory
-        .write_debts(store, tx, &origin, request.now_ms)
-        .await?;
-    validate_expected_debts(&origin, &debts)?;
-    let mutation = doc! { "$set": {
-        SEAL: { "receipt": encode(&receipt)? },
-        EXPECTED_DEBTS: encode(&debts)?,
-        "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&no_effect)
-            .map_err(corrupt)?,
-    }};
-    if guarded_update!(
-        &store.sandboxes,
-        tx,
-        request.sandbox_id.as_str(),
-        lease.op_fence,
-        SandboxStatus::Retiring.as_str(),
-        mutation,
-    )
-    .await
-    .map_err(guard_error)?
-        != TransitionOutcome::Applied
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    append_in_transaction(
-        store,
-        tx,
-        request.sandbox_id,
-        now,
-        SandboxEventKind::StatusChanged {
-            from: parent.aggregate.status,
-            to: layer2_core::sandbox::SandboxStatus::Retiring,
-        },
-    )
-    .await?;
-    Ok(RetirementOutcome::Sealed(receipt))
-}
+mod admission;
+pub(in crate::store) use admission::{finish_seal, prepare_seal, seal_in_transaction, PendingSeal};
 
 /// W46. An outbox wake is a hint to recheck MongoDB. Only the worker's durable
 /// exact home release settlement qualifies as physical finality.

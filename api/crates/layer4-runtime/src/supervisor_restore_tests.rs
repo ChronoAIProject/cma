@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::{to_bytes, Body, Bytes};
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode};
 use layer3_adapter::runtime_bootstrap::{
     validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt,
 };
@@ -42,6 +42,28 @@ impl Fixture {
         Supervisor::start(self.config.clone(), SupervisorBoundary::default())
             .await
             .unwrap()
+    }
+
+    async fn try_restart(&self) -> crate::failure::Result<Arc<Supervisor>> {
+        use std::time::Duration;
+
+        // The previous SQLite worker releases writer custody asynchronously after drop.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match Supervisor::start(self.config.clone(), SupervisorBoundary::default()).await {
+                    Err(error) if error.code == "mutation_ledger_writer_held" => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    result => return result,
+                }
+            }
+        })
+        .await
+        .expect("the previous runtime ledger writer released custody")
+    }
+
+    async fn restart(&self) -> Arc<Supervisor> {
+        self.try_restart().await.unwrap()
     }
 
     pub(super) fn request<T>(
@@ -116,20 +138,29 @@ pub(super) async fn post(
     route: &str,
     request: &impl Serialize,
 ) -> (StatusCode, Bytes) {
+    post_with_headers(supervisor, route, request, HeaderMap::new()).await
+}
+
+pub(super) async fn post_with_headers(
+    supervisor: &Arc<Supervisor>,
+    route: &str,
+    request: &impl Serialize,
+    headers: HeaderMap,
+) -> (StatusCode, Bytes) {
     let token = "1".repeat(64);
     let auth = crate::control_auth::ControlAuth::from_token(token.clone()).unwrap();
+    let mut request = Request::post(route)
+        .header("x-cma-runtime-token", token)
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(request).unwrap()))
+        .unwrap();
+    request.headers_mut().extend(headers);
     let response = crate::link::router(supervisor.clone())
         .layer(axum::middleware::from_fn_with_state(
             auth,
             crate::control_auth::authenticate,
         ))
-        .oneshot(
-            Request::post(route)
-                .header("x-cma-runtime-token", token)
-                .header("content-type", "application/json")
-                .body(Body::from(serde_json::to_vec(request).unwrap()))
-                .unwrap(),
-        )
+        .oneshot(request)
         .await
         .unwrap();
     let status = response.status();
@@ -220,7 +251,7 @@ async fn v4_bootstrap_replays_install_and_default_workspace_once() {
     drop(original);
 
     fixture.config.generation += 1;
-    let successor = fixture.start().await;
+    let successor = fixture.restart().await;
     assert_eq!(successor.phase().await, Phase::Installed);
     let original_identity = &request.provenance.as_ref().unwrap().runtime;
     assert_ne!(successor.boot_id(), original_identity.boot_id);
@@ -307,7 +338,7 @@ async fn retained_installation_refuses_incomplete_or_mismatched_historical_autho
             serde_json::to_vec(&binding).unwrap(),
         )
         .unwrap();
-        let result = Supervisor::start(fixture.config.clone(), SupervisorBoundary::default()).await;
+        let result = fixture.try_restart().await;
         assert_eq!(
             result
                 .err()
@@ -322,7 +353,7 @@ async fn retained_installation_refuses_incomplete_or_mismatched_historical_autho
         serde_json::to_vec(&binding).unwrap(),
     )
     .unwrap();
-    let supervisor = fixture.start().await;
+    let supervisor = fixture.restart().await;
     assert_eq!(supervisor.phase().await, Phase::Installed);
     let request = fixture.request(
         &supervisor,

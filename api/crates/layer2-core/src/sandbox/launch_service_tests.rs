@@ -54,7 +54,9 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
 async fn launch_repair_refuses_legacy_unknown_runtime_generation() {
     let (service, store) = fixture();
     let failed = admit_failed(&store, "legacy", "launch-legacy", |value| {
-        value.runtime.as_mut().unwrap().provision_generation = None;
+        let runtime = value.runtime.as_mut().unwrap();
+        runtime.provision_generation = None;
+        runtime.boot_id = None;
         value.lifecycle.runtime_generation_high_water = 0;
     })
     .await;
@@ -407,6 +409,16 @@ async fn admit_paused(store: &InMemorySandboxStore, suffix: &str, launch_id: &st
     paused.credential.reaches = reaches;
     paused.work = SandboxWorkState::settled(FAILED_AT.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(1, BOUND_AT));
+    paused.lifecycle.home = Some(Box::new(retained_launch_home(&paused.id)));
+    paused.lifecycle.runtime_generation_high_water = 1;
+    paused.lifecycle.suspended_runtime = Some(Box::new(RuntimeBinding {
+        boot_id: Some("a".repeat(32)),
+        runtime_id: format!("runtime-{suffix}"),
+        runtime_version: "image-v1".into(),
+        provision_generation: Some(1),
+        bound_at: BOUND_AT.into(),
+    }));
+    paused.lifecycle.home_recovery = paused.lifecycle.select_home_recovery().unwrap();
     paused.updated_at = FAILED_AT.into();
     paused.revision = 2;
     paused.validate().unwrap();
@@ -461,7 +473,13 @@ fn manual_paused(suffix: &str) -> Sandbox {
     value.id = SandboxId(format!("sbx_launch_{suffix}"));
     value.name = format!("launch-{suffix}");
     value.status = SandboxStatus::Paused;
-    value.runtime = None;
+    let mut suspended = value.runtime.take().unwrap();
+    suspended.provision_generation = Some(1);
+    suspended.boot_id = Some("a".repeat(32));
+    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    value.lifecycle.runtime_generation_high_water = 1;
+    value.lifecycle.suspended_runtime = Some(Box::new(suspended));
+    value.lifecycle.home_recovery = value.lifecycle.select_home_recovery().unwrap();
     value.work = SandboxWorkState::settled(FAILED_AT.into());
     value.lifecycle.checkpoints.latest = Some(checkpoint(2, BOUND_AT));
     value.revision = 1;

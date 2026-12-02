@@ -9,7 +9,10 @@ use layer2_core::sandbox::{AgentRuntimeTarget, TypedFailure};
 use mongodb::bson;
 
 mod observation;
-use observation::{assert_scoped_recovery, expected_route, scoped_worker, ObservedReconnect};
+use observation::{
+    assert_scoped_recovery, expected_route, expected_route_outcome, scoped_worker,
+    ObservedReconnect,
+};
 
 async fn allow_segmented_adoption(store: &MongoSandboxStore, agent: &Agent) {
     let db = store.client.database(&store.agents.namespace().db);
@@ -243,7 +246,9 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
         .unwrap();
     let (service, router, native) = real_router(&store);
     let handler = loss_handler(&store, router.clone());
-    let registry = LiveAgentRegistry::default();
+    let observer = ObservedReconnect::new(&store, router);
+    let (worker_store, worker, registry) = scoped_worker(&store, observer.clone()).await;
+    let connections = worker.scoped_connections(worker_store.clone());
 
     // 1. Legacy Agent (read_format.is_none()) with an unexpected recovery work row
     // fails closed across BOTH format_version 2 and format_version 1.
@@ -252,6 +257,7 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
     legacy.revision += 1;
     replace_agent_fixture(&store, &legacy).await;
     let legacy = store.get_agent(&legacy.id).await.unwrap().unwrap();
+    worker_store.fixture_agent_placement(&legacy).await;
     assert!(
         AgentConnectionRecoveryCandidate::from_agent(&legacy)
             .unwrap()
@@ -289,8 +295,6 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
             .missing_attachment(&runtime_target(&legacy), &registry)
             .await;
         handler.connection_lost(loss_identity(&legacy)).await;
-        let worker = later::support::worker(&store, router.clone());
-        let connections = worker.scoped_connections(Arc::new(store.clone()));
         let buckets = [layer2_core::sandbox_shard_id(legacy.sandbox_id.as_str())];
         let scope = WorkScope {
             member_instance_id: "current-restart",
@@ -304,6 +308,14 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
                 .await
                 .unwrap(),
             0
+        );
+        assert_eq!(
+            observer.take(),
+            vec![expected_route_outcome(
+                &legacy,
+                true,
+                Err(RecoveryError::InvalidEvidence),
+            )]
         );
         assert_eq!(
             store.get_agent(&legacy.id).await.unwrap(),
@@ -325,6 +337,7 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
     // 2. Segmented Agent with a surviving capacity-recovery: publication whose
     // agent_capacity_recovery_work row is MISSING must defer (never Ordinary).
     let seg = segmented_agent(&store, "surviving-pub", AgentStatus::Working).await;
+    worker_store.fixture_agent_placement(&seg).await;
     let inc = incarnation(&seg);
     let pub_key = format!("capacity-recovery:{}", "a".repeat(64));
     let pub_id = publication::identity(seg.id.as_str(), &inc, &pub_key);
@@ -370,8 +383,6 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
         .missing_attachment(&runtime_target(&seg), &registry)
         .await;
     handler.connection_lost(loss_identity(&seg)).await;
-    let worker = later::support::worker(&store, router.clone());
-    let connections = worker.scoped_connections(Arc::new(store.clone()));
     let buckets = [layer2_core::sandbox_shard_id(seg.sandbox_id.as_str())];
     let scope = WorkScope {
         member_instance_id: "current-restart",
@@ -385,6 +396,14 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
             .await
             .unwrap(),
         0
+    );
+    assert_eq!(
+        observer.take(),
+        vec![expected_route_outcome(
+            &seg,
+            true,
+            Ok(ReconnectAction::Deferred),
+        )]
     );
     assert_eq!(store.get_agent(&seg.id).await.unwrap(), Some(seg.clone()));
 

@@ -7,15 +7,41 @@ use layer3_adapter::wire::v4::{
     PreparedAgentResources, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeRequest,
     RuntimeIdentity,
 };
-use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, RuntimeHandle};
+use layer3_adapter::{AdapterError, AgentHomeRequest, AgentOpenRequest, RuntimeHandle};
 
 use super::{
-    ActiveOpLease, AdapterError, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady,
-    AgentWorker, Confirmed, OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError,
-    VerifiedAgentOpen,
+    ActiveOpLease, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady, AgentWorker,
+    Confirmed, OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
 };
 use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
-use crate::sandbox::agent_worker::{inspection_park, startup_timing::StartupTiming};
+use crate::sandbox::agent_worker::{
+    inspection_park, ledger_telemetry, startup_timing::StartupTiming, support::adapter_failure,
+};
+use crate::store::startup_open::{StartupSkillFailure, INVALID_SKILL_PIN};
+use layer2_core::sandbox::AgentEffect;
+
+impl From<AdapterError> for AgentOpenError {
+    fn from(error: AdapterError) -> Self {
+        match error {
+            AdapterError::StaleFence { .. } => Self::StaleFence,
+            AdapterError::AccessRevoked => Self::Superseded,
+            error @ AdapterError::RuntimeStartupHold(_) => {
+                ledger_telemetry::observe(&adapter_failure(error));
+                Self::StartupHold
+            }
+            error @ AdapterError::RuntimeLedgerHold(_) => {
+                ledger_telemetry::observe(&adapter_failure(error));
+                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
+            }
+            AdapterError::Unavailable(_)
+            | AdapterError::RuntimeCapacity(_)
+            | AdapterError::AtCapacity(_) => {
+                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
+            }
+            _ => PhaseBError::Fatal.into(),
+        }
+    }
+}
 
 impl AgentOperationClaim {
     pub(super) async fn open(
@@ -61,6 +87,19 @@ impl AgentOperationClaim {
             return Err(PhaseBError::Fatal.into());
         }
         let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let work = &startup.agent.work;
+        if work.resolved_skills.is_none()
+            && (work
+                .receipts
+                .iter()
+                .any(|receipt| receipt.effect == AgentEffect::MaterializeHome)
+                || work
+                    .cleanup_debt
+                    .iter()
+                    .any(|debt| debt.effect == AgentEffect::MaterializeHome))
+        {
+            return Err(AgentOpenError::Skill(StartupSkillFailure::Missing));
+        }
         let mut timing = StartupTiming::new(&startup.agent);
         let conversation_generation = startup
             .agent
@@ -74,42 +113,63 @@ impl AgentOperationClaim {
             &startup.sandbox,
             &startup.worktree,
         );
-        let payload = match material.payload {
-            Some(payload) => payload,
+        let (payload, resolved_skills) = match material.payload {
+            Some(payload) => {
+                use crate::sandbox::agent_worker::support::mapping::valid_runtime_skill_locator;
+                if !payload
+                    .resources
+                    .skills
+                    .iter()
+                    .all(|skill| valid_runtime_skill_locator(&skill.source_url))
+                {
+                    return Err(AgentOpenError::Skill(StartupSkillFailure::Invalid));
+                }
+                (payload, None)
+            }
             None => {
                 use crate::sandbox::agent_skills::AgentSkillResolutionError;
                 let resolver = &worker.dependencies.skills;
                 let resolve_error = |error| match error {
                     AgentSkillResolutionError::Unavailable(_) => {
-                        PhaseBError::RetryAfter(Duration::from_millis(250))
+                        PhaseBError::RetryAfter(Duration::from_millis(250)).into()
                     }
-                    AgentSkillResolutionError::NotFound(_)
-                    | AgentSkillResolutionError::Invalid(_) => PhaseBError::Fatal,
-                };
-                let resolved;
-                let material = match startup.agent.work.resolved_skills.as_deref() {
-                    Some(material) => material,
-                    None => {
-                        resolved = resolver
-                            .resolve(&startup.sandbox, &startup.agent.profile.content.skills)
-                            .await
-                            .map_err(resolve_error)?;
-                        &resolved
+                    AgentSkillResolutionError::NotFound(_) => {
+                        AgentOpenError::Skill(StartupSkillFailure::NotFound)
+                    }
+                    AgentSkillResolutionError::Invalid(_) => {
+                        AgentOpenError::Skill(StartupSkillFailure::Invalid)
                     }
                 };
-                let skills = resolver.runtime_skills(material).map_err(resolve_error)?;
+                let resolved = match &startup.agent.work.resolved_skills {
+                    Some(material) => material.clone(),
+                    None => resolver
+                        .resolve(&startup.sandbox, &startup.agent.profile.content.skills)
+                        .await
+                        .map_err(resolve_error)?,
+                };
+                crate::sandbox::validate_skill_selection(
+                    &startup.agent.profile.content.skills,
+                    &resolved,
+                )
+                .map_err(resolve_error)?;
+                let skills = resolver.runtime_skills(&resolved).map_err(resolve_error)?;
+                crate::sandbox::agent_worker::support::mapping::validate_runtime_skills(
+                    &resolved, &skills,
+                )
+                .map_err(|_| AgentOpenError::Skill(StartupSkillFailure::Invalid))?;
                 let home = AgentHomeRequest::new(
                     key.as_str(),
                     options.clone(),
                     &startup.agent.profile.content.system_prompt,
                     skills,
                 );
-                render_open_agent_plan(
+                let payload = render_open_agent_plan(
                     &home,
                     self.worktree.clone(),
                     expected.base_commit.clone(),
                     config,
-                )?
+                )?;
+                (payload, Some(resolved))
             }
         };
         if payload.rt_op_id != key.as_str()
@@ -120,9 +180,17 @@ impl AgentOperationClaim {
             return Err(PhaseBError::Fatal.into());
         }
         match persistence
-            .pin_open_payload(&self.context, &payload, &provenance)
+            .pin_open_payload(
+                &self.context,
+                &payload,
+                &provenance,
+                resolved_skills.as_deref(),
+            )
             .await
             .map_err(|error| match error {
+                SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN) => {
+                    AgentOpenError::Skill(StartupSkillFailure::Invalid)
+                }
                 SandboxStoreError::Conflict => error.into(),
                 // Unknown publication requires durable readback before this
                 // claim may retry or start rollback.
@@ -248,7 +316,8 @@ impl AgentOperationClaim {
         lease: &ActiveOpLease,
     ) -> layer3_adapter::Result<RuntimeHandle> {
         let startup = self.startup.as_deref().ok_or(AdapterError::AccessRevoked)?;
-        let (runtime, _) = inspection_park::observe(
+        let started = tokio::time::Instant::now();
+        let inspected = inspection_park::observe(
             &startup.agent,
             &startup.sandbox,
             Some(lease),
@@ -259,7 +328,11 @@ impl AgentOperationClaim {
                 &worker.config.deployment_id,
             ),
         )
-        .await?;
+        .await;
+        if lease.phase == OpExecPhase::Executing {
+            worker.observe_runtime_startup(&startup.sandbox, started, &inspected);
+        }
+        let (runtime, _) = inspected?;
         if lease.phase == OpExecPhase::Executing {
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, lease)

@@ -13,7 +13,6 @@ use mongodb::{Client, Collection};
 
 use super::checkpoint_storage::CheckpointBlobStore;
 use super::durability::majority_collection;
-use super::schema::initialize_collections;
 
 mod download;
 mod model;
@@ -48,20 +47,28 @@ impl MongoCheckpointObjectStore {
         .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn open_with_storage(
         client: &Client,
         database_name: &str,
         objects: Arc<dyn CheckpointBlobStore>,
     ) -> Result<Self, StoreError> {
         let database = client.database(database_name);
-        initialize_collections(&database, &[MANIFESTS, GATES, TOMBSTONES]).await?;
+        Self::prepare_schema(&database).await?;
+        Ok(Self::handles(client, database_name, objects))
+    }
 
-        let manifests = majority_collection(&database, MANIFESTS);
+    pub(in crate::store) async fn prepare_schema(
+        database: &mongodb::Database,
+    ) -> Result<(), StoreError> {
+        super::schema::ensure_collections(database, &[MANIFESTS, GATES, TOMBSTONES]).await?;
+
+        let manifests = majority_collection(database, MANIFESTS);
         ensure_indexes(&manifests).await?;
-        let tombstones = majority_collection(&database, TOMBSTONES);
+        let tombstones = majority_collection(database, TOMBSTONES);
         tombstones::ensure_indexes(&tombstones).await?;
 
-        Ok(Self::handles(client, database_name, objects))
+        Ok(())
     }
 
     pub(in crate::store) fn handles(

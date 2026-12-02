@@ -34,11 +34,19 @@ fn lease_deadline() -> String {
 }
 
 pub(in crate::store) fn plan() -> NativePreparedPlan {
-    let sandbox = crate::store::agent_access_fixtures::sandbox("prepared")
+    let profile = crate::store::agent_access_fixtures::sandbox("prepared")
         .profile
         .content;
+    fixture_plan(profile, Vec::new(), ProvisioningExecution::default())
+}
+
+fn fixture_plan(
+    profile: SandboxProfileContent,
+    reaches: Vec<ServiceId>,
+    execution: ProvisioningExecution,
+) -> NativePreparedPlan {
     NativePreparedPlan::new(
-        sandbox,
+        profile,
         WorkspaceProfileContent {
             location: WorkspaceLocation::Directory {
                 name: "workspace".into(),
@@ -48,9 +56,9 @@ pub(in crate::store) fn plan() -> NativePreparedPlan {
             agent_profiles: vec![],
         },
         crate::agent_lifecycle::prepared_default_agent_profile().unwrap(),
-        vec![],
+        reaches,
         format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
-        Default::default(),
+        execution,
         HomeVolumePolicy {
             mode: HomeVolumeMode::NativeVctFullHomeV2,
             storage_class: "standard-rwo".into(),
@@ -176,7 +184,97 @@ pub(in crate::store) fn unsettled_ready_doc() -> Document {
 }
 
 pub(in crate::store) fn settled_claimed_doc() -> Document {
-    let p = plan();
+    document(&settled_claimed_record(plan())).unwrap()
+}
+
+pub(in crate::store) fn settled_claimed_doc_for_sandbox(sandbox: &Sandbox) -> Document {
+    let mut profile = crate::store::agent_access_fixtures::sandbox("prepared")
+        .profile
+        .content;
+    profile
+        .service_scopes
+        .clone_from(&sandbox.profile.content.service_scopes);
+    profile
+        .software_install_commands
+        .clone_from(&sandbox.profile.content.software_install_commands);
+    let plan = fixture_plan(
+        profile,
+        sandbox.credential.reaches.clone(),
+        sandbox.work.execution.unwrap_or_default(),
+    );
+    let mut record = settled_claimed_record(plan);
+    record.payload.installed_request_sha256 = Some(install_receipt_digest(&record.payload.plan));
+    document(&record).unwrap()
+}
+
+impl crate::store::MongoSandboxStore {
+    pub(crate) async fn claimed_prepared_create_fixture(&self, parent: Sandbox) -> Sandbox {
+        let request = serde_json::json!({"name": "Prepared fixture"});
+        self.claimed_create_fixture(parent, request).await
+    }
+
+    /// The Agent admits an automatic title, so its write-once owner title is unset.
+    pub(crate) async fn claimed_automatic_title_create_fixture(&self, parent: Sandbox) -> Sandbox {
+        let request = serde_json::json!({"name": "Prepared fixture", "title_mode": "automatic"});
+        self.claimed_create_fixture(parent, request).await
+    }
+}
+
+fn install_receipt_digest(plan: &WarmSandboxPlan) -> String {
+    use sha2::{Digest, Sha256};
+
+    // Follow the prepared runtime's durable CommandPlan hash encoding.
+    let commands = &plan.profile.content.software_install_commands;
+    let mut digest = Sha256::new();
+    digest.update(b"chrono.install.request.v2\0");
+    digest.update(plan.execution.command_timeout_seconds.to_be_bytes());
+    digest.update(plan.execution.total_timeout_seconds.to_be_bytes());
+    digest.update(layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES.to_be_bytes());
+    digest.update(u32::try_from(commands.len()).unwrap().to_be_bytes());
+    for command in commands {
+        digest.update(u32::try_from(command.len()).unwrap().to_be_bytes());
+        digest.update(command.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
+#[test]
+fn claimed_create_fixture_receipt_binds_installation_command_and_timeout() {
+    let mut sandbox = crate::store::agent_access_fixtures::sandbox("prepared");
+    sandbox.work.execution = Some(ProvisioningExecution {
+        command_timeout_seconds: 30,
+        total_timeout_seconds: 60,
+        ..Default::default()
+    });
+    let fixture = |sandbox: &Sandbox| {
+        read(&settled_claimed_doc_for_sandbox(sandbox))
+            .unwrap()
+            .payload
+    };
+    let original = fixture(&sandbox);
+    assert_eq!(
+        original.installed_request_sha256.as_deref(),
+        Some("09d6f660b3667bf129fc8c06ef8dd4575dca840477cad2f9476cf59e26586168")
+    );
+    let mut plan = original.plan;
+    // Prepared reservations require empty commands. Exercise command encoding directly.
+    plan.profile
+        .content
+        .software_install_commands
+        .push("printf prepared".into());
+    assert_eq!(
+        install_receipt_digest(&plan),
+        "340077274dbb77d7438ebd7cf95f8e575c740ce6c96ea6f3de3a2df8ec44afce"
+    );
+    let execution = sandbox.work.execution.as_mut().unwrap();
+    execution.command_timeout_seconds = 31;
+    assert_ne!(
+        fixture(&sandbox).installed_request_sha256,
+        original.installed_request_sha256
+    );
+}
+
+fn settled_claimed_record(p: NativePreparedPlan) -> Record {
     let mut record = ready(Record {
         payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
         plan: p,
@@ -194,7 +292,7 @@ pub(in crate::store) fn settled_claimed_doc() -> Document {
         agent_content,
         agent: None,
     });
-    document(&record).unwrap()
+    record
 }
 
 pub(in crate::store) fn settled_retired_doc() -> Document {

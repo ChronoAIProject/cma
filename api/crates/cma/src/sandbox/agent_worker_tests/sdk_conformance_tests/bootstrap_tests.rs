@@ -1,8 +1,10 @@
 use super::cross_interface_tests::{admitted, authenticated, Route};
 use super::*;
+use layer2_core::profiles::{InMemoryProfileStore, WorkspaceProfileStore};
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::store::{
-    AgentStopRequest, SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore,
+    AgentStopRequest, SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult,
+    SandboxAdmissionStore,
 };
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder, TypedFailure};
 use layer3_adapter::{PromptResponse, TurnStopReason};
@@ -14,8 +16,11 @@ const OPERATION: &str = "worker-bootstrap";
 mod parent_wake_tests;
 
 mod claims;
+pub(in crate::sandbox::agent_worker_tests) use claims::ScopedBootstrap;
 mod execution;
 mod lifecycle_publication;
+mod numbered_admission;
+mod profile;
 mod retry_hint_capture;
 mod scheduled_wait;
 
@@ -31,13 +36,39 @@ impl BootstrapHarness {
     }
 
     async fn with_readiness(readiness: Option<Arc<tokio::sync::Notify>>) -> Self {
-        Self::with_store(Arc::new(InMemorySandboxStore::default()), readiness).await
+        Self::with_worker_config(
+            Arc::new(InMemorySandboxStore::default()),
+            &InMemoryProfileStore::default(),
+            |config| match readiness {
+                Some(readiness) => config.with_parent_readiness(readiness),
+                None => config,
+            },
+        )
+        .await
     }
 }
 
 impl<S: FixtureStore> BootstrapHarness<S> {
-    async fn with_store(store: Arc<S>, readiness: Option<Arc<tokio::sync::Notify>>) -> Self {
-        let original = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    async fn with_worker_config(
+        store: Arc<S>,
+        profiles: &dyn WorkspaceProfileStore,
+        configure: impl FnOnce(AgentWorkerConfig) -> AgentWorkerConfig,
+    ) -> Self {
+        let now = SystemTime::now();
+        let original = Box::pin(Harness::with_store_services_home_and_workspace(
+            Arc::new(InMemorySandboxStore::default()),
+            Arc::new(EmptyAgentSkillResolver),
+            1,
+            None,
+            true,
+            profile::initial_workspace_id,
+        ))
+        .await;
+        let stamp = rfc3339_at(original.now);
+        let mut ready_workspace = original.workspace.clone();
+        ready_workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+        ready_workspace.profile =
+            profile::publish_workspace_profile(profiles, &ready_workspace, &stamp).await;
         let mut ready_parent = original
             .store
             .get_sandbox(&original.workspace.sandbox_id)
@@ -48,38 +79,39 @@ impl<S: FixtureStore> BootstrapHarness<S> {
             operation_id: OPERATION.into(),
         };
         ready_parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
-            original.workspace.profile.id.clone(),
-            original.workspace.profile.revision,
+            ready_workspace.profile.id.clone(),
+            ready_workspace.profile.revision,
         )];
         ready_parent.profile.digest =
             layer2_core::profiles::content_digest(&ready_parent.profile.content).unwrap();
-        let mut ready_workspace = original.workspace.clone();
-        ready_workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
         let mut parent = ready_parent.clone();
+        profile::seed_memory_create_lease(&mut parent, now);
         parent.status = SandboxStatus::Provisioning;
         parent.runtime = None;
-        parent.lifecycle.home = None;
         parent.credential.current = None;
         parent.credential.delivered = false;
         parent.lifecycle.runtime_generation_high_water = 0;
-        parent.work.ready_at = rfc3339_at(original.now);
-        store
-            .admit_sandbox(
-                SandboxAdmission::new(
-                    parent.clone(),
-                    SandboxAdmissionName::Exact(parent.name.clone()),
-                    4,
-                    rfc3339_at(original.now),
-                )
-                .unwrap(),
-            )
+        parent.work.ready_at.clone_from(&stamp);
+        let name = SandboxAdmissionName::Exact(parent.name.clone());
+        let result = store
+            .admit_sandbox(SandboxAdmission::new(parent, name, 4, stamp.clone()).unwrap())
             .await
             .unwrap();
+        let SandboxAdmissionResult::Created(parent) = result else {
+            panic!("expected a fresh bootstrap Sandbox");
+        };
+        assert!(parent.accepts_lifecycle_bootstrap(OPERATION));
+        let lease = parent.operation_lease().unwrap();
+        assert_eq!(
+            ready_workspace.id,
+            profile::cold_workspace_id(lease.effect_keys(parent.id.as_str()))
+        );
+        ready_parent.hydrate_operation_lease(Some(lease.clone()));
         let mut workspace = ready_workspace.clone();
         workspace.status = WorkspaceStatus::Preparing;
         workspace.resolved_commit = None;
         workspace.ready_at = None;
-        workspace.work = WorkspaceWorkState::new(rfc3339_at(original.now));
+        workspace.work = WorkspaceWorkState::new(stamp);
         store.create_workspace(workspace.clone()).await.unwrap();
         let registry = Arc::new(LiveAgentRegistry::default());
         let operations = AgentOperationService::new(store.clone(), registry.clone());
@@ -88,9 +120,6 @@ impl<S: FixtureStore> BootstrapHarness<S> {
         config.lease_duration = Duration::from_secs(3);
         config.retry_delay = Duration::from_secs(30);
         config.open_timeout = Duration::from_secs(2);
-        if let Some(readiness) = readiness {
-            config = config.with_parent_readiness(readiness);
-        }
         let worker = AgentWorker::new(
             AgentWorkerDependencies {
                 store: store.clone(),
@@ -100,7 +129,7 @@ impl<S: FixtureStore> BootstrapHarness<S> {
                 updates: updates.clone(),
                 operations,
             },
-            config,
+            configure(config),
         );
         Self {
             harness: Harness {
@@ -111,7 +140,7 @@ impl<S: FixtureStore> BootstrapHarness<S> {
                 adapter: original.adapter,
                 runtime: original.runtime,
                 workspace,
-                now: SystemTime::now(),
+                now,
                 updates,
             },
             ready_parent,
@@ -120,44 +149,10 @@ impl<S: FixtureStore> BootstrapHarness<S> {
     }
 
     async fn admit(&self, first: Option<&str>) -> Agent {
-        let h = &self.harness;
-        let origin = AgentOrigin::Lifecycle {
-            operation_id: OPERATION.into(),
-        };
-        let key = format!(
-            "lifecycle:{}",
-            layer2_core::profiles::content_digest(&origin).unwrap()
-        );
-        let stamp = rfc3339_at(h.now);
-        let created = h
+        let created = self
+            .harness
             .store
-            .admit_agent(AgentAdmission {
-                binding: None,
-                created_by: first.map(|_| layer2_core::resource_access::ResourceActor::Human {
-                    subject: h.workspace.owner.clone(),
-                }),
-                owner: h.workspace.owner.clone(),
-                workspace_id: h.workspace.id.clone(),
-                agent_id: AgentId::generate(),
-                worktree_id: WorktreeId::generate(),
-                profile: agent_profile(vec![]),
-                capabilities: RuntimeCapabilities::new([
-                    RuntimeCapability::Conversation,
-                    RuntimeCapability::Steer,
-                    RuntimeCapability::Interrupt,
-                    RuntimeCapability::Usage,
-                    RuntimeCapability::Resources,
-                ]),
-                title: None,
-                first_message: first.map(|text| {
-                    let mut message = FirstMessageRecord::new(&key, text, &stamp).unwrap();
-                    message.purpose = Some(layer2_core::sandbox::FirstMessagePurpose::Task);
-                    message
-                }),
-                origin,
-                creation_key: key,
-                event_at: stamp,
-            })
+            .admit_agent(self.admission(first))
             .await
             .unwrap();
         assert_eq!(created.creation().agent.status, AgentStatus::Starting);
@@ -233,22 +228,14 @@ async fn bootstrap_expected_wait_defers_without_failure_logs_or_runtime_effects(
             .unwrap(),
         original_workspace
     );
-    let started = tokio::time::Instant::now();
-    h.run(&agent.id, h.now).await;
-    assert_eq!(started.elapsed(), Duration::from_secs(1));
+    scheduled_wait::assert_blocked_startup(h, &agent, h.now).await;
     let waiting = h.stored(&agent.id).await;
     assert_eq!(waiting.status, AgentStatus::Starting);
     assert!(waiting.has_no_runtime_effects());
     assert!(waiting.work.lease.is_none());
-    assert_eq!(waiting.work.attempts, 1);
-    assert_eq!(
-        waiting.work.ready_at,
-        rfc3339_at(h.now + Duration::from_secs(1))
-    );
     assert!(waiting.failure.is_none());
     assert_eq!(h.store.agent_log(&agent.id, 0, 100).await.unwrap(), logs);
     assert_eq!(h.backend.requests().await.len(), before);
-    assert!(!h.worker.run_one(&agent.id, h.now).await.unwrap());
 }
 
 #[tokio::test(start_paused = true)]
@@ -256,81 +243,48 @@ async fn bootstrap_readiness_after_observation_budget_does_not_wait_for_failure_
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
     let agent = fixture.admit(None).await;
+    h.backend.record_receiver_observations();
     let before = h.backend.requests().await.len();
-    h.run(&agent.id, h.now).await;
+    let due = scheduled_wait::assert_blocked_startup(h, &agent, h.now).await;
     let waiting = h.stored(&agent.id).await;
+    let original = h.store.startup_lease_for_test(&agent.id).unwrap();
     assert_eq!(waiting.status, AgentStatus::Starting);
     assert!(waiting.has_no_runtime_effects());
     assert_eq!(h.backend.requests().await.len(), before);
 
+    tokio::time::advance(Duration::from_millis(1_100)).await;
     fixture.ready().await;
-    // Readiness arrives just after the bounded wait, before the old extra
-    // one-second delay or the configured thirty-second failure retry.
-    let ready_at = h.now + Duration::from_millis(1_100);
-    assert!(h.worker.run_scheduled(&agent.id, ready_at).await.unwrap());
+    // Publish before the old extra delay or the configured failure retry.
+    let ready_at = due + Duration::from_millis(1_100);
+    let claim = scheduled_wait::claim_as(h, &agent, ready_at, "fixture-startup-worker")
+        .await
+        .unwrap();
+    assert_eq!(claim.lease.op_id, original.op_id);
+    assert_eq!(claim.lease.deadline_at_ms, original.deadline_at_ms);
+    publish_sdk_startup(h, claim).await;
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.receipts.len(), 3);
     assert!(ready.work.cleanup_debt.is_empty());
-    assert!(!h.worker.run_scheduled(&agent.id, ready_at).await.unwrap());
+    assert!(
+        scheduled_wait::claim_as(h, &agent, ready_at, "fixture-startup-worker")
+            .await
+            .is_none()
+    );
+    assert_eq!(h.backend.open_agent_complete_observations().len(), 1);
+    let snapshot = h.backend.snapshot(&h.runtime).await.unwrap();
+    assert_eq!(snapshot.worktrees.len(), 1);
+    assert_eq!(snapshot.homes.len(), 1);
+    assert_eq!(snapshot.agents.len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
 async fn bootstrap_due_parent_wait_still_observes_a_bounded_interval_without_busy_retry() {
-    let fixture = BootstrapHarness::new().await;
-    let h = &fixture.harness;
-    let agent = fixture.admit(None).await;
-    let before = h.backend.requests().await.len();
-    for attempt in 0..2 {
-        let started = tokio::time::Instant::now();
-        assert!(h
-            .worker
-            .run_scheduled(&agent.id, h.now + Duration::from_secs(attempt))
-            .await
-            .unwrap());
-        assert_eq!(started.elapsed(), Duration::from_secs(1));
-        let waiting = h.stored(&agent.id).await;
-        assert_eq!(waiting.status, AgentStatus::Starting);
-        assert!(waiting.work.lease.is_none());
-        assert!(waiting.has_no_runtime_effects());
-    }
-    assert_eq!(h.backend.requests().await.len(), before);
+    scheduled_wait::exercise_bootstrap_poll_cadence().await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn bootstrap_readiness_does_not_override_future_work_or_another_workers_lease() {
-    for leased in [false, true] {
-        let fixture = BootstrapHarness::new().await;
-        let h = &fixture.harness;
-        let agent = fixture.admit(None).await;
-        if leased {
-            h.store
-                .claim_agent_work(
-                    &agent.id,
-                    "other-worker",
-                    rfc3339_at(h.now),
-                    rfc3339_at(h.now + Duration::from_secs(60)),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-        } else {
-            let mut future = agent.clone();
-            future.work.ready_at = rfc3339_at(h.now + Duration::from_secs(60));
-            future.revision += 1;
-            h.store.save_agent(agent.revision, future).await.unwrap();
-        }
-        let before = h.stored(&agent.id).await;
-        let requests = h.backend.requests().await.len();
-        fixture.ready().await;
-        assert!(!h
-            .worker
-            .run_scheduled(&agent.id, h.now + Duration::from_secs(1))
-            .await
-            .unwrap());
-        assert_eq!(h.stored(&agent.id).await, before);
-        assert_eq!(h.backend.requests().await.len(), requests);
-    }
+    scheduled_wait::exercise_readiness_preserves_startup_custody().await;
 }
 
 async fn queue(
@@ -360,6 +314,7 @@ async fn queue(
 async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatches_once() {
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
+    h.backend.record_receiver_observations();
     let agent = fixture.admit(Some("configured first prompt")).await;
     let probe = runtime_tests::RuntimeProbe::gated();
     let (original, worker) = queue(h, &agent, probe.clone()).await;
@@ -376,11 +331,18 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
     assert!(probe.inputs().is_empty());
     assert_eq!(h.backend.requests().await.len(), before);
     fixture.ready().await;
-    // Stop just before first-message dispatch to exercise its queued barrier.
-    // The scheduled worker intentionally drains this next step immediately.
-    for _ in 0..6 {
-        h.run(&agent.id, SystemTime::now()).await;
-    }
+    let claim = crate::sandbox::agent_worker_tests::startup_scheduling_tests::claim_memory_startup(
+        h, &agent,
+    )
+    .await;
+    let first = claim.first_command.as_ref().unwrap().clone();
+    let first_id = &first.envelope.command_id;
+    assert_ne!(first_id, id);
+    publish_sdk_startup(h, claim).await;
+    let released = h.store.get_command(first_id).await.unwrap().unwrap();
+    assert_eq!(released.receipt, first);
+    assert_eq!(released.status, AgentResponseStatus::Queued);
+    assert!(released.work.dispatch.is_none());
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     assert!(ready.operation_lease().is_none());
@@ -394,8 +356,14 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
         AgentResponseStatus::Queued
     );
     assert!(probe.inputs().is_empty());
-    h.run(&agent.id, SystemTime::now()).await;
+    let startup_worker = command_worker_for_startup(h, "bootstrap-first-command").await;
+    startup_worker.run_scheduled(first_id).await.unwrap();
     let working = h.stored(&agent.id).await;
+    let turn = working.conversation.active_turn.unwrap();
+    let dispatched = h.store.get_command(first_id).await.unwrap().unwrap();
+    assert_eq!(dispatched.receipt, first);
+    assert_eq!(dispatched.work.dispatch.unwrap().turn_sequence, turn);
+    assert_eq!(h.backend.prompt_acceptances().len(), 1);
     assert_eq!(
         working.conversation.first_message.as_ref().unwrap().state,
         FirstMessageDelivery::WriteConfirmed
@@ -407,7 +375,14 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
             &agent.id,
             working.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEndedForPrompt {
+                prompt_id: layer3_adapter::PromptIdentity::new(
+                    working.conversation.conversation_id.as_ref().unwrap(),
+                    working.conversation.runtime_generation.unwrap(),
+                    turn,
+                ),
+                response: PromptResponse::new(TurnStopReason::EndTurn),
+            },
             layer2_core::now_rfc3339(),
         )
         .await

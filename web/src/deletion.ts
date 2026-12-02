@@ -100,31 +100,7 @@ export async function observeDeletion(
       accepted || complete || inProgress || retirementFailed
         ? await readSandboxHistory(client, sandbox.id, signal, previous)
         : [];
-    const completed = new Set(
-      events
-        .filter((event) => event.kind.type === 'work_step_completed')
-        .map((event) => (event.kind.step as { kind?: string } | undefined)?.kind),
-    );
-    const stopped = complete || completed.has('stop_agents');
-    const revoked = completed.has('revoke_retirement_credentials');
-    const removed = complete || completed.has('teardown_runtime');
-    const latestFailure = [...events]
-      .reverse()
-      .find(
-        (event) =>
-          event.kind.type === 'work_step_failed' &&
-          [
-            'stop_agents',
-            'revoke_retirement_credentials',
-            'teardown_runtime',
-            'mark_retired',
-          ].includes(String((event.kind.step as { kind?: string } | undefined)?.kind)),
-      );
-    const failureStep = (latestFailure?.kind.step as { kind?: string } | undefined)?.kind;
-    const failure =
-      latestFailure !== undefined && !complete && !completed.has(failureStep)
-        ? (latestFailure.kind.failure as Failure)
-        : undefined;
+    // Retirement publishes no public per-stage events; its stages settle together.
     return {
       name: sandbox.name,
       observedAt: new Date().toISOString(),
@@ -134,12 +110,11 @@ export async function observeDeletion(
       retirementFailed,
       stopsRuntimeUpdate: sandboxHasParkedRuntimeUpdate(sandbox),
       events,
-      failure,
       blocked: sandboxDeletionReason(sandbox),
       steps: [
-        step('Stop Agents', stopped, accepted || inProgress),
-        step('Remove Sandbox runtime', removed, revoked),
-        step('Deletion confirmed', complete, removed),
+        step('Stop Agents', complete, accepted || inProgress),
+        step('Remove Sandbox runtime', complete, false),
+        step('Deletion confirmed', complete, complete),
       ],
     };
   }
@@ -216,26 +191,8 @@ export async function observeDeletion(
         throw new Error('Agent deletion event cursor did not advance.');
     }
   }
-  const completed = new Set(
-    agentEvents
-      .filter((event) => event.kind.type === 'work_step_completed')
-      .map((event) => event.kind.step),
-  );
-  const closed = complete || completed.has('ensure_process_closed');
-  const homeRemoved = complete || completed.has('remove_home');
-  const latestFailure = [...agentEvents]
-    .reverse()
-    .find(
-      (event) =>
-        event.kind.type === 'work_step_failed' &&
-        ['ensure_process_closed', 'remove_home', 'remove_worktree', 'publish_deleted'].includes(
-          String(event.kind.step),
-        ),
-    );
-  const failure =
-    latestFailure !== undefined && !complete && !completed.has(latestFailure.kind.step)
-      ? (latestFailure.kind.failure as Failure)
-      : undefined;
+  // Agent deletion publishes no public per-stage events; its stages settle together.
+  const removed = agent.worktree.status === 'removed';
   return {
     sandboxId: agent.sandbox.id,
     agent: { status: agent.status, workspaceId: agent.workspace.id, worktreeId: agent.worktree.id },
@@ -245,13 +202,12 @@ export async function observeDeletion(
     complete,
     events: [],
     agentEvents,
-    failure,
     blocked,
     steps: [
-      step('Confirm Agent stopped', closed, accepted),
-      step('Remove Agent files', homeRemoved, closed),
-      step('Remove Worktree', agent.worktree.status === 'removed', homeRemoved),
-      step('Deletion confirmed', complete, agent.worktree.status === 'removed'),
+      step('Confirm Agent stopped', complete, accepted),
+      step('Remove Agent files', complete, complete),
+      step('Remove Worktree', removed, complete),
+      step('Deletion confirmed', complete, removed),
     ],
   };
 }

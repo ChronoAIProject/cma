@@ -350,8 +350,8 @@ mod mongo_regressions {
                     process.kill().await.unwrap();
                     if authority == "isolated" {
                         for replicas in ["true", "false"] {
-                            let command = fixture.command(&bind, &inventory.to_string(), authority);
-                            verify_fixture_shard_membership(command, replicas).await;
+                            tests::verify_shard_membership(&fixture, &bind, authority, replicas)
+                                .await;
                         }
                     }
                 }

@@ -384,3 +384,102 @@ impl MongoSandboxStore {
         client.database(&name).drop().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn image_update_publication_refuses_a_257th_paused_agent() {
+    use crate::store::agents::agent_document;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::ready_agent;
+    use layer2_core::sandbox::store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS};
+    use layer2_core::sandbox::AgentStatus;
+
+    let (client, name, store) = database().await;
+    let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (original, ctx) = store.seed_active_image_update_fixture(&image).await;
+    let (rotating, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+    let dispatch = ImageUpdateBatchDispatch {
+        runtime_id: target.original.runtime_id.clone(),
+        receiver: RuntimeIdentity {
+            sandbox_id: ctx.sandbox_id.to_string(),
+            generation: target.generation,
+            home_identity: rotating
+                .lifecycle
+                .home
+                .as_ref()
+                .unwrap()
+                .attachment()
+                .unwrap()
+                .identity()
+                .unwrap(),
+            boot_id: "b".repeat(32),
+        },
+        payload_sha256: "c".repeat(64),
+        tombstones: Vec::new(),
+    };
+    assert_eq!(
+        store
+            .confirm_image_update_batch_dispatch(&ctx, &dispatch)
+            .await
+            .unwrap(),
+        Confirmed::Applied(()),
+    );
+
+    let mut participants = (0..=MAX_SANDBOX_LIFECYCLE_AGENTS)
+        .map(|index| {
+            let mut agent = ready_agent(&rotating, &format!("agt-b4-page-{index:03}"));
+            agent.status = AgentStatus::Paused;
+            agent_document(&agent).unwrap()
+        })
+        .collect::<Vec<_>>();
+    let overflow = participants.pop().unwrap();
+    store.agents.insert_many(participants).await.unwrap();
+    let custody = MongoSandboxStore::retained_revive_fixture_custody(&client, &name).await;
+    let receipt = "e".repeat(64);
+    let publication = || ImageUpdatePublication {
+        dispatch: &dispatch,
+        receipt_sha256: &receipt,
+        custody: &custody,
+        credential: original.credential.current.as_ref().unwrap(),
+        rollback: None,
+    };
+    let identity = doc! {"_id": ctx.sandbox_id.as_str()};
+    let before = store
+        .sandboxes
+        .find_one(identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let verified = SandboxStoreError::InvalidTransaction("fixture verified the full cohort");
+    assert_eq!(
+        store
+            .publish_image_update_reopen(&ctx, publication(), |snapshot| {
+                assert_eq!(snapshot.agents.len(), MAX_SANDBOX_LIFECYCLE_AGENTS);
+                assert_eq!(
+                    snapshot.agents.first().unwrap().id.as_str(),
+                    "agt-b4-page-000"
+                );
+                assert_eq!(
+                    snapshot.agents.last().unwrap().id.as_str(),
+                    "agt-b4-page-255"
+                );
+                Err(verified.clone())
+            })
+            .await,
+        Err(verified),
+    );
+
+    store.agents.insert_one(overflow).await.unwrap();
+    assert_eq!(
+        store
+            .publish_image_update_reopen(&ctx, publication(), |_| {
+                panic!("an overflowing cohort reached receipt verification");
+            })
+            .await,
+        Err(SandboxStoreError::Conflict),
+    );
+    assert_eq!(
+        store.sandboxes.find_one(identity).await.unwrap(),
+        Some(before)
+    );
+    client.database(&name).drop().await.unwrap();
+}

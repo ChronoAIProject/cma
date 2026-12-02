@@ -8,6 +8,7 @@ use crate::sandbox::worker::lifecycle::reopen_owned::{
     ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
 };
 use crate::sandbox::worker::lifecycle::support::retained_reopen_agent_mutations;
+use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -47,6 +48,7 @@ impl NativeImageUpdate {
                 SandboxStoreError::Corrupt("invalid image update publication time".into())
             })?;
         let at = layer2_core::rfc3339_at(now);
+        let target_succeeded = rollback.is_none();
         let result = self
             .store
             .publish_image_update_reopen(
@@ -103,8 +105,12 @@ impl NativeImageUpdate {
                         bound_at: at.clone(),
                     });
                     next.lifecycle.suspended_runtime = None;
-                    next.lifecycle.rollback_image = None;
                     next.lifecycle.runtime_generation_high_water = generation;
+                    if target_succeeded {
+                        next.complete_runtime_update_publication(&at)
+                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                    }
+                    next.lifecycle.rollback_image = None;
                     next.transition(SandboxStatus::Active, at.clone(), None)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                     next.validate()
@@ -261,10 +267,16 @@ impl NativeImageUpdate {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => (),
             Confirmed::StaleFence | Confirmed::Superseded => return Err(PhaseBError::CustodyLost),
         }
-        let batch = batch
-            .send(self.adapter.as_ref(), &boot.runtime, &batch_identity)
-            .await
-            .map_err(adapter_error)?;
+        let batch = with_confirmed_sandbox_receiver(
+            ctx,
+            &boot.runtime,
+            &dispatch.receiver,
+            batch.send(self.adapter.as_ref(), &boot.runtime, &batch_identity),
+        )
+        .await
+        .map_err(store_error)?
+        .ok_or(PhaseBError::CustodyLost)?
+        .map_err(adapter_error)?;
         Ok(ImageUpdateReceipt {
             dispatch,
             batch,

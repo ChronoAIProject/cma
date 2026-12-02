@@ -1,5 +1,7 @@
 use super::*;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::store::AgentWorkDiscovery;
+use std::collections::BTreeSet;
 
 pub(super) struct ProbeStore {
     pub inner: Arc<MongoSandboxStore>,
@@ -10,6 +12,8 @@ pub(super) struct ProbeStore {
     pub attempts: AtomicUsize,
     pub observation: Arc<Mutex<fixture::Observation>>,
     pub ownership: Option<Arc<MongoAgentOwnership>>,
+    /// The exact Agent returned by the worker's scoped skill claim.
+    pub claimed: Mutex<Option<Agent>>,
     pub proposed: Mutex<Option<AgentWorkMutation>>,
     pub before: Mutex<Option<Agent>>,
 }
@@ -217,6 +221,44 @@ impl ProbeStore {
 
 #[async_trait::async_trait]
 impl AgentWorkerStore for ProbeStore {
+    async fn claim_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        retry_revision: Option<u64>,
+    ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
+        self.inner
+            .claim_in(scope, candidate, now, retry_revision)
+            .await
+    }
+    async fn due_skills_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        limit: u16,
+        receiver_holds: &BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        self.inner
+            .due_skills_in(scope, now, limit, receiver_holds)
+            .await
+    }
+    async fn claim_skill_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        lease_duration: Duration,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        let claimed = self
+            .inner
+            .claim_skill_in(scope, candidate, now, lease_duration)
+            .await?;
+        if let Some(agent) = &claimed {
+            *self.claimed.lock().unwrap() = Some(agent.clone());
+        }
+        Ok(claimed)
+    }
     async fn due_agent_work_filtered(
         &self,
         now: &str,

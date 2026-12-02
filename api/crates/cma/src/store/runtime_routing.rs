@@ -1,5 +1,4 @@
 //! Durable provider choice per Sandbox generation, recorded before external dispatch.
-use futures_util::TryStreamExt;
 use layer3_adapter::{hosted::RuntimeRoutingStore, AdapterError};
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -19,7 +18,9 @@ use super::{
     transaction_terminal::GuardedTerminal as _,
 };
 
+mod reconciliation;
 mod route;
+mod startup;
 
 use route::{Backend, RouteKey};
 
@@ -44,6 +45,12 @@ impl MongoRuntimeRouting {
         deployment: &str,
         allocate_new: bool,
     ) -> Result<Arc<Self>, String> {
+        Self::prepare_schema(db)
+            .await
+            .map_err(|error| error.to_string())?;
+        if allocate_new {
+            Self::prepare_native_cutover(db, deployment).await?;
+        }
         let store =
             Self::open_with_default_pool_holds(db, deployment, allocate_new, Arc::default())
                 .await?;
@@ -57,30 +64,17 @@ impl MongoRuntimeRouting {
         allocate_new: bool,
         default_pool_holds: Arc<DefaultPoolHolds>,
     ) -> Result<Arc<Self>, String> {
-        super::schema::initialize_collections(db, &[COLLECTION])
-            .await
-            .map_err(|e| e.to_string())?;
         let mut store = Self::for_database(db, deployment, default_pool_holds);
         let initialized = store.initialized().await?;
         if allocate_new && !initialized {
-            // Resolve an interrupted first cutover before enabling native allocation.
-            if store
-                .sandboxes
-                .find_one(doc! {})
-                .hint(Hint::Name("_id_".into()))
-                .projection(doc! {"_id": 1})
-                .max_time(VERIFY_LIMIT)
-                .await
-                .map_err(|error| startup_io(&error, "cannot verify first provider allocation"))?
-                .is_some()
-            {
-                store.reconcile_retained(true, None).await?;
-            } else {
-                store.record_initialization().await?;
-            }
+            return Err(LEGACY_CHOICE_REQUIRED.into());
         }
         store.legacy_backfill_pending = !allocate_new && !initialized;
         Ok(Arc::new(store))
+    }
+
+    pub(super) async fn prepare_schema(db: &Database) -> Result<(), layer2_core::StoreError> {
+        super::schema::ensure_collections(db, &[COLLECTION]).await
     }
 
     fn for_database(
@@ -121,38 +115,6 @@ impl MongoRuntimeRouting {
             }
             None => Ok(false),
         }
-    }
-
-    async fn record_initialization(&self) -> Result<(), String> {
-        let write = self.rows
-            .update_one(
-                self.initialization_key(),
-                doc! {"$setOnInsert":{"document_schema_version":1_i64,"deployment":&self.deployment}},
-            )
-            .upsert(true)
-            .await;
-        match write {
-            Ok(result) if result.upserted_id.is_some() => return Ok(()),
-            Ok(_) => (),
-            Err(error) => {
-                if !Dependency::observe_bounded_startup_io(&error, true)
-                    && !is_duplicate_key(&error)
-                {
-                    return Err("cannot record provider routing migration".into());
-                }
-            }
-        }
-        Dependency::record_startup_io(true);
-        tokio::time::timeout(Duration::from_millis(500), async {
-            while !self.initialized().await? {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Ok::<(), String>(())
-        })
-        .await
-        .map_err(|_| "cannot record provider routing migration")??;
-        Dependency::record_startup_io(false);
-        Ok(())
     }
 
     pub(crate) fn start_reconciliation(
@@ -200,42 +162,7 @@ impl MongoRuntimeRouting {
         allocate_new: bool,
         pause: Option<Duration>,
     ) -> Result<(), String> {
-        let initialized = self.initialized().await?;
-        let mut rows = self
-            .sandboxes
-            .find(doc! {})
-            .sort(doc! {"_id": 1})
-            .hint(Hint::Name("_id_".into()))
-            .batch_size(RECONCILE_BATCH)
-            .await
-            .map_err(|error| startup_io(&error, "cannot read retained runtime routes"))?;
-        let mut processed = 0;
-        while let Some(row) = rows
-            .try_next()
-            .await
-            .map_err(|error| startup_io(&error, "cannot read retained runtime routes"))?
-        {
-            if let Some(sandbox) = super::sandbox_quarantine::retained(&self.sandboxes, row).await?
-            {
-                if !allocate_new || !initialized || sandbox.runtime.is_some() {
-                    self.reconcile_sandbox(sandbox.id.as_str(), allocate_new, initialized)
-                        .await?;
-                }
-            }
-            processed += 1;
-            if processed == RECONCILE_BATCH {
-                if let Some(duration) = pause {
-                    tokio::time::sleep(duration).await;
-                }
-                processed = 0;
-            }
-        }
-        let quarantined = self
-            .sandboxes
-            .count_documents(doc! { (super::sandbox_quarantine::FIELD): { "$exists": true } })
-            .await
-            .map_err(|error| startup_io(&error, "cannot count quarantined Sandboxes"))?;
-        metrics::gauge!("cma_retained_sandbox_quarantined").set(quarantined as f64);
+        self.reconcile_retained_rows(allocate_new, pause).await?;
         self.record_initialization().await
     }
 
@@ -306,19 +233,10 @@ impl MongoRuntimeRouting {
             }
             let sandbox =
                 super::sandboxes::read_sandbox(&source).map_err(|error| error.to_string())?;
-            let high_water = sandbox.lifecycle.runtime_generation_high_water.max(1);
-            let (generation, backend) = match &sandbox.runtime {
-                Some(runtime) => (
-                    runtime.provision_generation.unwrap_or(high_water),
-                    Some(Backend::from_runtime_id(&runtime.runtime_id)),
-                ),
-                None if !native => (high_water, Some(Backend::Opensandbox)),
-                None if initialized
-                    || sandbox.status == layer2_core::sandbox::SandboxStatus::Retired =>
-                {
-                    return Ok(())
-                }
-                None => (high_water, None),
+            let Some((generation, backend)) =
+                reconciliation::route_target(&sandbox, native, initialized)
+            else {
+                return Ok(());
             };
             let key = RouteKey::new(&self.deployment, id, generation)
                 .map_err(|error| error.to_string())?;
@@ -334,12 +252,11 @@ impl MongoRuntimeRouting {
                 Dependency::record_startup_io(false);
                 LEGACY_CHOICE_REQUIRED
             })?;
-            if self
+            let persisted = self
                 .persist_fenced(&key, backend, &source)
                 .await
-                .map_err(|error| error.to_string())?
-                .is_some()
-            {
+                .map_err(|error| error.to_string())?;
+            if persisted.is_some() {
                 return Ok(());
             }
         }
@@ -382,7 +299,7 @@ impl MongoRuntimeRouting {
                 return Ok::<_, Error>(None);
             }
             self.rows
-                .find_one_and_update(key.filter(), update)
+                .find_one_and_update(key.filter(), update.clone())
                 .upsert(true)
                 .return_document(ReturnDocument::After)
                 .session(&mut session)
@@ -408,14 +325,34 @@ impl MongoRuntimeRouting {
                 return Err(error);
             }
         };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Some(backend)),
-            CommitOutcome::Retry(_) => Ok(None),
-            CommitOutcome::Unknown(_) => {
-                Ok(self.recorded(key).await?.map(Backend::is_agent_sandbox))
-            }
-            CommitOutcome::Failed(error) => Err(route_io(error)),
-        }
+        let migration = cma_service_migrations::applying();
+        let database = self.rows.client().database(&self.rows.namespace().db);
+        cma_service_migrations::effect(
+            &database,
+            doc! {"writeRetainedRuntimeRoute":{
+                "collection":COLLECTION, "deployment":&self.deployment, "route":key.filter(),
+                "update":update,
+            }},
+            async {
+                match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => Ok(Some(backend)),
+                    CommitOutcome::Retry(_) => Ok(None),
+                    // A competing writer's route does not prove this migration's
+                    // Sandbox progress guard committed.
+                    CommitOutcome::Unknown(error) if migration => Err(Error::custom(format!(
+                        "retained runtime route commit remains unconfirmed: {error}"
+                    ))),
+                    CommitOutcome::Unknown(_) => self
+                        .recorded(key)
+                        .await
+                        .map(|recorded| recorded.map(Backend::is_agent_sandbox))
+                        .map_err(|error| Error::custom(error.to_string())),
+                    CommitOutcome::Failed(error) => Err(error),
+                }
+            },
+        )
+        .await
+        .map_err(route_io)
     }
 }
 #[async_trait::async_trait]

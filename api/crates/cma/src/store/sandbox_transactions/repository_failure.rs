@@ -13,133 +13,15 @@ use mongodb::{
 
 use super::super::sandbox_mongo::record_bson;
 use super::*;
-use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::agent_lifecycle_operations::{LifecycleBehavior, LifecycleRecord, COLLECTION};
 use crate::store::native_retirement_action::REVIEWED_RECEIPT_FIELD;
 use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementReceipt;
 
-pub(super) async fn settle(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    before: &Workspace,
-    failed: &Workspace,
-    runtime: &RepositoryPreparationRuntime,
-    at: &str,
-) -> Result<Option<RetirementOutcome>, ApplyError> {
-    let Some(failure) = failed
-        .failed
-        .as_ref()
-        .filter(|reason| reason.class.starts_with("repository_"))
-    else {
-        return Ok(None);
-    };
-    if before.status != WorkspaceStatus::Preparing
-        || !before.is_initial_preparation()
-        || before.ready_at.is_some()
-        || before.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
-        || !matches!(
-            before.source,
-            WorkspaceSource::RepositorySnapshot { .. }
-                | WorkspaceSource::PublicRepositorySnapshot { .. }
-        )
-        || failed.status != WorkspaceStatus::Failed
-    {
-        return Ok(None);
-    }
-
-    let Some(parent) = find(
-        &store.sandboxes,
-        doc! {"_id": before.sandbox_id.as_str()},
-        session,
-    )
-    .await?
-    else {
-        return Ok(None);
-    };
-    let sandbox = read_sandbox(&parent).map_err(ApplyError::Domain)?;
-    let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
-        return Ok(None);
-    };
-    if !same_allocation(&sandbox, before, runtime) {
-        tracing::debug!("Repository failure cleanup skipped: allocation authority changed");
-        return Ok(None);
-    }
-
-    let database = store.client.database(&store.sandboxes.namespace().db);
-    let operations = database.collection::<LifecycleRecord>(COLLECTION);
-    let Some(operation) = operations
-        .find_one(doc! {
-            "_id": operation_id,
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "owner": sandbox.owner.as_str(),
-            "$or": [{"sandbox_id": sandbox.id.as_str()}, {"sandbox_id": Bson::Null}],
-            "status": {"$in": ["queued", "running", "waiting_for_connection"]},
-        })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-    else {
-        return Ok(None);
-    };
-    if !original_repository_task(&operation, before)
-        || !original_allocation(store, &sandbox, &operation, session).await?
-        || has_other_authority(store, before, session).await?
-    {
-        tracing::debug!(
-            "Repository failure cleanup skipped: original operation lacks exclusive custody"
-        );
-        return Ok(None);
-    }
-    let Some(agent_id) = fence_starting_hierarchy(store, before, &operation, session).await? else {
-        tracing::debug!(
-            "Repository failure cleanup skipped: Agent or worktree may have other work"
-        );
-        return Ok(None);
-    };
-
-    let now_ms = layer2_core::seconds_from_rfc3339(at)
-        .and_then(|seconds| seconds.checked_mul(1_000))
-        .and_then(|millis| i64::try_from(millis).ok())
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let retire_id = format!("repository-retire:{operation_id}");
-    let outcome = super::atomic_retire::seal_in_transaction(
-        store,
-        session,
-        &RetireRequest {
-            sandbox_id: &sandbox.id,
-            owner: &sandbox.owner,
-            op_id: &retire_id,
-            member: store
-                .agent_manager_instance
-                .as_deref()
-                .unwrap_or("repository-failure"),
-            now_ms,
-        },
-    )
-    .await?;
-    if !matches!(outcome, RetirementOutcome::Sealed(_)) {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-
-    // The operation and the teardown obligation commit together. A restart
-    // cannot lose the original error or resume provisioning this operation.
-    let changed = operations.update_one(doc! {
-        "_id": operation_id,
-        "owner": sandbox.owner.as_str(),
-        "sandbox_id": operation.sandbox_id.as_deref(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "status": &operation.status,
-    }, doc! { "$set": {
-        "status": "failed", "phase": "failed", "error": format!("{}: {}", failure.class, failure.detail),
-        "sandbox_id": sandbox.id.as_str(), "agent_id": agent_id,
-        "connection": Bson::Null, "lease_token": Bson::Null, "lease_expires_at": Bson::Null,
-        "updated_at": DateTime::now(),
-    }}).session(session).await.map_err(ApplyError::Driver)?;
-    if changed.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    Ok(Some(outcome))
-}
+mod retire;
+pub(in crate::store) use retire::{
+    finish_repository_retirement, prepare_repository_retirement, settle,
+    PreparedRepositoryRetirement,
+};
 
 async fn original_allocation(
     store: &MongoSandboxStore,

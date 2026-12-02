@@ -24,6 +24,119 @@ use crate::store::{
 
 const AT: &str = "2026-09-05T00:30:00Z";
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn public_idle_replay_requires_the_original_numbered_receipt_after_pause() {
+    use crate::store::{
+        sandbox_events::{append_in_transaction, TransactionEventError},
+        sandbox_mongo::start_transaction,
+    };
+    use layer2_core::sandbox::{
+        lifecycle::OpExecPhase, SandboxEventKind, SandboxReviveFailureClass,
+    };
+
+    let (client, name, store) = database().await;
+    let mut request =
+        super::super::mongo_fixtures::reopen_fixture(&store, "sbx_public_idle_replay").await;
+    request.proof.observed_boot = "d".repeat(32);
+    let id = request.snapshot.retained.sandbox.id.clone();
+    let key = request.key_sha256.clone();
+    let accepted = store.admit_retained_reopen(request).await.unwrap();
+    let mut parent = store.get_sandbox(&id).await.unwrap().unwrap();
+    let revive = parent.in_flight_operation().unwrap();
+    assert_eq!(revive.op_id, accepted.operation_id);
+    let mut pause = ActiveOpLease::successor(
+        Some(revive),
+        "fixture-pause-successor".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        20_000,
+    )
+    .unwrap();
+    pause.phase = OpExecPhase::FencingRollback;
+
+    // Model retained failure and a later Pause while keeping the admitted idle event.
+    let historical_generation = 7;
+    let failure = SandboxReviveFailureClass::RestoreFailed.typed_failure("fixture reopen failed");
+    let at = parent.updated_at.clone();
+    parent.lifecycle.home_recovery = None;
+    parent.lifecycle.paused_notice = None;
+    parent.lifecycle.next_authority = historical_generation + 1;
+    parent.work.settle(at.clone());
+    parent
+        .transition(SandboxStatus::Failed, at.clone(), Some(failure.clone()))
+        .unwrap();
+    parent.revision += 1;
+    parent.hydrate_operation_lease(Some(pause.clone()));
+    parent.validate().unwrap();
+    let mut fields = sandbox_replacement_fields(&parent).unwrap();
+    fields.insert("op_lease", record_bson(&pause).unwrap());
+    let filter = doc! { "_id": id.as_str() };
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let update = store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! { "$set": fields, "$unset": { transaction::ADMITTED_FENCE_FIELD: "" } },
+        )
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert_eq!(update.modified_count, 1);
+    match append_in_transaction(
+        &store,
+        &mut session,
+        &id,
+        at,
+        SandboxEventKind::Failed { failure },
+    )
+    .await
+    {
+        Ok(_) => session.commit_transaction().await.unwrap(),
+        Err(TransactionEventError::Domain(error)) => panic!("{error}"),
+        Err(TransactionEventError::Driver(error)) => panic!("{error}"),
+    }
+    let previous_format = row(&store, &id).await;
+    assert!(!previous_format.contains_key(transaction::ADMITTED_FENCE_FIELD));
+    assert!(
+        previous_format
+            .get_i64(transaction::EVENT_SEQ_FIELD)
+            .unwrap()
+            > 0
+    );
+    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(parent.clone()));
+    let replay = store.retained_reopen_replay(&id).await.unwrap().unwrap();
+    assert_eq!(replay.owner, parent.owner);
+    assert_eq!(replay.expected_revision + 1, accepted.revision);
+    assert_eq!(replay.key_sha256, key);
+    assert_eq!(replay.accepted, accepted);
+
+    let operation = format!("{FIELD}.accepted.operation_id");
+    let replacement = format!("sandbox-lifecycle-v1:{id}:{historical_generation}");
+    let update = store
+        .sandboxes
+        .update_one(filter, doc! { "$set": { operation: &replacement } })
+        .await
+        .unwrap();
+    assert_eq!(update.modified_count, 1);
+    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(parent));
+    let substituted = row(&store, &id).await;
+    assert_eq!(
+        transaction::read_receipt(&substituted)
+            .unwrap()
+            .unwrap()
+            .accepted
+            .operation_id,
+        replacement
+    );
+    assert!(matches!(
+        store.retained_reopen_replay(&id).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    client.database(&name).drop().await.unwrap();
+}
+
 #[path = "suspended_assessment_tests.rs"]
 mod assessment;
 

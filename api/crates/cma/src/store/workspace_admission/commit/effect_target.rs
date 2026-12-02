@@ -1,6 +1,8 @@
 //! Pin the runtime and removal victims for Workspace effects.
 
 use super::*;
+use cma_am_mongo_primitives::guarded::transition_with_fence_where;
+use layer2_core::sandbox::Agent;
 
 pub(in crate::store) fn effect_runtime_target(
     lease: &ActiveOpLease,
@@ -43,6 +45,21 @@ pub(in crate::store) async fn pin_effect_target(
     parent: &layer2_core::sandbox::Sandbox,
     removal_agents: &[Agent],
 ) -> Result<(), SandboxStoreError> {
+    match pin_effect_target_outcome(store, claimed, lease, parent, removal_agents).await? {
+        TransitionOutcome::Applied => Ok(()),
+        TransitionOutcome::Superseded | TransitionOutcome::StaleFence => {
+            Err(SandboxStoreError::Conflict)
+        }
+    }
+}
+
+pub(in crate::store) async fn pin_effect_target_outcome(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+    lease: &ActiveOpLease,
+    parent: &layer2_core::sandbox::Sandbox,
+    removal_agents: &[Agent],
+) -> Result<TransitionOutcome, SandboxStoreError> {
     use crate::store::transaction_terminal::GuardedTerminal as _;
     use layer2_core::sandbox::store::WorkAuthority;
 
@@ -87,12 +104,9 @@ pub(in crate::store) async fn pin_effect_target(
         doc! {"workspace_effect_target": &target}
     };
     let claim_filter = doc! {
-        "_id": claimed.id.as_str(),
         "revision": signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
-        "status": status,
         "op_lease.op_id": &lease.op_id,
         "op_lease.op_kind": kind,
-        "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence").map_err(SandboxStoreError::Corrupt)?,
         "op_lease.phase": phase,
         "op_lease.owner_member": &lease.owner_member,
         "op_lease.deadline_at_ms": lease.deadline_at_ms,
@@ -105,14 +119,24 @@ pub(in crate::store) async fn pin_effect_target(
     start_transaction(&mut tx).await.map_err(unavailable)?;
     let locked = store
         .sandboxes
-        .update_one(
+        .find_one_and_update(
             parent_filter,
             doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
         )
         .session(&mut tx)
         .await
         .map_err(unavailable)?;
-    if locked.matched_count != 1 {
+    let Some(locked) = locked else {
+        let _ = tx.abort_guarded().await;
+        return Err(SandboxStoreError::Conflict);
+    };
+    let current = crate::store::sandboxes::read_sandbox(&locked)?;
+    if crate::store::work_publication::workspace::effect_parent_status(claimed, &current)?
+        != parent_status
+        || current.credential.key_generation != parent.credential.key_generation
+        || current.operation_lease() != parent.operation_lease()
+        || effect_runtime_target(lease, &current)? != target
+    {
         let _ = tx.abort_guarded().await;
         return Err(SandboxStoreError::Conflict);
     }
@@ -135,27 +159,39 @@ pub(in crate::store) async fn pin_effect_target(
             .map(|agent| agent.id.as_str())
             .collect();
         current.sort_unstable();
-        if observed != current {
+        if observed != current || !children.is_terminal() {
             let _ = tx.abort_guarded().await;
             return Err(SandboxStoreError::Conflict);
         }
+        children
+            .lock(store, claimed, &mut tx)
+            .await
+            .map_err(|error| match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) | ApplyError::Retry(error) => unavailable(error),
+            })?;
         filters.push(doc! {"workspace_removal_victims": children.identities()});
     }
-    let changed = store
-        .workspaces
-        .update_one(
-            doc! {"$and": filters},
-            doc! {"$set": {"workspace_effect_target": target}},
-        )
-        .session(&mut tx)
-        .await
-        .map_err(unavailable)?;
-    if changed.matched_count != 1 {
+    let outcome = transition_with_fence_where(
+        &store.workspaces,
+        &mut tx,
+        claimed.id.as_str(),
+        lease.op_fence,
+        status,
+        doc! {"$and": filters},
+        doc! {"$set": {"workspace_effect_target": target}},
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail),
+        GuardedWriteError::Mongo(error) => unavailable(error),
+    })?;
+    if outcome != TransitionOutcome::Applied {
         let _ = tx.abort_guarded().await;
-        return Err(SandboxStoreError::Conflict);
+        return Ok(outcome);
     }
     match commit_transaction(&mut tx).await {
-        CommitOutcome::Committed => Ok(()),
+        CommitOutcome::Committed => Ok(outcome),
         CommitOutcome::Retry(error)
         | CommitOutcome::Unknown(error)
         | CommitOutcome::Failed(error) => Err(unavailable(error)),

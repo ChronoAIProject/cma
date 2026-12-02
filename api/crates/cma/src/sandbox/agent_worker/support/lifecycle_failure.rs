@@ -6,12 +6,14 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
+use crate::store::startup_open::{StartupSkillFailure, RECORD_SKILLS, SKILL_FAILURE};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
+use layer2_core::sandbox::ResolvedAgentSkill;
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompletePayload, PurgeAgentSlotPayload, PurgeAgentSlotRequest,
     PurgeAgentSlotResponse,
@@ -24,6 +26,7 @@ use mongodb::{Client, ClientSession, Collection};
 mod fixture;
 #[cfg(test)]
 mod fixture_pin;
+mod open_pin;
 mod persistence;
 
 /// Store-owned publication of an Agent startup failure proved by the receiver.
@@ -87,6 +90,7 @@ pub(in crate::sandbox) trait StartupAttemptPersistence:
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError>;
 
     fn observe_startup_hold(&self, retry_not_before_ms: i64);
+    fn observe_startup_skill_failure(&self, failure: StartupSkillFailure);
 
     async fn publish_open_notice(
         &self,
@@ -106,6 +110,7 @@ pub(in crate::sandbox) trait StartupAttemptPersistence:
         context: &OperationContext,
         payload: &OpenAgentCompletePayload,
         provenance: &MutationProvenance,
+        resolved_skills: Option<&[ResolvedAgentSkill]>,
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 
     async fn reserve_purge(
@@ -132,6 +137,7 @@ impl AgentStartupPersistence for AgentStartupWrites {
             claim,
             scope_is_current,
             startup_hold: std::sync::OnceLock::new(),
+            startup_skill_failure: std::sync::OnceLock::new(),
         })
     }
 }
@@ -222,6 +228,7 @@ struct ScopedTimeout<'a> {
     claim: &'a AgentStartupClaim,
     scope_is_current: &'a (dyn Fn() -> bool + Sync),
     startup_hold: std::sync::OnceLock<i64>,
+    startup_skill_failure: std::sync::OnceLock<StartupSkillFailure>,
 }
 
 pub(in crate::sandbox) struct StartupOpenMaterial {
@@ -260,13 +267,20 @@ pub(in crate::sandbox) fn startup_origin_predicate(
 }
 
 fn open_fields_match(row: &Document, witness: &Document) -> bool {
-    ["startup_open_payload", "startup_open_provenance"]
-        .into_iter()
-        .all(|field| {
-            witness
-                .get(field)
-                .is_none_or(|expected| row.get(field) == Some(expected))
-        })
+    [
+        "startup_open_payload",
+        "startup_open_provenance",
+        crate::store::startup_open::RESOLVED_SKILLS,
+        SKILL_FAILURE,
+    ]
+    .into_iter()
+    .all(|field| {
+        witness
+            .get(field)
+            .is_none_or(|expected| row.get(field) == Some(expected))
+    }) && witness
+        .get(RECORD_SKILLS)
+        .is_none_or(|expected| crate::store::startup_open::record_skills(row) == Some(expected))
 }
 
 #[cfg(test)]

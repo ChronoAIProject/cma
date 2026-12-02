@@ -49,12 +49,22 @@ impl InMemorySandboxStore {
             _ => return Ok(None),
         };
         if effect.lease.lease_until_ms <= now_ms {
-            effect.lease = if effect.lease.owner_member == holder {
-                effect.lease.reacquire_expired(now_ms)
+            let successor = effect
+                .target
+                .is_none()
+                .then(|| current.restart_undispatched_removal(&effect.lease, holder, now_ms))
+                .flatten();
+            if let Some(lease) = successor {
+                effect.originating_fence = lease.op_fence;
+                effect.lease = lease;
             } else {
-                effect.lease.take_over(holder.into(), now_ms)
+                effect.lease = if effect.lease.owner_member == holder {
+                    effect.lease.reacquire_expired(now_ms)
+                } else {
+                    effect.lease.take_over(holder.into(), now_ms)
+                }
+                .ok_or(SandboxStoreError::Conflict)?;
             }
-            .ok_or(SandboxStoreError::Conflict)?;
         } else if effect.lease.owner_member != holder {
             return Ok(None);
         }
@@ -131,6 +141,8 @@ pub(super) fn check_memory_operation<'a>(
         || current.op_kind != lease.op_kind
         || current.phase != lease.phase
         || current.deadline_at_ms != lease.deadline_at_ms
+        || current.originating_fence() != lease.originating_fence()
+        || current.originating_fence() != effect.originating_fence
     {
         return Err(SandboxStoreError::Conflict);
     }
@@ -148,6 +160,9 @@ pub(super) fn memory_target(
         .ok_or(SandboxStoreError::NotFound)?;
     let target = WorkspaceEffectTarget::from_parent(workspace, actual)?;
     if actual.revision != parent.revision
+        || actual.status != parent.status
+        || actual.credential.key_generation != parent.credential.key_generation
+        || actual.operation_lease() != parent.operation_lease()
         || WorkspaceEffectTarget::from_parent(workspace, parent)? != target
     {
         return Err(SandboxStoreError::Conflict);

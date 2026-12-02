@@ -3,11 +3,18 @@ use super::*;
 use axum::Router;
 
 use crate::outbox::worker::{OutboxDependencies, OutboxWorker};
+#[cfg(test)]
 mod openapi;
+
+pub(super) type ProviderVerification =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>;
 
 pub(crate) enum StartupComposition {
     Execution(Box<ControlPlaneComposition>),
-    ReleaseQuarantined(Router),
+    ReleaseQuarantined(
+        Router,
+        Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
+    ),
 }
 
 impl StartupComposition {
@@ -15,7 +22,6 @@ impl StartupComposition {
         config: &Config,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
-        openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
         let incarnation = uuid::Uuid::new_v4();
         let worker_holder = if config.agent_manager_replicas.is_some() {
             incarnation.to_string()
@@ -30,7 +36,7 @@ impl StartupComposition {
         {
             return runtime_quarantine::compose(config, stores)
                 .await
-                .map(Self::ReleaseQuarantined);
+                .map(|(router, outcomes)| Self::ReleaseQuarantined(router, outcomes));
         }
         Ok(Self::Execution(Box::new(
             ControlPlaneComposition::assemble(
@@ -46,6 +52,7 @@ impl StartupComposition {
 }
 
 pub(crate) struct ControlPlaneComposition {
+    pub(super) provider_verification: Vec<ProviderVerification>,
     pub creation_outcomes: Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
     pub document_reclaimer: Option<crate::document_artifacts::ReclamationWorker>,
     pub router: Router,
@@ -76,17 +83,32 @@ pub(crate) struct ControlPlaneComposition {
 }
 
 impl ControlPlaneComposition {
+    pub(crate) async fn initialize_provider(
+        &mut self,
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+    ) -> Result<(), String> {
+        self.start_shard_membership(shutdown);
+        for verification in self.provider_verification.drain(..) {
+            verification.await?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn start_lifecycle_generation(
         &mut self,
         shutdown: &mut crate::shutdown::ShutdownCoordinator,
     ) {
-        if let Some(membership) = self.shard_membership.take() {
-            membership.register(shutdown);
-        }
+        self.start_shard_membership(shutdown);
         if let Some(dispatcher) = self.creation_dispatcher.take() {
             dispatcher.resume_pending();
         }
         Self::register_outbox_worker(&mut self.outbox, shutdown, OutboxWorker::spawn);
+    }
+
+    fn start_shard_membership(&mut self, shutdown: &mut crate::shutdown::ShutdownCoordinator) {
+        if let Some(membership) = self.shard_membership.take() {
+            membership.register(shutdown);
+        }
     }
 
     /// Consume the prepared worker once so a repeated start cannot register it again.

@@ -225,11 +225,13 @@ fn background_checkpoint_publishes_frozen_evidence_after_live_agent_advances() {
         sandbox: value.clone(),
         appended_at: NOW.into(),
     };
-    validate_checkpoint_mutation(&current, &[(live, 1000)], &mutation).unwrap();
+    validate_checkpoint_mutation(&current, &[], &mutation).unwrap();
+    assert!(validate_checkpoint_mutation(&current, &[(live.clone(), 1000)], &mutation).is_err());
     assert!(value.accepts_agent_and_workspace_admission());
     assert!(value.lifecycle.checkpoints.previous.is_none());
     let mut forged = mutation.clone();
     forged.nonblocking = false;
+    assert!(validate_checkpoint_mutation(&current, &[(live, 1000)], &forged).is_err());
     assert!(validate_checkpoint_mutation(&current, &[], &forged).is_err());
     forged = mutation;
     forged.checkpoint.conversations[0].archive_sha256 = "d".repeat(64);

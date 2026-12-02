@@ -21,10 +21,10 @@ const permissions = {
   exportHistory: true,
 };
 
-it.each(['image_rotation', 'revive'] as const)(
-  'offers the existing retry controls for an owner list parked %s',
-  (purpose) => {
-    const sandbox = { ...parkedRuntimeResultFixture(purpose), owner: 'owner' };
+it.each(['active', 'paused'] as const)(
+  'offers the existing retry controls for an owner list with %s rollback',
+  (status) => {
+    const sandbox = { ...parkedRuntimeResultFixture(status), owner: 'owner' };
     const onNavigate = vi.fn(),
       onAction = vi.fn();
     render(
@@ -41,9 +41,12 @@ it.each(['image_rotation', 'revive'] as const)(
     fireEvent.click(screen.getByRole('button', { name: /Options for/ }));
     const retry = screen.getByRole('menuitem', { name: /^Retry runtime update/ });
     expect(retry).not.toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('menuitem', { name: /^Stop/ })).toHaveTextContent(
-      'Retry runtime update',
-    );
+    const stop = screen.getByRole('menuitem', { name: /^Stop/ });
+    if (sandbox.status === 'active') expect(stop).not.toHaveAttribute('aria-disabled', 'true');
+    else {
+      expect(stop).toHaveAttribute('aria-disabled', 'true');
+      expect(stop).toHaveTextContent('Retry runtime update');
+    }
     fireEvent.click(retry);
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: sandbox.id });
     expect(onAction).not.toHaveBeenCalled();

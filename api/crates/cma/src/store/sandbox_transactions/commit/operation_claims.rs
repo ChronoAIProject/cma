@@ -6,7 +6,8 @@ use cma_am_mongo_primitives::guarded::{
 };
 use mongodb::bson;
 
-use super::super::sandbox_save::operation_phase::{guarded_error, unavailable, MongoSandboxPhases};
+use super::super::atomic_retire::guard_error;
+use super::super::sandbox_save::operation_phase::{unavailable, MongoSandboxPhases};
 
 impl MongoSandboxPhases<'_> {
     pub(crate) async fn server_time_ms(&self) -> Result<i64, SandboxStoreError> {
@@ -22,8 +23,8 @@ impl MongoSandboxPhases<'_> {
             .timestamp_millis())
     }
 
-    /// Reclaim an expired operation after the acquire path confirms
-    /// membership, placement and the receiver epoch.
+    /// Reclaim an expired operation after the acquire path confirms membership
+    /// and placement. Commit the successor before challenging its receiver.
     pub(crate) async fn claim_expired_operation(
         &self,
         ctx: &OperationContext,
@@ -39,35 +40,57 @@ impl MongoSandboxPhases<'_> {
                 "expired operation claim has invalid custody",
             ));
         }
-        let now = self.server_time_ms().await?;
-        let mut session = self
-            .store
-            .client
-            .start_session()
-            .await
-            .map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
-        let successor = match self
-            .claim_expired_in_session(ctx, member, epoch, now, &mut session)
-            .await
-        {
-            Ok(Confirmed::Applied(successor)) => successor,
-            result => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return result;
+        let mut last_error = None;
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            if attempt > 0 {
+                tokio::task::yield_now().await;
             }
-        };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Confirmed::Applied(successor)),
-            CommitOutcome::Unknown(error) => {
-                let filter = self.filters(&successor, successor.lease.phase, true)?;
-                self.store
-                    .read_sandbox_operation_commit(&session, filter, error)
-                    .await?;
-                Ok(Confirmed::Replayed(successor))
+            let now = self.server_time_ms().await?;
+            let mut session = self
+                .store
+                .client
+                .start_session()
+                .await
+                .map_err(unavailable)?;
+            start_transaction(&mut session).await.map_err(unavailable)?;
+            let successor = match self
+                .claim_expired_in_session(ctx, member, epoch, now, &mut session)
+                .await
+            {
+                Ok(Confirmed::Applied(successor)) => successor,
+                Ok(refusal) => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    return Ok(refusal);
+                }
+                Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                    let _ = session.abort_guarded().await;
+                    last_error = Some(error);
+                    continue;
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(match error {
+                        ApplyError::Domain(error) => error,
+                        ApplyError::Driver(error) => unavailable(error),
+                    });
+                }
+            };
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => return Ok(Confirmed::Applied(successor)),
+                CommitOutcome::Unknown(error) => {
+                    let filter = self.filters(&successor, successor.lease.phase, true)?;
+                    self.store
+                        .read_sandbox_operation_commit(&session, filter, error)
+                        .await?;
+                    return Ok(Confirmed::Replayed(successor));
+                }
+                CommitOutcome::Retry(error) => last_error = Some(error),
+                CommitOutcome::Failed(error) => return Err(unavailable(error)),
             }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
         }
+        Err(unavailable(
+            last_error.expect("each failed claim attempt records its error"),
+        ))
     }
 
     async fn claim_expired_in_session(
@@ -77,7 +100,7 @@ impl MongoSandboxPhases<'_> {
         epoch: u64,
         now: i64,
         session: &mut mongodb::ClientSession,
-    ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
+    ) -> Result<Confirmed<OperationContext>, ApplyError> {
         let collection = &self.store.sandboxes;
         match check_fence(
             collection,
@@ -86,13 +109,15 @@ impl MongoSandboxPhases<'_> {
             previous.lease.op_fence,
         )
         .await
-        .map_err(guarded_error)?
+        .map_err(guard_error)?
         {
             FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
             FenceCheck::Superseded => return Ok(Confirmed::Superseded),
             FenceCheck::Current => {}
         }
-        let mut filter = self.filters(previous, previous.lease.phase, false)?;
+        let mut filter = self
+            .filters(previous, previous.lease.phase, false)
+            .map_err(ApplyError::Domain)?;
         filter.insert(
             "op_lease.lease_until_ms",
             doc! {
@@ -110,7 +135,7 @@ impl MongoSandboxPhases<'_> {
             .find_one(filter)
             .session(&mut *session)
             .await
-            .map_err(unavailable)?
+            .map_err(ApplyError::Driver)?
             .is_none()
         {
             return Ok(Confirmed::Superseded);
@@ -121,12 +146,12 @@ impl MongoSandboxPhases<'_> {
         } else {
             previous.lease.take_over(member.to_owned(), now)
         }
-        .ok_or(SandboxStoreError::InvalidTransaction(
+        .ok_or(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
             "expired operation lease cannot advance",
-        ))?;
+        )))?;
         successor.owner_epoch = epoch;
         let lease = bson::serialize_to_document(&successor.lease)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
         match preempt_with_fence(
             collection,
             session,
@@ -134,16 +159,18 @@ impl MongoSandboxPhases<'_> {
             lease,
             doc! { "$set": {
                 "owner_epoch": signed(successor.owner_epoch, "owner_epoch")
-                    .map_err(SandboxStoreError::Corrupt)?,
+                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
             } },
         )
         .await
-        .map_err(guarded_error)?
+        .map_err(guard_error)?
         {
             PreemptionOutcome::Applied { fence } if fence == successor.lease.op_fence => {
                 Ok(Confirmed::Applied(successor))
             }
-            PreemptionOutcome::Applied { .. } => Err(SandboxStoreError::Conflict),
+            PreemptionOutcome::Applied { .. } => {
+                Err(ApplyError::Domain(SandboxStoreError::Conflict))
+            }
             PreemptionOutcome::StaleFence => Ok(Confirmed::StaleFence),
             PreemptionOutcome::Superseded => Ok(Confirmed::Superseded),
         }

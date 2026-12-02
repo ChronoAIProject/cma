@@ -46,6 +46,8 @@ mod memory;
 mod nonexecuting;
 mod observation_retention;
 mod output_json_budget;
+#[cfg(test)]
+mod owner_forwarding_tests;
 mod permission_state;
 mod provider_backend;
 mod provider_endpoint;
@@ -58,6 +60,7 @@ mod released_selection_tests;
 mod reply;
 mod retained_json;
 mod runtime_decode;
+mod sandbox_owner;
 mod sign_in_retention;
 mod startup_timing;
 mod subscriptions;
@@ -99,6 +102,7 @@ pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
 };
 pub use provider_transport::{NativeRuntimeTransport, ProviderHostedControlTransport};
+pub use sandbox_owner::with_acknowledged_sandbox_owner;
 pub use subscriptions::{HostedSubscriptionCredential, HostedSubscriptionSource};
 
 #[cfg(test)]

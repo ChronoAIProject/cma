@@ -76,3 +76,33 @@ pub(in crate::store::agent_log_segments::startup_failure) fn unavailable(
 ) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
+
+pub(super) fn startup_failure(
+    cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
+    reservation: &mongodb::bson::Document,
+) -> Result<layer2_core::sandbox::TypedFailure, ApplyError> {
+    use crate::sandbox::worker::fenced_timeout::RollbackCause;
+    use crate::store::startup_open::{StartupSkillFailure, SKILL_FAILURE};
+    use layer2_core::sandbox::TypedFailure;
+    use mongodb::bson::deserialize_from_bson;
+    let skill_failure = reservation
+        .get(SKILL_FAILURE)
+        .cloned()
+        .map(deserialize_from_bson::<StartupSkillFailure>)
+        .transpose()
+        .map_err(invalid)?;
+    Ok(match (cause, skill_failure) {
+        (RollbackCause::Deadline, None) => TypedFailure {
+            class: "agent_startup_deadline".into(),
+            detail: "The admitted Agent startup deadline elapsed".into(),
+        },
+        (RollbackCause::EffectRefused, None) => TypedFailure {
+            class: "agent_startup_refused".into(),
+            detail: "The receiver refused the admitted Agent startup".into(),
+        },
+        (RollbackCause::EffectRefused, Some(skill_failure)) => skill_failure.public_failure(),
+        (RollbackCause::Deadline, Some(_)) => {
+            return Err(invalid("Deadline rollback has an Agent skill refusal"))
+        }
+    })
+}

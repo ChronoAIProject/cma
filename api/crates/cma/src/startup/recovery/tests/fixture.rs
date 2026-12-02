@@ -8,9 +8,6 @@ use mongodb::{
     Client, Database,
 };
 use std::process::Stdio;
-
-const NAME: &str =
-    "startup::recovery::tests::mongo::readyz_50k_reaches_200_while_reconciliation_is_held";
 pub(super) fn historical_sandbox(number: u32) -> Document {
     const AT: &str = "2020-01-01T00:00:00Z";
     let id = format!("sbx_fixture_{number:05}");
@@ -28,7 +25,7 @@ pub(super) fn historical_sandbox(number: u32) -> Document {
             "content": {"cpu_millis": 1000, "memory_mib": 2048, "agent_provider": "codex",
                 "model_access": "chronoai_managed", "max_workspaces": 4, "max_agents_per_workspace": 4}},
         "credential": {"key_generation": 0_i64, "delivered": false, "sign_in": "not_required"},
-        "work": {"step": {"kind": "none"}, "ready_at": AT, "next_fence": 1_i64, "attempts": 0},
+        "work": {"ready_at": AT, "next_fence": 1_i64, "attempts": 0},
         "limits": {"max_workspaces": 4, "max_agents_per_workspace": 4},
         "created_at": AT, "updated_at": AT, "last_activity_at": AT, "revision": 1_i64,
     };
@@ -62,6 +59,25 @@ pub(super) fn historical_sandbox(number: u32) -> Document {
         "revision": 1_i64, "last_seq": 1_i64, "record": record,
     }
 }
+
+fn retained_runtime_sandbox() -> Document {
+    let mut source = historical_sandbox(0);
+    source.insert("runtime_version", "fixture-image");
+    let record = source.get_document_mut("record").unwrap();
+    record.insert(
+        "runtime",
+        doc! {
+            "runtime_id": "agent-sandbox:fixture:retained", "runtime_version": "fixture-image",
+            "bound_at": "2020-01-01T00:00:00Z",
+        },
+    );
+    record.insert(
+        "lifecycle",
+        doc! {"next_authority": 1_i64, "runtime_generation_high_water": 1_i64},
+    );
+    source
+}
+
 async fn fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> url::Url {
     let role_name = role.get_str("createRole").unwrap().to_owned();
     db.run_command(role).await.unwrap();
@@ -88,10 +104,13 @@ async fn fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> u
 pub(in crate::startup::recovery) struct Fixture {
     pub db: Database,
     pub uri: String,
+    pub(super) migration_db: Database,
+    migration_uri: url::Url,
+    operator_uri: url::Url,
     auth_key: String,
     files: std::path::PathBuf,
 }
-
+mod startup_schema;
 impl Fixture {
     pub(super) async fn insert_marker(&self, schema: Bson) {
         let routes = self.db.collection::<Document>("runtime_backend_routes");
@@ -103,22 +122,6 @@ impl Fixture {
             .write_concern(mongodb::options::WriteConcern::majority())
             .await
             .unwrap();
-    }
-
-    pub(super) async fn seed_migrated_runtime_routes(&self, sandbox_count: u32) {
-        crate::store::runtime_routing::MongoRuntimeRouting::open(&self.db, "fixture", false)
-            .await
-            .unwrap();
-        let routes = self.db.collection::<Document>("runtime_backend_routes");
-        let marker = doc! {"_id": "provider-routing-initialized:fixture"};
-        assert!(routes.find_one(marker).await.unwrap().is_some());
-        assert_eq!(
-            routes
-                .count_documents(doc! {"backend": "opensandbox"})
-                .await
-                .unwrap(),
-            u64::from(sandbox_count)
-        );
     }
 
     pub(super) async fn verify_receipt_types(&self) {
@@ -232,22 +235,11 @@ impl Fixture {
         use layer3_adapter::{hosted::RuntimeRoutingStore, provider_request_digest};
 
         let id = "sbx_fixture_00000";
-        let mut source = historical_sandbox(0);
-        source.insert("runtime_version", "fixture-image");
-        let record = source.get_document_mut("record").unwrap();
-        record.insert(
-            "runtime",
-            doc! {
-                "runtime_id": "agent-sandbox:fixture:retained", "runtime_version": "fixture-image",
-                "bound_at": "2020-01-01T00:00:00Z",
-            },
-        );
-        record.insert(
-            "lifecycle",
-            doc! {"next_authority": 1_i64, "runtime_generation_high_water": 1_i64},
-        );
         let sandboxes = self.db.collection::<Document>("sandboxes");
-        sandboxes.insert_one(source).await.unwrap();
+        sandboxes
+            .insert_one(retained_runtime_sandbox())
+            .await
+            .unwrap();
 
         let operation = self
             .pause_update("sandboxes", |actor| async move {
@@ -353,8 +345,9 @@ impl Fixture {
         )
         .await
         .unwrap();
+        let (migration_db, migration_uri) =
+            startup_schema::provision(&db, &uri, operator_uri.as_str(), count == 0).await;
         if count > 0 {
-            generation::tests::prepare_historical_store(&db).await;
             crate::store::prepare_startup_floor_for_test(&db).await;
         }
         let sandboxes = db.collection::<Document>("sandboxes");
@@ -376,12 +369,14 @@ impl Fixture {
         .unwrap();
         Self {
             db,
+            migration_db,
+            migration_uri,
+            operator_uri,
             uri: uri.to_string(),
             auth_key: base64::engine::general_purpose::STANDARD.encode(id.as_bytes()),
             files,
         }
     }
-
     pub(in crate::startup::recovery) fn launch(
         &self,
         bind: &str,
@@ -404,25 +399,15 @@ impl Fixture {
             authority,
         );
         command
-            .args(["--exact", NAME, "--ignored", "--nocapture"])
+            .args([
+                "--exact",
+                startup_schema::READINESS_TEST,
+                "--ignored",
+                "--nocapture",
+            ])
             .env("RUST_MIN_STACK", "33554432")
             .env("CMA_E1_PROCESS_CHILD", "1");
         command
-    }
-
-    pub(super) fn launch_readiness_sample(
-        &self,
-        bind: &str,
-        inventory: &str,
-        authority: &str,
-    ) -> tokio::process::Child {
-        let Some(binary) = std::env::var_os("CMA_E1_PRODUCTION_BIN") else {
-            return self.launch(bind, inventory, authority);
-        };
-        self.configured_command(binary, bind, inventory, authority)
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap()
     }
 
     fn configured_command(

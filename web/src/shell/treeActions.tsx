@@ -274,7 +274,7 @@ function agentDeletionBlock({ sandbox, stale, busy }: AgentActionContext): strin
   if (sandbox.status === 'retired') return 'The Sandbox has been deleted.';
   if (busy) return ACTION_BUSY;
   if (
-    (sandbox.status === 'reviving' || sandbox.lifecycle?.operation?.purpose === 'revive') &&
+    (sandbox.status === 'reviving' || sandbox.lifecycle?.operation?.opKind === 'revive_sandbox') &&
     !sandboxHasParkedRuntimeUpdate(sandbox)
   )
     return 'Wait for the Sandbox to finish resuming.';

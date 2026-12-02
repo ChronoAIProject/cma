@@ -19,6 +19,7 @@ pub(super) struct RuntimeEndpoint {
     control_token: Option<String>,
     accept: Option<&'static str>,
     mutation_response: bool,
+    sandbox_owner: Option<(&'static str, http::HeaderValue)>,
     native_identity: Option<NativeRuntimeIdentity>,
     native_binding: Option<(crate::RuntimeHandle, crate::agent_sandbox::PodBinding)>,
     direct_receiver: Option<(crate::RuntimeHandle, crate::RetirementPod)>,
@@ -90,6 +91,7 @@ impl RuntimeEndpoint {
             control_token: None,
             accept: None,
             mutation_response: false,
+            sandbox_owner: None,
             native_binding: None,
             native_identity: None,
             direct_receiver: None,
@@ -112,6 +114,15 @@ impl RuntimeEndpoint {
 
     pub(super) fn accept(&self) -> Option<&'static str> {
         self.accept
+    }
+
+    pub(super) fn with_sandbox_owner(mut self, header: (&'static str, http::HeaderValue)) -> Self {
+        self.sandbox_owner = Some(header);
+        self
+    }
+
+    pub(super) fn sandbox_owner(&self) -> Option<(&'static str, http::HeaderValue)> {
+        self.sandbox_owner.clone()
     }
 
     pub(super) fn for_mutation(mut self) -> Self {

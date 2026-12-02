@@ -208,11 +208,27 @@ impl MongoProfileStore {
             ),
         ];
         for (collection, document) in documents {
-            insert_if_absent(collection, &document).await?;
+            insert_if_absent(
+                &self.client.database(&collection.namespace().db),
+                collection,
+                &document,
+            )
+            .await?;
         }
         if self.verify_default_profiles(&records).await? {
             tracing::info!("deployment-owned default profiles are ready");
         }
+        Ok(())
+    }
+
+    pub(crate) async fn verify_seeded_profiles(
+        &self,
+        spec: &DefaultProfileSpec,
+        bounds: ProfileCapacityBounds,
+        scanner: &dyn layer2_core::profiles::PublicValueScanner,
+    ) -> Result<(), StoreError> {
+        let records = spec.records(bounds, scanner).await?;
+        self.verify_default_profiles(&records).await?;
         Ok(())
     }
 
@@ -312,6 +328,7 @@ fn published_profile(mut document: Document) -> Document {
 }
 
 async fn insert_if_absent(
+    database: &mongodb::Database,
     collection: &Collection<Document>,
     document: &Document,
 ) -> Result<(), StoreError> {
@@ -319,17 +336,22 @@ async fn insert_if_absent(
         .get("_id")
         .cloned()
         .ok_or_else(|| StoreError::Malformed("default profile document has no id".into()))?;
-    collection
-        .update_one(doc! { "_id": id }, doc! { "$setOnInsert": document })
-        .upsert(true)
-        .await
-        .map(|_| ())
-        .map_err(|error| {
-            StoreError::Unavailable(format!(
-                "seed {} default profile document: {error}",
-                collection.name()
-            ))
-        })
+    cma_service_migrations::update(
+        database,
+        collection.name(),
+        doc! { "_id": id },
+        doc! { "$setOnInsert": document },
+        true,
+        false,
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| {
+        StoreError::Unavailable(format!(
+            "seed {} default profile document: {error}",
+            collection.name()
+        ))
+    })
 }
 
 async fn verify_profile<T: PartialEq + DeserializeOwned>(

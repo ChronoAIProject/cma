@@ -295,8 +295,8 @@ mod tests {
         let mut external_debt = child.clone();
         external_debt.work.cleanup_debt.push(
             serde_json::from_value(serde_json::json!({
-                "step": "dispatch_first_message",
-                "operation_id": "first",
+                "step": "close_process",
+                "operation_id": "close-process",
                 "request_sha256": "c".repeat(64),
             }))
             .unwrap(),

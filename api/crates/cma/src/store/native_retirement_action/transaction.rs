@@ -2,7 +2,9 @@ use super::*;
 use crate::sandbox::native_retire::{
     original_home_targets, original_native_runtime_id, retirement_home_payload_covers,
 };
-use crate::store::outbox_debts::{CredentialTarget, HomeReleaseTarget, Origin};
+use crate::store::outbox_debts::{
+    decode_migrated_credential, CredentialTarget, DebtPayload, HomeReleaseTarget, Origin,
+};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -12,6 +14,9 @@ use layer2_core::WorkspaceId;
 use mongodb::bson::Bson;
 use mongodb::Collection;
 use std::collections::BTreeSet;
+
+mod attempts;
+pub(super) use attempts::{RetirementAttemptError, RetirementTransactionStart};
 
 pub(super) fn positive_integer(row: &Document, field: &str) -> Result<u64, ApplyError> {
     let value = match row.get(field) {
@@ -173,7 +178,7 @@ fn valid_release_op(value: &Bson) -> bool {
 
 pub(super) async fn close_hierarchy(
     store: &MongoSandboxStore,
-    tx: &mut ClientSession,
+    scope: &mut TransactionScope<'_>,
     origin: &Origin,
     at: &str,
     now_ms: i64,
@@ -188,7 +193,19 @@ pub(super) async fn close_hierarchy(
     )
     .ok_or_else(|| child_error("invalid retirement child lease"))?;
     let lease = mongodb::bson::serialize_to_document(&lease).map_err(child_error)?;
-    super::capture::close_agents(store, tx, origin, at, &lease).await?;
+    super::capture::close_agents(store, scope, origin, at, &lease).await?;
+    scope
+        .close_retirement_workspaces(store, origin, at, &lease)
+        .await
+}
+
+pub(in crate::store) async fn close_workspaces_and_worktrees(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    origin: &Origin,
+    at: &str,
+    lease: &Document,
+) -> Result<(), ApplyError> {
     for (collection, is_workspace) in [(&store.worktrees, false), (&store.workspaces, true)] {
         let mut rows = collection
             .find(doc! { "sandbox_id": origin.sandbox_id.as_str(), "status": { "$ne": "removed" } })
@@ -218,7 +235,7 @@ pub(super) async fn close_hierarchy(
             } else {
                 update
             };
-            preempt_resource(collection, tx, id, &lease, doc! { "$set": fields }).await?;
+            preempt_resource(collection, tx, id, lease, doc! { "$set": fields }).await?;
             if is_workspace {
                 crate::store::sandbox_events::append_in_transaction(
                     store,
@@ -282,53 +299,6 @@ pub(super) async fn preempt_resource(
     }
 }
 
-impl MongoSandboxStore {
-    pub(in crate::store) async fn retirement_transaction<T>(
-        &self,
-        apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
-        confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
-    ) -> Result<T, SandboxStoreError> {
-        let mut tx = self.client.start_session().await.map_err(unavailable)?;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
-            start_transaction(&mut tx).await.map_err(unavailable)?;
-            let result = match apply(&mut tx).await {
-                Ok(result) => result,
-                Err(error) => {
-                    let aborted = tx.abort_guarded().await;
-                    match error {
-                        ApplyError::Driver(error)
-                            if retryable_body_error(&error)
-                                && attempt + 1 < TRANSACTION_ATTEMPTS =>
-                        {
-                            aborted.map_err(unavailable)?;
-                            continue;
-                        }
-                        ApplyError::Driver(error) => {
-                            let original = error
-                                .get_custom::<super::OutboxIdentityCollision>()
-                                .map_or(&error, |collision| &collision.0);
-                            return Err(unavailable(original));
-                        }
-                        ApplyError::Domain(error) => return Err(error),
-                    }
-                }
-            };
-            match commit_transaction(&mut tx).await {
-                CommitOutcome::Committed => return Ok(result),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(error) => {
-                    return confirm(result).await?.ok_or_else(|| unavailable(error));
-                }
-                CommitOutcome::Failed(error) => return Err(unavailable(error)),
-            }
-        }
-        Err(SandboxStoreError::Unavailable(
-            "retirement commit could not be confirmed".into(),
-        ))
-    }
-}
-
 pub(super) fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
@@ -338,6 +308,7 @@ pub(super) struct HistoricalObligations {
     keys: BTreeSet<String>,
     pub(super) credential: Vec<CredentialTarget>,
     pub(super) unobserved_mint: bool,
+    pub(super) original_mint: bool,
     homes: Vec<Document>,
 }
 
@@ -382,29 +353,20 @@ impl HistoricalObligations {
                     self.credential.extend(targets);
                     return Ok(());
                 }
-                if let Some(keys) = payload
-                    .get("legacy_provider_key_ids")
-                    .filter(|_| original_migrated_release)
-                {
-                    let keys: Vec<String> =
-                        mongodb::bson::deserialize_from_bson(keys.clone()).map_err(child_error)?;
-                    self.keys.extend(keys);
+                let DebtPayload::MigratedCredential {
+                    mint,
+                    key_ids,
+                    unobserved,
+                } = decode_migrated_credential(row).map_err(child_error)?
+                else {
+                    return Err(child_error("expected migrated credential debt"));
+                };
+                if original_migrated_release {
+                    self.keys.extend(key_ids);
+                    self.unobserved_mint |= unobserved;
+                    self.original_mint |= unobserved || mint.is_some();
                 }
-                self.unobserved_mint |= original_migrated_release
-                    && payload.get_bool("legacy_unobserved").ok() == Some(true);
-                if let Ok(mint_op_id) = payload.get_str("mint_op_id") {
-                    self.credential.push(CredentialTarget::Mint {
-                        mint_op_id: mint_op_id.into(),
-                        provider_identity: payload
-                            .get_str("provider_identity")
-                            .map_err(child_error)?
-                            .into(),
-                        request_digest: payload
-                            .get_str("request_digest")
-                            .map_err(child_error)?
-                            .into(),
-                    });
-                }
+                self.credential.extend(mint);
             }
         }
         Ok(())

@@ -9,41 +9,57 @@ use super::{failure, unavailable, MongoAgentOwnership, MEMBERS, OWNERS};
 use crate::store::durability::majority_collection;
 
 impl MongoAgentOwnership {
+    #[cfg(test)]
     pub(crate) async fn open(client: &Client, name: &str) -> Result<Self, OwnershipError> {
+        Self::prepare_schema(&client.database(name)).await?;
+        Self::open_existing(client, name)
+    }
+
+    pub(in crate::store) fn open_existing(
+        client: &Client,
+        name: &str,
+    ) -> Result<Self, OwnershipError> {
         let receiver_diagnostics_enabled = failure::diagnostics_enabled(std::env::var(
             "CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED",
         ))?;
-        let database = client.database(name);
-        crate::store::schema::initialize_collections(&database, &[MEMBERS, OWNERS])
+        Ok(Self::from_database(
+            client,
+            client.database(name),
+            receiver_diagnostics_enabled,
+        ))
+    }
+
+    pub(in crate::store) async fn prepare_schema(
+        database: &Database,
+    ) -> Result<(), OwnershipError> {
+        crate::store::schema::ensure_collections(database, &[MEMBERS, OWNERS])
             .await
             .map_err(unavailable)?;
-        let store = Self::from_database(client, database, receiver_diagnostics_enabled);
-        store
-            .members
-            .create_index(
-                mongodb::IndexModel::builder()
-                    .keys(doc! {"expires_at": 1})
-                    .options(
-                        mongodb::options::IndexOptions::builder()
-                            .name("agent_manager_members_expiry".to_owned())
-                            .expire_after(std::time::Duration::ZERO)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(unavailable)?;
+        let store = Self::from_database(database.client(), database.clone(), false);
+        crate::store::schema::startup_indexes(
+            &store.members,
+            [mongodb::IndexModel::builder()
+                .keys(doc! {"expires_at": 1})
+                .options(
+                    mongodb::options::IndexOptions::builder()
+                        .name("agent_manager_members_expiry".to_owned())
+                        .expire_after(std::time::Duration::ZERO)
+                        .build(),
+                )
+                .build()],
+        )
+        .await
+        .map_err(unavailable)?;
         // Never expire owner rows: their epoch is the permanent high watermark.
-        store
-            .owners
-            .create_index(
-                mongodb::IndexModel::builder()
-                    .keys(doc! {"instance_id": 1, "expires_at": 1})
-                    .build(),
-            )
-            .await
-            .map_err(unavailable)?;
-        Ok(store)
+        crate::store::schema::startup_indexes(
+            &store.owners,
+            [mongodb::IndexModel::builder()
+                .keys(doc! {"instance_id": 1, "expires_at": 1})
+                .build()],
+        )
+        .await
+        .map_err(unavailable)?;
+        Ok(())
     }
 
     #[cfg(test)]

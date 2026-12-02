@@ -33,7 +33,13 @@ pub(in crate::store) fn matches_startup_record(
     }
     let encode = |agent: &Agent| record_bson(agent).map_err(SandboxStoreError::Corrupt);
     let claimed = encode(&claim.agent)?;
-    if encode(current)? == claimed {
+    let mut reconciled = current.clone();
+    if claim.agent.work.resolved_skills.is_none()
+        && crate::store::startup_open::matches_new_skill_pin(row, current, claim)?
+    {
+        reconciled.work.resolved_skills = None;
+    }
+    if encode(&reconciled)? == claimed {
         return Ok(true);
     }
     let predicates = startup_revision_filter(claim)?;
@@ -58,7 +64,6 @@ pub(in crate::store) fn matches_startup_record(
     if witness.get_str("open_payload_sha256").ok() != Some(digest.as_str()) {
         return Ok(false);
     }
-    let mut reconciled = current.clone();
     reconciled.revision = claim.agent.revision;
     reconciled.updated_at.clone_from(&claim.agent.updated_at);
     reconciled.conversation.last_seq = claim.agent.conversation.last_seq;

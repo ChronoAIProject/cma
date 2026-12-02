@@ -83,15 +83,24 @@ export function sandboxLifecycle(
             detectedAt: interruption.detected_at,
             memoryLimitMib: interruption.memory_limit_mib,
           },
-    operation:
-      operation === undefined
-        ? undefined
-        : {
-            opId: operation.op_id,
-            opKind: operation.op_kind,
-            phase: operation.phase,
-          },
+    operation: operation === undefined ? undefined : sandboxOperation(operation),
   };
+}
+
+const releasedOperationKind = {
+  pause: 'pause_sandbox',
+  revive: 'revive_sandbox',
+  image_rotation: 'update_sandbox_image',
+} as const;
+
+function sandboxOperation(
+  operation: NonNullable<Wire.SandboxLifecycle['operation']>,
+): NonNullable<SandboxLifecycle['operation']> {
+  // A released server reports an in-flight operation without its identity, so
+  // it keeps the Sandbox busy but never correlates with an operation result.
+  if ('purpose' in operation)
+    return { opId: '', opKind: releasedOperationKind[operation.purpose], phase: 'executing' };
+  return { opId: operation.op_id, opKind: operation.op_kind, phase: operation.phase };
 }
 
 export function sandboxSummary(value: Wire.SandboxSummary): SandboxSummary {
@@ -125,8 +134,6 @@ export function runtimeUpdate(value: Wire.SandboxRuntimeUpdate): SandboxRuntimeU
     updateAvailable: value.update_available,
     state: value.state,
     canUpdate: value.can_update,
-    automaticUpdateEligible: value.automatic_update_eligible,
-    automaticUpdateBlockedReason: value.automatic_update_blocked_reason,
     blockedReason: value.blocked_reason,
     targetVersion: value.target_version,
     retryTargetVersion: value.retry_target_version,
@@ -134,7 +141,6 @@ export function runtimeUpdate(value: Wire.SandboxRuntimeUpdate): SandboxRuntimeU
     startedAt: value.started_at,
     completedAt: value.completed_at,
     failure: value.failure,
-    schedule: { timezone: value.schedule.timezone, localTime: value.schedule.local_time },
     preservesHome: value.preserves_home,
   };
 }

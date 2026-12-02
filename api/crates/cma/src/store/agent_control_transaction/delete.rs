@@ -14,7 +14,6 @@ use crate::store::{
     },
     outbox_debts::{DebtResource, DebtWriter, Origin, PendingIntent},
     sandbox_mongo::record_bson,
-    workspace_removal::IncarnationPath,
 };
 use cma_am_mongo_primitives::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
@@ -36,6 +35,7 @@ pub(crate) enum ChildDeleteFinality<'a> {
         request: &'a PurgeAgentSlotRequest,
         response: &'a PurgeAgentSlotResponse,
     },
+    Undispatched,
     Offline {
         sandbox_fence: u64,
         materialization_key: Option<&'a str>,
@@ -44,71 +44,7 @@ pub(crate) enum ChildDeleteFinality<'a> {
 
 pub(in crate::store) use super::super::agent_control_lineage::has_settled_agent_delete;
 
-pub(in crate::store) async fn paused_finality<'a>(
-    store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
-    snapshot: &'a ControlSnapshot,
-) -> Result<ChildDeleteFinality<'a>, SandboxStoreError> {
-    let sandbox = scope
-        .find_projected(
-            &store.sandboxes,
-            doc! {
-                "_id": snapshot.sandbox.id.as_str(),
-                "owner": snapshot.agent.owner.as_str(),
-                "revision": number(snapshot.sandbox.revision, "Sandbox revision")?,
-                "status": "paused",
-            },
-            doc! {"op_lease.op_fence": 1},
-        )
-        .await
-        .map_err(unavailable_store)?
-        .ok_or(SandboxStoreError::Conflict)?;
-    let sandbox_fence = sandbox
-        .get_document("op_lease")
-        .ok()
-        .and_then(|lease| match lease.get("op_fence") {
-            Some(Bson::Int32(fence)) => Some(i64::from(*fence)),
-            Some(Bson::Int64(fence)) => Some(*fence),
-            _ => None,
-        })
-        .and_then(|fence| u64::try_from(fence).ok())
-        .filter(|fence| *fence > 0)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let materialization_key = snapshot
-        .row
-        .get_document("startup_ready_receipt")
-        .ok()
-        .and_then(|witness| {
-            let proof = witness.get_document("proof").ok()?;
-            if proof.get_str("agent_id").ok()? != snapshot.agent.id.as_str()
-                || proof.get_str("worktree_path").ok()? != snapshot.worktree.path
-            {
-                return None;
-            }
-            proof.get_str("effect_key").ok()
-        })
-        .or_else(|| {
-            // A preempted startup can have materialized its Worktree before
-            // the controller received Open. Its pinned payload is retained.
-            let payload = snapshot.row.get_document("startup_open_payload").ok()?;
-            let resources = payload.get_document("resources").ok()?;
-            let target = resources.get_document("worktree").ok()?;
-            if resources.get_str("agent_id").ok()? != snapshot.agent.id.as_str()
-                || target.get_str("workspace").ok()? != snapshot.workspace.name
-                || target.get_str("name").ok()? != snapshot.worktree.name
-            {
-                return None;
-            }
-            payload.get_str("rt_op_id").ok()
-        });
-    if materialization_key.is_none() && !snapshot.agent.has_no_runtime_effects() {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(ChildDeleteFinality::Offline {
-        sandbox_fence,
-        materialization_key,
-    })
-}
+pub(in crate::store) use super::undispatched::paused_finality;
 
 impl MongoSandboxStore {
     pub(crate) async fn finish_active_agent_delete(
@@ -246,6 +182,16 @@ impl MongoSandboxStore {
                     None,
                 )
             }
+            ChildDeleteFinality::Undispatched => {
+                if !super::undispatched::qualifies(&snapshot) {
+                    return Ok((TransitionOutcome::Superseded, None));
+                }
+                predicate.insert(
+                    "$expr",
+                    doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                );
+                (Bson::Document(doc! {"kind": "undispatched"}), None)
+            }
             ChildDeleteFinality::Offline {
                 sandbox_fence,
                 materialization_key,
@@ -255,7 +201,7 @@ impl MongoSandboxStore {
                 {
                     return Ok((TransitionOutcome::Superseded, None));
                 }
-                let paths = offline_paths(&snapshot, materialization_key)?;
+                let paths = companions::offline_paths(&snapshot, materialization_key)?;
                 let proof = mongodb::bson::Bson::Document(doc! {
                     "kind": "offline", "sandbox_fence": number(sandbox_fence, "Sandbox fence")?,
                 });
@@ -430,41 +376,53 @@ fn matches_purge(
         && home.as_ref() == Some(&provenance.runtime.home_identity)
 }
 
-fn offline_paths(
-    snapshot: &ControlSnapshot,
-    worktree_key: Option<&str>,
-) -> Result<Vec<IncarnationPath>, SandboxStoreError> {
-    let slot = snapshot.agent.id.as_str();
-    if slot.is_empty() || slot.contains('/') || matches!(slot, "." | "..") {
-        return Err(SandboxStoreError::Corrupt("invalid Agent home slot".into()));
-    }
-    let mut paths = vec![IncarnationPath {
-        incarnation_id: slot.into(),
-        path: format!("/home/cma/.cma/agents/{slot}"),
-    }];
-    if let Some(key) = worktree_key {
-        if key.len() != 64
-            || !key
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || snapshot.worktree.path
-                != format!(
-                    "{}/.worktrees/{}",
-                    snapshot.workspace.path, snapshot.worktree.name
+/// A manual startup has no materialized Worktree only while its original
+/// numbered admission remains unclaimed and its durable effect journal is empty.
+pub(super) fn never_claimed_manual_start(snapshot: &ControlSnapshot) -> bool {
+    use layer2_core::sandbox::{AgentOrigin, WorkspaceStatus};
+    let agent = &snapshot.agent;
+    agent.origin == AgentOrigin::Manual
+        && agent.status == AgentStatus::Starting
+        && snapshot.workspace.status == WorkspaceStatus::Removing
+        && snapshot.worktree.status == WorktreeStatus::Creating
+        && snapshot.worktree.agent_id.as_ref() == Some(&agent.id)
+        && agent.operation_lease().is_some_and(|lease| {
+            lease.lease_until_ms > 0
+                && ActiveOpLease::successor(
+                    None,
+                    crate::store::agents::startup_operation_id(
+                        &agent.origin,
+                        &agent.owner,
+                        &agent.creation_key,
+                    ),
+                    MajorOpKind::StartAgent,
+                    crate::store::agents::STARTUP_UNCLAIMED.to_owned(),
+                    lease.lease_until_ms,
                 )
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "invalid retained Worktree identity".into(),
-            ));
-        }
-        paths.push(IncarnationPath {
-            incarnation_id: key.into(),
-            path: snapshot.worktree.path.clone(),
-        });
-    } else if snapshot.worktree.status == WorktreeStatus::Ready {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(paths)
+                .is_some_and(|mut admitted| {
+                    admitted.lease_until_ms = lease.lease_until_ms;
+                    admitted == *lease
+                })
+        })
+        && agent.work.receipts.is_empty()
+        && agent.work.cleanup_debt.is_empty()
+        && agent.work.resolved_skills.is_none()
+        && agent.work.warm_conversation_id.is_none()
+        && agent.work.live_skills.is_empty()
+        && agent.conversation.conversation_id.is_none()
+        && agent.conversation.runtime_generation.is_none()
+        && agent.conversation.active_turn.is_none()
+        && agent.conversation.operation.is_none()
+        && agent.conversation.queued_messages.is_empty()
+        && agent.ready_at.is_none()
+        && [
+            "runtime_attachment",
+            "agent_startup_claim_revision",
+            "startup_receiver_epoch",
+        ]
+        .into_iter()
+        .all(|field| !snapshot.row.contains_key(field))
+        && super::undispatched::empty_effect_journal(&snapshot.row, agent)
 }
 
 fn guard_error(error: GuardedWriteError) -> SandboxStoreError {

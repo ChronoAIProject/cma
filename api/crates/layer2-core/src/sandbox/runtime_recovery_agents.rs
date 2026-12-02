@@ -16,7 +16,10 @@ pub(super) fn recover_agent(
     // Preserve unfinished creation and explicit cleanup. The new runtime generation
     // invalidates process receipts, while filesystem intents remain authoritative.
     if retained_home
-        && (current.status == AgentStatus::Starting || current.requested_stop_reason.is_some())
+        && (matches!(
+            current.status,
+            AgentStatus::Starting | AgentStatus::Stopping
+        ) || current.requested_stop_reason.is_some())
     {
         let mut next = current.clone();
         next.work.lease = None;

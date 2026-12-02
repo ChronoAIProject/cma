@@ -308,3 +308,87 @@ async fn pending_and_expired_http_claims_never_reexecute_after_restart() {
         f.close().await;
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_stop_seals_pending_skill_as_failed() {
+    use super::ScopedDeleteFixture;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use layer2_core::sandbox::{store::AgentStopRequest, AgentSkillInstallStatus};
+    use layer2_core::{Authorization, Caller, Capability};
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
+    let admitted = harness.admit("stop-pending-skill", Vec::new()).await;
+    assert_eq!(
+        fixture.run(&fixture.candidate(&admitted.id).await).await,
+        ScheduleOutcome::Completed
+    );
+    let ready = harness.stored(&admitted.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let caller = Caller::new(
+        ready.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
+    let pending = operations
+        .install_skill(
+            &caller,
+            &ready.id,
+            SkillRef {
+                source: SkillSource::Ornn,
+                id: SkillId::new("research"),
+                version: Some("7.0".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(harness.stored(&ready.id).await, pending);
+    assert_eq!(pending.work.live_skills.len(), 1);
+    assert_eq!(
+        pending.work.live_skills[0].status,
+        AgentSkillInstallStatus::Pending
+    );
+    assert!(pending.work.live_skills[0].error.is_none());
+    let mut expected = pending.work.live_skills.clone();
+    expected[0].status = AgentSkillInstallStatus::Failed;
+    expected[0].error = Some("agent_stopped_before_skill_confirmation".into());
+    let accepted = harness
+        .store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&pending),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    let sealed = accepted.agent();
+    assert_eq!(sealed.status, AgentStatus::Stopping);
+    assert_eq!(sealed.revision, pending.revision + 1);
+    assert_eq!(sealed.work.live_skills, expected);
+    assert_eq!(harness.stored(&ready.id).await, *sealed);
+    let row = fixture.row(&ready.id).await;
+    assert_eq!(row.get_str("status").unwrap(), "stopping");
+    assert_eq!(
+        row.get_i64("revision").unwrap(),
+        i64::try_from(sealed.revision).unwrap()
+    );
+    assert!(row.contains_key("control_stop_receipt"));
+    let record = row.get_document("record").unwrap();
+    let work = record.get_document("work").unwrap();
+    assert_eq!(
+        work.get_array("live_skills").unwrap(),
+        &expected
+            .iter()
+            .map(|skill| mongodb::bson::serialize_to_bson(skill).unwrap())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        fixture.run(&fixture.candidate(&ready.id).await).await,
+        ScheduleOutcome::Completed
+    );
+    let stopped = harness.stored(&ready.id).await;
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.work.live_skills, expected);
+    fixture.database.drop().await.unwrap();
+}

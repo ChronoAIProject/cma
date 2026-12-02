@@ -83,7 +83,7 @@ pub(super) async fn ten_failed_creates_release_owner_slot_for_the_eleventh() {
 pub(super) async fn lost_mint_reply_then_retire_closes_late_issuance() {
     use crate::auth::keys::KeyIssuer;
     use crate::dependency_test_support::{finish, Peer};
-    use crate::outbox::credential::{tests::HeldMint, CredentialRetirement};
+    use crate::outbox::credential::{tests::HeldMint, CredentialRetirement, CredentialSettlement};
     use crate::sandbox::credential::OwnerTokenSource;
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
     use crate::store::outbox_debts::{CredentialTarget, PreparedMintIdentity};
@@ -168,6 +168,7 @@ pub(super) async fn lost_mint_reply_then_retire_closes_late_issuance() {
             issuer: &issuer,
             grants: &Grant,
             exact_keys: None,
+            settlement: CredentialSettlement::Receipts,
         }
         .retire_credential(
             &owner,
@@ -366,7 +367,7 @@ pub(super) async fn verify_create_rollback(
             async {
                 if source == Source::Binding {
                     changed_provider
-                        .execute_cold_create(
+                        .execute_cold_create_in_fixture_scope(
                             &store,
                             Some(credentials.controller.as_ref()),
                             &custody,

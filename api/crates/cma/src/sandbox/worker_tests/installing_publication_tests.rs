@@ -194,7 +194,7 @@ async fn installing_publication_recovers_under_both_worker_modes() {
             };
             let initial = worker("initial");
             let receipt = initial
-                .execute_cold_create(&store, None, &custody, &ctx)
+                .execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx)
                 .await
                 .unwrap();
             let inventory = adapter.runtime_inventory().await.unwrap();
@@ -318,14 +318,14 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                 }
                 let replacement = worker("replacement");
                 let replay = replacement
-                    .execute_cold_create(&store, None, &custody, &ctx)
+                    .execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx)
                     .await
                     .unwrap();
                 assert_eq!(replay.bootstrap.receipt.rt_op_id, original_key);
                 let later_receipt = if case == "death" {
                     Some(
                         replacement
-                            .execute_cold_create(&store, None, &custody, &ctx)
+                            .execute_cold_create_in_fixture_scope(&store, None, &custody, &ctx)
                             .await
                             .unwrap(),
                     )
@@ -378,7 +378,7 @@ async fn installing_publication_recovers_under_both_worker_modes() {
 
 #[tokio::test]
 async fn cold_workspace_publication_requires_the_pinned_profile_and_receipt() {
-    use crate::sandbox::worker::native_create::{ColdCreateReceipt, ColdWorkspaceSeed};
+    use crate::sandbox::worker::native_create::ColdCreateReceipt;
     use layer2_core::profiles::{
         content_digest, WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef,
         WorkspaceProfileSnapshot,
@@ -412,9 +412,9 @@ async fn cold_workspace_publication_requires_the_pinned_profile_and_receipt() {
         content: content.clone(),
     };
     let at = parent.created_at.clone();
-    let mut receipt = ColdCreateReceipt {
+    let mut receipt = ColdCreateReceipt::for_publication_fixture(
         parent,
-        credential: SandboxCredentialAuthority {
+        SandboxCredentialAuthority {
             generation: 1,
             provider_key_id: "fixture".into(),
             provider_state_version: 1,
@@ -422,7 +422,7 @@ async fn cold_workspace_publication_requires_the_pinned_profile_and_receipt() {
             expires_at: String::new(),
             grant_fingerprint: "a".repeat(64),
         },
-        bootstrap: BootstrapRuntimeResponse::new(
+        BootstrapRuntimeResponse::new(
             1,
             BootstrapRuntimeReceipt {
                 rt_op_id: "fixture-bootstrap".into(),
@@ -436,11 +436,9 @@ async fn cold_workspace_publication_requires_the_pinned_profile_and_receipt() {
                 install_commands: Vec::new(),
             },
         ),
-        workspace: ColdWorkspaceSeed {
-            id: WorkspaceId("wks_original".into()),
-            profile: profile.clone(),
-        },
-    };
+        WorkspaceId("wks_original".into()),
+        profile.clone(),
+    );
     let ready = receipt.ready_workspace(&at).unwrap();
     assert_eq!(ready.id, receipt.workspace.id);
     assert_eq!(ready.status, WorkspaceStatus::Ready);

@@ -62,6 +62,7 @@ mod agent_worker_capacity;
 mod agent_worker_reconcile;
 mod agent_worker_store;
 mod agent_worker_transaction;
+pub(crate) use agent_worker_transaction::startup_open;
 pub(crate) mod stale_turns;
 pub(crate) mod transaction_barrier;
 pub(crate) mod turn_timeouts;
@@ -245,7 +246,7 @@ mod sandbox_worker_store;
 mod sandboxes;
 #[cfg(test)]
 mod sandboxes_tests;
-mod schema;
+pub(crate) mod schema;
 #[cfg(test)]
 pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
     schema::floor_indexes::prepare_test_database(database).await;
@@ -276,6 +277,8 @@ mod workspace_prepare_recovery;
 mod workspace_profiles;
 mod workspace_removal;
 mod workspace_worker_store;
+#[cfg(test)]
+pub(crate) use workspace_worker_store::{WorkspacePublicationGate, WORKSPACE_PUBLICATION_GATE};
 mod workspaces;
 mod worktrees;
 

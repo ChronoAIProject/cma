@@ -140,11 +140,7 @@ impl WorkspaceWorker {
         let Some(workspace) = self.await_claim(claiming_work).await? else {
             return Ok(false);
         };
-        if self.config.renewable_work || workspace.work.authority_protocol.is_some() {
-            return self.run_renewable(workspace, now, claiming, &|| true).await;
-        }
-        self.execute(workspace, now).await?;
-        Ok(true)
+        self.run_renewable(workspace, now, claiming, &|| true).await
     }
 
     async fn await_claim(
