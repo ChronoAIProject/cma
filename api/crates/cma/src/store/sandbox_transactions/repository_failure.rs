@@ -336,11 +336,8 @@ impl MongoSandboxStore {
             );
         }
         let Some(row) = self
-            .sandboxes
-            .find_one(filter)
-            .read_concern(mongodb::options::ReadConcern::majority())
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .read_retirement_receipt("retirement seal commit", filter)
+            .await?
         else {
             return Ok(None);
         };
