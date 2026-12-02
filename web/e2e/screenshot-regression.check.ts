@@ -4,9 +4,17 @@ import { routeHistoryBot } from './bot-history.fixture';
 import { test } from './screenshot-regression.fixture';
 import { routePolicy, settleShell } from './shell-layout.fixture';
 
-test('component catalogue', async ({ page, appearance, capture }) => {
+test('component catalogue', async ({ page, appearance, viewport, capture }) => {
   await page.goto(`/_dev/components?theme=${appearance}`);
   await expect(page.getByRole('heading', { name: 'Component catalogue', level: 1 })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const { width, height, contentHeight } = await page.getByRole('main').evaluate((main) => ({
+    width: document.documentElement.scrollWidth,
+    height: document.documentElement.scrollHeight,
+    contentHeight: main.scrollHeight,
+  }));
+  expect(width).toBe(viewport!.width);
+  expect(height).toBeGreaterThanOrEqual(contentHeight);
   await capture('component-catalogue', { fullPage: true, audit: false });
 });
 
