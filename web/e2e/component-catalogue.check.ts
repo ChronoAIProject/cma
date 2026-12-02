@@ -1,5 +1,23 @@
 import { expect, test } from '@playwright/test';
 
+test('announces the sample empty state after an explicit demo action', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/_dev/components');
+  const sample = page.getByRole('region', { name: 'AsyncStatus', exact: true });
+  const announcement = page.locator('[aria-live="polite"]').getByText('No sample items', {
+    exact: true,
+  });
+  await expect(sample).toBeAttached();
+  await page.clock.runFor(500);
+  await expect(announcement).toHaveCount(0);
+
+  const show = sample.getByRole('button', { name: 'Show empty state', exact: true });
+  await show.press('Enter');
+  await expect(sample.getByText('No sample items', { exact: true })).toBeVisible();
+  await expect(announcement).toHaveCount(1);
+  await expect(show).toBeFocused();
+});
+
 test('shared collection examples respond to keyboard and pointer input', async ({ page }) => {
   await page.goto('/_dev/components');
 

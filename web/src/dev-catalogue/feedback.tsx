@@ -28,6 +28,16 @@ function PresenceExample() {
   );
 }
 
+function AsyncStatusExample() {
+  const [revision, setRevision] = useState(0);
+  return (
+    <Sample state="Empty">
+      <Button onClick={() => setRevision((current) => current + 1)}>Show empty state</Button>
+      {revision > 0 && <AsyncStatus kind="empty" message="No sample items" revision={revision} />}
+    </Sample>
+  );
+}
+
 const stateColumn = { header: 'State' };
 const columns = [{ header: 'Item' }, stateColumn];
 
@@ -176,14 +186,7 @@ export const feedbackExamples: readonly Example[] = [
       </Sample>
     ),
   },
-  {
-    name: 'AsyncStatus',
-    render: () => (
-      <Sample state="Empty">
-        <AsyncStatus kind="empty" message="No sample items" />
-      </Sample>
-    ),
-  },
+  { name: 'AsyncStatus', render: AsyncStatusExample },
   { name: 'Presence', render: PresenceExample },
   {
     name: 'PageHeader',
