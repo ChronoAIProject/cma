@@ -329,12 +329,12 @@ pub(super) async fn exercise_failed_startup(
                 name: claim.worktree.name.clone(),
             };
             let (payload, provenance) = open_pin(&claim, &state, &workspace);
-            let mut fields = doc! {"op_lease.phase": "fencing_rollback",
-            "op_rollback_cause": mongodb::bson::serialize_to_bson(&cause).unwrap()};
-            if !lose_ack {
-                fields.insert("startup_open_payload", &payload);
-                fields.insert("startup_open_provenance", &provenance);
-            }
+            let fields = doc! {
+                "op_lease.phase": "fencing_rollback",
+                "op_rollback_cause": mongodb::bson::serialize_to_bson(&cause).unwrap(),
+                "startup_open_payload": &payload,
+                "startup_open_provenance": &provenance,
+            };
             let mut session = client.start_session().await.unwrap();
             crate::store::start_transaction(&mut session).await.unwrap();
             assert_eq!(

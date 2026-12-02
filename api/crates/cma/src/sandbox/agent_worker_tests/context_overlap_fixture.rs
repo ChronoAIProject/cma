@@ -72,6 +72,25 @@ pub(super) async fn admit_rollback_agent(
             .admit_with_first_message("rollback-original", Vec::new(), Some(TEXT))
             .await;
     }
+    if prompt == StartupPrompt::Trigger {
+        use super::create_completion_tests::{
+            admit_prompt_free_trigger, admit_trigger_first_prompt,
+        };
+
+        let (admitted, admission) = admit_prompt_free_trigger(harness).await;
+        let launch = super::startup_cases::retained_launch_for_first_prompt(
+            client.clone(),
+            fixture.database.name(),
+            harness,
+            &admitted,
+            TEXT,
+        )
+        .await;
+        let reused = admit_trigger_first_prompt(harness, admission, &admitted, launch, TEXT).await;
+        assert!(matches!(&reused, AgentAdmissionResult::Existing(_)));
+        assert_eq!(reused.creation().agent.id, admitted.id);
+        return reused.creation().agent.clone();
+    }
     let owner = harness.workspace.owner.clone();
     let mut profile = super::fixture_models::agent_profile(Vec::new());
     profile.digest = content_digest(&profile.content).unwrap();
@@ -98,59 +117,17 @@ pub(super) async fn admit_rollback_agent(
         request.created_by = Some(ResourceActor::Human {
             subject: owner.clone(),
         });
-    } else if prompt == StartupPrompt::Trigger {
-        request.origin = AgentOrigin::Trigger {
-            trigger_id: "trg_rollback_seed".into(),
-            launch_id: "lch_rollback_seed".into(),
-        };
-        request.creation_key = format!(
-            "trigger-profile:{}",
-            content_digest(&request.origin).unwrap()
-        );
-    }
-    if prompt == StartupPrompt::Onboarding {
         request.first_message =
             Some(FirstMessageRecord::new(&request.creation_key, TEXT, &request.event_at).unwrap());
     }
-    let admitted = harness
+    harness
         .store
-        .admit_agent(request.clone())
+        .admit_agent(request)
         .await
         .unwrap()
         .creation()
         .agent
-        .clone();
-    if prompt != StartupPrompt::Trigger {
-        return admitted;
-    }
-    let launch = super::startup_cases::retained_launch_for_first_prompt(
-        client.clone(),
-        fixture.database.name(),
-        harness,
-        &admitted,
-        TEXT,
-    )
-    .await;
-    request.origin = AgentOrigin::Trigger {
-        trigger_id: launch.trigger_id.to_string(),
-        launch_id: launch.id.to_string(),
-    };
-    request.creation_key = format!("trigger:{}", content_digest(&request.origin).unwrap());
-    request.created_by = Some(ResourceActor::Trigger {
-        subject: owner,
-        launch_id: launch.id,
-    });
-    request.event_at = rfc3339_at(SystemTime::now());
-    request.first_message =
-        Some(FirstMessageRecord::new(&request.creation_key, TEXT, &request.event_at).unwrap());
-    let reused = harness
-        .store
-        .admit_agent_reusing_profile(request)
-        .await
-        .unwrap();
-    assert!(matches!(&reused, AgentAdmissionResult::Existing(_)));
-    assert_eq!(reused.creation().agent.id, admitted.id);
-    reused.creation().agent.clone()
+        .clone()
 }
 
 pub(super) async fn exercise_startup_write_readback() {

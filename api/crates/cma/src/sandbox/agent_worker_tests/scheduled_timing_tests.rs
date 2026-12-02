@@ -41,7 +41,6 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
     ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     let (routing, candidate) = route(&coordinator, &agent);
     store.delay_read("get_agent", 1, Duration::from_millis(125));
-    store.delay_read("get_agent", 2, Duration::from_millis(600));
     h.registry.install_ownership(coordinator.clone());
     let worker = runner(&h, store.clone(), Some(coordinator));
     install_memory_startup(&worker, h.store.clone());
@@ -54,6 +53,8 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
         ScheduleOutcome::Completed
     );
     assert_eq!(h.stored(&agent.id).await.status, AgentStatus::Ready);
+    let next_read = store.calls.lock().unwrap()["get_agent"] + 1;
+    store.delay_read("get_agent", next_read, Duration::from_millis(600));
     let continuation = LifecycleAttempt::new(Phase::Execution, Some(&agent.id))
         .with_workspace_wait_revision(agent.revision);
     assert_eq!(
