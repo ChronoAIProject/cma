@@ -4,15 +4,9 @@ import {
   channelCapabilities,
   cmaSession,
   gatewaySession,
+  reviewChannel,
   teamChannel,
 } from '../build/fixtures/eventGateway';
-
-const incidentChannel = {
-  ...teamChannel,
-  channel_id: 'channel-incident-fixture',
-  record_id: 'record-incident-fixture',
-  definition: { ...teamChannel.definition, name: 'Incident updates' },
-};
 
 for (const width of [390, 1600]) {
   for (const scheme of ['light', 'dark'] as const) {
@@ -31,7 +25,7 @@ for (const width of [390, 1600]) {
           if (pathname.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
           if (pathname.endsWith('/v1/channels'))
             return route.fulfill({
-              json: { items: [teamChannel, incidentChannel], next_cursor: null },
+              json: { items: [teamChannel, reviewChannel], next_cursor: null },
             });
           if (pathname.endsWith('/v1/channel-capabilities'))
             return route.fulfill({ json: channelCapabilities });
@@ -51,7 +45,7 @@ for (const width of [390, 1600]) {
       if (width === 390) await toggle.press('Enter');
       const tree = page.getByRole('tree', { name: 'Channels', exact: true });
       const first = tree.getByRole('treeitem', { name: /^Team workspace/ });
-      const second = tree.getByRole('treeitem', { name: /^Incident updates/ });
+      const second = tree.getByRole('treeitem', { name: /^Review workspace/ });
       await expect(first).toBeVisible();
       await expect(second).toBeVisible();
       await first.focus();
@@ -59,7 +53,7 @@ for (const width of [390, 1600]) {
       await expect(second).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(
-        page.getByRole('heading', { name: 'Incident updates', exact: true }),
+        page.getByRole('heading', { name: 'Review workspace', exact: true }),
       ).toBeVisible();
       if (width === 390) await toggle.press('Enter');
       await expect(second).toHaveAttribute('aria-selected', 'true');
