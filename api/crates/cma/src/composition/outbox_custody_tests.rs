@@ -4,6 +4,7 @@
 //! the debt, and the same claim can neither settle nor delete again.
 
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::store::outbox_debts::AttemptError;
 use mongodb::bson::Bson;
 
@@ -25,6 +26,23 @@ impl Sealed {
             .into_iter()
             .find(|debt| debt.debt_key == key)
             .expect("the debt is due")
+    }
+
+    /// The composed Outbox dependencies the worker would use for this fixture.
+    fn dependencies(&self) -> crate::outbox::worker::OutboxDependencies {
+        let effects =
+            super::super::credential_effects(self.issuer.clone(), Arc::new(Grants), false, true);
+        super::super::dependencies(
+            &self.store,
+            DispatchRouting::fixture(),
+            Arc::new(tokio::sync::Notify::new()),
+            Workers::new().get("outbox"),
+            super::super::OutboxEffects {
+                adapter: Arc::new(NativeHomes::new(&self.base)),
+                credentials: Some(effects),
+                channels: None,
+            },
+        )
     }
 
     /// The grace-time producer's envelope for one late provider key under the
@@ -190,6 +208,49 @@ async fn supplemental_debt_is_payable_only_while_its_parent_seal_names_its_key()
             provider_key_id: "fixture-late-key".into(),
         }]
     );
+    f.server.abort();
+    f.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn supplemental_debt_unlinked_after_discovery_is_refused_before_any_provider_call() {
+    let f = sealed("sbx_se7_supplement_claim_race").await;
+    let row = f.supplemental("fixture-late-key");
+    let key = row.get_str("_id").unwrap().to_owned();
+    f.rows().insert_one(&row).await.unwrap();
+    let parents = f.database.collection::<Document>("sandboxes");
+    let parent = doc! {"_id": f.receipt.sandbox_id.as_str()};
+    let membership = |op: &str| doc! {op: {"retirement_credential_supplement_keys": &key}};
+    parents
+        .update_one(parent.clone(), membership("$addToSet"))
+        .await
+        .unwrap();
+    // Discovered while the parent seal still names the key.
+    let discovered = f.due(&key).await;
+    assert!(matches!(discovered.payload, DebtPayload::Credentials(_)));
+
+    // The membership is gone before the claim is acquired.
+    parents
+        .update_one(parent, membership("$pull"))
+        .await
+        .unwrap();
+    let settled = f.dependencies().attempt_discovered(&discovered).await;
+    assert_eq!(settled.unwrap(), None);
+    assert_eq!(
+        f.ledger.requests.load(Ordering::SeqCst),
+        0,
+        "the stale discovery payload reached no provider"
+    );
+    let row = f
+        .rows()
+        .find_one(doc! {"_id": &key})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("status").unwrap(), "dead_letter");
+    assert!(row.get("claim").is_none());
+    assert!(row.get("settlement").is_none());
     f.server.abort();
     f.database.drop().await.unwrap();
 }

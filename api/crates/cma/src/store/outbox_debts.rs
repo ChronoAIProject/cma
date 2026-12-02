@@ -216,6 +216,14 @@ pub(crate) struct ClaimToken {
     stored_effect: Document,
 }
 
+impl ClaimToken {
+    /// The refusal of the exact claimed row or its discovery candidate. It
+    /// decides before any effect, since discovery may predate the claim.
+    pub(crate) fn invalid(&self) -> Option<AttemptError> {
+        self.invalid
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ClaimOutcome {
     Claimed(ClaimToken),

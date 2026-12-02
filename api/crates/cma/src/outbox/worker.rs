@@ -305,9 +305,10 @@ async fn attempt(
     if !is_current() || clock() >= claim.expires_at_ms {
         return Ok(None);
     }
-    let result = match row.payload {
-        DebtPayload::Invalid(error) => Err(Failure::Permanent(error)),
-        _ => {
+    // The exact claimed row decides; the discovery payload may predate it.
+    let result = match claim.invalid() {
+        Some(error) => Err(Failure::Permanent(error)),
+        None => {
             let budget = remaining(claim.expires_at_ms, clock()).min(EFFECT_TIMEOUT);
             time::timeout(budget, effect(&claim))
                 .await
