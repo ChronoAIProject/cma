@@ -251,6 +251,7 @@ impl AgentLogCheckpoint {
             | AgentLogKind::Historical { .. }
             | AgentLogKind::InitialPreparationFailed { .. }
             | AgentLogKind::LifecycleCapacityExhausted { .. }
+            | AgentLogKind::ControlOperationFailed { .. }
             | AgentLogKind::ToolCallStarted { .. }
             | AgentLogKind::ToolCallUpdated { .. }
             | AgentLogKind::ToolOutputReported { .. }

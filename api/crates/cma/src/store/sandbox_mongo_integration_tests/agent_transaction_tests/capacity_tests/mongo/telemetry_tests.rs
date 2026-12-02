@@ -170,40 +170,58 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
         .agent_log_entry(&current.id, current.conversation.last_seq)
         .await
         .unwrap();
-    let now = SystemTime::now();
-    let due = now + Duration::from_secs(1);
-    let first_retry = plan_agent_cleanup_capacity_retry(
-        &current,
-        tail.as_ref(),
-        &lease.owner_member,
-        lease.op_fence,
-        &rfc3339_at(now),
-        &rfc3339_at(due),
-    )
-    .unwrap();
-    control
-        .authority
-        .run(store.commit_agent_work(first_retry))
-        .await
-        .unwrap()
-        .unwrap();
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    let original_lease = lease.clone();
+    assert_eq!(
+        control
+            .authority
+            .run(store.retry_scoped_agent_control(
+                &current,
+                &lease,
+                tail.as_ref(),
+                "agent_runtime_unavailable",
+                Duration::from_secs(1),
+            ))
+            .await
+            .unwrap()
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    let saved = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(
+        saved.conversation.last_seq,
+        current.conversation.last_seq + 1
+    );
+    let expected_marker = AgentLogEntry {
+        agent_id: agent.id.clone(),
+        seq: saved.conversation.last_seq,
+        appended_at: saved.updated_at.clone(),
+        kind: AgentLogKind::LifecycleCapacityExhausted {
+            failure: layer2_core::sandbox::TypedFailure {
+                class: layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE.into(),
+                detail: "Agent history has reached its normal capacity. Cleanup remains pending."
+                    .into(),
+            },
+        },
+    };
+    assert_eq!(
+        store
+            .agent_log_entry(&agent.id, saved.conversation.last_seq)
+            .await
+            .unwrap(),
+        Some(expected_marker.clone())
+    );
     tokio::time::sleep(Duration::from_secs(1)).await;
     let (current, _, _, _, lease) = control.claim(&store, SystemTime::now()).await;
-    let tail = store
-        .agent_log_entry(&current.id, current.conversation.last_seq)
+    assert_eq!(current.conversation.last_seq, expected_marker.seq);
+    assert_eq!(current.operation_lease(), Some(&lease));
+    // A restarted store has no local retry audit, even with the bounded cohort enabled.
+    let store = MongoSandboxStore::open(&client, &name)
         .await
-        .unwrap();
-    let now = SystemTime::now();
-    let retry = plan_agent_cleanup_capacity_retry(
-        &current,
-        tail.as_ref(),
-        &lease.owner_member,
-        lease.op_fence,
-        &rfc3339_at(now),
-        &rfc3339_at(now + Duration::from_secs(2)),
-    )
-    .unwrap();
-    assert!(retry.agent_logs.is_empty());
+        .unwrap()
+        .with_fleet_log_percentage(100)
+        .with_bounded_close_retries(true);
+    assert!(!store.retry_audits.recent(&current));
     let before = store
         .agents
         .find_one(doc! { "_id": agent.id.as_str() })
@@ -217,18 +235,53 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
             .semantic
             .valid
     );
-    store
-        .agent_log
-        .delete_one(doc! { "agent_id": agent.id.as_str(), "seq": 500_i64 })
-        .await
-        .unwrap();
-    isolated_test(async {
-        assert!(control
-            .authority
-            .run(store.commit_agent_work(retry))
+    assert!(!before.contains_key(crate::store::agent_log_integrity::QUARANTINE_FIELD));
+    let retry_receipt = before.get_document("agent_control_retry").unwrap();
+    assert_eq!(
+        retry_receipt.get_str("operation_id").unwrap(),
+        original_lease.op_id
+    );
+    assert_eq!(
+        retry_receipt.get_i64("originating_fence").unwrap(),
+        i64::try_from(original_lease.originating_fence()).unwrap()
+    );
+    assert_eq!(
+        retry_receipt.get_i64("write_fence").unwrap(),
+        i64::try_from(original_lease.op_fence).unwrap()
+    );
+    assert_eq!(
+        retry_receipt.get_i64("published_tail_seq").unwrap(),
+        i64::try_from(expected_marker.seq).unwrap()
+    );
+    let digest = MongoSandboxStore::agent_control_retry_tail_digest(&expected_marker).unwrap();
+    assert_eq!(
+        retry_receipt.get("published_tail_digest"),
+        Some(&Bson::Binary(digest))
+    );
+    assert_eq!(
+        store
+            .agent_log
+            .delete_one(doc! { "agent_id": agent.id.as_str(), "seq": 500_i64 })
             .await
             .unwrap()
-            .is_err());
+            .deleted_count,
+        1
+    );
+    isolated_test(async {
+        assert_eq!(
+            control
+                .authority
+                .run(store.retry_scoped_agent_control(
+                    &current,
+                    &lease,
+                    Some(&expected_marker),
+                    "agent_runtime_unavailable",
+                    Duration::from_secs(2),
+                ))
+                .await
+                .unwrap(),
+            Err(SandboxStoreError::SequenceConflict)
+        );
         assert_eq!(
             snapshot(
                 ScanCaller::CapacitySettlement(MajorOpKind::StopAgent),
@@ -246,6 +299,26 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
         .unwrap()
         .unwrap();
     assert!(after.contains_key(crate::store::agent_log_integrity::QUARANTINE_FIELD));
+    assert_eq!(
+        after.get_document("agent_control_retry").unwrap(),
+        retry_receipt
+    );
+    assert!(matches!(
+        store.agent_log_entry(&agent.id, expected_marker.seq).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    let retained_marker = store
+        .agent_log
+        .find_one(doc! {
+            "agent_id": agent.id.as_str(), "seq": i64::try_from(expected_marker.seq).unwrap(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        crate::store::agent_log_codec::read_entry(&retained_marker).unwrap(),
+        expected_marker
+    );
     assert_eq!(
         before.get(crate::store::agent_log_integrity::INTEGRITY_FIELD),
         after.get(crate::store::agent_log_integrity::INTEGRITY_FIELD)
