@@ -6,6 +6,8 @@ use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::AgentCommandStore;
+use layer2_core::sandbox::store::{AGENT_RUNTIME_LEDGER_HOLD, AGENT_RUNTIME_LEDGER_HOLD_DETAIL};
+use layer2_core::sandbox::{AgentLogEntry, TypedFailure};
 use mongodb::bson::{doc, DateTime, Document};
 
 fn hold() -> AdapterError {
@@ -218,6 +220,8 @@ async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_s
             .unwrap()
             .unwrap();
         let digest = MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
+        let initial_history = h.store.agent_log(&initial.id, 0, 100).await.unwrap();
+        let mut control_marker = None;
         let first_call = receiver.count(effect);
         for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
             let ready = fixture.candidate(&initial.id).await;
@@ -231,24 +235,64 @@ async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_s
             let row = fixture.row(&initial.id).await;
             let retry = row.get_document("agent_control_retry").unwrap();
             assert_eq!(held.status, initial.status);
-            assert_eq!(held.conversation, initial.conversation);
+            let mut conversation = initial.conversation.clone();
+            conversation.last_seq = tail.seq + 1;
+            assert_eq!(held.conversation, conversation);
             assert_eq!(lease.op_id, admitted.op_id);
             assert_eq!(lease.originating_fence(), admitted.originating_fence());
             assert_eq!(lease.deadline_at_ms, admitted.deadline_at_ms);
             assert_eq!(lease.phase, OpExecPhase::Executing);
             assert_eq!(held.work.attempts, (attempt + 1) as u32);
             assert_eq!(retry.get_str("operation_id").unwrap(), admitted.op_id);
+            let (prior_tail, prior_digest) = control_marker
+                .as_ref()
+                .map_or((&tail, &digest), |(entry, digest)| (entry, digest));
             assert_eq!(
                 retry.get_i64("tail_seq").unwrap(),
-                i64::try_from(tail.seq).unwrap()
+                i64::try_from(prior_tail.seq).unwrap()
             );
             assert_eq!(
                 retry.get_str("failure_class").unwrap(),
-                layer2_core::sandbox::store::AGENT_RUNTIME_LEDGER_HOLD
+                AGENT_RUNTIME_LEDGER_HOLD
             );
             assert_eq!(
                 retry.get_binary_generic("tail_digest").unwrap(),
-                &digest.bytes
+                &prior_digest.bytes
+            );
+            let (marker, marker_digest) = control_marker.get_or_insert_with(|| {
+                let marker = AgentLogEntry {
+                    agent_id: initial.id.clone(),
+                    seq: tail.seq + 1,
+                    appended_at: held.updated_at.clone(),
+                    kind: AgentLogKind::ControlOperationFailed {
+                        op_kind: kind,
+                        op_id: admitted.op_id.clone(),
+                        originating_fence: admitted.originating_fence(),
+                        failure: TypedFailure {
+                            class: AGENT_RUNTIME_LEDGER_HOLD.into(),
+                            detail: AGENT_RUNTIME_LEDGER_HOLD_DETAIL.into(),
+                        },
+                    },
+                };
+                let digest = MongoSandboxStore::agent_control_retry_tail_digest(&marker).unwrap();
+                (marker, digest)
+            });
+            let history = h.store.agent_log(&held.id, 0, 100).await.unwrap();
+            assert_eq!(
+                &history[..initial_history.len()],
+                initial_history.as_slice()
+            );
+            assert_eq!(
+                &history[initial_history.len()..],
+                std::slice::from_ref(&*marker)
+            );
+            assert_eq!(
+                retry.get_i64("published_tail_seq").unwrap(),
+                i64::try_from(marker.seq).unwrap()
+            );
+            assert_eq!(
+                retry.get_binary_generic("published_tail_digest").unwrap(),
+                &marker_digest.bytes
             );
             assert_eq!(
                 due(&held)
