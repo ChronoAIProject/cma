@@ -1,79 +1,137 @@
-use super::*;
-use layer2_core::sandbox::RetirementAuthorityVersion;
+use super::retirement_reauthorization_disable_tests::{assert_same_debt, ReauthorizationFixture};
+use crate::outbox::credential::CredentialFailure;
+use crate::store::outbox_debts::{AttemptError, AttemptResult, WriteDisposition};
+use layer2_core::{sandbox::RetirementAuthorityVersion, OutboxStatus};
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_reauthorization_replaces_an_admission_after_the_owner_callback() {
     for generation in [None, Some(7)] {
-        let h = Harness::new(Vec::new(), 0, Duration::from_secs(30)).await;
-        let parked = park_for_owner_reauthorization(&h, true).await;
-        let recovery = parked.work.retirement_credential_recovery.unwrap();
+        let original = RetirementAuthorityVersion {
+            grant: [3; 16],
+            scope: [4; 32],
+            granted_at_ms: 1_700_000_000_000,
+            token_generation: generation.map(|value| value - 1),
+        };
+        let fixture =
+            ReauthorizationFixture::open("sbx_k1_replacement_reauthorization", Some(original))
+                .await;
+        let parked = fixture.park().await;
         let admitted = RetirementAuthorityVersion {
             grant: [1; 16],
-            scope: recovery.expected_scope,
-            granted_at_ms: recovery.newer_than_ms + 1,
+            scope: original.scope,
+            granted_at_ms: original.granted_at_ms + 1,
             token_generation: generation,
         };
-        *h.credentials.retirement_authority.lock().unwrap() = Some(admitted);
-        let id = &parked.id;
-        h.run(id, stamp_time(&parked.work.ready_at)).await;
-        let before_callback = h.stored(id).await;
+        fixture.callback(admitted);
+        let (row, claim) = fixture.claim("fixture-admitting-worker").await;
+        let initial = fixture.effect(&row, true).await.unwrap();
         assert_eq!(
-            before_callback
-                .work
-                .retirement_credential_recovery
-                .as_ref()
+            initial,
+            AttemptResult::Readmit {
+                admission: admitted
+            }
+        );
+        assert_eq!(
+            fixture.finish_claim(&claim, initial).await,
+            WriteDisposition::Applied(OutboxStatus::Pending)
+        );
+        let before = fixture.row().await;
+        assert_same_debt(&parked, &before);
+        assert_eq!(
+            before
+                .get_document("reauthorization_admission")
                 .unwrap()
-                .admitted,
-            Some(admitted)
+                .get_str("grant_id")
+                .unwrap(),
+            "01".repeat(16)
         );
 
-        // The callback changes owner authority while its wake sees an already admitted row.
         let replacement = RetirementAuthorityVersion {
             grant: [2; 16],
-            scope: if generation.is_none() {
-                [4; 32]
-            } else {
-                admitted.scope
-            },
+            scope: original.scope,
             granted_at_ms: admitted.granted_at_ms + 1,
             token_generation: Some(8),
         };
-        *h.credentials.retirement_authority.lock().unwrap() = Some(replacement);
-        let due = stamp_time(&before_callback.work.ready_at);
-        let peer = h.worker_with("peer", h.credentials.clone(), Duration::from_secs(30));
-        let revokes = || {
-            h.actions
-                .snapshot()
-                .into_iter()
-                .filter(|action| action.starts_with("revoke:"))
-                .collect::<Vec<_>>()
-        };
-        assert!(peer.run_one(id, due).await.unwrap());
-        let readmitted = h.stored(id).await;
-        let recovery = readmitted
-            .work
-            .retirement_credential_recovery
-            .as_ref()
-            .unwrap();
-        assert_eq!(recovery.admitted, Some(replacement));
-        assert!(!recovery.authorization_updated);
-        let previous = before_callback
-            .in_flight_operation()
-            .expect("admitted retirement lease");
-        assert_eq!(readmitted.in_flight_operation(), Some(previous));
-        assert_eq!(readmitted.work.ready_at, before_callback.work.ready_at);
-        assert!(readmitted.revision > before_callback.revision);
-        assert!(readmitted.work.lease.is_none());
+        let (row, replacing) = fixture.claim("fixture-replacing-worker").await;
+        assert_eq!(row.reauthorization_admission, Some(admitted));
+        let claimed = fixture.row().await;
+        for refused in [
+            RetirementAuthorityVersion {
+                scope: [9; 32],
+                ..replacement
+            },
+            RetirementAuthorityVersion {
+                grant: [5; 16],
+                granted_at_ms: admitted.granted_at_ms,
+                ..replacement
+            },
+        ] {
+            fixture.callback(refused);
+            assert_eq!(
+                fixture.effect(&row, true).await,
+                Err(CredentialFailure::Retry(
+                    AttemptError::ReauthorizationRequired
+                ))
+            );
+            assert_eq!(fixture.row().await, claimed);
+            assert!(fixture.calls().is_empty());
+        }
+        fixture.callback(replacement);
+        let readmission = fixture.effect(&row, true).await.unwrap();
         assert_eq!(
-            readmitted.credential.revoke_debt,
-            parked.credential.revoke_debt
+            readmission,
+            AttemptResult::Readmit {
+                admission: replacement
+            }
         );
-        assert!(revokes().is_empty());
+        assert_eq!(
+            fixture.finish_claim(&claim, readmission.clone()).await,
+            WriteDisposition::Superseded
+        );
+        assert_eq!(fixture.row().await, claimed);
+        assert_eq!(
+            fixture.finish_claim(&replacing, readmission).await,
+            WriteDisposition::Applied(OutboxStatus::Pending)
+        );
 
-        let successor = h.worker_with("successor", h.credentials.clone(), Duration::from_secs(30));
-        assert!(successor.run_one(id, due).await.unwrap());
-        let key = &parked.credential.revoke_debt[0].provider_key_id;
-        assert_eq!(revokes(), [format!("revoke:{key}")]);
-        assert!(h.stored(id).await.credential.revoke_debt.is_empty());
+        let after = fixture.row().await;
+        let saved = after.get_document("reauthorization_admission").unwrap();
+        assert_eq!(saved.get_str("grant_id").unwrap(), "02".repeat(16));
+        assert_eq!(saved.get_str("scope_digest").unwrap(), "04".repeat(32));
+        assert_eq!(
+            saved.get_i64("granted_at_ms").unwrap(),
+            replacement.granted_at_ms as i64
+        );
+        assert_eq!(saved.get_i64("token_generation").unwrap(), 8);
+        assert_same_debt(&before, &after);
+        assert_eq!(
+            after.get_i64("claim_revision").unwrap(),
+            before.get_i64("claim_revision").unwrap() + 1
+        );
+        assert!(after.get("claim").is_none());
+        assert_eq!(fixture.custody_count().await, 1);
+        assert!(fixture.calls().is_empty());
+        fixture.assert_slot_released().await;
+
+        let (row, successor) = fixture.claim("fixture-successor").await;
+        assert_eq!(row.reauthorization_admission, Some(replacement));
+        let settled = fixture.effect(&row, true).await.unwrap();
+        assert!(matches!(settled, AttemptResult::Settled { .. }));
+        assert_eq!(
+            fixture.finish_claim(&successor, settled).await,
+            WriteDisposition::Applied(OutboxStatus::Settled)
+        );
+        assert_eq!(
+            fixture
+                .calls()
+                .iter()
+                .filter(|call| **call == "delete")
+                .count(),
+            1
+        );
+        assert_eq!(fixture.custody_count().await, 0);
+        fixture.assert_slot_released().await;
+        fixture.finish().await;
     }
 }
