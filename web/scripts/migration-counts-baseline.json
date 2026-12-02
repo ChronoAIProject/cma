@@ -222,7 +222,7 @@
     "abortController": 0,
     "visibilityListener": 0,
     "storage": 0,
-    "widgetRole": 1
+    "widgetRole": 0
   },
   "state": {
     "focus": 0,
