@@ -230,7 +230,7 @@ impl MongoSandboxStore {
         {
             FenceCheck::Current => (),
             FenceCheck::StaleFence => {
-                let replay = recovery_pause_replay(ctx, &publication)?;
+                let replay = recovery_pause_replay(ctx, &publication, None)?;
                 let confirmed = scope
                     .find_projected(&self.sandboxes, replay, doc! {"_id": 1})
                     .await
@@ -346,7 +346,7 @@ impl MongoSandboxStore {
             .and_then(|source| source.resume_pause.clone());
         let pause_replay = resumed_pause
             .as_ref()
-            .map(|_| recovery_pause_replay(ctx, &publication))
+            .map(|pause| recovery_pause_replay(ctx, &publication, Some(pause)))
             .transpose()?;
         let (mut write, anchor_deadline) = self.prepare_image_update_terminal(
             ctx,

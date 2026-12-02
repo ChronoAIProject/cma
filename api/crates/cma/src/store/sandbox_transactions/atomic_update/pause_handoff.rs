@@ -1,13 +1,16 @@
 use super::publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
-use super::{conflict, signed, ApplyError, MongoSandboxStore};
+use super::{conflict, corrupt, signed, ApplyError, MongoSandboxStore};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_controls::atomic_pause_revive::RetainedAgentPublication;
 use crate::store::MongoSandboxCredentialStore;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, SandboxCredentialAuthority};
+use layer2_core::sandbox::{
+    Agent, AgentStatus, Sandbox, SandboxCredentialAuthority, SandboxRecoveryPause,
+};
 use layer2_core::AgentId;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 use std::collections::BTreeMap;
 
@@ -17,27 +20,93 @@ pub(super) fn recovery_pause_key(ctx: &OperationContext) -> String {
         .to_string()
 }
 
+pub(super) fn recovery_pause_identity(
+    ctx: &OperationContext,
+    pause: &SandboxRecoveryPause,
+) -> Result<Document, ApplyError> {
+    Ok(doc! {
+        "operation_id": recovery_pause_key(ctx),
+        "origin_fence": signed(ctx.lease.op_fence.checked_add(1).ok_or_else(conflict)?, "successor Pause fence").map_err(super::corrupt)?,
+        "notice": &pause.notice,
+    })
+}
+
 /// Qualify the exact Op 8 receipt and its deterministic Pause successor.
 /// The Pause lease may already have renewed or been taken over.
 pub(super) fn recovery_pause_replay(
     ctx: &OperationContext,
     publication: &ImageUpdatePublication<'_>,
+    expected_pause: Option<&SandboxRecoveryPause>,
 ) -> Result<Document, ApplyError> {
     let number =
         |value| signed(value, "recovery Pause fence or generation").map_err(super::corrupt);
     let fence = number(ctx.lease.op_fence)?;
     let next = number(ctx.lease.op_fence.checked_add(1).ok_or_else(conflict)?)?;
-    Ok(doc! {
+    let dispatch = publication.dispatch;
+    let mut filter = doc! {
         "_id": ctx.resource_id(),
         "op_image_update_result.operation_id": &ctx.lease.op_id,
+        "op_image_update_result.origin_fence": number(ctx.lease.originating_fence())?,
         "op_image_update_result.write_fence": fence,
-        "op_image_update_result.generation": number(publication.dispatch.receiver.generation)?,
+        "op_image_update_result.owner_epoch": number(ctx.owner_epoch)?,
+        "op_image_update_result.target_deadline_at_ms": ctx.lease.deadline_at_ms,
+        "op_image_update_result.generation": number(dispatch.receiver.generation)?,
+        "op_image_update_result.runtime_id": &dispatch.runtime_id,
+        "op_image_update_result.boot_id": &dispatch.receiver.boot_id,
+        "op_image_update_result.dispatch_sha256": &dispatch.payload_sha256,
         "op_image_update_result.receipt_sha256": publication.receipt_sha256,
         "op_image_update_result.rollback": publication.rollback.is_some(),
+        "op_image_update_result.recovery_pause.operation_id": recovery_pause_key(ctx),
+        "op_image_update_result.recovery_pause.origin_fence": next,
         "op_lease.op_kind": "pause_sandbox",
         "op_lease.op_id": recovery_pause_key(ctx),
-        "$expr": {"$eq": [{"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]}, next]},
-    })
+    };
+    let field = if publication.rollback.is_some() {
+        super::dispatch::ANCHOR_DISPATCH
+    } else {
+        super::dispatch::TARGET_DISPATCH
+    };
+    filter.insert(
+        field,
+        mongodb::bson::serialize_to_bson(dispatch).map_err(|error| corrupt(error.to_string()))?,
+    );
+    if let Some((proof, cause)) = &publication.rollback {
+        if !proof.matches(ctx) {
+            return Err(conflict());
+        }
+        filter.insert(
+            "op_image_update_result.recovery_rollback_cause",
+            mongodb::bson::serialize_to_bson(cause).map_err(|error| corrupt(error.to_string()))?,
+        );
+        filter.insert(
+            "op_image_update_result.recovery_rollback_proof",
+            mongodb::bson::serialize_to_bson(proof.observation())
+                .map_err(|error| corrupt(error.to_string()))?,
+        );
+    }
+    let mut exact = Vec::new();
+    for (field, value) in &filter {
+        let path = format!("${field}");
+        if matches!(value, Bson::Int64(_)) {
+            exact.push(doc! { "$in": [{"$type": &path}, ["int", "long"]] });
+        }
+        exact.push(doc! { "$eq": [path, {"$literal": value.clone()}] });
+    }
+    exact.extend([
+        doc! { "$eq": [{"$type": "$op_lease"}, "object"] },
+        doc! { "$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]] },
+        doc! { "$gte": ["$op_lease.op_fence", next] },
+        doc! { "$in": [{"$type": "$op_lease.admitted_fence"}, ["missing", "null", "int", "long"]] },
+        doc! { "$eq": [{"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]}, next] },
+        doc! { "$in": ["$status", ["pausing", "paused", "active"]] },
+        doc! { "$eq": [{"$type": "$op_image_update_result.recovery_pause"}, "object"] },
+        doc! { "$in": [{"$type": "$op_image_update_result.recovery_pause.notice"}, ["string", "null"]] },
+    ]);
+    if let Some(pause) = expected_pause {
+        exact.push(doc! { "$eq": ["$op_image_update_result.recovery_pause", {"$literal": recovery_pause_identity(ctx, pause)?}] });
+    }
+    filter.insert("$expr", doc! { "$and": exact });
+    Ok(filter)
 }
 
 type LegacyAgentChange<'a> = (

@@ -166,7 +166,7 @@ impl MongoSandboxStore {
             "runtime_generation",
             super::signed(generation, "image update terminal generation").map_err(corrupt)?,
         );
-        fields.insert("op_image_update_result", doc! {
+        let mut result = doc! {
             "request_id": &target.request_id,
             "operation_id": &ctx.lease.op_id,
             "write_fence": super::signed(ctx.lease.op_fence, "image update write fence").map_err(corrupt)?,
@@ -181,7 +181,36 @@ impl MongoSandboxStore {
             "rollback_deadline_at_ms": rollback_deadline,
             "rollback": publication.rollback.is_some(),
             "receipt_sha256": publication.receipt_sha256,
-        });
+        };
+        if let Some(dispatch) = publication.dispatch {
+            if let Some(pause) = current
+                .retained_home_recovery()
+                .and_then(|source| source.resume_pause.as_ref())
+            {
+                result.insert(
+                    "recovery_pause",
+                    super::pause_handoff::recovery_pause_identity(ctx, pause)?,
+                );
+                result.insert(
+                    "owner_epoch",
+                    super::signed(ctx.owner_epoch, "image update owner epoch").map_err(corrupt)?,
+                );
+                result.insert("dispatch_sha256", &dispatch.payload_sha256);
+                if let Some((proof, cause)) = &publication.rollback {
+                    result.insert(
+                        "recovery_rollback_cause",
+                        mongodb::bson::serialize_to_bson(cause)
+                            .map_err(|error| corrupt(error.to_string()))?,
+                    );
+                    result.insert(
+                        "recovery_rollback_proof",
+                        mongodb::bson::serialize_to_bson(proof.observation())
+                            .map_err(|error| corrupt(error.to_string()))?,
+                    );
+                }
+            }
+        }
+        fields.insert("op_image_update_result", result);
         let mutation =
             doc! {"$set": fields, "$unset": {"rollback_image": "", "pending_followup_update": ""}};
         let phases = self.sandbox_phases("rotating");
