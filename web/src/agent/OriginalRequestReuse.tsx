@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
@@ -157,7 +158,11 @@ export function OriginalRequestReuse({
           : 'Start a new agent with this request'}
       </Button>
       {value.kind === 'loading' ? <Button onClick={cancel}>Cancel</Button> : null}
-      {value.kind === 'unavailable' ? <p role="status">Original request unavailable</p> : null}
+      {value.kind === 'unavailable' ? (
+        <AsyncStatus as="p" live="polite">
+          Original request unavailable
+        </AsyncStatus>
+      ) : null}
       {value.kind === 'error' ? <p role="alert">{value.message}</p> : null}
       {value.kind === 'save-error' ? (
         <div className="retained-agent__request">
@@ -209,7 +214,11 @@ function CopyRequest({ text }: { readonly text: string }) {
       >
         Copy request
       </Button>
-      {message ? <p role="status">{message}</p> : null}
+      {message ? (
+        <AsyncStatus as="p" live="polite">
+          {message}
+        </AsyncStatus>
+      ) : null}
     </>
   );
 }
