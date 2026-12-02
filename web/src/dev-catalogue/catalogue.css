@@ -53,6 +53,7 @@
 
 .catalogue-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   padding: var(--space-4);
   margin-block: var(--space-3);
@@ -71,14 +72,14 @@
   min-width: 0;
 }
 
+.catalogue .table {
+  /* Keep the visually hidden action header inside the table scrollport. */
+  position: relative;
+}
+
 .catalogue-sample figcaption {
   color: var(--dsw-alias-label-secondary);
   margin-bottom: var(--space-2);
-}
-
-/* Let the table scroller contain visually hidden labels in its wide columns. */
-.catalogue-section .table {
-  position: relative;
 }
 
 .catalogue-icons {

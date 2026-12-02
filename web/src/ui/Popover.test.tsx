@@ -16,11 +16,11 @@ function Harness({ autoFocus = true }: { readonly autoFocus?: boolean }) {
         autoFocus={autoFocus}
         label="Card"
         onClose={() => setOpen(false)}
-        anchor={
-          <button type="button" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
+        anchor={(trigger) => (
+          <button {...trigger} type="button" onClick={() => setOpen((was) => !was)}>
             Open card
           </button>
-        }
+        )}
       >
         <button type="button">First control</button>
         <Menu

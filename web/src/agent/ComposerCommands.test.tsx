@@ -101,6 +101,9 @@ it('does not invent a catalogue before the session reports one, and reacts to re
   rerender(<Composer {...props} availableCommands={undefined} />);
   fireEvent.change(field, { target: { value: '/' } });
   expect(screen.queryAllByRole('option')).toHaveLength(0);
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(field).not.toHaveAttribute('aria-controls');
+  expect(field).not.toHaveAttribute('aria-activedescendant');
   expect(screen.getByText(/not reported available commands/)).toBeVisible();
   rerender(<Composer {...props} availableCommands={commands} />);
   expect(screen.getAllByRole('option')).toHaveLength(3);
@@ -188,4 +191,25 @@ it('deduplicates and rejects invalid command identities from untrusted metadata'
       { name: 'missing-description' },
     ]),
   ).toEqual(commands);
+});
+
+it('removes the empty listbox while keeping the no-match message and editor keyboard control', async () => {
+  const { field, onSend } = setup();
+  const user = userEvent.setup();
+  await user.type(field, '/unavailable');
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(field).not.toHaveAttribute('aria-controls');
+  expect(field).not.toHaveAttribute('aria-activedescendant');
+  expect(document.querySelector('.composer-commands__empty')).toHaveTextContent(
+    'No matching commands.',
+  );
+  expect(field).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(field).toHaveFocus();
+  expect(onSend).not.toHaveBeenCalled();
+  await user.clear(field);
+  await user.type(field, '/go');
+  const list = screen.getByRole('listbox', { name: 'Agent commands' });
+  expect(field).toHaveAttribute('aria-controls', list.id);
+  expect(screen.getAllByRole('option')).toHaveLength(1);
 });

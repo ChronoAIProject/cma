@@ -7,8 +7,16 @@ import {
   ListBoxItem,
   Popover,
   Select,
+  SelectStateContext,
 } from 'react-aria-components/Select';
-import { useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
+import {
+  useContext,
+  useRef,
+  useState,
+  type ComponentPropsWithRef,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { AsyncStatus } from './AsyncStatus';
 import type { ButtonSize } from './Button';
 import { IconCheckOutline16, IconChevronDownOutline14 } from './icons';
@@ -138,7 +146,7 @@ export function Picker<Value extends string>({
         id={field ? field.id : id}
         aria-describedby={field ? field['aria-describedby'] : describedBy}
         render={(domProps) => (
-          <button
+          <PickerAnchor
             {...domProps}
             aria-invalid={invalidField}
             title={`${label}: ${visibleValue ?? value}`}
@@ -165,6 +173,58 @@ export function Picker<Value extends string>({
         )}
       </Popover>
     </Select>
+  );
+}
+
+function PickerAnchor(props: ComponentPropsWithRef<'button'>) {
+  const select = useContext(SelectStateContext);
+  const enterPressed = useRef(false);
+  const pendingOpen = useRef<number | undefined>(undefined);
+  const cancelPendingOpen = () => {
+    if (pendingOpen.current !== undefined) cancelAnimationFrame(pendingOpen.current);
+    pendingOpen.current = undefined;
+  };
+
+  return (
+    <button
+      {...props}
+      onBlurCapture={() => {
+        enterPressed.current = false;
+        cancelPendingOpen();
+      }}
+      onKeyDownCapture={(event) => {
+        cancelPendingOpen();
+        if (
+          !select ||
+          event.key !== 'Enter' ||
+          event.nativeEvent.isComposing ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) enterPressed.current = true;
+      }}
+      onKeyUpCapture={(event) => {
+        if (event.key !== 'Enter' || !enterPressed.current) return;
+        enterPressed.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+        const trigger = event.currentTarget;
+        // Focus and step changes can queue an ancestor scroll. Let it settle
+        // before the nonmodal popover starts dismissing on scroll.
+        pendingOpen.current = requestAnimationFrame(() => {
+          pendingOpen.current = requestAnimationFrame(() => {
+            pendingOpen.current = undefined;
+            if (!trigger.disabled && trigger.ownerDocument.activeElement === trigger)
+              select?.toggle('first');
+          });
+        });
+      }}
+    />
   );
 }
 
