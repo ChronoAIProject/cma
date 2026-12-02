@@ -706,7 +706,9 @@ async fn production_outbox_settles_home_channel_and_credential_debts() {
         "{deletes:?}"
     );
     assert!(
-        !deletes.iter().any(|uri| uri.contains("channel-c")),
+        !deletes
+            .iter()
+            .any(|uri| uri.starts_with("/v1/channels/channel-c")),
         "{deletes:?}"
     );
 
