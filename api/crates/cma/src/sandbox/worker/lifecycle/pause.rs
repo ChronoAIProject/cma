@@ -369,12 +369,10 @@ mod fixture {
             else {
                 return Ok(Outcome::StaleFence);
             };
-            if worker
-                .lifecycle_agents(&parent)
-                .await?
-                .iter()
-                .any(|agent| agent.status.is_live() && agent.status != AgentStatus::Paused)
-            {
+            if worker.lifecycle_agents(&parent).await?.iter().any(|agent| {
+                agent.status.is_live()
+                    && !matches!(agent.status, AgentStatus::Starting | AgentStatus::Paused)
+            }) {
                 return Err(SandboxStoreError::Conflict);
             }
             let permits = FixturePermitStore {
