@@ -138,7 +138,11 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     let migration = arguments.get(1).map(String::as_str);
     if matches!(
         migration,
-        Some(startup_schema::ID | atomic_lifecycle::MIGRATION_ID)
+        Some(
+            startup_schema::ID
+                | atomic_lifecycle::MIGRATION_ID
+                | atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID
+        )
     ) {
         use tracing::instrument::WithSubscriber;
         let diagnostics = tracing_subscriber::fmt()
@@ -245,10 +249,10 @@ async fn migration_client(database: &str) -> Result<Client> {
 #[derive(Debug, PartialEq, Eq)]
 enum LifecycleCommand<'a> {
     Plan,
-    Status,
+    Status(&'a str),
     Apply(&'a str, &'a str),
     Activate(&'a str),
-    Reconcile(&'a str, i64, &'a str, &'a str),
+    Reconcile(&'a str, &'a str, i64, &'a str, &'a str),
     PrintRole,
     PrintOperatorRole,
 }
@@ -256,16 +260,19 @@ enum LifecycleCommand<'a> {
 impl<'a> LifecycleCommand<'a> {
     fn parse(arguments: &'a [String]) -> Result<Self> {
         let values = arguments.iter().map(String::as_str).collect::<Vec<_>>();
-        use atomic_lifecycle::MIGRATION_ID;
+        use atomic_lifecycle::{MIGRATION_ID, REVIVE_DRAIN_BOOTSTRAP_ID};
         match values.as_slice() {
             ["--migration-plan", MIGRATION_ID] => Ok(Self::Plan),
-            ["--migration-status", MIGRATION_ID] => Ok(Self::Status),
+            ["--migration-status", id @ (MIGRATION_ID | REVIVE_DRAIN_BOOTSTRAP_ID)] => {
+                Ok(Self::Status(id))
+            }
             ["--migration-apply", MIGRATION_ID, checksum, image] => {
                 Ok(Self::Apply(checksum, image))
             }
             ["--migration-activate", MIGRATION_ID, evidence] => Ok(Self::Activate(evidence)),
-            ["--migration-reconcile", MIGRATION_ID, attempt, fence, effect, evidence] => {
+            ["--migration-reconcile", id @ (MIGRATION_ID | REVIVE_DRAIN_BOOTSTRAP_ID), attempt, fence, effect, evidence] => {
                 Ok(Self::Reconcile(
+                    id,
                     attempt,
                     fence.parse().map_err(|_| "invalid fence")?,
                     effect,
@@ -305,7 +312,7 @@ async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
     };
     let required = match command {
         Plan => atomic_lifecycle::role(&name, false),
-        Status => doc! {"privileges": [
+        Status(_) => doc! {"privileges": [
             {"resource": {"db": &name, "collection": atomic_lifecycle::LEDGER}, "actions": ["find"]},
         ]},
         _ => permitted.clone(),
@@ -319,7 +326,7 @@ async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
     let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID)?;
     match command {
         Plan => atomic_lifecycle::plan(&runner).await,
-        Status => runner.status(manifest).await,
+        Status(id) => runner.status(runner.manifest(id)?).await,
         Apply(checksum, image) => {
             atomic_lifecycle::apply(
                 &runner,
@@ -335,7 +342,8 @@ async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
             runner.activate(evidence).await?;
             Ok(json!({"migration":manifest.id,"outcome":"activated"}))
         }
-        Reconcile(attempt, fence, effect, evidence) => {
+        Reconcile(id, attempt, fence, effect, evidence) => {
+            let manifest = runner.manifest(id)?;
             runner
                 .reconcile(manifest, attempt, fence, effect, evidence)
                 .await?;

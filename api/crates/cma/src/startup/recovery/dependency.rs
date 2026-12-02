@@ -240,7 +240,12 @@ pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String>
     if !indexes_ready {
         return Err("Required lifecycle indexes are missing".into());
     }
-    Ok(())
+    migration::require_revive_predecessor_evidence(db)
+        .await
+        .map_err(|error| match error {
+            migration::ReviveDrainError::Read(error) => startup_read_error(&error).into(),
+            error => error.to_string(),
+        })
 }
 
 fn receipt_matches(receipt: &Document, expected: &Document) -> bool {

@@ -315,7 +315,31 @@ fn lifecycle_cli_accepts_explicit_plan_apply_and_status() {
     let id = atomic_lifecycle::MIGRATION_ID;
     for (arguments, expected) in [
         (vec!["--migration-plan", id], Plan),
-        (vec!["--migration-status", id], Status),
+        (vec!["--migration-status", id], Status(id)),
+        (
+            vec![
+                "--migration-status",
+                atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID,
+            ],
+            Status(atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID),
+        ),
+        (
+            vec![
+                "--migration-reconcile",
+                atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID,
+                "attempt",
+                "7",
+                "effect",
+                "receipt",
+            ],
+            Reconcile(
+                atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID,
+                "attempt",
+                7,
+                "effect",
+                "receipt",
+            ),
+        ),
         (
             vec!["--migration-apply", id, "checksum", "image"],
             Apply("checksum", "image"),

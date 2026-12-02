@@ -1,8 +1,9 @@
 use crate::store::agent_log_segments::read_format;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
+use cma_am_mongo_primitives::guarded::{
+    preempt_with_fence, transition_with_fence_where, PreemptionOutcome, TransitionOutcome,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -13,6 +14,9 @@ use super::{conflict, corrupt, guarded_error, RetainedAgentPublication};
 
 #[path = "agents/retained_page.rs"]
 mod retained_page;
+#[path = "agents/settlement.rs"]
+mod settlement;
+use settlement::ready_settlement;
 
 impl MongoSandboxStore {
     pub(in crate::store) async fn publish_retained_agent_in_scope(
@@ -79,6 +83,10 @@ impl MongoSandboxStore {
             })
             .collect::<Result<Vec<_>, ApplyError>>()?;
         let mut fields = agent_replacement_fields(after).map_err(ApplyError::Domain)?;
+        let settlement = ready_settlement(current, after, publication)?;
+        if let Some(marker) = &settlement {
+            fields.insert("agent_settled_operation", marker.clone());
+        }
         let (fingerprint, result) = match publication.attachment() {
             Some(attachment) => {
                 if let Some(attachment) = attachment {
@@ -122,6 +130,14 @@ impl MongoSandboxStore {
             signed(current.revision, "Agent revision").map_err(corrupt)?,
         );
         filter.insert("status", current.status.name());
+        if settlement.is_some() {
+            filter.insert(
+                "op_lease",
+                row.get_document("op_lease")
+                    .map_err(|_| conflict())?
+                    .clone(),
+            );
+        }
         publish_existing(
             self,
             scope,
@@ -248,6 +264,20 @@ impl MongoSandboxStore {
         )
         .map_err(ApplyError::Domain)?;
         let mut fields = agent_replacement_fields(next).map_err(ApplyError::Domain)?;
+        let mut predicate = Document::new();
+        if let Some(marker) = ready_settlement(current, next, publication)? {
+            fields.insert("agent_settled_operation", marker);
+            predicate.insert(
+                "op_lease",
+                row.get_document("op_lease")
+                    .map_err(|_| conflict())?
+                    .clone(),
+            );
+            predicate.insert(
+                "revision",
+                signed(current.revision, "Agent revision").map_err(corrupt)?,
+            );
+        }
         if let Some(Some(attachment)) = publication.attachment() {
             fields.insert("runtime_attachment", attachment.clone());
         }
@@ -267,12 +297,13 @@ impl MongoSandboxStore {
         if publication.attachment() == Some(None) {
             update.insert("$unset", doc! {"runtime_attachment": ""});
         }
-        let result = guarded_update!(
+        let result = transition_with_fence_where(
             &self.agents,
             session,
             current.id.as_str(),
             fence,
             current.status.name(),
+            predicate,
             update,
         )
         .await
