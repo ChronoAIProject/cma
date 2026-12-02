@@ -131,7 +131,7 @@ pub use agent_restart_ready::owner_restart_ready;
 mod agent_work_evidence_validation;
 mod agent_work_prepared_open_ready;
 pub use agent_work_prepared_open_ready::{
-    is_prepared_agent_replay_pair, validate_prepared_agent_open_ready, PreparedAgentOpenContext,
+    validate_prepared_agent_open_ready, PreparedAgentOpenContext,
 };
 mod agent_work_identity;
 mod agent_work_transition_validation;

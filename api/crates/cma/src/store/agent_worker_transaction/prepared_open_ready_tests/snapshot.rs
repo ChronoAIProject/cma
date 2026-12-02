@@ -54,7 +54,24 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
                 .await
                 .unwrap();
         }
+        // Independent benign parent revision updates remain eligible when the
+        // publication carries the newly observed parent.
+        let mut newer = observed.sandbox.clone();
+        newer.revision += 1;
+        newer.updated_at = "2026-09-05T00:01:00Z".into();
+        store
+            .save_sandbox(observed.sandbox.revision, newer.clone())
+            .await
+            .unwrap();
         let done = completion(&agent, &observed.worktree);
+        assert!(matches!(
+            store
+                .commit_prepared_agent_open_ready(done.clone(), observed.clone(), &open_proof,)
+                .await,
+            Err(SandboxStoreError::Conflict) | Ok(false)
+        ));
+        assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
+        observed.sandbox = newer;
         if workspace_version == 3 {
             // The parallel Workspace read can complete before the Sandbox read.
             // A second reader of the same Sandbox cannot certify this context.
@@ -420,6 +437,17 @@ pub(super) async fn assert_parent_write_conflicts_after_snapshot_read() {
         matches!(apply_publication_observed(&store,&completion(&agent,&observed.worktree),Some((&observed, &proof(&agent, &observed.worktree))),None,&mut publication_history::AttemptHistory::default(),PublicationGuards::default(),scope).await,Err(ApplyError::Driver(error)) if is_transient(&error))
     );
     session.abort_transaction().await.unwrap();
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
+    assert!(matches!(
+        store
+            .commit_prepared_agent_open_ready(
+                completion(&agent, &observed.worktree),
+                observed.clone(),
+                &proof(&agent, &observed.worktree),
+            )
+            .await,
+        Err(SandboxStoreError::Conflict) | Ok(false)
+    ));
     assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
     client.database(&name).drop().await.unwrap();
 }

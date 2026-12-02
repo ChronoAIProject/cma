@@ -1,216 +1,10 @@
-use super::open_ready_fixture::{retained_step_completed, seed_retained_claim};
 use super::*;
 use crate::sandbox::prepared_create_replay_test_support::ExecutedCreate;
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::AgentEffect;
-use layer3_adapter::{AgentHomeRequest, WorktreeRequest};
 use mongodb::bson::Document;
-
-pub(in crate::store) async fn hierarchy(
-    store: &MongoSandboxStore,
-) -> (Agent, Sandbox, Workspace, Worktree) {
-    hierarchy_with_claims(store, false, false, false).await
-}
-
-pub(super) async fn hierarchy_with_claims(
-    store: &MongoSandboxStore,
-    sandbox_claim: bool,
-    workspace_claim: bool,
-    installation_proof: bool,
-) -> (Agent, Sandbox, Workspace, Worktree) {
-    open_ready_fixture::install_admission_routing(store);
-    let plan = plan();
-    store
-        .reconcile_native_prepared_target(Some(&plan), 1, NOW)
-        .await
-        .unwrap();
-    let record = publish_ready(store).await;
-    let request = admission(store, &plan, "owner", "agent-pair").await;
-    let SandboxOrigin::Lifecycle { operation_id } = request.sandbox.origin.clone() else {
-        unreachable!()
-    };
-    let SandboxAdmissionResult::Created(mut parent) = admit_at(store, request, NOW).await.unwrap()
-    else {
-        panic!("fresh")
-    };
-    if installation_proof {
-        let revision = parent.revision;
-        parent.work.prepared_installation_digest =
-            store.completed_installation_digest(&parent).await.unwrap();
-        assert!(parent.work.prepared_installation_digest.is_some());
-        parent.revision += 1;
-        store.save_sandbox(revision, parent.clone()).await.unwrap();
-    }
-    if sandbox_claim {
-        parent = store
-            .clone()
-            .with_renewable_work(true)
-            .claim_sandbox_work(&parent.id, "prepared-parent", NOW.into(), lease_deadline())
-            .await
-            .unwrap()
-            .unwrap();
-    }
-    let previous = parent.revision;
-    parent.lifecycle.home = record.payload.home.clone();
-    parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
-    parent.credential.reaches = record.payload.plan.reaches.clone();
-    parent.work.execution = Some(record.payload.plan.execution);
-    parent.revision += 1;
-    store.save_sandbox(previous, parent.clone()).await.unwrap();
-    let mut workspace = store
-        .get_workspace(&record.payload.workspaces[0].id)
-        .await
-        .unwrap()
-        .expect("staged prepared workspace");
-    assert_eq!(workspace.sandbox_id, parent.id);
-    assert_eq!(
-        workspace.origin,
-        WorkspaceOrigin::SandboxProfile { index: 0 }
-    );
-    assert_eq!(workspace.status, WorkspaceStatus::Preparing);
-    if workspace_claim {
-        workspace = store
-            .clone()
-            .with_renewable_work(true)
-            .claim_workspace_work(
-                &workspace.id,
-                "prepared-workspace",
-                NOW.into(),
-                lease_deadline(),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-    }
-    assert_eq!(parent.status, SandboxStatus::Provisioning);
-    workspace.status = WorkspaceStatus::Ready;
-    workspace.resolved_commit = record.payload.workspaces[0].resolved_commit.clone();
-    workspace.ready_at = Some(NOW.into());
-    workspace.work.reset_schedule(NOW.into());
-    workspace.revision += 1;
-    store
-        .save_workspace(workspace.revision - 1, workspace.clone())
-        .await
-        .unwrap();
-    parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    let previous = parent.revision;
-    parent.status = SandboxStatus::Active;
-    parent.work.settle(NOW.into());
-    parent.revision += 1;
-    store.save_sandbox(previous, parent.clone()).await.unwrap();
-    let staged = store
-        .get_agent(&record.payload.workspaces[0].agents[0].id)
-        .await
-        .unwrap()
-        .expect("staged prepared agent");
-    assert_eq!(staged.sandbox_id, parent.id);
-    assert_eq!(staged.workspace_id, workspace.id);
-    assert_eq!(staged.origin, AgentOrigin::Lifecycle { operation_id });
-    assert_eq!(
-        staged.work.warm_conversation_id.as_deref(),
-        Some("prepared-session")
-    );
-    store
-        .worktrees
-        .update_one(
-            doc! { "_id": staged.worktree_id.as_str() },
-            doc! { "$unset": { "op_lease": "" } },
-        )
-        .await
-        .unwrap();
-    let agent = seed_retained_claim(store, staged, "pair-worker").await;
-    let tree = store
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let workspace = store.get_workspace(&workspace.id).await.unwrap().unwrap();
-    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    (agent, parent, workspace, tree)
-}
-
-pub(in crate::store) fn intent(
-    agent: &Agent,
-    parent: &Sandbox,
-    workspace: &Workspace,
-    tree: &Worktree,
-) -> AgentWorkMutation {
-    let worktree = WorktreeRequest::new(
-        "worktree:workspace:wt-1:add:v1",
-        &workspace.name,
-        &tree.name,
-        tree.base_commit.clone(),
-    );
-    let home = AgentHomeRequest::new(
-        format!("agent:{}:home:create:v1", agent.id),
-        crate::sandbox::runtime_options(agent, parent, tree),
-        agent.profile.content.system_prompt.clone(),
-        vec![],
-    );
-    let lease = agent.operation_lease().unwrap();
-    assert_eq!(lease.owner_member, "pair-worker");
-    let mut next = agent.clone();
-    next.work.cleanup_debt = vec![
-        AgentCleanupDebt {
-            effect: AgentEffect::AddWorktree,
-            operation_id: worktree.operation_id,
-            request_sha256: worktree.request_sha256,
-        },
-        AgentCleanupDebt {
-            effect: AgentEffect::MaterializeHome,
-            operation_id: home.operation_id,
-            request_sha256: home.request_sha256,
-        },
-    ];
-    next.revision += 1;
-    AgentWorkMutation {
-        expected_agent_revision: agent.revision,
-        holder: "pair-worker".into(),
-        fence: lease.op_fence,
-        agent: next,
-        worktree: None,
-        appended_at: NOW.into(),
-        sandbox_event: None,
-        agent_logs: vec![],
-    }
-}
-
-pub(in crate::store) fn completion(agent: &Agent) -> AgentWorkMutation {
-    let lease = agent.operation_lease().unwrap();
-    assert_eq!(lease.owner_member, "pair-worker");
-    let mut next = agent.clone();
-    next.work.receipts = next
-        .work
-        .cleanup_debt
-        .drain(..)
-        .map(|debt| AgentWorkReceipt {
-            effect: debt.effect,
-            operation_id: debt.operation_id,
-            request_sha256: debt.request_sha256,
-            completed_at: NOW.into(),
-        })
-        .collect();
-    next.work.ready_at = NOW.into();
-    next.work.lease = None;
-    next.work.attempts = 0;
-    next.revision += 1;
-    next.conversation.last_seq += 2;
-    AgentWorkMutation {
-        expected_agent_revision: agent.revision,
-        holder: "pair-worker".into(),
-        fence: lease.op_fence,
-        agent: next,
-        worktree: None,
-        appended_at: NOW.into(),
-        sandbox_event: None,
-        agent_logs: vec![
-            retained_step_completed("add_worktree"),
-            retained_step_completed("materialize_home"),
-        ],
-    }
-}
 
 #[derive(Debug, PartialEq)]
 struct CreatePublication {
@@ -408,8 +202,17 @@ async fn native_prepared_agent_pair_publishes_exact_receipts_and_transactional_p
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_agent_pair_refuses_changed_boot_owner_profile_home_and_debt() {
+    use crate::store::agent_worker_transaction::prepared_open_fixture::{completion, proof};
+
     let (client, name, store) = database().await;
-    let (agent, parent, workspace, tree) = hierarchy(&store).await;
+    let (agent, parent, workspace, tree) = open_ready_fixture::hierarchy(&store).await;
+    let mut session = client.start_session().await.unwrap();
+    assert!(
+        open_ready_proof_revision(&store, &agent, &parent, &workspace, &tree, &mut session)
+            .await
+            .unwrap()
+            .is_some()
+    );
     for kind in 0..7 {
         let (mut a, mut p, mut w, mut t) = (
             agent.clone(),
@@ -434,17 +237,42 @@ async fn native_prepared_agent_pair_refuses_changed_boot_owner_profile_home_and_
             _ => unreachable!(),
         }
         assert!(
-            !store
-                .prepared_agent_replay_matches(&a, &p, &w, &t)
+            open_ready_proof_revision(&store, &a, &p, &w, &t, &mut session)
                 .await
-                .unwrap(),
+                .unwrap()
+                .is_none(),
             "case {kind}"
         );
     }
-    let mut bad = intent(&agent, &parent, &workspace, &tree);
-    bad.agent.work.cleanup_debt[0].request_sha256 = "e".repeat(64);
+    // The active Ready path consumes the exact prepared receipt and Open debt.
+    let mut bad = agent.clone();
+    bad.work.receipts[0].request_sha256 = "e".repeat(64);
+    assert!(
+        open_ready_proof_revision(&store, &bad, &parent, &workspace, &tree, &mut session)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let open_proof = proof(&agent, &tree);
+    let mut done = completion(&agent, &tree);
+    done.agent
+        .work
+        .original_open
+        .as_mut()
+        .unwrap()
+        .request_sha256 = "e".repeat(64);
     assert!(matches!(
-        store.commit_agent_work(bad).await,
+        store
+            .commit_prepared_agent_open_ready(
+                done,
+                PreparedAgentOpenContext {
+                    sandbox: parent,
+                    workspace,
+                    worktree: tree
+                },
+                &open_proof,
+            )
+            .await,
         Err(SandboxStoreError::Conflict)
     ));
     assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
