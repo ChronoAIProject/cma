@@ -10,7 +10,6 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     use crate::sandbox::worker_tests::native_suspension_tests::retirement_tests::{
         retirement_fixture_lease, seed_retained_retirement_predecessor,
     };
-    use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
     use crate::store::{outbox_debts::DebtPayload, MongoSandboxStore};
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::SandboxStore;
@@ -39,16 +38,17 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         (SandboxStatus::Failed, None),
     ];
     for (index, (status, kind)) in cases.into_iter().enumerate() {
-        let (mut source, existing_revision) = if status == SandboxStatus::Active {
-            let seed = store
-                .seed_native_retirement_fixture("sbx_b5b_matrix_active")
-                .await;
-            let source = store.get_sandbox(&seed.sandbox_id).await.unwrap().unwrap();
-            let revision = source.revision;
-            (source, Some(revision))
-        } else {
-            (fixture.harness.create().await, None)
-        };
+        let (mut source, existing_revision) =
+            if matches!(status, SandboxStatus::Provisioning | SandboxStatus::Failed) {
+                (fixture.harness.create().await, None)
+            } else {
+                let seed = store
+                    .seed_native_retirement_fixture(&format!("sbx_b5b_matrix_{index}"))
+                    .await;
+                let source = store.get_sandbox(&seed.sandbox_id).await.unwrap().unwrap();
+                let revision = source.revision;
+                (source, Some(revision))
+            };
         source.name = format!("fixture matrix {index}");
         let at = source.created_at.clone();
         let now = SystemTime::now();
@@ -60,8 +60,9 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
             | SandboxStatus::Paused
             | SandboxStatus::Reviving
             | SandboxStatus::Rotating => {
+                let provider = RecordingRetirementProvider::new(&mut source).await;
                 seed_retained_retirement_predecessor(&mut source, status, member, admitted_at_ms);
-                None
+                Some(provider)
             }
             SandboxStatus::Provisioning => {
                 let lease =
@@ -154,7 +155,11 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
             .seal_retirement_with_wake(&request, |id, _| assert_eq!(id, &source.id))
             .await;
         let sealed = matches!(outcome, Ok(RetirementOutcome::Sealed(_)));
-        assert_eq!(advertised, visible && sealed, "{status:?}/{kind:?}");
+        assert_eq!(
+            advertised,
+            visible && sealed,
+            "{status:?}/{kind:?}: {outcome:?}"
+        );
         let RetirementOutcome::Sealed(receipt) = outcome.unwrap() else {
             panic!("{status:?}/{kind:?} must admit one fresh retirement");
         };
@@ -192,9 +197,6 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
             assert_eq!(home.origin_fence, Some(receipt.op_fence));
             provider
                 .settle_original_home(&store, home, request.member, now)
-                .await;
-        } else if source.lifecycle.home.is_some() {
-            settle_single_retirement_home(&store, &source.id, DateTime::now().timestamp_millis())
                 .await;
         }
         let target = RetireTarget {

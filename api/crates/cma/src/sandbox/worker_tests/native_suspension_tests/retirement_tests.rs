@@ -36,7 +36,7 @@ pub(super) fn seed_retained_retirement_predecessor(
         ));
     }
     sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.runtime = Some(RuntimeBinding {
+    sandbox.runtime.get_or_insert_with(|| RuntimeBinding {
         runtime_id: format!("fixture-runtime-{}", sandbox.id),
         runtime_version: runtime_image(),
         boot_id: Some("a".repeat(32)),
