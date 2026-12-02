@@ -1,6 +1,10 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
-import type { SandboxDetail } from '../api/types';
+import type { SandboxDetail, SandboxStatus } from '../api/types';
+import { sandboxLifecycle as decodeLifecycle } from '../api-client/instances/lifecycle';
+import { sandboxLifecycle as presentLifecycle } from '../api/rest/hierarchy';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import { sandboxDeletionReason } from './deletionEligibility';
 import { taskPresentation } from '../shell/taskPresentation';
@@ -8,20 +12,16 @@ import { sandboxNavigation } from '../shell/navigationStatuses';
 import { sandboxStatusPresentation } from './presentation';
 import { sandboxChildrenAvailable, sandboxRefreshDelay } from './lifecycle';
 
-function parkedRuntimeResultFixture(
-  opKind: 'update_sandbox_image' | 'revive_sandbox' = 'update_sandbox_image',
-): SandboxDetail {
-  const sandbox = sandboxFixture(opKind === 'revive_sandbox' ? 'reviving' : 'rotating');
-  const opId = 'update-operation';
+function parkedRuntimeResultFixture(status: 'active' | 'paused' = 'active'): SandboxDetail {
+  const sandbox = sandboxFixture(status);
   return {
     ...sandbox,
     lifecycle: {
       ...sandbox.lifecycle!,
-      operation: { opId, opKind, phase: 'executing' },
       result: {
         state: 'failed',
         code: 'runtime_update_parked',
-        operationId: opId,
+        operationId: 'settled-update',
         startedAt: sandbox.updatedAt,
         continuing: false,
         actions: ['observe'],
@@ -39,6 +39,7 @@ const failedUpdate = {
   canUpdate: true,
   schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
   preservesHome: true,
+  startedAt: parkedRuntimeResultFixture().updatedAt,
 } as const;
 
 it.each([
@@ -58,33 +59,66 @@ it.each([
   expect(sandboxStatusPresentation({ status: 'retired', lifecycle }).status).toBe('retired');
 });
 
-it.each(['update_sandbox_image', 'revive_sandbox'] as const)(
-  'uses the list result for parked %s without detail-only runtime metadata',
-  (opKind) => {
-    const sandbox = parkedRuntimeResultFixture(opKind);
+it.each(['active', 'paused'] as const)(
+  'uses the list result after rollback to %s without detail-only runtime metadata',
+  (status) => {
+    const sandbox = parkedRuntimeResultFixture(status);
     expect(sandboxStatusPresentation(sandbox)).toMatchObject({
       status: sandbox.status,
       group: 'needs_attention',
       label: 'Runtime update needs attention',
       tone: 'error',
     });
-    expect(sandboxChildrenAvailable(sandbox)).toBe(false);
+    expect(sandboxChildrenAvailable(sandbox)).toBe(status === 'active');
     expect(sandboxRefreshDelay(sandbox)).toBeGreaterThanOrEqual(5000);
   },
 );
 
-it('requires a current parked result alongside a failed runtime update', () => {
+it('recognizes both serialized rollback outcomes and ignores them after a successor', () => {
+  const fixture = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../api/crates/layer1-public/tests/fixtures/sandbox-lifecycle-observations.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ) as ({ status: SandboxStatus } & Record<string, unknown>)[];
+  const observations = fixture.map(({ status, ...fields }) => ({
+    status,
+    lifecycle: presentLifecycle(
+      decodeLifecycle({
+        pause: { allowed: false },
+        revive: { allowed: false },
+        ...fields,
+      }),
+    )!,
+  }));
+  const settled = observations.filter(
+    ({ lifecycle }) => lifecycle.result?.code === 'runtime_update_parked',
+  );
+  expect(settled.map(({ status }) => status)).toEqual(['active', 'paused']);
+  expect(settled.every(sandboxHasParkedRuntimeUpdate)).toBe(true);
+  const successor = observations.find(
+    ({ lifecycle }) => lifecycle.operation?.opId === 'new-update',
+  )!;
+  for (const { lifecycle } of settled) {
+    expect(
+      sandboxHasParkedRuntimeUpdate({
+        ...successor,
+        lifecycle: { ...successor.lifecycle, result: lifecycle.result },
+      }),
+    ).toBe(false);
+  }
+});
+
+it('requires the failed update details to match the settled result', () => {
   const base = { ...parkedRuntimeResultFixture(), runtimeUpdate: failedUpdate };
   expect(sandboxHasParkedRuntimeUpdate(base)).toBe(true);
   for (const sandbox of [
-    { ...base, status: 'active' as const },
-    { ...base, lifecycle: { ...base.lifecycle!, operation: undefined } },
     {
       ...base,
-      lifecycle: {
-        ...base.lifecycle!,
-        operation: { ...base.lifecycle!.operation!, opKind: 'revive_sandbox' as const },
-      },
+      runtimeUpdate: { ...base.runtimeUpdate, startedAt: '2026-12-01T00:00:01Z' },
     },
     { ...base, runtimeUpdate: { ...base.runtimeUpdate, completedAt: base.updatedAt } },
     { ...base, lifecycle: { ...base.lifecycle!, result: undefined } },
@@ -96,7 +130,6 @@ it('ignores stale admission results and clears attention on an accepted running 
   const base = parkedRuntimeResultFixture();
   for (const result of [
     { ...base.lifecycle!.result!, operationId: undefined },
-    { ...base.lifecycle!.result!, operationId: 'previous-operation' },
     { ...base.lifecycle!.result!, continuing: true },
     { ...base.lifecycle!.result!, state: 'in_progress' as const },
     { ...base.lifecycle!.result!, code: 'lifecycle_failed' },
@@ -104,6 +137,16 @@ it('ignores stale admission results and clears attention on an accepted running 
     expect(
       sandboxHasParkedRuntimeUpdate({ ...base, lifecycle: { ...base.lifecycle!, result } }),
     ).toBe(false);
+  expect(
+    sandboxHasParkedRuntimeUpdate({
+      ...base,
+      status: 'rotating',
+      lifecycle: {
+        ...base.lifecycle!,
+        operation: { opId: 'new-update', opKind: 'update_sandbox_image' },
+      },
+    }),
+  ).toBe(false);
   const resumed = {
     ...base,
     runtimeUpdate: { ...failedUpdate, state: 'updating' as const },
@@ -118,7 +161,7 @@ it('ignores stale admission results and clears attention on an accepted running 
 });
 
 it('groups a fresh inventory result without fetching details and preserves task history', () => {
-  const base = parkedRuntimeResultFixture('revive_sandbox');
+  const base = parkedRuntimeResultFixture('paused');
   const groups = sandboxNavigation([base], (value) => value, 'all').groups;
   expect(groups.find((group) => group.id === 'needs_attention')?.items).toEqual([base]);
   expect(groups.find((group) => group.id === 'changing')?.items).toEqual([]);
@@ -148,23 +191,19 @@ it('groups a fresh inventory result without fetching details and preserves task 
   });
 });
 
-it.each(['update_sandbox_image', 'revive_sandbox'] as const)(
-  'requires the current server retire action to delete during parked %s',
-  (opKind) => {
-    const base = parkedRuntimeResultFixture(opKind);
-    expect(sandboxDeletionReason(base)).toContain('Wait');
-    const allowed = {
-      ...base,
-      lifecycle: {
-        ...base.lifecycle!,
-        result: { ...base.lifecycle!.result!, actions: ['observe', 'retire'] as const },
-      },
-    };
-    expect(sandboxDeletionReason(allowed)).toBeUndefined();
-    expect(sandboxDeletionReason(allowed, { stale: true })).toContain('Checking');
-    expect(sandboxDeletionReason(allowed, { busy: true })).toContain('Wait');
-  },
-);
+it('does not use settled rollback to authorize Delete during a successor update', () => {
+  const base = parkedRuntimeResultFixture();
+  const successor = {
+    ...base,
+    status: 'rotating',
+    lifecycle: {
+      ...base.lifecycle!,
+      operation: { opId: 'new-update', opKind: 'update_sandbox_image', phase: 'executing' },
+      result: { ...base.lifecycle!.result!, actions: ['observe', 'retire'] },
+    },
+  } as const;
+  expect(sandboxDeletionReason(successor)).toContain('Wait');
+});
 
 it.each([
   ['provisioning', 'claim_prepared_sandbox'],
@@ -201,10 +240,17 @@ it('allows Delete for a stalled rotation with current server retirement authorit
   const base = parkedRuntimeResultFixture();
   const stalled = {
     ...base,
+    status: 'rotating' as const,
     lifecycle: {
       ...base.lifecycle!,
+      operation: {
+        opId: 'current-update',
+        opKind: 'update_sandbox_image',
+        phase: 'fencing_rollback',
+      } as const,
       result: {
         ...base.lifecycle!.result!,
+        operationId: 'current-update',
         state: 'recoverable_pending' as const,
         continuing: true,
         code: 'runtime_update_stalled',
