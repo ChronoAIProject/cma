@@ -3,70 +3,57 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-const AT: &str = "2026-09-05T00:30:00Z";
-const EXPIRES: &str = "2026-09-05T00:36:00Z";
+const AT: &str = "2026-09-05T00:31:00Z";
 
-// The captured subtree uses the BSON representation written at 27ba534236.
-// That predecessor stored authority and its release token inside the hold.
-fn predecessor_row(id: &str, phase: &str, writer_resume_generation: i64) -> Document {
-    let operation_id = format!("sandbox-lifecycle-v1:{id}:3");
-    let identity = if writer_resume_generation == 0 {
+// F6's serialized 27ba534236 inputs at a7e6f5ac54. Complete only the
+// Sandbox envelope and the derived identity so both rows can coexist.
+fn predecessor_row(id: &str, mut record: Document) -> Document {
+    let lifecycle = record.get_document_mut("lifecycle").unwrap();
+    let hold = lifecycle.get_document_mut("checkpoint_capture").unwrap();
+    let runtime = hold.get_document("runtime").unwrap().clone();
+    let resume = hold.get_str("phase").unwrap() == "resume_writers";
+    let authority = hold.get_document_mut("authority").unwrap();
+    let generation = convergence::int(authority, "generation").unwrap();
+    let resume_generation = convergence::int(authority, "writer_resume_generation").unwrap();
+    let operation_id = format!("sandbox-lifecycle-v1:{id}:{generation}");
+    let identity = if resume_generation == 0 {
         operation_id.clone()
     } else {
-        format!("{operation_id}:writer-hold:{writer_resume_generation}")
+        format!("{operation_id}:writer-hold:{resume_generation}")
     };
-    let token = format!("{:x}", Sha256::digest(identity.as_bytes()));
-    let runtime = doc! {
-        "boot_id": "c".repeat(32),
-        "runtime_id": "fixture-runtime",
-        "runtime_version": "fixture-image",
-        "provision_generation": 5_i64,
-        "bound_at": AT,
+    authority.insert("operation_id", operation_id);
+    authority.insert(
+        "writer_resume_token",
+        format!("{:x}", Sha256::digest(identity)),
+    );
+    if resume {
+        lifecycle.insert("checkpoint_epoch_high_water", 10_i64);
+    }
+    let archive = if resume {
+        Bson::Document(doc! {
+            "epoch": 9_i64, "object_reference": "checkpoints/fixture-9.tar.zst",
+            "sha256": "d".repeat(64), "conversations": Bson::Array(vec![]), "sealed_at": AT,
+            "manifest_sha256": "9a900fad1ebfd9ccceda69f751c4a050cc0ef4f0dbbf297079cf5e731a11f7fe",
+        })
+    } else {
+        Bson::Null
     };
-    let archived = (phase == "resume_writers").then(|| {
-        let reference = "checkpoints/fixture-2.tar.zst";
-        let archive_sha256 = "d".repeat(64);
-        let mut digest = Sha256::new();
-        digest.update(b"cma-sandbox-checkpoint-v1\0");
-        digest.update(2_u64.to_be_bytes());
-        for value in [reference, &archive_sha256] {
-            digest.update((value.len() as u64).to_be_bytes());
-            digest.update(value.as_bytes());
-        }
-        digest.update(0_u64.to_be_bytes());
-        digest.update((AT.len() as u64).to_be_bytes());
-        digest.update(AT.as_bytes());
-        doc! {
-            "epoch": 2_i64, "object_reference": reference, "sha256": archive_sha256,
-            "conversations": Bson::Array(vec![]), "sealed_at": AT,
-            "manifest_sha256": format!("{:x}", digest.finalize()),
-        }
-    });
-    let mut row = sandbox(id, "active", "none");
-    row.extend(doc! {
-        "document_schema_version": 1_i64, "runtime_version": "fixture-image",
-        "updated_at": AT, "work_ready_at": AT, "work_lease_expires_at": Bson::Null,
-        "shard_id": i32::from(sandbox_shard_id(id)), "last_seq": 3_i64,
-    });
-    row.get_document_mut("record").unwrap().extend(doc! {
+    lifecycle.insert(
+        "checkpoints",
+        doc! {"latest": archive, "previous": Bson::Null},
+    );
+    lifecycle.insert("runtime_generation_high_water", 1_i64);
+    record.extend(doc! {
+        "id": id, "owner": "fixture-owner", "status": "active", "revision": 4_i64,
         "runtime": &runtime, "updated_at": AT,
         "work": {"step": {"kind": "none"}, "ready_at": AT, "next_fence": 7_i64,
                  "attempts": 0_i64},
-        "lifecycle": {
-            "next_authority": 4_i64, "runtime_generation_high_water": 5_i64,
-            "checkpoints": {"latest": archived.map_or(Bson::Null, Bson::Document),
-                            "previous": Bson::Null},
-            "checkpoint_capture": {
-                "authority": {"operation_id": operation_id, "generation": 3_i64,
-                              "requested_at": AT, "writer_resume_token": token,
-                              "writer_resume_generation": writer_resume_generation},
-                "runtime": runtime, "checkpoint_epoch": 2_i64, "phase": phase,
-                "work": {"step": {"kind": "run_lifecycle_operation"}, "ready_at": AT,
-                         "next_fence": 9_i64, "attempts": 0_i64,
-                         "lease": {"holder": "fixture-writer", "fence": 8_i64,
-                                   "expires_at": EXPIRES}},
-            },
-        },
+    });
+    let mut row = sandbox(id, "active", "none");
+    row.extend(doc! {
+        "document_schema_version": 1_i64, "runtime_version": runtime.get_str("runtime_version").unwrap(),
+        "updated_at": AT, "work_ready_at": AT, "work_lease_expires_at": Bson::Null,
+        "shard_id": i32::from(sandbox_shard_id(id)), "last_seq": 3_i64, "record": record,
     });
     row
 }
@@ -76,8 +63,10 @@ fn predecessor_row(id: &str, phase: &str, writer_resume_generation: i64) -> Docu
 async fn cutover_releases_locked_base_capture_holds_and_preserves_checkpoint_history() {
     let db = crate::tests::fixture().await;
     let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
-    let capture = predecessor_row("capture-fixture", "capture", 0);
-    let resume = predecessor_row("resume-fixture", "resume_writers", 3);
+    let [capture, resume]: [Document; 2] =
+        serde_json::from_str(include_str!("capture_hold_legacy_fixtures.json")).unwrap();
+    let capture = predecessor_row("capture-fixture", capture);
+    let resume = predecessor_row("resume-fixture", resume);
     sandboxes.insert_many([&capture, &resume]).await.unwrap();
 
     let (runner, manifest) = runner(&db).await;
@@ -100,12 +89,14 @@ async fn cutover_releases_locked_base_capture_holds_and_preserves_checkpoint_his
 
     let settled = rows(&db, convergence::SANDBOXES).await;
     assert_eq!(settled.len(), 2);
-    for (before, after) in [&capture, &resume].into_iter().zip(&settled) {
+    for ((before, after), expected_epoch) in
+        [&capture, &resume].into_iter().zip(&settled).zip([9, 10])
+    {
         assert_eq!(after.get("_id"), before.get("_id"));
         assert_eq!(after.get_str("status").unwrap(), "active");
         let receipt = after.get_document("checkpoint_capture_outcome").unwrap();
         assert_eq!(receipt.get_str("outcome").unwrap(), "abandoned");
-        assert!(receipt.contains_key("abandoned_at"));
+        assert!(receipt.get_datetime("abandoned_at").is_ok());
         let revision = before.get_i64("revision").unwrap() + 1;
         assert_eq!(after.get_i64("revision").unwrap(), revision);
         let before = before.get_document("record").unwrap();
@@ -119,6 +110,10 @@ async fn cutover_releases_locked_base_capture_holds_and_preserves_checkpoint_his
             None | Some(Bson::Null)
         ));
         assert_eq!(after.get("checkpoints"), before.get("checkpoints"));
+        assert_eq!(
+            after.get_i64("checkpoint_epoch_high_water").unwrap(),
+            expected_epoch
+        );
         let hold = before.get_document("checkpoint_capture").unwrap();
         assert_eq!(receipt.get_document("predecessor").unwrap(), hold);
         let authority = hold.get_document("authority").unwrap();
