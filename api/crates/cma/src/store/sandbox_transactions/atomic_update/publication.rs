@@ -296,7 +296,7 @@ impl MongoSandboxStore {
         {
             return Err(conflict());
         }
-        let attachments = attachment_fields(ctx, &changes)?;
+        let attachments = attachment_fields(ctx, &agents, &changes)?;
         let outcomes = changes
             .agents
             .iter()
@@ -426,6 +426,7 @@ impl MongoSandboxStore {
 
 fn attachment_fields(
     ctx: &OperationContext,
+    current: &[Agent],
     changes: &ImageUpdateReopenChanges,
 ) -> Result<BTreeMap<AgentId, Document>, ApplyError> {
     let binding = changes.next.runtime.as_ref().ok_or_else(conflict)?;
@@ -434,7 +435,12 @@ fn attachment_fields(
     changes.attachments.iter().map(|(id, proof)| {
         let agent = changes.agents.iter().find(|change| &change.agent.id == id)
             .map(|change| &change.agent).ok_or_else(conflict)?;
-        if agent.status != AgentStatus::Ready
+        let child_lease = current.iter().find(|agent| &agent.id == id)
+            .and_then(Agent::operation_lease)
+            .ok_or_else(conflict)?;
+        if child_lease.op_kind != MajorOpKind::UpdateSandboxImage
+            || child_lease.op_id != ctx.lease.op_id
+            || agent.status != AgentStatus::Ready
             || agent.owner != changes.next.owner || agent.sandbox_id != changes.next.id
             || proof.slot.as_str() != id.as_str() || proof.runtime.0 != binding.runtime_id
             || binding.boot_id.as_ref() != Some(&proof.boot_id)
