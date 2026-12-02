@@ -56,6 +56,11 @@ pub(super) async fn reserve(
     Ok(home)
 }
 
+tokio::task_local! {
+    // Scoped to the exact initial Create Home step by its fenced worker.
+    pub(super) static INITIAL_CREATE_ASSIGNMENT: bool;
+}
+
 pub(super) async fn next(
     adapter: &dyn SandboxAdapter,
     current: &SandboxHome,
@@ -133,6 +138,9 @@ async fn observe_assignment(
     // dependency and identity errors still leave immediately through `?`.
     let readiness = layer3_adapter::agent_sandbox::NativeReadinessObservation::default();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let initial_create = INITIAL_CREATE_ASSIGNMENT
+        .try_with(|enabled| *enabled)
+        .unwrap_or(false);
     tokio::time::timeout_at(deadline, async {
         let mut interval = Duration::from_millis(250);
         loop {
@@ -151,10 +159,15 @@ async fn observe_assignment(
             {
                 return Ok(assigned);
             }
-            // Read latency consumes the polling interval. Anchor each wait to
-            // this read, not a ticker, so slow reads never cause catch-up bursts.
-            tokio::time::sleep_until(started + interval).await;
-            interval = (interval * 2).min(Duration::from_secs(2));
+            if initial_create {
+                // The initial Create retry policy samples every 250 ms after a
+                // completed Pending response, within the same five-second budget.
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            } else {
+                // Read latency consumes the interval. Slow reads never catch up.
+                tokio::time::sleep_until(started + interval).await;
+                interval = (interval * 2).min(Duration::from_secs(2));
+            }
         }
     })
     .await
