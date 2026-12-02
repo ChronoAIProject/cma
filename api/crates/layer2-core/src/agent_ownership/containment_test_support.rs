@@ -100,7 +100,6 @@ impl ReceiverRevocation for Receiver {
     }
     async fn settle_typed(
         &self,
-        _: layer3_adapter::owner_protocol::ReceiverConfirmationCustody,
         _: &layer3_adapter::owner_protocol::ReceiverSettlementWatch,
     ) -> Result<
         layer3_adapter::owner_protocol::ReceiverCleanup,

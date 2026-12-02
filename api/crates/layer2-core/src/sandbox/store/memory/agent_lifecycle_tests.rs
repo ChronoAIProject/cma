@@ -19,7 +19,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
     use crate::sandbox::store::{AgentStartupPublication, SandboxStoreError};
     use crate::sandbox::ResolvedAgentSkill;
 
-    let store = ready_store(1).await;
+    let store = lifecycle_store(1).await;
     let mut input = admission("durable-skills");
     input.profile.content.skills = vec![SkillRef {
         source: SkillSource::Ornn,
@@ -38,7 +38,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
     let claim = claim_startup(&store, &creation.agent, "worker", now)
         .await
         .unwrap();
-    let proof = ready_proof(&claim);
+    let proof = super::startup_commands::fixture_startup_proof(&store, &claim);
     let mut forged = claim;
     forged.agent.work.resolved_skills = Some(material.clone());
     assert_eq!(
@@ -108,6 +108,14 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
     assert_eq!(store.get_agent(&stored.id).await.unwrap(), Some(unchanged));
 }
 
+async fn lifecycle_store(limit: u8) -> super::InMemorySandboxStore {
+    let store = ready_store(limit).await;
+    super::startup_commands::bind_fixture_runtime(
+        store.lock().sandboxes.values_mut().next().unwrap(),
+    );
+    store
+}
+
 fn startup_scope<'a>(member: &'a str, buckets: &'a [u16]) -> crate::agent_ownership::WorkScope<'a> {
     crate::agent_ownership::WorkScope {
         member_instance_id: member,
@@ -175,7 +183,7 @@ async fn due_discovery_and_claim_are_bounded_and_fenced() {
     use std::collections::BTreeSet;
     use std::time::SystemTime;
 
-    let store = ready_store(2).await;
+    let store = lifecycle_store(2).await;
     let first = created(store.admit_agent(admission("first-due")).await.unwrap());
     let second = created(store.admit_agent(admission("second-due")).await.unwrap());
     let now = SystemTime::now();
@@ -234,7 +242,10 @@ async fn due_discovery_and_claim_are_bounded_and_fenced() {
     assert_eq!(takeover.lease.op_fence, 2);
     assert_eq!(takeover.lease.op_id, claimed.lease.op_id);
     assert_eq!(takeover.lease.originating_fence(), claimed.lease.op_fence);
-    assert_eq!(takeover.agent, claimed.agent);
+    assert_eq!(takeover.agent.operation_lease(), Some(&takeover.lease));
+    let mut expected_agent = claimed.agent.clone();
+    expected_agent.hydrate_operation_lease(Some(takeover.lease.clone()));
+    assert_eq!(takeover.agent, expected_agent);
 }
 
 #[tokio::test]
@@ -243,7 +254,7 @@ async fn stale_holder_cannot_publish_after_lease_takeover() {
     use crate::sandbox::store::AgentStartupPublication;
     use std::time::SystemTime;
 
-    let store = ready_store(1).await;
+    let store = lifecycle_store(1).await;
     let creation = created(store.admit_agent(admission("stale-holder")).await.unwrap());
     let now = SystemTime::now();
     let stale = claim_startup(&store, &creation.agent, "worker-a", now)
@@ -261,9 +272,12 @@ async fn stale_holder_cannot_publish_after_lease_takeover() {
             .unwrap(),
         AgentStartupPublication::StaleFence
     );
+    let mut expected = current.agent.clone();
+    expected.hydrate_operation_lease(None);
+    expected.work.operation_fence = 0;
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(current.agent.clone())
+        Some(expected)
     );
     assert_eq!(
         store.startup_custody(&current, None).await.unwrap(),
@@ -280,7 +294,7 @@ async fn ready_publication_updates_every_artifact_atomically() {
     use crate::sandbox::store::AgentStartupPublication;
     use std::time::SystemTime;
 
-    let store = ready_store(1).await;
+    let store = lifecycle_store(1).await;
     let creation = created(
         store
             .admit_agent(admission("ready-publication"))
@@ -291,7 +305,7 @@ async fn ready_publication_updates_every_artifact_atomically() {
     let claim = claim_startup(&store, &creation.agent, "worker", now)
         .await
         .unwrap();
-    let proof = ready_proof(&claim);
+    let proof = super::startup_commands::fixture_startup_proof(&store, &claim);
     let at = crate::rfc3339_at(now);
     assert_eq!(
         store
@@ -360,7 +374,7 @@ async fn publication_rejects_an_incorrect_agent_log_high_water_mark() {
     use crate::sandbox::store::SandboxStoreError;
     use std::time::SystemTime;
 
-    let store = ready_store(1).await;
+    let store = lifecycle_store(1).await;
     let creation = created(
         store
             .admit_agent(admission("incorrect-log-high-water"))
@@ -378,15 +392,19 @@ async fn publication_rejects_an_incorrect_agent_log_high_water_mark() {
     let claim = claim_startup(&store, &creation.agent, "worker", now)
         .await
         .unwrap();
+    let proof = super::startup_commands::fixture_startup_proof(&store, &claim);
     assert_eq!(
         store
-            .publish_startup_ready(&claim, &ready_proof(&claim), &crate::rfc3339_at(now))
+            .publish_startup_ready(&claim, &proof, &crate::rfc3339_at(now))
             .await,
         Err(SandboxStoreError::SequenceConflict),
     );
+    let mut expected = claim.agent.clone();
+    expected.hydrate_operation_lease(None);
+    expected.work.operation_fence = 0;
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(claim.agent)
+        Some(expected)
     );
     assert_eq!(
         store
@@ -403,12 +421,13 @@ async fn late_worktree_conflict_rolls_back_agent_log_and_event() {
     use crate::sandbox::store::AgentStartupPublication;
     use std::time::SystemTime;
 
-    let store = ready_store(1).await;
+    let store = lifecycle_store(1).await;
     let creation = created(store.admit_agent(admission("rollback")).await.unwrap());
     let now = SystemTime::now();
     let claim = claim_startup(&store, &creation.agent, "worker", now)
         .await
         .unwrap();
+    let proof = super::startup_commands::fixture_startup_proof(&store, &claim);
     let mut changed_tree = claim.worktree.clone();
     changed_tree.revision += 1;
     store
@@ -418,14 +437,17 @@ async fn late_worktree_conflict_rolls_back_agent_log_and_event() {
 
     assert_eq!(
         store
-            .publish_startup_ready(&claim, &ready_proof(&claim), &crate::rfc3339_at(now))
+            .publish_startup_ready(&claim, &proof, &crate::rfc3339_at(now))
             .await
             .unwrap(),
         AgentStartupPublication::Superseded,
     );
+    let mut expected = claim.agent.clone();
+    expected.hydrate_operation_lease(None);
+    expected.work.operation_fence = 0;
     assert_eq!(
         store.get_agent(&creation.agent.id).await.unwrap(),
-        Some(claim.agent)
+        Some(expected)
     );
     assert_eq!(
         store.get_worktree(&changed_tree.id).await.unwrap(),

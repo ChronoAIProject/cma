@@ -16,11 +16,7 @@ pub(in crate::store) async fn renew_workspace_claim(
     use std::time::Duration;
     use tokio::time::Instant;
 
-    let deadline = if short
-        && store.workspace_authority_retry
-        && claimed.operation_kind() == Some(MajorOpKind::CreateWorkspace)
-        && claimed.work.prepare_recovery.is_none()
-    {
+    let deadline = if short {
         workspace_deadline(claimed)?
             .map(|until| until.min(Instant::now() + Duration::from_secs(WORK_RENEW_SECONDS)))
     } else {

@@ -64,6 +64,14 @@ async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch
         })
         .await
         .unwrap();
+        let ConnectionRetryAdmission::Due(original_expired) = old
+            .run(store.admit_connection_retry(&candidate, now + delay))
+            .await
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("the exact original owner must capture the expired retry");
+        };
         let receiver = Receiver::install(&old);
         assert_eq!(coordinator.retirement_background(&old).await.unwrap(), None);
         assert!(peer.acquire(&agent.id).await.unwrap().is_none());
@@ -101,22 +109,26 @@ async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch
             .unwrap();
         assert_eq!(retained.attachment, original.attachment);
         assert_eq!(retained.agent, original.agent);
-        let ConnectionRetryAdmission::Due(expired) = store
-            .admit_connection_retry(&candidate, now + delay)
-            .await
-            .unwrap()
-        else {
-            panic!("the retry should remain available to the successor");
-        };
         assert!(old
-            .run(store.clear_connection_retry(&expired))
+            .run(store.clear_connection_retry(&original_expired))
             .await
             .is_err());
+        assert!(!store
+            .clear_connection_retry(&original_expired)
+            .await
+            .unwrap());
         next.run(async {
             assert!(matches!(
                 store.admit_connection_retry(&candidate, now).await.unwrap(),
                 ConnectionRetryAdmission::Held
             ));
+            let ConnectionRetryAdmission::Due(expired) = store
+                .admit_connection_retry(&candidate, now + delay)
+                .await
+                .unwrap()
+            else {
+                panic!("the retry should remain available to the successor");
+            };
             assert!(store.clear_connection_retry(&expired).await.unwrap());
             let ConnectionRetryAdmission::Due(cleared) =
                 store.admit_connection_retry(&candidate, now).await.unwrap()

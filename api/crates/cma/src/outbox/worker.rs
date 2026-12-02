@@ -8,7 +8,9 @@ use tokio::{
 };
 
 use super::{
-    credential::{CredentialFailure, CredentialRetirement, ExactKeyRetirement},
+    credential::{
+        CredentialFailure, CredentialRetirement, CredentialSettlement, ExactKeyRetirement,
+    },
     home::{HomeRelease, HomeReleaseFailure},
     metrics,
 };
@@ -70,6 +72,7 @@ pub(crate) struct CredentialEffects {
     pub issuer: Arc<KeyIssuer>,
     pub grants: Arc<dyn OwnerTokenSource>,
     pub exact_keys: Option<Arc<dyn ExactKeyRetirement>>,
+    pub settlement: CredentialSettlement,
 }
 
 pub(crate) struct ChannelEffects {
@@ -366,11 +369,7 @@ async fn deliver_credentials(
         .credentials
         .as_ref()
         .ok_or(Failure::Retry(AttemptError::Unavailable))?;
-    let retirement = CredentialRetirement {
-        issuer: &credentials.issuer,
-        grants: credentials.grants.as_ref(),
-        exact_keys: credentials.exact_keys.as_deref(),
-    };
+    let retirement = CredentialRetirement::from(credentials);
     let mut receipts = Vec::with_capacity(targets.len());
     for target in targets {
         let target_id = digest(target)?;

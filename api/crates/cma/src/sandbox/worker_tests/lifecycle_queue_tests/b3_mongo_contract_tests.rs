@@ -369,7 +369,7 @@ impl crate::sandbox::worker::SandboxReceiverCustody for PauseSuccessorReceiver {
 }
 
 #[derive(Default)]
-struct RetainedRuntimeObservation {
+pub(in crate::sandbox::worker_tests) struct RetainedRuntimeObservation {
     checking_absence: tokio::sync::Notify,
     compute_absent: tokio::sync::Notify,
     suspend_calls: std::sync::atomic::AtomicUsize,
@@ -388,9 +388,33 @@ struct RetainedRuntimeObservation {
     stopped_inspections: AtomicUsize,
     received_credential_generation: std::sync::Mutex<Option<u64>>,
     received_credentials: std::sync::Mutex<Vec<layer3_adapter::RuntimeCredential>>,
+    runtime_status_reads: AtomicUsize,
 }
 
 impl RetainedRuntimeObservation {
+    pub(in crate::sandbox::worker_tests) fn observing_reopen(
+        status: layer3_adapter::RuntimeStatus,
+        image: String,
+    ) -> Self {
+        Self {
+            reopen_runtime: Some(status),
+            expected_resume_image: Some(image),
+            ..Default::default()
+        }
+    }
+
+    pub(in crate::sandbox::worker_tests) fn reopen_calls(&self) -> usize {
+        self.received_credentials.lock().unwrap().len()
+    }
+
+    pub(in crate::sandbox::worker_tests) fn assert_no_runtime_work(&self) {
+        assert_eq!(self.reopen_calls(), 0);
+        assert_eq!(self.runtime_status_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(self.stopped_inspections.load(Ordering::SeqCst), 0);
+        assert_eq!(self.resume_calls.load(Ordering::SeqCst), 0);
+        assert!(self.physical_transitions.lock().unwrap().is_empty());
+    }
+
     fn confirm_compute_absence(&self) {
         self.compute_absent.notify_one();
     }
@@ -516,6 +540,7 @@ impl SandboxAdapter for RetainedRuntimeObservation {
         &self,
         _: &RuntimeHandle,
     ) -> layer3_adapter::Result<layer3_adapter::RuntimeStatus> {
+        self.runtime_status_reads.fetch_add(1, Ordering::SeqCst);
         Ok(self
             .reopen_runtime
             .clone()

@@ -103,6 +103,7 @@ pub(crate) enum CredentialCustodyError {
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxCredentialCustody: Send + Sync {
+    #[cfg(test)]
     async fn requires_no_resend(&self, _sandbox: &Sandbox) -> Result<bool, CredentialCustodyError> {
         Ok(false)
     }
@@ -115,6 +116,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
             "issuance custody is not supported".into(),
         ))
     }
+    #[cfg(test)]
     async fn begin_issuance(
         &self,
         _sandbox: &Sandbox,
@@ -124,6 +126,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
             "issuance custody is not supported".into(),
         ))
     }
+    #[cfg(test)]
     async fn accept_issuance(
         &self,
         _sandbox: &Sandbox,
@@ -151,6 +154,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
             "credential retirement receipts are not supported".into(),
         ))
     }
+    #[cfg(test)]
     async fn observe_issuance(
         &self,
         _sandbox: &Sandbox,
@@ -289,6 +293,7 @@ pub(crate) trait SandboxCredentialController: Send + Sync {
     async fn publish_channel_active(&self, _sandbox: &Sandbox) -> Result<bool, CredentialError> {
         Ok(false)
     }
+    #[cfg(test)]
     async fn issue(
         &self,
         sandbox: &Sandbox,

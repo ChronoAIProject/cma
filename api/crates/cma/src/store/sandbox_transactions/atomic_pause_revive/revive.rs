@@ -69,29 +69,7 @@ impl MongoSandboxStore {
         lease: &ActiveOpLease,
         owner_epoch: u64,
     ) -> Result<(), ApplyError> {
-        let image = current
-            .retained_runtime_binding()
-            .map(|binding| binding.runtime_version.as_str())
-            .filter(|image| crate::agent_lifecycle::valid_immutable_image(image))
-            .ok_or_else(conflict)?;
-        let mut fields = retained_operation_fields(row, next, owner_epoch)?;
-        fields.insert(
-            "runtime_generation",
-            signed(
-                next.lifecycle.runtime_generation_high_water,
-                "runtime generation",
-            )
-            .map_err(corrupt)?,
-        );
-        fields.insert("runtime_image", image);
-        if let Some(target) = next.pending_followup_update() {
-            fields.insert("pending_followup_update", target);
-        }
-        let renewal = ReviveCredentialRenewal::capture(next, lease.deadline_at_ms)?;
-        fields.insert(
-            "op_revive_credential_renewal",
-            bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))?,
-        );
+        let fields = retained_revive_fields(row, current, next, lease, owner_epoch)?;
         self.stage_retained_operation(session, current, row, next, lease, fields)
             .await?;
         self.fence_retained_agents_without_a_lease(session, next, lease)
@@ -419,6 +397,40 @@ impl MongoSandboxStore {
         }
         Ok(())
     }
+}
+
+/// The complete retained Revive admission projection, shared with runtime loss.
+pub(in crate::store) fn retained_revive_fields(
+    row: &Document,
+    source: &Sandbox,
+    next: &Sandbox,
+    lease: &ActiveOpLease,
+    owner_epoch: u64,
+) -> Result<Document, ApplyError> {
+    let image = source
+        .retained_runtime_binding()
+        .map(|binding| binding.runtime_version.as_str())
+        .filter(|image| crate::agent_lifecycle::valid_immutable_image(image))
+        .ok_or_else(conflict)?;
+    let mut fields = retained_operation_fields(row, next, owner_epoch)?;
+    fields.insert(
+        "runtime_generation",
+        signed(
+            next.lifecycle.runtime_generation_high_water,
+            "runtime generation",
+        )
+        .map_err(corrupt)?,
+    );
+    fields.insert("runtime_image", image);
+    if let Some(target) = next.pending_followup_update() {
+        fields.insert("pending_followup_update", target);
+    }
+    let renewal = ReviveCredentialRenewal::capture(next, lease.deadline_at_ms)?;
+    fields.insert(
+        "op_revive_credential_renewal",
+        bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))?,
+    );
+    Ok(fields)
 }
 
 fn revive_attachment_fields(

@@ -243,11 +243,11 @@ impl ControlPlaneComposition {
                 adapter.clone(),
             ),
         )?;
-        let wake = shard_membership.post_commit_wake(
-            relay.as_ref(),
-            routing.clone(),
-            worker_holder.clone(),
-        )?;
+        let workers = crate::worker_supervision::Workers::new();
+        let outbox = outbox::effects(config, &auth, &adapter, credential_authority.as_ref())?
+            .worker(&stores, routing.clone(), &shard_membership, &workers);
+        let wake =
+            shard_membership.post_commit_wake(relay.as_ref(), routing, worker_holder.clone())?;
         let admin = runtime_inventory::admin_state(
             config.features,
             Arc::clone(&settings),
@@ -455,19 +455,6 @@ impl ControlPlaneComposition {
         let tool_routes = routes::tools(tool_routes, &auth, config)?;
         let resource_routes =
             creation_outcomes::routes(resource_routes, creation_outcomes.as_deref());
-        let workers = crate::worker_supervision::Workers::new();
-        let outbox = outbox::dependencies(
-            &stores.sandbox_model,
-            routing,
-            shard_membership.outbox_wake(),
-            workers.get("outbox"),
-            outbox::production_effects(
-                config,
-                &auth,
-                adapter.clone(),
-                credential_authority.as_ref(),
-            )?,
-        );
         observations.finish(&relay, &sandbox_lifecycle, &projections)?;
         let router = routes::compose(
             resource_routes,

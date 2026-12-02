@@ -1,9 +1,11 @@
 import { useCallback, useId, useMemo } from 'react';
 import {
   ApiError,
+  type AccessibleSandboxDetail,
   type AccessibleSandboxSummary,
   type AccessibleWorkspaceSummary,
 } from '@cma/client';
+import { runtimeUpdate, sandboxLifecycle } from '../api/rest/hierarchy';
 import type { AppRoute } from '../routing/routes';
 import { TreeRow } from '../shell/TreeRow';
 import { stateMeta } from '../shell/treePresentation';
@@ -16,8 +18,22 @@ import { loadSandbox, loadWorkspace } from './loadHierarchy';
 import { useAuthorizedRead } from './useAuthorizedRead';
 import { useChannelFacts } from './useChannelFacts';
 import { channelLabel } from './channelLabels';
-import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
+
+export function accessibleSandboxObservation(
+  sandbox: AccessibleSandboxSummary | AccessibleSandboxDetail,
+): SandboxStatusObservation & { readonly id: string } {
+  return sandbox.access === 'shared'
+    ? { id: sandbox.id, status: sandbox.status }
+    : {
+        id: sandbox.id,
+        status: sandbox.status,
+        lifecycle: sandboxLifecycle(sandbox.lifecycle),
+        runtimeUpdate:
+          sandbox.runtime_update === undefined ? undefined : runtimeUpdate(sandbox.runtime_update),
+      };
+}
 
 export interface TreeExpansion {
   readonly collapsed: ReadonlySet<string>;
@@ -54,7 +70,7 @@ export function SandboxBranch({
 }) {
   const childrenId = useId();
   const node = `sandbox:${sandbox.id}`;
-  const { status } = sandboxStatusPresentation(sandbox);
+  const { status } = sandboxStatusPresentation(accessibleSandboxObservation(sandbox));
   const open = !expansion.collapsed.has(node);
   const collapse = expansion.collapse;
   const accessChanged = useCallback(() => {
@@ -193,7 +209,7 @@ function WorkspaceTreeBranch({
         selected={route.kind === 'workspace' && route.workspaceId === id}
         expanded={open}
         controlsId={childrenId}
-        meta={stateMeta(sandboxChildStatus(sandbox, status))}
+        meta={stateMeta(sandboxChildStatus(accessibleSandboxObservation(sandbox), status))}
         onNavigate={onNavigate}
         onToggle={() => expansion.toggle(node)}
       />
@@ -271,7 +287,7 @@ function WorkspaceChildren({
             route={{ kind: 'agent', agentId: agent.id }}
             selected={route.kind === 'agent' && route.agentId === agent.id}
             meta={stateMeta(
-              sandboxChildStatus(sandbox, agent.status),
+              sandboxChildStatus(accessibleSandboxObservation(sandbox), agent.status),
               <span>{channelLabel(channelFacts.get(agent.id))}</span>,
             )}
             onNavigate={onNavigate}

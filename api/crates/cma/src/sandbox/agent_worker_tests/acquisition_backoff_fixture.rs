@@ -189,6 +189,10 @@ impl TimeoutPersistence for MemoryAttempt<'_> {
 
 #[async_trait::async_trait]
 impl StartupAttemptPersistence for MemoryAttempt<'_> {
+    fn observe_startup_skill_failure(&self, _: crate::store::startup_open::StartupSkillFailure) {
+        // This fixture only exercises the numbered Open acquisition path.
+    }
+
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError> {
         let elapsed = SystemTime::UNIX_EPOCH.elapsed().unwrap();
         Ok(Some(i64::try_from(elapsed.as_millis()).unwrap()))
@@ -228,6 +232,7 @@ impl StartupAttemptPersistence for MemoryAttempt<'_> {
         context: &OperationContext,
         payload: &OpenAgentCompletePayload,
         provenance: &MutationProvenance,
+        _: Option<&[layer2_core::sandbox::ResolvedAgentSkill]>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);

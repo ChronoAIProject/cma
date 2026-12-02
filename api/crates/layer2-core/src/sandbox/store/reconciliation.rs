@@ -234,7 +234,7 @@ pub fn apply_sandbox_runtime_loss(
         if let Some(outcome) = precheck_agent_recovery(current, agent, request)? {
             return Ok(SandboxRuntimeLossApplication::Complete(outcome));
         }
-        if !agent.status.is_live() {
+        if !agent.status.is_live() && agent.status != AgentStatus::Stopping {
             continue;
         }
         let (next, logs) = recover_agent(
@@ -265,20 +265,29 @@ pub fn apply_sandbox_runtime_loss(
         .collect::<Vec<_>>();
     let mut sandbox = current.clone();
     sandbox
-        .recover_runtime_loss(
+        .recover_runtime_loss_with_cause(
             &recovered,
             request.retain_runtime,
+            request.interruption_cause,
             request.observed_at.clone(),
         )
         .map_err(|error| corrupt(&error.to_string()))?;
-    if current.status != SandboxStatus::Retiring {
-        sandbox.lifecycle.interruption = Some(super::super::SandboxInterruption {
-            cause: request.interruption_cause,
-            detected_at: request.observed_at.clone(),
-            memory_limit_mib: current.profile.content.memory_mib,
-        });
-        sandbox
-            .validate()
+    // Native loss recovery admits a replacement incarnation on the retained
+    // Home. Reserve its generation at admission, before any provider effect.
+    if sandbox.status == SandboxStatus::Reviving
+        && request.retain_runtime
+        && sandbox.lifecycle.suspended_runtime.is_some()
+        && sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .is_some_and(|home| home.native_pool.is_some())
+    {
+        sandbox.lifecycle.runtime_generation_high_water =
+            crate::sandbox::next_replacement_runtime_generation(
+                sandbox.lifecycle.runtime_generation_high_water,
+                &recovered,
+            )
             .map_err(|error| corrupt(&error.to_string()))?;
     }
     if sandbox.status != current.status {

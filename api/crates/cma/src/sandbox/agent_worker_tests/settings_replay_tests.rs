@@ -16,6 +16,7 @@ pub(super) async fn exercise_settings_replay() {
         ScheduleOutcome::Completed
     );
     let ready = harness.stored(&admitted.id).await;
+    assert_eq!(ready.work.resolved_skills.as_deref(), Some([].as_slice()));
     assert_eq!(ready.status, AgentStatus::Ready);
     let agents = fixture.database.collection::<Document>("agents");
     let filter = doc! {"_id": ready.id.as_str()};
@@ -122,19 +123,32 @@ pub(super) async fn exercise_corrupt_attachment() {
     fixture.database.drop().await.unwrap();
 }
 
-async fn test_client() -> Client {
+pub(super) async fn test_client() -> Client {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
         .expect("C3 requires a disposable MongoDB replica set");
     Client::with_uri_str(&uri).await.unwrap()
 }
 
 pub(super) async fn exercise_lost_open_reply() {
+    use super::skill_material_tests::runtime_skill;
+    use crate::store::startup_open::RESOLVED_SKILLS;
     use layer2_core::sandbox::SandboxEventKind;
     use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload};
 
-    let fixture = Fixture::new(test_client().await).await;
+    let mut selected = runtime_skill("1.0", 'a', "original");
+    selected.name = Some("Research".into());
+    let skills = ScriptedSkills::new([Ok(vec![selected.clone()])]);
+    let fixture = Fixture::with_skills(test_client().await, false, false, skills.clone()).await;
     let harness = &fixture.harness;
-    let agent = harness.admit("open-reply-loss", Vec::new()).await;
+    let reference = SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId::new(&selected.id),
+        version: Some("@stable".into()),
+    };
+    let agent = harness
+        .admit("open-reply-loss", vec![reference.clone()])
+        .await;
+    assert!(agent.work.resolved_skills.is_none());
     let lease = fixture.admitted_lease(&agent.id).await;
     let key = lease
         .effect_keys(agent.id.as_str())
@@ -160,6 +174,26 @@ pub(super) async fn exercise_lost_open_reply() {
     let agents = fixture.database.collection::<Document>("agents");
     let filter = doc! {"_id": agent.id.as_str()};
     let pending = agents.find_one(filter.clone()).await.unwrap().unwrap();
+    let selected_material = vec![ResolvedAgentSkill {
+        source: reference.source,
+        id: reference.id.clone(),
+        name: selected.name,
+        version: selected.version.unwrap(),
+        archive_sha256: selected.archive_sha256,
+    }];
+    assert_eq!(
+        &pending[RESOLVED_SKILLS],
+        &mongodb::bson::serialize_to_bson(&selected_material).unwrap()
+    );
+    assert_eq!(
+        harness
+            .stored(&agent.id)
+            .await
+            .work
+            .resolved_skills
+            .as_ref(),
+        Some(&selected_material)
+    );
     let pinned: OpenAgentCompletePayload = mongodb::bson::deserialize_from_document(
         pending
             .get_document("startup_open_payload")
@@ -168,6 +202,7 @@ pub(super) async fn exercise_lost_open_reply() {
     )
     .unwrap();
     assert_eq!(pinned.rt_op_id, key.as_str());
+    super::lifecycle_mongo::assert_open_rejects_literal_mismatch(&agent, &pending, &pinned);
     let digest = layer2_core::profiles::content_digest(&pinned).unwrap();
     let pinned_provenance = pending.get_document("startup_open_provenance").unwrap();
     let provenance: MutationProvenance =
@@ -205,6 +240,11 @@ pub(super) async fn exercise_lost_open_reply() {
     let ready = harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     assert_eq!(ready.conversation.runtime_generation, Some(1));
+    assert_eq!(
+        ready.work.resolved_skills.as_ref(),
+        Some(&selected_material)
+    );
+    assert_eq!(skills.calls.load(Ordering::Relaxed), 1);
     let persisted = agents.find_one(filter).await.unwrap().unwrap();
     let receipt = persisted.get_document("startup_ready_receipt").unwrap();
     assert_eq!(receipt.get_str("open_request_sha256").unwrap(), digest);
@@ -214,6 +254,7 @@ pub(super) async fn exercise_lost_open_reply() {
     );
     assert!(!persisted.contains_key("startup_open_payload"));
     assert!(!persisted.contains_key("startup_open_provenance"));
+    assert!(!persisted.contains_key(RESOLVED_SKILLS));
 
     let calls = harness.backend.open_agent_complete_observations();
     assert_eq!(calls.len(), 2);
@@ -265,6 +306,13 @@ pub(super) async fn exercise_lost_open_reply() {
         1
     );
     assert!(harness.registry.resolve(&Harness::target(&ready)).is_some());
+    super::lifecycle_mongo::assert_upgrade_uses_open_material(
+        &fixture,
+        &ready,
+        reference,
+        &selected_material[0],
+    )
+    .await;
     fixture.database.drop().await.unwrap();
 }
 
@@ -359,33 +407,7 @@ pub(super) async fn exercise_unowned_recording() {
 }
 
 pub(super) fn install_mongo_worker(fixture: &mut Fixture) {
-    use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
-
-    let store = fixture.harness.store.clone();
-    let startup_writes = store.scoped_agent_startup_writes().unwrap();
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter: fixture.harness.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: fixture.harness.registry.clone(),
-            updates: fixture.harness.updates.clone(),
-            operations: AgentOperationService::new(store.clone(), fixture.harness.registry.clone()),
-        },
-        AgentWorkerConfig::new(fixture.coordinator.instance_id.clone(), DEPLOYMENT_ID)
-            .with_ownership(Some(fixture.coordinator.clone())),
-    );
-    worker
-        .install_scoped_operations(
-            ScopedAgentOperations {
-                controls: worker.mongo_controls(store.clone()),
-                connections: worker.scoped_connections(store.clone()),
-            },
-            startup_writes,
-            layer3_adapter::codex::CodexConfig::default(),
-        )
-        .unwrap();
-    fixture.harness.worker = worker;
+    super::lifecycle_mongo::install_mongo_worker(fixture, Arc::new(EmptyAgentSkillResolver));
 }
 
 pub(super) async fn exercise_delete_during_open() {

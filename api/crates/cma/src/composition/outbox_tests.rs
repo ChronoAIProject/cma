@@ -40,7 +40,7 @@ use super::*;
 use crate::{
     agent_manager::relay::WorkKind,
     auth::persistence::SecretValue,
-    outbox::{authority::ChannelGrants, worker::OutboxWorker},
+    outbox::{authority::ChannelGrants, credential::CredentialSettlement, worker::OutboxWorker},
     shutdown::ShutdownCoordinator,
     store::outbox_debts::{
         CredentialTarget, DebtResource, DebtWriter, HomeTarget, InsertOutcome, Origin,
@@ -49,13 +49,13 @@ use crate::{
     worker_supervision::Workers,
 };
 
-const OWNER: &str = "fixture-owner";
-const GRANT: &str = "synthetic-owner-grant";
+pub(super) const OWNER: &str = "fixture-owner";
+pub(super) const GRANT: &str = "synthetic-owner-grant";
 const NAMESPACE: &str = "fixture";
 const ALLOCATION: &str = "original-member";
 const MINT_DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-struct Grants;
+pub(super) struct Grants;
 
 #[async_trait::async_trait]
 impl crate::sandbox::OwnerTokenSource for Grants {
@@ -169,13 +169,13 @@ async fn serve(peer: Arc<Peer>) -> (String, tokio::task::JoinHandle<()>) {
 }
 
 /// The native provider's home store and pool control over the fixture API.
-struct NativeHomes {
+pub(super) struct NativeHomes {
     pools: AgentSandboxClient,
     storage: NativeHomeVolumes,
 }
 
 impl NativeHomes {
-    fn new(base: &str) -> Self {
+    pub(super) fn new(base: &str) -> Self {
         let wire = kube::Client::try_from(kube::Config::new(base.parse().unwrap())).unwrap();
         let config = AgentSandboxConfig {
             namespace: NAMESPACE.into(),
@@ -338,6 +338,7 @@ async fn retiring_parent(db: &Database, origin: &Origin) {
     db.collection::<Document>("sandboxes")
         .insert_one(doc! {
             "_id": origin.sandbox_id.as_str(), "status": "retiring", "owner": OWNER,
+            "name": origin.sandbox_id.as_str(),
             "op_lease": {
                 "op_id": &origin.op_id, "op_fence": origin.write_fence as i64,
                 "op_kind": "retire_sandbox", "phase": "executing",
@@ -446,7 +447,11 @@ fn unbind(binding: &str, channel: &str, connection: &str) -> UnbindTarget {
     }
 }
 
-async fn await_rows(rows: &Collection<Document>, keys: &[String], status: &str) -> Vec<Document> {
+pub(super) async fn await_rows(
+    rows: &Collection<Document>,
+    keys: &[String],
+    status: &str,
+) -> Vec<Document> {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let found: Vec<Document> = futures_util::TryStreamExt::try_collect(
@@ -615,7 +620,12 @@ async fn production_outbox_settles_home_channel_and_credential_debts() {
         activity.clone(),
         super::OutboxEffects {
             adapter: Arc::new(homes),
-            credentials: Some((issuer.clone(), Arc::new(Grants))),
+            // `CHRONO_CREDENTIAL_RETIREMENT_RECEIPTS=true`: only exact receipts settle.
+            credentials: Some(super::credential_effects(
+                issuer.clone(),
+                Arc::new(Grants),
+                true,
+            )),
             channels: Some((
                 crate::gateway::GatewayBots::unbind_fixture(&base),
                 Arc::new(Grants),
@@ -623,10 +633,9 @@ async fn production_outbox_settles_home_channel_and_credential_debts() {
         },
     ));
     let dependencies = outbox.as_ref().unwrap();
-    assert!(dependencies
-        .credentials
-        .as_ref()
-        .is_some_and(|c| c.exact_keys.is_none()));
+    assert!(dependencies.credentials.as_ref().is_some_and(|c| {
+        c.exact_keys.is_none() && c.settlement == CredentialSettlement::Receipts
+    }));
     assert!(dependencies.channels.is_some());
 
     let wake = membership
@@ -697,7 +706,9 @@ async fn production_outbox_settles_home_channel_and_credential_debts() {
         "{deletes:?}"
     );
     assert!(
-        !deletes.iter().any(|uri| uri.contains("channel-c")),
+        !deletes
+            .iter()
+            .any(|uri| uri.starts_with("/v1/channels/channel-c")),
         "{deletes:?}"
     );
 
@@ -750,7 +761,8 @@ async fn production_outbox_settles_home_channel_and_credential_debts() {
         "the fenced home must not reach the provider"
     );
     assert!(key_only.get("settlement").is_none());
+    // Receipt settlement never lists or deletes keys directly.
     assert!(!calls
         .iter()
-        .any(|(method, uri)| *method == Method::DELETE && uri.starts_with("/api/v1/api-keys")));
+        .any(|(_, uri)| uri.starts_with("/api/v1/api-keys")));
 }

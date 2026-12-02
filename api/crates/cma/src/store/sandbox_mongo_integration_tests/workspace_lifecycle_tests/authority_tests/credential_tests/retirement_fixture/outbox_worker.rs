@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
+use crate::outbox::credential::CredentialSettlement;
 use crate::outbox::home::{
     HomeRelease, HomeReleaseFailure, HomeRetirementAuthority, RecoveredHome,
 };
@@ -69,6 +70,7 @@ impl RunningOutbox {
                     issuer: fixture.issuer.clone(),
                     grants: Arc::new(Tokens),
                     exact_keys,
+                    settlement: CredentialSettlement::Receipts,
                 }),
                 channels: None,
                 home_release: HomeRelease::new(Arc::new(adapter), Arc::new(NoHomeEffects)),

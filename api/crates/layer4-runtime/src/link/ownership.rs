@@ -157,6 +157,11 @@ async fn revoke_sandbox(
 pub(super) enum MutationOwner {
     Agent(String, Option<TransportOwner>),
     Sandbox(String, Option<SandboxTransportOwner>),
+    PreparedSlot {
+        slot: String,
+        sandbox: String,
+        owner: Option<SandboxTransportOwner>,
+    },
 }
 
 impl MutationOwner {
@@ -164,6 +169,7 @@ impl MutationOwner {
         headers: &HeaderMap,
         provenance: &MutationProvenance,
         slot: Option<String>,
+        sandbox_owner_for_slot: bool,
     ) -> Result<Self, RuntimeError> {
         let agent = super::conversation::ownership_header(headers)?;
         let mut values = headers.get_all(SANDBOX_OWNER_HEADER).iter();
@@ -183,24 +189,25 @@ impl MutationOwner {
                     .map_err(|_| invalid())
             })
             .transpose()?;
-        if let Some(slot) = slot {
-            if sandbox.is_some() {
-                return Err(invalid_target());
-            }
-            return Ok(Self::Agent(slot, agent));
-        }
-        if agent.is_some()
-            || provenance.workspace_id.is_some()
-            || sandbox
-                .as_ref()
-                .is_some_and(|owner| owner.runtime != provenance.runtime)
+        let sandbox_id = &provenance.runtime.sandbox_id;
+        if sandbox
+            .as_ref()
+            .is_some_and(|owner| owner.runtime != provenance.runtime)
         {
             return Err(invalid_target());
         }
-        Ok(Self::Sandbox(
-            provenance.runtime.sandbox_id.clone(),
-            sandbox,
-        ))
+        match (slot, agent, sandbox) {
+            (Some(slot), None, owner) if sandbox_owner_for_slot => Ok(Self::PreparedSlot {
+                slot,
+                sandbox: sandbox_id.clone(),
+                owner,
+            }),
+            (Some(slot), agent, None) => Ok(Self::Agent(slot, agent)),
+            (None, None, owner) if provenance.workspace_id.is_none() => {
+                Ok(Self::Sandbox(sandbox_id.clone(), owner))
+            }
+            _ => Err(invalid_target()),
+        }
     }
 
     pub(super) async fn session(
@@ -209,7 +216,10 @@ impl MutationOwner {
     ) -> Result<crate::manager_ownership::OwnerSession, RuntimeError> {
         match self {
             Self::Agent(slot, owner) => supervisor.manager_ownership.session(&slot, owner).await,
-            Self::Sandbox(id, owner) => {
+            Self::Sandbox(id, owner)
+            | Self::PreparedSlot {
+                sandbox: id, owner, ..
+            } => {
                 supervisor
                     .manager_ownership
                     .sandbox_session(&id, owner)

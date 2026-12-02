@@ -363,6 +363,11 @@ impl SandboxService {
         ) {
             return Ok(sandbox);
         }
+        if sandbox.revision.checked_add(1).is_none()
+            || sandbox.admitted_retained_runtime_transition().is_some()
+        {
+            return Err(SandboxServiceError::InvalidState);
+        }
         match self
             .store
             .retire_owned_sandbox(&sandbox, &now_rfc3339())

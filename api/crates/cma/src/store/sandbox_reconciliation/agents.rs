@@ -2,9 +2,13 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use std::collections::BTreeMap;
 
 use layer2_core::sandbox::store::{
-    SandboxRuntimeLossAgentMutation, SandboxRuntimeLossRequest, SandboxStoreError,
+    SandboxRuntimeLossAgentMutation, SandboxRuntimeLossMutation, SandboxRuntimeLossRequest,
+    SandboxStoreError,
 };
-use layer2_core::sandbox::{lifecycle::MajorOpKind, Agent, AgentLogEntry, AgentStatus, Sandbox};
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    Agent, AgentLogEntry, AgentStatus, Sandbox,
+};
 use layer2_core::{AgentId, SandboxId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
@@ -73,6 +77,93 @@ pub(super) struct AgentPublications {
     pub agents: Vec<Agent>,
     pub logs: Vec<AgentLogEntry>,
     pub retired_stops: BTreeMap<AgentId, RetiredStopReceipt>,
+}
+
+pub(super) fn native_revive_lease<'a>(
+    sandbox: &'a Sandbox,
+    request: &SandboxRuntimeLossRequest,
+) -> Option<&'a ActiveOpLease> {
+    sandbox.in_flight_operation().filter(|lease| {
+        lease.op_kind == MajorOpKind::ReviveSandbox
+            && request.retain_runtime
+            && sandbox.lifecycle.suspended_runtime.is_some()
+            && sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .is_some_and(|home| home.native_pool.is_some())
+    })
+}
+
+/// Match retained Revive admission's initial child fence and retain any
+/// already allocated child authority in the publication and its readback.
+pub(super) fn prepare_revive_children(
+    mutation: &mut SandboxRuntimeLossMutation,
+    evidence: &[(Agent, u64)],
+    request: &SandboxRuntimeLossRequest,
+) -> Result<(), ApplyError> {
+    let Some(revive) = native_revive_lease(&mutation.sandbox, request) else {
+        return Ok(());
+    };
+    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+    let duration =
+        i64::try_from(revive.op_kind.hard_deadline().as_millis()).map_err(|_| conflict())?;
+    let admitted_at = revive
+        .deadline_at_ms
+        .checked_sub(duration)
+        .ok_or_else(conflict)?;
+    let initial = ActiveOpLease::successor(
+        None,
+        revive.op_id.clone(),
+        revive.op_kind,
+        revive.owner_member.clone(),
+        admitted_at,
+    )
+    .ok_or_else(conflict)?;
+    for change in &mut mutation.agents {
+        if change.agent.status != AgentStatus::Paused {
+            continue;
+        }
+        let (current, _) = evidence
+            .iter()
+            .find(|(agent, _)| agent.id == change.agent.id)
+            .ok_or_else(conflict)?;
+        if current.operation_fence() == 0 {
+            change.agent.hydrate_operation_lease(Some(initial.clone()));
+        } else {
+            change
+                .agent
+                .hydrate_operation_lease(current.operation_lease().cloned());
+        }
+    }
+    Ok(())
+}
+
+fn stage_initial_revive_child(
+    current: &Agent,
+    next: &Agent,
+    filter: &mut Document,
+    fields: &mut Document,
+) -> Result<(), ApplyError> {
+    if current.operation_fence() == 0 && next.status == AgentStatus::Paused {
+        if let Some(lease) = next
+            .operation_lease()
+            .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+        {
+            *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
+                current.id.as_str(),
+                None,
+                current.status.as_str(),
+                std::mem::take(filter),
+            )?;
+            fields.insert(
+                "op_lease",
+                record_bson(lease)
+                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -212,6 +303,7 @@ pub(super) async fn publish_agents(
 
                 let mut fields =
                     agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
+                stage_initial_revive_child(&current, &next_agent, &mut filter, &mut fields)?;
                 if let Some(receipt) =
                     settle_retired_stop(&current, &next_agent, &mut filter, &mut fields)?
                 {

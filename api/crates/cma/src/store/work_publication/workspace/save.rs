@@ -10,11 +10,8 @@ pub(in crate::store) async fn save(
 ) -> Result<(), SandboxStoreError> {
     let stage = retry_stage(store.workspace_authority_retry, current, workspace);
     let observe = stage.is_some();
-    let deadline = if observe {
-        workspace_deadline(current)?
-    } else {
-        None
-    };
+    // The scoped parent fence can abort any Workspace publication before commit.
+    let deadline = workspace_deadline(current)?;
     retry_workspace_write(deadline, stage.unwrap_or("workspace_save"), || {
         save_once(store, current.revision, workspace, observe)
     })

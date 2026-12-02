@@ -170,8 +170,8 @@ async fn admit_control(
     .ok_or_else(conflict)?;
     if let Some(previous_fence) = previous_fence {
         let successor = advance_fence(previous_fence)?;
-        lease.op_fence = match previous_lease {
-            Some(previous) => successor_fence(&current.row, &previous, successor)?,
+        lease.op_fence = match previous_lease.as_ref() {
+            Some(previous) => successor_fence(&current.row, previous, successor)?,
             None => super::super::agent_control_lineage::settled_startup_authority(
                 &current.row,
                 previous_fence,
@@ -187,6 +187,7 @@ async fn admit_control(
     lease.lease_until_ms = 0;
 
     let (mut next, mut logs) = seal_conversation(&current.agent, reason, request_at, &lease)?;
+    super::restart_cancel::preserve_closed_stop(&current, previous_lease.as_ref(), &mut next)?;
     if offline.is_some() && status == AgentStatus::Stopping {
         workspace::preserve_offline_stop(&current.agent, &mut next, request_at)?;
     }
@@ -375,6 +376,7 @@ pub(in crate::store) fn seal_conversation(
         _ => return Err(conflict()),
     };
     next.requested_stop_reason = reason.cloned();
+    next.fail_pending_skill_for_stop();
     next.updated_at.clone_from(at);
     next.revision = next.revision.checked_add(1).ok_or_else(conflict)?;
     next.work.settle(at.clone());
@@ -416,7 +418,6 @@ pub(in crate::store) fn seal_conversation(
             recovery_generation: first.recovery_generation,
         });
     }
-
     let logs = events
         .into_iter()
         .map(|kind| {

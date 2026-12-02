@@ -46,6 +46,8 @@ mod memory;
 mod nonexecuting;
 mod observation_retention;
 mod output_json_budget;
+#[cfg(test)]
+mod owner_forwarding_tests;
 mod permission_state;
 mod provider_backend;
 mod provider_endpoint;
