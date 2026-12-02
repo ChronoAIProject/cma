@@ -17,10 +17,12 @@ impl MongoSandboxStore {
     ) -> (Sandbox, OperationContext) {
         let mut sandbox = Self::retained_pause_fixture_sandbox();
         self.create_sandbox(sandbox.clone()).await.unwrap();
-        if managed_desktop {
+        let mut fields = if managed_desktop {
+            use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName};
             use layer2_core::sandbox::{SandboxOrigin, SandboxRuntimeImageOrigin};
+            let operation = "fixture-desktop";
             sandbox.origin = SandboxOrigin::Lifecycle {
-                operation_id: "fixture-desktop".into(),
+                operation_id: operation.into(),
             };
             sandbox.profile.content.runtime_image =
                 Some(sandbox.runtime.as_ref().unwrap().runtime_version.clone());
@@ -29,8 +31,38 @@ impl MongoSandboxStore {
             sandbox.lifecycle.runtime_image_origin =
                 Some(SandboxRuntimeImageOrigin::ManagedDesktop);
             sandbox.validate().unwrap();
-        }
-        let mut fields = super::sandbox_replacement_fields(&sandbox).unwrap();
+            let mut admission = crate::store::sandbox_admission_mongo_integration_tests::sandbox(
+                sandbox.id.as_str(),
+                operation,
+            );
+            admission.owner = sandbox.owner.clone();
+            admission.name = sandbox.name.clone();
+            admission.origin = sandbox.origin.clone();
+            admission.profile = sandbox.profile.clone();
+            admission.limits = sandbox.limits;
+            admission.credential.source = sandbox.credential.source.clone();
+            admission.credential.reaches = sandbox.credential.reaches.clone();
+            admission.credential.sign_in = sandbox.credential.sign_in;
+            let admission = SandboxAdmission::new(
+                admission,
+                SandboxAdmissionName::Exact(sandbox.name.clone()),
+                1,
+                sandbox.created_at.clone(),
+            )
+            .unwrap();
+            let mut fields = crate::store::sandboxes::admitted_sandbox_document(
+                &sandbox,
+                0,
+                &admission.name,
+                &admission.admission_fingerprint,
+            )
+            .unwrap();
+            fields.remove("_id");
+            fields.remove("last_seq");
+            fields
+        } else {
+            super::sandbox_replacement_fields(&sandbox).unwrap()
+        };
         fields.insert("owner_epoch", 1_i64);
         let updated = self
             .sandboxes
