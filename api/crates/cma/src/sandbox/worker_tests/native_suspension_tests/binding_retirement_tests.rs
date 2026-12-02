@@ -5,7 +5,8 @@ use crate::outbox::{
 };
 use crate::sandbox::{
     agent_worker::{
-        AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, ScopedAgentOperations,
+        support::effects::ScopedAgentOperations, AgentWorker, AgentWorkerConfig,
+        AgentWorkerDependencies,
     },
     workspace_worker::{WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies},
 };

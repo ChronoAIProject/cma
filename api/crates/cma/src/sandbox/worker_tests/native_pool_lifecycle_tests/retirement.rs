@@ -124,8 +124,9 @@ pub(super) async fn exercise(interruption: &'static str) {
     };
     tokio::select! {
         outcome = &mut execution => panic!("Create finished before the held credential and lost {interruption} reply: {:?}", outcome.err()),
-        () = tokio::time::timeout(Duration::from_secs(8), interrupted)
-            .await.expect("Create did not reach its held owner grant and lost native reply") => {}
+        result = tokio::time::timeout(Duration::from_secs(8), interrupted) => {
+            result.expect("Create did not reach its held owner grant and lost native reply");
+        }
     }
 
     let pending = fixture.read().await;
