@@ -4,10 +4,9 @@ import { loadUiContracts } from '../scripts/ui-contracts/load.mjs';
 
 function registeredContracts() {
   return loadUiContracts(new URL('../', import.meta.url)).filter(
-    ({ primitive, status, browserSpec }) =>
+    ({ status, browserSpec, browserConfig }) =>
       status === 'migrated' &&
-      (['useFocusRecovery', 'data', 'state', 'form'].includes(primitive) ||
-        browserSpec?.startsWith('migration/')),
+      (browserConfig === 'e2e/ui-primitives.config.ts' || browserSpec?.startsWith('migration/')),
   );
 }
 

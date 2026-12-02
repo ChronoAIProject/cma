@@ -1,0 +1,10 @@
+[
+  {
+    "issue": 2188,
+    "source": "src/services/ChannelActivity.tsx",
+    "primitive": "data",
+    "browserSpec": "migration/s2b-06.check.ts",
+    "scenario": "retained activity pages use only the history cursor",
+    "status": "migrated"
+  }
+]
