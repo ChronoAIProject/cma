@@ -25,6 +25,7 @@ async fn ledger_hold_delay_starts_after_slow_failure_on_every_effect_path() {
         let (fixture, receiver) = scoped_receiver().await;
         let h = &fixture.harness;
         let (agent, admitted) = prepare_control(&fixture, "slow-ledger-hold", kind).await;
+        let initial_history = h.store.agent_log(&agent.id, 0, 100).await.unwrap();
         let candidate = fixture.candidate(&agent.id).await;
         let delay = Duration::from_millis(1_200);
         receiver.refuse_after(effect, hold(), delay);
@@ -36,7 +37,31 @@ async fn ledger_hold_delay_starts_after_slow_failure_on_every_effect_path() {
             .unwrap()
             .to_system_time();
         assert_eq!(pending.status, agent.status);
-        assert_eq!(pending.conversation, agent.conversation);
+        let mut expected_conversation = agent.conversation.clone();
+        if kind != MajorOpKind::StartAgent {
+            expected_conversation.last_seq += 1;
+            let marker = AgentLogEntry {
+                agent_id: agent.id.clone(),
+                seq: expected_conversation.last_seq,
+                appended_at: pending.updated_at.clone(),
+                kind: AgentLogKind::ControlOperationFailed {
+                    op_kind: kind,
+                    op_id: admitted.op_id.clone(),
+                    originating_fence: admitted.originating_fence(),
+                    failure: TypedFailure {
+                        class: AGENT_RUNTIME_LEDGER_HOLD.into(),
+                        detail: AGENT_RUNTIME_LEDGER_HOLD_DETAIL.into(),
+                    },
+                },
+            };
+            let history = h.store.agent_log(&agent.id, 0, 100).await.unwrap();
+            assert_eq!(
+                &history[..initial_history.len()],
+                initial_history.as_slice()
+            );
+            assert_eq!(&history[initial_history.len()..], &[marker]);
+        }
+        assert_eq!(pending.conversation, expected_conversation);
         assert_eq!(pending.work.attempts, 1);
         assert_eq!(lease.op_id, admitted.op_id);
         assert_eq!(lease.originating_fence(), admitted.originating_fence());
