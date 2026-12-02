@@ -163,7 +163,7 @@ export function Activity({
           {searching && result === undefined ? <span role="status">Finding actors…</span> : null}
           {result && !result.options ? <span role="status">Actor search unavailable.</span> : null}
         </label>
-        <label className="operator-field">
+        <label className="operator-field operator-activity-actor">
           <span>Actor</span>
           <Picker
             label="Activity actor"

@@ -175,8 +175,11 @@ export function DocumentRegistry({
     }
   };
   const empty = emptyState(scope, normalizedQuery);
-  const searchStatus =
-    normalizedQuery && !loading && !error ? searchStatusMessage(items.length, next !== null) : '';
+  let resultStatus = '';
+  if (!loading && !error) {
+    if (normalizedQuery) resultStatus = searchStatusMessage(items.length, next !== null);
+    else if (scope === 'shared' && items.length === 0) resultStatus = 'No shared documents found.';
+  }
   return (
     <section ref={focusRoot} tabIndex={-1} className="documents-page" aria-label="Artifacts">
       <header className="documents-page__header">
@@ -256,7 +259,7 @@ export function DocumentRegistry({
             : 'Your library'}
       </h2>
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {searchStatus}
+        {resultStatus}
       </p>
       {error ? (
         <Alert

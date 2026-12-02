@@ -26,13 +26,15 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   await metrics.session(page, [...ADMIN_CAPABILITIES, 'read_user_directory']);
 
   let gate: { actor: string; wait: Promise<void> } | undefined;
+  const unmatchedActor = `actor-${'LongFixtureName'.repeat(15)}`;
+  const actorLabel = `Use exact actor ID ${unmatchedActor}`;
   await page.route('**/api/v1/admin/activity/actors**', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/v1/admin/activity?**', async (route) => {
     const url = new URL(route.request().url());
     const actor = url.searchParams.get('actor') ?? '';
     const cursor = url.searchParams.get('cursor');
     if (gate && gate.actor === actor) await gate.wait;
-    if (actor === '__qa_no_actor_20261130__') {
+    if (actor === unmatchedActor) {
       return route.fulfill({ json: { items: [], next: null } });
     }
     if (cursor === 'page-2') {
@@ -70,15 +72,33 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   const apply = activity.getByRole('button', { name: 'Apply filters' });
   const runUnmatchedExactActor = async () => {
     const search = activity.getByRole('searchbox', { name: 'Find actor by name or ID' });
-    await search.fill('__qa_no_actor_20261130__');
-    await activity.getByRole('button', { name: 'Activity actor' }).click();
-    await page
-      .getByRole('menuitemradio', { name: 'Use exact actor ID __qa_no_actor_20261130__' })
-      .click();
+    await search.fill(unmatchedActor);
+    await page.keyboard.press('Tab');
+    const picker = activity.getByRole('button', { name: 'Activity actor' });
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(
+      page.getByRole('menuitemradio', { name: 'All actors', exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitemradio', { name: actorLabel, exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveAttribute('title', `Activity actor: ${actorLabel}`);
+    await expect
+      .poll(() =>
+        picker.evaluate((button) => {
+          const anchor = button.getBoundingClientRect();
+          const caret = button.querySelector('svg')!.getBoundingClientRect();
+          const form = button.closest('form')!.getBoundingClientRect();
+          return anchor.right <= form.right + 1 && caret.right <= anchor.right;
+        }),
+      )
+      .toBe(true);
 
     let release!: () => void;
     gate = {
-      actor: '__qa_no_actor_20261130__',
+      actor: unmatchedActor,
       wait: new Promise<void>((resolve) => {
         release = resolve;
       }),
@@ -101,6 +121,7 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
     await expect(liveStatus).toHaveText(
       'No activity records match these filters. Page 1 · 0 records · Last page.',
     );
+    await expect(picker).toBeInViewport({ ratio: 1 });
     expect(await liveStatus.evaluate((node, initial) => node === initial, initialStatusNode)).toBe(
       true,
     );
