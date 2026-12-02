@@ -29,7 +29,7 @@ const measuredUsage =
 const afterSetup = "!cancelled() && steps.browser_install.outcome == 'success'";
 const agentEvidence = "${{ runner.temp }}/cma-agent-v2";
 
-function verify(workflow, suite, usageSuite = usageConfig) {
+function verify(workflow, suite) {
   const job = jobWith(
     workflow,
     (step) => step.id === "agent_v2",
@@ -102,16 +102,12 @@ function verify(workflow, suite, usageSuite = usageConfig) {
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
     "agent-concrete-models.check.ts",
+    "agent-computer-close-focus.check.ts",
   ])
     assert.ok(
       matches?.includes("'" + file + "'"),
       "LOCAL selection must retain " + file,
     );
-  const usageMatches = usageSuite.match(/testMatch:\s*\[([^\]]*)\]/)?.[1];
-  assert.ok(
-    usageMatches?.includes("'operations-activity-recorded-time.check.ts'"),
-    "LOCAL selection must retain the Activity recorded-time suite",
-  );
   for (const contract of [
     /workers: 1/,
     /retries: 0/,
@@ -131,6 +127,25 @@ test("Web runs every local Agent v2 and Usage shard with independent deadlines",
     /node --test \.\.\/\.github\/scripts\/agent-v2-ci\.test\.mjs/,
   );
 });
+
+function verifyUsageAccessibility(usageConfig) {
+  const matches = usageConfig.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
+  assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
+  assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
+  assert.match(matches, /'operations-activity-recorded-time\.check\.ts'/);
+  assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
+  assert.match(matches, /'account-deletion-scope\.check\.ts'/);
+}
+
+test("Usage shards include the Activity, inventory sort and account deletion accessibility checks", () => {
+  verifyUsageAccessibility(usageConfig);
+  for (const file of ['account-deletion-scope', 'operations-activity-recorded-time']) {
+    assert.throws(() =>
+      verifyUsageAccessibility(usageConfig.replace(`'${file}.check.ts',`, '')),
+    );
+  }
+});
+
 test("omitting, duplicating or filtering a shard fails the contract", () => {
   for (const [from, to] of [
     [agentInvocation + " --shard=2/2", "true"],
@@ -163,21 +178,10 @@ test("a failed first shard cannot skip coverage, hide failure or overwrite evide
 test("omitting a test family, retrying or reusing another preview fails the contract", () => {
   for (const [from, to] of [
     ["'agent-v2-queued.check.ts'", "'other.check.ts'"],
+    ["'agent-computer-close-focus.check.ts'", "'other.check.ts'"],
+    ["'agent-concrete-models.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])
     assert.throws(() => verify(workflow, config.replace(from, to)));
-});
-
-test("dropping either Activity or concrete-model coverage fails the contract", () => {
-  assert.throws(() =>
-    verify(workflow, config.replace("'agent-concrete-models.check.ts'", "")),
-  );
-  assert.throws(() =>
-    verify(
-      workflow,
-      config,
-      usageConfig.replace("'operations-activity-recorded-time.check.ts'", ""),
-    ),
-  );
 });

@@ -353,6 +353,9 @@ fn missing_message_content_intent_and_untrusted_resume_origins_are_refused() {
     for url in [
         "wss://evil.example/",
         "wss://gateway.discord.gg.evil.example/",
+        "wss://gateway-us-east1-b.discord.gg.evil.example/",
+        "wss://gatewayus-east1-b.discord.gg/",
+        "wss://other-us-east1-b.discord.gg/",
         "ws://gateway.discord.gg/",
         "wss://user@gateway.discord.gg/",
         "wss://gateway.discord.gg/private",
@@ -365,6 +368,12 @@ fn missing_message_content_intent_and_untrusted_resume_origins_are_refused() {
             .unwrap()
             .query(),
         Some("v=10&encoding=json")
+    );
+    assert_eq!(
+        endpoint("wss://gateway-us-east1-b.discord.gg/")
+            .unwrap()
+            .host_str(),
+        Some("gateway-us-east1-b.discord.gg")
     );
 }
 

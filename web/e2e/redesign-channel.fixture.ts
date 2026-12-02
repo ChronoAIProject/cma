@@ -228,7 +228,12 @@ async function localStreams(page: Page) {
   });
 }
 
-export async function setupActivity(page: Page, baseURL: string, theme: 'dark' | 'light' = 'dark') {
+export async function setupChannelList(
+  page: Page,
+  baseURL: string,
+  theme: 'dark' | 'light' = 'dark',
+  snapshot = activityPage(),
+) {
   await page.clock.install({ time: new Date('2026-11-22T02:26:00Z') });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(
@@ -240,7 +245,7 @@ export async function setupActivity(page: Page, baseURL: string, theme: 'dark' |
   await boundary.route(page, baseURL);
   const diagnostics = await captureActivityErrors(page, baseURL);
   const state = {
-    snapshot: activityPage(),
+    snapshot,
     reads: [] as string[],
     writes: [] as string[],
     status: 200,
@@ -295,7 +300,17 @@ export async function setupActivity(page: Page, baseURL: string, theme: 'dark' |
   await diagnostics.setPhase('opening navigation');
   const showNavigation = page.getByRole('button', { name: 'Show navigation', exact: true });
   if (await showNavigation.isVisible()) await showNavigation.click();
-  await diagnostics.setPhase('selecting channel');
+  return { state, boundary, ...diagnostics };
+}
+
+export async function setupActivity(
+  page: Page,
+  baseURL: string,
+  theme: 'dark' | 'light' = 'dark',
+  snapshot = activityPage(),
+) {
+  const fixture = await setupChannelList(page, baseURL, theme, snapshot);
+  await fixture.setPhase('selecting channel');
   await page
     .getByRole('region', { name: 'Channels', exact: true })
     .getByRole('treeitem', { name: /^Example team/ })
@@ -312,14 +327,14 @@ export async function setupActivity(page: Page, baseURL: string, theme: 'dark' |
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
       }),
   );
-  await diagnostics.setPhase('opening Activity');
+  await fixture.setPhase('opening Activity');
   await page
     .getByRole('region', { name: 'Delivery map' })
     .getByRole('button', { name: 'Activity', exact: true })
     .click();
-  await diagnostics.setPhase('reading Activity');
+  await fixture.setPhase('reading Activity');
   const view = page.getByRole('dialog').locator('.channel-activity');
   await expect(view.getByText('demo-event-01')).toBeVisible();
   await expect(view.getByText('Live activity', { exact: true })).toBeVisible();
-  return { state, boundary, view, ...diagnostics };
+  return { ...fixture, view };
 }

@@ -56,18 +56,13 @@ pub(super) async fn configure(
     config: &Config,
     state: &mut ManagementState,
 ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    state.github_enabled = config.github_enabled;
-    state.native_bot_mentions_writes_enabled = config.native_bot_mentions_writes_enabled;
     state.thread_contract_writes_enabled = config.thread_contract_writes_enabled;
-    state.multi_consumer_writes_enabled = config.multi_consumer_writes_enabled;
     state.custom_durable_execution_enabled = effect(
         &registry::CUSTOM_DURABLE_EXECUTION,
         config.routing.custom_durable_execution_enabled
             && config.routing.recovery_enabled
-            && config.routing.admission_enabled
-            && config.multi_consumer_writes_enabled,
+            && config.routing.admission_enabled,
     );
-    state.dynamic_sources_writes_enabled = config.dynamic_sources_writes_enabled;
     state.relay_raw_verification_writes_enabled = config.relay_raw_verification_writes_enabled;
     state.managed_telegram_setup_enabled = config.managed_telegram_setup_enabled;
     state.native_lark_writes_enabled = config.native_lark_writes_enabled;

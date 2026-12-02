@@ -99,7 +99,7 @@ function MetricsDashboardContent({
     scope: string;
     sandbox: string;
   }>();
-  const dashboardRef = useRef<HTMLDivElement>(null);
+  const dashboardRef = useRef<HTMLElement>(null);
   const detailTriggerRef = useRef<HTMLElement | null>(null);
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
@@ -286,7 +286,7 @@ function MetricsDashboardContent({
     </>
   );
   return (
-    <div
+    <section
       ref={dashboardRef}
       className="usage-metrics"
       aria-label={admin ? 'Operations resource dashboard' : 'Your usage resources'}
@@ -452,6 +452,6 @@ function MetricsDashboardContent({
           )}
         </section>
       )}
-    </div>
+    </section>
   );
 }

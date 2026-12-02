@@ -252,7 +252,10 @@ describe('Activity summary pages', () => {
     expect(
       within(screen.getByRole('region', { name: 'Activity' })).getByRole('status'),
     ).toHaveTextContent('Refreshing records');
-    expect(screen.getByRole('button', { name: 'Refresh records' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Refresh records' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     await act(async () => held.resolve({ items: [row('fresh')], next: null }));
     expect(screen.queryByText('first')).not.toBeInTheDocument();
     expect(screen.getByText('fresh')).toBeInTheDocument();

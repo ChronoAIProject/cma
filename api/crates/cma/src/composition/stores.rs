@@ -75,6 +75,8 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
         crate::agent_lifecycle::guidance::prepared_admission_instructions(&config.features);
     let sandbox_model = sandbox_model
         .configure_active_log_proofs(config.features.active_log_proofs)
+        .await?
+        .configure_legacy_answer_proofs(config.features.legacy_answer_proofs)
         .await?;
     stores.sandbox_model = Arc::new(
         sandbox_model

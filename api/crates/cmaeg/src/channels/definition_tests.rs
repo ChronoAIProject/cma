@@ -153,14 +153,8 @@ fn update_keeps_legacy_hmac_references_when_sources_and_destinations_move() {
     }
 }
 
-/// Validate as a writer behind the multi-consumer flag would; with the flag
-/// off the write gate refuses every routed write before these checks run.
 fn check(definition: &ChannelDefinition) -> Result<(), ValidationError> {
-    let flags = WriteFlags {
-        multi_consumer: true,
-        ..WriteFlags::default()
-    };
-    validate_definition(None, definition, flags)
+    validate_definition(None, definition, WriteFlags::default())
 }
 
 #[test]

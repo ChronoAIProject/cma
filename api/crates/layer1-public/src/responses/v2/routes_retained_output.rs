@@ -22,10 +22,11 @@ pub(in crate::responses::v2) async fn read(
         );
     };
     let id = AgentResponseId(id);
-    let (authority, status) = match authorize(&state, &auth, &id, None).await {
-        Ok(value) => value,
-        Err(value) => return *value,
-    };
+    let (authority, status) =
+        match authorize(&state, &auth, &id, None, ReadPolicy::RetainedOutput).await {
+            Ok(value) => value,
+            Err(value) => return *value,
+        };
     if query.cursor.as_deref().is_some_and(|cursor| {
         !cursor.split_once(':').is_some_and(|(id, offset)| {
             id.strip_prefix("retained_").is_some_and(|digest| {
