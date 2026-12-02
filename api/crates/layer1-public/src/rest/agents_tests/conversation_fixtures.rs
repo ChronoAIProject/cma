@@ -11,10 +11,16 @@ pub(crate) async fn conversation_fixture(
     conversation_fixture_with_registry(TestRegistry::new()).await
 }
 
+pub(crate) async fn conversation_fixture_with_historical_capture(
+    at: &str,
+) -> (crate::AgentConversationState, Arc<InMemorySandboxStore>) {
+    fixture_with_defaults(TestRegistry::new(), |defaults| Arc::new(defaults), Some(at)).await
+}
+
 pub(crate) async fn conversation_fixture_with_context_defaults(
     context_defaults: impl FnOnce(PlatformDefaults) -> Arc<dyn AgentContextDefaults>,
 ) -> (crate::AgentConversationState, Arc<InMemorySandboxStore>) {
-    fixture_with_defaults(TestRegistry::new(), context_defaults).await
+    fixture_with_defaults(TestRegistry::new(), context_defaults, None).await
 }
 
 pub(crate) async fn authorized_conversation_fixture(
@@ -35,16 +41,20 @@ pub(crate) async fn authorized_conversation_fixture(
 pub(crate) async fn conversation_fixture_with_registry<R: AgentRuntimeRegistry + 'static>(
     registry: Arc<R>,
 ) -> (crate::AgentConversationState, Arc<InMemorySandboxStore>) {
-    fixture_with_defaults(registry, |defaults| Arc::new(defaults)).await
+    fixture_with_defaults(registry, |defaults| Arc::new(defaults), None).await
 }
 
 async fn fixture_with_defaults<R: AgentRuntimeRegistry + 'static>(
     registry: Arc<R>,
     context_defaults: impl FnOnce(PlatformDefaults) -> Arc<dyn AgentContextDefaults>,
+    historical_capture_at: Option<&str>,
 ) -> (crate::AgentConversationState, Arc<InMemorySandboxStore>) {
     let store = Arc::new(InMemorySandboxStore::default());
     let profiles = Arc::new(InMemoryProfileStore::default());
-    let sandbox = sandbox("sbx_route", OWNER);
+    let mut sandbox = sandbox("sbx_route", OWNER);
+    if let Some(at) = historical_capture_at {
+        InMemorySandboxStore::seed_historical_checkpoint_capture_fixture(&mut sandbox, at).unwrap();
+    }
     let workspace = workspace("wks_route", "sbx_route", OWNER);
     let defaults = PlatformDefaults {
         sandbox_profile: SandboxProfileRef::new(

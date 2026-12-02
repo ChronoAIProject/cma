@@ -11,23 +11,23 @@ use layer2_core::sandbox::{AgentStatus, Sandbox, AGENT_CONTEXT_ADMISSION_BOUND};
 use serde_json::json;
 use tower::ServiceExt;
 
-use crate::rest::agents_tests::{conversation_fixture, insert_agent, request, seeded_agent};
+use crate::rest::agents_tests::{
+    conversation_fixture_with_historical_capture, insert_agent, request, seeded_agent,
+};
 
-// Seeded Agent logs precede this periodic capture by the required 120 seconds.
+// Seeded Agent logs precede this historical writer hold by 120 seconds.
 const NOW: &str = "2026-09-05T00:02:00Z";
 const LATER: &str = "2026-09-05T00:05:00Z";
 
 #[tokio::test(start_paused = true)]
 async fn context_creation_keeps_waiting_until_checkpoint_writers_resume() {
-    let (state, store) = conversation_fixture().await;
+    let (state, store) = conversation_fixture_with_historical_capture(NOW).await;
     let mut parent = store
         .get_sandbox(&layer2_core::SandboxId("sbx_route".into()))
         .await
         .unwrap()
         .unwrap();
-    let mut next = parent.clone();
-    next.begin_checkpoint_capture(NOW.into()).unwrap();
-    advance_capture(&store, &mut parent, next).await;
+    assert!(parent.lifecycle.checkpoint_capture.is_some());
     let creation = tokio::spawn(async move {
         state
             .context
@@ -63,15 +63,13 @@ async fn checkpoint_input_keeps_its_durable_receipt_without_dispatching_from_the
             json!({"conversation": "agt_checkpoint_input", "input": "Not accepted", "stream": true}),
         ),
     ] {
-        let (state, store) = conversation_fixture().await;
+        let (state, store) = conversation_fixture_with_historical_capture(NOW).await;
         let agent = seeded_agent("agt_checkpoint_input", AgentStatus::Ready, 2, None);
         insert_agent(&store, agent.clone(), vec![]).await;
         let baseline = store.get_agent(&agent.id).await.unwrap();
         let logs = store.agent_log(&agent.id, 0, 100).await.unwrap();
         let mut sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
-        let mut next = sandbox.clone();
-        next.begin_checkpoint_capture(NOW.into()).unwrap();
-        advance_capture(&store, &mut sandbox, next).await;
+        assert!(sandbox.lifecycle.checkpoint_capture.is_some());
         let state = super::command_test_support::compose(state, store.clone());
         let router = crate::agui::router(state.clone()).merge(crate::responses::router(state));
 
