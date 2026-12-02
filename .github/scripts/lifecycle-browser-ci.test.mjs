@@ -189,6 +189,7 @@ const documentFiles = [
   "documents-outline.check.ts",
   "documents-quota.check.ts",
   "documents-editor-validation.check.ts",
+  "documents-accessibility.check.ts",
 ];
 const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;
 

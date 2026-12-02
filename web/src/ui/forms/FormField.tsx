@@ -13,6 +13,7 @@ interface FieldFrameProps {
   readonly hint?: string;
   readonly error?: string;
   readonly className?: string;
+  readonly labelClassName?: string;
   readonly hintClassName?: string;
   readonly errorClassName?: string;
   readonly errorFirst?: boolean;
@@ -30,6 +31,7 @@ export function FieldFrame({
   hint,
   error,
   className,
+  labelClassName,
   hintClassName,
   errorClassName,
   errorFirst,
@@ -57,7 +59,9 @@ export function FieldFrame({
         <label className={className} htmlFor={id} data-validation-path={validationPath}>
           {children}
           <span>
-            <span id={`${id}-label`}>{label}</span>
+            <span id={`${id}-label`} className={labelClassName}>
+              {label}
+            </span>
             {hint ? <small id={`${id}-${hintSuffix}`}>{hint}</small> : null}
           </span>
         </label>
@@ -68,7 +72,9 @@ export function FieldFrame({
   }
   return (
     <div className={className} data-validation-path={validationPath}>
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id} className={labelClassName}>
+        {label}
+      </label>
       {children}
       {errorFirst ? feedback : hintElement}
       {errorFirst ? hintElement : feedback}

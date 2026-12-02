@@ -20,6 +20,7 @@ export default defineConfig({
     'documents-saved-export.check.ts',
     'documents-read-failure.check.ts',
     'documents-editor-validation.check.ts',
+    'documents-accessibility.check.ts',
   ],
   workers: 1,
   retries: 0,

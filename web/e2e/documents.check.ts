@@ -139,7 +139,7 @@ test('LOCAL shared document keeps fragment in headers and disables content editi
     'false',
   );
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Document title' })).toBeDisabled();
+  await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Document mode' })).toHaveCount(0);
   const content = page.getByRole('textbox', { name: 'Document content', exact: true });
   await content.click();
@@ -176,16 +176,17 @@ for (const shortcut of ['Control+s', 'Meta+s']) {
     const back = page.getByRole('button', { name: 'Back to artifacts' });
     await expect(content).toBeVisible();
     await preview.click();
-    await expect(title).toBeDisabled();
+    await expect(title).toHaveCount(0);
     await expect(content).toHaveAttribute('contenteditable', 'false');
     await expect(save).toBeDisabled();
     await back.focus();
-    await title.evaluate((node: HTMLInputElement) => node.focus());
     await expect(back).toBeFocused();
     await page.keyboard.type('AccidentalTitle');
     await page.keyboard.press('Tab');
     await expect(edit).toBeFocused();
-    await expect(title).toHaveValue('Product brief');
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Product brief' }).first(),
+    ).toBeVisible();
     const cleanBody = await content.textContent();
     await content.click();
     await page.keyboard.type('Accidental body');
@@ -204,8 +205,8 @@ for (const shortcut of ['Control+s', 'Meta+s']) {
     await content.press('Enter');
     await page.keyboard.type('Retained draft body.');
     await preview.click();
-    await expect(title).toHaveValue('Draft title');
-    await expect(title).toBeDisabled();
+    await expect(page.getByRole('heading', { level: 1, name: 'Draft title' })).toBeVisible();
+    await expect(title).toHaveCount(0);
     await expect(content).toContainText('Retained draft body.');
     await expect(status).toHaveText('Unsaved changes · Switch to Edit to save');
     await expect(save).toBeDisabled();
@@ -278,7 +279,7 @@ test('LOCAL Preview refuses an uncertain save retry and Edit retains its exact b
   const original = fixture.writes[0];
   expect(original?.key).toBeTruthy();
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
-  await expect(title).toBeDisabled();
+  await expect(title).toHaveCount(0);
   await expect(content).toHaveAttribute('contenteditable', 'false');
   await expect(retry).toBeDisabled();
   await retry.dispatchEvent('click');

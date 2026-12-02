@@ -1,4 +1,6 @@
-import { useId, type Ref } from 'react';
+import type { RefObject } from 'react';
+import { FormField } from '../ui/forms/FormField';
+import { fieldState } from '../ui/forms/fieldBinding';
 import { handleDocumentSaveShortcut } from './documentSaveShortcut';
 
 export function documentTitleError(title: string): string | undefined {
@@ -11,42 +13,48 @@ export function documentTitleError(title: string): string | undefined {
 export function DocumentTitle({
   ref,
   title,
-  owner,
+  reading,
   editable,
   saving,
   onChange,
   onSave,
 }: {
-  readonly ref: Ref<HTMLInputElement>;
+  readonly ref: RefObject<HTMLInputElement | null>;
   readonly title: string;
-  readonly owner: boolean;
+  readonly reading: boolean;
   readonly editable: boolean;
   readonly saving: boolean;
   readonly onChange: (title: string) => void;
   readonly onSave: () => void;
 }) {
-  const errorId = useId();
-  const error = owner ? documentTitleError(title) : undefined;
+  if (reading)
+    return <h1 className="document-page__title document-page__reading-title">{title}</h1>;
   return (
-    <div className="document-page__title-field">
-      <input
-        ref={ref}
-        className="document-title document-page__title"
-        aria-label="Document title"
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
-        value={title}
-        maxLength={240}
-        disabled={!editable}
-        readOnly={saving}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => handleDocumentSaveShortcut(event, onSave)}
-      />
-      {error ? (
-        <p className="document-page__title-error" id={errorId} role="alert">
-          {error}
-        </p>
-      ) : null}
-    </div>
+    <FormField
+      label="Document title"
+      labelClassName="sr-only"
+      className="document-page__title-field"
+      errorClassName="document-page__title-error"
+      revision={title}
+      state={fieldState(title, documentTitleError(title))}
+      announceError
+    >
+      {(binding) => (
+        <input
+          {...binding}
+          ref={(input) => {
+            binding.ref(input);
+            ref.current = input;
+          }}
+          className="document-title document-page__title"
+          value={title}
+          maxLength={240}
+          disabled={!editable}
+          readOnly={saving}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => handleDocumentSaveShortcut(event, onSave)}
+        />
+      )}
+    </FormField>
   );
 }

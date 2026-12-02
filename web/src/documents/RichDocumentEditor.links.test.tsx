@@ -39,6 +39,7 @@ it.each(activations)(
       setEditable(editable);
       expect(screen.getByRole('textbox', { name: 'Document content' })).toBe(original);
       expect(content).toHaveAttribute('contenteditable', String(editable));
+      expect(content).toHaveAttribute('aria-readonly', String(!editable));
       for (const target of [
         screen.getByRole('link', { name: 'Example' }),
         content.querySelector('strong')!,

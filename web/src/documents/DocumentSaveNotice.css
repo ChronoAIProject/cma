@@ -66,6 +66,12 @@
   padding: 0;
 }
 
+.document-page__reading-title {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .document-page .document-page__save-status[data-unconfirmed] {
   color: var(--dsw-alias-state-warn-label);
   background: var(--dsw-alias-bg-layer-2);

@@ -13,10 +13,11 @@ import type { CommandOptions } from '../api/client';
 import { documentShareUrl } from './shareToken';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
 import { Alert } from '../ui/Alert';
 import { Picker } from '../ui/Picker';
 import { ShareRecipientSearch } from '../ui/ShareRecipientSearch';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { DocumentShareLink, documentSharePermission } from './DocumentShareLink';
 
 type Revocation = { kind: 'person' | 'link'; id: string };
 type Intent = {
@@ -55,6 +56,15 @@ export function DocumentSharing({
   const [refreshTarget, setRefreshTarget] = useState<Revocation>();
   const [intent, setIntent] = useState<Intent>();
   const request = useRef<AbortController | undefined>(undefined);
+  const sharingRoot = useRef<HTMLDivElement>(null);
+  const createLinkButton = useRef<HTMLButtonElement>(null);
+  const createdLink = useRef<string | undefined>(undefined);
+  const linkFocus = useFocusRecovery({
+    rootRef: sharingRoot,
+    keys: links.map((link) => link.id),
+    fallbackRef: createLinkButton,
+    active: open,
+  });
   const locked = busy || intent !== undefined || !inventoryReady;
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
@@ -163,6 +173,7 @@ export function DocumentSharing({
     }
   };
   const close = () => {
+    createdLink.current = undefined;
     setInventoryReady(false);
     onClose();
   };
@@ -185,6 +196,7 @@ export function DocumentSharing({
     }
   };
   const createLink = () => {
+    if (locked || request.current) return;
     const token = newDocumentShareToken();
     void run(async (options) => {
       const value = await client.createLink(
@@ -192,10 +204,19 @@ export function DocumentSharing({
         { expected_revision: document.revision, permission, token },
         options,
       );
-      if (value.link && !options.signal?.aborted)
-        setUrls((old) => new Map(old).set(value.link!.id, documentShareUrl(document.id, token)));
+      const linkId = value.link?.id;
+      if (linkId && !options.signal?.aborted) {
+        createdLink.current = linkId;
+        setUrls((old) => new Map(old).set(linkId, documentShareUrl(document.id, token)));
+      }
       return value.document;
     });
+  };
+  const focusNewCopyButton = (id: string, button: HTMLButtonElement | null) => {
+    if (!button || createdLink.current !== id) return;
+    createdLink.current = undefined;
+    // Respect navigation inside the dialog while the link list refreshes.
+    if (button.ownerDocument.activeElement === createLinkButton.current) button.focus();
   };
   return (
     <Modal
@@ -210,13 +231,13 @@ export function DocumentSharing({
         </Button>
       }
     >
-      <div className="document-sharing">
+      <div className="document-sharing" ref={sharingRoot} tabIndex={-1}>
         <p>Share this document with a person or create a link. Only you can edit its contents.</p>
         <Picker
           label="Recipient permission"
           options={[
-            { value: 'read', label: 'Can view' },
-            { value: 'comment', label: 'Can comment' },
+            { value: 'read', label: documentSharePermission.label('read') },
+            { value: 'comment', label: documentSharePermission.label('comment') },
           ]}
           value={permission}
           disabled={locked}
@@ -254,7 +275,7 @@ export function DocumentSharing({
           {shares.map((share) => (
             <li key={share.subject}>
               <span title={share.subject}>{share.subject}</span>
-              <small>{share.permission === 'comment' ? 'Can comment' : 'Can view'}</small>
+              <small>{documentSharePermission.fromWire(share.permission)}</small>
               <Button
                 size="sm"
                 disabled={locked}
@@ -273,51 +294,29 @@ export function DocumentSharing({
         </ul>
         <section>
           <h2>Share links</h2>
-          <Button disabled={locked} onClick={createLink}>
+          <Button ref={createLinkButton} aria-disabled={locked || undefined} onClick={createLink}>
             Create {permission === 'comment' ? 'comment' : 'view'} link
           </Button>
           <ul className="document-sharing__list" aria-label="Active share links">
             {links.map((link) => (
-              <li key={link.id} className="document-sharing__link">
-                <span>
-                  {link.permission === 'comment' ? 'Can comment' : 'Can view'} ·{' '}
-                  {new Date(link.created_at).toLocaleDateString()}
-                </span>
-                {urls.has(link.id) ? (
-                  <>
-                    <Input readOnly aria-label="Document share link" value={urls.get(link.id)} />
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        void navigator.clipboard.writeText(urls.get(link.id)!).then(
-                          () => setNotice('Link copied.'),
-                          () =>
-                            setError(
-                              'Copy the link from the field. Clipboard access is unavailable.',
-                            ),
-                        )
-                      }
-                    >
-                      Copy link
-                    </Button>
-                  </>
-                ) : (
-                  <small>The original link is available only when created.</small>
-                )}
-                <Button
-                  size="sm"
-                  disabled={locked}
-                  onClick={() =>
-                    void run(
-                      (options) =>
-                        client.revokeLink(document.id, link.id, document.revision, options),
-                      { kind: 'link', id: link.id },
-                    )
-                  }
-                >
-                  Revoke
-                </Button>
-              </li>
+              <DocumentShareLink
+                key={link.id}
+                link={link}
+                url={urls.get(link.id)}
+                locked={locked}
+                rowRef={linkFocus.itemRef(link.id)}
+                copyRef={(button) => focusNewCopyButton(link.id, button)}
+                onCopied={setNotice}
+                onCopyError={setError}
+                onRevoke={() => {
+                  if (locked) return;
+                  void run(
+                    (options) =>
+                      client.revokeLink(document.id, link.id, document.revision, options),
+                    { kind: 'link', id: link.id },
+                  );
+                }}
+              />
             ))}
           </ul>
         </section>

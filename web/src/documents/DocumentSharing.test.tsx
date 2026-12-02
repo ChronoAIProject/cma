@@ -229,11 +229,60 @@ describe('Document share revocation', () => {
     client.read.mockRejectedValueOnce(new DocumentError('Unavailable', 503));
     fireEvent.click(revoke);
     expect(await screen.findByRole('alert')).toHaveTextContent('Refresh access to check the grant');
-    expect(revoke).toBeDisabled();
+    expect(revoke).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(revoke);
+    expect(client.revokeLink).toHaveBeenCalledTimes(1);
     expect(onUpdated).not.toHaveBeenCalled();
     client.links.mockResolvedValue([]);
     fireEvent.click(screen.getByRole('button', { name: 'Refresh access' }));
     expect(await screen.findByText('This share is no longer active.')).toBeVisible();
     expect(client.revokeLink).toHaveBeenCalledTimes(1);
   });
+});
+
+it('respects focus moved during a link refresh and keeps a failed copy retryable', async () => {
+  const user = userEvent.setup();
+  const writeText = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockRejectedValueOnce(new DOMException('Clipboard unavailable', 'NotAllowedError'))
+    .mockResolvedValue(undefined);
+  const link = { id: 'new-link', permission: 'read' as const, created_at: document.created_at };
+  let resolveLinks!: (links: readonly (typeof link)[]) => void;
+  const inventory = new Promise<readonly (typeof link)[]>((resolve) => {
+    resolveLinks = resolve;
+  });
+  const links = vi.fn().mockResolvedValueOnce([]).mockReturnValue(inventory);
+  const client = {
+    shares: vi.fn().mockResolvedValue([]),
+    links,
+    createLink: vi.fn().mockResolvedValue({ document, link }),
+  } as unknown as DocumentsClient;
+  render(
+    <DocumentSharing
+      client={client}
+      document={document}
+      open
+      onUpdated={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  const create = screen.getByRole('button', { name: 'Create view link' });
+  await waitFor(() => expect(create).not.toHaveAttribute('aria-disabled'));
+  create.focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(links).toHaveBeenCalledTimes(2));
+  expect(create).toHaveFocus();
+  const done = screen.getByRole('button', { name: 'Done' });
+  await user.tab();
+  expect(done).toHaveFocus();
+  await act(async () => resolveLinks([link]));
+  const copy = screen.getByRole('button', { name: 'Copy link' });
+  expect(done).toHaveFocus();
+  await user.click(copy);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Clipboard access is unavailable.');
+  expect(copy).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('Link copied.')).toBeVisible();
+  expect(writeText).toHaveBeenCalledTimes(2);
+  expect(copy).toHaveFocus();
 });
