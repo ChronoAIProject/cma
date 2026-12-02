@@ -84,10 +84,9 @@ impl StartupOpen {
                 tree.branch == unmaterialized_branch
             }
             crate::sandbox::WorktreeStatus::Ready => tree.branch == materialized_branch,
-            crate::sandbox::WorktreeStatus::Removing => {
+            crate::sandbox::WorktreeStatus::Removing | crate::sandbox::WorktreeStatus::Removed => {
                 tree.branch == materialized_branch || tree.branch == unmaterialized_branch
             }
-            crate::sandbox::WorktreeStatus::Removed => false,
         };
         (original_fence > 0
             && !self.operation_id.is_empty()

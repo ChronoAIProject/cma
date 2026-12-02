@@ -110,6 +110,11 @@ async fn verify_worker_accounting_page(generation_writes: bool) {
         .await
         .unwrap();
 
+    documents.prepare_reclamation_indexes().await.unwrap();
+    documents
+        .prepare_reclamation(storage.namespace_sha256())
+        .await
+        .unwrap();
     let mut worker = ReclamationWorker::prepare(documents.clone(), storage.clone())
         .await
         .unwrap();

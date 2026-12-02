@@ -19,34 +19,48 @@ use mongodb::{
     Client, Collection, IndexModel,
 };
 
+const PROFILES: &str = "event_worker_profiles";
+const REVISIONS: &str = "event_worker_profile_revisions";
+
 pub(crate) struct MongoEventWorkerProfileStore {
     client: Client,
     records: Collection<Document>,
     revisions: Collection<Document>,
 }
 impl MongoEventWorkerProfileStore {
+    #[cfg(test)]
     pub(crate) async fn open(client: &Client, name: &str) -> Result<Self, BotError> {
         let db = client.database(name);
-        let store = Self {
-            client: client.clone(),
-            records: majority_collection(&db, "event_worker_profiles"),
-            revisions: majority_collection(&db, "event_worker_profile_revisions"),
-        };
-        store
-            .records
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! {"owner":1,"retired":1,"_id":1})
-                    .options(
-                        IndexOptions::builder()
-                            .name("owner_inventory".to_string())
-                            .build(),
-                    )
-                    .build(),
-            )
+        Self::prepare_schema(&db).await?;
+        Ok(Self::handles(&db))
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), BotError> {
+        super::schema::ensure_collections(database, &[PROFILES, REVISIONS])
             .await
             .map_err(unavailable)?;
-        Ok(store)
+        let store = Self::handles(database);
+        crate::store::schema::startup_indexes(
+            &store.records,
+            [IndexModel::builder()
+                .keys(doc! {"owner":1,"retired":1,"_id":1})
+                .options(
+                    IndexOptions::builder()
+                        .name("owner_inventory".to_string())
+                        .build(),
+                )
+                .build()],
+        )
+        .await
+        .map_err(unavailable)
+    }
+
+    pub(super) fn handles(database: &mongodb::Database) -> Self {
+        Self {
+            client: database.client().clone(),
+            records: majority_collection(database, PROFILES),
+            revisions: majority_collection(database, REVISIONS),
+        }
     }
 }
 fn document(row: &EventWorkerProfile) -> Result<Document, BotError> {

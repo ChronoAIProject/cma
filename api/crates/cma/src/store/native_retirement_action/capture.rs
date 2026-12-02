@@ -3,7 +3,10 @@ use super::transaction::child_error as invalid;
 use super::{debt_writer_error, MongoSandboxStore};
 use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{
+    store::{retirement_debt_is_local, SandboxStoreError},
+    Sandbox,
+};
 use layer2_core::CompensationDebtKind;
 use mongodb::{
     bson::{self, doc, Bson, Document},
@@ -162,7 +165,7 @@ impl RetirementInventory {
     }
 }
 
-pub(super) async fn retirement_inventory(
+pub(in crate::store) async fn retirement_inventory(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     parent: &Document,
@@ -370,98 +373,80 @@ fn decode<T: serde::de::DeserializeOwned>(
 
 pub(super) async fn close_agents(
     store: &MongoSandboxStore,
-    tx: &mut ClientSession,
+    scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
     origin: &Origin,
     at: &str,
     lease: &Document,
 ) -> Result<(), RetirementApplyError> {
-    use crate::store::agent_commands::records::{
-        CommandCutoff, CommandSettlementTarget, Interrupted,
+    use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget};
+    use crate::store::agent_log_integrity::TransactionLogError;
+    use crate::store::agent_log_segments::{
+        conversation::{publish_retirement, RetirementPublication},
+        read_format,
     };
     use crate::store::agents::read_agent;
-    use crate::store::sandbox_events::append_in_transaction;
-    use layer2_core::sandbox::SandboxEventKind;
 
-    let mut agents = store
-        .agents
-        .find(doc! {
-            "sandbox_id": origin.sandbox_id.as_str(), "status": {"$ne": "deleted"},
-        })
-        .session(&mut *tx)
-        .await
-        .map_err(RetirementApplyError::Driver)?;
-    while let Some(row) = agents
-        .next(&mut *tx)
-        .await
-        .transpose()
-        .map_err(RetirementApplyError::Driver)?
-    {
-        let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
-        super::transaction::child_status_fields(&row, origin, "deleted")?;
-        let (mut next, mut logs) = crate::sandbox::native_retire::terminal_agent(&current, at)
-            .map_err(RetirementApplyError::Domain)?;
-        crate::store::agent_conversation_store::checkpoint::finish_published_text(
-            &row, &current, &mut next, &mut logs,
-        )
-        .map_err(RetirementApplyError::Domain)?;
-        let prepared = super::prepare_terminal_log(store, tx, &row, &current, &next, &logs).await?;
-        let mut fields = crate::store::agents::agent_replacement_fields(&next)
-            .map_err(RetirementApplyError::Domain)?;
-        fields.insert(
-            "last_seq",
-            i64::try_from(next.conversation.last_seq).map_err(invalid)?,
-        );
-        fields.insert("agent_log_integrity_v1", prepared.integrity);
-        let fence = super::transaction::preempt_resource(
-            &store.agents,
-            tx,
-            current.id.as_str(),
-            lease,
-            doc! { "$set": fields },
-        )
-        .await?;
-        store
-            .agent_log
-            .clone_with_type::<bson::RawDocumentBuf>()
-            .insert_many(prepared.documents)
-            .ordered(true)
-            .session(&mut *tx)
+    const PAGE_SIZE: u32 = 16;
+    let filter = doc! {
+        "sandbox_id": origin.sandbox_id.as_str(), "status": {"$ne": "deleted"},
+    };
+    loop {
+        let rows = scope
+            .find_page(&store.agents, filter.clone(), doc! {"_id": 1}, PAGE_SIZE)
             .await
             .map_err(RetirementApplyError::Driver)?;
-        store
-            .settle_unfinished(
-                tx,
-                CommandSettlementTarget {
-                    previous_agent: &current,
-                    op_id: &origin.op_id,
-                    op_fence: fence,
-                },
-                CommandCutoff {
-                    event_cursor: next.conversation.last_seq,
-                    at,
-                },
-                Interrupted,
+        let last_page = rows.len() < PAGE_SIZE as usize;
+        for row in rows {
+            let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
+            super::transaction::child_status_fields(&row, origin, "deleted")?;
+            if !retirement_debt_is_local(&current) {
+                return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
+            }
+            let (mut next, mut logs) = crate::sandbox::native_retire::terminal_agent(&current, at)
+                .map_err(RetirementApplyError::Domain)?;
+            crate::store::agent_conversation_store::checkpoint::finish_published_text(
+                &row, &current, &mut next, &mut logs,
             )
-            .await
-            .map_err(|error| match error {
-                crate::store::agent_commands::ApplyError::Driver(error) => {
-                    RetirementApplyError::Driver(error)
-                }
-                crate::store::agent_commands::ApplyError::Domain(error) => invalid(error),
-            })?;
-        super::child_write::settle_retired_agent(store, tx, &next, lease, fence).await?;
-        append_in_transaction(
-            store,
-            tx,
-            &origin.sandbox_id,
-            at.into(),
-            SandboxEventKind::AgentDeleted {
-                agent_id: current.id,
-            },
-        )
-        .await?;
+            .map_err(RetirementApplyError::Domain)?;
+            let retirement = RetirementPublication {
+                current: &current,
+                next: &next,
+                logs: &logs,
+                lease: lease.clone(),
+            };
+            let (fence, event_cursor) = if read_format(&row)
+                .map_err(RetirementApplyError::Domain)?
+                .is_some()
+            {
+                publish_retirement(store, scope, retirement)
+                    .await
+                    .map_err(|error| match error {
+                        TransactionLogError::Driver(error) => RetirementApplyError::Driver(error),
+                        TransactionLogError::Domain(error) => RetirementApplyError::Domain(error),
+                    })?
+            } else {
+                scope
+                    .publish_legacy_retirement(store, &row, retirement)
+                    .await?
+            };
+            scope
+                .settle_retired_agent(
+                    store,
+                    CommandSettlementTarget {
+                        previous_agent: &current,
+                        op_id: &origin.op_id,
+                        op_fence: fence,
+                    },
+                    CommandCutoff { event_cursor, at },
+                    &next,
+                    lease,
+                )
+                .await?;
+        }
+        if last_page {
+            return Ok(());
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]

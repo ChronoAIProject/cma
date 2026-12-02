@@ -5,6 +5,8 @@ use layer2_core::sandbox::store::{WorkAuthorityProtocol, WORK_LEASE_SECONDS, WOR
 mod workspace;
 
 mod b1_mongo_contracts {
+    mod known_abort;
+
     use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
     use super::super::lifecycle_failure_clock_tests::assert_delayed_effect_retry_preserves_the_admission_clock;
     use super::super::runtime_attachment_tests::cold_dispatch;
@@ -1098,6 +1100,9 @@ mod b1_mongo_contracts {
             .unwrap();
         assert_eq!(issued.authority, replay.authority);
         assert_eq!(issued.authority.generation, 1);
+        let admitted_scope =
+            layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches()).unwrap();
+        assert_eq!(issued.authority.grant_fingerprint, admitted_scope);
         assert_eq!(issued.value.expose(), replay.value.expose());
         tx.start_transaction().await.unwrap();
         for expected in [replay.authority.clone(), {
@@ -1114,6 +1119,30 @@ mod b1_mongo_contracts {
         let requests = provider.mint_requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0]["name"], format!("cma:test:{}", key.as_str()));
+
+        let credentials = fixture
+            .client
+            .database(&fixture.rows.namespace().db)
+            .collection::<mongodb::bson::Document>("sandbox_credentials");
+        let filter = doc! {"sandbox_id": sandbox.id.as_str(), "generation": 1_i64};
+        let retained = credentials
+            .find_one_and_update(
+                filter.clone(),
+                doc! {"$set": {"grant_fingerprint": "f".repeat(64)}},
+            )
+            .return_document(mongodb::options::ReturnDocument::After)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            provider
+                .controller
+                .issue_for_create(&custody, &sandbox, &ctx, SystemTime::now())
+                .await,
+            Err(crate::sandbox::credential::CredentialError::Uncertain),
+        ));
+        assert_eq!(provider.mint_requests(), requests);
+        assert_eq!(credentials.find_one(filter).await.unwrap(), Some(retained));
         fixture.drop_database().await;
     }
 

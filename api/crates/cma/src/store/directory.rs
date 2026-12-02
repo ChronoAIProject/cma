@@ -111,20 +111,28 @@ pub struct MongoUserDirectoryStore {
 impl MongoUserDirectoryStore {
     pub(super) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
         let database = client.database(database);
-        schema::initialize_collections(&database, &[USERS]).await?;
-        let store = Self {
-            users: majority_collection(&database, USERS),
-        };
-        store
-            .users
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "observed_at": -1, "_id": -1 })
-                    .build(),
-            )
-            .await
-            .map_err(|error| StoreError::Unavailable(format!("directory index: {error}")))?;
-        Ok(store)
+        let database = &database;
+        Self::prepare_schema(database).await?;
+        Ok(Self::handles(database))
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &[USERS]).await?;
+        let rows: mongodb::Collection<Document> =
+            crate::store::durability::majority_collection(database, USERS);
+        crate::store::schema::startup_indexes(
+            &rows,
+            [IndexModel::builder()
+                .keys(doc! { "observed_at": -1, "_id": -1 })
+                .build()],
+        )
+        .await
+        .map_err(|error| StoreError::Unavailable(format!("directory index: {error}")))
+    }
+
+    pub(super) fn handles(database: &mongodb::Database) -> Self {
+        let users = crate::store::durability::majority_collection(database, USERS);
+        Self { users }
     }
 
     async fn observe_at(

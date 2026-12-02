@@ -114,9 +114,9 @@ describe('Sandbox navigation tree', () => {
         lifecycle: {
           ...item.sandbox.lifecycle!,
           operation: {
-            purpose: 'revive' as const,
-            phase: 'provision',
-            startedAt: '2026-09-08T00:00:00Z',
+            opId: 'revive-operation',
+            opKind: 'revive_sandbox' as const,
+            phase: 'executing' as const,
           },
         },
       },
@@ -129,42 +129,38 @@ describe('Sandbox navigation tree', () => {
     expect(screen.getByRole('link', { name: /Agent one/ })).toHaveTextContent('Resuming');
   });
 
-  it.each(['capture', 'resume_writers'] as const)(
-    'keeps Live during %s and disables Pause without restricting child creation',
-    async (phase) => {
-      const onAction = vi.fn();
-      const actor = userEvent.setup();
-      const items = navigationFixture().map((item) => ({
-        ...item,
-        sandbox: {
-          ...item.sandbox,
-          lifecycle: {
-            pause: { allowed: false, reason: 'checkpoint_in_progress' as const },
-            revive: { allowed: false, reason: 'not_paused' as const },
-            checkpoint: { phase, startedAt: '2026-09-08T00:00:00Z', epoch: 7 },
-          },
+  it('keeps Live during reported saving and disables Pause without restricting child creation', async () => {
+    const onAction = vi.fn();
+    const actor = userEvent.setup();
+    const items = navigationFixture().map((item) => ({
+      ...item,
+      sandbox: {
+        ...item.sandbox,
+        lifecycle: {
+          pause: { allowed: false, reason: 'checkpoint_in_progress' as const },
+          revive: { allowed: false, reason: 'not_paused' as const },
         },
-      }));
-      renderTree({ items, onAction });
-      expect(screen.getByRole('link', { name: /Atlas/ })).toHaveTextContent('Live');
-      await actor.click(screen.getByRole('button', { name: 'Options for Atlas' }));
-      const pause = screen.getByRole('menuitem', { name: /^Pause/ });
-      expect(pause).toHaveAttribute('aria-disabled', 'true');
-      expect(pause).toHaveTextContent('Progress is being saved.');
-      await actor.click(pause);
-      expect(onAction).not.toHaveBeenCalled();
-      expect(screen.getByRole('menuitem', { name: 'New workspace' })).toHaveAttribute(
-        'aria-disabled',
-        'false',
-      );
-      await actor.click(screen.getByRole('menuitem', { name: 'New workspace' }));
-      await actor.click(screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }));
-      expect(screen.getByRole('menuitem', { name: 'New agent' })).toHaveAttribute(
-        'aria-disabled',
-        'false',
-      );
-    },
-  );
+      },
+    }));
+    renderTree({ items, onAction });
+    expect(screen.getByRole('link', { name: /Atlas/ })).toHaveTextContent('Live');
+    await actor.click(screen.getByRole('button', { name: 'Options for Atlas' }));
+    const pause = screen.getByRole('menuitem', { name: /^Pause/ });
+    expect(pause).toHaveAttribute('aria-disabled', 'true');
+    expect(pause).toHaveTextContent('Progress is being saved.');
+    await actor.click(pause);
+    expect(onAction).not.toHaveBeenCalled();
+    expect(screen.getByRole('menuitem', { name: 'New workspace' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    );
+    await actor.click(screen.getByRole('menuitem', { name: 'New workspace' }));
+    await actor.click(screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }));
+    expect(screen.getByRole('menuitem', { name: 'New agent' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    );
+  });
 
   it.each(['active', 'paused'] as const)(
     'keeps %s eligibility unavailable after a failed refresh',
@@ -293,9 +289,9 @@ describe('Sandbox navigation tree', () => {
         lifecycle: {
           ...item.sandbox.lifecycle!,
           operation: {
-            purpose: 'revive' as const,
-            phase: 'resume_agents',
-            startedAt: '2026-09-08T00:00:00Z',
+            opId: 'revive-operation',
+            opKind: 'revive_sandbox' as const,
+            phase: 'executing' as const,
           },
         },
       },

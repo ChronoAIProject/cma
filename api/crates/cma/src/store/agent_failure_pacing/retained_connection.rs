@@ -1,15 +1,27 @@
 use super::{command_generation, unavailable, MongoSandboxStore, MAX_DELAY};
 use crate::store::agent_capacity_recovery::source::envelope_filter;
+use crate::store::agent_ownership::FenceError;
+use crate::store::sandbox_mongo::{
+    commit_transaction, is_transient, CommitOutcome, TRANSACTION_ATTEMPTS,
+};
+use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::{
+    agents::read_agent, sandboxes::read_sandbox, workspaces::read_workspace,
+    worktrees::read_worktree,
+};
+use layer2_core::agent_ownership::{execution_owner, OwnershipToken};
 use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, AgentRetryObservation, SandboxStore, SandboxStoreError,
-    WorkspaceStore, WorktreeStore,
+    AgentConnectionRecoveryCandidate, AgentRetryObservation, SandboxStoreError,
 };
 use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use mongodb::bson::{doc, Bson, Document};
+use mongodb::options::{ReadConcern, WriteConcern};
+use mongodb::{ClientSession, Collection};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime};
 
 const FIELD: &str = "retained_connection_retry_v1";
+const PARENT_FENCE: &str = "runtime_writer_claim_fence";
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum ConnectionRetryRefusal {
@@ -27,10 +39,18 @@ pub(crate) enum ConnectionRetryAdmission {
 
 /// Captured Agent, command generation, parents, and prior retry marker.
 pub(crate) struct ConnectionRetryObservation {
-    filter: Document,
+    fence: Box<RetryWriteFence>,
     revisions: AgentRetryObservation,
     prior: Option<Bson>,
     pub(crate) parents_ready: bool,
+}
+
+struct RetryWriteFence {
+    owner: Option<OwnershipToken>,
+    agent: Document,
+    sandbox: Document,
+    workspace: Document,
+    worktree: Document,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -66,6 +86,13 @@ impl MongoSandboxStore {
     ) -> Result<ConnectionRetryAdmission, SandboxStoreError> {
         use ConnectionRetryAdmission::{Due, Held, Superseded};
 
+        let owner = execution_owner();
+        if owner
+            .as_ref()
+            .is_some_and(|token| token.agent_id != candidate.agent_id)
+        {
+            return Ok(Superseded);
+        }
         let Some(row) = self
             .agents
             .find_one(doc! {"_id": candidate.agent_id.as_str()})
@@ -74,26 +101,55 @@ impl MongoSandboxStore {
         else {
             return Ok(Superseded);
         };
-        let agent = crate::store::agents::read_agent(&row)?;
-        if AgentConnectionRecoveryCandidate::from_agent(&agent)
-            .as_ref()
-            .filter(|current| current.recovery_eligible)
-            != Some(candidate)
+        let agent = read_agent(&row)?;
+        if agent.deleted_at.is_some()
+            || AgentConnectionRecoveryCandidate::from_agent(&agent)
+                .as_ref()
+                .filter(|current| current.recovery_eligible)
+                != Some(candidate)
         {
             return Ok(Superseded);
         }
         let Some(command_generation) = command_generation(&row) else {
             return Ok(Superseded);
         };
-        let Some(sandbox) = self.get_sandbox(&agent.sandbox_id).await? else {
+        let Some(sandbox_row) = self
+            .sandboxes
+            .find_one(doc! {"_id": agent.sandbox_id.as_str()})
+            .await
+            .map_err(unavailable)?
+        else {
             return Ok(Superseded);
         };
-        let Some(workspace) = self.get_workspace(&agent.workspace_id).await? else {
+        let Some(workspace_row) = self
+            .workspaces
+            .find_one(doc! {"_id": agent.workspace_id.as_str()})
+            .await
+            .map_err(unavailable)?
+        else {
             return Ok(Superseded);
         };
-        let Some(worktree) = self.get_worktree(&agent.worktree_id).await? else {
+        let Some(worktree_row) = self
+            .worktrees
+            .find_one(doc! {"_id": agent.worktree_id.as_str()})
+            .await
+            .map_err(unavailable)?
+        else {
             return Ok(Superseded);
         };
+        let sandbox = read_sandbox(&sandbox_row)?;
+        let workspace = read_workspace(&workspace_row)?;
+        let worktree = read_worktree(&worktree_row)?;
+        if sandbox.owner != agent.owner
+            || workspace.owner != agent.owner
+            || workspace.sandbox_id != sandbox.id
+            || worktree.owner != agent.owner
+            || worktree.sandbox_id != sandbox.id
+            || worktree.workspace_id != workspace.id
+            || worktree.agent_id.as_ref() != Some(&agent.id)
+        {
+            return Ok(Superseded);
+        }
         let revisions = AgentRetryObservation {
             agent_revision: agent.revision,
             command_admission_generation: command_generation,
@@ -124,17 +180,57 @@ impl MongoSandboxStore {
             "agent_command_admission_fence",
             "op_lease",
             "runtime_attachment",
+            "runtime_generation",
+            "shard_id",
+            "status",
+            "workspace_id",
+            "worktree_id",
             FIELD,
         ] {
-            filter.insert(
-                field,
-                row.get(field)
-                    .cloned()
-                    .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})),
+            exact(&mut filter, field, row.get(field));
+        }
+        for field in [
+            "status",
+            "revision",
+            "created_at",
+            "owner",
+            "sandbox_id",
+            "workspace_id",
+            "worktree_id",
+            "requested_stop_reason",
+            "deleted_at",
+        ] {
+            exact_record(&mut filter, &row, field);
+        }
+        let conversation = row
+            .get_document("record")
+            .and_then(|record| record.get_document("conversation"))
+            .ok();
+        for field in ["conversation_id", "runtime_generation"] {
+            exact(
+                &mut filter,
+                &format!("record.conversation.{field}"),
+                conversation.and_then(|conversation| conversation.get(field)),
             );
         }
         Ok(Due(ConnectionRetryObservation {
-            filter,
+            fence: Box::new(RetryWriteFence {
+                owner,
+                agent: filter,
+                sandbox: parent_filter(&sandbox_row, &["runtime", "lifecycle"]),
+                workspace: parent_filter(&workspace_row, &["sandbox_id", "resolved_commit"]),
+                worktree: parent_filter(
+                    &worktree_row,
+                    &[
+                        "sandbox_id",
+                        "workspace_id",
+                        "agent_id",
+                        "path",
+                        "branch",
+                        "base_commit",
+                    ],
+                ),
+            }),
             revisions,
             prior,
             parents_ready: sandbox.status == SandboxStatus::Active
@@ -186,13 +282,8 @@ impl MongoSandboxStore {
         };
         let marker = mongodb::bson::serialize_to_bson(&marker)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        Ok(self
-            .agents
-            .update_one(observed.filter.clone(), doc! {"$set": {(FIELD): marker}})
+        self.write_connection_retry(&observed.fence, doc! {"$set": {(FIELD): marker}})
             .await
-            .map_err(unavailable)?
-            .modified_count
-            == 1)
     }
 
     /// Clear the captured retry marker after verifying the retained attachment.
@@ -203,12 +294,168 @@ impl MongoSandboxStore {
         if observed.prior.is_none() {
             return Ok(false);
         }
-        Ok(self
-            .agents
-            .update_one(observed.filter.clone(), doc! {"$unset": {(FIELD): ""}})
+        self.write_connection_retry(&observed.fence, doc! {"$unset": {(FIELD): ""}})
             .await
-            .map_err(unavailable)?
-            .modified_count
-            == 1)
     }
+
+    async fn write_connection_retry(
+        &self,
+        fence: &RetryWriteFence,
+        mutation: Document,
+    ) -> Result<bool, SandboxStoreError> {
+        let (Some(ownership), Some(owner)) = (&self.agent_ownership, &fence.owner) else {
+            return Ok(false);
+        };
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            crate::store::contention::backoff(attempt).await;
+            let mut session = self.client.start_session().await.map_err(unavailable)?;
+            session
+                .start_transaction()
+                .read_concern(ReadConcern::snapshot())
+                .write_concern(WriteConcern::majority())
+                .await
+                .map_err(unavailable)?;
+            let write = async {
+                ownership
+                    .fence_transaction_typed(owner, &mut session)
+                    .await?;
+                self.apply_connection_retry(fence, &mutation, &mut session)
+                    .await
+                    .map_err(FenceError::Driver)
+            }
+            .await;
+            match write {
+                Ok(true) => match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => return Ok(true),
+                    CommitOutcome::Retry(_) => continue,
+                    CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
+                        return Err(unavailable(error));
+                    }
+                },
+                outcome => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    match outcome {
+                        Ok(false) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
+                            return Ok(false)
+                        }
+                        Err(FenceError::Driver(ref error)) if is_transient(error) => continue,
+                        Err(error) => return Err(error.into_store()),
+                        Ok(true) => unreachable!(),
+                    }
+                }
+            }
+        }
+        Err(SandboxStoreError::Unavailable(
+            "retained connection retry transaction did not settle".into(),
+        ))
+    }
+
+    async fn apply_connection_retry(
+        &self,
+        fence: &RetryWriteFence,
+        mutation: &Document,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        for (collection, filter, valid) in [
+            (
+                &self.sandboxes,
+                &fence.sandbox,
+                (|row: &Document| read_sandbox(row).is_ok()) as fn(&Document) -> bool,
+            ),
+            (&self.workspaces, &fence.workspace, |row| {
+                read_workspace(row).is_ok()
+            }),
+            (&self.worktrees, &fence.worktree, |row| {
+                read_worktree(row).is_ok()
+            }),
+        ] {
+            if !retry_source_valid(collection, filter, session, valid).await? {
+                return Ok(false);
+            }
+            let locked = collection
+                .update_one(filter.clone(), doc! {"$inc": {(PARENT_FENCE): 1_i64}})
+                .session(&mut *session)
+                .await?;
+            if locked.modified_count != 1 {
+                return Ok(false);
+            }
+        }
+        if !retry_source_valid(&self.agents, &fence.agent, session, |row| {
+            read_agent(row).is_ok()
+        })
+        .await?
+        {
+            return Ok(false);
+        }
+        let written = self
+            .agents
+            .update_one(fence.agent.clone(), mutation.clone())
+            .session(session)
+            .await?;
+        Ok(written.modified_count == 1)
+    }
+}
+
+async fn retry_source_valid(
+    collection: &Collection<Document>,
+    filter: &Document,
+    session: &mut ClientSession,
+    valid: fn(&Document) -> bool,
+) -> mongodb::error::Result<bool> {
+    Ok(collection
+        .find_one(filter.clone())
+        .session(session)
+        .await?
+        .as_ref()
+        .is_some_and(valid))
+}
+
+fn parent_filter(row: &Document, fields: &[&str]) -> Document {
+    let mut filter = doc! {
+        "$or": [
+            {(PARENT_FENCE): {"$exists": false}},
+            {(PARENT_FENCE): {"$type": "long", "$gte": 0_i64, "$lt": i64::MAX}},
+        ],
+    };
+    for field in [
+        "_id",
+        "owner",
+        "sandbox_id",
+        "workspace_id",
+        "shard_id",
+        "status",
+        "revision",
+        "document_schema_version",
+        "op_lease",
+        "owned_workspace_cleanup_admission_v1",
+        "channel_reuse_cleanup_execution",
+        "ledger_maintenance",
+    ] {
+        exact(&mut filter, field, row.get(field));
+    }
+    for field in ["id", "owner", "status", "revision", "created_at"]
+        .iter()
+        .chain(fields)
+    {
+        exact_record(&mut filter, row, field);
+    }
+    filter
+}
+
+fn exact_record(filter: &mut Document, row: &Document, field: &str) {
+    exact(
+        filter,
+        &format!("record.{field}"),
+        row.get_document("record")
+            .ok()
+            .and_then(|record| record.get(field)),
+    );
+}
+
+fn exact(filter: &mut Document, field: &str, value: Option<&Bson>) {
+    let predicate = match value {
+        Some(value) => doc! {"$eq": value.clone(), "$exists": true},
+        None => doc! {"$exists": false},
+    };
+    filter.insert(field, predicate);
 }

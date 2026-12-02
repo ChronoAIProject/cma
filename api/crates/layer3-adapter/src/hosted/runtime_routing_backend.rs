@@ -33,22 +33,6 @@ super::super::adapter::routing_hosted_backend! {
         }
         Some(headroom)
     }
-    async fn challenge_sandbox_owner(
-        &self,
-        handle: &RuntimeHandle,
-        owner: &crate::owner_protocol::SandboxTransportOwner,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
-        self.for_handle(handle)?.challenge_sandbox_owner(handle, owner).await
-    }
-
-    async fn confirm_sandbox_owner(
-        &self,
-        handle: &RuntimeHandle,
-        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
-        self.for_handle(handle)?.confirm_sandbox_owner(handle, confirmation).await
-    }
-
     fn desktop_ownership(
         &self,
         handle: &RuntimeHandle,
@@ -360,6 +344,26 @@ super::super::adapter::routing_hosted_backend! {
         handle: &RuntimeHandle,
     ) -> Result<Option<crate::RuntimeTermination>> {
         self.for_handle(handle)?.runtime_termination(handle).await
+    }
+
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        if self.agent_sandbox.is_none() && self.opensandbox.is_none() {
+            return Err(AdapterError::Unsupported(
+                "runtime existence checks require a configured provider".into(),
+            ));
+        }
+        let mut absence = Ok(false);
+        for backend in [&self.agent_sandbox, &self.opensandbox]
+            .into_iter()
+            .flatten()
+        {
+            match backend.runtime_exists_for_sandbox(sandbox_id).await {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(error) => absence = Err(error),
+            }
+        }
+        absence
     }
 
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {

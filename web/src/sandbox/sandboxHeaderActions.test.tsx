@@ -2,7 +2,11 @@ import { expect, it } from 'vitest';
 import type { SandboxSummary } from '../api/types';
 import type { TreePermissions } from '../shell/Tree';
 import type { MenuEntry, MenuItem } from '../ui/Menu';
-import { parkedRuntimeUpdateFixture, sandboxFixture } from '../test/hierarchy';
+import {
+  parkedRuntimeUpdateFixture,
+  sandboxFixture,
+  updatingRuntimeFixture,
+} from '../test/hierarchy';
 import { sandboxCreateReason, sandboxHeaderMenu } from './sandboxHeaderActions';
 
 const permissions: TreePermissions = {
@@ -23,13 +27,14 @@ function pauseResult(actions: readonly ('observe' | 'retire')[], saving = false)
     status: 'pausing',
     lifecycle: {
       ...pausing.lifecycle!,
-      checkpoint: saving
-        ? { phase: 'capture', startedAt: pausing.lifecycle!.operation!.startedAt, epoch: 1 }
-        : undefined,
+      pause: saving
+        ? { allowed: false, reason: 'checkpoint_in_progress' }
+        : pausing.lifecycle!.pause,
       result: {
         state: 'recoverable_pending',
         code: 'lifecycle_wait_exceeded',
-        startedAt: pausing.lifecycle!.operation!.startedAt,
+        operationId: 'pause-fixture',
+        startedAt: '2026-10-21T00:00:00Z',
         continuing: true,
         actions,
       },
@@ -64,7 +69,7 @@ it('does not use retirement eligibility from a previous pause', () => {
           ...sandbox,
           lifecycle: {
             ...lifecycle,
-            operation: { ...lifecycle.operation!, startedAt: '2026-10-22T00:00:00Z' },
+            operation: { ...lifecycle.operation!, opId: 'successor-pause' },
           },
         },
         permissions,
@@ -104,18 +109,17 @@ it.each(['checkpoint', 'updating', 'queued', 'other-operation', 'missing-update'
   'does not treat %s as a deletable parked update',
   (condition) => {
     const parked = parkedRuntimeUpdateFixture();
+    const next = condition === 'other-operation' ? pausing : updatingRuntimeFixture();
     const sandbox: SandboxSummary = {
       ...parked,
+      status: next.status,
       lifecycle: {
-        ...parked.lifecycle!,
-        checkpoint:
+        ...next.lifecycle!,
+        result: parked.lifecycle!.result,
+        pause:
           condition === 'checkpoint'
-            ? { phase: 'capture', epoch: 1, startedAt: '2026-11-19T00:00:00Z' }
-            : undefined,
-        operation: {
-          ...parked.lifecycle!.operation!,
-          purpose: condition === 'other-operation' ? 'pause' : 'image_rotation',
-        },
+            ? { allowed: false, reason: 'checkpoint_in_progress' }
+            : next.lifecycle!.pause,
       },
       runtimeUpdate:
         condition === 'missing-update'
@@ -145,11 +149,11 @@ it('requires deletion permission even for a parked update', () => {
   ).toBeUndefined();
 });
 const pausing: SandboxSummary = {
-  ...sandboxFixture(),
+  ...sandboxFixture('pausing'),
   lifecycle: {
     pause: { allowed: false, reason: 'work_in_progress' },
     revive: { allowed: false, reason: 'not_paused' },
-    operation: { purpose: 'pause', phase: 'capture', startedAt: '2026-10-21T00:00:00Z' },
+    operation: { opId: 'pause-fixture', opKind: 'pause_sandbox', phase: 'executing' },
   },
 };
 

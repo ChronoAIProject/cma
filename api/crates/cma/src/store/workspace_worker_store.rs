@@ -16,6 +16,7 @@ use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTI
 use super::work_publication::workspace::{commit_effect, WorkspaceEffect};
 use super::work_schema;
 
+pub(super) mod cascade;
 pub(super) mod orphan;
 mod scoped;
 use orphan::OrphanDeferral;
@@ -55,46 +56,14 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         }
     }
 
-    async fn workspace_removal_agents(
+    async fn advance_workspace_removal_children(
         &self,
         claimed: &Workspace,
-    ) -> Result<Vec<Agent>, SandboxStoreError> {
-        let row = self
-            .workspaces
-            .find_one(doc! {"$and": [
-                super::work_claim_authority::workspace_claim(claimed)?,
-                {"status": "removing", "op_lease.op_kind": "remove_workspace"},
-            ]})
-            .await
-            .map_err(unavailable)?
-            .ok_or(SandboxStoreError::Conflict)?;
-        let ids = row
-            .get_document("workspace_removal_victims")
-            .and_then(|victims| victims.get_array("agents"))
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if ids.iter().any(|id| id.as_str().is_none()) {
-            return Err(SandboxStoreError::Corrupt(
-                "Workspace removal contains a malformed Agent identity".into(),
-            ));
-        }
-        let mut rows = self
-            .agents
-            .find(doc! {
-                "_id": {"$in": ids},
-                "owner": claimed.owner.as_str(),
-                "sandbox_id": claimed.sandbox_id.as_str(),
-                "workspace_id": claimed.id.as_str(),
-            })
-            .await
-            .map_err(unavailable)?;
-        let mut agents = Vec::with_capacity(ids.len());
-        while let Some(row) = rows.try_next().await.map_err(unavailable)? {
-            agents.push(super::agents::read_agent(&row)?);
-        }
-        if agents.len() != ids.len() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(agents)
+        parent: &Sandbox,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        at: &str,
+    ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+        cascade::advance(self, claimed, parent, lease, at).await
     }
 
     async fn fence_expired_workspace_effect(

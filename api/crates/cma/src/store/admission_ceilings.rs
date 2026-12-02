@@ -11,8 +11,8 @@ use mongodb::{Client, ClientSession, Collection};
 use super::activity::{ActivityDoc, ACTIVITY};
 use super::durability::majority_collection;
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, require_transaction_topology,
-    start_transaction, CommitOutcome, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
+    TRANSACTION_ATTEMPTS,
 };
 use super::schema::{self, DOCUMENT_SCHEMA_VERSION};
 use super::settings::SETTINGS;
@@ -42,6 +42,7 @@ impl MongoAdmissionCeilingsStore {
         Self::open_with_defaults(client, database, deployment_limit, Default::default()).await
     }
 
+    #[cfg(test)]
     pub(super) async fn open_with_defaults(
         client: &Client,
         database: &str,
@@ -49,20 +50,33 @@ impl MongoAdmissionCeilingsStore {
         initial_settings: super::settings_defaults::InitialSettings,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        require_transaction_topology(&database).await?;
-        schema::initialize_collections(&database, &[SETTINGS, ACTIVITY]).await?;
-        Ok(Self {
+        super::sandbox_mongo::require_transaction_topology(&database).await?;
+        Self::prepare_schema(&database).await?;
+        schema::verify_existing_collections(&database, &[SETTINGS, ACTIVITY]).await?;
+        Ok(Self::handles(&database, deployment_limit, initial_settings))
+    }
+
+    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &[SETTINGS, ACTIVITY]).await
+    }
+
+    pub(super) fn handles(
+        database: &mongodb::Database,
+        deployment_limit: u16,
+        initial_settings: super::settings_defaults::InitialSettings,
+    ) -> Self {
+        Self {
             pending_homes: super::pending_launch_homes::PendingLaunchHomes::new(
-                client,
+                database.client(),
                 database.name(),
             ),
             initial_settings,
-            client: client.clone(),
+            client: database.client().clone(),
             database: database.clone(),
             deployment_limit,
-            settings: majority_collection(&database, SETTINGS),
-            activity: majority_collection(&database, ACTIVITY),
-        })
+            settings: majority_collection(database, SETTINGS),
+            activity: majority_collection(database, ACTIVITY),
+        }
     }
 
     pub(super) fn with_activation(

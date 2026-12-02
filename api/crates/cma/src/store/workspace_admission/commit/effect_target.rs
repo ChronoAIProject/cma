@@ -1,6 +1,8 @@
 //! Pin the runtime and removal victims for Workspace effects.
 
 use super::*;
+use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use layer2_core::sandbox::Agent;
 
 pub(in crate::store) fn effect_runtime_target(
     lease: &ActiveOpLease,
@@ -87,12 +89,9 @@ pub(in crate::store) async fn pin_effect_target(
         doc! {"workspace_effect_target": &target}
     };
     let claim_filter = doc! {
-        "_id": claimed.id.as_str(),
         "revision": signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
-        "status": status,
         "op_lease.op_id": &lease.op_id,
         "op_lease.op_kind": kind,
-        "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence").map_err(SandboxStoreError::Corrupt)?,
         "op_lease.phase": phase,
         "op_lease.owner_member": &lease.owner_member,
         "op_lease.deadline_at_ms": lease.deadline_at_ms,
@@ -105,14 +104,24 @@ pub(in crate::store) async fn pin_effect_target(
     start_transaction(&mut tx).await.map_err(unavailable)?;
     let locked = store
         .sandboxes
-        .update_one(
+        .find_one_and_update(
             parent_filter,
             doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
         )
         .session(&mut tx)
         .await
         .map_err(unavailable)?;
-    if locked.matched_count != 1 {
+    let Some(locked) = locked else {
+        let _ = tx.abort_guarded().await;
+        return Err(SandboxStoreError::Conflict);
+    };
+    let current = crate::store::sandboxes::read_sandbox(&locked)?;
+    if crate::store::work_publication::workspace::effect_parent_status(claimed, &current)?
+        != parent_status
+        || current.credential.key_generation != parent.credential.key_generation
+        || current.operation_lease() != parent.operation_lease()
+        || effect_runtime_target(lease, &current)? != target
+    {
         let _ = tx.abort_guarded().await;
         return Err(SandboxStoreError::Conflict);
     }
@@ -135,18 +144,29 @@ pub(in crate::store) async fn pin_effect_target(
             .map(|agent| agent.id.as_str())
             .collect();
         current.sort_unstable();
-        if observed != current {
+        if observed != current || !children.is_terminal() {
             let _ = tx.abort_guarded().await;
             return Err(SandboxStoreError::Conflict);
         }
+        children
+            .lock(store, claimed, &mut tx)
+            .await
+            .map_err(|error| match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) | ApplyError::Retry(error) => unavailable(error),
+            })?;
         filters.push(doc! {"workspace_removal_victims": children.identities()});
     }
+    let guard = lifecycle_admission_filter(
+        claimed.id.as_str(),
+        Some(lease.op_fence),
+        status,
+        doc! {"$and": filters},
+    )
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let changed = store
         .workspaces
-        .update_one(
-            doc! {"$and": filters},
-            doc! {"$set": {"workspace_effect_target": target}},
-        )
+        .update_one(guard, doc! {"$set": {"workspace_effect_target": target}})
         .session(&mut tx)
         .await
         .map_err(unavailable)?;

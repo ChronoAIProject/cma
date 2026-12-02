@@ -80,17 +80,16 @@ impl Kind {
                     buckets: &[shard_id],
                     placement_revision: candidate.placement_revision,
                 };
-                let claimed = store
+                let Some(claimed) = store
                     .claim_workspace_work_in(&scope, &candidate, now, until)
-                    .await?;
-                claimed
-                    .map(|workspace| {
-                        workspace
-                            .operation_lease()
-                            .map(|lease| lease.op_fence)
-                            .ok_or(SandboxStoreError::Conflict)
-                    })
-                    .transpose()
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                let (lease, _) = store.workspace_operation(&claimed).await?;
+                assert_eq!(lease.op_kind, MajorOpKind::CreateWorkspace);
+                assert_eq!(lease.owner_member, holder);
+                Ok(Some(lease.op_fence))
             }
         }
     }
@@ -201,8 +200,23 @@ async fn seed(store: &MongoSandboxStore) {
             },
         )
         .await;
+    seed_workspace(store, &parent).await;
+}
+
+async fn seed_workspace(store: &MongoSandboxStore, parent: &Sandbox) {
+    // Direct fixture insertion does not install the placement required by scoped claims.
+    let shard = i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()));
+    let placed = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"shard_id": shard}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(placed.matched_count, 1);
     store
-        .create_workspace(workspace(&parent, Kind::Workspace.id(), "server-claim"))
+        .create_workspace(workspace(parent, Kind::Workspace.id(), "server-claim"))
         .await
         .unwrap();
 }
@@ -277,10 +291,16 @@ async fn delayed_acquisition_write_cannot_install_an_expired_requested_lease() {
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     seed(&store).await;
+    let failpoint_count = |reply: &Document| {
+        reply
+            .get_i64("count")
+            .or_else(|_| reply.get_i32("count").map(i64::from))
+            .unwrap()
+    };
+    let admin_db = admin.database("admin");
     for kind in [Kind::Sandbox, Kind::Workspace] {
         let before = kind.row(&store).await;
-        admin
-            .database("admin")
+        let configured = admin_db
             .run_command(doc! {
                 "configureFailPoint":"failCommand","mode":{"times":1_i32},
                 "data":{"failCommands":["update"],"appName":&app,
@@ -289,13 +309,13 @@ async fn delayed_acquisition_write_cannot_install_an_expired_requested_lease() {
             .await
             .unwrap();
         let result = kind.claim(&store, "delayed", at(0), at(1)).await;
-        admin
-            .database("admin")
+        let disabled = admin_db
             .run_command(doc! {
                 "configureFailPoint":"failCommand","mode":"off"
             })
             .await
             .unwrap();
+        assert_eq!(failpoint_count(&disabled), failpoint_count(&configured) + 1);
         match kind {
             Kind::Sandbox => {
                 assert_eq!(result.unwrap(), Some(kind.first_fence()));
@@ -332,6 +352,9 @@ async fn malformed_work_due_times_refuse_without_advancing_authority() {
     let second = peer(&name).await;
     seed(&first).await;
     for kind in [Kind::Sandbox, Kind::Workspace] {
+        if matches!(kind, Kind::Sandbox) {
+            kind.expire(&first).await;
+        }
         for bad in [
             Bson::String("2000-99-01T00:00:00Z".into()),
             Bson::String(String::new()),
@@ -339,7 +362,7 @@ async fn malformed_work_due_times_refuse_without_advancing_authority() {
             Bson::Array(vec![Bson::String(at(-1))]),
         ] {
             let fields = match kind {
-                Kind::Sandbox => doc! {"op_lease.lease_until_ms": bad},
+                Kind::Sandbox => doc! {"op_retry_at_ms": bad},
                 Kind::Workspace => doc! {"work_ready_at": bad.clone(), "record.work.ready_at": bad},
             };
             kind.set(&first, fields).await;
@@ -350,7 +373,6 @@ async fn malformed_work_due_times_refuse_without_advancing_authority() {
             ));
             assert_eq!(kind.row(&first).await, before);
         }
-        kind.expire(&first).await;
         kind.set_due(&first, -60).await;
         assert_eq!(
             kind.claim(&second, "fresh", at(0), at(60)).await.unwrap(),

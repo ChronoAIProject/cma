@@ -49,7 +49,7 @@ it('offers each canonical Sandbox transition and names the selected state in the
     await user.click(picker);
     const menu = within(screen.getByRole('menu', { name: 'Sandbox status filter' }));
     for (const transition of transitions) {
-      expect(menu.getAllByRole('menuitemradio', { name: transition, exact: true })).toHaveLength(1);
+      expect(menu.getAllByRole('menuitemradio', { name: transition })).toHaveLength(1);
     }
     expect(menu.queryByRole('menuitemradio', { name: 'Updating access' })).not.toBeInTheDocument();
     expect(menu.queryByRole('menuitemradio', { name: 'Starting' })).not.toBeInTheDocument();

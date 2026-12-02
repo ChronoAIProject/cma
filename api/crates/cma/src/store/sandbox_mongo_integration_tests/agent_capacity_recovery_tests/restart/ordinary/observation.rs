@@ -9,7 +9,7 @@ pub(super) struct RouteObservation {
     revision: u64,
     conversation_id: String,
     runtime_generation: u64,
-    action: ReconnectAction,
+    outcome: Result<ReconnectAction, RecoveryError>,
     placement: Option<AgentPlacementTarget>,
     member: Option<String>,
 }
@@ -51,13 +51,13 @@ impl CapacityRecoveryReconnect for ObservedReconnect {
         let candidate =
             AgentConnectionRecoveryCandidate::from_agent(&agent).expect("routed live candidate");
         let authority = execution_authority();
-        let action = self.inner.route(id).await?;
+        let outcome = self.inner.route(id).await;
         self.routes.lock().unwrap().push(RouteObservation {
             agent_id: candidate.agent_id,
             revision: candidate.revision,
             conversation_id: candidate.conversation_id,
             runtime_generation: candidate.runtime_generation,
-            action,
+            outcome: outcome.clone(),
             placement: authority
                 .as_ref()
                 .and_then(|authority| authority.placement_target().cloned()),
@@ -65,20 +65,32 @@ impl CapacityRecoveryReconnect for ObservedReconnect {
                 .as_ref()
                 .map(|authority| authority.token.instance_id.clone()),
         });
-        Ok(action)
+        outcome
     }
 }
 
 pub(super) fn expected_route(agent: &Agent, scoped: bool) -> RouteObservation {
+    expected_route_outcome(
+        agent,
+        scoped,
+        Ok(ReconnectAction::Ordinary {
+            expected_revision: agent.revision,
+        }),
+    )
+}
+
+pub(super) fn expected_route_outcome(
+    agent: &Agent,
+    scoped: bool,
+    outcome: Result<ReconnectAction, RecoveryError>,
+) -> RouteObservation {
     let target = runtime_target(agent);
     RouteObservation {
         agent_id: target.agent_id,
         revision: agent.revision,
         conversation_id: target.conversation_id,
         runtime_generation: target.runtime_generation,
-        action: ReconnectAction::Ordinary {
-            expected_revision: agent.revision,
-        },
+        outcome,
         placement: scoped.then(|| AgentPlacementTarget {
             agent_id: agent.id.clone(),
             sandbox_id: agent.sandbox_id.clone(),

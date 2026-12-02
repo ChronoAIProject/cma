@@ -1,12 +1,7 @@
 //! Agent pool v1 and machine pool v2 have independent release ordering.
 use super::*;
 
-pub(super) async fn initialize(database: &Database) -> Result<(), StoreError> {
-    crate::store::schema::ensure_collections(
-        database,
-        &[COLLECTION, crate::store::settings::SETTINGS],
-    )
-    .await?;
+pub(super) async fn verify(database: &Database) -> Result<(), StoreError> {
     let unknown = doc! {"$or":[
         {"document_schema_version":{"$not":{"$type":["int","long"]}}},
         {"document_schema_version":{"$type":"array"}},

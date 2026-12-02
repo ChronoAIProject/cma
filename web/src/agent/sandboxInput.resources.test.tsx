@@ -34,9 +34,9 @@ it.each(['active', 'paused'] as const)(
         lifecycle: {
           ...sandbox.lifecycle!,
           operation: {
-            purpose: 'revive',
-            phase: 'runtime_ready',
-            startedAt: '2026-11-01T00:00:00Z',
+            opId: 'revive-operation',
+            opKind: 'revive_sandbox',
+            phase: 'executing',
           },
         },
       }),

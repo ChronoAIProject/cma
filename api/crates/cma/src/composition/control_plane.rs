@@ -1,4 +1,5 @@
 use super::*;
+mod workspace_recovery;
 
 impl ControlPlaneComposition {
     pub(super) async fn assemble(
@@ -18,7 +19,7 @@ impl ControlPlaneComposition {
         let profile_policy = profile_route_policy();
         let authoring_bounds = profile_policy.capacity_bounds;
         let profile_scanner = Arc::clone(&profile_policy.public_value_scanner);
-        profiles::seed_profiles(&stores, config, &profile_policy).await?;
+        profiles::verify_profiles(&stores, config, &profile_policy).await?;
         let settings = profiles::platform_settings(config, &stores, &activity);
         let sandbox_policy = profiles::live_policy(config, &settings);
         let subscriptions =
@@ -35,6 +36,7 @@ impl ControlPlaneComposition {
             standing.clone(),
         )
         .await?;
+        let verification = stores::verify_native_pool_schema(&stores, adapters.verification);
         let adapter = adapters.owned;
         let auth =
             credentials::authentication(config, &stores, &users, &activity, settings.clone())?
@@ -60,11 +62,6 @@ impl ControlPlaneComposition {
             connection_prerequisite.clone(),
         );
         sandbox_service.attach_platform_spend(stores.sandbox_model.clone());
-        let workspace_service = WorkspaceService::new(
-            stores.sandbox_model.clone(),
-            stores.sandbox_profiles.clone(),
-        )
-        .with_connections(connection_prerequisite.clone());
         let live_agents = Arc::new(LiveAgentRegistry::default());
         let agent_manager = agent_manager::register(config, &stores, &live_agents).await?;
         let ownership = agent_manager
@@ -80,6 +77,12 @@ impl ControlPlaneComposition {
             ownership.as_ref(),
             &stores.sandbox_model,
         )?;
+        let (workspace_service, workspace_admitted) = workspace_recovery::compose(
+            stores.sandbox_model.clone(),
+            stores.sandbox_profiles.clone(),
+            connection_prerequisite.clone(),
+            workspace_admitted,
+        );
         let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
         stores
             .sandbox_model
@@ -465,6 +468,7 @@ impl ControlPlaneComposition {
         );
         let router = binding_diagnostics::router(binding_diagnostics, router);
         Ok(Self {
+            provider_verification: verification,
             creation_outcomes,
             activity_worker,
             workers,

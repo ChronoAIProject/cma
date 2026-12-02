@@ -1,109 +1,27 @@
 //! Retry catalogue and snapshot workspace admissions with the same transaction.
 use super::*;
-use crate::store::workspace_removal::TombstoneParent;
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::workspace_removal::{apply_removal, TombstoneParent};
 use crate::store::workspaces::workspace_replacement_fields;
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence, GuardedWriteError, TransitionOutcome,
 };
-use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::ScopedCandidate;
-use layer2_core::sandbox::{Agent, AgentStatus, Worktree, WorktreeStatus};
 use mongodb::options::{ReadConcern, WriteConcern};
-use std::collections::BTreeMap;
 
+mod child_finality;
 mod effect_target;
+mod removal;
+mod removal_children;
 mod renewal;
 pub(in crate::store) use effect_target::{effect_runtime_target, pin_effect_target};
+pub(in crate::store) use removal::stage_workspace_removal;
+pub(in crate::store) use removal_children::{
+    parse_removal_children, read_removal_children, RemovalChildren,
+};
 pub(in crate::store) use renewal::{
     live_workspace_operation_claim, operation_binding_matches, renew_workspace_claim,
 };
-
-pub(in crate::store) struct RemovalChildren {
-    pub agents: Vec<Agent>,
-    pub worktrees: BTreeMap<layer2_core::WorktreeId, Worktree>,
-}
-
-impl RemovalChildren {
-    pub(in crate::store) fn identities(&self) -> mongodb::bson::Document {
-        let mut agents: Vec<_> = self.agents.iter().map(|agent| agent.id.as_str()).collect();
-        agents.sort_unstable();
-        let worktrees: Vec<_> = self
-            .worktrees
-            .keys()
-            .map(|worktree| worktree.as_str())
-            .collect();
-        doc! {"agents": agents, "worktrees": worktrees}
-    }
-
-    pub(in crate::store) fn is_terminal(&self) -> bool {
-        self.agents
-            .iter()
-            .all(|agent| agent.status == AgentStatus::Deleted)
-            && self
-                .worktrees
-                .values()
-                .all(|worktree| worktree.status == WorktreeStatus::Removed)
-    }
-}
-
-pub(in crate::store) async fn read_removal_children(
-    store: &MongoSandboxStore,
-    workspace: &Workspace,
-    tx: &mut mongodb::ClientSession,
-) -> Result<RemovalChildren, ApplyError> {
-    let filter = doc! {"workspace_id": workspace.id.as_str()};
-    let worktrees = {
-        let mut cursor = store
-            .worktrees
-            .find(filter.clone())
-            .session(&mut *tx)
-            .await
-            .map_err(ApplyError::Driver)?;
-        let mut items = BTreeMap::new();
-        let mut rows = cursor.stream(&mut *tx);
-        while let Some(row) = rows.try_next().await.map_err(ApplyError::Driver)? {
-            let child = crate::store::worktrees::read_worktree(&row).map_err(ApplyError::Domain)?;
-            if child.owner != workspace.owner
-                || child.sandbox_id != workspace.sandbox_id
-                || child.workspace_id != workspace.id
-            {
-                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                    "Workspace child Worktree lineage is inconsistent".into(),
-                )));
-            }
-            items.insert(child.id.clone(), child);
-        }
-        items
-    };
-    let agents = {
-        let mut cursor = store
-            .agents
-            .find(filter)
-            .session(&mut *tx)
-            .await
-            .map_err(ApplyError::Driver)?;
-        let mut rows = cursor.stream(tx);
-        let mut items = Vec::new();
-        while let Some(row) = rows.try_next().await.map_err(ApplyError::Driver)? {
-            let child = crate::store::agents::read_agent(&row).map_err(ApplyError::Domain)?;
-            let linked = worktrees
-                .get(&child.worktree_id)
-                .is_some_and(|worktree| worktree.agent_id.as_ref() == Some(&child.id));
-            if child.owner != workspace.owner
-                || child.sandbox_id != workspace.sandbox_id
-                || child.workspace_id != workspace.id
-                || (!linked && child.status != AgentStatus::Deleted)
-            {
-                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                    "Workspace child Agent lineage is inconsistent".into(),
-                )));
-            }
-            items.push(child);
-        }
-        items
-    };
-    Ok(RemovalChildren { agents, worktrees })
-}
 
 pub(in crate::store) async fn admitted_candidate(
     store: &MongoSandboxStore,
@@ -159,7 +77,7 @@ pub(in crate::store) async fn operation(
     Ok((active, originating_fence))
 }
 
-async fn start_paused_settlement(
+pub(in crate::store) async fn start_paused_settlement(
     session: &mut mongodb::ClientSession,
 ) -> Result<(), mongodb::error::Error> {
     // The worker's prior parent binding is the live runtime that just stopped.
@@ -379,19 +297,19 @@ impl MongoSandboxStore {
                 .await
                 .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
             let opened = if claimed.is_some() {
-                start_paused_settlement(&mut session).await
+                TransactionScope::start_workspace_offline_removal(&mut session).await
             } else {
-                start_transaction(&mut session).await
+                TransactionScope::start(&mut session).await
             };
-            if let Err(error) = opened {
-                if is_transient(&error) {
+            let scope = match opened {
+                Ok(scope) => scope,
+                Err(error) if is_transient(&error) => {
                     last_transient = Some(error.to_string());
                     continue;
                 }
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
-            }
-            let workspace = match apply_removal(self, id, owner, &now, claimed, &mut session).await
-            {
+                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
+            };
+            let workspace = match apply_removal(self, id, owner, &now, claimed, scope).await {
                 Ok(workspace) => workspace,
                 Err(ApplyError::Domain(error)) => {
                     let _ = session.abort_guarded().await;

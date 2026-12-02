@@ -329,10 +329,10 @@ pub struct InMemorySandboxStore {
 }
 
 #[derive(Clone)]
-#[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
 struct WorkspaceEffectState {
     lease: super::lifecycle::ActiveOpLease,
     originating_fence: u64,
+    discarded_initialization: Option<(String, u64)>,
     target: Option<WorkspaceEffectTarget>,
     agents: Vec<AgentId>,
     worktrees: Vec<WorktreeId>,
@@ -340,7 +340,6 @@ struct WorkspaceEffectState {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-#[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
 struct WorkspaceEffectTarget {
     runtime: String,
     generation: u64,
@@ -349,7 +348,6 @@ struct WorkspaceEffectTarget {
 }
 
 #[derive(Clone)]
-#[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
 struct WorkspaceDirectoryRemoval {
     home_identity: String,
     paths: Vec<(String, String)>,
@@ -396,12 +394,11 @@ struct State {
     runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
-    #[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
-    #[allow(dead_code, reason = "used by the in-memory Agent startup worker")]
     agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
+    agent_delete_witnesses: HashMap<AgentId, workspace_worker::MemoryAgentDeleteWitness>,
     agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,

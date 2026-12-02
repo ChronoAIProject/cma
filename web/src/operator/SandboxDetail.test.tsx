@@ -166,7 +166,6 @@ describe('SandboxDetail lifecycle status presentation', () => {
         state: 'failed',
         can_update: true,
         started_at: now,
-        schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
         preserves_home: true,
       },
     };

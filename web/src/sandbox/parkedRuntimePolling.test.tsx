@@ -29,11 +29,11 @@ afterEach(() => {
 });
 
 for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
-  it.each(['image_rotation', 'revive'] as const)(
-    `${surface} observes parked %s and its late events at five seconds despite preparing children`,
-    async (purpose) => {
+  it.each(['active', 'paused'] as const)(
+    `${surface} observes %s rollback and its late events at five seconds despite preparing children`,
+    async (status) => {
       const workspace = { ...workspaceFixture(), status: 'preparing' as const };
-      let sandbox = { ...parkedRuntimeResultFixture(purpose), workspaces: [workspace] };
+      let sandbox = { ...parkedRuntimeResultFixture(status), workspaces: [workspace] };
       const readSandbox = vi.fn<CmaWebClient['readSandbox']>(async () => sandbox);
       const readSandboxEvents = vi.fn(async () => []);
       const client = agentClient({
@@ -76,7 +76,7 @@ for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
       expect(readSandbox).toHaveBeenCalledTimes(1);
       if (surface === 'Workspace') {
         expect(
-          screen.queryByText(purpose === 'revive' ? 'Resuming' : 'Updating runtime'),
+          screen.queryByText(status === 'paused' ? 'Resuming' : 'Updating runtime'),
         ).not.toBeInTheDocument();
       }
       await tick(4999);
@@ -99,7 +99,7 @@ for (const surface of ['Sandbox', 'Workspace', 'Picker', 'Launch'] as const) {
 }
 
 it('an accepted resume stops fast waiting on the generic parked result without declaring success', async () => {
-  const readSandbox = vi.fn(async () => parkedRuntimeResultFixture('revive'));
+  const readSandbox = vi.fn(async () => parkedRuntimeResultFixture('paused'));
   const onSettled = vi.fn();
   render(
     <SandboxActionStatus

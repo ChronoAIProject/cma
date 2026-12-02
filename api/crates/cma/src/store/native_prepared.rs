@@ -72,8 +72,9 @@ pub(super) async fn ensure_indexes(
         opts.name = name.map(str::to_owned);
         IndexModel::builder().keys(keys).options(opts).build()
     };
-    collection
-        .create_indexes([
+    crate::store::schema::startup_indexes(
+        collection,
+        [
             IndexModel::builder()
                 .keys(doc! {"kind":1,"state":1,"check_after":1,"lease_until":1})
                 .build(),
@@ -102,10 +103,11 @@ pub(super) async fn ensure_indexes(
                 doc! {"record.payload.state.0":{"$exists":true}},
                 None,
             ),
-        ])
-        .await
-        .map(|_| ())
-        .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
+        ],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
 }
 
 fn is_terminal(state: WarmSandboxState) -> bool {

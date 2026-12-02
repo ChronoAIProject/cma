@@ -181,11 +181,11 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
     fireEvent.change(draft, { target: { value: 'Keep this unsubmitted draft' } });
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
 
-    for (const [status, purpose, phase, label] of [
-      ['pausing', 'pause', 'capture_and_publish_checkpoint', 'Pausing'],
-      ['pausing', 'pause', 'teardown_runtime', 'Pausing'],
-      ['reviving', 'revive', 'home_restore', 'Resuming'],
-      ['rotating', 'image_rotation', 'publish_active', 'Updating runtime'],
+    for (const [status, opKind, phase, label] of [
+      ['pausing', 'pause_sandbox', 'executing', 'Pausing'],
+      ['pausing', 'pause_sandbox', 'fencing_rollback', 'Pausing'],
+      ['reviving', 'revive_sandbox', 'executing', 'Resuming'],
+      ['rotating', 'update_sandbox_image', 'executing', 'Updating runtime'],
     ] as const) {
       // Exercise unchanged observations up to the maximum backoff before the
       // next phase. Assertions wait for its completed read within the bound.
@@ -194,7 +194,17 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
         ...sandboxFixture(status),
         lifecycle: {
           ...sandboxFixture(status).lifecycle!,
-          operation: { purpose, phase, startedAt: '2026-09-08T00:00:00Z' },
+          operation: { opId: opKind, opKind, phase },
+          result:
+            status === 'reviving'
+              ? {
+                  state: 'in_progress',
+                  operationId: opKind,
+                  startedAt: '2026-09-08T00:00:00Z',
+                  continuing: true,
+                  actions: ['observe'],
+                }
+              : undefined,
           interruption:
             status === 'reviving'
               ? {
@@ -220,7 +230,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
           'Recovering your sandbox',
         );
         expect(screen.getByText(/ran out of memory. Configured memory: 8 GiB/)).toBeInTheDocument();
-        expect(screen.getByText('Reconnecting your saved home')).toBeInTheDocument();
+        expect(screen.getByText('Operation in progress')).toBeInTheDocument();
       }
     }
 

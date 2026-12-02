@@ -246,12 +246,12 @@ impl ManagedSandboxCredentials {
                 {
                     return Err(CredentialError::Uncertain);
                 }
-                return custody
+                let material = custody
                     .get(&sandbox.id, generation)
                     .await
                     .map_err(custody_error)?
-                    .ok_or(CredentialError::Uncertain)
-                    .and_then(|material| owned_material(material, sandbox));
+                    .ok_or(CredentialError::Uncertain)?;
+                return fingerprint::replay_material(material, sandbox, &grant, intent, now);
             }
             if intent.generation > sandbox.credential.key_generation {
                 // A request/generation change cannot skip an accepted result
@@ -283,6 +283,10 @@ impl ManagedSandboxCredentials {
         // All safe preparation failures occur before any durable intent. A
         // successor may repeat preparation, but cannot repeat a possible POST.
         let services = sandbox.credential.effective_reaches();
+        let admitted_fingerprint = match grant {
+            IssuanceGrant::Admitted { .. } => Some(fingerprint::admitted(&services)?),
+            IssuanceGrant::Legacy { .. } => None,
+        };
         let selection = sandbox.credential.selected_connection();
         let initial = sandbox.credential.selected_repository_connection();
         let requirement = initial.map(|connection| connection.requirement);
@@ -422,14 +426,6 @@ impl ManagedSandboxCredentials {
                 "credential dispatch outcome is uncertain; automatic mint retry refused");
             CredentialError::Uncertain
         })?;
-        let grant_fingerprint = match &grant {
-            IssuanceGrant::Admitted {
-                fence: CredentialIssuanceFence::Active(_),
-                ..
-            } => layer2_core::profiles::content_digest(&services)
-                .map_err(|_| CredentialError::Uncertain)?,
-            _ => minted.grant_fingerprint,
-        };
         let material = CredentialMaterial {
             source: sandbox.credential.source.clone(),
             github_route,
@@ -441,7 +437,8 @@ impl ManagedSandboxCredentials {
                 provider_state_version: minted.state_version,
                 issued_at: intent.created_at.clone(),
                 expires_at: rfc3339_at(minted.expires_at),
-                grant_fingerprint,
+                // Dispatch has verified the exact provider grant.
+                grant_fingerprint: admitted_fingerprint.unwrap_or(minted.grant_fingerprint),
             },
             value: minted.value,
         };
@@ -486,4 +483,5 @@ impl ManagedSandboxCredentials {
 }
 
 mod create;
+mod fingerprint;
 mod observation;

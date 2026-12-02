@@ -286,6 +286,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_cold_allocation_reconciled(
         ).await.unwrap().matched_count, 1);
         let shard = layer2_core::sandbox_shard_id(id.as_str());
         let restarted = reopen(&fixture).await;
+        let restarted_custody = Arc::new(restarted.store.create_credential_custody_fixture().await);
         let previous = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Some(previous) = restarted
@@ -316,7 +317,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_cold_allocation_reconciled(
             &restarted,
             &harness,
             adapter,
-            custody,
+            restarted_custody,
             dispatch.clone(),
             "fixture-successor",
             acknowledgements.clone(),

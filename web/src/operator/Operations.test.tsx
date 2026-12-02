@@ -153,7 +153,11 @@ describe('operator capabilities and record views', () => {
         sandbox_id: sandboxRow.id,
         seq: 1,
         appended_at: now,
-        kind: { type: 'checkpoint_sealed', object_reference: 'internal-checkpoint-authority' },
+        kind: {
+          type: 'workspace_ready',
+          workspace_id: 'wsp-1',
+          resolved_commit: 'synthetic-private-event-payload',
+        },
       },
     ]);
     render(<Operations client={client} capabilities={['read_all_sandboxes']} />);
@@ -164,8 +168,8 @@ describe('operator capabilities and record views', () => {
     const drawer = await screen.findByRole('dialog', { name: 'Sandbox details' });
     await within(drawer).findByText('Research Workspace: ready');
     await within(drawer).findByText('Research assistant: ready');
-    expect(within(drawer).getByText('checkpoint sealed')).toBeInTheDocument();
-    expect(screen.queryByText('internal-checkpoint-authority')).not.toBeInTheDocument();
+    expect(within(drawer).getByText('workspace ready')).toBeInTheDocument();
+    expect(screen.queryByText('synthetic-private-event-payload')).not.toBeInTheDocument();
     expect(client.admin.sandboxEvents).toHaveBeenCalledWith(
       'sbx-1',
       expect.objectContaining({ after: 0, limit: 50 }),

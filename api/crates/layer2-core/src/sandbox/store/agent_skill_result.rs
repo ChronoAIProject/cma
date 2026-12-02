@@ -12,7 +12,7 @@ pub struct AgentSkillResultGuard {
     agent_id: AgentId,
     installation: AgentSkillInstallation,
     lease: AgentWorkLease,
-    runtime_generation: Option<u64>,
+    conversation_generation: Option<u64>,
     sandbox: SandboxMutationGuard,
     home: Option<Box<SandboxHome>>,
     workspace: Workspace,
@@ -64,7 +64,7 @@ impl AgentSkillResultGuard {
             agent_id: agent.id.clone(),
             installation: installation.clone(),
             lease: lease.clone(),
-            runtime_generation: agent.conversation.runtime_generation,
+            conversation_generation: agent.conversation.runtime_generation,
             sandbox: SandboxMutationGuard::capture(sandbox),
             home: sandbox.lifecycle.home.clone(),
             workspace: workspace.clone(),
@@ -83,7 +83,7 @@ impl AgentSkillResultGuard {
         if current.id != self.agent_id
             || current.work.pending_skill() != Some(&self.installation)
             || current.work.lease.as_ref() != Some(&self.lease)
-            || current.conversation.runtime_generation != self.runtime_generation
+            || current.conversation.runtime_generation != self.conversation_generation
             || sandbox.revision < self.sandbox.expected_revision
             || workspace.revision < self.workspace.revision
             || workspace.next_worktree_number < self.workspace.next_worktree_number
@@ -135,10 +135,16 @@ fn eligible(
         && (sandbox.status == SandboxStatus::Active || sandbox.restored_connection_is_ready(agent))
         && sandbox.lifecycle.checkpoint_capture.is_none()
         && sandbox.credential.delivered
+        // A numbered parent requires conversation lineage. The guard captures
+        // the parent binding and the Agent's conversation generation separately.
         && sandbox.runtime.as_ref().is_some_and(|runtime| {
-            runtime
-                .provision_generation
-                .is_none_or(|generation| agent.conversation.runtime_generation == Some(generation))
+            runtime.provision_generation.is_none_or(|generation| {
+                generation > 0
+                    && agent
+                        .conversation
+                        .runtime_generation
+                        .is_some_and(|conversation_generation| conversation_generation > 0)
+            })
         })
         && workspace.id == agent.workspace_id
         && workspace.sandbox_id == sandbox.id
@@ -196,7 +202,7 @@ mod tests {
             boot_id: Some("boot-fixture".into()),
             runtime_id: "runtime-fixture".into(),
             runtime_version: "test".into(),
-            provision_generation: Some(1),
+            provision_generation: Some(2),
             bound_at: sandbox.created_at.clone(),
         });
         let workspace = workspace();
@@ -215,6 +221,53 @@ mod tests {
         assert!(historical
             .validate(&agent, &sandbox, &workspace, &worktree)
             .is_err());
+
+        let mut successor_sandbox = sandbox.clone();
+        successor_sandbox
+            .runtime
+            .as_mut()
+            .unwrap()
+            .provision_generation = Some(3);
+        assert!(atomic
+            .validate(&agent, &successor_sandbox, &workspace, &worktree)
+            .is_err());
+
+        let mut reattached = agent.clone();
+        reattached.conversation.runtime_generation = Some(2);
+        assert!(atomic
+            .validate(&reattached, &sandbox, &workspace, &worktree)
+            .is_err());
+        reattached.conversation.runtime_generation = None;
+        assert!(
+            AgentSkillResultGuard::capture(&reattached, &sandbox, &workspace, &worktree).is_err()
+        );
+
+        reattached.conversation.runtime_generation = Some(0);
+        assert!(
+            AgentSkillResultGuard::capture(&reattached, &sandbox, &workspace, &worktree).is_err()
+        );
+        assert!(atomic
+            .validate(&reattached, &sandbox, &workspace, &worktree)
+            .is_err());
+
+        let mut zero_sandbox = sandbox.clone();
+        zero_sandbox.runtime.as_mut().unwrap().provision_generation = Some(0);
+        assert!(
+            AgentSkillResultGuard::capture(&agent, &zero_sandbox, &workspace, &worktree).is_err()
+        );
+        assert!(atomic
+            .validate(&agent, &zero_sandbox, &workspace, &worktree)
+            .is_err());
+
+        let mut unnumbered = sandbox.clone();
+        unnumbered.runtime.as_mut().unwrap().provision_generation = None;
+        reattached.conversation.runtime_generation = None;
+        let historical =
+            AgentSkillResultGuard::capture(&reattached, &unnumbered, &workspace, &worktree)
+                .unwrap();
+        assert!(historical
+            .validate(&reattached, &unnumbered, &workspace, &worktree)
+            .is_ok());
 
         let mut successor = agent.clone();
         successor.work.lease.as_mut().unwrap().fence += 1;
