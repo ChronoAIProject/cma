@@ -1,28 +1,6 @@
 {
   "entries": [
     {
-      "id": "agent_manager:CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED",
-      "key": "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED",
-      "service": "agent_manager",
-      "kind": "bool",
-      "default": {"dependent_rule": "not_applicable"},
-      "definition": {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"},
-      "read_sites": [],
-      "owner_role": "application",
-      "lifecycle": "startup",
-      "supported_environments": ["development", "staging", "production"],
-      "restart": "service_rollout",
-      "allowed_values": [false, true],
-      "dependencies": [],
-      "rollback_class": "metadata",
-      "issues": [1665, 1693, 4377, 4509],
-      "expiry_policy": "not_supported",
-      "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "compat_only",
-      "compatibility": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED", "issue": 1665, "reason": "validation_only"}, {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup", "issue": 1665, "reason": "validation_only"}]
-    },
-    {
       "id": "event_gateway:CMAEG_NATIVE_LARK_RECEIVED_REACTIONS_ENABLED",
       "key": "CMAEG_NATIVE_LARK_RECEIVED_REACTIONS_ENABLED",
       "service": "event_gateway",
