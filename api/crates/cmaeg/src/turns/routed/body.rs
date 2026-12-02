@@ -29,7 +29,10 @@ impl Journal {
         body: &FrozenTurn,
     ) -> Result<(), ExecutionError> {
         self.guard(lease).await?;
-        if lease.state.phase != Phase::Pending || lease.state.body.is_some() {
+        if lease.state.phase != Phase::Pending
+            || lease.state.body.is_some()
+            || body.execution_binding.is_some()
+        {
             return Err(ExecutionError::Invalid);
         }
         let bound;

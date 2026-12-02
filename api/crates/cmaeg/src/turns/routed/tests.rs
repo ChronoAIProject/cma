@@ -2,6 +2,46 @@ use super::{test_support::*, *};
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
+async fn execution_binding_is_owned_by_the_frozen_command_journal() {
+    let setup = Setup::new(supported()).await;
+    let mut lease = setup
+        .journal()
+        .claim(&setup.plan, setup.target(), "prepare")
+        .await
+        .unwrap();
+    let mut body = frozen(
+        &setup.plan,
+        setup.target(),
+        &setup.current.channel.lock().unwrap(),
+        setup.port.input_size,
+    );
+    body.execution_binding = Some(
+        crate::turns::execution_receipt::ExecutionCommandBinding::for_target(
+            &setup.plan,
+            setup.target(),
+        ),
+    );
+    assert_eq!(
+        setup
+            .journal()
+            .freeze(&mut lease, &setup.plan, setup.target(), &body)
+            .await,
+        Err(ExecutionError::Invalid)
+    );
+    assert_eq!(lease.state.phase, Phase::Pending);
+    assert!(lease.state.body.is_none());
+    body.execution_binding = None;
+    setup
+        .journal()
+        .freeze(&mut lease, &setup.plan, setup.target(), &body)
+        .await
+        .unwrap();
+    let retained = setup.journal().body(&lease).await.unwrap();
+    assert!(retained.execution_binding.is_none());
+    assert_eq!(retained.provider_body(), body.provider_body());
+}
+
+#[tokio::test]
 async fn concurrent_claims_and_expired_workers_are_fenced() {
     let setup = Setup::new(supported()).await;
     let (first, second) = tokio::join!(
