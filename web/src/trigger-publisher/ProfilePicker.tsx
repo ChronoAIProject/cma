@@ -2,7 +2,8 @@ import { Picker } from '../ui/Picker';
 import { Presence } from '../ui/Presence';
 import { FormField } from '../ui/forms/FormField';
 import { fieldState } from '../ui/forms/fieldBinding';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { usePublisherPages } from '../data/publisherReads';
 import type { ProfileKind, ProfileReference } from '@cma/client';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
@@ -30,76 +31,28 @@ export function ProfilePicker({
   const [source, setSource] = useState<'own' | 'public' | 'sandbox'>(
     kind === 'workspace' && references.length > 0 ? 'sandbox' : 'own',
   );
-  const [choices, setChoices] = useState<readonly PublisherProfileChoice[]>([]);
-  const [next, setNext] = useState<string>();
-  const [loading, setLoading] = useState(true);
-  const [loadedKey, setLoadedKey] = useState('');
-  const [failure, setFailure] = useState<string>();
   const [reload, setReload] = useState(0);
-  const pagination = useRef<AbortController | undefined>(undefined);
   const selectedSource = source === 'sandbox' && references.length === 0 ? 'own' : source;
-  const referencesKey = JSON.stringify(references);
-  const requestKey = `${selectedSource}:${referencesKey}:${String(reload)}`;
-  const busy = loading || loadedKey !== requestKey;
-  useEffect(() => {
-    const request = new AbortController();
-    const read = async () => {
-      if (selectedSource === 'sandbox') {
-        const refs = JSON.parse(referencesKey) as readonly ProfileReference[];
-        const items = await Promise.all(
-          refs.map((reference) => client.readProfile(kind, reference, { signal: request.signal })),
-        );
-        return { items, next: undefined };
-      }
-      return client.listProfiles(kind, selectedSource, { signal: request.signal });
-    };
-    void read()
-      .then((page) => {
-        if (request.signal.aborted) return;
-        setChoices(page.items);
-        setNext(page.next);
-        setLoading(false);
-        setLoadedKey(requestKey);
-        setFailure(undefined);
-      })
-      .catch(() => {
-        if (!request.signal.aborted) {
-          setFailure('Profile choices could not be loaded.');
-          setLoading(false);
-          setLoadedKey(requestKey);
-        }
-      });
-    return () => {
-      request.abort();
-      pagination.current?.abort();
-    };
-  }, [client, kind, selectedSource, referencesKey, requestKey]);
-  const loadMore = async () => {
-    if (next === undefined || selectedSource === 'sandbox' || loading) return;
-    const cursor = next;
-    const request = new AbortController();
-    pagination.current = request;
-    setLoading(true);
-    try {
-      const page = await client.listProfiles(kind, selectedSource, {
-        cursor,
-        signal: request.signal,
-      });
-      if (request.signal.aborted) return;
-      if (page.next === cursor) throw new Error('Pagination did not advance.');
-      setChoices((current) => [
-        ...current,
-        ...page.items.filter(
-          (item) => !current.some((old) => old.id === item.id && old.revision === item.revision),
+  const profilePages = usePublisherPages(
+    client,
+    ['profile-choices', kind, selectedSource, JSON.stringify(references), reload],
+    async (cursor, signal) => {
+      if (selectedSource !== 'sandbox')
+        return client.listProfiles(kind, selectedSource, { cursor, signal });
+      return {
+        items: await Promise.all(
+          references.map((reference) => client.readProfile(kind, reference, { signal })),
         ),
-      ]);
-      setNext(page.next);
-    } catch {
-      if (!request.signal.aborted) setFailure('More profile choices could not be loaded.');
-    } finally {
-      if (!request.signal.aborted) setLoading(false);
-    }
-  };
+      };
+    },
+    (item) => JSON.stringify([item.id, item.revision]),
+  );
+  const { items: choices, loading } = profilePages;
+  const failure = profilePages.failedMore
+    ? 'More profile choices could not be loaded.'
+    : profilePages.failed
+      ? 'Profile choices could not be loaded.'
+      : undefined;
   const id = `publisher-${kind}`;
   const current = value === undefined ? '' : `${value.id}:${String(value.revision)}`;
   return (
@@ -130,8 +83,8 @@ export function ProfilePicker({
               </div>
             )}
           </Presence>
-          {next === undefined ? null : (
-            <Button disabled={disabled || loading} onClick={() => void loadMore()}>
+          {!profilePages.hasMore ? null : (
+            <Button disabled={disabled || loading} onClick={() => void profilePages.more()}>
               Load more
             </Button>
           )}
@@ -145,11 +98,7 @@ export function ProfilePicker({
               label={`${kind} profile source`}
               value={selectedSource}
               disabled={disabled}
-              onChange={(choice) => {
-                setSource(choice as typeof source);
-                setChoices([]);
-                setNext(undefined);
-              }}
+              onChange={(choice) => setSource(choice as typeof source)}
               options={[
                 ...(kind === 'workspace' && references.length > 0
                   ? [{ value: 'sandbox', label: 'From Sandbox profile' }]
@@ -161,7 +110,7 @@ export function ProfilePicker({
             <Picker
               field={binding}
               value={current}
-              disabled={disabled || busy}
+              disabled={disabled || loading}
               onChange={(choice) => {
                 const chosen = choices.find(
                   (item) => `${item.id}:${String(item.revision)}` === choice,
@@ -172,7 +121,7 @@ export function ProfilePicker({
               options={[
                 {
                   value: '',
-                  label: busy ? 'Loading profiles' : 'Choose a published revision',
+                  label: loading ? 'Loading profiles' : 'Choose a published revision',
                   unavailable: 'Choose a published revision below.',
                 },
                 ...(value !== undefined &&
