@@ -3,9 +3,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use layer2_core::agent_ownership::WorkScope;
+use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore, SandboxStoreError,
+};
+use layer3_adapter::{
+    AdapterCapabilities, HomeVolumeRequest, HomeVolumeStore, ResourceReading, RuntimeHandle,
+    RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
 };
 use mongodb::bson::{self, doc, Document};
 
@@ -21,6 +26,52 @@ use crate::sandbox::worker_tests::harness::{
     fenced_mongo::{Fixture, LeaseTiming},
     Harness,
 };
+use crate::store::{DefaultProfileSpec, MongoProfileStore};
+
+struct AllocationCounter {
+    adapter: Arc<dyn SandboxAdapter>,
+    calls: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl SandboxAdapter for AllocationCounter {
+    fn capabilities(&self) -> AdapterCapabilities {
+        self.adapter.capabilities()
+    }
+
+    fn home_volumes(&self) -> Option<&dyn HomeVolumeStore> {
+        self.adapter.home_volumes()
+    }
+
+    async fn reserve_home_request(
+        &self,
+        runtime: &RuntimeProvisionRequest,
+        home: &HomeVolumeRequest,
+    ) -> layer3_adapter::Result<HomeVolumeRequest> {
+        self.adapter.reserve_home_request(runtime, home).await
+    }
+
+    async fn provision(&self, spec: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.adapter.provision(spec).await
+    }
+
+    async fn provision_runtime(
+        &self,
+        request: &RuntimeProvisionRequest,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.adapter.provision_runtime(request).await
+    }
+
+    async fn resources(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
+        self.adapter.resources(handle).await
+    }
+
+    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        self.adapter.teardown(handle).await
+    }
+}
 
 #[derive(Clone, Default)]
 struct NoReceiver(Arc<AtomicUsize>);
@@ -78,6 +129,28 @@ pub(in crate::sandbox::worker_tests) async fn assert_expired_cold_create_uses_ex
         let id = sandbox.id.clone();
         let shard = layer2_core::sandbox_shard_id(id.as_str());
         let store = Arc::new(fixture.store.clone());
+        let profiles = MongoProfileStore::open(&fixture.client, &fixture.rows.namespace().db)
+            .await
+            .unwrap();
+        profiles
+            .seed_default_profiles(
+                &DefaultProfileSpec {
+                    cpu_millis: 1_000,
+                    memory_mib: 1_024,
+                    agent_model: "fixture-model".into(),
+                    agent_effort: ThinkingEffort::High,
+                },
+                ProfileCapacityBounds {
+                    min_cpu_millis: 100,
+                    max_cpu_millis: 8_000,
+                    min_memory_mib: 128,
+                    max_memory_mib: 16_384,
+                },
+                &[],
+            )
+            .await
+            .unwrap();
+        store.install_sandbox_admission_routing_fixture().unwrap();
         store
             .admit_sandbox(
                 SandboxAdmission::new(
@@ -135,10 +208,14 @@ pub(in crate::sandbox::worker_tests) async fn assert_expired_cold_create_uses_ex
         let member = &fixture.ctx.lease.owner_member;
         let (_, dispatch) = routing(&fixture, member);
         let custody = Arc::new(store.create_credential_custody_fixture().await);
+        let adapter = Arc::new(AllocationCounter {
+            adapter: harness.adapter.clone(),
+            calls: AtomicUsize::new(0),
+        });
         let worker = SandboxWorker::new(
             harness.worker_dependencies(
                 store.clone(),
-                harness.adapter.clone(),
+                adapter.clone(),
                 harness.credentials.clone(),
             ),
             SandboxWorkerConfig::new(
@@ -160,7 +237,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_expired_cold_create_uses_ex
                     credential_store: custody.clone(),
                     image_update: NativeImageUpdate::new(
                         store.clone(),
-                        harness.adapter.clone(),
+                        adapter.clone(),
                         Arc::new(NoopFundingAdapter),
                         harness.credentials.clone(),
                         custody,
@@ -185,6 +262,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_expired_cold_create_uses_ex
         );
         let row = sandbox_row(&fixture).await;
         assert_eq!(receiver.calls(), usize::from(dispatched), "{scenario:?}");
+        assert_eq!(adapter.calls.load(Ordering::Relaxed), 0, "{scenario:?}");
         assert!(harness.backend.requests().await.is_empty(), "{scenario:?}");
         assert_eq!(row.get_str("op_rollback_cause").unwrap(), "deadline");
         let lease = fixture.read_lease().await;
