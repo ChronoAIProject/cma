@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../api-client/cancellation';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
@@ -76,7 +77,7 @@ export function ConnectAssistant({
 
   useEffect(() => {
     if (handoff === undefined) return;
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     pollController.current = controller;
     const immediate = verifyRequested.current;
     verifyRequested.current = false;

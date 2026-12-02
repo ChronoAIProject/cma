@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { MeasuredChart } from './MeasuredChart';
 import { useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis } from 'recharts';
@@ -103,11 +104,11 @@ export function MetricChart({
           </LineChart>
         </MeasuredChart>
       ) : (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           {series.lines.length
             ? 'No measured samples in this range.'
             : 'No Sandboxes in this selection.'}
-        </p>
+        </AsyncStatus>
       )}
       {capacity != null && (
         <p>

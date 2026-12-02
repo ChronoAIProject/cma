@@ -35,6 +35,7 @@ type RouteErrorProps = {
   readonly children: ReactNode;
   readonly routeKey: string;
   readonly onRetry: () => void;
+  readonly visible: boolean;
 };
 
 type RouteErrorState = {
@@ -72,6 +73,7 @@ class RouteRenderError extends Component<RouteErrorProps, RouteErrorState> {
     if (!this.state.failure) {
       return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>;
     }
+    if (!this.props.visible) return null;
     const reload = this.state.failure === 'module';
     return (
       <section className="console__empty" data-route-error>
@@ -186,6 +188,37 @@ function RouteArrival({
   return <template ref={marker} />;
 }
 
+export function RouteContentBoundary({
+  resetKey,
+  fallback,
+  onRetry,
+  visible = true,
+  children,
+}: {
+  readonly resetKey: string;
+  readonly fallback: ReactNode;
+  readonly onRetry?: () => void;
+  readonly visible?: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <RouteQueryReset>
+      {({ reset }) => (
+        <RouteRenderError
+          routeKey={resetKey}
+          visible={visible}
+          onRetry={() => {
+            reset();
+            onRetry?.();
+          }}
+        >
+          <Suspense fallback={fallback}>{children}</Suspense>
+        </RouteRenderError>
+      )}
+    </RouteQueryReset>
+  );
+}
+
 export function RouteBoundary({
   route,
   children,
@@ -215,24 +248,14 @@ export function RouteBoundary({
 
   return (
     <>
-      <RouteQueryReset>
-        {({ reset }) => (
-          <RouteRenderError
-            routeKey={routeKey}
-            onRetry={() => {
-              reset();
-              setAttempt((count) => count + 1);
-            }}
-          >
-            <Suspense fallback={fallback ?? <RouteLoading label={routeLoadingLabel(route)} />}>
-              <DocumentTitleScope visible={!navigation || !managesTitle}>
-                {children}
-              </DocumentTitleScope>
-              <template ref={ready} />
-            </Suspense>
-          </RouteRenderError>
-        )}
-      </RouteQueryReset>
+      <RouteContentBoundary
+        resetKey={routeKey}
+        fallback={fallback ?? <RouteLoading label={routeLoadingLabel(route)} />}
+        onRetry={() => setAttempt((count) => count + 1)}
+      >
+        <DocumentTitleScope visible={!navigation || !managesTitle}>{children}</DocumentTitleScope>
+        <template ref={ready} />
+      </RouteContentBoundary>
       <RouteArrival
         active={active}
         attempt={attempt}

@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useMemo, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { AgentPreferencesView, UpdateAgentPreferences } from '../api/client';
@@ -125,7 +126,11 @@ function PreferencesForm({
       }
     >
       <div className="agent-preferences">
-        {!preferences && !editor.failure ? <p role="status">Loading preferences…</p> : null}
+        {!preferences && !editor.failure ? (
+          <AsyncStatus as="p" live="polite">
+            Loading preferences…
+          </AsyncStatus>
+        ) : null}
         {preferences ? (
           <label>
             <span>{mode === 'rename' ? 'Agent name' : 'System prompt'}</span>
@@ -166,20 +171,28 @@ function PreferencesForm({
                   : 'Your updated instructions apply to subsequent turns in this Agent.'}
           </p>
         ) : null}
-        {editor.confirmed ? <p role="status">The changes are applied to this Agent.</p> : null}
+        {editor.confirmed ? (
+          <AsyncStatus as="p" live="polite">
+            The changes are applied to this Agent.
+          </AsyncStatus>
+        ) : null}
         {showIntent ? (
-          <p role="status">
+          <AsyncStatus as="p" live="polite">
             {intent?.phase === 'reenter'
               ? 'Re-enter the exact original system prompt to check the pending change.'
               : unconfirmedSettingsWarning(viewerId)}
-          </p>
+          </AsyncStatus>
         ) : null}
         {confirmClose ? (
           <p role="alert">
             Discard the local edits and retry details? This does not cancel a server update.
           </p>
         ) : null}
-        {editor.waiting ? <p role="status">Waiting before another request is allowed.</p> : null}
+        {editor.waiting ? (
+          <AsyncStatus as="p" live="polite">
+            Waiting before another request is allowed.
+          </AsyncStatus>
+        ) : null}
         {editor.failure ? (
           <Alert
             tone="error"

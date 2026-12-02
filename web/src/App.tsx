@@ -1,6 +1,6 @@
 import { focusTarget } from './ui/focus';
-import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { Console } from './Console';
+import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
 import { BrandLoading } from './landing/LandingCharacter';
 import { ShellLoading } from './ui/Skeleton';
@@ -9,9 +9,9 @@ import { legalTermsOf, type LegalTerms } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
 import { ConsentDocuments } from './auth/ConsentDocuments';
 import { lazyRoute } from './routing/lazyRoute';
-import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
+import { RouteBoundary, RouteContentBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
-import { parseRoute, routePath, useAppRouter } from './routing/routes';
+import { isBotRoute, parseRoute, routePath, useAppRouter } from './routing/routes';
 import './styles/tokens.css';
 import './styles/design-platform.css';
 import './styles/effects-typography.css';
@@ -40,8 +40,6 @@ const PublicJourney = lazyRoute(() =>
 );
 
 import type { AppRouter, AppRoute } from './routing/routes';
-import { EventGatewayPortal } from './services/EventGatewayPortal';
-import { isBotRoute } from './BotManagement';
 import { ServiceBody } from './services/ServiceBody';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { PortalFrame } from './shell/PortalFrame';
@@ -50,6 +48,11 @@ import { QueryIdentityProvider } from './data/QueryIdentityProvider';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
 const QueryDevtools = import.meta.env.DEV ? lazy(() => import('./data/QueryDevtools')) : null;
+const EventGatewayPortal = lazyRoute(() =>
+  import('./services/EventGatewayPortal').then((module) => ({
+    default: module.EventGatewayPortal,
+  })),
+);
 
 export function App() {
   const browserRouter = useAppRouter();
@@ -201,6 +204,7 @@ function AppContent({
     service ? router.route : { kind: 'event_gateway' },
   );
   if (service && lastGatewayRoute !== router.route) setLastGatewayRoute(router.route);
+  const gatewayRoute = service ? router.route : lastGatewayRoute;
   const [visitedGateway, setVisitedGateway] = useState(service !== undefined);
   if (service && !visitedGateway) setVisitedGateway(true);
   const home = router.route.kind === 'home';
@@ -282,13 +286,25 @@ function AppContent({
             </main>
           </ServiceBody>
         ) : (
-          <EventGatewayPortal
-            key={`event-gateway:${portalOwner.generation}`}
+          <RouteContentBoundary
+            resetKey={routePath(gatewayRoute)}
             visible={service === 'event-gateway'}
-            route={service ? router.route : lastGatewayRoute}
-            onNavigate={navigateService}
-            {...sidebar}
-          />
+            fallback={
+              <ServiceBody visible={service === 'event-gateway'}>
+                <main className="service-page" data-layout="workspace">
+                  <ShellLoading label="Loading Event Gateway" />
+                </main>
+              </ServiceBody>
+            }
+          >
+            <EventGatewayPortal
+              key={`event-gateway:${portalOwner.generation}`}
+              visible={service === 'event-gateway'}
+              route={gatewayRoute}
+              onNavigate={navigateService}
+              {...sidebar}
+            />
+          </RouteContentBoundary>
         )
       ) : null}
     </div>

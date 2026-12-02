@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useEffect, useState } from 'react';
 import type { UsageFilterOptionsQuery } from '@cma/client';
 import { Button } from '../../ui/Button';
@@ -117,20 +118,26 @@ export function FilterOptionPicker({
         }
         footer={
           <div className="usage-option-footer">
-            {waiting && <p role="status">Loading {label.toLowerCase()} choices…</p>}
+            {waiting && (
+              <AsyncStatus as="p" live="polite">
+                Loading {label.toLowerCase()} choices…
+              </AsyncStatus>
+            )}
             <MetricsNotice
               failure={failure || undefined}
               onRetry={retry}
               retryLabel="Retry choices"
             />
             {!waiting && !failure && options.length === 0 && (
-              <p role="status">No matching {label.toLowerCase()} choices.</p>
+              <AsyncStatus as="p" live="polite">
+                No matching {label.toLowerCase()} choices.
+              </AsyncStatus>
             )}
             {value && !current && !selected.loading && !selected.error && (
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 The selected {label.toLowerCase()} is no longer available. Clear it or choose
                 another.
-              </p>
+              </AsyncStatus>
             )}
             <div className="usage-option-pages">
               <Button

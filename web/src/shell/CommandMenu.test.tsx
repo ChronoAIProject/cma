@@ -2,7 +2,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { CommandMenu, filterCommands, useCommandShortcut, type Command } from './CommandMenu';
+import { CommandMenu, filterCommands, type Command } from './CommandMenu';
+import { useCommandShortcut } from './useCommandShortcut';
 
 function commands(run = vi.fn()): Command[] {
   return [

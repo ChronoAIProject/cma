@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { browserPreference } from './browserPreference';
+import { tabStorage } from './persisted';
 
 type View = 'agent' | 'sandbox';
 type Statuses = Readonly<Record<View, string>>;
@@ -57,7 +58,7 @@ function storageKey(viewerId: string, scope: string) {
 function read(key: string, scope: string, valid: IsStatus): SavedFilters {
   let raw: string | null;
   try {
-    raw = sessionStorage.getItem(key);
+    raw = tabStorage().getItem(key);
   } catch {
     return { statuses: defaults, unavailable: true };
   }
@@ -88,8 +89,8 @@ function read(key: string, scope: string, valid: IsStatus): SavedFilters {
 
 function save(key: string, statuses: Statuses): SavedFilters {
   try {
-    if (statuses.agent === 'all' && statuses.sandbox === 'all') sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, JSON.stringify(statuses));
+    if (statuses.agent === 'all' && statuses.sandbox === 'all') tabStorage().removeItem(key);
+    else tabStorage().setItem(key, JSON.stringify(statuses));
     return { statuses, unavailable: false };
   } catch {
     return { statuses, unavailable: true };

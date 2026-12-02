@@ -193,23 +193,3 @@ function CommandList({
     />
   );
 }
-
-/**
- * ⌘K on Apple keyboards, Ctrl+K elsewhere, toggles the menu from anywhere.
- *
- * Skipped while an input method is composing, where the same chord can belong
- * to the composition rather than to the page.
- */
-export function useCommandShortcut(toggle: () => void, enabled = true) {
-  useEffect(() => {
-    if (!enabled) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.isComposing || event.altKey || event.shiftKey) return;
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
-      event.preventDefault();
-      toggle();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggle, enabled]);
-}
