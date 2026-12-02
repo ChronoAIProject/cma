@@ -1,7 +1,6 @@
 //! Only the exact claimed lifecycle may adopt its reserved identities/session.
 use super::{document, model::Record, unavailable};
 use crate::sandbox::worker::native_create::{CreateStartup, PreparedCreateLineage};
-use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
@@ -13,8 +12,13 @@ use layer2_core::sandbox::{
 };
 use mongodb::{bson::doc, ClientSession};
 
+#[path = "adoption_claim.rs"]
+mod claim;
 #[path = "adoption_publication.rs"]
 mod publication;
+
+pub(super) use claim::claimed_transaction;
+use claim::claimed_with_workspace_fence;
 
 impl MongoSandboxStore {
     #[cfg(test)]
@@ -225,50 +229,6 @@ pub(super) async fn claimed(
     claimed_transaction(store, sandbox, session)
         .await
         .map_err(|error| error.into_store_error(unavailable))
-}
-
-pub(super) async fn claimed_transaction(
-    store: &MongoSandboxStore,
-    sandbox: &Sandbox,
-    session: &mut ClientSession,
-) -> Result<Option<Record>, HelperError> {
-    Ok(claimed_with_workspace_fence(store, sandbox, session)
-        .await?
-        .map(|(record, _)| record))
-}
-
-async fn claimed_with_workspace_fence(
-    store: &MongoSandboxStore,
-    sandbox: &Sandbox,
-    session: &mut ClientSession,
-) -> Result<Option<(Record, Option<u64>)>, HelperError> {
-    let Some(value) = store
-        .native_prepared
-        .find_one(doc! {"_id":sandbox.id.as_str(),"state":"claimed"})
-        .session(session)
-        .await
-        .map_err(HelperError::Driver)?
-    else {
-        return Ok(None);
-    };
-    let (record, proof) = super::read_with_workspace_proof(&value)?;
-    let owned = record
-        .ownership
-        .as_ref()
-        .ok_or_else(|| super::model::corrupt("claimed ownership missing"))?;
-    if sandbox.origin
-        != (SandboxOrigin::Lifecycle {
-            operation_id: owned.operation_id.clone(),
-        })
-        || sandbox.owner != owned.owner
-        || sandbox.profile != owned.sandbox
-        || !same_runtime(&record, sandbox)
-        || sandbox.lifecycle.home.as_ref() != record.payload.home.as_ref()
-    {
-        return Ok(None);
-    }
-    let workspace_fence = proof.and_then(|proof| proof.initialization_fence());
-    Ok(Some((record, workspace_fence)))
 }
 
 pub(super) fn same_runtime(record: &Record, sandbox: &Sandbox) -> bool {

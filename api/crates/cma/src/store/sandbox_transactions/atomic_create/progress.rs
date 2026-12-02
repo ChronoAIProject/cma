@@ -347,15 +347,6 @@ pub(in crate::store) fn matches_prepared_workspace(
         && lease.phase == OpExecPhase::Executing
 }
 
-pub(in crate::store) fn prepared_workspace_predecessor(ctx: &OperationContext) -> u64 {
-    // Current admissions put the warm bound in the initial parent fence minus one.
-    // Reserve child fence 1 for the historical admission that also starts at 1.
-    match ctx.lease.originating_fence() {
-        1 => 1,
-        fence => fence.saturating_sub(1).max(2),
-    }
-}
-
 pub(in crate::store) fn matches_prepared_agent(
     agent: &layer2_core::sandbox::Agent,
     lease: &ActiveOpLease,
