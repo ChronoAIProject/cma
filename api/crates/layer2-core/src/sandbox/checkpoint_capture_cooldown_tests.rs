@@ -100,16 +100,11 @@ fn writer_resume_completion_survives_restart_and_online_capture_stays_closed() {
         serde_json::from_value(serde_json::to_value(&recovered).unwrap()).unwrap();
     assert_eq!(restored, recovered);
     for at in [RELEASED, BEFORE, "invalid"] {
-        let mut next = restored.clone();
-        assert!(!sandbox_checkpoint_due(&next, at));
-        assert!(next.begin_checkpoint_capture(at.into()).is_err());
-        assert_eq!(next, restored);
+        assert!(!sandbox_checkpoint_due(&restored, at));
     }
     assert!(sandbox_checkpoint_due(&restored, BOUNDARY));
-    let mut next = restored.clone();
     assert!(restored.checkpoint_capture_cooldown_elapsed(BOUNDARY));
-    assert!(next.begin_checkpoint_capture(BOUNDARY.into()).is_err());
-    assert_eq!(next, restored);
+    assert!(restored.lifecycle.checkpoint_capture.is_none());
 }
 
 #[test]
@@ -120,10 +115,9 @@ fn legacy_without_a_completed_capture_does_not_invent_a_cooldown() {
     assert!(encoded["lifecycle"]
         .get("checkpoint_capture_completed_at")
         .is_none());
-    let mut restored: Sandbox = serde_json::from_value(encoded).unwrap();
+    let restored: Sandbox = serde_json::from_value(encoded).unwrap();
     assert!(sandbox_checkpoint_due(&restored, NOW));
     assert!(restored.checkpoint_capture_cooldown_elapsed(NOW));
-    assert!(restored.begin_checkpoint_capture(NOW.into()).is_err());
     assert!(restored.lifecycle.checkpoint_capture_completed_at.is_none());
 }
 
@@ -378,7 +372,7 @@ mod lease_and_retry {
                 .unwrap();
             match change {
                 0 => capture.phase = SandboxCheckpointCapturePhase::ResumeWriters,
-                1 => capture.capture_id = "b".repeat(64),
+                1 => capture.authority.writer_resume_token = Some("b".repeat(64)),
                 _ => capture.work.attempts += 1,
             }
             assert!(store.commit_sandbox_lifecycle(invalid).await.is_err());
@@ -399,13 +393,13 @@ mod lease_and_retry {
                 .checkpoint_capture
                 .as_ref()
                 .unwrap()
-                .capture_id,
+                .authority,
             claimed
                 .lifecycle
                 .checkpoint_capture
                 .as_ref()
                 .unwrap()
-                .capture_id
+                .authority
         );
         assert_eq!(
             renewed

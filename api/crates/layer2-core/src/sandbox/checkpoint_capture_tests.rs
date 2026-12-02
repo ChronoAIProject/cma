@@ -6,11 +6,10 @@ use crate::sandbox::store::{
     checkpoint_capture::{
         profile_agents_pending, validate_checkpoint_capture_quiet, validate_checkpoint_capture_work,
     },
-    validate_checkpoint_mutation, AgentLogStore, AgentStore, AgentWorkerStore,
-    SandboxCheckpointAgentGuard, SandboxCheckpointMutation, SandboxLifecycleAgentScope,
-    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
-    SandboxStoreError, SandboxTransaction, SandboxTransactionStore, SandboxWorkerStore,
-    WorkspaceStore,
+    AgentLogStore, AgentStore, AgentWorkerStore, SandboxCheckpointAgentGuard,
+    SandboxCheckpointMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
+    SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore, SandboxStoreError,
+    SandboxTransaction, SandboxTransactionStore, SandboxWorkerStore, WorkspaceStore,
 };
 use crate::sandbox::*;
 
@@ -25,12 +24,12 @@ fn historical_checkpoint_and_credential_work_survive_until_exact_writer_resume()
     let work = value.work.clone();
     value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
     seed_historical_capture(&mut value, NOW);
-    let capture_id = value
+    let authority = value
         .lifecycle
         .checkpoint_capture
         .as_ref()
         .unwrap()
-        .capture_id
+        .authority
         .clone();
     claim(&mut value);
     let claimed = value.clone();
@@ -38,35 +37,9 @@ fn historical_checkpoint_and_credential_work_survive_until_exact_writer_resume()
         .complete_checkpoint_writer_resume(HOLDER, fence(&value), LATER.into())
         .is_err());
     assert_eq!(value, claimed);
-    assert!(value
-        .publish_captured_checkpoint(checkpoint(2, LATER), HOLDER, fence(&value), LATER.into())
-        .is_err());
-    assert_eq!(value, claimed);
     value
         .require_checkpoint_writer_resume(HOLDER, fence(&value), LATER.into())
         .unwrap();
-    let mut forged = value.clone();
-    let replacement = checkpoint(2, LATER);
-    forged
-        .lifecycle
-        .checkpoints
-        .publish(replacement.clone())
-        .unwrap();
-    let writer = agent("agt_a", "conversation-a", 0);
-    let publication = SandboxCheckpointMutation {
-        guard: SandboxMutationGuard::capture(&claimed),
-        agents: vec![SandboxCheckpointAgentGuard::capture(&writer)],
-        nonblocking: false,
-        checkpoint: replacement,
-        sandbox: forged,
-        appended_at: LATER.into(),
-    };
-    assert_eq!(
-        validate_checkpoint_mutation(&claimed, &[(writer, 0)], &publication),
-        Err(SandboxStoreError::InvalidTransaction(
-            "checkpoint publication changed unrelated sandbox state"
-        ))
-    );
     assert_eq!(value.work, work);
     assert_eq!(
         value.lifecycle.checkpoint_capture.as_ref().unwrap().phase,
@@ -78,8 +51,8 @@ fn historical_checkpoint_and_credential_work_survive_until_exact_writer_resume()
             .checkpoint_capture
             .as_ref()
             .unwrap()
-            .capture_id,
-        capture_id
+            .authority,
+        authority
     );
     assert_eq!(
         value.lifecycle.checkpoints.latest.as_ref().unwrap().epoch,
@@ -208,6 +181,31 @@ async fn existing_debt_resumes_atomically_and_generic_writes_cannot_erase_it() {
     resumed
         .require_checkpoint_writer_resume(HOLDER, fence(&claimed), LATER.into())
         .unwrap();
+    let mut writer = agent("agt_a", "conversation-a", 0);
+    writer.revision = 1;
+    store.create_agent(writer.clone()).await.unwrap();
+    let checkpoint = checkpoint(1, LATER);
+    let mut forged = resumed.clone();
+    forged
+        .lifecycle
+        .checkpoints
+        .publish(checkpoint.clone())
+        .unwrap();
+    let publication = SandboxCheckpointMutation {
+        guard: SandboxMutationGuard::capture(&claimed),
+        agents: vec![SandboxCheckpointAgentGuard::capture(&writer)],
+        nonblocking: false,
+        checkpoint,
+        sandbox: forged,
+        appended_at: LATER.into(),
+    };
+    assert!(store.publish_sandbox_checkpoint(publication).await.is_err());
+    assert_eq!(
+        store.get_sandbox(&claimed.id).await.unwrap(),
+        Some(claimed.clone())
+    );
+    assert_eq!(store.get_agent(&writer.id).await.unwrap(), Some(writer));
+
     let resume = mutation(&claimed, resumed.clone());
     store
         .commit_sandbox_lifecycle(resume.clone())
@@ -255,8 +253,6 @@ async fn online_capture_refuses_missing_log_evidence_and_leaves_no_debt() {
     );
     store.create_agent(writer).await.unwrap();
     let mut next = current.clone();
-    assert!(next.begin_checkpoint_capture(LATER.into()).is_err());
-    assert_eq!(next, current);
     seed_historical_capture(&mut next, LATER);
     assert_eq!(
         store

@@ -1,11 +1,9 @@
 //! Durable writer-hold debt for checkpoints that leave a Sandbox running.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-use super::{
-    RuntimeBinding, Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxModelError,
-    SandboxStatus, SandboxWorkLease,
-};
+use super::{RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus, SandboxWorkLease};
 
 const PERIODIC_CHECKPOINT_COOLDOWN_SECONDS: u64 = 120;
 
@@ -19,13 +17,38 @@ pub enum SandboxCheckpointCapturePhase {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxCheckpointCapture {
-    /// Stable writer-release identity across renewal, retry and takeover.
-    pub capture_id: String,
-    pub started_at: String,
+    pub authority: CheckpointCaptureAuthority,
     pub runtime: RuntimeBinding,
     pub checkpoint_epoch: u64,
     pub phase: SandboxCheckpointCapturePhase,
     pub work: CheckpointCaptureWork,
+}
+
+/// Persisted identity for releasing a predecessor writer hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckpointCaptureAuthority {
+    pub operation_id: String,
+    pub generation: u64,
+    pub requested_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_resume_token: Option<String>,
+    #[serde(default)]
+    pub writer_resume_generation: u64,
+}
+
+impl CheckpointCaptureAuthority {
+    fn expected_writer_resume_token(&self) -> String {
+        let identity = if self.writer_resume_generation == 0 {
+            self.operation_id.clone()
+        } else {
+            format!(
+                "{}:writer-hold:{}",
+                self.operation_id, self.writer_resume_generation
+            )
+        };
+        format!("{:x}", Sha256::digest(identity.as_bytes()))
+    }
 }
 
 /// Scheduling for a capture is carried by the capture record itself.
@@ -127,11 +150,6 @@ impl Sandbox {
         Ok(())
     }
 
-    /// Online capture admission is retired. Stored writer debt can still be settled.
-    pub fn begin_checkpoint_capture(&mut self, _at: String) -> Result<(), SandboxModelError> {
-        Err(invalid_capture())
-    }
-
     pub fn claim_checkpoint_capture(
         &mut self,
         holder: String,
@@ -180,17 +198,6 @@ impl Sandbox {
         self.publish_capture_change(next, at)
     }
 
-    /// Online checkpoint publication is retired with live capture.
-    pub fn publish_captured_checkpoint(
-        &mut self,
-        _checkpoint: SandboxCheckpointRef,
-        _holder: &str,
-        _fence: u64,
-        _at: String,
-    ) -> Result<SandboxCheckpointPublication, SandboxModelError> {
-        Err(invalid_capture())
-    }
-
     /// Persist the abort/release phase before sending the writer-resume request.
     pub fn require_checkpoint_writer_resume(
         &mut self,
@@ -214,7 +221,7 @@ impl Sandbox {
         let completed = crate::seconds_from_rfc3339(&at).ok_or_else(invalid_capture)?;
         if capture.phase != SandboxCheckpointCapturePhase::ResumeWriters
             || crate::seconds_from_rfc3339(&self.updated_at).is_none_or(|latest| completed < latest)
-            || crate::seconds_from_rfc3339(&capture.started_at)
+            || crate::seconds_from_rfc3339(&capture.authority.requested_at)
                 .is_none_or(|requested| completed < requested)
             || self
                 .lifecycle
@@ -256,12 +263,18 @@ impl Sandbox {
         let Some(capture) = self.lifecycle.checkpoint_capture.as_ref() else {
             return Ok(());
         };
-        if capture.capture_id.len() != 64
-            || !capture
-                .capture_id
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || crate::seconds_from_rfc3339(&capture.started_at).is_none()
+        let authority = &capture.authority;
+        let token = authority.expected_writer_resume_token();
+        if authority.operation_id
+            != format!(
+                "sandbox-lifecycle-v1:{}:{}",
+                self.id.as_str(),
+                authority.generation
+            )
+            || authority.generation == 0
+            || authority.generation >= self.lifecycle.next_authority
+            || authority.writer_resume_token.as_deref() != Some(token.as_str())
+            || crate::seconds_from_rfc3339(&authority.requested_at).is_none()
             || capture.checkpoint_epoch == 0
             || self.runtime.as_ref() != Some(&capture.runtime)
             || !matches!(
@@ -349,9 +362,18 @@ const fn invalid_capture() -> SandboxModelError {
 /// Reconstruct a row written before online capture admission was retired.
 pub(super) fn seed_historical_capture(value: &mut Sandbox, at: &str) {
     assert!(value.lifecycle.checkpoint_capture.is_none());
+    let generation = value.lifecycle.next_authority;
+    let mut authority = CheckpointCaptureAuthority {
+        operation_id: format!("sandbox-lifecycle-v1:{}:{generation}", value.id.as_str()),
+        generation,
+        requested_at: at.into(),
+        writer_resume_token: None,
+        writer_resume_generation: 0,
+    };
+    authority.writer_resume_token = Some(authority.expected_writer_resume_token());
+    value.lifecycle.next_authority = generation.checked_add(1).unwrap();
     value.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
-        capture_id: "a".repeat(64),
-        started_at: at.into(),
+        authority,
         runtime: value.runtime.clone().unwrap(),
         checkpoint_epoch: value.next_checkpoint_epoch().unwrap(),
         phase: SandboxCheckpointCapturePhase::Capture,
@@ -374,3 +396,7 @@ mod tests;
 #[cfg(test)]
 #[path = "checkpoint_capture_cooldown_tests.rs"]
 mod cooldown_tests;
+
+#[cfg(test)]
+#[path = "checkpoint_capture_legacy_tests.rs"]
+mod legacy_tests;
