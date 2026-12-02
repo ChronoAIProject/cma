@@ -313,26 +313,36 @@ test('LOCAL unsaved document survives Usage and same-owner session renewal witho
   expect(fixture.writes).toEqual([]);
 });
 
-test('LOCAL unsaved Back restores an older entry without the app history marker', async ({
-  page,
-  baseURL,
-}) => {
-  const fixture = new LocalDocuments();
-  fixture.markdown = '# Saved body';
-  await fixture.route(page, baseURL!);
-  await page.goto('/artifacts');
-  await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
-  await page.evaluate(() => window.history.replaceState({ legacy: 'preserved' }, '', '/artifacts'));
-  await page.getByRole('link', { name: /Product brief/ }).click();
-  await titleOf(page).fill('Legacy history draft');
-  await page.evaluate(() => window.history.back());
-  await expect(confirm(page)).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/artifacts/${documentId}$`));
-  await stay(page);
-  await expect(titleOf(page)).toHaveValue('Legacy history draft');
-  await page.evaluate(() => window.history.back());
-  await leave(page);
-  await expect(page).toHaveURL(/\/artifacts$/);
-  expect(await page.evaluate(() => window.history.state.legacy)).toBe('preserved');
-  expect(fixture.writes).toEqual([]);
-});
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL unsaved Back restores an older entry without the app history marker at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const fixture = new LocalDocuments();
+      fixture.markdown = '# Saved body';
+      await fixture.route(page, baseURL!);
+      await page.goto('/artifacts');
+      await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
+      await page.evaluate(() =>
+        window.history.replaceState({ legacy: 'preserved' }, '', '/artifacts'),
+      );
+      await page.getByRole('link', { name: /Product brief/ }).click();
+      await titleOf(page).fill('Legacy history draft');
+      await page.evaluate(() => window.history.back());
+      await expect(confirm(page)).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/artifacts/${documentId}$`));
+      await stay(page);
+      await expect(titleOf(page)).toHaveValue('Legacy history draft');
+      await page.evaluate(() => window.history.back());
+      await leave(page);
+      await expect(page).toHaveURL(/\/artifacts$/);
+      expect(await page.evaluate(() => window.history.state.legacy)).toBe('preserved');
+      expect(fixture.writes).toEqual([]);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+    });
+  }
+}
