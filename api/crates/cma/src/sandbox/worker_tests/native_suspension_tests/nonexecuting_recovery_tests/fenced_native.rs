@@ -108,7 +108,15 @@ impl FencedNativeFixture {
 
     pub(in crate::sandbox::worker_tests) async fn new_managed(commands: Vec<String>) -> Self {
         let mut fixture = Self::new_with_commands(commands).await;
-        fixture.managed = Some(RoutedCredentialProvider::new(fixture.custody.clone()).await);
+        fixture.managed = Some(
+            RoutedCredentialProvider::with_services(
+                fixture.custody.clone(),
+                ["baseline-model", "chrono-llm-public", "profile-service"]
+                    .map(ServiceId::new)
+                    .to_vec(),
+            )
+            .await,
+        );
         fixture
     }
 
