@@ -131,24 +131,6 @@ impl ProviderHostedBackend {
 
 #[async_trait::async_trait]
 impl HostedBackend for ProviderHostedBackend {
-    async fn challenge_sandbox_owner(
-        &self,
-        handle: &RuntimeHandle,
-        owner: &crate::owner_protocol::SandboxTransportOwner,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
-        self.transport.challenge_sandbox_owner(handle, owner).await
-    }
-
-    async fn confirm_sandbox_owner(
-        &self,
-        handle: &RuntimeHandle,
-        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
-        self.transport
-            .confirm_sandbox_owner(handle, confirmation)
-            .await
-    }
-
     fn desktop_ownership(
         &self,
         _: &RuntimeHandle,
@@ -250,6 +232,14 @@ impl HostedBackend for ProviderHostedBackend {
         let handle = self.await_running(&request, sandbox).await?;
         self.transport.bind_runtime(&handle, &sandbox_id).await?;
         Ok(handle)
+    }
+
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> crate::Result<bool> {
+        Ok(self
+            .inventory()
+            .await?
+            .iter()
+            .any(|runtime| runtime.sandbox_id == sandbox_id))
     }
 
     async fn inventory(&self) -> crate::Result<Vec<RuntimeObservation>> {
