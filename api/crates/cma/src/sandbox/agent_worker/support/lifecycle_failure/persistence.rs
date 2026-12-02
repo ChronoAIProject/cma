@@ -214,6 +214,40 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
         let _ = self.startup_skill_failure.set(failure);
     }
 
+    fn observe_worktree_refusal(&self, refusal: StartupWorktreeRefusal) {
+        let _ = self.worktree_refusal.set(refusal);
+    }
+
+    async fn read_worktree_refusal(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<StartupWorktreeRefusal>, SandboxStoreError> {
+        let mut filter = self.filter(StartupTiming::RollingBack)?;
+        filter.insert(WORKTREE_REFUSAL, doc! {"$exists": true});
+        let row = self
+            .writes
+            .agents
+            .find_one(filter)
+            .projection(doc! {(WORKTREE_REFUSAL): 1})
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(write_unavailable)?;
+        let refusal = row
+            .and_then(|mut row| row.remove(WORKTREE_REFUSAL))
+            .map(mongodb::bson::deserialize_from_bson::<StartupWorktreeRefusal>)
+            .transpose()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if refusal
+            .as_ref()
+            .is_some_and(|refusal| !refusal.matches(context))
+        {
+            return Err(SandboxStoreError::Corrupt(
+                "Agent checkout refusal has the wrong Open identity".into(),
+            ));
+        }
+        Ok(refusal)
+    }
+
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError> {
         self.writes.server_time_ms(self.claim).await
     }
@@ -303,9 +337,10 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
     async fn publish_failed(
         &self,
         context: &OperationContext,
-        proof: QuiescenceProof,
+        proof: StartupRollbackProof,
         cause: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::RollbackConfirmation as _;
         if !proof.matches(context) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Agent rollback proof changed before publication",
@@ -362,7 +397,13 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut marker = doc! {"op_lease.phase": "fencing_rollback", "op_rollback_cause": encoded};
         if cause == RollbackCause::EffectRefused {
-            if let Some(failure) = self.startup_skill_failure.get() {
+            if let Some(refusal) = self.worktree_refusal.get() {
+                marker.insert(
+                    WORKTREE_REFUSAL,
+                    serialize_to_bson(refusal)
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+                );
+            } else if let Some(failure) = self.startup_skill_failure.get() {
                 marker.insert(
                     SKILL_FAILURE,
                     serialize_to_bson(failure)

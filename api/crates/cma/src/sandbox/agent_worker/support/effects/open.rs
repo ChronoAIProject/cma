@@ -17,7 +17,7 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPers
 use crate::sandbox::agent_worker::{
     inspection_park, ledger_telemetry, startup_timing::StartupTiming, support::adapter_failure,
 };
-use crate::store::startup_open::{StartupSkillFailure, INVALID_SKILL_PIN};
+use crate::store::startup_open::{StartupSkillFailure, StartupWorktreeRefusal, INVALID_SKILL_PIN};
 use layer2_core::sandbox::AgentEffect;
 
 impl From<AdapterError> for AgentOpenError {
@@ -274,12 +274,26 @@ impl AgentOperationClaim {
             };
             tokio::select! {
                 biased;
-                reply = opening => reply?,
+                reply = opening => reply,
                 error = read_notice => return Err(error),
             }
         } else {
-            opening.await?
+            opening.await
         };
+        let reply = reply.map_err(|error| {
+            // Only the Open receiver can attest that checkout ended before Home or launch.
+            if let AdapterError::Rejected(message) = &error {
+                if let Some(detail) = message.strip_prefix("agent_worktree_checkout_retained: ") {
+                    return AgentOpenError::Worktree(StartupWorktreeRefusal {
+                        effect_key: key.to_string(),
+                        request_sha256: open_request_sha256.clone(),
+                        detail: detail.to_owned(),
+                        observed_on_purge: false,
+                    });
+                }
+            }
+            error.into()
+        })?;
         timing.completed("open_runtime");
         let verified = self.verify_open_reply(
             reply,

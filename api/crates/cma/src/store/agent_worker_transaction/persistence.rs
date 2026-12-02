@@ -94,7 +94,19 @@ pub(super) async fn read_startup_witness(
         return Ok(StartupOutcome::Unresolved);
     }
     if let Some(command) = &claim.first_command {
-        if !first_message::release_matches(store, current, &claim.lease, command, session).await? {
+        let command_operation =
+            super::startup_open::startup_command_operation(row, current, &claim.lease)
+                .map_err(invalid_startup)?;
+        if !first_message::release_matches(
+            store,
+            current,
+            &claim.lease,
+            command,
+            &command_operation,
+            session,
+        )
+        .await?
+        {
             return Ok(StartupOutcome::Unresolved);
         }
     }

@@ -270,7 +270,7 @@ fn decode_mutation(
     status: http::StatusCode,
     bytes: &[u8],
 ) -> crate::Result<HostedMutationReceipt> {
-    use super::super::provider_http::decode_mutation_failure;
+    use super::super::provider_http::{checkout_refusal_code, decode_mutation_failure};
     use super::control::guarded_close_telemetry::decode_guarded_mutation;
     use crate::wire::v4::{ControlResponse, MutationRefusal};
     let (fence, operation_id, _) = request.authority();
@@ -278,6 +278,7 @@ fn decode_mutation(
         status,
         bytes,
         matches!(request, HostedMutation::InstallSkill(_)),
+        checkout_refusal_code(request),
     ) {
         return Err(failure);
     }

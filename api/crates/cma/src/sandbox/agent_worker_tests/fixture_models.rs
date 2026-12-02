@@ -412,6 +412,8 @@ pub(super) async fn exercise_failed_startup(
             )
             .unwrap();
 
+            let proof = crate::store::startup_open::StartupRollbackProof::Purged(proof);
+
             if lose_ack {
                 admin.run_command(doc! {
                 "configureFailPoint": "failCommand", "mode": "alwaysOn",
