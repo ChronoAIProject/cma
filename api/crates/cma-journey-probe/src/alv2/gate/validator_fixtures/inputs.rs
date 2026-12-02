@@ -347,7 +347,7 @@ fn f57_unadapted_elapsed_ns_fails_the_schema_and_canonical_measure_keeps_precisi
 }
 
 #[test]
-fn identical_frozen_inputs_reproduce_the_signed_review_payload() {
+fn f58_identical_frozen_inputs_reproduce_the_signed_review_payload() {
     use crate::alv2::gate::checksums;
 
     let frozen = FrozenInput::new();

@@ -5,11 +5,12 @@ mod distributed;
 mod inputs;
 mod matrix;
 mod pause;
+mod producers;
 mod reconciliation;
 mod replica_limits;
 mod rollback;
-
 mod thresholds;
+
 pub(super) use matrix::planned_matrix;
 
 use super::{coverage, timing};
