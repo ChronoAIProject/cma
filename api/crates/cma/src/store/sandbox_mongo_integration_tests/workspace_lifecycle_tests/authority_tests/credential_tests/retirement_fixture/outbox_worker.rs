@@ -57,6 +57,36 @@ impl RunningOutbox {
         store: &MongoSandboxStore,
         exact_keys: Option<Arc<dyn ExactKeyRetirement>>,
     ) -> Self {
+        Self::start_with_credentials(
+            store,
+            CredentialEffects {
+                issuer: fixture.issuer.clone(),
+                grants: Arc::new(Tokens),
+                exact_keys,
+                settlement: CredentialSettlement::Receipts,
+                reauthorization_recovery: true,
+            },
+        )
+    }
+
+    pub(in crate::store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::credential_tests) fn start_direct(
+        issuer: Arc<KeyIssuer>,
+        store: &MongoSandboxStore,
+        grants: Arc<dyn OwnerTokenSource>,
+    ) -> Self {
+        Self::start_with_credentials(
+            store,
+            CredentialEffects {
+                issuer,
+                grants,
+                exact_keys: None,
+                settlement: CredentialSettlement::DirectRevocation,
+                reauthorization_recovery: true,
+            },
+        )
+    }
+
+    fn start_with_credentials(store: &MongoSandboxStore, credentials: CredentialEffects) -> Self {
         let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
         let (shutdown, signal) = watch::channel(false);
         let worker = OutboxWorker::spawn(
@@ -66,13 +96,7 @@ impl RunningOutbox {
                 wake: Arc::new(Notify::new()),
                 retirement_wake: Arc::new(Notify::new()),
                 activity: Workers::new().get("outbox"),
-                credentials: Some(CredentialEffects {
-                    issuer: fixture.issuer.clone(),
-                    grants: Arc::new(Tokens),
-                    exact_keys,
-                    settlement: CredentialSettlement::Receipts,
-                    reauthorization_recovery: true,
-                }),
+                credentials: Some(credentials),
                 channels: None,
                 home_release: HomeRelease::new(Arc::new(adapter), Arc::new(NoHomeEffects)),
             },
