@@ -11,7 +11,9 @@ import {pathToFileURL} from 'node:url';
 // Run this against a stamped CMA executable and two releases of the same
 // disposable provider fixture: node sandbox_production_dispatch.mjs <fixture.json>.
 // The fixture's OAuth provider must authorize a disposable owner and return
-// renewable credentials when CMA exchanges the authorization code.
+// renewable credentials when CMA exchanges the authorization code. For a new
+// replica set, provide a loopback prepared_inventory_url that reports 200
+// once CMA has published a Ready prepared reservation.
 const trace = 'cma_sandbox_dispatch';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const hexSha = /^[a-f0-9]{64}$/;
@@ -60,9 +62,22 @@ async function until(read, accepted, label, interval = 250, timeout = 180000) {
   throw Error(label + ' did not complete');
 }
 
+async function waitForPreparedInventory(inventory, check) {
+  await until(async () => {
+    check();
+    try {
+      const response = await fetch(inventory, {redirect: 'error', signal: AbortSignal.timeout(2000)});
+      const state = await response.json();
+      return response.status === 200 && state.ready === true;
+    } catch {
+      return false;
+    }
+  }, Boolean, 'prepared inventory');
+}
+
 function start(binary, env, output, args = []) {
   const child = spawn(binary, args, {
-    env: {...env, RUST_LOG: 'warn,' + trace + '=debug'},
+    env: {...env, RUST_LOG: 'warn,' + trace + '=debug,cma::store::sandbox_admission::retry=info'},
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const state = {child, exited: false, closed: false, code: null};
@@ -182,6 +197,11 @@ async function run(fixture) {
   }));
   assert.equal(stamp.source_sha, sha, 'CMA executable candidate differs');
   assert(typeof target === 'string' && target.length > 0, 'image target required');
+  const inventory = fixture.prepared_inventory_url && new URL(fixture.prepared_inventory_url);
+  if (inventory) {
+    assert(inventory.protocol === 'http:' && inventory.hostname === '127.0.0.1'
+      && !inventory.username && !inventory.password, 'prepared inventory probe must use loopback');
+  }
   const base = 'http://' + initial.CHRONO_SERVER_BIND;
   const publicOrigin = new URL(initial.CHRONO_SERVER_PUBLIC_URL);
   const output = {rows: [], issues: []};
@@ -222,6 +242,12 @@ async function run(fixture) {
     serving = start(binary, initial, output);
     await ready();
     ownerCookie = await ownerLogin(send, publicOrigin, initial);
+    if (inventory) {
+      await waitForPreparedInventory(inventory, () => {
+        assert(!serving.exited, 'composed CMA exited while preparing inventory');
+        assertDispatchHealthy(output);
+      });
+    }
     const admitted = await request('/api/v1/agents', 202, 'POST',
       {...createBody, name: 's1-dispatch-' + randomUUID()});
     assert(typeof admitted.id === 'string' && admitted.id.length > 0);
@@ -294,6 +320,26 @@ async function run(fixture) {
 
 async function testWitness() {
   const {test} = await import('node:test');
+  const {createServer} = await import('node:http');
+  test('waits for a durable prepared reservation before admitting Create', async () => {
+    let probes = 0;
+    const server = createServer((_request, response) => {
+      probes += 1;
+      response.writeHead(probes === 1 ? 503 : 200, {'Content-Type': 'application/json'});
+      response.end(JSON.stringify({ready: probes >= 3}));
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      let checks = 0;
+      await waitForPreparedInventory(new URL('http://127.0.0.1:' + server.address().port), () => {
+        checks += 1;
+      });
+      assert.equal(probes, 3);
+      assert.equal(checks, 3);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
   const identity = 'kind=PauseSandbox sandbox_sha256=' + digest('fixture-sandbox')
     + ' operation_sha256=' + digest('fixture-operation')
     + ' op_fence=1 receiver_epoch=1 runtime_generation=1';
