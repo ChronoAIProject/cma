@@ -170,8 +170,8 @@ async fn admit_control(
     .ok_or_else(conflict)?;
     if let Some(previous_fence) = previous_fence {
         let successor = advance_fence(previous_fence)?;
-        lease.op_fence = match previous_lease {
-            Some(previous) => successor_fence(&current.row, &previous, successor)?,
+        lease.op_fence = match previous_lease.as_ref() {
+            Some(previous) => successor_fence(&current.row, previous, successor)?,
             None => super::super::agent_control_lineage::settled_startup_authority(
                 &current.row,
                 previous_fence,
@@ -187,6 +187,7 @@ async fn admit_control(
     lease.lease_until_ms = 0;
 
     let (mut next, mut logs) = seal_conversation(&current.agent, reason, request_at, &lease)?;
+    super::restart_cancel::preserve_closed_stop(&current, previous_lease.as_ref(), &mut next)?;
     if offline.is_some() && status == AgentStatus::Stopping {
         workspace::preserve_offline_stop(&current.agent, &mut next, request_at)?;
     }
