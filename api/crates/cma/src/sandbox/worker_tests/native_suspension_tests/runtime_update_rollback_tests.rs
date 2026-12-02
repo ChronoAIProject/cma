@@ -110,7 +110,10 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
             .unwrap(),
         Outcome::AwaitingQuiescence
     );
-    assert_eq!(store.get_sandbox(&original.id).await.unwrap(), Some(before));
+    assert_eq!(
+        store.get_sandbox(&original.id).await.unwrap().as_ref(),
+        Some(&before)
+    );
     assert_eq!(
         store.sandbox_events(&original.id, 0, 200).await.unwrap(),
         events
@@ -133,9 +136,24 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
     assert_eq!(persisted.target_finality, leg.target_finality);
 
     adapter.hold_target_absence.store(false, Ordering::SeqCst);
+    if record_anchor_permit {
+        adapter.lose_park.store(true, Ordering::SeqCst);
+        assert_eq!(
+            restarted_worker
+                .execute_admitted(&store, &successor, &restarted_effects)
+                .await
+                .unwrap(),
+            Outcome::AwaitingQuiescence
+        );
+        assert_eq!(store.get_sandbox(&original.id).await.unwrap(), Some(before));
+        assert_eq!(
+            store.sandbox_events(&original.id, 0, 200).await.unwrap(),
+            events
+        );
+    }
     assert_eq!(
         restarted_worker
-            .execute_admitted(&store, &successor, &restarted_effects)
+            .execute_admitted(&store, &successor, &effects())
             .await
             .unwrap(),
         Outcome::RolledBack

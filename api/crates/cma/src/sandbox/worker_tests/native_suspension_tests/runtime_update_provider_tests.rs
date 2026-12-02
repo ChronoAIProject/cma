@@ -39,6 +39,7 @@ pub(super) struct UpdateRuntime {
     pub(super) hold_resume_permit: AtomicBool,
     pub(super) hold_upgrade: AtomicBool,
     pub(super) hold_target_absence: AtomicBool,
+    pub(super) lose_park: AtomicBool,
     cursor_change: Mutex<Option<(Arc<MongoSandboxStore>, Agent)>>,
 }
 
@@ -98,6 +99,7 @@ impl UpdateRuntime {
             hold_resume_permit: AtomicBool::new(false),
             hold_upgrade: AtomicBool::new(false),
             hold_target_absence: AtomicBool::new(false),
+            lose_park: AtomicBool::new(false),
             cursor_change: Mutex::new(None),
         }
     }
@@ -451,6 +453,11 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
         state.generation = admission.successor_generation;
         state.image = admission.target_image.into();
         state.park_key = Some(admission.operation_id.into());
+        if self.lose_park.swap(false, Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "fixture lost the stopped image change acknowledgement".into(),
+            ));
+        }
         Ok(())
     }
 
