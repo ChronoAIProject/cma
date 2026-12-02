@@ -12,12 +12,14 @@ mod backfill;
 mod capture_hold_release;
 mod convergence;
 mod debts;
+mod revive_drain;
 mod schema;
 #[cfg(test)]
 mod tests;
 mod wave_one;
 
 pub use debts::{debt_key, sandbox_shard_id, OUTBOX_DEBTS};
+pub use revive_drain::{require_revive_predecessor_evidence, ReviveDrainError};
 pub use schema::{agent_log_sequence_index, outbox_debt_indexes};
 
 pub const MIGRATION_ID: &str = "atomic-lifecycle-v2-convergence-safety";
@@ -102,6 +104,7 @@ pub async fn apply(
     checksum: &str,
     release: Release<'_>,
 ) -> Result<serde_json::Value> {
+    revive_drain::enforce(&runner.db).await?;
     let manifest = registered_manifest(runner).await?;
     runner
         .apply(
@@ -111,6 +114,7 @@ pub async fn apply(
             || inspect(runner, manifest),
             || async {
                 let db = &runner.db;
+                revive_drain::enforce(db).await?;
                 schema::register(db).await?;
                 if runner.completed(wave_one::MANIFEST).await? {
                     wave_one::apply(db).await?;
@@ -123,6 +127,7 @@ pub async fn apply(
 }
 
 pub async fn plan(runner: &Runner) -> Result<serde_json::Value> {
+    revive_drain::enforce(&runner.db).await?;
     let manifest = registered_manifest(runner).await?;
     runner
         .plan(manifest, inspect(runner, manifest).await?)

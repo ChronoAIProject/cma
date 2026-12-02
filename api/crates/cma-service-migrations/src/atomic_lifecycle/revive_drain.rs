@@ -1,0 +1,137 @@
+use std::fmt;
+
+use futures_util::TryStreamExt;
+use mongodb::{
+    bson::{doc, Bson, Document},
+    options::{ReadConcern, ReadPreference},
+    Database,
+};
+
+/// A numbered Revive admitted by an older writer has lost its previous
+/// parent's operation identity. Require that cohort to drain before cutover.
+#[derive(Debug)]
+pub enum ReviveDrainError {
+    Read(mongodb::error::Error),
+    MissingRowIdentifier,
+    MissingPredecessorEvidence { row_ids: Vec<Bson> },
+}
+
+impl fmt::Display for ReviveDrainError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read(_) => write!(output, "Numbered Revive drain verification failed"),
+            Self::MissingRowIdentifier => {
+                write!(output, "Numbered Revive drain row has no identifier")
+            }
+            Self::MissingPredecessorEvidence { row_ids } => write!(
+                output,
+                "Numbered Revive drain required for Sandbox rows {row_ids:?}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ReviveDrainError {}
+
+pub async fn require_revive_predecessor_evidence(db: &Database) -> Result<(), ReviveDrainError> {
+    let mut rows = db
+        .collection::<Document>(super::convergence::SANDBOXES)
+        .find(doc! {
+            "status": "reviving",
+            "op_lease.op_kind": "revive_sandbox",
+            "op_revive_predecessor_operation": {"$exists": false},
+        })
+        .projection(doc! {"_id": 1})
+        .selection_criteria(ReadPreference::Primary.into())
+        .read_concern(ReadConcern::majority())
+        .max_time(crate::IO)
+        .await
+        .map_err(ReviveDrainError::Read)?;
+    let mut row_ids = Vec::new();
+    while let Some(mut row) = rows.try_next().await.map_err(ReviveDrainError::Read)? {
+        row_ids.push(
+            row.remove("_id")
+                .ok_or(ReviveDrainError::MissingRowIdentifier)?,
+        );
+    }
+    if row_ids.is_empty() {
+        return Ok(());
+    }
+    row_ids.sort_by_key(Bson::to_string);
+    Err(ReviveDrainError::MissingPredecessorEvidence { row_ids })
+}
+
+/// The migration runner exposes a static error contract. Keep the typed
+/// refusal and exact row identities in its diagnostics.
+pub(super) async fn enforce(db: &Database) -> crate::Result<()> {
+    require_revive_predecessor_evidence(db)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "Lifecycle migration preflight refused");
+            "numbered Revive drain verification refused"
+        })
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+async fn numbered_revive_drain_refuses_missing_admission_evidence() {
+    use super::{apply, plan, runner, MIGRATION_ID};
+    use crate::Release;
+
+    let db = crate::tests::fixture().await;
+    let sandboxes = db.collection::<Document>(super::convergence::SANDBOXES);
+    let numbered = doc! {"op_id":"fixture-revive", "op_kind":"revive_sandbox", "op_fence":17_i64};
+    sandboxes.insert_many([
+        doc! {"_id":"missing-a", "status":"reviving", "op_lease": &numbered},
+        doc! {"_id":"missing-b", "status":"reviving", "op_lease": &numbered},
+        doc! {"_id":"current", "status":"reviving", "op_lease": &numbered, "op_revive_predecessor_operation": Bson::Null},
+        doc! {"_id":"legacy", "status":"reviving"},
+        doc! {"_id":"terminal", "status":"active", "op_lease": &numbered},
+    ]).await.unwrap();
+    let error = require_revive_predecessor_evidence(&db).await.unwrap_err();
+    assert!(
+        matches!(&error, ReviveDrainError::MissingPredecessorEvidence { row_ids }
+        if *row_ids == vec![Bson::from("missing-a"), Bson::from("missing-b")])
+    );
+    assert!(error.to_string().contains("missing-a"));
+    assert!(error.to_string().contains("missing-b"));
+    let runner = runner(&db).await.unwrap();
+    let manifest = runner.manifest(MIGRATION_ID).unwrap();
+    assert_eq!(
+        plan(&runner).await.unwrap_err(),
+        "numbered Revive drain verification refused"
+    );
+    assert_eq!(
+        apply(
+            &runner,
+            &manifest.checksum(),
+            Release {
+                source: &"a".repeat(40),
+                image: &format!(
+                    "example.invalid/cma-agent-manager@sha256:{}",
+                    "b".repeat(64)
+                ),
+            }
+        )
+        .await
+        .unwrap_err(),
+        "numbered Revive drain verification refused"
+    );
+    assert_eq!(
+        sandboxes
+            .count_documents(doc! {"status":"reviving"})
+            .await
+            .unwrap(),
+        4
+    );
+    sandboxes
+        .update_many(
+            doc! {"_id":{"$in":["missing-a","missing-b"]}},
+            doc! {"$set":{"status":"paused"}},
+        )
+        .await
+        .unwrap();
+    require_revive_predecessor_evidence(&db).await.unwrap();
+    db.drop().await.unwrap();
+}

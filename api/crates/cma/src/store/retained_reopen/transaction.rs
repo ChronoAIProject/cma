@@ -113,6 +113,7 @@ pub(super) async fn apply_scoped(
     }
     fence_membership(store, &current, session).await?;
     let mut fields = admission_fields(&row, previous, &next, &lease)?;
+    fields.insert("op_revive_predecessor_operation", Bson::Null);
     let lease_duration_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
         .expect("fixed lease duration fits in i64");
     let mut predicate = doc! {
