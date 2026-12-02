@@ -131,20 +131,16 @@ fn unassigned(lease: &ActiveOpLease) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::lifecycle_test_support::{retained_launch_home, sandbox, NOW};
+    use crate::sandbox::lifecycle_test_support::NOW;
+    use crate::sandbox::runtime_update_test_support::native;
     use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
 
     #[tokio::test]
     async fn retained_transition_replays_the_first_permit_after_takeover() {
         let store = InMemorySandboxStore::default();
         let now = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
-        let mut pausing = sandbox();
-        pausing.status = SandboxStatus::Pausing;
-        pausing.lifecycle.home = Some(Box::new(retained_launch_home(&pausing.id)));
-        pausing.lifecycle.runtime_generation_high_water = 1;
-        let runtime = pausing.runtime.as_mut().unwrap();
-        runtime.provision_generation = Some(1);
-        runtime.boot_id = Some("a".repeat(32));
+        let mut pausing = native();
+        let runtime = pausing.runtime.as_ref().unwrap();
         let handle = RuntimeHandle(runtime.runtime_id.clone());
         let lease = ActiveOpLease::successor(
             None,
@@ -154,7 +150,7 @@ mod tests {
             now,
         )
         .unwrap();
-        pausing.hydrate_operation_lease(Some(lease));
+        pausing.begin_pause(NOW.into(), None, lease).unwrap();
         store.create_sandbox(pausing.clone()).await.unwrap();
 
         let first = store
