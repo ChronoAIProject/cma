@@ -1,8 +1,8 @@
 //! Shared MongoDB boundary for the fresh sandbox-model schema.
-use layer2_core::{sandbox::SandboxStoreError, StoreError};
+use layer2_core::StoreError;
 use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
-use mongodb::{Client, ClientSession, Collection};
+use mongodb::{Client, Collection};
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -79,7 +79,6 @@ use collections::SANDBOX_COLLECTIONS;
 pub struct MongoSandboxStore {
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
     pub(crate) missing_runtime_stop_enabled: bool,
-    pub(crate) retirement_wake_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
     pub(super) startup_document_containment: bool,
@@ -264,28 +263,6 @@ impl MongoSandboxStore {
             None => self.managed_runtime_version.clone(),
         };
         release.filter(|image| !self.default_pool_holds.image(image))
-    }
-
-    pub(super) async fn managed_resume_destination(
-        &self,
-        sandbox: &layer2_core::sandbox::Sandbox,
-        session: &mut ClientSession,
-    ) -> Result<Option<String>, SandboxStoreError> {
-        use layer2_core::sandbox::store::SandboxStore;
-        if sandbox.status != layer2_core::sandbox::SandboxStatus::Paused
-            || sandbox
-                .runtime_update_request()
-                .is_some_and(|request| request.completed_at.is_none())
-        {
-            return Ok(None);
-        }
-        let release = self.released_runtime();
-        let Some((lane, version)) = self.managed_runtime_for_release(sandbox, &release) else {
-            return Ok(None);
-        };
-        self.fence_released_admission(&release, lane, session)
-            .await?;
-        Ok(Some(version.into()))
     }
 
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {

@@ -142,6 +142,7 @@ pub(crate) fn requests(
 
 impl NativePreparedWorkspaceProof {
     /// Call only with the actual successful receipt returned by preparation.
+    #[cfg(test)]
     pub(crate) fn prepared(
         record: &WarmSandbox,
         receipt: WorkspaceReceipt,
@@ -165,6 +166,7 @@ impl NativePreparedWorkspaceProof {
         Ok(proof)
     }
 
+    #[cfg(test)]
     pub(crate) fn completed(
         &self,
         record: &WarmSandbox,

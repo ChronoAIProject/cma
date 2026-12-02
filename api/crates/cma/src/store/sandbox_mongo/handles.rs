@@ -16,7 +16,6 @@ impl MongoSandboxStore {
         Self {
             sandbox_admission_routing: Default::default(),
             missing_runtime_stop_enabled: false,
-            retirement_wake_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             creation_writer_epoch: None,
             usage_capture: None,
             initial_settings,
