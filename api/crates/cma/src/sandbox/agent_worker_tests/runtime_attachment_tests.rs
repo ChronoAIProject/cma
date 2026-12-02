@@ -112,8 +112,10 @@ async fn absent_runtime_leaves_agent_startup_retryable_without_reprovisioning() 
 
 #[tokio::test]
 async fn foreign_parent_is_rejected_before_runtime_adoption() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let (harness, ownership, _) =
+        Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = harness.admit("foreign-parent", Vec::new()).await;
+    ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     let mut workspace = harness
         .store
         .get_workspace(&agent.workspace_id)
@@ -125,18 +127,62 @@ async fn foreign_parent_is_rejected_before_runtime_adoption() {
     workspace.revision += 1;
     harness
         .store
-        .save_workspace(revision, workspace)
+        .save_workspace(revision, workspace.clone())
         .await
         .unwrap();
 
-    // Runtime adoption would fail retryably. Invalid lineage must win and
-    // terminate startup before the worker attempts to use that runtime.
+    // Leave the bound runtime unavailable so the test distinguishes rejected
+    // lineage at claim time from a retry after native inspection.
     harness.adapter.teardown(&harness.runtime).await.unwrap();
-    harness.run(&agent.id, harness.now).await;
-    let rejected = harness.stored(&agent.id).await;
-    assert_eq!(rejected.status, AgentStatus::Failed);
-    assert_eq!(rejected.failure.unwrap().class, "agent_lineage_invalid");
-    assert!(rejected.work.receipts.is_empty());
+    let requests = harness.backend.requests().await.len();
+    let lease = harness.store.startup_lease_for_test(&agent.id).unwrap();
+    let worktree = harness
+        .store
+        .get_worktree(&agent.worktree_id)
+        .await
+        .unwrap();
+    let logs = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
+    let events = harness
+        .store
+        .sandbox_events(&agent.sandbox_id, 0, 100)
+        .await
+        .unwrap();
+    assert!(!harness
+        .worker
+        .run_one(&agent.id, SystemTime::now())
+        .await
+        .unwrap());
+    assert_eq!(harness.store.startup_lease_for_test(&agent.id), Some(lease));
+    assert_eq!(harness.stored(&agent.id).await, agent);
+    assert_eq!(
+        harness
+            .store
+            .get_workspace(&agent.workspace_id)
+            .await
+            .unwrap(),
+        Some(workspace)
+    );
+    assert_eq!(
+        harness
+            .store
+            .get_worktree(&agent.worktree_id)
+            .await
+            .unwrap(),
+        worktree
+    );
+    assert_eq!(
+        harness.store.agent_log(&agent.id, 0, 100).await.unwrap(),
+        logs
+    );
+    assert_eq!(
+        harness
+            .store
+            .sandbox_events(&agent.sandbox_id, 0, 100)
+            .await
+            .unwrap(),
+        events
+    );
+    assert_eq!(harness.backend.requests().await.len(), requests);
 }
 
 #[tokio::test]
