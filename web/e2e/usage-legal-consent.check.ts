@@ -374,8 +374,16 @@ for (const width of [390, 1600]) {
         await expect(usage).toHaveCount(0);
         await expect(accept).toBeEnabled();
         await page.screenshot({ path: info.outputPath(`acceptance-failed-${index}.png`) });
-        // Start from the focused message and cycle in both directions.
-        for (const next of [accept, signOut, privacyLink, termsLink, accept]) {
+        // The message follows the document links in the dialog's focus order.
+        for (const next of [
+          privacyLink,
+          termsLink,
+          accept,
+          signOut,
+          privacyLink,
+          termsLink,
+          accept,
+        ]) {
           await page.keyboard.press('Shift+Tab');
           await expect(next).toBeFocused();
         }
