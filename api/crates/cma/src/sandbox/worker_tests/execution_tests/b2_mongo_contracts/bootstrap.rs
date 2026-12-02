@@ -1,10 +1,11 @@
 use super::*;
+use crate::sandbox::worker_tests::native_pool_tests::NATIVE_POOL_FIXTURE_IMAGE;
 use layer2_core::sandbox::binding::{
     map_profile, BindingAdmissionFence, BindingWork, ProvidedCredential, ProviderBinding,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Source {
+pub(in crate::sandbox::worker_tests::execution_tests) enum Source {
     Managed,
     Provided,
     Binding,
@@ -115,6 +116,16 @@ async fn cold_native_receiver_requires_the_original_recorded_allocation() {
 }
 
 pub(super) async fn exercise_bootstrap_replay(source: Source) {
+    exercise_bootstrap_with_policy(source, false).await
+}
+
+pub(in crate::sandbox::worker_tests::execution_tests) async fn exercise_bootstrap_policy_replay(
+    source: Source,
+) {
+    exercise_bootstrap_with_policy(source, true).await
+}
+
+async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
     use layer2_core::sandbox::SandboxCredentialSource;
 
@@ -155,7 +166,26 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
         ) as Arc<dyn SandboxAdapter>
     };
     let adapter = make_adapter();
-    let original = harness.worker_with_adapter("original", adapter.clone());
+    let worker = |member: &str, adapter, execution| {
+        if !verify_policy {
+            return harness.worker_with_adapter(member, adapter);
+        }
+        SandboxWorker::new(
+            harness.worker_dependencies(
+                Arc::new(store.clone()),
+                adapter,
+                harness.credentials.clone(),
+            ),
+            SandboxWorkerConfig::new(
+                member,
+                "test",
+                NATIVE_POOL_FIXTURE_IMAGE,
+                harness.policy.clone(),
+            )
+            .with_execution(execution),
+        )
+    };
+    let original = worker("original", adapter.clone(), custom_execution());
     // This fixture's fresh backend assigns runtime-1 to its first allocation.
     let runtime = RuntimeHandle::new("runtime-1");
     let before = parent.revision;
@@ -182,6 +212,10 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
     ));
     let bound = store.read_executing_create(ctx).await.unwrap().unwrap();
     assert_eq!(bound.runtime.as_ref().unwrap().runtime_id, runtime.0);
+    if verify_policy {
+        assert_eq!(bound.status, SandboxStatus::Provisioning);
+        assert_eq!(bound.work.execution, Some(custom_execution()));
+    }
     let inventory = adapter.runtime_inventory().await.unwrap();
     assert_eq!(inventory.len(), 1);
     assert_eq!(inventory[0].handle, runtime);
@@ -217,7 +251,11 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
     assert_eq!(ctx.lease.op_id, admitted.lease.op_id);
     assert_eq!(ctx.lease.originating_fence(), admitted.lease.op_fence);
     assert!(ctx.lease.op_fence > admitted.lease.op_fence);
-    let replacement = harness.worker_with_adapter("replacement", make_adapter());
+    let replacement = worker(
+        "replacement",
+        make_adapter(),
+        ProvisioningExecution::default(),
+    );
     let receipt = replacement
         .execute_cold_create_in_fixture_scope(&store, credentials, &custody, &ctx)
         .await
@@ -304,6 +342,9 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
         .unwrap()
         .unwrap();
     assert_eq!(row.get_str("status").unwrap(), "active");
+    if verify_policy {
+        assert_cold_policy_cannot_be_erased(&reopened, &ctx.sandbox_id, &later).await;
+    }
     if let Some(binding) = &binding {
         use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
         let workspace = store
