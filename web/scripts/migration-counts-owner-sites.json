@@ -1,0 +1,30 @@
+{
+  "api-client/cancellation.ts": {
+    "reason": "The API client creates the controller exposed by its shared request cancellation helper.",
+    "counts": { "abortController": 1 }
+  },
+  "data/profiles/editor.ts": {
+    "reason": "The editor adapter owns the form read, write and conflict recovery cancellations and retains the admitted command for an exact retry.",
+    "counts": { "abortController": 3, "busyState": 1 }
+  },
+  "ui/Menu.tsx": {
+    "reason": "The shared menu owns initial focus, focus return and keyboard movement through its collection.",
+    "counts": { "focus": 6 }
+  },
+  "ui/MenuRow.tsx": {
+    "reason": "The shared menu moves focus within compound choice rows.",
+    "counts": { "focus": 1 }
+  },
+  "ui/Popover.tsx": {
+    "reason": "The shared popover moves focus into its content and returns focus to the trigger.",
+    "counts": { "focus": 2 }
+  },
+  "ui/Tree.tsx": {
+    "reason": "The shared tree preserves the tree role and hands focus to the first visible child.",
+    "counts": { "focus": 1, "widgetRole": 1 }
+  },
+  "ui/focus/useFocusOnMount.ts": {
+    "reason": "The shared focus hook performs the browser focus handoff when an eligible target mounts.",
+    "counts": { "focus": 1 }
+  }
+}
