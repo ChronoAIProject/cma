@@ -10,6 +10,8 @@ use layer2_core::sandbox::{RuntimeBinding, SandboxCheckpointRef};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::{CheckpointReceipt, WriterState};
 
+mod channel_route;
+
 fn checkpoint(epoch: u64) -> SandboxCheckpointRef {
     SandboxCheckpointRef::seal(
         &CheckpointReceipt {
@@ -319,6 +321,9 @@ async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_pa
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn c2_workspace_paused_delete_cascades_without_runtime() {
+    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
+    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use layer2_core::sandbox::binding::{BindingState, BindingStore as _};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     let (client, name) = database("workspace_paused_cascade").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
@@ -364,9 +369,21 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         .await
         .unwrap();
     let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-    let at = rfc3339_at(SystemTime::now());
+    let now = SystemTime::now();
+    let at = rfc3339_at(now);
     let parent_before = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let agent_before = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let mut reservation = request(&agent_before, &parent_before, "offline-workspace-removal");
+    reservation.admitted_at = at.clone();
+    reservation.queue_deadline = rfc3339_at(now + Duration::from_secs(120));
+    let command = record(store.reserve_command(reservation).await.unwrap());
+    assert_eq!(command.status, AgentResponseStatus::Queued);
+    let command_id = &command.receipt.envelope.command_id;
+    let database = client.database(&name);
+    let binding = channel_route::seed(&store, &database, &agent, &at).await;
+    let debts = database.collection::<Document>("outbox_debts");
+    let route =
+        doc! {"kind": "channel_unbind", "resource_kind": "agent", "resource_id": agent.id.as_str()};
     let history_before = store.agent_log(&agent.id, 0, 10).await.unwrap();
     let events_before = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
     let filter = doc! {"_id": agent.id.as_str()};
@@ -405,6 +422,10 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
             Some(&agent_before)
         );
         assert_eq!(
+            store.get_command(command_id).await.unwrap().as_ref(),
+            Some(&command)
+        );
+        assert_eq!(
             store.get_worktree(&worktree.id).await.unwrap().as_ref(),
             Some(&worktree)
         );
@@ -419,6 +440,11 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         assert_eq!(
             store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
             events_before
+        );
+        assert_eq!(debts.count_documents(route.clone()).await.unwrap(), 0);
+        assert_eq!(
+            store.binding(&binding.binding_id).await.unwrap().as_ref(),
+            Some(&binding)
         );
         assert!(backend.requests().await.is_empty());
     }
@@ -453,6 +479,54 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
     assert!(matches!(history[0].kind, AgentLogKind::Created { .. }));
     assert_eq!(history[1].seq, 2);
     assert!(matches!(history[1].kind, AgentLogKind::Deleted));
+    let interrupted = store.get_command(command_id).await.unwrap().unwrap();
+    assert_eq!(interrupted.status, AgentResponseStatus::Cancelled);
+    assert_eq!(interrupted.revision, command.revision + 1);
+    let command_row = store
+        .agent_commands
+        .find_one(doc! {"_id": command_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let interruption = command_row.get_document("interruption").unwrap();
+    assert_eq!(command_row.get_str("status").unwrap(), "interrupted");
+    assert_eq!(interruption.get_i64("event_cursor").unwrap(), 1);
+    let delete_row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let lease = delete_row.get_document("op_lease").unwrap();
+    assert_eq!(
+        interruption.get_str("op_id").unwrap(),
+        lease.get_str("op_id").unwrap()
+    );
+    assert_eq!(
+        interruption.get_i64("op_fence").unwrap(),
+        lease.get_i64("op_fence").unwrap()
+    );
+    let obligation = debts.find_one(route.clone()).await.unwrap().unwrap();
+    assert_eq!(
+        obligation.get_str("op_id").unwrap(),
+        lease.get_str("op_id").unwrap()
+    );
+    let targets = obligation
+        .get_document("payload")
+        .unwrap()
+        .get_array("targets")
+        .unwrap();
+    assert_eq!(targets.len(), 1);
+    let target = targets[0].as_document().unwrap();
+    assert_eq!(target.get_str("binding_id").unwrap(), binding.binding_id);
+    assert_eq!(
+        target.get_str("channel_id").unwrap(),
+        "offline-fixture-channel"
+    );
+    assert_eq!(target.get_i64("version").unwrap(), 7);
+    let retired = store.binding(&binding.binding_id).await.unwrap().unwrap();
+    assert_eq!(retired.state, BindingState::Retired);
+    assert_eq!(retired.revision, binding.revision + 1);
     assert_eq!(
         store
             .get_worktree(&worktree.id)
@@ -488,6 +562,16 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
             .await
             .unwrap(),
         receipt
+    );
+    assert_eq!(
+        store.get_command(command_id).await.unwrap(),
+        Some(interrupted)
+    );
+    assert_eq!(debts.count_documents(route.clone()).await.unwrap(), 1);
+    assert_eq!(debts.find_one(route).await.unwrap(), Some(obligation));
+    assert_eq!(
+        store.binding(&binding.binding_id).await.unwrap(),
+        Some(retired)
     );
     client.database(&name).drop().await.unwrap();
 }
