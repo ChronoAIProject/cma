@@ -421,7 +421,7 @@ async fn verify_pause_and_revive_on_updated_image(
         paused.retained_runtime_binding().unwrap().runtime_version,
         TARGET
     );
-    verify_same_image_revive(worker, store, custody, &paused, original, TARGET).await;
+    verify_same_image_revive(worker, store, custody, &paused, original, TARGET, &pause).await;
 }
 
 async fn verify_same_image_revive(
@@ -431,8 +431,15 @@ async fn verify_same_image_revive(
     paused: &Sandbox,
     original: &Agent,
     image: &str,
+    previous: &OperationContext,
 ) {
-    let revive = store.admit_updated_sandbox_revive_fixture(paused).await;
+    let revive = store
+        .admit_updated_sandbox_revive_fixture(
+            paused,
+            &previous.lease.owner_member,
+            previous.owner_epoch,
+        )
+        .await;
     let reply = worker
         .execute_retained_revive(store, &revive, None, custody)
         .await
