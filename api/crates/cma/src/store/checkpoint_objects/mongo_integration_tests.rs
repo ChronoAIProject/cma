@@ -18,6 +18,8 @@ use super::MongoCheckpointObjectStore;
 mod channel_retention;
 #[path = "deletion_fence_tests.rs"]
 mod deletion_fence_tests;
+#[path = "mongo_integration_tests/frozen_publication.rs"]
+mod frozen_publication;
 #[path = "legacy_history_tests.rs"]
 mod legacy_history_tests;
 
@@ -190,28 +192,10 @@ async fn publish(
     current: &mut Sandbox,
     checkpoint: SandboxCheckpointRef,
 ) {
-    *current = publish_result(store, current, checkpoint).await.unwrap();
-}
-
-async fn publish_result(
-    store: &MongoSandboxStore,
-    current: &Sandbox,
-    checkpoint: SandboxCheckpointRef,
-) -> Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
-    let mut next = current.clone();
-    next.publish_opportunistic_checkpoint(checkpoint.clone(), "2026-09-05T00:00:00Z".into())
-        .unwrap();
-    store
-        .publish_sandbox_checkpoint(SandboxCheckpointMutation {
-            guard: SandboxMutationGuard::capture(current),
-            agents: Vec::new(),
-            nonblocking: false,
-            checkpoint,
-            sandbox: next.clone(),
-            appended_at: "2026-09-05T00:00:00Z".into(),
-        })
-        .await?;
-    Ok(next)
+    let mutation = frozen_publication::prepare(store, current, checkpoint).await;
+    let next = mutation.sandbox.clone();
+    store.publish_sandbox_checkpoint(mutation).await.unwrap();
+    *current = next;
 }
 
 async fn object_key(store: &MongoSandboxStore, sandbox: &Sandbox, reference: &str) -> String {
