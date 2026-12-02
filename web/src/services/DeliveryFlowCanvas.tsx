@@ -34,15 +34,15 @@ type CardData = Record<string, unknown> & {
 type CardNode = Node<CardData, 'delivery'>;
 function Card({ data }: NodeProps<CardNode>) {
   const { value } = data;
-  const label = `${value.key === 'toolsets' ? 'Toolsets' : value.selection.kind === 'producer' ? 'Producer' : value.selection.kind === 'consumer' ? 'Consumer' : 'Channel'}: ${value.title} (${value.subtitle})`;
+  const label = `${value.key === 'toolsets' ? 'Toolsets' : value.selection.kind === 'producer' ? 'Producer' : value.selection.kind === 'consumer' ? 'Consumer' : 'Channel'}: ${value.title}, ${value.subtitle}, ${value.detail}`;
   const content = (
     <>
       <span className="channel-map__icon" aria-hidden="true" data-identity={value.identity}>
         <ChannelNodeIcon node={value} />
       </span>
       <span className="channel-map__text">
-        <strong title={value.title}>{value.title}</strong>
-        <span title={value.subtitle}>{value.subtitle}</span>
+        <strong title={value.title}>{value.title}</strong>{' '}
+        <span title={value.subtitle}>{value.subtitle}</span>{' '}
         <small title={value.detail} data-pending={value.pending || undefined}>
           {value.detail}
         </small>
@@ -234,6 +234,7 @@ export function DeliveryFlowCanvas({
       }
     >
       <ReactFlow
+        aria-label="Delivery map"
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -253,6 +254,8 @@ export function DeliveryFlowCanvas({
         zoomOnDoubleClick={false}
         preventScrolling={!illustrative}
         ariaLabelConfig={{
+          // The library renders an unlabelable wrapper around already named buttons.
+          'controls.ariaLabel': undefined,
           'controls.zoomIn.ariaLabel': 'Zoom in delivery map',
           'controls.zoomOut.ariaLabel': 'Zoom out delivery map',
           'controls.fitView.ariaLabel': 'Fit delivery map',

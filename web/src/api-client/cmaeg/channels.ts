@@ -18,6 +18,11 @@ import {
   type RoutingUpdateRequest,
   type ChannelCreateRequest,
   type ChannelUpdateRequest,
+  BaselineRequestSchema,
+  RevisionRequestSchema,
+  RevisionReceiptSchema,
+  type BaselineRequest,
+  type RevisionRequest,
 } from './types.js';
 
 export interface CreateChannelOptions extends OperationOptions {
@@ -48,6 +53,11 @@ export interface ChannelRecordManagementOptions extends OperationOptions {
 
 export interface ChannelConfigurationViewOptions extends OperationOptions {
   /** Organization subject. Omit it to read the authenticated creator's channel. */
+  readonly owner?: string;
+}
+
+export interface ChannelProfileRevisionOptions extends OperationOptions {
+  /** Select an organization channel. Omit for the authenticated creator. */
   readonly owner?: string;
 }
 
@@ -82,14 +92,52 @@ export class CmaegChannels {
       this.config,
       `/v1/channels/${segment(channelId)}/configuration-view`,
       ChannelConfigurationViewSchema,
-      { ...options, headers: ownerHeaders(options.owner) },
+      { ...options, cache: 'no-store', headers: ownerHeaders(options.owner) },
+    );
+  }
+
+  baselineChannelProfileRevisions(
+    channelId: string,
+    body: BaselineRequest,
+    options: ChannelProfileRevisionOptions = {},
+  ) {
+    return read(
+      this.config,
+      `/v1/channels/${segment(channelId)}/profile-revisions/baseline`,
+      RevisionReceiptSchema,
+      {
+        ...options,
+        method: 'POST',
+        expectedStatus: 200,
+        body: input(BaselineRequestSchema, body),
+        headers: ownerHeaders(options.owner),
+      },
+    );
+  }
+
+  publishChannelProfileRevision(
+    channelId: string,
+    body: RevisionRequest,
+    options: ChannelProfileRevisionOptions = {},
+  ) {
+    return read(
+      this.config,
+      `/v1/channels/${segment(channelId)}/profile-revisions`,
+      RevisionReceiptSchema,
+      {
+        ...options,
+        method: 'PUT',
+        expectedStatus: 200,
+        body: input(RevisionRequestSchema, body),
+        headers: ownerHeaders(options.owner),
+      },
     );
   }
 
   inspectChannelPartition(
     channelId: string,
     partitionKey: string,
-    options: OperationOptions & { readonly consumerId?: string } = {},
+    options: ChannelProfileRevisionOptions & { readonly consumerId?: string } = {},
   ) {
     return read(
       this.config,
@@ -98,7 +146,7 @@ export class CmaegChannels {
         consumer_id: options.consumerId,
       }),
       PartitionInspectionSchema,
-      options,
+      { ...options, cache: 'no-store', headers: ownerHeaders(options.owner) },
     );
   }
 

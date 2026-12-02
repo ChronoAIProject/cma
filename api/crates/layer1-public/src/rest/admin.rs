@@ -25,7 +25,7 @@ mod activity;
 pub(super) mod binding_holds;
 pub(crate) use activity::{
     __path_activity, __path_activity_actors, activity, activity_actors, ActivityActorView,
-    ActivityPageView, ActivityView,
+    ActivityCoverageView, ActivityPageView, ActivityView,
 };
 
 pub(super) mod admission;

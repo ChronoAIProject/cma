@@ -88,13 +88,10 @@ it('starts added rows blank and retains invalid inputs without a write', async (
     for (const input of within(screen.getByRole('group', { name })).getAllByRole('textbox'))
       expect(input).toHaveValue('');
   change('Request model 1: input overhead (tokens)', '1.5');
+  expect(save()).toBeDisabled();
   await user.click(save());
   expect(client.admin.replaceSettings).not.toHaveBeenCalled();
-  expect(screen.getByLabelText('Owner override 1: owner ID')).toBeInvalid();
-  expect(screen.getByLabelText('Owner override 1: owner ID')).toHaveAttribute(
-    'aria-invalid',
-    'true',
-  );
+  expect(screen.getByLabelText('Owner override 1: owner ID')).toBeValid();
   expect(screen.getByLabelText('Request model 1: input overhead (tokens)')).toHaveValue('1.5');
   expect(screen.getByLabelText('Request model 1: input overhead (tokens)')).toHaveAttribute(
     'aria-invalid',
@@ -102,6 +99,31 @@ it('starts added rows blank and retains invalid inputs without a write', async (
   );
   // Direct form submits also validate every row without sending a request.
   fireEvent.submit(save().closest('form')!);
+  expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Owner override 1: owner ID')).toBeInvalid();
+  expect(screen.getByLabelText('Owner override 1: owner ID')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+});
+
+it('keeps an edited row’s error attached when a preceding request model is removed', async () => {
+  const { client, user } = setup();
+  render(<PlatformSettings client={client} />);
+  await openSettingsEditors();
+  const add = screen.getByRole('button', { name: 'Add request model' });
+  await user.click(add);
+  await user.click(add);
+  change('Request model 2: input overhead (tokens)', '-1');
+  await user.click(screen.getByRole('button', { name: 'Remove request model 1' }));
+
+  const overhead = screen.getByLabelText('Request model 1: input overhead (tokens)');
+  expect(overhead).toHaveValue('-1');
+  expect(overhead).toHaveAccessibleDescription(/^Enter a whole number from 1 to /);
+  expect(overhead).toBeInvalid();
+  expect(save()).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Remove request model 1' }));
+  expect(save()).toBeEnabled();
   expect(client.admin.replaceSettings).not.toHaveBeenCalled();
 });
 

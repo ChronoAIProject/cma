@@ -12,6 +12,7 @@ export default defineConfig({
   testMatch: [
     'gateway-accessibility.check.ts',
     'gateway-landmark.check.ts',
+    'gateway-axe.check.ts',
     'denied-agent-navigation.check.ts',
   ],
   workers: 1,
