@@ -71,11 +71,11 @@ it('copies actual content, acknowledges success, and handles clipboard failure w
   expect(button).toHaveFocus();
   await actor.click(button);
   expect(copy).toHaveBeenCalledWith('**Exact**\nmessage');
-  expect(screen.getByRole('status')).toHaveTextContent('Copied');
+  expect(screen.getByText('Copied')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Helpful' })).toBeDisabled();
   copy.mockRejectedValueOnce(new Error('Permission denied'));
   await actor.click(button);
-  expect(screen.getByRole('status')).toHaveTextContent('Copy failed.');
+  expect(screen.getByText(/Copy failed\./)).toBeVisible();
 });
 
 function FeedbackMessages({
@@ -178,9 +178,9 @@ it('retains the confirmed vote after failure and retries the same requested valu
   );
   await userEvent.click(first.getByRole('button', { name: 'Needs improvement' }));
   expect(first.getByRole('button', { name: 'Helpful' })).toHaveAttribute('aria-pressed', 'true');
-  expect(first.getByRole('status')).toHaveTextContent('Unavailable');
+  expect(first.getByText('Unavailable')).toBeVisible();
   expect(
-    within(screen.getByRole('article', { name: 'event:16' })).queryByRole('status'),
+    within(screen.getByRole('article', { name: 'event:16' })).queryByText('Unavailable'),
   ).toBeNull();
   await userEvent.click(first.getByRole('button', { name: 'Retry vote' }));
   expect(set.mock.calls[1]?.slice(0, 3)).toEqual(set.mock.calls[0]?.slice(0, 3));
@@ -259,7 +259,7 @@ it('coalesces foreground events and waits for an active vote write before refres
   await act(async () => finishRead([{ message_id: 'event:12', vote: 'up' }]));
   expect(button('event:12')).toBeEnabled();
   expect(button('event:12')).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByRole('status', { name: 'Vote status' })).toHaveTextContent('Vote recorded');
+  expect(screen.getByText('Vote recorded')).toBeVisible();
 });
 
 it('requires a successful refresh before another vote after a foreground read fails', async () => {

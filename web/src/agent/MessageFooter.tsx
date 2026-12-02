@@ -1,3 +1,5 @@
+import { subscribeToDocumentFocus } from '../data/readScope';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
 import {
@@ -26,11 +28,11 @@ export function MessageTimestamp({ at }: { readonly at?: string }) {
     };
     timer = setTimeout(update, relativeMessageDelay(at, Date.now()));
     window.addEventListener('focus', update);
-    document.addEventListener('visibilitychange', update);
+    const unsubscribe = subscribeToDocumentFocus(update);
     return () => {
       clearTimeout(timer);
       window.removeEventListener('focus', update);
-      document.removeEventListener('visibilitychange', update);
+      unsubscribe();
     };
   }, [at]);
   return label ? (
@@ -140,44 +142,56 @@ export function MessageFooter({
           </div>
           <MessageTimestamp key={at ?? 'pending'} at={at} />
           {copy === 'copied' ? (
-            <span className="message-footer__status" role="status">
-              Copied
-            </span>
+            <AsyncStatus
+              as="span"
+              className="message-footer__status"
+              kind="complete"
+              message="Copied"
+            />
           ) : null}
           {row?.pending ? (
-            <span className="message-footer__status" role="status" aria-label="Vote status">
-              Saving vote…
-            </span>
+            <AsyncStatus
+              as="span"
+              className="message-footer__status"
+              kind="loading"
+              message="Saving vote…"
+            />
           ) : null}
           {row?.saved ? (
-            <span className="message-footer__status" role="status" aria-label="Vote status">
-              {vote === null ? 'Vote removed' : 'Vote recorded'}
-            </span>
+            <AsyncStatus
+              as="span"
+              className="message-footer__status"
+              kind="complete"
+              message={vote === null ? 'Vote removed' : 'Vote recorded'}
+            />
           ) : null}
         </div>
         {copy === 'failed' ? (
-          <span className="message-footer__status" role="status">
-            Copy failed. Use Copy content to retry.
-          </span>
+          <AsyncStatus
+            as="span"
+            className="message-footer__status"
+            kind="refresh"
+            message="Copy failed. Use Copy content to retry."
+          />
         ) : null}
         {row?.error ? (
-          <div className="message-footer__error" role="status">
-            <span>{row.error}</span>
+          <div className="message-footer__error">
+            <AsyncStatus as="span" kind="refresh" message={row.error} />
             <Button size="sm" onClick={() => feedback?.setVote(id, row.retryVote ?? null)}>
               Retry vote
             </Button>
           </div>
         ) : null}
         {voting && feedback.error ? (
-          <div className="message-footer__error" role="status">
-            <span>{feedback.error}</span>
+          <div className="message-footer__error">
+            <AsyncStatus as="span" kind="refresh" message={feedback.error} />
             <Button size="sm" onClick={feedback.reload}>
               Retry feedback
             </Button>
           </div>
         ) : null}
         {voting && feedback.reasons?.denied ? (
-          <span role="status">Feedback is unavailable for this account.</span>
+          <AsyncStatus as="span" kind="empty" message="Feedback is unavailable for this account." />
         ) : null}
       </footer>
       {voting && feedback.reasons?.rows[id]?.open ? (

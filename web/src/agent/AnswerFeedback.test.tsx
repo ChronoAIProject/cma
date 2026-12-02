@@ -323,13 +323,11 @@ it('announces confirmed helpful, changed and removed votes without accepting a s
       await userEvent.click(answer().getByRole('button', { name: 'Needs improvement' }));
       await userEvent.click(screen.getByRole('button', { name: 'Remove vote' }));
     } else await userEvent.click(answer().getByRole('button', { name: label }));
-    expect(answer().getByRole('status', { name: 'Vote status' })).toHaveTextContent('Saving vote');
+    expect(answer().getByText('Saving vote…')).toBeVisible();
     expect(answer().getByRole('button', { name: 'Helpful' })).toBeDisabled();
     expect(answer().getByRole('button', { name: 'Needs improvement' })).toBeDisabled();
     complete();
-    await waitFor(() =>
-      expect(answer().getByRole('status', { name: 'Vote status' })).toHaveTextContent(status),
-    );
+    await waitFor(() => expect(answer().getByText(status)).toBeVisible());
     expect(answer().getByRole('button', { name: label })).toHaveAttribute(
       'aria-pressed',
       String(selected),
