@@ -88,9 +88,9 @@ for (const width of [1600, 390]) {
       });
       await comments.getByRole('button', { name: 'Close comments' }).click();
       await page.getByRole('button', { name: 'Share', exact: true }).click();
-      const search = page.getByRole('textbox', { name: 'Find share recipients' });
+      const search = page.getByRole('combobox', { name: 'Find share recipients' });
       const add = page.getByRole('button', { name: 'Add person' });
-      const select = page.getByRole('button', { name: 'Select Local Reviewer (Reviewer-A)' });
+      const select = page.getByRole('option', { name: /Local Reviewer.*Reviewer-A/ });
       await search.fill('unresolved');
       await expect(page.getByText('No matching people.')).toBeVisible();
       await expect(add).toBeDisabled();
