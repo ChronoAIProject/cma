@@ -19,6 +19,9 @@ use std::{
     path::Path,
 };
 
+// Covers two u64 identities, the request and tree digests, and the full usize suffix.
+const MAX_ISOLATION_RECORD_BYTES: u64 = 512;
+
 pub(super) fn load_proof(path: &Path, request: &AgentSkillInstallRequest) -> Result<Option<Proof>> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -377,12 +380,42 @@ fn read_isolation_record(path: &Path) -> Result<Option<StageIsolation>> {
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(recovery_conflict)?;
-    match fd::read_regular(&state, name, 256) {
+    match fd::read_regular(&state, name, MAX_ISOLATION_RECORD_BYTES) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|_| recovery_conflict()),
         Err(error) if error.code == "file_not_found" => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longest_predecessor_isolation_record_round_trips() {
+        let directory = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cma-skill-isolation-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("proof.interrupted-stage");
+        let record = StageIsolation {
+            identity: serde_json::from_value(serde_json::json!([u64::MAX, u64::MAX])).unwrap(),
+            name: format!("{}-interrupted-{}", "b".repeat(64), usize::MAX),
+            original_digest: "a".repeat(64),
+            reclaim: false,
+            isolated: false,
+        };
+        assert!(serde_json::to_vec(&record).unwrap().len() > 256);
+        save_isolation_record(&path, &record).unwrap();
+        let restored = read_isolation_record(&path).unwrap().unwrap();
+        assert!(restored.identity == record.identity);
+        assert_eq!(restored.name, record.name);
+        assert_eq!(restored.original_digest, record.original_digest);
+        assert!(!restored.reclaim && !restored.isolated);
+        fs::remove_dir_all(directory).unwrap();
     }
 }
 
