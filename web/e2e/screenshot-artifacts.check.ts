@@ -15,6 +15,9 @@ test.describe('Artifacts', () => {
   test('search with no matches', async ({ page, capture }) => {
     await page.getByRole('searchbox', { name: 'Search artifacts' }).fill('missing');
     await expect(page.getByText('No matching documents', { exact: true })).toBeVisible();
+    const reset = page.getByRole('button', { name: 'Clear search', exact: true });
+    await reset.scrollIntoViewIfNeeded();
+    await expect(reset).toBeInViewport({ ratio: 1 });
     await capture('artifacts-search-empty');
   });
 
