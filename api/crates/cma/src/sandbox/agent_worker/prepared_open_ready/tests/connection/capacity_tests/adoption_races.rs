@@ -27,7 +27,10 @@ async fn wait_for_commit(barrier: &adoption_probe::Barrier) {
 }
 
 async fn no_publication(fixture: &Fixture) {
-    let db = fixture.client.database(&fixture.name);
+    assert_no_publication(&fixture.client.database(&fixture.name), &fixture.agent.id).await;
+}
+
+pub(super) async fn assert_no_publication(db: &mongodb::Database, agent: &layer2_core::AgentId) {
     for collection in [
         "agent_log_publications",
         "agent_log_segments",
@@ -42,11 +45,8 @@ async fn no_publication(fixture: &Fixture) {
         );
     }
     assert_eq!(
-        fixture
-            .client
-            .database(&fixture.name)
-            .collection::<Document>("agent_commands")
-            .count_documents(doc! { "agent_id": fixture.agent.id.as_str() })
+        db.collection::<Document>("agent_commands")
+            .count_documents(doc! { "agent_id": agent.as_str() })
             .await
             .unwrap(),
         0
@@ -490,48 +490,5 @@ async fn unresolved_publication_blocks_replacement_before_and_after_original_lea
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn uncertain_retained_output_never_acknowledges_or_publishes() {
-    use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource};
-    let (fixture, full) = selected(None).await;
-    let now = SystemTime::now();
-    let claimed = fixture
-        .store
-        .claim_agent_work(
-            &full.id,
-            "open-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(120)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let (updates, mut input) = tokio::sync::mpsc::channel(1);
-    let (ack, mut received_ack) = tokio::sync::mpsc::channel(1);
-    updates
-        .send(ConversationUpdate::RuntimeOutput {
-            receipt: RuntimeOutputReceipt::new(
-                RuntimeOutputSource {
-                    stream_id: "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
-                    cursor: 1,
-                    native_conversation_id: "different-synthetic-conversation".into(),
-                    payload_sha256: "b".repeat(64),
-                },
-                ack,
-            ),
-            update: None,
-        })
-        .await
-        .unwrap();
-    let result = fixture
-        .worker
-        .drain_connection_output(
-            &claimed,
-            std::future::pending::<Result<(), _>>(),
-            &mut input,
-        )
-        .await;
-    assert!(result.is_err());
-    assert!(received_ack.try_recv().is_err());
-    assert_eq!(current(&fixture).await, claimed);
-    no_publication(&fixture).await;
-    fixture.cleanup().await;
+    super::review_tests::refuse_foreign_retained_output().await;
 }

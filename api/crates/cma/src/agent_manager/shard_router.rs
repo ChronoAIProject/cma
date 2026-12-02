@@ -207,12 +207,6 @@ impl ShardRouter {
         published.withdraw();
     }
 
-    pub(crate) fn is_local(&self, sandbox: &SandboxId, now: Instant) -> bool {
-        let bucket = sandbox_shard_id(sandbox.as_str());
-        self.snapshot(now)
-            .is_some_and(|view| view.assigned_buckets.binary_search(&bucket).is_ok())
-    }
-
     pub(crate) async fn run_membership_updates(
         &self,
         coordinator: &OwnershipCoordinator,
