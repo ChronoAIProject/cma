@@ -40,9 +40,6 @@ impl Runtime {
         control: Control,
         local_address: Option<SocketAddr>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        if !config.routing.recovery_enabled || !config.routing.admission_enabled {
-            return Err("replica mode requires durable routed admission and recovery".into());
-        }
         state.readiness.require_replica_membership();
         let store = Store::new((*state.records).clone(), state.master_keys.clone())?;
         let database = store

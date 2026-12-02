@@ -59,8 +59,6 @@ async fn compiled_binary_replica_readiness_requires_channel_record_access() {
     database.configure(&mut command);
     command
         .env("CMAEG_REPLICAS_ENABLED", "true")
-        .env("CMAEG_ROUTED_ADMISSION_ENABLED", "true")
-        .env("CMAEG_ROUTED_RECOVERY_ENABLED", "true")
         .env_remove("CMAEG_REPLICA_ADDRESS");
     let gateway = EphemeralGateway::start(command, &files.dir.join("trace.log")).await;
 

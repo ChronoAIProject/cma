@@ -10,7 +10,7 @@ use serde_json::json;
 async fn discord_quote_projection_is_fixed_at_inbox_capture_and_replay_cannot_upgrade_it() {
     for enabled in [false, true] {
         let mut f = Fixture::new().await;
-        f.api.quoted_context = enabled;
+        f.api.legacy_quote_writer = !enabled;
         let journal = f.acquire().await.unwrap();
         let mut event = raw();
         event["id"] = f.message_id().into();
@@ -53,7 +53,7 @@ async fn discord_quote_projection_is_fixed_at_inbox_capture_and_replay_cannot_up
         let original_activity = serde_json::to_vec(&first.request.activity).unwrap();
         journal.release().await.unwrap();
         drop(journal);
-        f.api.quoted_context = !enabled;
+        f.api.legacy_quote_writer = enabled;
         let journal = f.acquire().await.unwrap();
         journal
             .persist_message(&journal.authority, &dispatch)

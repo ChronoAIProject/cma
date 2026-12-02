@@ -252,11 +252,7 @@ pub(crate) async fn serve(
     ))
     .with_interactions(interactions)
     .with_native_intake_config(&config)
-    .with_routed(
-        routed
-            .as_ref()
-            .map(|composition| composition.ingress.clone()),
-    )
+    .with_routed(Some(routed.ingress.clone()))
     .with_activity_observer(observers.activity.clone());
     let tools_state = tools::ToolsState {
         native_typing,
@@ -273,9 +269,7 @@ pub(crate) async fn serve(
         ))),
         complete_replies_enabled: complete_replies,
         commonmark_relay,
-        routed_replies: routed
-            .as_ref()
-            .map(|composition| composition.tool_replies.clone()),
+        routed_replies: Some(routed.tool_replies.clone()),
         telegram_effects_issuance_enabled: telegram_effects,
         native_telegram_media_controls_enabled: config.native_telegram_media_controls_enabled,
         native_telegram_media_control_edits_enabled: config
@@ -361,8 +355,6 @@ pub(crate) async fn serve(
     let connections = connections::ConnectionService::new(state.clone(), tools_state.clone());
     let completion_launcher = if replicas.enabled {
         routed
-            .as_ref()
-            .ok_or("replica completion requires durable routed admission")?
             .ingress
             .replica_completion_launcher(observers.activity.clone())
     } else {
@@ -374,11 +366,8 @@ pub(crate) async fn serve(
         crate::github::Initialization::start(state.clone(), ingress.clone());
     let ingress = ingress.with_receipt_observer(Arc::new(connections.clone()));
     let metrics =
-        crate::serve_routed::start_metrics(config.metrics_listen, metrics, routed.as_ref()).await?;
-    let replica_routes = routed
-        .as_ref()
-        .map(|composition| composition.replica_routes.clone())
-        .unwrap_or_default();
+        crate::serve_routed::start_metrics(config.metrics_listen, metrics, &routed).await?;
+    let replica_routes = routed.replica_routes.clone();
     let routed_workers = crate::serve_routed::start_workers(routed, state.readiness.clone());
     // Readers and recovery remain active when controls/forms issuance is disabled.
     let native_lark_controls = crate::native_lark::control_recovery::Worker::start(

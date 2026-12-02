@@ -180,7 +180,6 @@ impl Worker {
             api: DiscordApi::new()?
                 .with_rich_content(config.rich_content_enabled)
                 .with_forwards(config.forwards_enabled)
-                .with_quoted_context(routing.quoted_context_enabled)
                 .with_thread_metadata(true)
                 .with_reactions(true)
                 .with_message_events(true)
