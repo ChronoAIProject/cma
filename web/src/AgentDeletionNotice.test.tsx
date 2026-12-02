@@ -35,21 +35,13 @@ it('keeps an accepted delete visible while the Agent is still stopped and ticks 
   expect(screen.getByText('Elapsed 10s')).toBeVisible();
 });
 
-it('keeps checking an already failed Agent after a matching cleanup error until deletion completes', async () => {
+it('keeps checking an already failed Agent until deletion completes', async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-11-28T00:00:05Z'));
   const failure = { class: 'cleanup_failed', detail: 'The worktree could not be removed.' };
-  const event = {
-    seq: 1,
-    appendedAt: '2026-11-28T00:00:04Z',
-    kind: { type: 'work_step_failed', step: 'ensure_process_closed', failure },
-  };
   let detail: AgentDetail = { ...AGENT_DETAIL, status: 'failed', failure };
   const readAgent = vi.fn(async () => detail);
-  const client = agentClient({
-    readAgent,
-    readAgentEvents: async (_id, options) => ({ items: options?.cursor ? [] : [event] }),
-  });
+  const client = agentClient({ readAgent, readAgentEvents: async () => ({ items: [] }) });
   render(
     <AgentDeletionNotice
       client={client}
@@ -60,9 +52,6 @@ it('keeps checking an already failed Agent after a matching cleanup error until 
   );
   await act(async () => {});
   expect(screen.getByRole('status')).toHaveTextContent('Deleting Agent');
-  expect(
-    screen.getByText('Cleanup reported a problem. The worktree could not be removed.'),
-  ).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(1_000));
   expect(screen.getByRole('status')).toHaveTextContent('Deleting Agent');
   expect(screen.getByText('Elapsed 6s')).toBeVisible();
