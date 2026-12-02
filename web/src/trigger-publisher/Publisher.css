@@ -412,6 +412,9 @@
   .trigger-rail__mobile select {
     min-height: 40px;
   }
+  .trigger-rail__mobile .picker__anchor {
+    font-weight: var(--dsw-font-xxs-strong-12-font-weight);
+  }
   .trigger-picker__controls,
   .trigger-field-pair {
     grid-template-columns: minmax(0, 1fr);
