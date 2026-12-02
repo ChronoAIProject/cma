@@ -1,25 +1,26 @@
 use super::super::*;
-use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
+use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::takeover::{
+    DurableSandboxReceiverCustody, MongoOperationGrant, SandboxEpochReceiver,
+};
 use crate::sandbox::credential::tests::RoutedCredentialProvider;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::funding::NoopFundingAdapter;
 use crate::sandbox::native_image_update::NativeImageUpdate;
-use crate::sandbox::scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver};
-use crate::sandbox::worker::fenced_timeout::{OperationContext, QuiescenceTarget};
-use crate::sandbox::worker::SandboxReceiverCustody;
+use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture as MongoFixture, LeaseTiming};
 use crate::store::{
     DefaultProfileSpec, MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore,
 };
-use layer2_core::agent_ownership::WorkScope;
 use layer2_core::profiles::ThinkingEffort;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use layer2_core::sandbox::SandboxCredentialSource;
 use layer3_adapter::owner_protocol::{
-    SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
+    SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
 };
-use layer3_adapter::wire::v4::RuntimeIdentity;
 use mongodb::bson::doc;
 
 /// Real numbered Sandbox operations with the deterministic native provider.
@@ -184,14 +185,20 @@ impl FencedNativeFixture {
             harness.worker_dependencies(self.store.clone(), adapter.clone(), credentials.clone()),
             config,
         );
-        let receiver = Arc::new(Receiver {
-            store: self.store.clone(),
-            adapter: adapter.clone(),
-        });
+        let receiver = DurableSandboxReceiverCustody::new(
+            Arc::new(MongoOperationGrant {
+                store: self.store.clone(),
+                routing: DispatchRouting::fixture(),
+            }),
+            Arc::new(Receiver {
+                adapter: adapter.clone(),
+                challenge: Mutex::new(None),
+            }),
+        );
         worker
             .install_scoped_operations(
                 self.store.clone(),
-                SandboxReceiver(receiver),
+                receiver,
                 RetainedSandboxEffects {
                     worker: Arc::downgrade(&worker),
                     store: self.store.clone(),
@@ -262,6 +269,18 @@ impl FencedNativeFixture {
         for _ in 0..20 {
             let current = self.stored(id).await;
             if current.status == status {
+                if status == SandboxStatus::Active {
+                    assert_eq!(
+                        self.provider
+                            .backend
+                            .calls
+                            .snapshot()
+                            .iter()
+                            .filter(|call| call.as_str() == "create")
+                            .count(),
+                        1
+                    );
+                }
                 return current;
             }
             assert_ne!(
@@ -303,7 +322,11 @@ impl FencedNativeFixture {
         now: SystemTime,
         number: u64,
     ) -> layer2_core::sandbox::Agent {
+        use layer2_core::profiles::WorkspaceProfileSnapshot;
         use layer2_core::sandbox::store::WorktreeStore;
+        use layer2_core::sandbox::{
+            Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+        };
         // Use the existing typed provider setup to obtain its real conversation
         // and Worktree receipts, then persist the represented topology in Mongo.
         self.provider.harness.adapter = self.adapter(&runtime_image());
@@ -318,7 +341,63 @@ impl FencedNativeFixture {
             .await
             .unwrap()
             .unwrap();
-        self.store.create_worktree(worktree).await.unwrap();
+        let name = format!("project-{number}");
+        let published = self
+            .provider
+            .backend
+            .snapshot()
+            .await
+            .workspaces
+            .get(&name)
+            .unwrap()
+            .clone();
+        assert_eq!(published.workspace_id, agent.workspace_id.as_str());
+        assert_eq!(published.resolved_commit, worktree.base_commit);
+        let profile = WorkspaceProfileContent {
+            name: name.clone(),
+            location: WorkspaceLocation::Directory { name: name.clone() },
+            setup_commands: Vec::new(),
+            agent_profiles: Vec::new(),
+        };
+        let stamp = rfc3339_at(now);
+        let workspace = Workspace {
+            id: agent.workspace_id.clone(),
+            sandbox_id: active.id.clone(),
+            owner: active.owner.clone(),
+            origin: WorkspaceOrigin::Manual,
+            profile: WorkspaceProfileSnapshot {
+                id: WorkspaceProfileId::generate(),
+                revision: 1,
+                digest: layer2_core::profiles::content_digest(&profile).unwrap(),
+                content: profile,
+            },
+            name,
+            path: published.path,
+            source: WorkspaceSource::Empty,
+            resolved_commit: Some(published.resolved_commit),
+            status: WorkspaceStatus::Ready,
+            work: WorkspaceWorkState::new(stamp.clone()),
+            next_worktree_number: 2,
+            created_at: stamp.clone(),
+            ready_at: Some(stamp),
+            failed: None,
+            removed_at: None,
+            revision: 1,
+        };
+        worktree.validate_prerequisites(&workspace).unwrap();
+        self.store
+            .create_workspace(workspace.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            self.store.get_workspace(&workspace.id).await.unwrap(),
+            Some(workspace)
+        );
+        self.store.create_worktree(worktree.clone()).await.unwrap();
+        assert_eq!(
+            self.store.get_worktree(&worktree.id).await.unwrap(),
+            Some(worktree)
+        );
         self.store
             .insert_retained_history_fixture(&mut agent, &rfc3339_at(now))
             .await;
@@ -340,113 +419,67 @@ impl FencedNativeFixture {
 }
 
 struct Receiver {
-    store: Arc<MongoSandboxStore>,
     adapter: Arc<dyn SandboxAdapter>,
+    challenge: Mutex<Option<(RuntimeHandle, SandboxOwnerChallenge)>>,
+}
+
+impl Receiver {
+    async fn observe(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &SandboxTransportOwner,
+    ) -> Result<(), SandboxStoreError> {
+        let status = self
+            .adapter
+            .runtime_status(handle)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        if status.sandbox_id != owner.runtime.sandbox_id
+            || status.generation != owner.runtime.generation
+            || status.home_identity != owner.runtime.home_identity
+            || status.boot_id != owner.runtime.boot_id
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(())
+    }
 }
 
 #[async_trait::async_trait]
-impl SandboxReceiverCustody for Receiver {
-    async fn confirm_operation(
+impl SandboxEpochReceiver for Receiver {
+    async fn challenge(
         &self,
-        scope: &WorkScope<'_>,
-        claim: &OperationContext,
-    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
-        if scope.member_instance_id != claim.lease.owner_member {
-            return Ok(None);
-        }
-        let expected = match claim.lease.op_kind {
-            MajorOpKind::ProvisionSandbox => {
-                let Some(parent) = self.store.read_executing_create(claim).await? else {
-                    return Ok(None);
-                };
-                let Some(binding) = parent.runtime.as_ref() else {
-                    return Ok(None);
-                };
-                let Some(boot_id) = binding.boot_id.as_ref() else {
-                    return Ok(None);
-                };
-                let Some(home) = parent.lifecycle.home.and_then(|home| home.attachment()) else {
-                    return Ok(None);
-                };
-                (
-                    binding.runtime_id.clone(),
-                    RuntimeIdentity {
-                        sandbox_id: claim.sandbox_id.to_string(),
-                        generation: claim.runtime_generation,
-                        home_identity: home.identity().unwrap(),
-                        boot_id: boot_id.clone(),
-                    },
-                )
-            }
-            MajorOpKind::PauseSandbox => {
-                let QuiescenceTarget::RetainedRuntime {
-                    runtime_id,
-                    boot_id,
-                    home_identity,
-                } = &claim.quiescence_target
-                else {
-                    return Ok(None);
-                };
-                (
-                    runtime_id.clone(),
-                    RuntimeIdentity {
-                        sandbox_id: claim.sandbox_id.to_string(),
-                        generation: claim.runtime_generation,
-                        home_identity: home_identity.clone(),
-                        boot_id: boot_id.clone(),
-                    },
-                )
-            }
-            MajorOpKind::ReviveSandbox => {
-                let Some(dispatch) = self.store.read_revive_receiver_dispatch(claim).await? else {
-                    return Ok(None);
-                };
-                (
-                    dispatch.runtime_id,
-                    RuntimeIdentity {
-                        sandbox_id: claim.sandbox_id.to_string(),
-                        generation: claim.runtime_generation,
-                        home_identity: dispatch.home_identity,
-                        boot_id: dispatch.boot_id,
-                    },
-                )
-            }
-            MajorOpKind::UpdateSandboxImage => {
-                let Some(dispatch) = self
-                    .store
-                    .read_image_update_receiver_dispatch(claim)
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                (dispatch.runtime_id, dispatch.receiver)
-            }
-            _ => return Ok(None),
+        handle: &RuntimeHandle,
+        owner: &SandboxTransportOwner,
+    ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
+        self.observe(handle, owner).await?;
+        let challenge = SandboxOwnerChallenge {
+            owner: owner.clone(),
+            nonce: uuid::Uuid::new_v4().to_string(),
+            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
         };
-        let handle = RuntimeHandle::new(&expected.0);
-        let Ok(status) = self.adapter.runtime_status(&handle).await else {
-            return Ok(None);
+        *self.challenge.lock().unwrap() = Some((handle.clone(), challenge.clone()));
+        Ok(challenge)
+    }
+
+    async fn confirm(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &SandboxOwnerConfirmation,
+    ) -> Result<SandboxOwnerAcknowledgement, SandboxStoreError> {
+        let admitted = self.challenge.lock().unwrap().take();
+        let Some((expected_handle, challenge)) = admitted else {
+            return Err(SandboxStoreError::Conflict);
         };
-        if status.sandbox_id != expected.1.sandbox_id
-            || status.generation != expected.1.generation
-            || status.home_identity != expected.1.home_identity
-            || status.boot_id != expected.1.boot_id
+        if &expected_handle != handle
+            || challenge.owner != confirmation.owner
+            || challenge.nonce != confirmation.nonce
         {
-            return Ok(None);
+            return Err(SandboxStoreError::Conflict);
         }
-        Ok(Some(SandboxOperationAuthority::Receiver(
-            ConfirmedSandboxReceiver {
-                handle,
-                acknowledgement: SandboxOwnerAcknowledgement {
-                    owner: SandboxTransportOwner {
-                        protocol: OWNER_PROTOCOL_VERSION,
-                        runtime: expected.1,
-                        epoch: claim.owner_epoch,
-                        instance_id: claim.lease.owner_member.clone(),
-                    },
-                },
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(1),
-            },
-        )))
+        self.observe(handle, &confirmation.owner).await?;
+        Ok(SandboxOwnerAcknowledgement {
+            owner: confirmation.owner.clone(),
+        })
     }
 }
