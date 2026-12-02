@@ -3,8 +3,7 @@ use layer3_adapter::{ConversationUpdate, SessionUpdate};
 use super::conversation_fold_support::{
     active_turn, approval_detail, bounded_ref as bounded, complete_first_message,
     fail_first_message, flush_message, observe_first_message, observe_operation, prompt_evidence,
-    prune_completed_queued_message, recorded_initial_tool_output, recorded_tool_output,
-    validate_prompt_identity, wire_name,
+    recorded_initial_tool_output, recorded_tool_output, validate_prompt_identity, wire_name,
 };
 use super::{
     Agent, AgentAvailableCommand, AgentConfigOption, AgentConversationError, AgentLogKind,
@@ -213,12 +212,6 @@ pub(super) fn fold_with_output_policy(
                 logs.push(AgentLogKind::TurnCompleted {
                     turn_sequence: turn,
                 });
-            }
-            if prompt_evidence
-                && !interrupted
-                && matches!(update, ConversationUpdate::TurnEndedForPrompt { .. })
-            {
-                prune_completed_queued_message(&mut agent, turn);
             }
             logs.push(AgentLogKind::StatusChanged {
                 from: current.status,

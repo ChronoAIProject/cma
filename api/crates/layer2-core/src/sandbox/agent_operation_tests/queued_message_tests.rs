@@ -16,6 +16,8 @@ use crate::sandbox::{
 
 use super::fixtures::*;
 
+mod terminal_provenance;
+
 const BEFORE_GRACE: &str = "2026-09-05T00:14:59Z";
 const GRACE_ELAPSED: &str = "2026-09-05T00:15:01Z";
 

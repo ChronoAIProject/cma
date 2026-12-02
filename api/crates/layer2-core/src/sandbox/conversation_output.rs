@@ -194,6 +194,78 @@ pub(super) fn output_position_replayed(
     }
 }
 
+impl DurableAgentUpdateRecorder {
+    /// A terminal prompt can retire only the queue item named by its immutable TurnStarted event.
+    pub(super) async fn prune_completed_queued_message(
+        &self,
+        current: &Agent,
+        next: &mut Agent,
+        logs: &[crate::sandbox::AgentLogKind],
+    ) -> Result<(), AgentConversationError> {
+        use crate::sandbox::{
+            AgentLogKind, AgentOperationDelivery, AgentOperationIntent, QueuedMessageState,
+        };
+        let Some(turn) = current.conversation.active_turn else {
+            return Ok(());
+        };
+        let Some(operation) = next.conversation.operation.as_ref() else {
+            return Ok(());
+        };
+        let AgentOperationIntent::SendMessage { payload_sha256 } = &operation.intent else {
+            return Ok(());
+        };
+        if operation.turn_sequence != turn
+            || operation.state != AgentOperationDelivery::ExecutionObserved
+            || !logs.contains(&AgentLogKind::TurnCompleted {
+                turn_sequence: turn,
+            })
+            || !next
+                .conversation
+                .queued_messages
+                .iter()
+                .any(|message| message.state == QueuedMessageState::Delivered)
+        {
+            return Ok(());
+        }
+        let Some(entry) = self
+            .store
+            .agent_log_entry(&current.id, turn)
+            .await
+            .map_err(store_error)?
+        else {
+            return Ok(());
+        };
+        let AgentLogKind::TurnStarted {
+            turn_sequence,
+            origin_key: Some(origin),
+            ..
+        } = entry.kind
+        else {
+            return Ok(());
+        };
+        if entry.agent_id != current.id
+            || entry.seq != turn
+            || turn_sequence != turn
+            || entry.appended_at != operation.dispatch_fenced_at
+        {
+            return Ok(());
+        }
+        let Some(sequence) =
+            crate::sandbox::queued_message::queued_message_origin_sequence(&origin)
+        else {
+            return Ok(());
+        };
+        next.conversation.queued_messages.retain(|message| {
+            !(message.sequence == sequence
+                && message.state == QueuedMessageState::Delivered
+                && &message.payload_sha256 == payload_sha256
+                && message.dispatch_fenced_at.as_deref()
+                    == Some(operation.dispatch_fenced_at.as_str()))
+        });
+        Ok(())
+    }
+}
+
 pub(super) fn is_identity_terminal_for_current(
     current: &Agent,
     update: Option<&layer3_adapter::ConversationUpdate>,
