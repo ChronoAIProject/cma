@@ -61,7 +61,7 @@ async fn rejected_late_mint_keeps_custody_when_refusals_leave_the_key_active() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn rejected_late_mint_revokes_an_active_key_after_an_empty_sweep() {
+async fn rejected_late_mint_revokes_a_renamed_active_key_after_an_empty_sweep() {
     verify_late_mint_cleanup(
         &[
             (StatusCode::CONFLICT, false),
@@ -167,8 +167,12 @@ async fn verify_late_mint_cleanup(
             .is_empty());
     }
 
-    let mut active_keys = vec![json!({"id": KEY_ID, "name": key_name})];
+    let mut active_keys = vec![json!({"id": KEY_ID, "name": key_name, "is_active": true})];
     accepted(mint);
+    if settle_empty_sweep {
+        // Provider-side renaming preserves the live key ID.
+        active_keys[0]["name"] = json!("renamed-provider-key");
+    }
     for &(status, applied) in revoke_responses {
         let revoke = tokio::select! {
             revoke = f.peer.next() => revoke,
