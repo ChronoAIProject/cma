@@ -338,9 +338,12 @@ impl TestObservation {
         agent: &Agent,
         owner: &OwnershipToken,
     ) -> Self {
-        Self::try_capture(store, agent, owner)
-            .await
-            .expect("eligible captured claim")
+        Self(
+            capture(store, agent, owner)
+                .await
+                .unwrap()
+                .expect("eligible captured claim"),
+        )
     }
 
     pub(in crate::store) async fn try_capture(
