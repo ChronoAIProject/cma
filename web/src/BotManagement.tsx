@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, useState } from 'react';
 import { useCmaClient, useCreationClient, useProfileViewsClient } from './api/context';
 import type { User } from './auth/types';
 import type { BotRoute } from './bots/BotPage';
@@ -45,25 +45,17 @@ export function BotManagement({
       />
     );
   return (
-    <Suspense
-      fallback={
-        <section className="console__empty" role="status">
-          Loading Bots
-        </section>
+    <BotPage
+      key={scope.generation}
+      client={client.botViews}
+      viewer={user.id}
+      viewerLabel={user.email ?? user.displayName ?? user.handle}
+      profiles={profiles}
+      agentProfiles={
+        user.capabilities.includes('manage_own_profiles') ? profileViews?.agent : undefined
       }
-    >
-      <BotPage
-        key={scope.generation}
-        client={client.botViews}
-        viewer={user.id}
-        viewerLabel={user.email ?? user.displayName ?? user.handle}
-        profiles={profiles}
-        agentProfiles={
-          user.capabilities.includes('manage_own_profiles') ? profileViews?.agent : undefined
-        }
-        route={route}
-        onNavigate={onNavigate}
-      />
-    </Suspense>
+      route={route}
+      onNavigate={onNavigate}
+    />
   );
 }

@@ -1,4 +1,3 @@
-import { Suspense } from 'react';
 import { Operations } from '../ConsolePages';
 import { UnavailableView } from '../ConsoleViews';
 import type { Capability } from '../auth/types';
@@ -25,19 +24,11 @@ export function OperationsRoute({
       />
     );
   return (
-    <Suspense
-      fallback={
-        <section className="console__empty" role="status">
-          Loading Operations
-        </section>
-      }
-    >
-      <Operations
-        client={operator}
-        capabilities={capabilities}
-        principal={principal}
-        bindingDiagnostics={bindingDiagnostics}
-      />
-    </Suspense>
+    <Operations
+      client={operator}
+      capabilities={capabilities}
+      principal={principal}
+      bindingDiagnostics={bindingDiagnostics}
+    />
   );
 }

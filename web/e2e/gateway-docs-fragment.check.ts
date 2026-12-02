@@ -67,3 +67,39 @@ for (const [width, height] of [
     });
   }
 }
+
+test('LOCAL RouteBoundary waits for the documentation chunk before moving keyboard focus', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalStartup();
+  await fixture.route(page, baseURL!);
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    /\/(?:assets\/EventGatewayDocs-[^/]+\.js|src\/services\/EventGatewayDocs\.tsx)(?:\?.*)?$/,
+    async (route) => {
+      await pending;
+      await route.continue();
+    },
+  );
+  await page.goto('/docs');
+  const destination = page.getByRole('link', { name: /^Event Gateway Protocol/ });
+  try {
+    await destination.press('Enter');
+    await expect(page.getByText('Loading documentation', { exact: true })).toBeVisible();
+    await expect(page.locator('[data-route-announcement]')).toBeEmpty();
+  } finally {
+    release();
+  }
+  const heading = page.getByRole('heading', { level: 1, name: 'Event Gateway Protocol' });
+  await expect(heading).toBeFocused();
+  await expect(page).toHaveTitle('Event Gateway Protocol · CMA');
+  await expect(page.locator('[data-route-announcement]')).toHaveText('Event Gateway Protocol');
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'Docs' })).toBeFocused();
+  expect(fixture.writes).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+});
