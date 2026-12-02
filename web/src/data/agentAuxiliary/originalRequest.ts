@@ -1,24 +1,63 @@
-import { useCallback } from 'react';
+import { resolveConfig, withOperationDeadline } from '@cma/client';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useId, useMemo, useRef } from 'react';
 import type { CmaWebClient } from '../../api/client';
-import { useAgentDetailRequest } from '../agentDetails/request';
-import { useResourceAuthority } from '../resourceQuery';
+import type { RetiredAgentIdentity } from '../../agent/retiredPresentation';
+import { useQuerySession } from '../queryIdentity';
+import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
 
-export function useOriginalRequestRead(
-  client: CmaWebClient,
-  identity: { readonly viewerId: string; readonly agentId: string },
-) {
-  const { agentId, viewerId } = identity;
-  const { enabled, subject } = useResourceAuthority();
-  const request = useAgentDetailRequest(agentId, viewerId);
-  const read = useCallback(
-    (intent: AbortSignal) =>
-      request('original-request', intent, (signal) =>
-        client.readAgentOriginalRequest!(agentId, { signal }),
-      ),
-    [agentId, client, request],
+const deadline = resolveConfig({ requestTimeoutMs: 120_000 });
+
+export function useOriginalRequestRead(client: CmaWebClient, identity: RetiredAgentIdentity) {
+  const { agentId, viewerId, authEpoch } = identity;
+  const { ready: verified, subject, epoch, signal } = useQuerySession();
+  const queryClient = useQueryClient(useResourceQueryClient());
+  const observer = useId();
+  const sequence = useRef(0);
+  const ready = verified && (subject === undefined || subject === viewerId);
+  const source = client.readAgentOriginalRequest;
+  const prefix = useMemo(
+    () =>
+      [
+        'original-agent-request',
+        observer,
+        resourceScopeId(client),
+        viewerId,
+        authEpoch,
+        epoch,
+        agentId,
+        resourceScopeId(signal),
+      ] as const,
+    [observer, client, viewerId, authEpoch, epoch, agentId, signal],
   );
-  return {
-    ready: enabled && (subject === undefined || subject === viewerId),
-    read: client.readAgentOriginalRequest ? read : undefined,
-  };
+  const cancel = useCallback(() => {
+    void queryClient.cancelQueries({ queryKey: prefix });
+  }, [queryClient, prefix]);
+  const read = useCallback(async () => {
+    if (!ready || !source) throw new DOMException('Agent read authority changed.', 'AbortError');
+    const queryKey = [...prefix, ++sequence.current] as const;
+    let response: Awaited<ReturnType<typeof source>> | undefined;
+    try {
+      await queryClient.fetchQuery({
+        queryKey,
+        queryFn: async ({ signal: querySignal }) => {
+          const requestSignal = signal ? AbortSignal.any([querySignal, signal]) : querySignal;
+          response = await withOperationDeadline(deadline, { signal: requestSignal }, (active) =>
+            source.call(client, agentId, { signal: active }),
+          );
+          // The original text is disclosed only to the initiating view.
+          return true;
+        },
+        gcTime: 0,
+        networkMode: 'always',
+        retry: false,
+      });
+      signal?.throwIfAborted();
+      if (!response) throw new Error('Agent read completed without a response.');
+      return response;
+    } finally {
+      queryClient.removeQueries({ queryKey, exact: true });
+    }
+  }, [ready, source, prefix, queryClient, signal, agentId, client]);
+  return { ready, read: source ? read : undefined, cancel };
 }
