@@ -38,6 +38,8 @@ export function useOriginalRequestRead(client: CmaWebClient, identity: RetiredAg
     const queryKey = [...prefix, ++sequence.current] as const;
     let response: Awaited<ReturnType<typeof source>> | undefined;
     try {
+      // The prefix includes the client, Agent, and session signal identity.
+      // eslint-disable-next-line @tanstack/query/exhaustive-deps
       await queryClient.fetchQuery({
         queryKey,
         queryFn: async ({ signal: querySignal }) => {
