@@ -10,8 +10,8 @@ test('Trigger Publisher title validation', async ({ page, baseURL, capture }) =>
   await page.goto('/triggers/manage');
   await page.getByLabel('Model', { exact: true }).fill('fixture-model');
   const next = page.getByRole('button', { name: 'Next', exact: true });
-  await next.click();
-  await next.click();
+  await next.press('Enter');
+  await next.press('Enter');
   await next.press('Enter');
   const title = page.getByRole('textbox', { name: 'title', exact: true });
   await expect(title).toBeFocused();

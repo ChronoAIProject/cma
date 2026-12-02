@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button, type ButtonVariant } from '../ui/Button';
+import { Form } from '../ui/Form';
 import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
 import { Pill } from '../ui/Pill';
@@ -178,6 +179,17 @@ export const controlExamples: readonly Example[] = [
             aria-describedby="sample-checkbox-error"
           />
         </FieldFrame>
+      </Sample>
+    ),
+  },
+  {
+    name: 'Form',
+    render: () => (
+      <Sample state="Native submit">
+        <Form onSubmit={(event) => event.preventDefault()}>
+          <Input aria-label="Example project name" name="name" required />
+          <Button type="submit">Save sample</Button>
+        </Form>
       </Sample>
     ),
   },

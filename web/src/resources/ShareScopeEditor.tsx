@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ShareReceipt, ResourceShare } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import type { CommandKeys } from '../api/client';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useResourceOrganizations, useResourceShares } from '../data/resourceAccess';
 import {
-  loadSharing,
   matchesShare,
   sharingDeadline,
   shareExposure,
@@ -42,18 +41,8 @@ export function ShareScopeEditor({
   readonly ownerId?: string;
 }) {
   const { kind, id } = target;
-  const read = useMemo(
-    () => (signal: AbortSignal) => loadSharing(client, { kind, id, name: '' }, signal),
-    [client, kind, id],
-  );
-  const sharing = useAuthorizedRead(read);
-  const organizationRead = useMemo(
-    () => async (signal: AbortSignal) => ({
-      value: (await client.resourceAccess.organizations({ signal })).items,
-    }),
-    [client],
-  );
-  const organizations = useAuthorizedRead(organizationRead);
+  const sharing = useResourceShares(client, kind, id);
+  const organizations = useResourceOrganizations(client);
   const choices = organizations.state.status === 'ready' ? organizations.state.value : [];
   const shares = sharing.state.status === 'ready' ? sharing.state.value : undefined;
   const [organization, setOrganization] = useState('');

@@ -1,13 +1,19 @@
 name: "Web screenshots"
 on:
   pull_request:
-    branches: ["develop", "main", "tl/fe-migration/integration"]
+    branches: ["tl/fe-migration/integration"]
     paths:
       - "web/**"
       - "api/crates/layer1-public/tests/fixtures/public-contract/**"
       - ".github/scripts/install-contract-browser.mjs"
       - ".github/workflows/ci-web-screenshots.yml"
   workflow_dispatch: {}
+  workflow_call:
+    inputs:
+      compare-only:
+        description: "Compare against reviewed baselines"
+        type: boolean
+        default: true
 permissions:
   contents: "read"
 concurrency:
@@ -34,10 +40,12 @@ jobs:
       - name: "Install pinned Chromium"
         run: "node ../.github/scripts/install-contract-browser.mjs"
       - name: "Compare fixture screenshots"
-        if: "github.event_name == 'pull_request'"
+        if: "github.event_name != 'workflow_dispatch' || inputs.compare-only"
+        env:
+          SNAPSHOT_MODE: "${{ github.event_name == 'pull_request' && 'missing' || 'none' }}"
         run: >-
           node node_modules/playwright/cli.js test
-          --config e2e/screenshot-regression.config.ts --update-snapshots=missing
+          --config e2e/screenshot-regression.config.ts --update-snapshots="$SNAPSHOT_MODE"
       - name: "Collect new baselines for review"
         # Playwright writes missing snapshots and fails until they are committed.
         if: "!cancelled() && github.event_name == 'pull_request'"
@@ -63,12 +71,12 @@ jobs:
           if-no-files-found: "error"
           retention-days: 7
       - name: "Generate baseline candidates"
-        if: "github.event_name == 'workflow_dispatch'"
+        if: "github.event_name == 'workflow_dispatch' && !inputs.compare-only"
         run: >-
           node node_modules/playwright/cli.js test
           --config e2e/screenshot-regression.config.ts --update-snapshots=all
       - name: "Upload baseline candidates for review"
-        if: "github.event_name == 'workflow_dispatch' && success()"
+        if: "github.event_name == 'workflow_dispatch' && !inputs.compare-only && success()"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
           name: "screenshot-baselines-${{ github.sha }}"
