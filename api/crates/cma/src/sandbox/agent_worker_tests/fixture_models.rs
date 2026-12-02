@@ -436,7 +436,7 @@ pub(super) async fn exercise_failed_startup(
                 assert_eq!(transactions.load(Ordering::Relaxed) - before, 2);
                 // With the acknowledgement withheld, the independent reader
                 // may still be behind the transaction's committed snapshot.
-                let reader = MongoSandboxStore::audit_handles(&client, database);
+                let reader = &fixture.harness.store;
                 tokio::time::timeout(Duration::from_secs(5), async {
                     loop {
                         let visible = reader.get_agent(&agent.id).await.unwrap().unwrap();
