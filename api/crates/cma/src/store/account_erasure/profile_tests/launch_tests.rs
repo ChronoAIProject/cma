@@ -94,6 +94,9 @@ async fn accepted_foreign_trigger_launch_creates_resources_after_profile_owner_e
             .await
             .unwrap(),
     );
+    resources
+        .install_sandbox_admission_routing_fixture()
+        .unwrap();
     let definitions = Arc::new(seed.store.clone());
     let service = LaunchService::new(
         definitions.clone(),
@@ -324,7 +327,9 @@ async fn accepted_foreign_trigger_launch_creates_resources_after_profile_owner_e
                     );
                 sandbox.status = ready.status;
                 sandbox.runtime = ready.runtime;
+                let create_lease = sandbox.operation_lease().cloned();
                 sandbox.lifecycle = ready.lifecycle;
+                sandbox.hydrate_operation_lease(create_lease);
                 let mut credential = ready.credential;
                 credential.source = sandbox.credential.source.clone();
                 credential.reaches = sandbox.credential.reaches.clone();

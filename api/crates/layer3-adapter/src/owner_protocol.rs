@@ -21,22 +21,18 @@ pub trait ReceiverRevocation: Send + Sync {
         None
     }
     async fn revoke(&self) -> crate::Result<()>;
-    /// Compatibility can satisfy one cleanup obligation only when the owner
-    /// has closed confirmation admission and this receiver could not install it.
-    async fn settle(
-        &self,
-        _custody: ReceiverConfirmationCustody,
-    ) -> crate::Result<ReceiverCleanup> {
+    /// Attempt revocation of the exact receiver. The caller decides whether
+    /// negative receiver evidence can satisfy the cleanup obligation.
+    async fn settle(&self) -> crate::Result<ReceiverCleanup> {
         self.revoke().await?;
         Ok(ReceiverCleanup::Acknowledged)
     }
 
     async fn settle_typed(
         &self,
-        custody: ReceiverConfirmationCustody,
         outcome: &ReceiverSettlementWatch,
     ) -> Result<ReceiverCleanup, ReceiverSettlementFailure> {
-        self.settle(custody).await.map_err(|_| {
+        self.settle().await.map_err(|_| {
             outcome.record(ReceiverSettlementFailure::Unclassified);
             ReceiverSettlementFailure::Unclassified
         })

@@ -256,6 +256,19 @@ impl AgentWorkerStore for Store {
             .await
     }
 
+    async fn claim_skill_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        lease_duration: Duration,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        self.observe("claim_skill_in")?;
+        self.inner
+            .claim_skill_in(scope, candidate, now, lease_duration)
+            .await
+    }
+
     async fn startup_custody(
         &self,
         claim: &AgentStartupClaim,

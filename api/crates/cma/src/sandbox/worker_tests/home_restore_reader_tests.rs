@@ -1,7 +1,22 @@
+use super::lifecycle_queue_tests::b3_mongo_contracts::RetainedRuntimeObservation;
+use super::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::funding::{FundingError, SandboxFundingAdapter};
-use layer2_core::sandbox::lifecycle::OpExecPhase;
-use layer2_core::sandbox::SandboxHomeRestore;
+use crate::sandbox::native_image_update::NativeImageUpdate;
+use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, OperationContext, Outcome, RollbackCause, TimeoutPersistence,
+};
+use crate::sandbox::SandboxCredentialCustody;
+use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use layer2_core::sandbox::binding::ProvidedCredential;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::{
+    SandboxCredentialSource, SandboxHomeRecovery, SandboxHomeRestore, SandboxHomeRestoreReceipt,
+};
+use mongodb::bson::{self, doc, Document};
+use mongodb::Collection;
 
 struct FundingRecorder(ActionLog);
 
@@ -27,181 +42,429 @@ impl SandboxFundingAdapter for FundingRecorder {
     }
 }
 
-fn pin(sandbox: &Sandbox, now: SystemTime) -> SandboxHomeRestore {
-    let operation = sandbox.operation_lease().unwrap();
-    serde_json::from_value(serde_json::json!({
-        "restore_id": "restore-example", "backup_id": "hb-example-1",
-        "operation_id": operation.op_id, "requested_at": rfc3339_at(now),
-        "requested_by": "operator-example", "key_sha256": "a".repeat(64),
-        "evidence": {"kind": "gone", "observed_at": rfc3339_at(now)}
-    }))
-    .unwrap()
+#[derive(Clone, Copy)]
+enum Pin {
+    Unfinished,
+    CompletedHere,
+    CompletedEarlier,
 }
 
-#[tokio::test]
-async fn home_restore_pin_waits_before_revive_execution_and_rollback_effects() {
-    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
-        for completed in [false, true] {
-            assert_revive_waits(phase, completed).await;
-        }
-    }
-}
-
-async fn assert_revive_waits(phase: OpExecPhase, completed: bool) {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.drive_active(&created.id, now).await;
-    let at = now + Duration::from_secs(1);
-    super::lifecycle_queue_tests::admit_revive_fixture(&harness, &created.id, at).await;
-    let current = harness.stored(&created.id).await;
-    let mut pinned = current.clone();
-    let mut lease = pinned.in_flight_operation().unwrap().clone();
-    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
-    lease.phase = phase;
-    pinned.hydrate_operation_lease(Some(lease.clone()));
-    assert!(pinned.runtime.is_none());
-    let mut restore = pin(&pinned, at);
-    if completed {
-        restore.receipt = Some(completion(at));
-    }
-    pinned.lifecycle.home_restore = Some(Box::new(restore));
-    pinned.work.attempts = layer2_core::sandbox::work_retry::WORK_RETRY_BUDGET + 1;
-    pinned.revision += 1;
-    pinned.validate().unwrap();
-    harness
-        .store
-        .save_sandbox(current.revision, pinned.clone())
-        .await
-        .unwrap();
-    let requests = harness.backend.requests().await;
-    let actions = harness.actions.snapshot();
-    let before_events = harness
-        .store
-        .sandbox_events(&created.id, 0, 100)
-        .await
-        .unwrap();
-    let after_seq = before_events.last().map_or(0, |event| event.seq);
-    let mut probe_at = at;
-    for _ in 0..2 {
-        let worker = super::funding_tests::worker_with_funding(
-            &harness,
-            Arc::new(FundingRecorder(harness.actions.clone())),
-        );
-        assert!(worker.run_one(&created.id, probe_at).await.unwrap());
-        let waited = harness.stored(&created.id).await;
-        let retained = waited.in_flight_operation().unwrap();
-        assert_eq!(retained.op_id, lease.op_id);
-        assert_eq!(retained.originating_fence(), lease.originating_fence());
-        assert_eq!(retained.deadline_at_ms, lease.deadline_at_ms);
-        assert_eq!(retained.phase, phase);
-        assert_eq!(
-            waited.lifecycle.home_restore, pinned.lifecycle.home_restore,
-            "{phase:?}"
-        );
-        assert_eq!(waited.lifecycle.home, pinned.lifecycle.home);
-        assert_eq!(waited.runtime, pinned.runtime);
-        assert_eq!(waited.credential, pinned.credential);
-        assert_eq!(waited.status, SandboxStatus::Reviving);
-        assert!(waited.work.lease.is_none());
-        assert!(
-            seconds_from_rfc3339(&waited.work.ready_at).unwrap()
-                > seconds_from_rfc3339(&rfc3339_at(probe_at)).unwrap()
-        );
-        assert_eq!(harness.backend.requests().await, requests);
-        assert_eq!(harness.actions.snapshot(), actions);
-        let events = harness
-            .store
-            .sandbox_events(&created.id, after_seq, 100)
-            .await
-            .unwrap();
-        assert!(!events.iter().any(|event| matches!(
-            &event.kind,
-            SandboxEventKind::StatusChanged {
-                to: SandboxStatus::Active,
-                ..
+impl Pin {
+    fn record(self, sandbox: &Sandbox, ctx: &OperationContext, at: &str) -> SandboxHomeRestore {
+        let operation_id = match self {
+            Self::CompletedEarlier => "fixture-previous-home-restore".into(),
+            Self::Unfinished | Self::CompletedHere => ctx.lease.op_id.clone(),
+        };
+        let receipt = match self {
+            Self::Unfinished => None,
+            Self::CompletedHere | Self::CompletedEarlier => {
+                let home = sandbox.retained_home_recovery().unwrap();
+                Some(SandboxHomeRestoreReceipt {
+                    inventory_sha256: "b".repeat(64),
+                    restored_to: at.into(),
+                    completed_at: at.into(),
+                    home_identity: home.home_identity.clone(),
+                    source_generation: home.source_generation,
+                    covered_agents: vec![],
+                    uncovered_agents: vec![],
+                    missing_workspaces: vec![],
+                    missing_worktrees: vec![],
+                    removed_agent_homes: vec![],
+                    removed_worktrees: vec![],
+                })
             }
-        )));
-
-        probe_at = SystemTime::UNIX_EPOCH
-            + Duration::from_secs(seconds_from_rfc3339(&waited.work.ready_at).unwrap());
+        };
+        serde_json::from_value(serde_json::json!({
+            "restore_id": "restore-example", "backup_id": "hb-example-1",
+            "operation_id": operation_id, "requested_at": at,
+            "requested_by": "operator-example", "key_sha256": "a".repeat(64),
+            "evidence": {"kind": "gone", "observed_at": at}, "receipt": receipt
+        }))
+        .unwrap()
     }
 }
 
-#[tokio::test]
-async fn ordinary_revive_without_a_pin_continues() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.drive_active(&created.id, now).await;
-    let at = now + Duration::from_secs(1);
-    super::lifecycle_queue_tests::admit_revive_fixture(&harness, &created.id, at).await;
-    let worker = super::funding_tests::worker_with_funding(
-        &harness,
-        Arc::new(FundingRecorder(harness.actions.clone())),
-    );
-    assert!(worker.run_one(&created.id, at).await.unwrap());
-    assert!(worker.run_one(&created.id, at).await.unwrap());
-    assert!(harness
-        .actions
-        .snapshot()
-        .iter()
-        .any(|action| action == "funding-coverage"));
-    assert_eq!(
-        harness.stored(&created.id).await.status,
-        SandboxStatus::Active
-    );
+struct ReviveFixture {
+    rows: Collection<Document>,
+    store: Arc<MongoSandboxStore>,
+    custody: Arc<MongoSandboxCredentialStore>,
+    harness: Harness,
+    adapter: Arc<RetainedRuntimeObservation>,
+    sandbox: Sandbox,
+    admitted: OperationContext,
 }
 
-fn completion(now: SystemTime) -> layer2_core::sandbox::SandboxHomeRestoreReceipt {
-    serde_json::from_value(serde_json::json!({
-        "inventory_sha256": "b".repeat(64), "restored_to": rfc3339_at(now),
-        "completed_at": rfc3339_at(now), "home_identity": "restored-home-example",
-        "source_generation": 1, "covered_agents": [], "uncovered_agents": [],
-        "missing_workspaces": [], "missing_worktrees": [],
-        "removed_agent_homes": [], "removed_worktrees": []
-    }))
-    .unwrap()
-}
+impl ReviveFixture {
+    async fn new(database: &mongodb::Database, client: &mongodb::Client, pin: Option<Pin>) -> Self {
+        let store = Arc::new(
+            MongoSandboxStore::open(client, database.name())
+                .await
+                .unwrap(),
+        );
+        let custody = Arc::new(
+            MongoSandboxStore::retained_revive_fixture_custody(client, database.name()).await,
+        );
+        let mut paused = MongoSandboxStore::retained_pause_fixture_sandbox();
+        let runtime = paused.runtime.take().unwrap();
+        let attachment = paused
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap();
+        paused.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+            home_identity: attachment.identity().unwrap(),
+            source_generation: runtime.provision_generation.unwrap(),
+            resume_pause: None,
+        }));
+        paused.lifecycle.suspended_runtime = Some(Box::new(runtime));
+        paused.status = SandboxStatus::Paused;
 
-#[tokio::test]
-async fn receipt_waits_for_its_own_operation_but_does_not_block_a_later_ordinary_revive() {
-    for original_operation in [true, false] {
-        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-        let created = harness.create().await;
-        let now = start_time(&created);
-        harness.drive_active(&created.id, now).await;
-        let at = now + Duration::from_secs(1);
-        super::lifecycle_queue_tests::admit_revive_fixture(&harness, &created.id, at).await;
-        let current = harness.stored(&created.id).await;
-        let mut next = current.clone();
-        let mut restore = pin(&next, at);
-        restore.receipt = Some(completion(at));
-        if !original_operation {
-            restore.operation_id = "older-revive-operation".into();
-        }
-        next.lifecycle.home_restore = Some(Box::new(restore));
-        next.revision += 1;
-        harness
-            .store
-            .save_sandbox(current.revision, next.clone())
+        let key =
+            ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
+        let key_sha256 = key.sha256();
+        paused.credential.source = SandboxCredentialSource::Provided {
+            key_sha256: key_sha256.clone(),
+        };
+        let authority = paused.credential.current.as_mut().unwrap();
+        authority.provider_key_id = format!("provided-{key_sha256}");
+        authority.provider_state_version = 1;
+        authority.expires_at.clear();
+        let authority = authority.clone();
+        paused.validate().unwrap();
+        store.create_sandbox(paused.clone()).await.unwrap();
+        custody
+            .insert(CredentialMaterial {
+                sandbox_id: paused.id.clone(),
+                owner: paused.owner.clone(),
+                source: paused.credential.source.clone(),
+                authority,
+                value: SecretValue::new(key.expose().into()),
+                github_route: None,
+            })
             .await
             .unwrap();
-        harness.run(&created.id, at).await;
-        let stored = harness.stored(&created.id).await;
-        if original_operation {
-            assert_eq!(stored.lifecycle, next.lifecycle);
-            assert_eq!(stored.status, SandboxStatus::Reviving);
-        } else {
-            harness.run(&created.id, at).await;
-            assert_eq!(
-                harness.stored(&created.id).await.status,
-                SandboxStatus::Active
-            );
-            assert_eq!(
-                harness.stored(&created.id).await.lifecycle.home_restore,
-                next.lifecycle.home_restore
-            );
+        let at = layer2_core::now_rfc3339();
+        let sandbox = store
+            .admit_provided_credential_revive_fixture(&paused, &at)
+            .await;
+        let shard = layer2_core::sandbox_shard_id(sandbox.id.as_str());
+        let admitted = store
+            .read_admitted_sandbox_operation(&sandbox.id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(admitted.lease.op_kind, MajorOpKind::ReviveSandbox);
+
+        let rows = database.collection::<Document>("sandboxes");
+        if let Some(pin) = pin {
+            let persisted = rows
+                .update_one(
+                    doc! { "_id": sandbox.id.as_str(), "op_lease.op_id": &admitted.lease.op_id },
+                    doc! { "$set": { "record.lifecycle.home_restore":
+                        bson::serialize_to_bson(&pin.record(&sandbox, &admitted, &at)).unwrap()
+                    } },
+                )
+                .await
+                .unwrap();
+            assert_eq!(persisted.modified_count, 1);
+        }
+        let sandbox = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        let status = serde_json::from_value(serde_json::json!({
+            "sandbox_id": sandbox.id.as_str(),
+            "generation": admitted.runtime_generation,
+            "home_identity": &sandbox.retained_home_recovery().unwrap().home_identity,
+            "boot_id": "b".repeat(32),
+            "installation_ready": true,
+            "credential_ready": true,
+            "restore_pending": false,
+            "agent_processes": 0
+        }))
+        .unwrap();
+        let image = sandbox
+            .retained_runtime_binding()
+            .unwrap()
+            .runtime_version
+            .clone();
+        let adapter = Arc::new(RetainedRuntimeObservation::observing_reopen(status, image));
+        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        Self {
+            rows,
+            store,
+            custody,
+            harness,
+            adapter,
+            sandbox,
+            admitted,
         }
     }
+
+    async fn execute(&self, ctx: &OperationContext) -> (Outcome, i64) {
+        let worker = SandboxWorker::new_with_funding(
+            self.harness.worker_dependencies(
+                self.store.clone(),
+                self.adapter.clone(),
+                self.harness.credentials.clone(),
+            ),
+            SandboxWorkerConfig::new(
+                &ctx.lease.owner_member,
+                "test",
+                runtime_image(),
+                self.harness.policy.clone(),
+            ),
+            Arc::new(FundingRecorder(self.harness.actions.clone())),
+        );
+        let now_ms = self
+            .store
+            .sandbox_phases(SandboxStatus::Reviving.as_str())
+            .server_time_ms()
+            .await
+            .unwrap();
+        let effects = RetainedSandboxEffects {
+            worker: Arc::downgrade(&worker),
+            store: self.store.clone(),
+            managed_credentials: None,
+            credential_store: self.custody.clone(),
+            image_update: NativeImageUpdate::new(
+                self.store.clone(),
+                self.adapter.clone(),
+                Arc::new(crate::sandbox::funding::NoopFundingAdapter),
+                self.harness.credentials.clone(),
+                self.custody.clone(),
+                "test".into(),
+            ),
+        };
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            retained_fixture_scope(
+                &self.store,
+                ctx,
+                "fixture-version",
+                worker.execute_admitted(&self.store, ctx, &effects),
+            ),
+        )
+        .await
+        .expect("restore pin checks must finish without waiting for provider effects")
+        .unwrap();
+        (outcome, now_ms)
+    }
+
+    async fn readback(&self) -> Sandbox {
+        self.store
+            .get_sandbox(&self.sandbox.id)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn persisted_row(&self) -> Document {
+        self.rows
+            .find_one(doc! { "_id": self.sandbox.id.as_str() })
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn read_when_due(&self) -> OperationContext {
+        let id = &self.sandbox.id;
+        let shard = layer2_core::sandbox_shard_id(id.as_str());
+        tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                if let Some(claim) = self
+                    .store
+                    .read_admitted_sandbox_operation(id, shard)
+                    .await
+                    .unwrap()
+                {
+                    break claim;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("Op 7 must be eligible at its persisted retry time")
+    }
+}
+
+async fn database() -> (mongodb::Client, mongodb::Database) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+        .expect("CHRONO_TEST_MONGODB_URI must name a disposable replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let name = format!("b3b_home_restore_{}", uuid::Uuid::new_v4().simple());
+    let database = client.database(&name);
+    (client, database)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn home_restore_pin_waits_before_revive_execution_and_rollback_effects() {
+    for pin in [Pin::Unfinished, Pin::CompletedHere] {
+        let (client, database) = database().await;
+        let fixture = ReviveFixture::new(&database, &client, Some(pin)).await;
+        let original = &fixture.admitted;
+        let shard = layer2_core::sandbox_shard_id(original.sandbox_id.as_str());
+        let exhausted = layer2_core::sandbox::work_retry::WORK_RETRY_BUDGET + 1;
+        let seeded = fixture
+            .rows
+            .update_one(
+                doc! { "_id": original.sandbox_id.as_str(), "op_lease.op_id": &original.lease.op_id },
+                doc! { "$set": { "op_attempt": i64::from(exhausted) } },
+            )
+            .await
+            .unwrap();
+        assert_eq!(seeded.modified_count, 1);
+        let mut ctx = fixture
+            .store
+            .read_admitted_sandbox_operation(&original.sandbox_id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.lease, original.lease);
+        assert_eq!(ctx.attempt, exhausted);
+        let actions = fixture.harness.actions.snapshot();
+        let original_events = fixture
+            .store
+            .sandbox_events(&ctx.sandbox_id, 0, 100)
+            .await
+            .unwrap();
+        let original_record = fixture.persisted_row().await;
+        let mut ready_at = 0;
+        for attempt in (exhausted + 1)..=(exhausted + 2) {
+            let (outcome, started_at_ms) = fixture.execute(&ctx).await;
+            assert_eq!(outcome, Outcome::RetryScheduled);
+            let waited = fixture.readback().await;
+            assert_eq!(waited.status, SandboxStatus::Reviving);
+            assert_eq!(waited.lifecycle, fixture.sandbox.lifecycle);
+            assert_eq!(waited.runtime, fixture.sandbox.runtime);
+            assert_eq!(waited.credential, fixture.sandbox.credential);
+            assert_eq!(waited.operation_lease(), Some(&ctx.lease));
+            assert_eq!(fixture.harness.actions.snapshot(), actions);
+            fixture.adapter.assert_no_runtime_work();
+            assert_eq!(
+                fixture
+                    .store
+                    .sandbox_events(&ctx.sandbox_id, 0, 100)
+                    .await
+                    .unwrap(),
+                original_events
+            );
+            let row = fixture.persisted_row().await;
+            for field in ["op_runtime_transition_permit", "op_revive_dispatch"] {
+                assert_eq!(row.get(field), original_record.get(field), "{field}");
+            }
+            ready_at = row.get_i64("op_retry_at_ms").unwrap();
+            assert!(started_at_ms < ready_at && ready_at <= ctx.lease.deadline_at_ms);
+            assert_eq!(row.get_i64("op_attempt").unwrap(), i64::from(attempt));
+            if attempt == exhausted + 2 {
+                ctx.attempt = attempt;
+                break;
+            }
+            let next = fixture.read_when_due().await;
+            assert_eq!(next.lease, ctx.lease);
+            assert_eq!(next.attempt, attempt);
+            ctx = next;
+        }
+
+        let phases = fixture
+            .store
+            .sandbox_phases(SandboxStatus::Reviving.as_str());
+        assert_eq!(
+            phases
+                .mark_fencing_rollback(&ctx, Some(RollbackCause::EffectRefused))
+                .await
+                .unwrap(),
+            Confirmed::Applied(RollbackCause::EffectRefused)
+        );
+        // Entering R1 preserves the pending wake. The same discovery query
+        // used by the scheduler must withhold the claim before that instant.
+        let routing = DispatchRouting::fixture();
+        let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = view.work_scope().unwrap();
+        assert!(fixture
+            .store
+            .due_sandbox_operations(&scope, ready_at - 1, None, 1)
+            .await
+            .unwrap()
+            .candidates
+            .is_empty());
+        let due = fixture
+            .store
+            .due_sandbox_operations(&scope, ready_at, None, 1)
+            .await
+            .unwrap();
+        let [candidate] = due.candidates.as_slice() else {
+            panic!("the first due rollback sweep must discover the pinned Op 7");
+        };
+        assert_eq!(candidate.id, ctx.sandbox_id);
+        assert_eq!(candidate.shard_id, shard);
+        let rollback = fixture.read_when_due().await;
+        assert_eq!(
+            rollback.lease.phase,
+            layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
+        );
+        let waiting = fixture.readback().await;
+        let before_rollback = fixture.persisted_row().await;
+        assert_eq!(before_rollback.get_i64("op_retry_at_ms").unwrap(), ready_at);
+        for _ in 0..2 {
+            let due = fixture.read_when_due().await;
+            assert_eq!(due, rollback);
+            assert_eq!(fixture.execute(&due).await.0, Outcome::AwaitingQuiescence);
+            assert_eq!(fixture.readback().await, waiting);
+            assert_eq!(fixture.harness.actions.snapshot(), actions);
+            fixture.adapter.assert_no_runtime_work();
+            assert_eq!(fixture.persisted_row().await, before_rollback);
+            assert_eq!(
+                fixture
+                    .store
+                    .sandbox_events(&ctx.sandbox_id, 0, 100)
+                    .await
+                    .unwrap(),
+                original_events
+            );
+        }
+        database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn ordinary_revive_without_a_pin_continues() {
+    verify_revive_publishes(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn receipt_waits_for_its_own_operation_but_does_not_block_a_later_ordinary_revive() {
+    let (client, database) = database().await;
+    let fixture = ReviveFixture::new(&database, &client, Some(Pin::CompletedHere)).await;
+    assert_eq!(
+        fixture.execute(&fixture.admitted).await.0,
+        Outcome::RetryScheduled
+    );
+    let waiting = fixture.readback().await;
+    assert_eq!(waiting.status, SandboxStatus::Reviving);
+    assert_eq!(waiting.lifecycle, fixture.sandbox.lifecycle);
+    fixture.adapter.assert_no_runtime_work();
+    database.drop().await.unwrap();
+
+    verify_revive_publishes(Some(Pin::CompletedEarlier)).await;
+}
+
+async fn verify_revive_publishes(pin: Option<Pin>) {
+    let (client, database) = database().await;
+    let fixture = ReviveFixture::new(&database, &client, pin).await;
+    assert_eq!(
+        fixture.execute(&fixture.admitted).await.0,
+        Outcome::Published
+    );
+    let active = fixture.readback().await;
+    assert_eq!(active.status, SandboxStatus::Active);
+    assert_eq!(
+        active.lifecycle.home_restore,
+        fixture.sandbox.lifecycle.home_restore
+    );
+    assert_eq!(fixture.adapter.reopen_calls(), 1);
+    assert_eq!(fixture.harness.actions.snapshot(), ["funding-coverage"]);
+    database.drop().await.unwrap();
 }
