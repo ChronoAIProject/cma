@@ -1,4 +1,4 @@
-import { ApiError, TimeoutError, TransportError } from '@cma/client';
+import { ApiError, raceWithAbortSignal, TimeoutError, TransportError } from '@cma/client';
 import { jitteredRetryDelay, UsageBackoff, usageRequest } from '../usage/metrics/request';
 
 export interface UsageRetryState {
@@ -45,31 +45,16 @@ async function boundedRead<T>(
   signal: AbortSignal,
   load: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  signal.throwIfAborted();
-  const controller = new AbortController();
-  const cancel = () => controller.abort(signal.reason);
-  signal.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(
-    () => controller.abort(new TimeoutError(REQUEST_TIMEOUT_MS)),
-    REQUEST_TIMEOUT_MS,
-  );
-  let aborted!: () => void;
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const request = AbortSignal.any([signal, timeout]);
   try {
-    return await Promise.race([
-      Promise.resolve().then(() => {
-        controller.signal.throwIfAborted();
-        return load(controller.signal);
-      }),
-      new Promise<never>((_, reject) => {
-        aborted = () => reject(controller.signal.reason);
-        controller.signal.addEventListener('abort', aborted, { once: true });
-        if (controller.signal.aborted) aborted();
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', cancel);
-    controller.signal.removeEventListener('abort', aborted);
+    const value = await raceWithAbortSignal(request, () => load(request));
+    request.throwIfAborted();
+    return value;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (timeout.aborted) throw new TimeoutError(REQUEST_TIMEOUT_MS, { cause: error });
+    throw error;
   }
 }
 

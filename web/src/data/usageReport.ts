@@ -1,4 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { MetricsClient, Selection } from '../usage/metrics/model';
 import { startReportLoad } from './reportLoad';
 import {
@@ -14,8 +15,11 @@ import { UsageReportOwnerContext, type UsageReportOwner } from '../usage/metrics
 
 import { useDomainQuery, useReadVisible } from './readScope';
 import { QueryIdentity, type QueryAuthority } from './queryIdentity';
+import { createQueryClient } from './queryClient';
 
 export { useReadVisible as useUsageVisible } from './readScope';
+
+let standalonePrefetchClient: QueryClient | undefined;
 
 /** Warm the exact default filter key before the Operations tab is painted. */
 export function prefetchUsageReport(
@@ -38,6 +42,7 @@ export function prefetchUsageReport(
   )
     return () => {};
   return startReportLoad(
+    authority.client ?? (standalonePrefetchClient ??= createQueryClient()),
     api,
     selection,
     admin,
@@ -65,6 +70,7 @@ export function useUsageReport(
   initialEnabled = false,
 ) {
   const visible = useReadVisible(active);
+  const client = useQueryClient();
   const authority = useContext(QueryIdentity);
   const forceRefresh = useRef(false);
   const [, redraw] = useState(0);
@@ -113,6 +119,7 @@ export function useUsageReport(
       )
         return entry.settledCount;
       const release = startReportLoad(
+        client,
         api,
         selection,
         admin,

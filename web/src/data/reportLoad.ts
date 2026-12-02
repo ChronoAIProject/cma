@@ -9,6 +9,7 @@ import {
   type UsageMetricReport,
   type UsageMetricViewQuery,
 } from '@cma/client';
+import { isCancelledError, type QueryClient } from '@tanstack/react-query';
 import { metricQuery, type MetricsClient, type Selection } from '../usage/metrics/model';
 import { invalidatesUsageReport, metricsFailure } from '../usage/metrics/failure';
 import {
@@ -34,6 +35,10 @@ import {
   notify,
   type ReportEntry,
 } from './reportCache';
+import { resourceScopeId } from './resourceQuery';
+
+let nextObservation = 0;
+
 function retryAfterMilliseconds(report: UsageMetricReport): number {
   const seconds = Number(report.retry_after_seconds);
   return jitteredRetryDelay(Number.isFinite(seconds) ? seconds * 1000 : 1000);
@@ -344,6 +349,7 @@ function commitLegacy(
 }
 
 export function startReportLoad(
+  queryClient: QueryClient,
   api: MetricsClient,
   selection: Selection,
   admin: boolean,
@@ -371,26 +377,32 @@ export function startReportLoad(
   }
   installVisibilityGuard();
   if (keepAlive) entry.prefetchers += 1;
-  const controller = new AbortController();
-  const signal = sessionSignal
-    ? AbortSignal.any([controller.signal, sessionSignal])
-    : controller.signal;
-  entry.controller = controller;
+  const queryKey = [
+    principal ?? null,
+    'usage-report-observation',
+    resourceScopeId(sessionSignal),
+    ++nextObservation,
+  ];
+  const cancel = () => queryClient.removeQueries({ queryKey, exact: true });
+  entry.cancelLoad = cancel;
   liveEntries.add(entry);
   entry.attempted = true;
   entry.background = background;
   if (!entry.observationStartedAt) entry.observationStartedAt = Date.now();
   const remaining = entry.observationStartedAt + REPORT_OBSERVATION_MS - Date.now();
-  if (remaining <= 0) controller.abort(new UsageObservationLimit());
+  let reachedLimit = remaining <= 0;
   const limit = setTimeout(
-    () => controller.abort(new UsageObservationLimit()),
+    () => {
+      reachedLimit = true;
+      cancel();
+    },
     Math.max(0, remaining),
   );
   entry.error = undefined;
   entry.refreshing = entry.report !== undefined;
   entry.lastStarted = Date.now();
   notify(entry);
-  const run = (async () => {
+  const observe = async (signal: AbortSignal) => {
     signal.throwIfAborted();
     // A deliberate retry may start a replacement, but never erase a server floor.
     if (entry.pollAt > Date.now()) await waitForRetry(entry.pollAt - Date.now(), signal);
@@ -431,17 +443,31 @@ export function startReportLoad(
     signal.throwIfAborted();
     if (!usedInitial && !usedLatest)
       await loadLegacy(api, selection, admin, entry, signal, principal);
-  })();
+  };
+  const run = reachedLimit
+    ? Promise.reject(new UsageObservationLimit())
+    : queryClient
+        .fetchQuery({
+          queryKey,
+          queryFn: ({ signal }) => {
+            const request = sessionSignal ? AbortSignal.any([signal, sessionSignal]) : signal;
+            return observe(request).then(() => true);
+          },
+          networkMode: 'always',
+          retry: false,
+          gcTime: 0,
+        })
+        .then(() => undefined);
   entry.inFlight = run;
   void run
     .catch((error: unknown) => {
-      if (signal.aborted && !(signal.reason instanceof UsageObservationLimit)) return;
+      if (!reachedLimit && (sessionSignal?.aborted || isCancelledError(error))) return;
       if (background && unsupportedLatestRoute(error)) {
         entry.error = undefined;
         entry.observationStartedAt = 0;
         return;
       }
-      const failure = metricsFailure(signal.aborted ? signal.reason : error);
+      const failure = metricsFailure(reachedLimit ? new UsageObservationLimit() : error);
       entry.stopped = !background;
       entry.retrying = false;
       entry.retryAt = Math.max(failure.retryAt ?? 0, entry.retry.retryAt);
@@ -455,13 +481,14 @@ export function startReportLoad(
     })
     .finally(() => {
       clearTimeout(limit);
+      cancel();
       if (entry.inFlight !== run) {
         release();
         return;
       }
       if (background && entry.visibleSubscribers === 0) entry.observationStartedAt = 0;
       entry.inFlight = undefined;
-      entry.controller = undefined;
+      entry.cancelLoad = undefined;
       liveEntries.delete(entry);
       entry.refreshing = false;
       entry.settledCount += 1;
