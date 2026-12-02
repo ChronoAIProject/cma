@@ -2,6 +2,8 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::BoxFuture;
+
 use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, WorkScope, PROTOCOL_VERSION,
 };
@@ -22,19 +24,16 @@ use crate::sandbox::worker::{with_fixture_receiver_scope, SandboxReceiverCustody
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 impl SandboxWorker {
-    pub(in crate::sandbox) async fn execute_cold_create_in_fixture_scope(
-        &self,
-        store: &MongoSandboxStore,
-        credentials: Option<&ManagedSandboxCredentials>,
-        custody: &MongoSandboxCredentialStore,
-        claim: &OperationContext,
-    ) -> Result<ColdCreateReceipt, PhaseBError> {
-        with_create_fixture_receiver(
-            store,
-            claim,
-            self.execute_cold_create(store, credentials, custody, claim),
-        )
-        .await
+    pub(in crate::sandbox) fn execute_cold_create_in_fixture_scope<'a>(
+        &'a self,
+        store: &'a MongoSandboxStore,
+        credentials: Option<&'a ManagedSandboxCredentials>,
+        custody: &'a MongoSandboxCredentialStore,
+        claim: &'a OperationContext,
+    ) -> BoxFuture<'a, Result<ColdCreateReceipt, PhaseBError>> {
+        // Keep the cold Bootstrap future out of the nested receiver scope frames.
+        let effect = Box::pin(self.execute_cold_create(store, credentials, custody, claim));
+        Box::pin(with_create_fixture_receiver(store, claim, effect))
     }
 
     pub(in crate::sandbox) async fn execute_prepared_create_in_fixture_scope(
