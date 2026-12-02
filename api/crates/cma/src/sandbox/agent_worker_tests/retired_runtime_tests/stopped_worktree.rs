@@ -242,6 +242,9 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
         let h = &fixture.harness;
         h.store.install_sandbox_admission_routing_fixture().unwrap();
         let source = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+        let profile =
+            super::public_api::publish_bootstrap_workspace_profile(&fixture, &source.workspace)
+                .await;
         let mut parent = source
             .store
             .get_sandbox(&source.workspace.sandbox_id)
@@ -254,8 +257,8 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
         };
         parent.profile.content.workspace_profiles =
             vec![layer2_core::profiles::WorkspaceProfileRef::new(
-                source.workspace.profile.id.clone(),
-                source.workspace.profile.revision,
+                profile.id.clone(),
+                profile.revision,
             )];
         parent.profile.digest =
             layer2_core::profiles::content_digest(&parent.profile.content).unwrap();
@@ -281,6 +284,7 @@ async fn bootstrap_without_open_settles_stop_and_delete_locally() {
             .await
             .unwrap();
         let mut workspace = source.workspace.clone();
+        workspace.profile = profile;
         workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
         let mut preparing = workspace.clone();
         preparing.status = WorkspaceStatus::Preparing;

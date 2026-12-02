@@ -462,3 +462,38 @@ pub(super) async fn bootstrap_stop_ack(
     let ack = DurableAgentControlReceipt::stop(&request, reply).unwrap();
     (runtime, ack)
 }
+
+pub(super) async fn publish_bootstrap_workspace_profile(
+    fixture: &ScopedDeleteFixture,
+    workspace: &Workspace,
+) -> layer2_core::profiles::WorkspaceProfileSnapshot {
+    use layer2_core::profiles::{ProfileVisibility, WorkspaceProfile, WorkspaceProfileStore};
+    let profiles =
+        crate::store::MongoProfileStore::open(fixture.database.client(), fixture.database.name())
+            .await
+            .unwrap();
+    let at = layer2_core::now_rfc3339();
+    profiles
+        .create_workspace_profile(WorkspaceProfile {
+            internal: false,
+            id: workspace.profile.id.clone(),
+            owner: workspace.owner.clone(),
+            name: "Bootstrap Workspace".into(),
+            description: String::new(),
+            visibility: ProfileVisibility::Private,
+            forked_from: None,
+            uses_count: 0,
+            draft: workspace.profile.content.clone(),
+            draft_version: 1,
+            created_at: at.clone(),
+            updated_at: at.clone(),
+            retired_at: None,
+        })
+        .await
+        .unwrap();
+    let published = profiles
+        .publish_workspace_profile(&workspace.profile.id, 1, at)
+        .await
+        .unwrap();
+    layer2_core::profiles::WorkspaceProfileSnapshot::from(&published)
+}
