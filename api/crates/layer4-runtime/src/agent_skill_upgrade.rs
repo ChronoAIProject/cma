@@ -7,13 +7,14 @@ use crate::{
 use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{File, OpenOptions},
-    os::unix::fs::OpenOptionsExt as _,
+    fs::File,
     path::{Path, PathBuf},
 };
 
 #[path = "agent_skill_upgrade_cleanup.rs"]
 mod cleanup;
+#[path = "agent_skill_upgrade_predecessor.rs"]
+mod predecessor;
 #[path = "agent_skill_upgrade_preparation.rs"]
 pub(crate) mod preparation;
 #[path = "agent_skill_upgrade_retention.rs"]
@@ -25,6 +26,7 @@ mod tests;
 use tests::point;
 #[path = "agent_skill_upgrade_tree.rs"]
 pub(super) mod tree;
+use predecessor::load_proof;
 use preparation::DirectoryIdentity;
 pub(crate) use tree::{exchange_entries, install_staged_archive};
 
@@ -84,37 +86,6 @@ fn proof_path(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Res
         return Err(conflict("upgrade evidence parent is not a directory"));
     }
     Ok(parent.join(format!("{}.json", request.request_sha256)))
-}
-fn load_proof(path: &Path, request: &AgentSkillInstallRequest) -> Result<Option<Proof>> {
-    match std::fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(io(error)),
-        Ok(m) if m.is_file() && !m.is_symlink() && m.len() <= 4096 => {}
-        _ => return Err(conflict("invalid upgrade evidence")),
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(io)?;
-    let proof: Proof =
-        serde_json::from_reader(file).map_err(|_| conflict("invalid upgrade evidence"))?;
-    let digest = |v: &str| {
-        v.len() == 64
-            && v.bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    };
-    if proof.request_sha256 != request.request_sha256
-        || !digest(&proof.previous_tree)
-        || !digest(&proof.new_tree)
-        || proof
-            .comparison_tree
-            .as_ref()
-            .is_some_and(|value| !digest(value))
-    {
-        return Err(conflict("upgrade evidence belongs to another request"));
-    }
-    Ok(Some(proof))
 }
 fn publish_proof(path: &Path, proof: &Proof) -> Result<()> {
     crate::agent_skill_install::publish_record(
@@ -186,11 +157,21 @@ async fn replace(
     // confirms an interrupted exchange before handling retained staging.
     let installed = tree::child_directory(&skills, &request.skill.id)
         .map_err(|_| conflict("previous skill destination is not a real directory"))?;
-    if tree::read_receipt(&installed).ok().flatten().as_ref() == Some(&receipt) {
+    let receipt_matches = tree::read_receipt(&installed).ok().flatten().as_ref() == Some(&receipt);
+    let proof = load_proof(&evidence, request);
+    let predecessor = predecessor::recover(
+        config,
+        request,
+        (&parent, &skills, &installed),
+        (&default_stage, &evidence),
+        (&proof, receipt_matches.then_some(&receipt)),
+        check,
+    )?;
+    if receipt_matches {
         let (published, pending_exchange) =
             Stage::verify_publication(&reservation_path, &skills, &installed)
                 .map_err(|_| recovery_conflict())?;
-        let proof = match load_proof(&evidence, request) {
+        let proof = match proof {
             Ok(proof) => proof,
             Err(error) if published && pending_exchange.is_none() => {
                 // A confirmed exchange authorizes the receipt. Damaged cleanup
@@ -200,16 +181,8 @@ async fn replace(
             }
             Err(_) => return Err(recovery_conflict()),
         };
-        if !published {
-            preparation::require_predecessor_publication(
-                &reservation_path,
-                &evidence,
-                request,
-                proof.as_ref(),
-                &default_stage,
-                &installed,
-                &receipt,
-            )?;
+        if !published && !predecessor {
+            return Err(recovery_conflict());
         }
         if let Some(identity) = proof.as_ref().and_then(|proof| proof.candidate_directory) {
             if DirectoryIdentity::from_file(&installed)? != identity {
@@ -255,44 +228,43 @@ async fn replace(
         stage_parent,
         &request.request_sha256,
     )?;
-    let (proof, reservation) =
-        match load_proof(&evidence, request).map_err(|_| recovery_conflict())? {
-            Some(proof) => {
-                if let Some(stage) = &reservation {
-                    stage.require_current().map_err(|_| recovery_conflict())?;
-                } else if proof.comparison_tree.is_some() {
-                    return Err(recovery_conflict());
-                }
-                (proof, reservation)
+    let (proof, reservation) = match proof.map_err(|_| recovery_conflict())? {
+        Some(proof) => {
+            if let Some(stage) = &reservation {
+                stage.require_current().map_err(|_| recovery_conflict())?;
+            } else if proof.comparison_tree.is_some() {
+                return Err(recovery_conflict());
             }
-            None => {
-                check()?;
-                preflight(config, request)?;
-                if let Some(stage) = reservation {
-                    stage.clean(&reservation_path)?;
-                }
-                retention::prepare(&default_stage)?;
-                let stage = Stage::reserve(
-                    config,
-                    &reservation_path,
-                    stage_parent,
-                    &request.request_sha256,
-                )?;
-                if let Err(error) = preparation::begin(&evidence, request) {
-                    let _ = stage.clean(&reservation_path);
-                    return Err(error);
-                }
-                let result =
-                    prepare(config, client, request, (&target, &evidence), &stage, check).await;
-                if result.is_err()
-                    && std::fs::symlink_metadata(&evidence)
-                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-                {
-                    let _ = stage.clean(&reservation_path);
-                }
-                (result?, Some(stage))
+            (proof, reservation)
+        }
+        None => {
+            check()?;
+            preflight(config, request)?;
+            if let Some(stage) = reservation {
+                stage.clean(&reservation_path)?;
             }
-        };
+            retention::prepare(&default_stage)?;
+            let stage = Stage::reserve(
+                config,
+                &reservation_path,
+                stage_parent,
+                &request.request_sha256,
+            )?;
+            if let Err(error) = preparation::begin(&evidence, request) {
+                let _ = stage.clean(&reservation_path);
+                return Err(error);
+            }
+            let result =
+                prepare(config, client, request, (&target, &evidence), &stage, check).await;
+            if result.is_err()
+                && std::fs::symlink_metadata(&evidence)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            {
+                let _ = stage.clean(&reservation_path);
+            }
+            (result?, Some(stage))
+        }
+    };
     let stage = reservation
         .as_ref()
         .map_or(default_stage.as_path(), |stage| &stage.path);

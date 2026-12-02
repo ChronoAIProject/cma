@@ -1,5 +1,5 @@
 //! Durable bounded preparation; terminal exhaustion prevents restart-side publication.
-use super::{conflict, recovery_conflict, tree, tree::open_entry, Proof};
+use super::{conflict, tree, tree::open_entry};
 use crate::{
     agent_attachment::{staging_name, STAGING_PROBES},
     agent_filesystem::io as fd,
@@ -8,8 +8,7 @@ use crate::{
     failure::{Result, RuntimeError},
 };
 use layer3_adapter::{
-    AgentSkillInstallReceipt, AgentSkillInstallRequest,
-    MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS as LIMIT,
+    AgentSkillInstallRequest, MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS as LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,7 +31,7 @@ pub(super) fn refusal() -> RuntimeError {
     RuntimeError::rejected(reason.code(), reason.to_string())
 }
 
-fn used(
+pub(super) fn used(
     evidence: &Path,
     request: &AgentSkillInstallRequest,
 ) -> Result<(u32, Option<std::path::PathBuf>)> {
@@ -86,72 +85,6 @@ pub(super) fn begin(evidence: &Path, request: &AgentSkillInstallRequest) -> Resu
 
 pub(super) fn exhausted(evidence: &Path, request: &AgentSkillInstallRequest) -> Result<bool> {
     Ok(used(evidence, request)?.0 == LIMIT)
-}
-
-pub(super) fn require_predecessor_publication(
-    reservation: &Path,
-    evidence: &Path,
-    request: &AgentSkillInstallRequest,
-    proof: Option<&Proof>,
-    stage: &Path,
-    installed: &File,
-    receipt: &AgentSkillInstallReceipt,
-) -> Result<()> {
-    if Stage::has_preparation(reservation)? {
-        return Err(recovery_conflict());
-    }
-    let (count, interrupted) = used(evidence, request)?;
-    if count == 0 && interrupted.is_none() {
-        return Ok(());
-    }
-    // The predecessor kept successful attempts and recorded the two tree
-    // digests. Its stage's new entry holds the displaced tree after exchange.
-    let proof = proof
-        .filter(|proof| {
-            count > 0
-                && interrupted.is_none()
-                && proof.candidate_directory.is_none()
-                && proof.previous_directory.is_none()
-                && proof.comparison_directory.is_none()
-                && proof.comparison_tree.is_none()
-        })
-        .ok_or_else(recovery_conflict)?;
-    if tree::digest_open(installed, Some(receipt)).map_err(|_| recovery_conflict())?
-        != proof.new_tree
-    {
-        return Err(recovery_conflict());
-    }
-    let staged = match fs::symlink_metadata(stage) {
-        Ok(_) => Some(tree::directory(stage).map_err(|_| recovery_conflict())?),
-        Err(error) if error.kind() == std_io::ErrorKind::NotFound => None,
-        Err(error) => return Err(io_error(error)),
-    };
-    if let Some(staged) = staged {
-        match fd::stat(&staged, "new") {
-            Ok(_) => {
-                let displaced =
-                    tree::child_directory(&staged, "new").map_err(|_| recovery_conflict())?;
-                let previous_receipt = request
-                    .upgrade
-                    .as_ref()
-                    .and_then(|upgrade| upgrade.previous_receipt.as_ref());
-                if tree::digest_open(&displaced, previous_receipt)
-                    .map_err(|_| recovery_conflict())?
-                    != proof.previous_tree
-                {
-                    return Err(recovery_conflict());
-                }
-                return Ok(());
-            }
-            Err(error) if error.code == "file_not_found" => {}
-            Err(error) => return Err(error),
-        }
-    }
-    // The predecessor could already have reclaimed the displaced tree.
-    if proof.retain_previous {
-        return Err(recovery_conflict());
-    }
-    Ok(())
 }
 
 /// Prepare the directory in the runtime's own namespace on the Home volume.

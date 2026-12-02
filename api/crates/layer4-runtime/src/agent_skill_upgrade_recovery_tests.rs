@@ -73,89 +73,362 @@ async fn upgrade_refuses_a_foreign_marker_after_failed_preparation_cleanup() {
 
 #[tokio::test]
 async fn predecessor_exchange_replays_after_lost_reply_with_its_original_proof() {
-    for retain_previous in [true, false] {
-        let (config, request) = fixture(true).await;
-        let parent = root(&config, &request).unwrap();
-        let target = parent.join(&request.skill.id);
-        let stage = staging(&parent, &request);
-        let proof = proof_path(&config, &request).unwrap();
-        let reservation = Stage::evidence(&config, &request);
-        let receipt = AgentSkillInstallReceipt::from_request(&request);
-        let archives = reqwest::Client::new();
-        std::fs::create_dir_all(&stage).unwrap();
-        crate::skills::install_prepared(&config, &archives, &request.skill, &stage.join("new"))
-            .await
-            .unwrap();
-        let installed = tree::directory(&target).unwrap();
-        let staged = tree::directory(&stage).unwrap();
-        let candidate = tree::child_directory(&staged, "new").unwrap();
-        let old_tree = tree::digest_open(&installed, None).unwrap();
-        let new_tree = tree::digest_open(&candidate, None).unwrap();
-        let legacy_proof = serde_json::to_vec(&serde_json::json!({
-            "request_sha256": request.request_sha256,
-            "previous_tree": old_tree,
-            "new_tree": new_tree,
-            "retain_previous": retain_previous,
-        }))
-        .unwrap();
-        preparation::begin(&proof, &request).unwrap();
-        crate::agent_skill_install::write_receipt(&candidate, &receipt).unwrap();
-        crate::agent_skill_install::publish_record(&proof, &legacy_proof).unwrap();
+    for (case, retain_previous) in [
+        ("retained", true),
+        ("reclaimed", false),
+        ("installed_edit", true),
+        ("displaced_edit", true),
+        ("missing_stage", true),
+    ] {
+        assert_predecessor_recovery(case, retain_previous).await;
+    }
+}
 
-        let target_skill = target.join("SKILL.md");
-        let original_skill = std::fs::read(&target_skill).unwrap();
-        std::fs::copy(stage.join("new/SKILL.md"), &target_skill).unwrap();
-        crate::agent_skill_install::write_receipt(&installed, &receipt).unwrap();
-        assert_eq!(
-            tree::digest_open(&installed, Some(&receipt)).unwrap(),
-            new_tree
-        );
-        let refused = install(&config, &archives, &request).await.unwrap_err();
-        assert_eq!(refused.code, "agent_skill_upgrade_recovery_conflict");
-        tree::require_child(&staged, "new", &candidate).unwrap();
+#[tokio::test]
+async fn predecessor_indeterminate_exchange_keeps_evidence() {
+    for case in [
+        "owner_edits",
+        "damaged_proof",
+        "missing_proof",
+        "missing_attempt",
+        "copied_receipt",
+        "installed_edit_without_stage",
+        "unexplained_missing_stage",
+    ] {
+        assert_predecessor_recovery(case, true).await;
+    }
+}
+
+#[tokio::test]
+async fn predecessor_interrupted_preparation_remains_started_across_restarts() {
+    for case in ["interrupted", "interrupted_with_owner_edit"] {
+        assert_predecessor_recovery(case, false).await;
+    }
+}
+
+async fn assert_predecessor_recovery(case: &str, retain_previous: bool) {
+    let owner_edited = matches!(
+        case,
+        "installed_edit" | "owner_edits" | "damaged_proof" | "installed_edit_without_stage"
+    );
+    let stage_removed = matches!(
+        case,
+        "reclaimed"
+            | "missing_stage"
+            | "installed_edit_without_stage"
+            | "unexplained_missing_stage"
+    );
+    let interrupted = case.starts_with("interrupted");
+    let exchanged =
+        !(interrupted || matches!(case, "copied_receipt" | "unexplained_missing_stage"));
+    let completed = matches!(
+        case,
+        "retained" | "reclaimed" | "installed_edit" | "displaced_edit" | "missing_stage"
+    );
+    let (config, request) = fixture(true).await;
+    let parent = root(&config, &request).unwrap();
+    let target = parent.join(&request.skill.id);
+    let stage = staging(&parent, &request);
+    let proof = proof_path(&config, &request).unwrap();
+    let reservation = Stage::evidence(&config, &request);
+    let receipt = AgentSkillInstallReceipt::from_request(&request);
+    if retain_previous {
+        std::fs::write(
+            target.join("existing-note"),
+            b"retain owner's original file",
+        )
+        .unwrap();
+    }
+    let archives = reqwest::Client::new();
+    std::fs::create_dir_all(&stage).unwrap();
+    let previous = &request.upgrade.as_ref().unwrap().previous;
+    crate::skills::install_prepared(&config, &archives, previous, &stage.join("previous"))
+        .await
+        .unwrap();
+    crate::skills::install_prepared(&config, &archives, &request.skill, &stage.join("new"))
+        .await
+        .unwrap();
+    let installed = tree::directory(&target).unwrap();
+    let staged = tree::directory(&stage).unwrap();
+    let candidate = tree::child_directory(&staged, "new").unwrap();
+    let comparison = tree::child_directory(&staged, "previous").unwrap();
+    let (previous_tree, _) = tree::prove_previous(&comparison, &installed, None).unwrap();
+    assert_eq!(previous_tree.has_extra, retain_previous);
+    let old_tree = previous_tree.digest();
+    let new_tree = tree::digest_open(&candidate, None).unwrap();
+    let legacy_proof = serde_json::to_vec(&serde_json::json!({
+        "request_sha256": request.request_sha256,
+        "previous_tree": old_tree,
+        "new_tree": new_tree,
+        "retain_previous": retain_previous,
+    }))
+    .unwrap();
+    preparation::begin(&proof, &request).unwrap();
+    crate::agent_skill_install::write_receipt(&candidate, &receipt).unwrap();
+    crate::agent_skill_install::publish_record(&proof, &legacy_proof).unwrap();
+
+    let target_skill = target.join("SKILL.md");
+    let original_skill = std::fs::read(&target_skill).unwrap();
+    std::fs::copy(stage.join("new/SKILL.md"), &target_skill).unwrap();
+    if retain_previous {
+        std::fs::remove_file(target.join("existing-note")).unwrap();
+    }
+    crate::agent_skill_install::write_receipt(&installed, &receipt).unwrap();
+    assert_eq!(
+        tree::digest_open(&tree::directory(&target).unwrap(), Some(&receipt)).unwrap(),
+        new_tree
+    );
+    let refused = install(&config, &archives, &request).await.unwrap_err();
+    assert_eq!(refused.code, "agent_skill_upgrade_recovery_conflict");
+    tree::require_child(&staged, "new", &candidate).unwrap();
+    if case != "copied_receipt" {
         std::fs::remove_file(target.join(MARKER)).unwrap();
         std::fs::write(&target_skill, original_skill).unwrap();
+        if retain_previous {
+            std::fs::write(
+                target.join("existing-note"),
+                b"retain owner's original file",
+            )
+            .unwrap();
+        }
+    }
 
-        let operation = Operation::install_agent_skill(&request);
+    let operation = Operation::install_agent_skill(&request);
+    let store = Store::new(config.clone(), None);
+    store
+        .admit(1, std::slice::from_ref(&operation))
+        .await
+        .unwrap();
+    let Begin::New(ticket) = store
+        .begin::<AgentSkillInstallReceipt>(&operation)
+        .await
+        .unwrap()
+    else {
+        panic!("new predecessor operation");
+    };
+    let skills = tree::directory(&parent).unwrap();
+    if exchanged {
+        tree::exchange(&skills, &staged, &request.skill.id, &installed, &candidate).unwrap();
+    }
+    if owner_edited {
+        std::fs::write(&target_skill, b"owner edit after proof").unwrap();
+    }
+    let owner_note = stage.join("new/owner-note");
+    let displaced_edited = matches!(case, "displaced_edit" | "owner_edits");
+    if displaced_edited {
+        std::fs::write(&owner_note, b"keep old-tree additions").unwrap();
+    }
+    if stage_removed {
+        std::fs::remove_dir_all(&stage).unwrap();
+    }
+    if case == "damaged_proof" {
+        std::fs::write(&proof, b"changed proof").unwrap();
+    }
+    if case == "missing_proof" {
+        std::fs::remove_file(&proof).unwrap();
+    }
+    let attempt = proof.with_extension("attempt-1");
+    if case == "missing_attempt" {
+        std::fs::remove_file(&attempt).unwrap();
+    } else {
+        assert_eq!(
+            std::fs::read(&attempt).unwrap(),
+            request.request_sha256.as_bytes()
+        );
+    }
+    let proof_bytes = std::fs::read(&proof).ok();
+    if !interrupted {
+        std::fs::remove_dir_all(config.state_root.join("warm-skills")).unwrap();
+    }
+    drop(ticket);
+    drop(store);
+
+    assert!(!reservation.with_extension("publication").exists());
+    assert!(!reservation.with_extension("started").exists());
+    if interrupted {
+        assert_predecessor_preparation_retry(
+            &config, &request, &operation, case, &proof, &stage, &target,
+        )
+        .await;
+        cleanup(&config);
+        return;
+    }
+    for _ in 0..2 {
+        let supervisor = restart_supervisor(&config).await;
         let store = Store::new(config.clone(), None);
-        store
-            .admit(1, std::slice::from_ref(&operation))
+        if matches!(
+            store
+                .begin::<AgentSkillInstallReceipt>(&operation)
+                .await
+                .unwrap(),
+            Begin::Started(_)
+        ) {
+            retry_started_upgrade(&store, &operation, &config, &request).await;
+        }
+        let outcome = store
+            .begin::<AgentSkillInstallReceipt>(&operation)
             .await
             .unwrap();
-        let Begin::New(ticket) = store
-            .begin::<AgentSkillInstallReceipt>(&operation)
+        if completed {
+            assert!(
+                matches!(outcome, Begin::Completed(replayed) if replayed == receipt),
+                "{case}"
+            );
+        } else {
+            assert!(
+                matches!(outcome, Begin::Failed(error) if !error.retryable && error.code == "agent_skill_upgrade_recovery_conflict"),
+                "{case}"
+            );
+        }
+        assert!(store
+            .started(&mut Default::default())
+            .await
+            .unwrap()
+            .is_empty());
+        drop(store);
+        drop(supervisor);
+    }
+    assert_eq!(
+        tree::receipt_matches(&target, &receipt).unwrap(),
+        exchanged || case == "copied_receipt"
+    );
+    let (installed, displaced) = if exchanged {
+        (&candidate, &installed)
+    } else {
+        (&installed, &candidate)
+    };
+    tree::require_child(&skills, &request.skill.id, installed).unwrap();
+    assert_eq!(std::fs::read(&proof).ok(), proof_bytes);
+    if !stage_removed {
+        tree::require_child(&staged, "new", displaced).unwrap();
+        if retain_previous && exchanged {
+            assert_eq!(
+                std::fs::read(stage.join("new/existing-note")).unwrap(),
+                b"retain owner's original file"
+            );
+        }
+    }
+    if owner_edited {
+        assert_eq!(
+            std::fs::read(target_skill).unwrap(),
+            b"owner edit after proof"
+        );
+    }
+    if displaced_edited {
+        assert_eq!(
+            std::fs::read(owner_note).unwrap(),
+            b"keep old-tree additions"
+        );
+    }
+    cleanup(&config);
+}
+
+async fn restart_supervisor(
+    config: &RuntimeConfig,
+) -> std::sync::Arc<crate::supervisor::Supervisor> {
+    crate::supervisor::Supervisor::start(
+        config.clone(),
+        crate::writer_fence::SupervisorBoundary::default(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn assert_predecessor_preparation_retry(
+    config: &RuntimeConfig,
+    request: &AgentSkillInstallRequest,
+    operation: &Operation,
+    case: &str,
+    proof: &Path,
+    stage: &Path,
+    target: &Path,
+) {
+    let client = reqwest::Client::new();
+    let retained = stage.with_file_name(format!("{}-interrupted", request.request_sha256));
+    let isolation = proof.with_extension("interrupted-stage");
+    let original_proof = std::fs::read(proof).unwrap();
+    let original_stage = tree::directory(stage).unwrap();
+    FAULTS
+        .lock()
+        .unwrap()
+        .insert(config.state_root.clone(), "predecessor_stage_isolated");
+    for crash in [true, false] {
+        let supervisor = restart_supervisor(config).await;
+        let store = Store::new(config.clone(), None);
+        let Begin::Started(ticket) = store
+            .begin::<AgentSkillInstallReceipt>(operation)
             .await
             .unwrap()
         else {
-            panic!("new predecessor operation");
+            panic!("interrupted preparation must remain Started");
         };
-        let skills = tree::directory(&parent).unwrap();
-        tree::exchange(&skills, &staged, &request.skill.id, &installed, &candidate).unwrap();
-        if !retain_previous {
-            std::fs::remove_dir_all(&stage).unwrap();
-        }
+        let error = install(config, &client, request).await.unwrap_err();
+        assert!(error.retryable, "{error:?}");
         drop(ticket);
-        drop(store);
-
-        assert!(!reservation.with_extension("publication").exists());
-        assert!(!reservation.with_extension("started").exists());
-        assert_eq!(
-            std::fs::read(proof.with_extension("attempt-1")).unwrap(),
-            request.request_sha256.as_bytes()
-        );
-        let store = Store::new(config.clone(), None);
-        retry_started_upgrade(&store, &operation, &config, &request).await;
         assert!(matches!(
-            store.begin::<AgentSkillInstallReceipt>(&operation).await.unwrap(),
-            Begin::Completed(replayed) if replayed == receipt
+            store
+                .begin::<AgentSkillInstallReceipt>(operation)
+                .await
+                .unwrap(),
+            Begin::Started(_)
         ));
-        tree::require_child(&skills, &request.skill.id, &candidate).unwrap();
-        assert_eq!(std::fs::read(&proof).unwrap(), legacy_proof);
-        if retain_previous {
-            tree::require_child(&staged, "new", &installed).unwrap();
+        assert_eq!(
+            store.started(&mut Default::default()).await.unwrap().len(),
+            1
+        );
+        assert_eq!(
+            std::fs::read(target.join("SKILL.md")).unwrap(),
+            b"# Research 1.0\n"
+        );
+        assert!(!target.join(MARKER).exists());
+        assert!(!stage.exists());
+        assert!(!Stage::evidence(config, request).exists());
+        if crash {
+            assert_eq!(error.code, "injected_crash");
+            assert_eq!(std::fs::read(proof).unwrap(), original_proof);
+            assert!(isolation.is_file());
+            tree::require_directory(&tree::directory(&retained).unwrap(), &original_stage).unwrap();
+            if case == "interrupted_with_owner_edit" {
+                std::fs::write(
+                    retained.join("new/owner-note"),
+                    b"owner addition after isolation",
+                )
+                .unwrap();
+            }
+        } else {
+            assert_eq!(error.code, "agent_skill_upgrade_unavailable");
+            assert!(!proof.exists() && !isolation.exists());
+            assert!(proof.with_extension("attempt-1").is_file());
+            if case == "interrupted_with_owner_edit" {
+                tree::require_directory(&tree::directory(&retained).unwrap(), &original_stage)
+                    .unwrap();
+                assert_eq!(
+                    std::fs::read(retained.join("new/owner-note")).unwrap(),
+                    b"owner addition after isolation"
+                );
+            } else {
+                assert!(!retained.exists());
+                // The running supervisor may have reclaimed the queued inode.
+                assert!(config.home.join(".trash").is_dir());
+            }
         }
-        cleanup(&config);
+        drop(store);
+        drop(supervisor);
     }
+    let supervisor = restart_supervisor(config).await;
+    let store = Store::new(config.clone(), None);
+    retry_started_upgrade(&store, operation, config, request).await;
+    assert!(matches!(
+        store.begin::<AgentSkillInstallReceipt>(operation).await.unwrap(),
+        Begin::Completed(receipt) if receipt.matches(request)
+    ));
+    assert!(store
+        .started(&mut Default::default())
+        .await
+        .unwrap()
+        .is_empty());
+    drop(store);
+    drop(supervisor);
 }
 
 #[tokio::test]
