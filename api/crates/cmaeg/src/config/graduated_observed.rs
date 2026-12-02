@@ -132,7 +132,7 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
     crate::channels::mutation::enabled_from_env().map_err(error)?;
     c::owner_keys::Settings::from_env().map_err(|error| error.to_string())?;
     let discord = &config.native_discord;
-    observed.extend([
+    let observed = BTreeMap::from([
         (CMAEG_NATIVE_DISCORD_ENABLED, discord.enabled),
         (
             "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",

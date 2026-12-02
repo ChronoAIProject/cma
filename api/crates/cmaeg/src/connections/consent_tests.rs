@@ -24,6 +24,7 @@ fn update(current: &ChannelDefinition) -> ChannelUpdateRequest {
 
 fn flags() -> WriteFlags {
     WriteFlags {
+        telegram_durable_admission: true,
         telegram_topics_ready: true,
         ..Default::default()
     }
