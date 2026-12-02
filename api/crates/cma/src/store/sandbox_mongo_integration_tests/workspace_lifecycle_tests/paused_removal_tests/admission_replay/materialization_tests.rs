@@ -302,7 +302,11 @@ async fn seed_child(
     tree.base_commit = workspace.resolved_commit.clone().unwrap();
     tree.status = status;
     agent.worktree_id = tree.id.clone();
-    let operation = format!("fixture-start-{number}");
+    let operation = crate::store::agents::startup_operation_id(
+        &agent.origin,
+        &agent.owner,
+        &agent.creation_key,
+    );
     let key = layer2_core::DeterministicKeyTree::new(agent.id.as_str(), operation, 1)
         .supervisor_operation_key("open_agent_complete")
         .to_string();
