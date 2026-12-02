@@ -52,7 +52,7 @@ pub(in crate::store) async fn insert_child(
 
 /// Keep the raw retirement lease available to the command cutoff and retain
 /// its fence for future readers after the Agent's operation has settled.
-pub(super) async fn settle_retired_agent(
+pub(in crate::store) async fn settle_retired_agent(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     agent: &Agent,

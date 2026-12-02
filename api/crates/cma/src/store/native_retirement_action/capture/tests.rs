@@ -5,6 +5,7 @@ use layer2_core::{SandboxId, SubjectId};
 
 mod fixtures;
 mod migrated_mint;
+mod startup;
 
 fn origin() -> Origin {
     let sandbox_id = SandboxId("retirement-fixture".into());
