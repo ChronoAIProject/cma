@@ -15,6 +15,18 @@ export interface Page<T> {
   next_cursor: string | null;
 }
 
+interface CatalogueObservation<T> {
+  readonly scope: string;
+  readonly value?: Page<T>;
+  readonly valueRevision: number;
+  readonly failure?: {
+    readonly cause: Error;
+    readonly request: number;
+    readonly updatedAt: number;
+  };
+  readonly errorRevision: number;
+}
+
 export function useServiceCatalogue<T>(
   service: Service,
   path: string,
@@ -39,6 +51,8 @@ export function useServiceCatalogue<T>(
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     gcTime: 0,
     staleTime: 0,
+    // A freshly settled page is evidence even when its contents are identical.
+    structuralSharing: false,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -55,19 +69,47 @@ export function useServiceCatalogue<T>(
       ? { items: pages.flatMap((page) => page.items), next_cursor: last.next_cursor }
       : undefined;
   }, [pages]);
-  const [retained, setRetained] = useState<{ scope: string; value?: Page<T> }>({ scope });
-  if (retained.scope !== scope || !ready || denial !== undefined) {
-    if (retained.scope !== scope || retained.value) setRetained({ scope });
-  } else if (observed && observed !== retained.value) {
-    setRetained({ scope, value: observed });
+  const [retained, setRetained] = useState<CatalogueObservation<T>>({
+    scope,
+    valueRevision: 0,
+    errorRevision: 0,
+  });
+  const inScope = ready && retained.scope === scope;
+  if (!inScope) {
+    if (retained.scope !== scope || retained.value || retained.failure) {
+      setRetained({
+        scope,
+        valueRevision: retained.valueRevision,
+        errorRevision: retained.errorRevision,
+      });
+    }
+  } else if (!query.isFetching) {
+    if (
+      query.error &&
+      (retained.failure?.cause !== query.error ||
+        retained.failure.request !== revision ||
+        retained.failure.updatedAt !== query.errorUpdatedAt)
+    ) {
+      setRetained({
+        ...retained,
+        value: denial === undefined ? retained.value : undefined,
+        failure: { cause: query.error, request: revision, updatedAt: query.errorUpdatedAt },
+        errorRevision: retained.errorRevision + 1,
+      });
+    } else if (query.isSuccess && observed && observed !== retained.value) {
+      setRetained({
+        scope,
+        value: observed,
+        valueRevision: retained.valueRevision + 1,
+        errorRevision: retained.errorRevision,
+      });
+    }
   }
-  const value =
-    ready && denial === undefined
-      ? (observed ?? (retained.scope === scope ? retained.value : undefined))
-      : undefined;
   return {
-    value,
-    error: query.error?.message,
+    value: inScope && denial === undefined ? retained.value : undefined,
+    valueRevision: retained.valueRevision,
+    error: inScope ? retained.failure?.cause.message : undefined,
+    errorRevision: retained.errorRevision,
     busy: !ready || query.isPending || query.isFetching,
     refresh: () => setRevision((current) => current + 1),
     firstPage: (pages?.length ?? 0) <= 1,

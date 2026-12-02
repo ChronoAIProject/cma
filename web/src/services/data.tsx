@@ -10,10 +10,12 @@ export { useServiceCatalogue as usePage } from '../data/services/catalogue';
 export function PageStatus({
   busy = false,
   error,
+  errorRevision,
   retry,
 }: {
   readonly busy?: boolean;
   readonly error?: string;
+  readonly errorRevision?: number;
   readonly retry: () => void;
 }) {
   return (
@@ -29,7 +31,7 @@ export function PageStatus({
             </Button>
           }
         >
-          <AsyncStatus kind="error" as="span" message={error} />
+          <AsyncStatus kind="error" as="span" message={error} revision={errorRevision} />
         </Alert>
       ) : null}
     </>

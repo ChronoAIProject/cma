@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -51,6 +51,51 @@ it('keeps the channel refresh focused when a read fails and can be retried', asy
   expect(refresh).toHaveFocus();
   expect(read).toHaveBeenCalledTimes(3);
 });
+
+it.each([
+  {
+    mode: 'polite',
+    result: 'No channels yet.',
+    response: () => json({ items: [], next_cursor: null }),
+  },
+  {
+    mode: 'assertive',
+    result: 'Channel read failed',
+    response: () =>
+      new Response(JSON.stringify({ detail: 'Channel read failed' }), { status: 503 }),
+  },
+])(
+  'announces a repeated channel result after the refresh settles ($mode)',
+  async ({ mode, result, response }) => {
+    let settleRefresh!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      settleRefresh = resolve;
+    });
+    const read = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(response())
+      .mockReturnValueOnce(pending);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => (path.endsWith('/v1/channels') ? read() : Promise.resolve(json({})))),
+    );
+    render(<EventGateway session={session} denied={vi.fn()} />);
+    const announcement = () => {
+      const region = document.querySelector<HTMLElement>(
+        `[data-live-announcer] [aria-live="${mode}"]`,
+      );
+      if (!region) throw new Error('Missing shared announcement channel');
+      return within(region).getByRole('img', { name: result });
+    };
+    await waitFor(() => expect(announcement()).toBeInTheDocument());
+    const first = announcement();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh channels' }));
+    expect(announcement()).toBe(first);
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => settleRefresh(response()));
+    await waitFor(() => expect(announcement()).not.toBe(first));
+  },
+);
 
 it.each(['keyboard', 'pointer'])(
   'returns from a channel draft to the landing page by %s',

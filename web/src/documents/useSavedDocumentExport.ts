@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DocumentError, type DocumentsClient } from '../api/documents';
 import {
   downloadSavedDocument,
@@ -6,6 +6,8 @@ import {
   SavedDocumentAccessError,
   SavedDocumentExportError,
 } from './savedExport';
+
+import { useDocumentRequest } from '../data/documents/requests';
 
 const announcements = {
   idle: '',
@@ -29,9 +31,8 @@ export function useSavedDocumentExport({
   readonly onAccessLost: () => void;
   readonly onError: (error: string | undefined) => void;
 }) {
-  const request = useRef<AbortController | undefined>(undefined);
+  const request = useDocumentRequest(client, id, viewer);
   const [phase, setPhase] = useState<keyof typeof announcements>('idle');
-  useEffect(() => () => request.current?.abort(), [client, id, viewer]);
   useEffect(() => {
     if (phase !== 'started' && phase !== 'failed') return;
     const timer = window.setTimeout(() => setPhase('idle'), 3000);
@@ -39,13 +40,13 @@ export function useSavedDocumentExport({
   }, [phase]);
 
   const cancelExport = () => {
-    request.current?.abort();
+    request.cancel();
     setPhase('idle');
   };
   const exportSaved = async () => {
-    if (!allowed || request.current) return;
-    const current = new AbortController();
-    request.current = current;
+    if (!allowed) return;
+    const current = request.begin();
+    if (!current) return;
     setPhase('pending');
     onError(undefined);
     try {
@@ -70,7 +71,7 @@ export function useSavedDocumentExport({
           : 'The saved document could not be exported. Reload the document and try again.',
       );
     } finally {
-      request.current = undefined;
+      current.finish();
       if (current.signal.aborted) setPhase((value) => (value === 'pending' ? 'idle' : value));
     }
   };

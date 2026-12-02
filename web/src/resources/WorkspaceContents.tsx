@@ -1,15 +1,13 @@
 import { useAccessSummaries } from './useAccessSummaries';
 import { SkeletonRows } from '../ui/Skeleton';
 import { ResourceAccessSummary, ResourceAccessDetails } from './ResourceAccessSummary';
-import { useMemo, useState, type ReactNode } from 'react';
-import { ApiError } from '@cma/client';
+import { useState, type ReactNode } from 'react';
 import type { ResourceViewsClient } from './client';
 import { routePath, type AppRoute } from '../routing/routes';
 import { PageHeader } from '../ui/PageHeader';
 import { StatusBadge } from '../ui/Badge';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
-import { useAuthorizedRead } from './useAuthorizedRead';
-import { loadWorkspace } from './loadHierarchy';
+import { useWorkspaceHierarchy } from '../data/resourceAccess';
 import { ResourceLink } from './ResourceLink';
 import { statusLabel } from '../vocabulary/status';
 import { resourceCount } from '../vocabulary/count';
@@ -86,23 +84,7 @@ export function WorkspaceContents({
   readonly onNavigate: (route: AppRoute) => void;
   readonly onAccessChanged?: () => void;
 }) {
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      try {
-        return await loadWorkspace(client, id, signal, sandboxId);
-      } catch (error) {
-        if (
-          !signal.aborted &&
-          error instanceof ApiError &&
-          [401, 403, 404, 409].includes(error.status)
-        )
-          onAccessChanged?.();
-        throw error;
-      }
-    },
-    [client, id, sandboxId, onAccessChanged],
-  );
-  const current = useAuthorizedRead(read);
+  const current = useWorkspaceHierarchy(client, id, sandboxId, onAccessChanged);
   // Once classified as the viewer's own, stay on the owner page while access
   // is revalidated, so its state and reads are not torn down each time; only
   // a failed check returns to this classification.

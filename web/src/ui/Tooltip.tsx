@@ -1,0 +1,146 @@
+import { mergeProps, useFocusable, useHover, useObjectRef } from 'react-aria';
+import {
+  Tooltip as AriaTooltip,
+  TooltipTrigger,
+  TooltipTriggerStateContext,
+} from 'react-aria-components';
+import {
+  cloneElement,
+  useCallback,
+  useContext,
+  useEffect,
+  type CSSProperties,
+  type ComponentProps,
+  type HTMLAttributes,
+  type ReactElement,
+  type RefAttributes,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+
+type TooltipTriggerElement = ReactElement<HTMLAttributes<HTMLElement> & RefAttributes<HTMLElement>>;
+
+interface TooltipProps {
+  readonly trigger: TooltipTriggerElement;
+  readonly children: ReactNode;
+  readonly className: string;
+  readonly placement?: 'top start' | 'top end';
+  readonly offset?: number;
+  readonly anchorRef?: RefObject<HTMLElement | null>;
+  readonly style?: CSSProperties;
+  readonly hoverable?: boolean;
+  readonly disabledTrigger?: boolean;
+  readonly pressToToggle?: boolean;
+}
+
+export function Tooltip({
+  trigger,
+  children,
+  className,
+  placement = 'top start',
+  offset = 8,
+  anchorRef,
+  style,
+  hoverable = false,
+  disabledTrigger,
+  pressToToggle = false,
+}: TooltipProps) {
+  return (
+    <TooltipTrigger
+      trigger="focus"
+      delay={0}
+      closeDelay={hoverable ? 150 : 0}
+      shouldCloseOnPress={!pressToToggle}
+    >
+      <TooltipTriggerArea disabled={disabledTrigger} pressToToggle={pressToToggle}>
+        {trigger}
+      </TooltipTriggerArea>
+      <TooltipContent
+        className={className}
+        placement={placement}
+        offset={offset}
+        triggerRef={anchorRef}
+        style={style}
+        hoverable={hoverable}
+      >
+        {children}
+      </TooltipContent>
+    </TooltipTrigger>
+  );
+}
+
+function TooltipTriggerArea({
+  children,
+  disabled,
+  pressToToggle,
+}: {
+  readonly children: TooltipTriggerElement;
+  readonly disabled?: boolean;
+  readonly pressToToggle: boolean;
+}) {
+  const state = useContext(TooltipTriggerStateContext);
+  const triggerRef = useObjectRef(children.props.ref);
+  const { focusableProps } = useFocusable({ isDisabled: disabled }, triggerRef);
+  // React Aria's trigger suppresses hover until pointer modality is established.
+  // The explicit hover hook also handles the first pointer entry after keyboard input.
+  const { hoverProps } = useHover({
+    onHoverStart: () => state?.open(true),
+    onHoverEnd: () => state?.close(),
+  });
+  const bindTrigger = useCallback(
+    (element: HTMLElement | null) => {
+      triggerRef.current = element;
+    },
+    [triggerRef],
+  );
+  useEffect(() => {
+    if (!pressToToggle || !state?.isOpen) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !triggerRef.current?.contains(event.target))
+        state.close(true);
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    return () => document.removeEventListener('pointerdown', dismissOutside);
+  }, [pressToToggle, state, triggerRef]);
+  const trigger = cloneElement(children, {
+    ...mergeProps(focusableProps, disabled ? {} : hoverProps, children.props),
+    ref: bindTrigger,
+    ...(pressToToggle && {
+      'aria-expanded': state?.isOpen,
+      onClick: (event) => {
+        children.props.onClick?.(event);
+        if (state?.isOpen) state.close(true);
+        else state?.open(true);
+      },
+    }),
+  });
+
+  if (disabled === undefined) return trigger;
+
+  return (
+    <span style={{ display: 'contents' }} {...(disabled ? hoverProps : undefined)}>
+      {trigger}
+    </span>
+  );
+}
+
+function TooltipContent({
+  hoverable,
+  ...props
+}: Omit<ComponentProps<typeof AriaTooltip>, 'render'> & { readonly hoverable: boolean }) {
+  const state = useContext(TooltipTriggerStateContext);
+  return (
+    <AriaTooltip
+      {...props}
+      style={{ zIndex: undefined, ...props.style }}
+      onPointerEnter={
+        hoverable
+          ? (event) => {
+              if (event.pointerType !== 'touch') state?.open(true);
+            }
+          : undefined
+      }
+      onPointerLeave={hoverable ? () => state?.close() : undefined}
+    />
+  );
+}
