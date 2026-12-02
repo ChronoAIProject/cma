@@ -191,6 +191,7 @@ impl Fixture {
                     grants: Arc::new(Grant(self.parent.owner.clone())),
                     exact_keys: Some(self.provider.clone()),
                     settlement: crate::outbox::credential::CredentialSettlement::Receipts,
+                    reauthorization_recovery: true,
                 }),
                 channels: None,
                 home_release: HomeRelease::new(Arc::new(adapter), Arc::new(NoHomeEffects)),
