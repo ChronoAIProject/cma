@@ -1,6 +1,5 @@
 use super::settlement_fixture::{ProofTestBackend, StopFault};
 use super::*;
-use crate::sandbox::agent_process_proof::{parents_permit_close_proof, CloseProofPurpose};
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
 use layer2_core::agent_ownership::AgentPlacementTarget;
@@ -118,6 +117,11 @@ impl SettlementFixture {
             .await
             .unwrap();
         assert_eq!(removing.status, WorkspaceStatus::Removing);
+        self.admit_owner_stop(at).await
+    }
+
+    async fn admit_owner_stop(&self, at: String) -> ActiveOpLease {
+        let harness = &self.scoped.harness;
         harness
             .store
             .schedule_agent_stop(AgentStopRequest {
@@ -217,67 +221,98 @@ impl SettlementFixture {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn removing_workspace_permits_stop_settlement_and_refuses_restart_admission() {
-    let fixture = SettlementFixture::working_agent().await;
-    let agent = &fixture.agent;
-    let sandbox = fixture
-        .scoped
-        .harness
-        .store
-        .get_sandbox(&agent.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut workspace = fixture
-        .scoped
-        .harness
-        .store
-        .begin_workspace_removal(
-            &agent.workspace_id,
-            &agent.owner,
-            rfc3339_at(SystemTime::now()),
-        )
-        .await
-        .unwrap();
-    let worktree = fixture
-        .scoped
-        .harness
-        .store
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(workspace.status, WorkspaceStatus::Removing);
+    use crate::sandbox::agent_process_proof::RestartObservation;
+    use layer2_core::sandbox::{AgentRestartObservation, AgentServiceError};
+    use mongodb::bson::{doc, Document};
 
-    for (status, settle_stop, admit_restart) in [
-        (WorkspaceStatus::Removing, true, false),
-        (WorkspaceStatus::Ready, true, true),
-        (WorkspaceStatus::Preparing, false, false),
-        (WorkspaceStatus::Failed, false, false),
-        (WorkspaceStatus::Removed, false, false),
+    for (status, settle_stop) in [
+        (WorkspaceStatus::Removing, true),
+        (WorkspaceStatus::Ready, true),
+        (WorkspaceStatus::Preparing, false),
+        (WorkspaceStatus::Failed, false),
+        (WorkspaceStatus::Removed, false),
     ] {
-        workspace.status = status;
-        assert_eq!(
-            parents_permit_close_proof(
-                agent,
-                &sandbox,
-                &workspace,
-                &worktree,
-                CloseProofPurpose::SettleStop,
-            ),
-            settle_stop,
-            "Stop settlement for {status:?} Workspace",
-        );
-        assert_eq!(
-            parents_permit_close_proof(
-                agent,
-                &sandbox,
-                &workspace,
-                &worktree,
-                CloseProofPurpose::AdmitRestart,
-            ),
-            admit_restart,
-            "Restart admission for {status:?} Workspace",
-        );
+        let fixture = SettlementFixture::working_agent().await;
+        let store = &fixture.scoped.harness.store;
+        let agent = &fixture.agent;
+        let admitted = if status == WorkspaceStatus::Removing {
+            fixture.begin_stop().await
+        } else {
+            fixture.admit_owner_stop(layer2_core::now_rfc3339()).await
+        };
+        if !settle_stop {
+            // Keep the projected query fields consistent with the aggregate.
+            let workspaces = fixture.scoped.database.collection::<Document>("workspaces");
+            let update = workspaces
+                .update_one(
+                    doc! {"_id": agent.workspace_id.as_str()},
+                    doc! {"$set": {
+                        "status": status.name(),
+                        "record.status": status.name(),
+                        "work_pending": status == WorkspaceStatus::Preparing,
+                    }},
+                )
+                .await
+                .unwrap();
+            assert_eq!(update.matched_count, 1);
+        }
+        let mut workspace = store
+            .get_workspace(&agent.workspace_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(workspace.status, status);
+        if settle_stop {
+            let stopped = fixture.finish_stop(&admitted).await;
+            if status == WorkspaceStatus::Ready {
+                let sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+                let tree = store
+                    .get_worktree(&agent.worktree_id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let observation = RestartObservation {
+                    store: store.clone(),
+                };
+                for restart_status in [
+                    WorkspaceStatus::Ready,
+                    WorkspaceStatus::Removing,
+                    WorkspaceStatus::Preparing,
+                    WorkspaceStatus::Failed,
+                    WorkspaceStatus::Removed,
+                ] {
+                    workspace.status = restart_status;
+                    let observed = observation
+                        .prove_closed(&stopped, &sandbox, &workspace, &tree)
+                        .await;
+                    if restart_status == WorkspaceStatus::Ready {
+                        let ready = observed.unwrap();
+                        assert_eq!(ready.stop.operation_id, admitted.op_id);
+                        assert_eq!(ready.stop.originating_fence, admitted.originating_fence());
+                    } else {
+                        assert!(
+                            matches!(observed, Err(AgentServiceError::ControlConflict)),
+                            "Restart admission for a {restart_status:?} Workspace"
+                        );
+                    }
+                }
+            }
+        } else {
+            fixture
+                .faults
+                .lock()
+                .unwrap()
+                .push_back(StopFault::ProviderUnavailable);
+            let candidate = fixture.scoped.candidate(&agent.id).await;
+            assert_eq!(fixture.scoped.run(&candidate).await, ScheduleOutcome::Idle);
+            assert_eq!(
+                fixture.faults.lock().unwrap().len(),
+                1,
+                "Stop dispatched for a {status:?} Workspace"
+            );
+            fixture.assert_pending(&admitted).await;
+        }
+        fixture.scoped.database.drop().await.unwrap();
     }
 }
 
