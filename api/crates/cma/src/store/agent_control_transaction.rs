@@ -10,6 +10,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::Agent;
 use mongodb::bson::doc;
 
+pub(super) use super::agent_control_lineage::same_agent_incarnation;
 use super::agent_control_lineage::{
     fence_control_lineage, load_control_snapshot, ControlSnapshot, LineageError,
 };
@@ -41,7 +42,7 @@ pub(super) use restart_dispatch::{
 mod retry {
     use super::*;
     use crate::store::{
-        agent_log_integrity::{AppendCapacity, TransactionLogError},
+        agent_log_integrity::{quarantine_row, AppendCapacity, TransactionLogError},
         agent_log_segments::{
             capture::{capture_transaction_for, CapturedFormat},
             publication::{self, PublicationIdentity},
@@ -149,14 +150,33 @@ mod retry {
                 .ok_or(SandboxStoreError::Conflict)?;
 
             // Read history only after qualifying the lifecycle fence and exact live lease.
-            let captured = capture_transaction_for(
+            let row = scope
+                .find_one(&self.agents, filter.clone())
+                .await
+                .map_err(database_error)?
+                .ok_or(SandboxStoreError::Conflict)?;
+            let captured = match capture_transaction_for(
                 self,
                 agent,
                 &mut scope,
                 ScanCaller::CapacitySettlement(lease.op_kind),
             )
             .await
-            .map_err(log_error)?;
+            {
+                Err(TransactionLogError::Domain(SandboxStoreError::SequenceConflict))
+                    if crate::store::agent_log_segments::read_format(&row)?.is_none()
+                        && crate::store::agents::read_agent(&row)? == *agent =>
+                {
+                    scope
+                        .release()
+                        .abort_guarded()
+                        .await
+                        .map_err(database_error)?;
+                    quarantine_row(self, &row).await.map_err(log_error)?;
+                    return Err(SandboxStoreError::SequenceConflict);
+                }
+                result => result.map_err(log_error)?,
+            };
             let captured_tail = captured.latest_entry();
             if captured_tail != observed_tail {
                 return Err(SandboxStoreError::SequenceConflict);
@@ -191,11 +211,6 @@ mod retry {
             };
             let mut fields = agent_replacement_fields(&next)?;
             fields.insert(RETRY_FIELD, &retry);
-            let row = scope
-                .find_one(&self.agents, filter.clone())
-                .await
-                .map_err(database_error)?
-                .ok_or(SandboxStoreError::Conflict)?;
             crate::store::agent_conversation_store::carry_checkpoint_fields(
                 &row,
                 agent,
@@ -441,19 +456,6 @@ pub(super) fn control_snapshot_matches(
         && same_agent_incarnation(current, expected)
         && current.revision >= expected.revision
         && (current == expected || operation.request.durable_replay(current, expected))
-}
-
-pub(super) fn same_agent_incarnation(current: &Agent, expected: &Agent) -> bool {
-    current.id == expected.id
-        && current.worktree_id == expected.worktree_id
-        && current.workspace_id == expected.workspace_id
-        && current.sandbox_id == expected.sandbox_id
-        && current.owner == expected.owner
-        && current.creation_key == expected.creation_key
-        && current.creation_fingerprint == expected.creation_fingerprint
-        && current.profile == expected.profile
-        && current.created_at == expected.created_at
-        && current.origin == expected.origin
 }
 
 fn store_error(error: SandboxStoreError) -> AgentControlStoreError {

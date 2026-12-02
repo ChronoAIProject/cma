@@ -17,6 +17,19 @@ use super::worktrees::read_worktree;
 
 const CONTROL_MARKER_FIELD: &str = "last_agent_control_operation";
 
+pub(super) fn same_agent_incarnation(current: &Agent, expected: &Agent) -> bool {
+    current.id == expected.id
+        && current.worktree_id == expected.worktree_id
+        && current.workspace_id == expected.workspace_id
+        && current.sandbox_id == expected.sandbox_id
+        && current.owner == expected.owner
+        && current.creation_key == expected.creation_key
+        && current.creation_fingerprint == expected.creation_fingerprint
+        && current.profile == expected.profile
+        && current.created_at == expected.created_at
+        && current.origin == expected.origin
+}
+
 pub(super) fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntimeLineage) -> bool {
     retained.sandbox_id == sandbox.id
         && retained.generation > 0
