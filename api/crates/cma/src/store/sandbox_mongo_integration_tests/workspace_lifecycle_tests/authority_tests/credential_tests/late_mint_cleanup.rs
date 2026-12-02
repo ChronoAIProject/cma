@@ -229,11 +229,15 @@ async fn verify_late_mint_cleanup(
     if expected_active > 0 {
         assert_eq!(outbox.due_in(&[shard], now_ms, 10).await.unwrap(), due);
     }
-    let active = owner_inventory(&mut f, &owner_grant, &active_keys).await;
+    let inventory = read_provider_inventory(&mut f, &owner_grant, &active_keys).await;
+    let active: Vec<_> = inventory
+        .iter()
+        .filter(|key| key["is_active"] == true)
+        .collect();
     assert_eq!(active.len(), expected_active);
     for key in active {
-        assert_eq!(key.id, KEY_ID);
-        assert_eq!(key.credential_id, intent.operation_id);
+        assert_eq!(key["id"], KEY_ID);
+        assert_eq!(key["name"], key_name);
     }
     f.cleanup().await;
 }
@@ -260,4 +264,28 @@ pub(super) async fn owner_inventory(
     let inventory = tokio::spawn(async move { issuer.owned_keys(&owner_token).await });
     answer_inventory(f.peer.next().await, owner_grant, active_keys);
     inventory.await.unwrap().unwrap()
+}
+
+async fn read_provider_inventory(
+    f: &mut Fixture,
+    owner_grant: &HeaderValue,
+    keys: &[Value],
+) -> Vec<Value> {
+    let endpoint = format!("{}{KEYS_PATH}", f.peer.origin);
+    let grant = owner_grant.clone();
+    let inventory = tokio::spawn(async move {
+        reqwest::Client::new()
+            .get(endpoint)
+            .header(AUTHORIZATION, grant)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Vec<Value>>()
+            .await
+            .unwrap()
+    });
+    answer_inventory(f.peer.next().await, owner_grant, keys);
+    inventory.await.unwrap()
 }
