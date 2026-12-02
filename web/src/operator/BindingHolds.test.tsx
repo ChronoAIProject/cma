@@ -97,10 +97,19 @@ it('drops previous rows during refresh and clears them after a rejected read wit
         reject = fail;
       }),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh binding observations' }));
+  const refresh = screen.getByRole('button', { name: 'Refresh binding observations' });
+  refresh.focus();
+  fireEvent.click(refresh);
   expect(screen.queryByText('Alex Chen')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeDisabled();
+  expect(refresh).toHaveFocus();
+  expect(refresh).toBeEnabled();
+  expect(refresh).toHaveAttribute('aria-busy', 'true');
+  expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(refresh);
+  await waitFor(() => expect(client.admin.bindingHolds).toHaveBeenCalledTimes(2));
   await act(async () => reject(new ApiError(503, 'private raw service failure')));
+  expect(refresh).toHaveFocus();
+  expect(refresh).not.toHaveAttribute('aria-disabled', 'true');
   expect(screen.getByRole('alert')).toHaveTextContent(
     'Runtime binding observations are unavailable.',
   );
@@ -118,13 +127,22 @@ it('preserves Retry-After without polling or allowing an early explicit refresh'
   await act(async () => {
     await Promise.resolve();
   });
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Refresh binding observations' }));
   await act(async () => vi.advanceTimersByTimeAsync(1_999));
   expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   await act(async () => vi.advanceTimersByTimeAsync(1));
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   expect(client.admin.bindingHolds).toHaveBeenCalledTimes(1);
   client.admin.bindingHolds.mockResolvedValueOnce(heldBindings());
   fireEvent.click(screen.getByRole('button', { name: 'Refresh binding observations' }));
@@ -141,7 +159,10 @@ it.each([401, 403])('requires renewed identity after authority refusal %s', asyn
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Current permission could not be confirmed.',
   );
-  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh binding observations' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   expect(screen.queryByText('private authority detail')).not.toBeInTheDocument();
 });
 
@@ -287,10 +308,11 @@ it('retains focus on Refresh binding observations and announces loading and comp
   expect(refreshButton).toHaveFocus();
 
   fireEvent.click(refreshButton);
-  expect(refreshButton).toBeDisabled();
+  expect(refreshButton).toHaveAttribute('aria-disabled', 'true');
   expect(screen.getByRole('status')).toBe(liveRegion);
   expect(liveRegion).toHaveTextContent('Refreshing binding observations…');
 
+  await waitFor(() => expect(client.admin.bindingHolds).toHaveBeenCalledTimes(2));
   await act(async () => finishRefresh(updated));
 
   expect(screen.getByRole('status')).toBe(liveRegion);
@@ -329,6 +351,7 @@ it('announces refresh failure without hijacking focus if the user moved elsewher
   otherButton.focus();
   expect(otherButton).toHaveFocus();
 
+  await waitFor(() => expect(client.admin.bindingHolds).toHaveBeenCalledTimes(2));
   await act(async () => rejectRefresh(new ApiError(503, 'upstream unavailable')));
 
   expect(liveRegion).toHaveTextContent('Binding observations refresh failed.');
