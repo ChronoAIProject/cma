@@ -336,7 +336,12 @@ pub(super) fn settle_offline_memory(
         .sandboxes
         .get(&workspace.sandbox_id)
         .ok_or(SandboxStoreError::SandboxNotReady)?;
-    if parent.owner != workspace.owner || !offline_parent(parent) {
+    if parent.owner != workspace.owner
+        || !matches!(
+            parent.status,
+            SandboxStatus::Paused | SandboxStatus::Retired
+        )
+    {
         return Err(SandboxStoreError::SandboxNotReady);
     }
     let effect = state
@@ -349,13 +354,17 @@ pub(super) fn settle_offline_memory(
         return Err(SandboxStoreError::Conflict);
     }
     validate_removal_victims(state, workspace, effect)?;
+    let terminal = victims_are_terminal(state, workspace, effect);
     if parent.status == SandboxStatus::Retired {
-        if !victims_are_terminal(state, workspace, effect) {
+        if !offline_parent(parent) || !terminal {
             return Err(SandboxStoreError::SandboxNotReady);
         }
         return finish_memory_removal(state, workspace, at);
     }
-    if !can_settle_offline(state, effect) {
+    if !offline_parent(parent)
+        || !can_settle_offline(state, effect)
+        || (!terminal && effect.lease.phase != OpExecPhase::Executing)
+    {
         return Ok(workspace.clone());
     }
 
@@ -366,10 +375,7 @@ pub(super) fn settle_offline_memory(
         effect.worktrees.iter().map(|id| &state.worktrees[id]),
     )?;
     let home_identity = retained_home_identity(parent)?;
-    if !victims_are_terminal(&candidate, workspace, &effect) {
-        if effect.lease.phase != OpExecPhase::Executing {
-            return Err(SandboxStoreError::Conflict);
-        }
+    if !terminal {
         for id in &effect.agents {
             let agent = candidate.agents[id].clone();
             if agent.status != AgentStatus::Deleted {

@@ -281,8 +281,25 @@ async fn workspace_removal_admission_requires_a_linked_deleted_child() {
     assert_eq!(remove().await.unwrap().status, WorkspaceStatus::Removing);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReplayCase {
+    OrphanWorktree,
+    MissingPauseFence,
+    FencingRollback,
+}
+
 #[tokio::test]
 async fn workspace_removal_replay_preserves_an_admission_after_guarded_pause() {
+    for case in [
+        ReplayCase::OrphanWorktree,
+        ReplayCase::MissingPauseFence,
+        ReplayCase::FencingRollback,
+    ] {
+        verify_paused_removal_replay(case).await;
+    }
+}
+
+async fn verify_paused_removal_replay(case: ReplayCase) {
     use crate::sandbox::lifecycle_test_support::retained_launch_home;
 
     let store = InMemorySandboxStore::default();
@@ -302,8 +319,8 @@ async fn workspace_removal_replay_preserves_an_admission_after_guarded_pause() {
     );
     workspace.status = WorkspaceStatus::Ready;
     workspace.ready_at = Some(NOW.into());
-    let tree = Worktree {
-        id: WorktreeId("wkt_paused_orphan".into()),
+    let mut tree = Worktree {
+        id: WorktreeId("wkt_paused_replay".into()),
         workspace_id: workspace.id.clone(),
         sandbox_id: parent.id.clone(),
         owner: parent.owner.clone(),
@@ -317,12 +334,45 @@ async fn workspace_removal_replay_preserves_an_admission_after_guarded_pause() {
     };
     store.create_sandbox(parent.clone()).await.unwrap();
     store.create_workspace(workspace.clone()).await.unwrap();
+    let child = if case == ReplayCase::OrphanWorktree {
+        None
+    } else {
+        let mut child = agent("agt_paused_replay", "paused-replay", 0);
+        child.revision = 1;
+        child.workspace_id = workspace.id.clone();
+        child.worktree_id = tree.id.clone();
+        child.status = AgentStatus::Stopped;
+        child.stopped_at = Some(NOW.into());
+        child.stop_reason = Some(crate::sandbox::AgentStopReason::Owner);
+        child.conversation.conversation_id = None;
+        child.conversation.runtime_generation = None;
+        child.work.settle(NOW.into());
+        tree.agent_id = Some(child.id.clone());
+        tree.status = WorktreeStatus::Creating;
+        store.create_agent(child.clone()).await.unwrap();
+        Some(child)
+    };
     store.create_worktree(tree.clone()).await.unwrap();
     let remove = || store.begin_workspace_removal(&workspace.id, &workspace.owner, NOW.into());
     let removing = remove().await.unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
+    if case == ReplayCase::FencingRollback {
+        let mut state = store.lock();
+        state
+            .workspace_effects
+            .get_mut(&workspace.id)
+            .unwrap()
+            .lease
+            .phase = OpExecPhase::FencingRollback;
+    }
     let before = store.lock().workspace_effects[&workspace.id].clone();
-    assert!(before.agents.is_empty());
+    assert_eq!(
+        before.agents,
+        child
+            .iter()
+            .map(|agent| agent.id.clone())
+            .collect::<Vec<_>>()
+    );
     assert_eq!(before.worktrees, [tree.id.clone()]);
     assert_eq!(before.lease.op_kind, MajorOpKind::RemoveWorkspace);
 
@@ -362,19 +412,50 @@ async fn workspace_removal_replay_preserves_an_admission_after_guarded_pause() {
         .unwrap();
     assert_eq!(paused.workspace_offline_pause_fence(), Some(lease.op_fence));
 
+    if case == ReplayCase::MissingPauseFence {
+        paused.hydrate_operation_lease(None);
+        let mut state = store.lock();
+        state.sandboxes.insert(paused.id.clone(), paused.clone());
+        assert_eq!(paused.workspace_offline_pause_fence(), None);
+    }
     let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
-    assert_eq!(remove().await, Ok(removing.clone()));
+    let child_history = child
+        .as_ref()
+        .map(|agent| store.lock().agent_logs.get(&agent.id).cloned());
+    assert_eq!(remove().await, Ok(removing.clone()), "{case:?}");
+    assert_eq!(
+        store.get_workspace(&workspace.id).await.unwrap(),
+        Some(removing.clone())
+    );
+    assert_eq!(
+        store.get_worktree(&tree.id).await.unwrap(),
+        Some(tree.clone())
+    );
+    let mut unexpected = tree;
+    unexpected.id = WorktreeId("wkt_unexpected".into());
+    unexpected.name = "unexpected".into();
+    unexpected.path = format!("{}/.worktrees/{}", workspace.path, unexpected.name);
+    unexpected.agent_id = None;
+    store.create_worktree(unexpected).await.unwrap();
+    assert_eq!(remove().await, Err(SandboxStoreError::Conflict), "{case:?}");
     assert_eq!(
         store.get_workspace(&workspace.id).await.unwrap(),
         Some(removing)
     );
-    assert_eq!(store.get_worktree(&tree.id).await.unwrap(), Some(tree));
     assert_eq!(
         store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
         events
     );
     {
         let state = store.lock();
+        if let Some(child) = &child {
+            assert_eq!(state.agents.get(&child.id), Some(child));
+            assert_eq!(
+                Some(state.agent_logs.get(&child.id).cloned()),
+                child_history
+            );
+        }
+        assert_eq!(state.sandboxes.get(&paused.id), Some(&paused));
         let after = &state.workspace_effects[&workspace.id];
         assert_eq!(after.lease, before.lease);
         assert_eq!(after.originating_fence, before.originating_fence);
