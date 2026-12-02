@@ -118,9 +118,8 @@ impl MongoSandboxStore {
                     "cold create Workspace profile revision changed".into(),
                 )));
             }
-            let key = ctx.keys().supervisor_operation_key("default-workspace");
             AdmittedColdWorkspace {
-                id: WorkspaceId(format!("wks_{key}")),
+                id: ctx.keys().bootstrap_workspace_id(0),
                 profile: WorkspaceProfileSnapshot::from(&revision),
             }
         };
