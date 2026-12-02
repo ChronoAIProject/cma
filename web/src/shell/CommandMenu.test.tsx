@@ -94,10 +94,10 @@ describe('CommandMenu', () => {
     expect(active()).toContain('Refactor tactics');
     await actor.keyboard('{ArrowUp}{ArrowUp}');
     expect(active()).toContain('Docs');
-    await actor.keyboard('{Home}');
-    expect(active()).toContain('Prove lemma');
-    await actor.keyboard('{End}');
+    expect(fireEvent.keyDown(field, { key: 'Home' })).toBe(true);
+    expect(fireEvent.keyDown(field, { key: 'End' })).toBe(true);
     expect(active()).toContain('Docs');
+    expect(field).toHaveFocus();
   });
 
   it('says so when nothing matches and runs nothing on Enter', async () => {
@@ -108,6 +108,25 @@ describe('CommandMenu', () => {
     expect(screen.getByRole('status')).toHaveTextContent('No results.');
     await actor.keyboard('{Enter}');
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it('retains the active command identity on a same-query refresh', async () => {
+    const onClose = vi.fn();
+    const original = commands();
+    const actor = userEvent.setup();
+    const view = render(<CommandMenu open onClose={onClose} commands={original} />);
+    const field = screen.getByRole('combobox');
+    await actor.type(field, 'lab');
+    await actor.keyboard('{ArrowDown}');
+    const identity = field.getAttribute('aria-activedescendant');
+    expect(screen.getByRole('option', { name: /Refactor tactics/ }).id).toBe(identity);
+    view.rerender(<CommandMenu open onClose={onClose} commands={[...original].reverse()} />);
+    expect(field).toHaveAttribute('aria-activedescendant', identity);
+    expect(fireEvent.keyDown(field, { key: 'ArrowDown', ctrlKey: true })).toBe(true);
+    expect(field).toHaveAttribute('aria-activedescendant', identity);
+    await actor.clear(field);
+    expect(field).toHaveAttribute('aria-activedescendant', screen.getAllByRole('option')[0]?.id);
+    expect(field).toHaveFocus();
   });
 
   it.each(['lab', 'zzz-no-match'])(

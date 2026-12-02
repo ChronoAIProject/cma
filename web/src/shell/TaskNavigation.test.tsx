@@ -151,6 +151,28 @@ it('announces zero, one and multiple filtered Tasks while returning focus to the
   expect(announcement).toBeEmptyDOMElement();
 });
 
+it('continues past the empty task list after clearing a filter', async () => {
+  const user = userEvent.setup();
+  render(
+    <>
+      <ManagerNavigation
+        {...taskNavigationProps}
+        navigation={{ status: 'ready', items: [], refresh: vi.fn() }}
+      />
+      <button>After navigation</button>
+    </>,
+  );
+  await expandNavigationFilters(user);
+  await chooseOption(user, 'Agent status filter', 'Working');
+  expect(screen.getByText('No agents match these filters.')).toBeVisible();
+  screen.getByRole('button', { name: 'Show all' }).focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveFocus();
+  expect(screen.getByText('No agents to show.')).toBeVisible();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'After navigation' })).toHaveFocus();
+});
+
 it('uses human task titles and keeps an owner title ahead of runtime and configured titles', () => {
   const items = navigationFixture().map((item) => ({
     ...item,

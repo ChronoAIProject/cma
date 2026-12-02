@@ -99,6 +99,7 @@ export function visibleRows(tree: HTMLElement): HTMLElement[] {
   });
 }
 
+/** Keyboard handling for shared trees and the runtime-attention disclosure. */
 export function keyboardNavigation(event: KeyboardEvent<HTMLDivElement>) {
   if (!(event.target instanceof HTMLElement) || event.target.getAttribute('role') !== 'treeitem')
     return;

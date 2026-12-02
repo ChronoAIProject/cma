@@ -64,12 +64,18 @@ it('keeps the selected retired row through filtering and Show all clears only th
   await expandNavigationFilters(user);
   await chooseOption(user, 'Agent status filter', 'Working');
   expect(screen.getByRole('link', { name: 'The retained task, Retired' })).toBeVisible();
-  expect(screen.getByText('No agents match these filters.')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Show all' }));
-  expect(screen.getByText('No other agents to show.')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent(
-    'All statuses',
+  expect(screen.getByRole('treeitem', { name: 'The retained task, Retired' })).toHaveAttribute(
+    'tabindex',
+    '0',
   );
+  expect(screen.getByText('No agents match these filters.')).toBeVisible();
+  expect(screen.queryByText('No other agents to show.')).not.toBeInTheDocument();
+  screen.getByRole('button', { name: 'Show all' }).focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByText('No other agents to show.')).toBeVisible();
+  const filter = screen.getByRole('button', { name: 'Agent status filter' });
+  expect(filter).toHaveTextContent('All statuses');
+  expect(filter).toHaveFocus();
   expect(onScope).not.toHaveBeenCalled();
 });
 

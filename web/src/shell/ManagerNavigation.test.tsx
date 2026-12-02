@@ -291,6 +291,10 @@ it('keeps task rows and their action menus operable by keyboard', async () => {
   const options = screen.getByRole('button', { name: 'Options for Agent one' });
   expect(options).toHaveAttribute('tabindex', '-1');
   await user.keyboard('{Shift>}{F10}{/Shift}');
+  expect(await screen.findByRole('menuitem', { name: 'Stop' })).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(row).toHaveFocus();
+  await user.keyboard('{Shift>}{F10}{/Shift}');
   await user.click(await screen.findByRole('menuitem', { name: 'Stop' }));
   expect(onAction).toHaveBeenCalledWith({ kind: 'stop_agent', agentId: 'agt_1' });
 });

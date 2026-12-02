@@ -257,7 +257,7 @@ describe('navigation option button disambiguation', () => {
     });
     expect(menu).toBeVisible();
     await user.keyboard('{Escape}');
-    expect(stoppedTwo).toHaveFocus();
+    expect(stoppedTwo.closest('[role="treeitem"]')).toHaveFocus();
 
     await user.click(stoppedTwo);
     await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
@@ -306,7 +306,7 @@ describe('navigation option button disambiguation', () => {
       }),
     ).toBeVisible();
     await user.keyboard('{Escape}');
-    expect(firstStopped).toHaveFocus();
+    expect(firstStopped.closest('[role="treeitem"]')).toHaveFocus();
 
     await user.click(firstStopped);
     await user.click(screen.getByRole('menuitem', { name: 'Delete' }));

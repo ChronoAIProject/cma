@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { Menu, type MenuEntry } from '../ui/Menu';
+import { useRovingTreeRow } from './roving/RovingTree';
 import { focusable } from '../ui/plate';
 import { TreeNavigationContext } from './treeNavigationContext';
 import {
@@ -69,7 +70,7 @@ export function TreeRow({
   selected = false,
   expanded,
   dimmed = false,
-  disabled = false,
+  disabled: disabledByCaller = false,
   reviving = false,
   layout = 'stacked',
   actions = [],
@@ -80,11 +81,19 @@ export function TreeRow({
   onActivate,
   onAction,
 }: TreeRowProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [localMenuOpen, setLocalMenuOpen] = useState(false);
   const [menuFromRow, setMenuFromRow] = useState(false);
-  const roving = useContext(TreeNavigationContext);
+  const legacyTree = useContext(TreeNavigationContext);
   const rowRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const tree = useRovingTreeRow();
+  const binding = tree?.collection.itemProps(nodeId);
+  const disabled = disabledByCaller || binding?.['aria-disabled'] === true;
+  const menuOpen = tree ? tree.openActionKey === nodeId : localMenuOpen;
+  const setMenuOpen = (open: boolean) => {
+    if (tree) tree.changeActions(nodeId, open, menuId);
+    else setLocalMenuOpen(open);
+  };
   const actionTarget = actionTargetLabel ?? label;
   const menuItems: MenuEntry[] = actions.map((action) => ({
     id: action.id,
@@ -118,12 +127,20 @@ export function TreeRow({
       className="tree-row"
       role="treeitem"
       ref={rowRef}
+      tabIndex={legacyTree ? -1 : 0}
+      {...binding}
       aria-label={accessibleLabel}
-      tabIndex={roving ? -1 : 0}
-      aria-keyshortcuts={roving && actions.length > 0 ? 'Shift+F10 ContextMenu' : undefined}
+      aria-description={
+        tree && actions.length > 0
+          ? 'Press Shift+F10 or the Context Menu key for options.'
+          : undefined
+      }
+      aria-keyshortcuts={
+        (tree || legacyTree) && actions.length > 0 ? 'Shift+F10 ContextMenu' : undefined
+      }
       aria-level={level}
       aria-expanded={expanded}
-      aria-selected={selected}
+      aria-selected={binding?.['aria-selected'] ?? selected}
       aria-disabled={disabled || undefined}
       data-node-id={nodeId}
       data-parent-id={parentId}
@@ -133,10 +150,13 @@ export function TreeRow({
       data-layout={layout}
       onMouseEnter={onIntentStart}
       onMouseLeave={onIntentEnd}
-      onFocus={onIntentStart}
+      onFocus={(event) => {
+        binding?.onFocus?.(event);
+        if (event.currentTarget.contains(event.target)) onIntentStart?.();
+      }}
       onBlur={onIntentEnd}
       onKeyDown={(event) => {
-        if (!roving || actions.length === 0) return;
+        if (!(tree || legacyTree) || actions.length === 0) return;
         if (menuOpen && event.key === 'Tab') {
           setMenuOpen(false);
           // The portal is after the shell in DOM order, so resume from the row.
@@ -151,6 +171,7 @@ export function TreeRow({
           if (target) event.preventDefault();
           (target ?? row).focus();
         } else if (
+          !tree &&
           event.target === event.currentTarget &&
           (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
         ) {
@@ -170,7 +191,7 @@ export function TreeRow({
           aria-label={`${expanded === true ? 'Collapse' : 'Expand'} ${actionTarget}`}
           aria-expanded={expanded === true}
           aria-controls={controlsId}
-          onClick={onToggle}
+          onClick={disabled ? undefined : onToggle}
         >
           {expanded === true ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
         </button>
@@ -189,7 +210,7 @@ export function TreeRow({
           aria-controls={
             onActivate === undefined && onToggle !== undefined ? controlsId : undefined
           }
-          onClick={onActivate ?? onToggle}
+          onClick={disabled ? undefined : (onActivate ?? onToggle)}
         >
           {labelContent}
         </button>
@@ -244,15 +265,15 @@ export function TreeRow({
             <button
               type="button"
               className="tree-row__menu"
-              tabIndex={roving ? -1 : undefined}
               aria-label={`Options for ${actionTarget}`}
               title={`Options for ${label}`}
+              tabIndex={tree || legacyTree ? -1 : undefined}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               aria-controls={menuOpen ? menuId : undefined}
               onClick={() => {
                 setMenuFromRow(false);
-                setMenuOpen((open) => !open);
+                setMenuOpen(!menuOpen);
               }}
             >
               <IconEllipsisOutline16 />

@@ -136,10 +136,13 @@ for (const touch of [true, false]) {
       );
       await page.keyboard.press('Escape');
       await expect(menu).toHaveCount(0);
-      await expect(button).toBeFocused();
-      await row.focus();
+      await expect(row).toBeFocused();
+      await expect(button).toHaveAttribute('tabindex', '-1');
       await page.keyboard.press('Tab');
-      await expect(row.locator(':focus')).toHaveCount(0);
+      await expect(page.locator(':focus')).toBeVisible();
+      await expect(
+        page.getByRole('tree', { name: 'Personal Agents', exact: true }).locator(':focus'),
+      ).toHaveCount(0);
       await page.keyboard.press('Shift+Tab');
       await expect(row).toBeFocused();
       await page.keyboard.press('Shift+F10');
