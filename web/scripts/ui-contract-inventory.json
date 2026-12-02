@@ -199,5 +199,13 @@
     "browserSpec": "operations-usage.check.ts",
     "scenario": "LOCAL Operations dashboard in light",
     "status": "migrated"
+  },
+  {
+    "issue": 5363,
+    "source": "src/resources/AgentInventory.tsx",
+    "primitive": "data",
+    "browserSpec": "agents-inventory-accessibility.check.ts",
+    "scenario": "LOCAL Agents announces filter results",
+    "status": "migrated"
   }
 ]

@@ -19,16 +19,20 @@ import type { TriggerPublisherClient } from './client';
 import { EmbedPanel } from './EmbedPanel';
 import { AVAILABILITY } from './model';
 import { TriggerWizard } from './TriggerWizard';
+import { newTriggerIntent } from './wizardForm';
+import { requestNavigation } from '../routing/navigationGuard';
 import './Publisher.css';
 import '../profiles/Profiles.css';
 
 export function TriggerPublisherPage({
   client,
+  owner,
   triggerId,
   view = 'wizard',
   onNavigate,
 }: {
   readonly client: TriggerPublisherClient;
+  readonly owner: string;
   readonly triggerId?: string;
   readonly view?: 'wizard' | 'embed';
   readonly onNavigate: (route: AppRoute) => void;
@@ -45,6 +49,7 @@ export function TriggerPublisherPage({
   const [reload, setReload] = useState(0);
   const [listReload, setListReload] = useState(0);
   const [newVersion, setNewVersion] = useState(0);
+  const discard = useRef<(() => void) | undefined>(undefined);
   const [initialStep, setInitialStep] = useState(0);
   const [locked, setLocked] = useState(false);
   const pagination = useRef<AbortController | undefined>(undefined);
@@ -160,9 +165,14 @@ export function TriggerPublisherPage({
               icon={<IconPlusOutline16 />}
               disabled={locked}
               onClick={() => {
-                setReadResult(undefined);
-                setNewVersion((value) => value + 1);
-                navigate('');
+                if (triggerId !== undefined) navigate('');
+                else
+                  requestNavigation({ url: window.location.href, state: newTriggerIntent }, () => {
+                    discard.current?.();
+                    setReadResult(undefined);
+                    setNewVersion((value) => value + 1);
+                    setInitialStep(0);
+                  });
               }}
             >
               New Trigger
@@ -289,10 +299,14 @@ export function TriggerPublisherPage({
               <TriggerWizard
                 key={triggerId ?? `new:${String(newVersion)}`}
                 client={client}
+                owner={owner}
                 document={document}
                 initialStep={initialStep}
                 onChange={updateDocument}
                 onLock={setLocked}
+                registerDiscard={(callback) => {
+                  discard.current = callback;
+                }}
                 onSaved={(value, savedStep) => {
                   if (triggerId === undefined) {
                     setInitialStep(savedStep);
