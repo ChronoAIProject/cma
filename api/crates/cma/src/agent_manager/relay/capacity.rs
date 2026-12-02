@@ -122,28 +122,6 @@ impl Relay {
         self.available_slots(Class::Observer)
     }
 
-    pub(crate) fn hold_fixture_ordinary_body_budget(&self) -> OwnedSemaphorePermit {
-        self.body_budget
-            .clone()
-            .try_acquire_many_owned(self.body_budget.available_permits() as u32)
-            .unwrap()
-    }
-
-    pub(crate) fn hold_fixture_control_body_budget(&self) -> OwnedSemaphorePermit {
-        self.control_body_budget
-            .clone()
-            .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
-            .unwrap()
-    }
-
-    pub(crate) fn fixture_body_capacity(&self) -> [usize; 3] {
-        [
-            self.body_budget.available_permits(),
-            self.control_body_budget.available_permits(),
-            self.run_classification_budget.available_permits(),
-        ]
-    }
-
     pub(crate) fn available_test_ordinary_slots(&self) -> usize {
         self.available_slots(Class::Ordinary)
     }

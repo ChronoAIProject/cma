@@ -1,6 +1,6 @@
 use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use crate::sandbox::{Agent, AgentEffect, AgentLogKind, AgentStatus, SandboxEventKind, Worktree};
+use crate::sandbox::{Agent, AgentEffect, AgentLogKind, AgentStatus, SandboxEventKind};
 use layer3_adapter::{AgentCloseRequest, AgentProcessAction, AgentSlot};
 
 use super::agent_work_transition_validation::PublicationKind;
@@ -174,7 +174,6 @@ fn valid_sha256(value: &str) -> bool {
 
 pub(super) fn validate_evidence(
     current: &Agent,
-    _worktree: &Worktree,
     mutation: &AgentWorkMutation,
     kind: PublicationKind,
 ) -> Result<(), SandboxStoreError> {

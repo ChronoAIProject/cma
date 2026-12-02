@@ -48,8 +48,7 @@ pub(super) async fn fence(
             .await
             .map_err(ApplyError::Domain)?;
     }
-    let target = selected.map(|(_, target)| target);
-    validate_command_revival_transition(current, candidate, at, event, target)
+    validate_command_revival_transition(current, candidate, at, event)
         .map_err(ApplyError::Domain)?;
     let command_id = proof.command().receipt.envelope.command_id.clone();
     let document = store

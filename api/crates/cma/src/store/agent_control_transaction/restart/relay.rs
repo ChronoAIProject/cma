@@ -1,21 +1,25 @@
 //! Qualify the provider relay predecessor under the admitted Restart.
 
-use super::plan::{
-    PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR, PINNED_RESTART_DISPATCH,
-    SETTLED_RESTART_DISPATCH,
+use super::plan::{PinnedRestartDispatch, SETTLED_RESTART_DISPATCH};
+#[cfg(test)]
+use super::{
+    plan::{ACTIVE_RESTART_RELAY_PREDECESSOR, PINNED_RESTART_DISPATCH},
+    ACTIVE_RESTART_FIELD,
 };
-use super::ACTIVE_RESTART_FIELD;
-use crate::{
-    sandbox::agent_process_proof::DurableAgentControlReceipt,
-    store::sandbox_mongo::{signed, MongoSandboxStore},
-};
+use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+#[cfg(test)]
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-    store::{AgentRestartAcceptance, AgentRestartSource, AgentStartupReady, SandboxStoreError},
+    store::AgentRestartAcceptance,
+};
+use layer2_core::sandbox::{
+    store::{AgentRestartSource, AgentStartupReady, SandboxStoreError},
     Agent, Worktree,
 };
 use layer2_core::DeterministicKeyTree;
-use layer3_adapter::{wire::v4::MutationProvenance, AgentOpenRequest};
+use layer3_adapter::wire::v4::MutationProvenance;
+#[cfg(test)]
+use layer3_adapter::AgentOpenRequest;
 use mongodb::bson::{doc, Bson, Document};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -28,39 +32,7 @@ pub(crate) struct RestartRelayPredecessor {
     pub(crate) boot_id: String,
 }
 
-impl MongoSandboxStore {
-    /// Read the original relay identity only for the successor dispatch admitted
-    /// by the live Restart. The caller keeps the same transaction for relay writes.
-    #[allow(dead_code, reason = "consumed by the provider relay cutover")]
-    pub(crate) async fn restart_relay_predecessor(
-        &self,
-        session: &mut mongodb::ClientSession,
-        agent: &Agent,
-        successor: &AgentOpenRequest,
-        fence: u64,
-    ) -> Result<Option<RestartRelayPredecessor>, SandboxStoreError> {
-        let revision =
-            signed(agent.revision, "Restart Agent revision").map_err(SandboxStoreError::Corrupt)?;
-        let fence = signed(fence, "Restart custody fence").map_err(SandboxStoreError::Corrupt)?;
-        let Some(row) = self.agents.find_one(doc! {
-            "_id": agent.id.as_str(), "owner": agent.owner.as_str(),
-            "sandbox_id": agent.sandbox_id.as_str(), "workspace_id": agent.workspace_id.as_str(),
-            "worktree_id": agent.worktree_id.as_str(), "revision": revision, "status": "restarting",
-            "op_lease.op_fence": fence,
-            "channel_reuse_cleanup_execution": {"$exists": false},
-            "channel_history_seal": {"$exists": false},
-            "$expr": {"$and": [
-                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-            ]},
-        }).session(session).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
-            return Ok(None);
-        };
-        read_relay_predecessor(&row, agent, successor)
-    }
-}
-
+#[cfg(test)]
 fn read_relay_predecessor(
     row: &Document,
     agent: &Agent,

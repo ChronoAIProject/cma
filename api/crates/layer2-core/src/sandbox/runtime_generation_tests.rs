@@ -159,9 +159,7 @@ fn cancelled_reservations_burn_generation_without_leaking_authority_to_new_opera
         MajorOpKind::ReviveSandbox,
         LATER,
     );
-    next_operation
-        .begin_revive(SandboxReviveCause::ExplicitRequest, LATER.into(), admitted)
-        .unwrap();
+    next_operation.begin_revive(LATER.into(), admitted).unwrap();
     assert_eq!(reserve(&mut next_operation, 1), 102);
     let mut wrong_authority = next_operation.clone();
     wrong_authority
@@ -360,7 +358,7 @@ fn provisioning() -> Sandbox {
     let mut value = native();
     value.status = SandboxStatus::Paused;
     value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
-    super::lifecycle_execution_tests::seed_revive(&mut value, SandboxReviveCause::ExplicitRequest);
+    super::lifecycle_execution_tests::seed_revive(&mut value);
     let lease = revive_lease(&value);
     value
         .verify_revive_home(value.retained_home_recovery().unwrap(), &lease)

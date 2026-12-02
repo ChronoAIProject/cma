@@ -68,7 +68,7 @@ impl Sandbox {
         let event = if next.status == SandboxStatus::Paused {
             let lease = revive_lease
                 .ok_or_else(|| SandboxModelError::invalid_value("sandbox.creation_admission"))?;
-            next.begin_revive(cause, at.clone(), lease)?;
+            next.begin_revive(at.clone(), lease)?;
             Some(SandboxEventKind::StatusChanged {
                 from: SandboxStatus::Paused,
                 to: SandboxStatus::Reviving,

@@ -4,7 +4,9 @@
 //! path supports that lifecycle phase; no owner-subject token fallback exists.
 use super::{CredentialError, CredentialMaterial, SandboxCredentialController};
 use layer2_core::{sandbox::Sandbox, SandboxId};
-use std::{sync::Arc, time::SystemTime};
+use std::sync::Arc;
+#[cfg(test)]
+use std::time::SystemTime;
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxCredentialProvenance: Send + Sync {
@@ -31,15 +33,6 @@ impl SandboxCredentialController for LegacySandboxCredentials {
         self.ordinary.uses_retirement_reauthorization(sandbox)
     }
 
-    async fn retire_channel(
-        &self,
-        sandbox: &Sandbox,
-        _agents: &dyn super::worker::LiveAgentStopper,
-        _now: SystemTime,
-    ) -> Result<bool, CredentialError> {
-        self.provenance.require_ordinary(&sandbox.id).await?;
-        Ok(false)
-    }
     async fn require_lifecycle_restore(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         self.provenance.require_ordinary(&sandbox.id).await
     }

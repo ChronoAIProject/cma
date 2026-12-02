@@ -30,6 +30,7 @@ impl MongoSandboxStore {
     /// Stage the parent of Op 6 in the session used to settle its children.
     /// Inactivity and SpendStop callers must fence their policy and quiet-work
     /// evidence in that same session before committing.
+    #[cfg(test)]
     pub(in crate::store) async fn stage_retained_pause(
         &self,
         session: &mut ClientSession,
@@ -127,6 +128,7 @@ impl MongoSandboxStore {
     /// Stage Op 6, its parked Agents, and the exact active-turn cutoffs in
     /// one transaction. The caller adds the control receipt or policy fence
     /// before committing and wakes the scheduler only after confirmation.
+    #[cfg(test)]
     pub(in crate::store) async fn stage_retained_pause_with_agents<'session>(
         &self,
         scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
@@ -424,7 +426,7 @@ impl MongoSandboxStore {
             .checked_add(1)
             .ok_or_else(conflict)?;
         let mut next = expected.clone();
-        next.begin_revive(request.cause, request.at.into(), lease.clone())
+        next.begin_revive(request.at.into(), lease.clone())
             .map_err(|_| conflict())?;
         next.lifecycle.runtime_generation_high_water = generation;
         next.hydrate_pending_followup_update(request.pending_followup_update.map(str::to_owned))

@@ -42,7 +42,6 @@ impl layer3_adapter::hosted::HostedRetainedStartupPolicy for NativeBackend {
         let mut expected = previous.retained_startup_policy_successor(
             admission.target_image,
             admission.successor_generation,
-            admission.journal_recovery,
         )?;
         expected.funded_until = next.funded_until;
         assert_eq!(&expected, next);

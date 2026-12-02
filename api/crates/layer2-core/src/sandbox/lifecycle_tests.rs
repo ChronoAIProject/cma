@@ -71,13 +71,7 @@ fn revive_retains_the_exact_suspended_runtime_and_home() {
     let home = value.lifecycle.select_home_recovery().unwrap();
     let runtime = value.lifecycle.suspended_runtime.clone();
     let admitted = lease(None, "revive-sandbox", MajorOpKind::ReviveSandbox, NOW);
-    value
-        .begin_revive(
-            SandboxReviveCause::ExplicitRequest,
-            NOW.into(),
-            admitted.clone(),
-        )
-        .unwrap();
+    value.begin_revive(NOW.into(), admitted.clone()).unwrap();
 
     assert_eq!(value.status, SandboxStatus::Reviving);
     assert_eq!(value.in_flight_operation(), Some(&admitted));
@@ -162,9 +156,7 @@ fn lifecycle_begin_failures_are_atomic_at_revision_overflow() {
     reviving.revision = u64::MAX;
     let original = reviving.clone();
     let revive = lease(None, "revive-sandbox", MajorOpKind::ReviveSandbox, NOW);
-    assert!(reviving
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), revive)
-        .is_err());
+    assert!(reviving.begin_revive(NOW.into(), revive).is_err());
     assert_eq!(reviving, original);
 
     let mut rotating = native();

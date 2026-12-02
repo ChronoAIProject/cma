@@ -81,7 +81,6 @@ fn proof(snapshot: &SandboxUnpublishedRecoverySnapshot) -> SandboxUnpublishedRec
 fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
     use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
     use crate::sandbox::runtime_update_lifecycle_tests::{pause, provision, successor};
-    use crate::sandbox::SandboxReviveCause;
     let (store, id) = fixture();
     {
         let mut state = store.lock();
@@ -92,9 +91,7 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
         sandbox.runtime.as_mut().unwrap().provision_generation = Some(15);
         pause(sandbox);
         let lease = successor(sandbox, MajorOpKind::ReviveSandbox);
-        sandbox
-            .begin_revive(SandboxReviveCause::RuntimeLost, NOW.into(), lease.clone())
-            .unwrap();
+        sandbox.begin_revive(NOW.into(), lease.clone()).unwrap();
         provision(sandbox);
         assert_eq!(sandbox.in_flight_operation(), Some(&lease));
         assert_eq!(lease.phase, OpExecPhase::Executing);

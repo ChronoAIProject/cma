@@ -6,10 +6,7 @@ use crate::AdapterError;
 pub(super) const CONTROL_RESPONSE_BYTES: usize = 384 * 1024 * 1024;
 pub(super) const MUTATION_REFUSAL_BYTES: usize = 4096;
 
-pub(super) async fn decode_control(
-    response: reqwest::Response,
-    _operation: crate::wire::WireOperation,
-) -> crate::Result<ResponseFrame> {
+pub(super) async fn decode_control(response: reqwest::Response) -> crate::Result<ResponseFrame> {
     let status = response.status();
     let bytes = bounded_body(response, CONTROL_RESPONSE_BYTES).await?;
     decode_control_bytes(status, &bytes)

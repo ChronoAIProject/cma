@@ -291,11 +291,7 @@ async fn consented_revival_snapshot_loses_to_worker_takeover_and_manual_lifecycl
             let mut manual = before.clone();
             let newer = successor(&manual, MajorOpKind::ReviveSandbox);
             manual
-                .begin_revive(
-                    SandboxReviveCause::ExplicitRequest,
-                    layer2_core::now_rfc3339(),
-                    newer,
-                )
+                .begin_revive(layer2_core::now_rfc3339(), newer)
                 .unwrap();
             save_parent(&store, &manual).await;
         } else {

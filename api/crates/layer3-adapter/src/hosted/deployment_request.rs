@@ -120,7 +120,6 @@ impl ProviderSandboxRequest {
         &self,
         image: &str,
         generation: u64,
-        _journal_recovery: bool,
     ) -> crate::Result<Self> {
         validate_runtime_image(&self.image.uri)?;
         validate_runtime_image(image)?;
@@ -270,10 +269,10 @@ mod tests {
                 .is_err());
 
             let successor = predecessor
-                .retained_startup_policy_successor(&image, 2, policy.unwrap_or(false))
+                .retained_startup_policy_successor(&image, 2)
                 .unwrap();
             let replay = predecessor
-                .retained_startup_policy_successor(&image, 2, policy.unwrap_or(false))
+                .retained_startup_policy_successor(&image, 2)
                 .unwrap();
             assert_eq!(successor, replay);
             assert!(!successor.env.contains_key(JOURNAL_RECOVERY));
@@ -289,7 +288,7 @@ mod tests {
 
             predecessor.env.insert("TERM".into(), "dumb".into());
             assert!(predecessor
-                .retained_startup_policy_successor(&image, 2, policy.unwrap_or(false))
+                .retained_startup_policy_successor(&image, 2)
                 .is_err());
         }
     }

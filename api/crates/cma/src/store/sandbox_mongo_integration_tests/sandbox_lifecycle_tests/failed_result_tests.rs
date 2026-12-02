@@ -14,7 +14,7 @@ use layer2_core::profiles::InMemoryProfileStore;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     FixedSandboxCredentialPrerequisite, HierarchyReadService, SandboxLifecycleResult,
-    SandboxPolicy, SandboxReviveCause, SandboxService,
+    SandboxPolicy, SandboxService,
 };
 use layer2_core::{OperationClaim, OperationReservation, OperationStore, StoreError};
 use serde_json::Value;
@@ -181,13 +181,7 @@ async fn admit_failure_fixture(store: &MongoSandboxStore, status: SandboxStatus)
             .begin_pause(at.clone(), None, lease.clone())
             .unwrap(),
         MajorOpKind::ReviveSandbox => {
-            admitted
-                .begin_revive(
-                    SandboxReviveCause::ExplicitRequest,
-                    at.clone(),
-                    lease.clone(),
-                )
-                .unwrap();
+            admitted.begin_revive(at.clone(), lease.clone()).unwrap();
             admitted.lifecycle.runtime_generation_high_water += 1;
         }
         _ => unreachable!(),

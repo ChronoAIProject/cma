@@ -159,8 +159,7 @@ async fn binding_revival_with_shares(share_count: usize) {
                 admitted_at_ms,
             )
             .unwrap();
-            next.begin_revive(SandboxReviveCause::AgentMessage, at.clone(), lease)
-                .unwrap();
+            next.begin_revive(at.clone(), lease).unwrap();
             let transaction = SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: Some(proof),
                 released_runtime: None,

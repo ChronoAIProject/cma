@@ -87,11 +87,7 @@ impl Sandbox {
             operation_id: lease.op_id.clone(),
         };
         let mut next = self.clone();
-        next.begin_revive(
-            super::SandboxReviveCause::ExplicitRequest,
-            at.clone(),
-            lease,
-        )?;
+        next.begin_revive(at.clone(), lease)?;
         let target_version = transition.request.target_image.clone();
         next.hydrate_pending_followup_update(Some(target_version.clone()))?;
         let state =

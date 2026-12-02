@@ -5,7 +5,7 @@ use crate::store::{
     agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity, ReadHead},
     agent_log_segments::{self as segments, LogRange},
     agent_log_telemetry::ScanCaller,
-    sandbox_mongo::{signed, MongoSandboxStore},
+    sandbox_mongo::MongoSandboxStore,
 };
 use layer2_core::{
     sandbox::{agent_io::CommandOutputBinding, store::SandboxStoreError, AgentLogEntry},
@@ -171,13 +171,14 @@ pub(in crate::store) async fn point(
 }
 
 /// Certify indexed turn coordinates in one snapshot. Old history can lack the index fields.
-#[allow(dead_code, reason = "Awaiting the authorized Layer 2 cursor port")]
+#[cfg(test)]
 pub(in crate::store) async fn seek_turn(
     store: &MongoSandboxStore,
     agent: &layer2_core::sandbox::Agent,
     turn: u64,
     after: u64,
 ) -> Result<Option<AgentLogEntry>> {
+    use crate::store::sandbox_mongo::signed;
     use layer2_core::sandbox::AgentLogKind;
 
     let ordinal =

@@ -197,9 +197,9 @@ fn retained_startup_policy_successor_changes_only_the_admitted_fields() {
     );
     let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
 
-    for (image, enabled) in [(&image, true), (&target, false)] {
+    for image in [&image, &target] {
         let successor = predecessor
-            .retained_startup_policy_successor(image, 5, enabled)
+            .retained_startup_policy_successor(image, 5)
             .unwrap();
         let mut expected = predecessor.clone();
         expected.image.uri.clone_from(image);
@@ -230,14 +230,14 @@ fn retained_startup_policy_successor_changes_only_the_admitted_fields() {
     }
 
     assert!(predecessor
-        .retained_startup_policy_successor(&target, 2, false)
+        .retained_startup_policy_successor(&target, 2)
         .is_err());
     predecessor.env.insert(
         "CHRONO_SANDBOX_REACHES".into(),
         "changed-after-freeze".into(),
     );
     assert!(predecessor
-        .retained_startup_policy_successor(&target, 5, false)
+        .retained_startup_policy_successor(&target, 5)
         .is_err());
 }
 

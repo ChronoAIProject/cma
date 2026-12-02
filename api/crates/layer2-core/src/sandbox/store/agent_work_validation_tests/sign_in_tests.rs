@@ -5,11 +5,12 @@ use crate::sandbox::{SandboxSignInState, SandboxStatus};
 
 #[test]
 fn startup_notice_preserves_claim_identity_and_accepts_only_bounded_sign_in_evidence() {
-    let (mut current, worktree) = claimed_operation(
+    let mut current = claimed_operation(
         MajorOpKind::StartAgent,
         AgentStatus::Starting,
         WorktreeStatus::Creating,
-    );
+    )
+    .0;
     let effect = current
         .operation_lease()
         .unwrap()
@@ -37,12 +38,7 @@ fn startup_notice_preserves_claim_identity_and_accepts_only_bounded_sign_in_evid
         None,
     );
     let validation = |candidate: &AgentWorkMutation| {
-        validate_evidence(
-            &current,
-            &worktree,
-            candidate,
-            PublicationKind::StartupNotice,
-        )
+        validate_evidence(&current, candidate, PublicationKind::StartupNotice)
     };
     assert_eq!(validation(&mutation), Ok(()));
     let next = super::super::apply_agent_sign_in(&sandbox, &current, &mutation)

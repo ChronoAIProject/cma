@@ -13,7 +13,7 @@ async fn sandbox_detail_route_matches_shared_lifecycle_observations() {
     use axum::http::{Method, StatusCode};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
     use layer2_core::sandbox::store::SandboxStore;
-    use layer2_core::sandbox::{RuntimeBinding, SandboxReviveCause, SandboxStatus};
+    use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
     use serde_json::json;
 
     const AT: &str = "2026-09-05T00:00:00Z";
@@ -69,13 +69,7 @@ async fn sandbox_detail_route_matches_shared_lifecycle_observations() {
             }
             MajorOpKind::ReviveSandbox => {
                 sandbox = paused_with_retained_home(sandbox);
-                sandbox
-                    .begin_revive(
-                        SandboxReviveCause::ExplicitRequest,
-                        AT.into(),
-                        lease.clone(),
-                    )
-                    .unwrap();
+                sandbox.begin_revive(AT.into(), lease.clone()).unwrap();
             }
             MajorOpKind::UpdateSandboxImage => {
                 sandbox = native_runtime_update_sandbox(sandbox, false);
