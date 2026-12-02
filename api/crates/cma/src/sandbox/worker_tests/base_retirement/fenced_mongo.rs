@@ -319,6 +319,8 @@ async fn settle_home(
     let proof = settle_claimed_home(&release, home, &claim, &|| true)
         .await
         .unwrap();
+    assert!(provider.original_resources_absent());
+    assert!(provider.delete_count() > 0);
     assert_eq!(
         writer
             .finish_claim(&claim, proof, DateTime::now().timestamp_millis())
