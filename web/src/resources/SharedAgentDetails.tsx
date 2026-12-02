@@ -1,3 +1,5 @@
+import { focusElement } from '../ui/focus/focusElement';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef } from 'react';
 import { useCmaClient } from '../api/context';
 import { useAgentAccess } from './agentAccess';
@@ -37,9 +39,9 @@ export function SharedAgentDetails({
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement;
-    heading.current?.focus();
+    focusElement(heading.current);
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      if (previous instanceof HTMLElement) focusElement(previous);
     };
   }, [open]);
 
@@ -60,7 +62,9 @@ export function SharedAgentDetails({
         />
       </header>
       <div className="agent-details__scroll">
-        {current.state.status === 'loading' ? <p role="status">Checking Agent access</p> : null}
+        {current.state.status === 'loading' ? (
+          <AsyncStatus region="p">Checking Agent access</AsyncStatus>
+        ) : null}
         {current.state.status === 'error' ? <p role="alert">{current.state.message}</p> : null}
         {client === undefined || detail === undefined || ready?.access === undefined ? null : (
           <>

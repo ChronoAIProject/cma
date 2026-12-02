@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, ValidationError, type PublishAgentArtifactRequest } from '@cma/client';
 import type { ResourceViewsClient } from './client';
@@ -226,7 +227,7 @@ function PublicationForm({
       ) : (
         <Button disabled>{label}</Button>
       )}
-      {message === undefined ? null : <p role="status">{message}</p>}
+      {message === undefined ? null : <AsyncStatus region="p">{message}</AsyncStatus>}
     </div>
   );
 }

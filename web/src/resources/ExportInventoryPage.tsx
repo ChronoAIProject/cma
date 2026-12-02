@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentProvenanceInventoryItem, AgentProvenanceInventoryOptions } from '@cma/client';
 import type { ResourceViewsClient } from './client';
@@ -108,9 +109,11 @@ export function ExportInventoryPage({
       <Button disabled={disabled || status?.status === 'loading'} onClick={() => void run()}>
         Export this page
       </Button>
-      {status?.status === 'loading' ? <span role="status">Checking access for export</span> : null}
+      {status?.status === 'loading' ? (
+        <AsyncStatus region="span">Checking access for export</AsyncStatus>
+      ) : null}
       {status?.status === 'error' ? <span role="alert">{status.message}</span> : null}
-      {status?.status === 'done' ? <span role="status">Page exported</span> : null}
+      {status?.status === 'done' ? <AsyncStatus region="span">Page exported</AsyncStatus> : null}
     </div>
   );
 }

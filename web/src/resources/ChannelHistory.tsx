@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Fragment, useState } from 'react';
 import type { ChannelBinding, ChannelUsageEvent } from '@cma/client';
 import type { ResourceViewsClient } from './client';
@@ -133,7 +134,7 @@ export function ChannelHistory({
         Refresh channel history
       </Button>
       {current.state.status === 'loading' ? (
-        <p role="status">Loading channel history</p>
+        <AsyncStatus region="p">Loading channel history</AsyncStatus>
       ) : current.state.status === 'error' ? (
         <p role="alert">{current.state.message}</p>
       ) : (

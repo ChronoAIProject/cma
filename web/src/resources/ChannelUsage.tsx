@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useMemo, useState } from 'react';
 import type { ResourceViewsClient } from './client';
 import { useChannelUsage } from '../data/resourceDetails';
@@ -23,7 +24,9 @@ export function ChannelUsage({
   const retainManagement = manager || (current.state.status === 'loading' && lastManagement);
   return (
     <>
-      {current.state.status === 'loading' ? <p role="status">Checking channel activity</p> : null}
+      {current.state.status === 'loading' ? (
+        <AsyncStatus region="p">Checking channel activity</AsyncStatus>
+      ) : null}
       {current.state.status === 'error' ? <p>Channel activity unavailable.</p> : null}
       {value === undefined ? null : (
         <p>
