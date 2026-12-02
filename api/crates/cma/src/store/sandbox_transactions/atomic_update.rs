@@ -33,6 +33,7 @@ pub(in crate::store) use recovery::recovery_quiescence_filter;
 #[cfg(test)]
 mod settled;
 mod terminal;
+pub(super) use terminal::prepare_rollback_marker;
 
 pub(in crate::store) struct PausedImageUpdate<'a> {
     pub(in crate::store) request_id: &'a str,
