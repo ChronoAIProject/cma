@@ -45,7 +45,7 @@ pub(crate) fn resolved_skills(
                     archive_sha256: skill.archive_sha256.clone(),
                 })
             })
-            .collect::<Result<Vec<_>, _>>()?,
+            .collect::<Result<Vec<_>, SandboxStoreError>>()?,
     };
     if supplied.is_some_and(|supplied| supplied != material)
         || agent

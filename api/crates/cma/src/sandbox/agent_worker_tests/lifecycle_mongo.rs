@@ -178,6 +178,7 @@ pub(super) async fn assert_upgrade_uses_open_material(
     selected: &super::ResolvedAgentSkill,
 ) {
     use super::AgentOperationService;
+    use layer2_core::profiles::SkillRef;
     use layer2_core::{Authorization, Caller, Capability};
 
     let harness = &fixture.harness;
@@ -198,6 +199,7 @@ pub(super) async fn assert_upgrade_uses_open_material(
             },
         ))
         .await
+        .unwrap()
         .unwrap();
     assert_eq!(
         upgrade.work.live_skills.last().unwrap().previous.as_ref(),
