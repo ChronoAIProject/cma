@@ -126,7 +126,9 @@ pub(super) async fn take_over_fixture_lease(
 
 #[cfg(test)]
 pub(super) async fn exercise_destructive_settlement() {
-    use super::records::{CommandCutoff, CommandSettlementTarget, Interrupted, UNFINISHED};
+    use super::records::{
+        CommandCutoff, CommandSettlementCounts, CommandSettlementTarget, Interrupted, UNFINISHED,
+    };
     use super::ApplyError;
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,
@@ -253,18 +255,25 @@ pub(super) async fn exercise_destructive_settlement() {
                 .await,
             Err(ApplyError::Domain(CommandLedgerError::StaleClaim))
         ));
+        let counts = store
+            .settle_unfinished_by_status(
+                &mut tx,
+                settle(&stop.op_id, stop.op_fence),
+                cutoff(),
+                Interrupted,
+            )
+            .await
+            .unwrap();
         assert_eq!(
-            store
-                .settle_unfinished(
-                    &mut tx,
-                    settle(&stop.op_id, stop.op_fence),
-                    cutoff(),
-                    Interrupted
-                )
-                .await
-                .unwrap(),
-            command_ids.len() as u64,
+            counts,
+            CommandSettlementCounts {
+                admitted: 1,
+                pending_startup: 1,
+                queued: 1,
+                running: 3,
+            },
         );
+        assert_eq!(counts.total(), command_ids.len() as u64);
         assert_eq!(
             store
                 .settle_unfinished(

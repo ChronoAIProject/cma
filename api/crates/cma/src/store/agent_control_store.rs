@@ -193,7 +193,7 @@ impl MongoSandboxStore {
         use super::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use layer2_core::agent_ownership::{execution_owner, PROTOCOL_VERSION};
-        use layer2_core::sandbox::{store::SandboxStoreError, AgentStatus};
+        use layer2_core::sandbox::AgentStatus;
         use mongodb::bson::doc;
 
         if !scope.accepts(candidate) || scope.protocol != PROTOCOL_VERSION {
