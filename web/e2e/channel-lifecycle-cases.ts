@@ -330,9 +330,7 @@ export function channelLifecycleCases() {
         );
       expect(writes).toEqual([]);
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-      await page
-        .getByRole('button', { name: 'Producer: Telegram (NyxID relay)', exact: true })
-        .click();
+      await page.getByRole('button', { name: /^Producer: Telegram, NyxID relay/ }).click();
       const producer = page.getByRole('dialog');
       await expect(
         producer.getByRole('button', { name: 'Save producer', exact: true }),

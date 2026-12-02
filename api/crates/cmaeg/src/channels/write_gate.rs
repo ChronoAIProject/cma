@@ -12,35 +12,24 @@
 //! sees the write, so a refused write reports exactly the error it got
 //! before readers widened and never touches the provider.
 use cmaeg_core::{
-    channel::{ChannelDefinition, Extensions, Platform, Source},
+    channel::{ChannelDefinition, Source},
     ValidationError,
 };
 
 #[path = "write_gate_extensions.rs"]
 mod extensions;
-use extensions::{carries_through, Extension, SourceExtension};
+use extensions::SourceExtension;
 
-/// The refusal of a legacy-valid write that still introduces a source extension.
-pub const DYNAMIC_SOURCES_DISABLED: &str = "dynamic_sources_disabled";
 /// Refusal of new or changed raw-event verification sources.
 pub const RELAY_RAW_VERIFICATION_DISABLED: &str = "relay_raw_verification_writes_disabled";
-/// The refusal of a write that introduces or modifies routing.
-pub const MULTI_CONSUMER_DISABLED: &str = "multi_consumer_disabled";
 
 /// Flags that admit writes of new stored shapes. Default off until explicitly enabled.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WriteFlags {
-    pub github: bool,
     pub durable_custom_execution: bool,
     pub native_lark: bool,
-    /// Admits explicit native bot mention opt-ins after all readers support them.
-    pub native_bot_mentions: bool,
     /// Admits verified native thread contracts after every reader supports them.
     pub thread_contract: bool,
-    /// Admits routing to several consumers; wired by #998.
-    pub multi_consumer: bool,
-    /// Admits extended source and partition shapes; wired by #999.
-    pub dynamic_sources: bool,
     /// Admits Discord/WhatsApp raw verification without enabling dynamic topology.
     pub relay_raw_verification: bool,
     /// Admits new existing-group opt-ins after compatible group readers deploy.
@@ -61,26 +50,12 @@ pub struct WriteFlags {
     pub discord_reactions: bool,
 }
 
-/// Decide whether a management write may store `next`, replacing `current`
-/// (`None` for a create). The caller reports a refusal as an invalid request.
-///
-/// In order:
-/// 1. a legacy-compatible `next` is allowed: today's path, or a write that
-///    only removes extensions (any legacy error left in it is reported by the
-///    reader, identically, because the reader applies the legacy rules to it);
-/// 2. an extension `next` carries through unchanged from an extended
-///    `current` is allowed, so an older client's full `PUT` keeps working;
-/// 3. any other extension requires its flag. While it is off, a source
-///    write the legacy rules refuse gets that legacy error unchanged, a
-///    legacy-valid one that still carries `custom_key` gets
-///    `dynamic_sources_disabled`, and a write that introduces or modifies
-///    routing gets `multi_consumer_disabled`.
+/// Enforce the remaining write gates before provider operations.
 pub(crate) fn check(
     current: Option<&ChannelDefinition>,
     next: &ChannelDefinition,
     flags: WriteFlags,
 ) -> Result<(), ValidationError> {
-    super::definition_sources::check_github_sources(current, next, flags.github)?;
     super::custom_execution::write_gate(current, next, flags.durable_custom_execution)?;
     super::native_telegram::check_write(current, next, flags)?;
     super::relay_telegram::check_write(current, next, flags.relay_telegram_member_joins)?;
@@ -145,23 +120,6 @@ pub(crate) fn check(
         return Err(ValidationError::new(
             "/reply/thread_contract",
             "thread_contract_writes_disabled",
-        ));
-    }
-    let bot_sources = |d: &ChannelDefinition| {
-        d.sources
-            .iter()
-            .filter(|s| s.native_bot_mentions())
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let bots = bot_sources(next);
-    if !bots.is_empty()
-        && !flags.native_bot_mentions
-        && !current.is_some_and(|old| bot_sources(old) == bots)
-    {
-        return Err(ValidationError::new(
-            "/sources",
-            "native_bot_mentions_writes_disabled",
         ));
     }
     if let Some(index) = next.sources.iter().position(|source| {
@@ -330,79 +288,7 @@ pub(crate) fn check(
             "native_discord_writes_disabled",
         ));
     }
-    let extensions = Extensions::of(next);
-    if extensions.legacy_compatible() {
-        return Ok(());
-    }
-    let carried_sources =
-        current.is_some_and(|current| carries_through(current, next, Extension::Sources));
-    let carried_routing =
-        current.is_some_and(|current| carries_through(current, next, Extension::Routing));
-    let sources = !dynamic_sources(next) || flags.dynamic_sources || carried_sources;
-    let routing = !extensions.routing || flags.multi_consumer || carried_routing;
-    if sources && routing {
-        if carried_sources || carried_routing {
-            tracing::debug!(
-                sources = carried_sources,
-                routing = carried_routing,
-                "channel write carries its extensions through unchanged"
-            );
-        }
-        return Ok(());
-    }
-    let error = if !sources {
-        match next.validate_legacy() {
-            Err(error) => error,
-            // This optional partition shape is independent from raw verification.
-            Ok(()) => ValidationError::new("/partition/custom_key", DYNAMIC_SOURCES_DISABLED),
-        }
-    } else if next.routing.is_some() {
-        ValidationError::new("/routing", MULTI_CONSUMER_DISABLED)
-    } else {
-        ValidationError::new("/secrets/consumer_keys", MULTI_CONSUMER_DISABLED)
-    };
-    tracing::info!(
-        pointer = %error.pointer,
-        reason = %error.message,
-        sources = extensions.sources,
-        routing = extensions.routing,
-        "channel write refused by the write gate"
-    );
-    Err(error)
-}
-
-fn dynamic_sources(definition: &ChannelDefinition) -> bool {
-    let mut legacy = definition.clone();
-    legacy.sources.retain(|s| {
-        !matches!(
-            s,
-            Source::NativeLark(_) | Source::Discord { .. } | Source::Whatsapp { .. }
-        )
-    });
-    if legacy.sources.is_empty() && !definition.sources.is_empty() {
-        return definition.partition.custom_key.is_some();
-    }
-    legacy.validate_legacy_sources_and_partition().is_err()
-        || definition.partition.custom_key.is_some()
-}
-fn without_relay_verification(sources: &[Source]) -> Vec<Source> {
-    sources
-        .iter()
-        .cloned()
-        .map(|mut source| {
-            if let Source::NyxidRelay {
-                platform: Platform::Discord | Platform::Whatsapp,
-                verify_raw_event,
-                trust_normalized,
-                ..
-            } = &mut source
-            {
-                *verify_raw_event = false;
-                *trust_normalized = false;
-            }
-            source
-        })
-        .collect()
+    Ok(())
 }
 
 #[cfg(test)]
