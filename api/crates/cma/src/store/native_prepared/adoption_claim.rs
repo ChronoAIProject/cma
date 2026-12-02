@@ -1,7 +1,7 @@
 //! Read exact prepared ownership and any qualified Workspace receiver fence.
 use super::same_runtime;
 use crate::store::agent_admission::helper_error::HelperError;
-use crate::store::native_prepared::{model, read_with_workspace_proof};
+use crate::store::native_prepared::{model, model::Record, read_with_workspace_proof};
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use layer2_core::sandbox::{Sandbox, SandboxOrigin};
 use mongodb::{bson::doc, ClientSession};
