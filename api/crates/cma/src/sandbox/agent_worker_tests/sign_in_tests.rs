@@ -1,4 +1,6 @@
-use super::ledger_hold_tests::{request_identity, scoped_receiver, ReceiverEffect};
+use super::ledger_hold_tests::{
+    expire_custody_for_takeover, request_identity, scoped_receiver, ReceiverEffect,
+};
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
@@ -148,7 +150,21 @@ pub(super) async fn exercise_startup_sign_in(
     })
     .await
     .expect("startup must expose the challenge before authentication completes");
-    assert_eq!(outcome, ScheduleOutcome::Completed);
+    let settled = if timeout && outcome == ScheduleOutcome::Idle {
+        let state = h.stored(&initial.id).await;
+        let expired = fixture.lease(&initial.id).await;
+        assert_eq!(state.status, AgentStatus::Starting);
+        assert_eq!(expired.op_id, admitted.op_id);
+        assert_eq!(expired.deadline_at_ms, deadline);
+        assert!(DateTime::now().timestamp_millis() >= deadline);
+        assert_eq!(backend.count(ReceiverEffect::Open), 1);
+        assert_eq!(backend.count(ReceiverEffect::Purge), 0);
+        expire_custody_for_takeover(&fixture, &initial, &expired).await;
+        fixture.run(&candidate).await
+    } else {
+        outcome
+    };
+    assert_eq!(settled, ScheduleOutcome::Completed);
     let after = h.stored(&initial.id).await;
     let logs = h.store.agent_log(&initial.id, 0, 40).await.unwrap();
     assert_eq!(
