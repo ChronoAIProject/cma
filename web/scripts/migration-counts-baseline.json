@@ -9,13 +9,13 @@
     "widgetRole": 0
   },
   "agent": {
-    "focus": 31,
+    "focus": 30,
     "statusRole": 123,
     "busyState": 10,
     "abortController": 54,
     "visibilityListener": 20,
     "storage": 27,
-    "widgetRole": 4
+    "widgetRole": 1
   },
   "api": {
     "focus": 0,
@@ -117,13 +117,13 @@
     "widgetRole": 0
   },
   "operator": {
-    "focus": 14,
+    "focus": 13,
     "statusRole": 20,
     "busyState": 10,
     "abortController": 8,
     "visibilityListener": 0,
     "storage": 0,
-    "widgetRole": 1
+    "widgetRole": 0
   },
   "preparation": {
     "focus": 0,
@@ -144,13 +144,13 @@
     "widgetRole": 0
   },
   "profiles": {
-    "focus": 10,
+    "focus": 9,
     "statusRole": 17,
     "busyState": 3,
     "abortController": 15,
     "visibilityListener": 0,
     "storage": 3,
-    "widgetRole": 1
+    "widgetRole": 0
   },
   "public": {
     "focus": 0,
@@ -180,13 +180,13 @@
     "widgetRole": 0
   },
   "sandbox": {
-    "focus": 6,
+    "focus": 5,
     "statusRole": 12,
     "busyState": 1,
     "abortController": 13,
     "visibilityListener": 7,
     "storage": 3,
-    "widgetRole": 1
+    "widgetRole": 0
   },
   "services": {
     "focus": 21,
@@ -216,13 +216,13 @@
     "widgetRole": 0
   },
   "trigger-publisher": {
-    "focus": 7,
+    "focus": 6,
     "statusRole": 6,
     "busyState": 1,
     "abortController": 9,
     "visibilityListener": 0,
     "storage": 0,
-    "widgetRole": 1
+    "widgetRole": 0
   },
   "ui": {
     "focus": 13,
@@ -240,7 +240,7 @@
     "abortController": 9,
     "visibilityListener": 2,
     "storage": 4,
-    "widgetRole": 1
+    "widgetRole": 0
   },
   "vocabulary": {
     "focus": 0,

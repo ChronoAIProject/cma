@@ -286,6 +286,7 @@ it('reconciles a save admitted in Edit after switching to Preview', async () => 
   fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
   expect(screen.getByRole('status')).toHaveTextContent('Saving…');
   act(() => editorCallbacks.save());
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
   await act(async () => acknowledge({ ...view, revision: 4, source_revision: 4 }));
   expect(screen.getByRole('status')).toHaveTextContent('Saved');
   expect(content).toHaveValue('# Saved draft');

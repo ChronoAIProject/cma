@@ -4,7 +4,8 @@ import { ResourceAccessSummary } from './ResourceAccessSummary';
 import { useMemo, useRef, useState } from 'react';
 import type { AgentCreationCategory, AgentProvenanceInventoryOptions } from '@cma/client';
 import type { ResourceViewsClient } from './client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useAgentInventoryList } from '../data/resourceLists';
+import { useResourceOrganizations } from '../data/resourceAccess';
 import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { creationLabels } from '../agent/provenance';
 import { statusLabel } from '../vocabulary/status';
@@ -82,25 +83,7 @@ function Inventory({
     }),
     [organization, shared, category, status, channel, cursor],
   );
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      const page = await client.agents.provenanceInventory({ ...options, signal });
-      if (
-        page.next !== undefined &&
-        (page.next === '' || (cursor !== undefined && page.next <= cursor))
-      )
-        throw new Error('Agent inventory pagination did not advance. Refresh the inventory.');
-      let previous = cursor;
-      for (const row of page.items) {
-        if (previous !== undefined && row.agent_id <= previous)
-          throw new Error('Agent inventory order changed. Refresh the inventory.');
-        previous = row.agent_id;
-      }
-      return { value: page };
-    },
-    [client, options, cursor],
-  );
-  const inventory = useAuthorizedRead(read);
+  const inventory = useAgentInventoryList(client, options, cursor);
   const scope = scopeValue(organization, shared);
   const refresh = useAgentInventoryRefresh(scope, inventory.reload);
   const focusRoot = useRef<HTMLElement>(null);
@@ -110,13 +93,7 @@ function Inventory({
     keys: ['retry', 'paging'],
     fallbackRef: refreshButton,
   });
-  const readChoices = useMemo(
-    () => async (signal: AbortSignal) => ({
-      value: (await client.resourceAccess.organizations({ signal })).items,
-    }),
-    [client],
-  );
-  const organizations = useAuthorizedRead(readChoices);
+  const organizations = useResourceOrganizations(client);
   const choices = organizations.state.status === 'ready' ? organizations.state.value : [];
   const selected = choices.find((choice) => choice.id === organization);
   const scopeLabel =

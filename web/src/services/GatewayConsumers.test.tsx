@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { bot, botClient } from '../bots/fixtures.test-support';
@@ -129,4 +129,33 @@ it('reuses Agent row keyboard navigation and selection without changing the list
   await userEvent.keyboard('{Enter}');
   expect(navigate).toHaveBeenCalledWith({ kind: 'bot', botId: bot.bot_id });
   expect(client.bots.list).toHaveBeenCalledOnce();
+});
+
+it('announces a repeated read failure only when the retry settles', async () => {
+  const message = 'Repeated consumer read failure';
+  let rejectRetry!: (error: Error) => void;
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(new Error(message))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRetry = reject;
+        }),
+    )
+    .mockResolvedValueOnce({ items: [], next_after: null });
+  render(<GatewayConsumers viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
+  const channel = () =>
+    within(document.querySelector<HTMLElement>('[data-live-announcer] [aria-live="assertive"]')!);
+  await screen.findByText(message);
+  const original = await channel().findByRole('img', { name: message });
+  const retry = screen.getByRole('button', { name: 'Try again' });
+  await userEvent.click(retry);
+  expect(retry).toHaveFocus();
+  expect(channel().getByRole('img', { name: message })).toBe(original);
+  await act(async () => rejectRetry(new Error(message)));
+  await waitFor(() => expect(channel().getByRole('img', { name: message })).not.toBe(original));
+  expect(retry).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(await screen.findByText('No consumers yet.')).toBeVisible();
 });

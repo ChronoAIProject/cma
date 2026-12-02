@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, type RefObject } from 'react
 import { useOperationsTab } from './useOperationsTab';
 import { PageHeader } from '../ui/PageHeader';
 import { focusLostToDocument } from '../ui/focus';
-import { revealHorizontalItem, useRevealHorizontalItem } from '../ui/revealHorizontalItem';
+import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Capability } from '../auth/types';
 import type { OperatorClient } from './client';
@@ -35,10 +35,8 @@ export function Operations({
   const [selected, setSelected] = useOperationsTab();
   const selectedView = available.find((view) => view.id === selected) ?? available[0];
   const id = useId();
-  const tabListRef = useRef<HTMLDivElement>(null);
   const tabButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusedConfigurationControl = useRef<HTMLElement | null>(null);
-  const availableIds = available.map((view) => view.id).join(',');
   const hasSandboxes = available.some((view) => view.id === 'sandboxes');
   const prefetchDefault = hasSandboxes && selectedView?.id !== 'sandboxes';
   const prefetchRelease = useRef<(() => void) | undefined>(undefined);
@@ -46,13 +44,6 @@ export function Operations({
     if (prefetchDefault) retainDefaultReport(prefetchRelease, client.adminUsageMetrics, principal);
   };
   useDocumentTitle('Operations');
-  useRevealHorizontalItem({
-    containerRef: tabListRef,
-    itemsRef: tabButtons,
-    activeKey: selectedView?.id,
-    enabled: selectedView !== undefined,
-    layoutKey: availableIds,
-  });
   useEffect(() => {
     // The visible dashboard owns its selected report. Keeping a second default
     // owner here would continue polling it after the user changes filters.
@@ -82,100 +73,65 @@ export function Operations({
           headingId={`${id}-heading`}
         />
       </div>
-      <div className="operator-tabs" role="tablist" aria-label="Operations views" ref={tabListRef}>
-        {available.map((view, index) => (
-          <button
-            key={view.id}
-            ref={(element) => {
-              if (element === null) tabButtons.current.delete(view.id);
-              else tabButtons.current.set(view.id, element);
-            }}
-            id={`${id}-${view.id}`}
-            type="button"
-            role="tab"
-            aria-selected={selectedView.id === view.id}
-            aria-controls={`${id}-panel`}
-            tabIndex={selectedView.id === view.id ? 0 : -1}
-            onClick={() => {
-              setSelected(view.id);
-              revealHorizontalItem(tabListRef.current, tabButtons.current.get(view.id));
-            }}
-            onMouseEnter={() => {
-              if (view.id === 'sandboxes') warmDefault();
-            }}
-            onFocus={() => {
-              if (view.id === 'sandboxes') warmDefault();
-            }}
-            onFocusCapture={(event) => {
-              focusedConfigurationControl.current =
-                view.id === 'effective_config' ? event.currentTarget : null;
-            }}
-            onKeyDown={(event) => {
-              const next =
-                event.key === 'ArrowRight'
-                  ? (index + 1) % available.length
-                  : event.key === 'ArrowLeft'
-                    ? (index + available.length - 1) % available.length
-                    : event.key === 'Home'
-                      ? 0
-                      : event.key === 'End'
-                        ? available.length - 1
-                        : undefined;
-              if (next === undefined) return;
-              event.preventDefault();
-              const target = available[next];
-              if (target !== undefined) {
-                setSelected(target.id);
-                const button =
-                  tabButtons.current.get(target.id) ??
-                  document.getElementById(`${id}-${target.id}`);
-                button?.focus();
-                revealHorizontalItem(tabListRef.current, button);
-              }
-            }}
-          >
-            {view.label}
-          </button>
-        ))}
-      </div>
-      <div
-        className="operator-scroll"
-        id={`${id}-panel`}
-        role="tabpanel"
-        aria-labelledby={`${id}-${selectedView.id}`}
-        onFocus={(event) => {
-          focusedConfigurationControl.current =
-            selectedView.id === 'effective_config' && event.target instanceof HTMLElement
-              ? event.target
-              : null;
-        }}
-      >
-        {selectedView.id === 'sandboxes' ? (
-          <>
-            {bindingDiagnostics && principal.principal !== undefined && (
-              <BindingHolds key={principal.cacheKey} client={client} />
-            )}
-            <Sandboxes client={client} canControl={canControl} principal={principal} />
-          </>
-        ) : null}
-        {selectedView.id === 'settings' ? (
-          <PlatformSettings
-            client={client}
-            canReadAudit={capabilities.includes('read_activity_log')}
-          />
-        ) : null}
-        {selectedView.id === 'warm_pools' ? <WarmPools client={client} /> : null}
-        {selectedView.id === 'activity' ? (
-          <Activity
-            key={principal.cacheKey}
-            client={client}
-            canSearchActors={capabilities.includes('read_user_directory')}
-          />
-        ) : null}
-        {selectedView.id === 'effective_config' ? (
-          <EffectiveConfig key={principal.cacheKey} client={client} />
-        ) : null}
-      </div>
+      <Tabs selected={selectedView.id} onSelect={setSelected}>
+        <TabList className="operator-tabs" label="Operations views">
+          {available.map((view) => (
+            <Tab
+              key={view.id}
+              id={view.id}
+              reveal
+              ref={(element) => {
+                if (element === null) tabButtons.current.delete(view.id);
+                else tabButtons.current.set(view.id, element);
+              }}
+              onHover={view.id === 'sandboxes' ? warmDefault : undefined}
+              onFocus={(element) => {
+                if (view.id === 'sandboxes') warmDefault();
+                focusedConfigurationControl.current =
+                  view.id === 'effective_config' ? element : null;
+              }}
+            >
+              {view.label}
+            </Tab>
+          ))}
+        </TabList>
+        <TabPanel
+          id={selectedView.id}
+          className="operator-scroll"
+          onFocus={(target) => {
+            focusedConfigurationControl.current =
+              selectedView.id === 'effective_config' && target instanceof HTMLElement
+                ? target
+                : null;
+          }}
+        >
+          {selectedView.id === 'sandboxes' ? (
+            <>
+              {bindingDiagnostics && principal.principal !== undefined && (
+                <BindingHolds key={principal.cacheKey} client={client} />
+              )}
+              <Sandboxes client={client} canControl={canControl} principal={principal} />
+            </>
+          ) : null}
+          {selectedView.id === 'settings' ? (
+            <PlatformSettings
+              client={client}
+              canReadAudit={capabilities.includes('read_activity_log')}
+            />
+          ) : null}
+          {selectedView.id === 'warm_pools' ? <WarmPools client={client} /> : null}
+          {selectedView.id === 'activity' ? (
+            <Activity
+              key={principal.cacheKey}
+              client={client}
+              canSearchActors={capabilities.includes('read_user_directory')}
+            />
+          ) : null}
+          {selectedView.id === 'effective_config' ? (
+            <EffectiveConfig key={principal.cacheKey} client={client} />
+          ) : null}
+        </TabPanel>
+      </Tabs>
     </section>
   );
 }

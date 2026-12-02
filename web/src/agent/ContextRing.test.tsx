@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import type { AgentUsage } from '../api/types';
@@ -17,7 +17,7 @@ const usage: AgentUsage = {
 
 const ring = () => screen.getByRole('button', { name: 'Context usage' });
 
-it('explains repeated context across model calls and uses only the latest context for the arc', () => {
+it('explains repeated context across model calls and uses only the latest context for the arc', async () => {
   const multiRequest: AgentUsage = {
     ...usage,
     inputTokens: 186070,
@@ -31,7 +31,7 @@ it('explains repeated context across model calls and uses only the latest contex
   const circumference = 2 * Math.PI * 8;
   const [drawn] = arc.getAttribute('stroke-dasharray')!.split(' ').map(Number);
   expect(drawn).toBeCloseTo((circumference * 21264) / 258400, 3);
-  fireEvent.focus(ring());
+  await userEvent.tab();
   const tooltip = screen.getByRole('tooltip');
   expect(tooltip).toBeVisible();
   expect(tooltip).toHaveTextContent('Latest context usage reported by the model provider.');
@@ -64,25 +64,24 @@ it('says not reported instead of drawing zero when usage or its ceiling is missi
 it('shows the tooltip on hover and on keyboard focus, and Escape hides it without moving focus', async () => {
   const user = userEvent.setup();
   render(<ContextRing usage={usage} />);
-  const tooltip = screen.getByRole('tooltip', { hidden: true });
-  expect(tooltip).not.toBeVisible();
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   await user.hover(ring());
-  expect(tooltip).toBeVisible();
+  expect(screen.getByRole('tooltip')).toBeVisible();
   await user.unhover(ring());
-  expect(tooltip).not.toBeVisible();
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   await user.tab();
   expect(ring()).toHaveFocus();
-  expect(tooltip).toBeVisible();
+  expect(screen.getByRole('tooltip')).toBeVisible();
   expect(ring()).toHaveAttribute('aria-expanded', 'true');
   await user.keyboard('{Escape}');
-  expect(tooltip).not.toBeVisible();
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   expect(ring()).toHaveFocus();
-  fireEvent.blur(ring());
-  fireEvent.focus(ring());
-  expect(tooltip).toBeVisible();
+  await user.tab();
+  await user.tab();
+  expect(screen.getByRole('tooltip')).toBeVisible();
 });
 
-it('toggles the tooltip with a press for touch, and closes it when focus leaves', async () => {
+it('toggles the tooltip on touch and closes it on an outside press', async () => {
   const user = userEvent.setup();
   render(
     <>
@@ -90,12 +89,13 @@ it('toggles the tooltip with a press for touch, and closes it when focus leaves'
       <button type="button">Elsewhere</button>
     </>,
   );
-  const tooltip = screen.getByRole('tooltip', { hidden: true });
-  fireEvent.click(ring());
-  expect(tooltip).toBeVisible();
-  fireEvent.click(ring());
-  expect(tooltip).not.toBeVisible();
-  fireEvent.click(ring());
-  await user.click(screen.getByRole('button', { name: 'Elsewhere' }));
-  expect(tooltip).not.toBeVisible();
+  const tap = (target: HTMLElement) => user.pointer({ keys: '[TouchA]', target });
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  await tap(ring());
+  expect(screen.getByRole('tooltip')).toBeVisible();
+  await tap(ring());
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  await tap(ring());
+  await tap(screen.getByRole('button', { name: 'Elsewhere' }));
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
 });

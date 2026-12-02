@@ -30,6 +30,7 @@ export function Placements({
   disabled,
   saveDraft,
   onChange,
+  onSavedDraft,
   onLock,
   onConflict,
 }: {
@@ -43,6 +44,7 @@ export function Placements({
   readonly disabled: boolean;
   readonly saveDraft: (options: CommandOptions) => Promise<TriggerDocument>;
   readonly onChange: (document: TriggerDocument) => void;
+  readonly onSavedDraft: (document: TriggerDocument) => void;
   readonly onLock: (locked: boolean) => void;
   readonly onConflict: () => void;
 }) {
@@ -75,7 +77,7 @@ export function Placements({
     void command.submit(async (options) => {
       saved ??= await saveDraft({ ...options, idempotencyKey: `${options.idempotencyKey}:draft` });
       const next = await appendSource(client, saved, sourceDraft, options);
-      if (!options.signal?.aborted) onEdit(emptySourceDraft);
+      if (!options.signal?.aborted) onSavedDraft(next);
       return next;
     });
   };

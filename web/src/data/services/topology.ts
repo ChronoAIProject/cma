@@ -49,12 +49,22 @@ export function useGatewayConsumers(client: BotClient, viewer: string | undefine
   const [retained, setRetained] = useState<{
     identity: string;
     data?: typeof query.data;
+    error?: unknown;
+    errorRevision?: number;
   }>({ identity });
-  if (identity !== retained.identity || ((!enabled || refused) && retained.data)) {
+  if (identity !== retained.identity || (!enabled && (retained.data || retained.error))) {
     setRetained({ identity });
-  } else if (enabled && !refused && query.data && query.data !== retained.data) {
-    setRetained({ identity, data: query.data });
+  } else if (enabled && !query.isFetching && (query.isSuccess || query.isError)) {
+    const data = refused ? undefined : (query.data ?? retained.data);
+    if (
+      data !== retained.data ||
+      query.error !== retained.error ||
+      (query.isError && retained.errorRevision !== query.errorUpdatedAt)
+    ) {
+      setRetained({ identity, data, error: query.error, errorRevision: query.errorUpdatedAt });
+    }
   }
+  const error = enabled && retained.identity === identity ? retained.error : undefined;
   const pages =
     enabled && !refused
       ? (query.data ?? (retained.identity === identity ? retained.data : undefined))?.pages
@@ -69,11 +79,8 @@ export function useGatewayConsumers(client: BotClient, viewer: string | undefine
     next: pages?.at(-1)?.next_after ?? undefined,
     busy: enabled && query.isFetching,
     error:
-      enabled && query.error
-        ? query.error instanceof Error
-          ? query.error.message
-          : 'Consumers could not be loaded.'
-        : undefined,
+      error instanceof Error ? error.message : error ? 'Consumers could not be loaded.' : undefined,
+    errorRevision: retained.errorRevision,
     refresh: () => setRevision((value) => value + 1),
     loadMore: () => {
       if (enabled && query.hasNextPage && !query.isFetching) {

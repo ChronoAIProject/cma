@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
+import { useDocumentDetail } from '../data/documents/query';
+import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
 import type { AppRoute } from '../routing/routes';
 import { DocumentNavigationGuard } from './DocumentNavigationGuard';
 import { Button } from '../ui/Button';
@@ -24,6 +26,7 @@ import { savedDocumentExportEnabled } from './savedExportFeature';
 import { useSavedDocumentExport } from './useSavedDocumentExport';
 const RichDocumentEditor = lazy(() => import('./RichDocumentEditor'));
 interface Loaded {
+  readonly generation: string;
   readonly document: DocumentView;
   readonly markdown: string;
   readonly baseSourceRevision: number;
@@ -42,12 +45,16 @@ export function DocumentPage(props: DocumentPageProps) {
 
 function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPageProps) {
   const [shareToken] = useState(() => readDocumentShareToken(id));
-  const [loaded, setLoaded] = useState<Loaded>();
+  const [loadedSnapshot, setLoaded] = useState<Loaded>();
+  const [revoked, setRevoked] = useState(false);
   const [error, setError] = useState<string>();
   const [limit, setLimit] = useState<documentLimits.DocumentRefusal>();
   const [revision, setRevision] = useState(0);
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
+  const detail = useDocumentDetail(client, id, viewer, shareToken, revision, !revoked);
+  const loaded =
+    detail.enabled && loadedSnapshot?.generation === detail.generation ? loadedSnapshot : undefined;
   const pageRoot = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const { commentsOpen, commentsButton, panelRef, closeComments, toggleComments } =
@@ -58,8 +65,8 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [intent, setIntent] = useState<DocumentSaveIntent>();
-  const loadRequest = useRef<AbortController | undefined>(undefined);
-  const mutation = useRef<AbortController | undefined>(undefined);
+  const mutation = useDocumentRequest(client, id, viewer);
+  const runUpdate = useDocumentCommand<DocumentView>();
   const titleInput = useRef<HTMLInputElement>(null);
   const reloadButton = useRef<HTMLButtonElement>(null);
   const exportHelp = useId();
@@ -76,8 +83,9 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     (intent !== undefined ||
       (dirty && !documentTitleError(title) && markdown.trim().length > 0 && !oversized));
   const revoke = () => {
-    loadRequest.current?.abort();
-    mutation.current?.abort();
+    detail.cancel();
+    setRevoked(true);
+    mutation.cancel();
     cancelExport();
     retainDocumentDraft(viewer, id);
     setLoaded(undefined);
@@ -111,22 +119,19 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   useEffect(() => {
     retainDocumentShareToken(id);
   }, [id]);
-  useEffect(() => () => mutation.current?.abort(), []);
-  useEffect(() => {
-    const request = new AbortController();
-    loadRequest.current = request;
-    void (async () => {
-      const document = await client.read(id, { shareToken, signal: request.signal });
-      if (request.signal.aborted) return;
-      const source = await client.source(id, {
-        shareToken,
-        revision: document.source_revision,
-        signal: request.signal,
-      });
-      if (request.signal.aborted) return;
+  const { data: detailValue, error: detailError, generation: detailGeneration } = detail;
+  const [lastRead, setLastRead] = useState({ detailValue, detailError, detailGeneration });
+  if (
+    lastRead.detailValue !== detailValue ||
+    lastRead.detailError !== detailError ||
+    lastRead.detailGeneration !== detailGeneration
+  ) {
+    setLastRead({ detailValue, detailError, detailGeneration });
+    if (detailValue) {
+      const { document, source } = detailValue;
       const retained = document.access === 'owner' ? documentDraft(viewer, id) : undefined;
-      if (document.access !== 'owner') retainDocumentDraft(viewer, id);
       setLoaded({
+        generation: detailGeneration,
         document,
         markdown: source.markdown,
         baseSourceRevision: retained?.sourceRevision ?? document.source_revision,
@@ -141,22 +146,19 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           retained.sourceRevision !== document.source_revision,
       );
       setError(undefined);
-    })().catch((cause) => {
-      if (request.signal.aborted) return;
-      const status = cause instanceof DocumentError ? cause.status : undefined;
-      console.warn('Document read failed.', { status });
-      // A missing document and an inaccessible document can share the same response.
+    } else if (detailError) {
+      setLoaded(undefined);
+      const status = detailError instanceof DocumentError ? detailError.status : undefined;
       setError(
         status !== undefined && [400, 403, 404, 410].includes(status)
           ? 'Check the link or ask the sender for access.'
           : 'Try again in a moment.',
       );
-    });
-    return () => {
-      request.abort();
-      if (loadRequest.current === request) loadRequest.current = undefined;
-    };
-  }, [client, id, viewer, shareToken, revision]);
+    }
+  }
+  useEffect(() => {
+    if (detailValue && detailValue.document.access !== 'owner') retainDocumentDraft(viewer, id);
+  }, [detailValue, id, viewer]);
   useEffect(() => {
     if (!loaded || !owner) return;
     retainDocumentDraft(
@@ -168,25 +170,27 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     );
   }, [viewer, id, loaded, owner, dirty, title, markdown, intent, limit]);
   const save = async () => {
-    if (mutation.current || !loaded || !canSave) return;
+    if (!loaded || !canSave) return;
+    const request = mutation.begin();
+    if (!request) return;
     const retained = intent ?? {
       key: crypto.randomUUID(),
       body: { title: title.trim(), markdown, expected_revision: loaded.document.revision },
     };
-    const request = new AbortController();
-    mutation.current = request;
     const submittedTitle = intent ? retained.body.title : title;
     setBusy(true);
     setIntent(retained);
     setError(undefined);
     setLimit(undefined);
     try {
-      const document = await client.update(id, retained.body, {
-        signal: request.signal,
-        idempotencyKey: retained.key,
-      });
+      const document = await runUpdate(
+        (options) => client.update(id, retained.body, options),
+        request.signal,
+        retained.key,
+      );
       if (request.signal.aborted) return;
       setLoaded({
+        generation: detailGeneration,
         document,
         markdown: retained.body.markdown,
         baseSourceRevision: document.source_revision,
@@ -215,7 +219,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         }
       }
     } finally {
-      mutation.current = undefined;
+      request.finish();
       if (!request.signal.aborted) setBusy(false);
     }
   };
@@ -230,6 +234,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setLoaded((current) => (current ? { ...current, document } : current));
   };
   const reloadLatest = () => {
+    setRevoked(false);
     setLoaded(undefined);
     setError(undefined);
     setRevision((value) => value + 1);

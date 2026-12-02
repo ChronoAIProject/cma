@@ -21,7 +21,10 @@ export function GatewayConsumers({
   readonly viewer?: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const { items, next, busy, error, refresh, loadMore } = useGatewayConsumers(client, viewer);
+  const { items, next, busy, error, errorRevision, refresh, loadMore } = useGatewayConsumers(
+    client,
+    viewer,
+  );
   return (
     <section className="gateway-sidebar" aria-label="Consumers">
       <div className="gateway-sidebar__heading">
@@ -38,7 +41,7 @@ export function GatewayConsumers({
       </div>
       {error ? (
         <Alert tone="error" live={false} actions={<Button onClick={refresh}>Try again</Button>}>
-          <AsyncStatus kind="error" as="span" message={error} />
+          <AsyncStatus kind="error" as="span" message={error} revision={errorRevision} />
         </Alert>
       ) : null}
       {busy && items.length === 0 ? (

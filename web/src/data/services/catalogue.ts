@@ -68,6 +68,8 @@ export function useServiceCatalogue<T>(
   return {
     value,
     error: query.error?.message,
+    errorRevision: query.errorUpdatedAt,
+    valueRevision: query.dataUpdatedAt,
     busy: !ready || query.isPending || query.isFetching,
     refresh: () => setRevision((current) => current + 1),
     firstPage: (pages?.length ?? 0) <= 1,
