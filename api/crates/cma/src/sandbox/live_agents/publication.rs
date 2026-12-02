@@ -91,6 +91,7 @@ impl LiveAgentRegistry {
 
     /// Reuse only an unpublished connection that this process still owns.
     /// Published streams and recovery after a restart use the reconnect protocol.
+    #[cfg(test)]
     pub(crate) fn staged_attachment(
         &self,
         target: &LiveAgentTarget,
