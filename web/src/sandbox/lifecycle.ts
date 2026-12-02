@@ -138,12 +138,17 @@ export function sandboxTone(sandbox: SandboxSummary) {
   return sandboxStatusPresentation(sandbox).tone;
 }
 
+export function sandboxCheckpointCaptureHeld(sandbox: SandboxSummary): boolean {
+  return sandbox.lifecycle?.pause.reason === 'checkpoint_in_progress';
+}
+
 export function sandboxRefreshDelay(sandbox: SandboxSummary, childrenChanging = false): number {
   if (sandboxHasParkedRuntimeUpdate(sandbox)) return 5000;
   return childrenChanging ||
     ['queued', 'updating'].includes(sandbox.runtimeUpdate?.state ?? '') ||
     sandbox.lifecycle?.operation !== undefined ||
     ['provisioning', 'pausing', 'reviving', 'rotating', 'retiring'].includes(sandbox.status) ||
+    sandboxCheckpointCaptureHeld(sandbox) ||
     sandbox.lifecycle?.pause.reason === 'work_in_progress' ||
     sandbox.lifecycle?.revive.reason === 'work_in_progress'
     ? 1500

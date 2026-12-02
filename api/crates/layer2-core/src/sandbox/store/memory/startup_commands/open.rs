@@ -9,10 +9,12 @@ use std::sync::Arc;
 pub(in crate::sandbox::store) struct StartupOpen {
     payload: OpenAgentCompletePayload,
     digest: String,
+    operation_id: String,
     runtime_id: String,
     provenance: MutationProvenance,
     worktree_id: WorktreeId,
     worktree_path: String,
+    worktree_branch: String,
 }
 
 fn provenance(claim: &AgentStartupClaim) -> Option<(String, MutationProvenance)> {
@@ -54,6 +56,77 @@ impl StartupOpen {
         }) && self.worktree_id == claim.worktree.id
             && self.worktree_path == claim.worktree.path
             && targets_worktree(&self.payload, claim)
+    }
+
+    pub(in crate::sandbox::store::memory) fn home_identity(&self) -> &str {
+        &self.provenance.runtime.home_identity
+    }
+
+    /// Qualify the retained pin without requiring the original receiver to be online.
+    pub(in crate::sandbox::store::memory) fn offline_worktree_key(
+        &self,
+        home_identity: &str,
+        workspace: &Workspace,
+        tree: &Worktree,
+        lease: Option<&crate::sandbox::lifecycle::ActiveOpLease>,
+        proof: Option<&AgentStartupReady>,
+    ) -> Option<&str> {
+        let agent = tree.agent_id.as_ref()?;
+        let original_fence = self.provenance.originating_fence;
+        let key =
+            crate::DeterministicKeyTree::new(agent.as_str(), &self.operation_id, original_fence)
+                .supervisor_operation_key("open_agent_complete");
+        let target = &self.payload.resources;
+        let unmaterialized_branch = format!("cma/{}", tree.name);
+        let materialized_branch = format!("{unmaterialized_branch}-{key}");
+        let branch_matches = match tree.status {
+            crate::sandbox::WorktreeStatus::Creating | crate::sandbox::WorktreeStatus::Failed => {
+                tree.branch == unmaterialized_branch
+            }
+            crate::sandbox::WorktreeStatus::Ready => tree.branch == materialized_branch,
+            crate::sandbox::WorktreeStatus::Removing => {
+                tree.branch == materialized_branch || tree.branch == unmaterialized_branch
+            }
+            crate::sandbox::WorktreeStatus::Removed => false,
+        };
+        (original_fence > 0
+            && !self.operation_id.is_empty()
+            && self.payload.rt_op_id == key.as_str()
+            && self.provenance.runtime.sandbox_id == tree.sandbox_id.as_str()
+            && self.home_identity() == home_identity
+            && self.provenance.workspace_id.as_deref() == Some(workspace.id.as_str())
+            && self.worktree_id == tree.id
+            && self.worktree_path == tree.path
+            && self.worktree_branch == unmaterialized_branch
+            && branch_matches
+            && target.agent_id.as_str() == agent.as_str()
+            && target.worktree.workspace == workspace.name
+            && target.worktree.name == tree.name
+            && !target.base.is_empty()
+            && target.base == tree.base_commit
+            && workspace.resolved_commit.as_ref() == Some(&target.base)
+            && lease.is_none_or(|lease| {
+                self.operation_id == lease.op_id && original_fence == lease.originating_fence()
+            })
+            && proof.is_none_or(|proof| {
+                proof.effect_key == self.payload.rt_op_id
+                    && proof.open_request_sha256 == self.digest
+            }))
+        .then_some(self.payload.rt_op_id.as_str())
+    }
+
+    pub(in crate::sandbox::store::memory) fn matches_offline_receipt(
+        &self,
+        agent: &Agent,
+        receipt: &crate::sandbox::agent_work::OriginalOpenReceipt,
+    ) -> bool {
+        receipt.operation_id == self.payload.rt_op_id
+            && receipt.request_sha256 == self.digest
+            && agent
+                .conversation
+                .conversation_id
+                .as_deref()
+                .is_some_and(|conversation| receipt.matches(&agent.id, conversation))
     }
 
     pub(in crate::sandbox::store::memory) fn matches_ready(
@@ -124,10 +197,12 @@ impl InMemorySandboxStore {
         let pin = StartupOpen {
             payload: payload.clone(),
             digest: digest.clone(),
+            operation_id: claim.lease.op_id.clone(),
             runtime_id,
             provenance,
             worktree_id: claim.worktree.id.clone(),
             worktree_path: claim.worktree.path.clone(),
+            worktree_branch: claim.worktree.branch.clone(),
         };
         match &current.open {
             Some(existing) if existing.as_ref() != &pin => return Err(SandboxStoreError::Conflict),
