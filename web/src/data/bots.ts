@@ -5,18 +5,11 @@ import { QueryIdentity, runQueryRead, type QueryAuthority } from './queryIdentit
 import { clearObservedRetryFloor, rememberRetryFloor, waitForRetryFloor } from './authorizedRetry';
 import { readRetryDelay } from '../agent/transport/readRetry';
 import { denied, problem, type BotClient } from '../bots/model';
-
-const sources = new WeakMap<BotClient, number>();
-let nextSource = 0;
+import { resourceScopeId } from './sourceIdentity';
 
 function botKey(viewer: string, epoch: number, client: BotClient) {
   // A replacement client must revalidate even when the viewer and route are the same.
-  let source = sources.get(client);
-  if (source === undefined) {
-    source = nextSource++;
-    sources.set(client, source);
-  }
-  return [viewer, 'bots', epoch, source] as const;
+  return [viewer, 'bots', epoch, resourceScopeId(client)] as const;
 }
 
 const botKeys = {

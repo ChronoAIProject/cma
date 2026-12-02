@@ -9,20 +9,10 @@ import { useContext, useEffect, useSyncExternalStore } from 'react';
 import { useAuthenticatedSubject } from '../auth/context';
 import { UsageReportOwnerContext } from '../usage/metrics/reportOwner';
 import { QueryIdentity, runQueryRead } from './queryIdentity';
+import { resourceScopeId } from './sourceIdentity';
 
-const sources = new WeakMap<object, number>();
-let nextSource = 0;
 export const subscribeToDocumentFocus = (changed: () => void) => focusManager.subscribe(changed);
 const isFocused = () => focusManager.isFocused();
-
-function sourceKey(source: object) {
-  let key = sources.get(source);
-  if (key === undefined) {
-    key = nextSource++;
-    sources.set(source, key);
-  }
-  return key;
-}
 
 export function useReadScope(domain: 'operator' | 'usage', source: object) {
   const subject = useAuthenticatedSubject();
@@ -33,7 +23,7 @@ export function useReadScope(domain: 'operator' | 'usage', source: object) {
     domain,
     epoch,
     owner.cacheKey,
-    sourceKey(source),
+    resourceScopeId(source),
   ] as const;
 }
 
