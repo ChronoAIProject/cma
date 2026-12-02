@@ -1,6 +1,6 @@
 {
   ".": {
-    "focus": 0,
+    "focus": 2,
     "statusRole": 5,
     "busyState": 1,
     "abortController": 5,
@@ -45,7 +45,7 @@
     "widgetRole": 0
   },
   "auth": {
-    "focus": 0,
+    "focus": 2,
     "statusRole": 0,
     "busyState": 1,
     "abortController": 3,
@@ -198,7 +198,7 @@
     "widgetRole": 1
   },
   "shell": {
-    "focus": 0,
+    "focus": 8,
     "statusRole": 1,
     "busyState": 0,
     "abortController": 3,
