@@ -1,6 +1,11 @@
 import type { ConnectionReport } from './client';
 import { readConnectionReadiness } from '../data/connections/readiness';
 import { readWithConnectionCooldown } from '../data/connections/readCooldown';
+import {
+  invalidatePreparedReadOnVisibility,
+  startConnectionRead,
+} from '../data/connections/transientRead';
+import { createQueryClient } from '../data/queryClient';
 
 export const PREPARED_SEND_WINDOW_MS = 1000;
 
@@ -25,7 +30,7 @@ export function createPreparedConnectionHandoff(observation: AgentConnectionObse
 interface Preparation {
   readonly agentId: string;
   readonly owner: string;
-  readonly request: AbortController;
+  readonly request: ReturnType<typeof startConnectionRead<AgentConnectionObservation>>;
   readonly result: Promise<AgentConnectionObservation>;
   readonly reusable: () => boolean;
   readonly stopWatching: () => void;
@@ -33,6 +38,8 @@ interface Preparation {
 }
 
 const preparations = new WeakMap<object, Preparation>();
+// A prepared read outlives the creation view until the matching Agent consumes it.
+const preparationClient = createQueryClient();
 
 async function check(
   context: object | undefined,
@@ -50,28 +57,30 @@ async function check(
 
 /** The server authorizes this exact owner target before reading its required services. */
 export function prepareAgentConnections(context: object, agentId: string, owner: string) {
-  preparations.get(context)?.request.abort();
-  const request = new AbortController();
+  const previous = preparations.get(context);
+  previous?.request.cancel();
+  previous?.stopWatching();
+  const request = startConnectionRead(preparationClient, (signal) =>
+    check(context, agentId, owner, signal, true),
+  );
   let reusable = !document.hidden;
   let expiry: ReturnType<typeof setTimeout> | undefined;
   const stopWatching = () => {
-    document.removeEventListener('visibilitychange', discard);
+    stopWatchingFocus();
     window.removeEventListener('blur', discard);
-    request.signal.removeEventListener('abort', discard);
     clearTimeout(expiry);
   };
   const discard = () => {
     reusable = false;
     stopWatching();
   };
-  document.addEventListener('visibilitychange', discard);
+  const stopWatchingFocus = invalidatePreparedReadOnVisibility(discard);
   window.addEventListener('blur', discard);
-  request.signal.addEventListener('abort', discard, { once: true });
   const value: Preparation = {
     agentId,
     owner,
     request,
-    result: check(context, agentId, owner, request.signal, true).then(
+    result: request.result.then(
       (observation) => {
         if (reusable) expiry = setTimeout(discard, PREPARED_SEND_WINDOW_MS);
         else stopWatching();
@@ -90,11 +99,12 @@ export function prepareAgentConnections(context: object, agentId: string, owner:
   void value.result.catch(() => undefined);
   return {
     handoff() {
-      if (preparations.get(context) === value && !request.signal.aborted) value.transferred = true;
+      if (preparations.get(context) === value && !request.cancelled) value.transferred = true;
     },
     release() {
       if (value.transferred) return;
-      request.abort();
+      request.cancel();
+      discard();
       if (preparations.get(context) === value) preparations.delete(context);
     },
   };
@@ -113,15 +123,17 @@ export async function readAgentConnections(
     return check(context, agentId, owner, signal, false);
   preparations.delete(context!);
   if (value.agentId !== agentId || value.owner !== owner) {
-    value.request.abort();
+    value.request.cancel();
+    value.stopWatching();
     return check(context, agentId, owner, signal, false);
   }
-  const abort = () => value.request.abort();
+  const abort = () => value.request.cancel();
   signal.addEventListener('abort', abort, { once: true });
   try {
     const observation = await value.result;
     signal.throwIfAborted();
-    value.request.signal.throwIfAborted();
+    if (value.request.cancelled)
+      throw new DOMException('Connection check cancelled.', 'AbortError');
     return { ...observation, prepared: value.reusable() && !document.hidden };
   } finally {
     value.stopWatching();

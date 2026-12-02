@@ -42,7 +42,7 @@ it.each(['blur', 'visibilitychange'] as const)(
     const context = {};
     const preparation = prepareAgentConnections(context, 'agt_1', 'alice');
     await Promise.resolve();
-    fireEvent(event === 'blur' ? window : document, new Event(event));
+    fireEvent(event === 'blur' ? window : document, new Event(event, { bubbles: true }));
     preparation.handoff();
     expect(
       await readAgentConnections(context, 'agt_1', 'alice', new AbortController().signal),
@@ -54,12 +54,11 @@ it.each(['blur', 'visibilitychange'] as const)(
 it('stops watching an abandoned transferred result after its freshness window', async () => {
   vi.useFakeTimers();
   const removeWindow = vi.spyOn(window, 'removeEventListener');
-  const removeDocument = vi.spyOn(document, 'removeEventListener');
   const context = {};
   prepareAgentConnections(context, 'agt_1', 'alice').handoff();
   await vi.advanceTimersByTimeAsync(1001);
   expect(removeWindow).toHaveBeenCalledWith('blur', expect.any(Function));
-  expect(removeDocument).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  expect(removeWindow).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
   expect(
     await readAgentConnections(context, 'agt_1', 'alice', new AbortController().signal),
   ).toMatchObject({ report: ready, prepared: false });
