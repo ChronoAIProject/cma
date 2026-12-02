@@ -13,7 +13,7 @@ use crate::sandbox::{
 };
 use crate::seconds_from_rfc3339;
 
-use super::lifecycle_agent_validation::validate_lifecycle_agent_phase;
+use super::lifecycle_agent_validation::{pause_admission, validate_lifecycle_agent_phase};
 use super::lifecycle_execution_validation::{
     checkpoint_sandbox_advanced, lifecycle_sandbox_advanced,
 };
@@ -380,6 +380,7 @@ pub fn validate_lifecycle_mutation(
     }
 
     let mut touched = BTreeSet::new();
+    let pause = pause_admission(current, &mutation.sandbox);
     for change in &mutation.agents {
         if !touched.insert(change.agent.id.clone()) {
             return Err(invalid("lifecycle agent mutation contains a duplicate"));
@@ -398,7 +399,7 @@ pub fn validate_lifecycle_mutation(
         )?;
     }
 
-    if mutation.agent_scope != SandboxLifecycleAgentScope::Touched {
+    if pause.is_none() && mutation.agent_scope != SandboxLifecycleAgentScope::Touched {
         let live = agents
             .iter()
             .filter(|(agent, _)| match mutation.agent_scope {
