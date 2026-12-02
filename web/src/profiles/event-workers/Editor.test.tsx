@@ -202,3 +202,43 @@ it('keeps a delayed save and its recovery scoped to the viewer who started it', 
   expect(screen.getByRole('button', { name: 'Retry the same save' })).toBeEnabled();
   expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('First worker');
 });
+
+it('cancels source hydration when the viewer changes and ignores late choices', async () => {
+  const replacement = { ...record, source: { ...record.source, name: 'Current worker' } };
+  const client = {
+    create: vi.fn(),
+    get: vi.fn().mockResolvedValueOnce(record).mockResolvedValueOnce(replacement),
+    update: vi.fn(),
+    retire: vi.fn(),
+  };
+  const existing = creationClient().readProfile;
+  const completeOld: (() => void)[] = [];
+  const firstSignals: AbortSignal[] = [];
+  const profiles = creationClient({
+    readProfile: async (kind, input, options) => {
+      if (firstSignals.length < 3) {
+        firstSignals.push(options!.signal!);
+        await new Promise<void>((resolve) => completeOld.push(resolve));
+      }
+      return existing(kind, input, options);
+    },
+  });
+  const onNavigate = vi.fn();
+  const editor = (viewerId: string) => (
+    <EventWorkerEditor
+      client={client}
+      profiles={profiles}
+      profileId={record.id}
+      viewerId={viewerId}
+      onNavigate={onNavigate}
+    />
+  );
+  const view = render(editor('first-owner'));
+  await waitFor(() => expect(firstSignals).toHaveLength(3));
+  view.rerender(editor('second-owner'));
+  expect(firstSignals.every((signal) => signal.aborted)).toBe(true);
+  await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Current worker'));
+  await act(async () => completeOld.forEach((complete) => complete()));
+  expect(screen.getByLabelText('Name')).toHaveValue('Current worker');
+  expect(client.update).not.toHaveBeenCalled();
+});
