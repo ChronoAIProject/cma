@@ -85,6 +85,17 @@ pub(super) mod worker_fixture {
             self.adapter.hold_upgrade.store(hold, Ordering::SeqCst);
         }
 
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) fn refuse_status(
+            &self,
+            refuse: bool,
+        ) {
+            self.adapter.refuse_status.store(refuse, Ordering::SeqCst);
+        }
+
+        pub(in crate::sandbox::worker_tests::native_suspension_tests) fn allow_rollback(&self) {
+            self.adapter.allow_fence.store(true, Ordering::SeqCst);
+        }
+
         pub(in crate::sandbox::worker_tests::native_suspension_tests) fn topology(
             &self,
         ) -> impl Eq + std::fmt::Debug {
