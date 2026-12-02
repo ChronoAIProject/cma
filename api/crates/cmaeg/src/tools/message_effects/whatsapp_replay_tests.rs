@@ -296,8 +296,8 @@ async fn native_whatsapp_reaction_source_age_and_event_expiry_are_independent_bo
 }
 
 #[tokio::test]
-async fn native_whatsapp_reaction_discovery_requires_a_client() {
-    let (mut app, _) = fixture().await;
+async fn native_whatsapp_reaction_discovery_uses_its_own_issuance_flag() {
+    let (mut app, graph) = fixture().await;
     app.state.lark_effects_issuance_enabled = false;
     let tools = crate::mcp::catalog::view(&app.state);
     let effect = tools
@@ -310,7 +310,12 @@ async fn native_whatsapp_reaction_discovery_requires_a_client() {
     assert!(tools
         .iter()
         .any(|tool| tool.name == "readMessageCapabilities"));
-    app.state.whatsapp_reactions = None;
+    app.state.whatsapp_reactions = Some(Arc::new(WhatsappReactionsClient::new(
+        crate::whatsapp::Client::production()
+            .unwrap()
+            .with_transport(graph),
+        false,
+    )));
     assert!(!crate::mcp::catalog::view(&app.state)
         .iter()
         .any(|tool| tool.name == "setMessageReaction"));
@@ -330,3 +335,6 @@ async fn native_whatsapp_reaction_metadata_timeout_preserves_verified_context() 
     assert!(context(&app).await.received_message.is_some());
     assert!(graph.calls.lock().unwrap().is_empty());
 }
+
+#[path = "whatsapp_control_context_tests.rs"]
+mod control_context;

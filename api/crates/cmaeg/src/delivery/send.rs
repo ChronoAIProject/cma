@@ -96,7 +96,12 @@ impl Sender {
         let discord_voice = self.relay.native_discord_voice
             && matches!(event.reply, ReplyAddress::Discord { .. })
             && crate::discord::voice::eligible(message);
-        if (!discord_voice && !crate::media::presentations::allowed(&event.reply, message))
+        if (!discord_voice
+            && !crate::media::presentations::allowed(
+                self.relay.native_media_presentations,
+                &event.reply,
+                message,
+            ))
             || message.native_media_update.is_some()
             || message.clear_native_attachments
             || (message.reply_with_received_sticker

@@ -158,6 +158,10 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_telegram_media_controls_enabled,
         ),
         (
+            "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
+            config.native_split_text_refs_enabled,
+        ),
+        (
             "CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED",
             config.native_telegram_media_edits_enabled,
         ),
@@ -166,9 +170,14 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_whatsapp_message_events_enabled,
         ),
         (
+            "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
+            config.native_whatsapp_forms_enabled,
+        ),
+        (
             "CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED",
             config.native_whatsapp_flow_writes_enabled,
         ),
+        ("CMAEG_NATIVE_TYPING_ENABLED", config.native_typing_enabled),
         (
             "CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED",
             config.native_whatsapp_writes_enabled,
@@ -176,6 +185,22 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_LARK_THREAD_START_ENABLED",
             config.native_lark_thread_start_enabled,
+        ),
+        (
+            "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
+            config.native_media_presentations_enabled,
+        ),
+        (
+            "CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED",
+            config.native_telegram_structured_replies_enabled,
+        ),
+        (
+            "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
+            config.native_whatsapp_structured_replies_enabled,
+        ),
+        (
+            "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
+            config.native_telegram_albums_enabled,
         ),
         (
             "CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED",
@@ -186,12 +211,28 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_whatsapp_outbound_media_enabled,
         ),
         (
+            "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
+            config.native_whatsapp_interactions_enabled,
+        ),
+        (
             "CMAEG_NATIVE_WHATSAPP_MEDIA_CONTROLS_ENABLED",
             config.native_whatsapp_media_controls_enabled,
         ),
         (
+            "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
+            config.native_whatsapp_reactions_enabled,
+        ),
+        (
+            "CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED",
+            config.native_telegram_received_reactions_enabled,
+        ),
+        (
             "CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED",
             config.native_whatsapp_templates_enabled,
+        ),
+        (
+            "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
+            config.native_whatsapp_media_enabled,
         ),
         (
             "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",
@@ -219,39 +260,5 @@ pub(super) fn check(off: &[&str]) {
     for (name, enabled) in observed {
         let expected = !off.iter().any(|gate| depends_on(name, gate));
         assert_eq!(enabled, expected, "{name} with {off:?} switched off");
-    }
-}
-
-#[test]
-fn retired_native_output_switches_are_ignored_at_startup() {
-    let retired = [
-        "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
-        "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
-        "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
-        "CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED",
-        "CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED",
-        "CMAEG_NATIVE_TYPING_ENABLED",
-        "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
-        "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
-        "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
-        "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
-        "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
-    ];
-    for key in retired {
-        assert!(prerequisites(key).is_none(), "{key}");
-        assert!(
-            crate::effective_config::registry::flags::get(key).is_none(),
-            "{key}"
-        );
-    }
-    for value in ["false", "invalid"] {
-        let overrides: Vec<_> = retired.iter().map(|&key| (key, value)).collect();
-        probe(
-            "retired native output settings",
-            STAGING,
-            STAGING_SECRETS,
-            &overrides,
-            "on",
-        );
     }
 }

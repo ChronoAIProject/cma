@@ -258,6 +258,9 @@ fn default_set(registry: &ProviderRegistry) -> BTreeSet<String> {
     }
 }
 
+pub(super) fn telegram_received_reactions() -> Result<bool, super::ConfigError> {
+    write_flag("CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED")
+}
 /// Reader-first authoring gate. Unset is off unless the gate has graduated
 /// (see `super::graduated`); an explicit `false` always turns it off.
 pub(super) fn write_flag(name: &str) -> Result<bool, super::ConfigError> {

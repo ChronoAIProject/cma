@@ -2,10 +2,13 @@ use super::*;
 use crate::whatsapp::media_tests::message;
 
 #[tokio::test]
-async fn native_whatsapp_media_requires_global_media_but_replays_retained_work_when_off() {
-    {
+async fn native_whatsapp_media_requires_both_issuance_flags_but_replays_retained_work_when_off() {
+    for (media, native) in [(false, false), (false, true), (true, false)] {
         let mut setup = Setup::new().await;
-        setup.state = setup.state.with_media_enabled(false);
+        setup.state = setup
+            .state
+            .with_media_enabled(media)
+            .with_whatsapp_media(native);
         let value = setup.verified(message("document", "wamid.media", b"hello"), Vec::new());
         assert!(matches!(setup.launch(value).await,LaunchOutcome::Refused(p) if p.status==422));
         assert!(setup
@@ -17,7 +20,10 @@ async fn native_whatsapp_media_requires_global_media_but_replays_retained_work_w
             .is_none());
     }
     let mut setup = Setup::new().await;
-    setup.state = setup.state.with_media_enabled(true);
+    setup.state = setup
+        .state
+        .with_media_enabled(true)
+        .with_whatsapp_media(true);
     let raw = message("document", "wamid.media", b"hello");
     let verified = setup.verified(raw.clone(), Vec::new());
     let original_body = verified.body.clone();
@@ -35,7 +41,10 @@ async fn native_whatsapp_media_requires_global_media_but_replays_retained_work_w
     };
     assert_eq!(attachments.len(), 1);
     assert_eq!(plan.activity.actor.kind, ActorKind::Unknown);
-    setup.state = setup.state.with_media_enabled(false);
+    setup.state = setup
+        .state
+        .with_media_enabled(true)
+        .with_whatsapp_media(false);
     let writes = setup.server.memory.writes.load(Ordering::SeqCst);
     admitted(
         setup

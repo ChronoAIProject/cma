@@ -167,6 +167,7 @@ async fn fixture_with_grants(
         &app.state.keys,
         std::time::Instant::now(),
         now(),
+        false,
     )
     .unwrap() else {
         panic!("launch")

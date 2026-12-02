@@ -262,7 +262,10 @@ async fn native_whatsapp_http_unknown_targets_and_wrong_phone_never_launch() {
 #[tokio::test]
 async fn native_whatsapp_http_media_authenticates_original_bytes_before_retaining_each_type() {
     let mut setup = Setup::new().await;
-    setup.state = setup.state.with_media_enabled(true);
+    setup.state = setup
+        .state
+        .with_media_enabled(true)
+        .with_whatsapp_media(true);
     let app = setup.http();
     let messages = ["image", "document", "audio", "video", "sticker"]
         .iter()

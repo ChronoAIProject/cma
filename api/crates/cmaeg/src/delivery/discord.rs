@@ -153,7 +153,9 @@ impl Sender {
                 return (receipt, effects);
             }
         };
-        let split_refs = parts.len() > 1 && super::discord_edit::editable_content(message);
+        let split_refs = self.relay.native_split_text_refs
+            && parts.len() > 1
+            && super::discord_edit::editable_content(message);
         let mut confirmed = 0;
         let mut first = None;
         for (index, part) in parts.iter().enumerate() {

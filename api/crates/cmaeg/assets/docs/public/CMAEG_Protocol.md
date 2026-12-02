@@ -432,20 +432,31 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED`
 - `CMAEG_NATIVE_LARK_THREAD_START_ENABLED`
 - `CMAEG_NATIVE_LARK_WRITES_ENABLED`
+- `CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED`
 - `CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED`
+- `CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED`
+- `CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROLS_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROL_EDITS_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_MESSAGE_EVENTS_WRITES_ENABLED`
+- `CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED`
+- `CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED`
+- `CMAEG_NATIVE_TYPING_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED`
+- `CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_GROUPS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED`
+- `CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_MEDIA_CONTROLS_ENABLED`
+- `CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_MESSAGE_EVENTS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED`
+- `CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED`
+- `CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED`
 - `CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED`
@@ -2744,7 +2755,8 @@ Telegram editing supports confirmed interactive cards. With
 Telegram, Lark/Feishu and Discord also receives an editable reference. Ordinary
 legacy text references and custom edits remain unsupported. Disabling issuance
 preserves updates to retained enriched references. Relay typing remains unsupported.
-Original native Discord and private WhatsApp message events can expose `capabilities.typing:true` and use the existing
+With `CMAEG_NATIVE_TYPING_ENABLED=true`, original native Discord and private
+WhatsApp message events can expose `capabilities.typing:true` and use the existing
 `sendTyping` operation. The exact retained routed event and current selected
 consumer authority are required; no destination is supplied by the caller.
 Discord typing expires after 10 seconds. WhatsApp typing **also marks the original
@@ -4501,7 +4513,8 @@ forum-topic/reply-chain and mention evidence before it can advertise this contra
 
 ## Explicit native outbound media
 
-Native media presentations add explicit `voice`/`animation` kinds, Telegram static WebP sticker sends and
+Separately gated native media presentations (maintainer guidance)
+add explicit `voice`/`animation` kinds, Telegram static WebP sticker sends and
 WhatsApp private voice messages. Discover `presentation_profiles`; ordinary
 `audio`/`video`, original destinations and existing operation references keep
 their meanings. New presentations grant no media-edit/control/album authority.
@@ -4893,10 +4906,14 @@ and its agent authorization through the existing public workflow.
 
 ## WhatsApp native choices
 
-Native `whatsapp` events support the public buttons and list subset below. They send directly with the sealed native phone/recipient/context
+Native `whatsapp` events use the independent
+`CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED` [graduated gate](#graduated-rollout-gates) and the same public buttons/list
+subset below. They send directly with the sealed native phone/recipient/context
 and preserve authenticated callbacks through durable admission to the original
-default or named consumer, provider conversation and partition. Retained callbacks
-keep their original card authority. Native foreign controls are refused and callback titles never provide
+default or named consumer, provider conversation and partition. The optional
+native card authority and native WhatsApp interaction payload require compatible
+Gateway readers before issuance, and retained callbacks remain supported with
+issuance off. Native foreign controls are refused; callback titles never provide
 action values. Native sends are not automatically retried after uncertainty.
 See native WhatsApp controls (maintainer guidance) for exact source,
 actor, confirmed binding, expiry and replay checks. The relay-specific behavior
@@ -6051,7 +6068,9 @@ stay with their attachments and top-level text remains separate. Incompatible
 kind combinations retain individual uploads. An uncertain album never falls
 back to individual uploads or automatic retry. Multi-attachment delivery still
 issues no message operation references, while single-upload behavior is unchanged.
-The album capability requires verification of the original native Telegram destination. See album delivery (maintainer guidance).
+This optional capability is absent when its
+`CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED` [graduated gate](#graduated-rollout-gates) is explicitly disabled or the original native
+Telegram destination is not verified. See album delivery (maintainer guidance).
 
 ### Native Discord forwarded snapshots
 
@@ -6073,7 +6092,7 @@ An authenticated native sticker is a descriptive message plus an `other` attachm
 
 ### Native static structured replies
 
-An optional `structured_content` is exclusive contact, static location or venue data. `capabilities.structured_replies` lists the kinds supported for an exact retained native Telegram event. `replyToEvent` requires a stable idempotency key; the existing durable result prevents resends after confirmed or unknown delivery. No payload chooses a recipient, performs live tracking or fetches a URL. See native Telegram structured replies (maintainer guidance) for fields, bounds and reader-first rollout.
+An optional `structured_content` is exclusive contact, static location or venue data. `capabilities.structured_replies` lists the kinds supported for an exact retained native Telegram event. `replyToEvent` requires a stable idempotency key; the existing durable result prevents resends after confirmed or unknown delivery. The independent `CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED` gate is a [graduated gate](#graduated-rollout-gates) and defaults to true. No payload chooses a recipient, performs live tracking or fetches a URL. See native Telegram structured replies (maintainer guidance) for fields, bounds and reader-first rollout.
 
 ## Native WhatsApp static structured replies
 

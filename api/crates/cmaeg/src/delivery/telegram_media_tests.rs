@@ -339,8 +339,10 @@ impl super::gate::SendGate for RevokeAfterFirst {
 async fn native_telegram_media_rechecks_authority_before_every_effect_and_stops_on_revocation() {
     let f = Fixture::new().await;
     let (sender, channel, event) = setup(&f);
-    use cmaeg_core::message::NativeMediaKind::{File, Image};
-    let message = albums::album(&[File, Image]);
+    let mut message = message();
+    message
+        .native_attachments
+        .push(message.native_attachments[0].clone());
     let gate = RevokeAfterFirst(std::sync::atomic::AtomicUsize::new(0));
     let receipt = send(&sender, &channel, &event, &message, &gate).await;
     assert!(

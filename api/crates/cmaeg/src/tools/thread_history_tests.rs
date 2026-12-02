@@ -217,7 +217,7 @@ impl App {
             telegram_effects: None,
             whatsapp_templates_enabled: false,
             whatsapp_interactions_enabled: false,
-
+            native_whatsapp_interactions_enabled: false,
             native_whatsapp_media_controls_enabled: false,
             consumer_interactions_enabled: false,
             native_media_enabled: false,
@@ -226,11 +226,11 @@ impl App {
             native_lark_media_controls_enabled: false,
             native_lark_multi_image_controls_enabled: false,
             native_lark_media_card_replacements_enabled: false,
-
+            native_media_presentations_enabled: false,
             native_discord_voice_enabled: false,
-
-            native_whatsapp_writes_enabled: false,
-
+            native_telegram_structured_replies_enabled: false,
+            native_whatsapp_structured_replies_enabled: false,
+            native_telegram_albums_enabled: false,
             native_lark_thread_start_enabled: false,
             native_whatsapp_outbound_media_enabled: false,
             whatsapp_reactions: None,

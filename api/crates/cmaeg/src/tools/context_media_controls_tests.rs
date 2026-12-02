@@ -7,6 +7,7 @@ use crate::{
 async fn discord_voice_profile_requires_independent_gate_and_exact_verified_destination() {
     let f = FixtureState::new().await;
     let mut state = state(&f, false);
+    state.native_media_presentations_enabled = true;
     for enabled in [false, true] {
         for verified in [false, true] {
             state.native_discord_voice_enabled = enabled;

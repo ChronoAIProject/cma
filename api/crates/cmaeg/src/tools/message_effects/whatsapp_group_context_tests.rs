@@ -18,6 +18,7 @@ async fn native_whatsapp_group_context_never_advertises_controls_for_any_consume
         app.activity.conversation.id = GROUP.into();
         app.activity.conversation.kind = cmaeg_core::activity::ConversationKind::Group;
         for enabled in [false, true] {
+            app.state.native_whatsapp_interactions_enabled = enabled;
             app.state.native_whatsapp_outbound_media_enabled = true;
             app.state.native_whatsapp_media_controls_enabled = true;
             app.state.whatsapp_interactions_enabled = enabled;

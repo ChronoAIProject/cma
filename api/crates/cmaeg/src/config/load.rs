@@ -122,15 +122,22 @@ impl Config {
             native_telegram_media_controls_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROLS_ENABLED",
             )?,
+            native_split_text_refs_enabled: routing::write_flag(
+                "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
+            )?,
             native_telegram_media_edits_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED",
             )?,
             native_whatsapp_message_events_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_MESSAGE_EVENTS_ENABLED",
             )?,
+            native_whatsapp_forms_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
+            )?,
             native_whatsapp_flow_writes_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED",
             )?,
+            native_typing_enabled: routing::write_flag("CMAEG_NATIVE_TYPING_ENABLED")?,
             native_whatsapp_writes_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED",
             )?,
@@ -140,17 +147,39 @@ impl Config {
             native_discord_voice_enabled: routing::write_flag(
                 "CMAEG_NATIVE_DISCORD_VOICE_ENABLED",
             )?,
+            native_media_presentations_enabled: routing::write_flag(
+                "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
+            )?,
+            native_telegram_structured_replies_enabled: routing::write_flag(
+                "CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED",
+            )?,
+            native_whatsapp_structured_replies_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
+            )?,
+            native_telegram_albums_enabled: routing::write_flag(
+                "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
+            )?,
             native_lark_outbound_media_enabled: routing::write_flag(
                 "CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED",
             )?,
             native_whatsapp_outbound_media_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED",
             )?,
+            native_whatsapp_interactions_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
+            )?,
             native_whatsapp_media_controls_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_MEDIA_CONTROLS_ENABLED",
             )?,
+            native_whatsapp_reactions_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
+            )?,
+            native_telegram_received_reactions_enabled: routing::telegram_received_reactions()?,
             native_whatsapp_templates_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED",
+            )?,
+            native_whatsapp_media_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
             )?,
             relay_raw_verification_writes_enabled: routing::write_flag(
                 "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",

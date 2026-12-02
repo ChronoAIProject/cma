@@ -80,13 +80,13 @@ async fn static_replies_keep_original_topic_consumer_and_key_across_gate_off_res
                 let relay = RelayClient::new("https://nyx.example", Duration::from_secs(5))
                     .unwrap()
                     .with_telegram(f.api.clone())
+                    .with_native_telegram_structured_replies(true)
                     .with_interactions(Arc::new(InteractionStore::new(
                         s.server.records.clone(),
                         keys.clone(),
                         provider.client(true, Duration::from_secs(2)),
                     )));
-                let replay_relay =
-                    RelayClient::new("https://nyx.example", Duration::from_secs(5)).unwrap();
+                let disabled_relay = relay.clone().with_native_telegram_structured_replies(false);
                 let (delivery, rx) = lane(&s);
                 let engine = DeliveryEngine::start(
                     rx,
@@ -147,7 +147,7 @@ async fn static_replies_keep_original_topic_consumer_and_key_across_gate_off_res
                 let engine = DeliveryEngine::start(
                     rx,
                     Arc::new(fixture::keys()),
-                    replay_relay,
+                    disabled_relay,
                     DeliveryConfig::default(),
                     TurnTracker::new(Readiness::initialized()),
                     CustomDelivery::new("https://gateway.example".into(), Arc::default()),

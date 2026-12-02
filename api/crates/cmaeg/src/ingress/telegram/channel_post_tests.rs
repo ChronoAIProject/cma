@@ -161,6 +161,7 @@ async fn channel_posts_seal_only_original_destination_without_human_effect_autho
         &f.state.master_keys,
         Instant::now(),
         f.now,
+        true,
     )
     .unwrap() else {
         panic!()

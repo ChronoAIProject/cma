@@ -171,6 +171,7 @@ async fn fixture_for(named: bool) -> (App, Arc<Graph>) {
         crate::whatsapp::Client::production()
             .unwrap()
             .with_transport(graph.clone()),
+        true,
     )));
     (app, graph)
 }
@@ -318,14 +319,16 @@ async fn native_whatsapp_reaction_source_and_credential_revocation_precede_write
 }
 
 #[tokio::test]
-async fn native_whatsapp_reaction_retained_references_work_after_client_recreation() {
+async fn native_whatsapp_reaction_retained_references_work_after_issuance_stops() {
     let (mut app, graph) = fixture().await;
     let reference = reference(&app).await;
     app.state.whatsapp_reactions = Some(Arc::new(WhatsappReactionsClient::new(
         crate::whatsapp::Client::production()
             .unwrap()
             .with_transport(graph.clone()),
+        false,
     )));
+    assert!(context(&app).await.received_message.is_none());
     assert_eq!(
         app.state
             .set_message_reaction(app.caller(), &reference, "retained", request("👍"))
@@ -465,6 +468,3 @@ async fn native_whatsapp_reaction_wrong_actor_thread_source_and_stale_events_iss
 
 #[path = "whatsapp_replay_tests.rs"]
 mod whatsapp_replay_tests;
-
-#[path = "whatsapp_control_context_tests.rs"]
-mod control_context;

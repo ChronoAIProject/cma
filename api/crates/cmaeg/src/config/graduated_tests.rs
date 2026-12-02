@@ -1,6 +1,8 @@
 use super::*;
 use std::process::Command;
 
+#[path = "native_output_compatibility_tests.rs"]
+mod native_output_compatibility;
 #[path = "graduated_observed.rs"]
 mod observed_settings;
 use observed_settings::{check, RETIRED_DISCORD_SWITCHES};
@@ -55,7 +57,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 30);
+    assert_eq!(GRADUATED.len(), 41);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -471,6 +473,8 @@ fn environment_probe() {
     match mode.as_str() {
         "on" => check(&[]),
         "off" => check(&names().collect::<Vec<_>>()),
+        "native-typing-on" => native_output_compatibility::check_typing(true),
+        "native-typing-off" => native_output_compatibility::check_typing(false),
         // The child is single-threaded, so it may change its own environment.
         "each" => {
             check(&[]);

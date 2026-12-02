@@ -80,11 +80,14 @@ impl Sender {
         {
             return (unsupported(), effects);
         }
-        if group.is_none() && crate::interactions::whatsapp::requested(message) {
+        if group.is_none()
+            && self.relay.native_whatsapp_interactions_enabled()
+            && crate::interactions::whatsapp::requested(message)
+        {
             return self.whatsapp_controls_reply(ctx, event, message).await;
         }
         let structured = match message.structured_content.as_ref() {
-            Some(content) if group.is_none() && self.relay.native_whatsapp_writes => {
+            Some(content) if group.is_none() && self.relay.native_whatsapp_structured_replies => {
                 match PreparedStructured::new(phone_number_id, recipient_id, message_id, content) {
                     Ok(prepared) => Some(prepared),
                     Err(_) => {

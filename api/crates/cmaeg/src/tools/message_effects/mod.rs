@@ -48,13 +48,19 @@ use utoipa::ToSchema;
 pub struct MessageEffectsClient {
     telegram: Arc<TelegramClient>,
     capacity: Semaphore,
+    received_issuance_enabled: bool,
 }
 impl MessageEffectsClient {
     pub fn new(telegram: Arc<TelegramClient>) -> Self {
         Self {
             telegram,
             capacity: Semaphore::new(32),
+            received_issuance_enabled: false,
         }
+    }
+    pub fn with_received_reactions(mut self, enabled: bool) -> Self {
+        self.received_issuance_enabled = enabled;
+        self
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

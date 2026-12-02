@@ -155,7 +155,7 @@ async fn split_text_pages_without_root_pointer_never_allow_resend_or_imply_compl
 }
 
 #[tokio::test]
-async fn native_presentation_receipt_replays_after_restart_and_kind_changes_conflict() {
+async fn native_presentation_receipt_replays_after_issuance_stops_and_kind_changes_conflict() {
     let server = Server::start().await;
     let store = Store::new(server.records.clone(), Arc::new(fixture::keys()));
     let message: OutboundMessage = serde_json::from_value(json!({"native_attachments":[{
@@ -197,7 +197,11 @@ async fn native_presentation_receipt_replays_after_restart_and_kind_changes_conf
         message_id: "700".into(),
         thread_id: None,
     };
-    assert!(crate::media::presentations::allowed(&destination, &message));
+    assert!(!crate::media::presentations::allowed(
+        false,
+        &destination,
+        &message
+    ));
     let replay = restarted
         .claim_scoped(
             "reply_delivery_v1",

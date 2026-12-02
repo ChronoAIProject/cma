@@ -4,10 +4,13 @@ use cmaeg_core::seal::ReplyAddress;
 use serde_json::json;
 
 #[tokio::test]
-async fn static_replies_fail_closed_without_retained_proof_or_original_native_destination() {
-    for case in ["missing_retained", "non_native", "mixed"] {
+async fn static_replies_fail_closed_without_gate_retained_proof_or_original_native_destination() {
+    for case in ["off", "missing_retained", "non_native", "mixed"] {
         let f = Fixture::new().await;
-        let (sender, channel, mut event) = setup(&f);
+        let (mut sender, channel, mut event) = setup(&f);
+        sender.relay = sender
+            .relay
+            .with_native_telegram_structured_replies(case != "off");
         if case == "non_native" {
             event.reply = ReplyAddress::None;
         }

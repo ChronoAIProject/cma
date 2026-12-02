@@ -197,7 +197,7 @@ impl IngressState {
                         return refusal(422, "native_whatsapp_groups_disabled");
                     }
                     if matches!(verified.message.content, Content::Media { .. })
-                        && !self.media_enabled
+                        && !(self.media_enabled && self.native_whatsapp_media_enabled)
                     {
                         return refusal(422, "native_whatsapp_media_disabled");
                     }

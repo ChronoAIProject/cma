@@ -128,6 +128,7 @@ impl NativeMediaCapabilities {
             Self::native_whatsapp(state.native_whatsapp_outbound_media_enabled).map(
                 |mut capabilities| {
                     if verified
+                        && state.native_media_presentations_enabled
                         && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
                     {
                         capabilities.kinds.push("voice".into());
@@ -136,6 +137,7 @@ impl NativeMediaCapabilities {
                     }
                     if verified
                         && state.native_whatsapp_media_controls_enabled
+                        && state.native_whatsapp_interactions_enabled
                         && (event.consumer.is_none() || state.consumer_interactions_enabled)
                         && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
                         && crate::interactions::whatsapp::eligible(channel, event, activity)
@@ -167,14 +169,20 @@ impl NativeMediaCapabilities {
                         }
                         capabilities.presentation_profiles = Some(profiles);
                     }
-                    if verified && telegram_album_destination(channel, event, activity) {
+                    if verified
+                        && state.native_media_presentations_enabled
+                        && telegram_album_destination(channel, event, activity)
+                    {
                         capabilities
                             .kinds
                             .extend(["voice", "animation", "sticker"].map(String::from));
                         capabilities.presentation_profiles =
                             Some(NativePresentationProfile::telegram());
                     }
-                    if verified && telegram_album_destination(channel, event, activity) {
+                    if verified
+                        && state.native_telegram_albums_enabled
+                        && telegram_album_destination(channel, event, activity)
+                    {
                         capabilities.albums = Some(NativeAlbumCapabilities {
                             min_attachments: 2,
                             max_attachments: cmaeg_core::message::MAX_NATIVE_ATTACHMENTS,

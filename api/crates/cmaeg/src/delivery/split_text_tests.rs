@@ -37,7 +37,10 @@ async fn telegram_partial_split_retains_exact_confirmed_parts_and_legacy_first_r
     use crate::telegram::media_fixture::{Answer, Fixture};
     let f = Fixture::new().await;
     let (mut sender, channel, mut event) = super::telegram_media_tests::setup(&f);
-    sender.relay = sender.relay.with_telegram_effects(true);
+    sender.relay = sender
+        .relay
+        .with_native_split_text_refs(true)
+        .with_telegram_effects(true);
     event.activity_sha256 = Some("a".repeat(64));
     event.telegram_admission = Some(TelegramAdmissionProof {
         actor_id: "42".into(),
@@ -97,7 +100,8 @@ async fn telegram_split_parts_require_exact_chat_topic_and_individual_message_re
         json!({"message_id":0,"chat":{"id":-42},"message_thread_id":7}),
     ] {
         let f = Fixture::new().await;
-        let (sender, channel, event) = super::telegram_media_tests::setup(&f);
+        let (mut sender, channel, event) = super::telegram_media_tests::setup(&f);
+        sender.relay = sender.relay.with_native_split_text_refs(true);
         f.answer(Answer::ok());
         f.answer(Answer::json(
             StatusCode::OK,
@@ -121,23 +125,32 @@ async fn telegram_split_parts_require_exact_chat_topic_and_individual_message_re
 }
 
 #[tokio::test]
-async fn telegram_split_rate_limit_retry_requires_exact_topic() {
+async fn telegram_split_rate_limit_retry_checks_topic_but_gate_off_preserves_legacy_receipts() {
     use crate::telegram::media_fixture::{Answer, Fixture};
-    let f = Fixture::new().await;
-    let (sender, channel, event) = super::telegram_media_tests::setup(&f);
-    f.answer(Answer::json(
-        StatusCode::TOO_MANY_REQUESTS,
-        json!({"ok":false,"error_code":429,"parameters":{"retry_after":1}}),
-    ));
-    f.answer(Answer::json(
-        StatusCode::OK,
-        json!({"ok":true,"result":{"message_id":800,"chat":{"id":-42}}}),
-    ));
-    let result = send(&sender, &channel, &event, &"x".repeat(4001)).await;
-    assert!(result.message_parts.is_empty());
-    assert!(matches!(result.delivery, DeliveryOutcome::Unknown { .. }));
-    assert!(result.message_ref.is_none());
-    assert_eq!(f.calls().len(), 2);
+    for split in [false, true] {
+        let f = Fixture::new().await;
+        let (mut sender, channel, event) = super::telegram_media_tests::setup(&f);
+        sender.relay = sender.relay.with_native_split_text_refs(split);
+        f.answer(Answer::json(
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"ok":false,"error_code":429,"parameters":{"retry_after":1}}),
+        ));
+        f.answer(Answer::json(
+            StatusCode::OK,
+            json!({"ok":true,"result":{"message_id":800,"chat":{"id":-42}}}),
+        ));
+        let result = send(&sender, &channel, &event, &"x".repeat(4001)).await;
+        assert!(result.message_parts.is_empty());
+        if split {
+            assert!(matches!(result.delivery, DeliveryOutcome::Unknown { .. }));
+            assert!(result.message_ref.is_none());
+            assert_eq!(f.calls().len(), 2);
+        } else {
+            assert!(matches!(result.delivery, DeliveryOutcome::Confirmed { .. }));
+            assert!(result.message_ref.is_some());
+            assert_eq!(f.calls().len(), 3);
+        }
+    }
 }
 
 #[tokio::test]
@@ -155,6 +168,7 @@ async fn discord_split_references_edit_exact_part_and_remain_scoped_when_issuanc
     event.consumer = Some(reviewer);
     sender.relay = sender
         .relay
+        .with_native_split_text_refs(true)
         .with_native_discord_edits(true)
         .with_native_discord_effects(true);
     if let ReplyAddress::Discord {
@@ -194,7 +208,10 @@ async fn discord_split_references_edit_exact_part_and_remain_scoped_when_issuanc
         assert_eq!(reference.consumer, event.consumer);
         assert_eq!(reference.event_id, event.event_id);
     }
-    sender.relay = sender.relay.with_native_discord_edits(false);
+    sender.relay = sender
+        .relay
+        .with_native_split_text_refs(false)
+        .with_native_discord_edits(false);
     f.respond(
         StatusCode::OK,
         json!({"id":"801","channel_id":"100","author":{"id":"77"},"content":"updated"}),
@@ -241,7 +258,10 @@ async fn discord_partial_and_unknown_sends_never_reference_unconfirmed_parts() {
     for confirmed in [false, true] {
         let f = crate::discord::rest_fixture::Fixture::new().await;
         let (mut sender, channel, event) = super::discord_tests::setup(&f);
-        sender.relay = sender.relay.with_native_discord_edits(true);
+        sender.relay = sender
+            .relay
+            .with_native_split_text_refs(true)
+            .with_native_discord_edits(true);
         if confirmed {
             f.memory.responses.lock().unwrap().push_back((
                 StatusCode::OK,
@@ -261,11 +281,16 @@ async fn discord_partial_and_unknown_sends_never_reference_unconfirmed_parts() {
 }
 
 #[tokio::test]
-async fn split_issuance_requires_existing_discord_edit_gate_and_omits_single_parts() {
-    for (edits, length) in [(false, 2001), (true, 10)] {
+async fn split_issuance_is_default_off_requires_existing_discord_edit_gate_and_omits_single_parts()
+{
+    for (split, edits, length) in [(false, true, 2001), (true, false, 2001), (true, true, 10)] {
         let f = crate::discord::rest_fixture::Fixture::new().await;
         let (mut sender, channel, event) = super::discord_tests::setup(&f);
-        sender.relay = sender.relay.with_native_discord_edits(edits);
+        assert!(!sender.relay.native_split_text_refs);
+        sender.relay = sender
+            .relay
+            .with_native_split_text_refs(split)
+            .with_native_discord_edits(edits);
         let result = send(&sender, &channel, &event, &"x".repeat(length)).await;
         assert!(result.message_parts.is_empty());
         assert!(serde_json::to_value(&result)
@@ -310,7 +335,8 @@ async fn event_side_message_replays_confirmed_telegram_prefix_after_its_second_p
     }
 
     let platform = Fixture::new().await;
-    let (sender, channel, mut event) = super::telegram_media_tests::setup(&platform);
+    let (mut sender, channel, mut event) = super::telegram_media_tests::setup(&platform);
+    sender.relay = sender.relay.with_native_split_text_refs(true);
     platform.answer(Answer::ok());
     platform.answer(Answer {
         delay: Duration::from_secs(12),

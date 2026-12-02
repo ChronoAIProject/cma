@@ -105,6 +105,7 @@ async fn native_whatsapp_changes_caption_patch_preserves_exact_original_media() 
     let mut setup = Setup::new().await;
     setup.changes();
     setup.state.media_enabled = true;
+    setup.state.native_whatsapp_media_enabled = true;
     let mut media = crate::whatsapp::media_tests::message("image", "wamid.media", b"same media");
     media["image"]["caption"] = "before".into();
     admitted(setup.launch(setup.verified(media.clone(), vec![])).await);

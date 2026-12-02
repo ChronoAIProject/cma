@@ -4,9 +4,14 @@ use cmaeg_core::{
     seal::ReplyAddress,
 };
 
-/// Validate the destination and controls before any transport effect.
+/// Check before any transport effect. Durable idempotency replay remains available
+/// when issuance is disabled: retained operation records contain hashes, not new kinds.
 /// Legacy WhatsApp stickers keep their independent existing media gate.
-pub(crate) fn allowed(destination: &ReplyAddress, message: &OutboundMessage) -> bool {
+pub(crate) fn allowed(
+    enabled: bool,
+    destination: &ReplyAddress,
+    message: &OutboundMessage,
+) -> bool {
     message.native_attachments.iter().all(|item| {
         let new_presentation = match item.kind {
             NativeMediaKind::Voice => {
@@ -31,7 +36,7 @@ pub(crate) fn allowed(destination: &ReplyAddress, message: &OutboundMessage) -> 
             },
             _ => false,
         };
-        !new_presentation || !crate::interactions::has_controls(message)
+        !new_presentation || (enabled && !crate::interactions::has_controls(message))
     })
 }
 

@@ -72,7 +72,8 @@ pub(super) async fn configure(
         crate::native_lark::Client::production()?
     ));
     let whatsapp_forms_ready = state.records.whatsapp_flows_ready().await;
-    state.native_whatsapp_forms_enabled = whatsapp_forms_ready;
+    state.native_whatsapp_forms_enabled =
+        config.native_whatsapp_forms_enabled && whatsapp_forms_ready;
     state.native_whatsapp_flow_writes_enabled =
         config.native_whatsapp_flow_writes_enabled && whatsapp_forms_ready;
     state.native_whatsapp_message_events_enabled = config.native_whatsapp_message_events_enabled;
@@ -119,6 +120,20 @@ pub(super) async fn configure(
 }
 
 impl crate::delivery::relay_client::RelayClient {
+    /// Compose native media presentations while preserving each independent issuance gate.
+    pub(super) fn with_native_presentation_config(self, config: &Config) -> Self {
+        self.with_native_media_presentations(config.native_media_presentations_enabled)
+            .with_native_discord_voice(config.native_discord_voice_enabled)
+            .with_native_telegram_albums(config.native_telegram_albums_enabled)
+            .with_native_whatsapp_structured_replies(
+                config.native_whatsapp_structured_replies_enabled
+                    && config.native_whatsapp_writes_enabled,
+            )
+            .with_native_telegram_structured_replies(
+                config.native_telegram_structured_replies_enabled,
+            )
+    }
+
     pub(super) fn with_native_lark_config(
         self,
         config: &Config,
@@ -138,6 +153,7 @@ impl crate::delivery::relay_client::RelayClient {
     pub(super) fn with_native_whatsapp_config(self, config: &Config) -> Self {
         self.with_native_whatsapp_outbound_media(config.native_whatsapp_outbound_media_enabled)
             .with_native_whatsapp_templates(config.native_whatsapp_templates_enabled)
+            .with_native_whatsapp_interactions(config.native_whatsapp_interactions_enabled)
             .with_native_whatsapp_media_controls(config.native_whatsapp_media_controls_enabled)
             .with_native_whatsapp_groups(config.native_whatsapp_groups_enabled)
     }
@@ -159,11 +175,14 @@ pub(super) fn telegram_topics(
         })
 }
 
-/// Typing is an explicit, short-lived native write.
-pub(super) fn native_typing(
+/// Compose typing behind the operator's default-on native typing switch.
+pub(crate) fn native_typing(
     config: &Config,
     state: &ManagementState,
 ) -> Result<Option<Arc<crate::tools::NativeTyping>>, crate::ConfigError> {
+    if !config.native_typing_enabled {
+        return Ok(None);
+    }
     Ok(Some(Arc::new(crate::tools::NativeTyping::new(
         crate::whatsapp::Client::production()?,
         crate::discord::DiscordRest::new()?,
@@ -185,6 +204,7 @@ impl crate::ingress::IngressState {
             .with_native_lark_media(true)
             .with_native_lark_stickers(true)
             .with_whatsapp_message_events(config.native_whatsapp_message_events_enabled)
+            .with_whatsapp_media(config.native_whatsapp_media_enabled)
             .with_whatsapp_groups(config.native_whatsapp_groups_enabled)
     }
 }

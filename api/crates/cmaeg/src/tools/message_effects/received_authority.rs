@@ -188,7 +188,10 @@ pub(super) fn check(
 impl ToolsState {
     pub(crate) fn received_reaction_enabled(&self, platform: Platform) -> bool {
         match platform {
-            Platform::Telegram => self.telegram_effects.is_some(),
+            Platform::Telegram => self
+                .telegram_effects
+                .as_ref()
+                .is_some_and(|c| c.received_issuance_enabled),
             Platform::Discord => self
                 .discord_effects
                 .as_ref()

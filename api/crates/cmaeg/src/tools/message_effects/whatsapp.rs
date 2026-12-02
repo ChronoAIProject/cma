@@ -17,13 +17,15 @@ use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 
 pub struct WhatsappReactionsClient {
+    pub issuance_enabled: bool,
     pub(super) client: crate::whatsapp::Client,
     capacity: Semaphore,
 }
 impl WhatsappReactionsClient {
-    pub fn new(client: crate::whatsapp::Client) -> Self {
+    pub fn new(client: crate::whatsapp::Client, issuance_enabled: bool) -> Self {
         Self {
             client,
+            issuance_enabled,
             capacity: Semaphore::new(32),
         }
     }
@@ -83,7 +85,7 @@ impl ToolsState {
                 .resolver
                 .record_client()
                 .whatsapp_reaction_storage_available()
-            || self.whatsapp_reactions.is_none()
+            || !self.whatsapp_reactions.as_ref()?.issuance_enabled
             || !matches!(
                 activity.source,
                 cmaeg_core::activity::SourceKind::Whatsapp { .. }

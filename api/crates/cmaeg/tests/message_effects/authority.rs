@@ -289,9 +289,9 @@ async fn mcp_discovery_and_effects_follow_the_same_scoped_contract() {
     assert_eq!(platform.calls.lock().unwrap().len(), 2);
     app.state.telegram_effects_issuance_enabled = false;
     app.restart().await;
-    let restarted = receipt(rpc(&app, "tools/list", json!({})).send().await.unwrap()).await;
-    assert_eq!(restarted["result"]["tools"], listed["result"]["tools"]);
-    // Received reactions retain discovery and existing bot references remain usable.
+    let listed = receipt(rpc(&app, "tools/list", json!({})).send().await.unwrap()).await;
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 4);
+    // Disabling issuance preserves readers for already issued references.
     assert_eq!(
         receipt(
             effect(&app, &reference, "delete", "retained", json!({}))

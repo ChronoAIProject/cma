@@ -261,7 +261,8 @@ fn answer_lane(
     delivery.journal = delivery.journal.with_activity(activity.clone());
     let relay = RelayClient::new("https://nyx.example", Duration::from_secs(5))
         .unwrap()
-        .with_telegram(platform.api.clone());
+        .with_telegram(platform.api.clone())
+        .with_native_split_text_refs(true);
     let engine = DeliveryEngine::start_observed(
         receiver,
         Arc::new(fixture::keys()),

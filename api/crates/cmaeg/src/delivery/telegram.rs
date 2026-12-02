@@ -57,7 +57,9 @@ impl Sender {
             }
         };
         let effect_issued_at = time::OffsetDateTime::now_utc().unix_timestamp();
-        let split_refs = parts.len() > 1 && super::discord_edit::editable_content(message);
+        let split_refs = self.relay.native_split_text_refs
+            && parts.len() > 1
+            && super::discord_edit::editable_content(message);
         let controls = crate::interactions::has_controls(message);
         if controls && event.consumer.is_some() && !self.relay.consumer_interactions_enabled() {
             return (unsupported(), effects);

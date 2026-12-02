@@ -185,6 +185,7 @@ pub(crate) fn launch(
     keys: &MasterKeyRing,
     received: Instant,
     now: i64,
+    effects_enabled: bool,
 ) -> Result<Built, VerificationError> {
     let invalid = || VerificationError("telegram_activity_invalid");
     let Observed {
@@ -193,10 +194,11 @@ pub(crate) fn launch(
         update_id,
         message_id,
     } = observed;
-    let telegram_admission = matches!(
-        facts.actor,
-        cmaeg_core::activity::ActorKind::Human | cmaeg_core::activity::ActorKind::Bot
-    )
+    let telegram_admission = (effects_enabled
+        && matches!(
+            facts.actor,
+            cmaeg_core::activity::ActorKind::Human | cmaeg_core::activity::ActorKind::Bot
+        ))
     .then(|| cmaeg_core::seal::TelegramAdmissionProof {
         actor_id: payload.sender.platform_id.clone(),
         actor_kind: facts.actor,

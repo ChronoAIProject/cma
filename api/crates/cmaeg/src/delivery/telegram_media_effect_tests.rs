@@ -89,14 +89,14 @@ async fn separate_text_uploads_and_partial_batches_never_gain_one_aggregate_refe
     for case in ["text", "files", "partial"] {
         let f = Fixture::new().await;
         let (sender, channel, event) = enabled(&f);
-        let media = if case == "text" {
-            let mut media = message();
+        let mut media = message();
+        if case == "text" {
             media.text = Some("separate text".into());
-            media
         } else {
-            use cmaeg_core::message::NativeMediaKind::{File, Image};
-            super::albums::album(&[File, Image])
-        };
+            media
+                .native_attachments
+                .push(media.native_attachments[0].clone());
+        }
         if case == "partial" {
             f.answer(Answer::ok());
             f.answer(Answer::json(reqwest::StatusCode::BAD_GATEWAY, json!({})));

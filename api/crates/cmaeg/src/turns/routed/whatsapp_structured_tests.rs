@@ -51,7 +51,7 @@ async fn private_structured_replies_replay_after_gate_off_restart_and_keep_recei
                 let provider = super::adapter_test_server::HttpServer::start().await;
                 let relay = RelayClient::new("https://nyx.example", Duration::from_secs(5))
                     .unwrap()
-                    .with_native_whatsapp_writes(true)
+                    .with_native_whatsapp_structured_replies(true)
                     .with_whatsapp(
                         whatsapp::Client::production()
                             .unwrap()
@@ -63,7 +63,7 @@ async fn private_structured_replies_replay_after_gate_off_restart_and_keep_recei
                         keys.clone(),
                         provider.client(true, Duration::from_secs(2)),
                     )));
-                let disabled = relay.clone().with_native_whatsapp_writes(false);
+                let disabled = relay.clone().with_native_whatsapp_structured_replies(false);
                 let (delivery, rx) = lane(&s);
                 let engine = DeliveryEngine::start(
                     rx,

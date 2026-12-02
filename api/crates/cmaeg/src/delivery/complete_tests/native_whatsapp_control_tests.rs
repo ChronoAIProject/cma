@@ -98,7 +98,7 @@ impl whatsapp::Transport for Graph {
         })
     }
 }
-pub(super) fn sender(f: &Fixture, mode: usize) -> (Sender, Arc<Graph>) {
+pub(super) fn sender(f: &Fixture, mode: usize, enabled: bool) -> (Sender, Arc<Graph>) {
     let (mut sender, _, _, _) = setup();
     let graph = Arc::new(Graph {
         cards: f.store.clone(),
@@ -111,6 +111,7 @@ pub(super) fn sender(f: &Fixture, mode: usize) -> (Sender, Arc<Graph>) {
         .relay
         .with_interactions(f.store.clone())
         .with_consumer_interactions(true)
+        .with_native_whatsapp_interactions(enabled)
         .with_whatsapp(
             whatsapp::Client::production()
                 .unwrap()
@@ -127,7 +128,7 @@ async fn native_whatsapp_buttons_and_lists_persist_before_send_then_bind_exact_r
     for named in [false, true] {
         for list in [false, true] {
             let f = Fixture::new(named).await;
-            let (sender, graph) = sender(&f, 0);
+            let (sender, graph) = sender(&f, 0, true);
             let gate = RecordingGate::new(true);
             let trace = tracing::Span::none();
             let ctx = SendContext {
@@ -187,7 +188,7 @@ async fn native_whatsapp_buttons_and_lists_persist_before_send_then_bind_exact_r
 async fn native_whatsapp_unknown_acceptance_and_binding_failure_never_consume_or_resend() {
     for mode in [1, 2, 3] {
         let f = Fixture::new(false).await;
-        let (sender, graph) = sender(&f, mode);
+        let (sender, graph) = sender(&f, mode, true);
         let gate = RecordingGate::new(true);
         let trace = tracing::Span::none();
         let ctx = SendContext {
@@ -229,9 +230,30 @@ async fn native_whatsapp_unknown_acceptance_and_binding_failure_never_consume_or
     }
 }
 #[tokio::test]
-async fn native_whatsapp_retained_callback_dispatches_from_confirmed_card() {
+async fn native_whatsapp_disabled_issuance_keeps_text_fallback_and_issued_callbacks() {
     let f = Fixture::new(false).await;
     let card = f.card(false, true).await;
+    let (sender, graph) = sender(&f, 0, false);
+    let gate = RecordingGate::new(true);
+    let trace = tracing::Span::none();
+    let ctx = SendContext {
+        trace: &trace,
+        channel: &f.channel,
+        first_send_done: false,
+        gate: &gate,
+    };
+    let (receipt, _) = sender.reply(&ctx, &f.event, &controls(false)).await;
+    assert!(matches!(
+        receipt.delivery,
+        DeliveryOutcome::Confirmed { .. }
+    ));
+    assert!(receipt.message_ref.is_none());
+    assert!(graph
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|body| body["type"] == "text"));
     let locator = Fixture::locator(&card, false);
     let activity = f.activity(&locator, "wamid.click");
     let route =
@@ -256,7 +278,7 @@ async fn native_whatsapp_retained_callback_dispatches_from_confirmed_card() {
 async fn native_whatsapp_lost_binding_ack_recovers_exact_authority_without_resend() {
     for mode in [4, 5] {
         let f = Fixture::new(false).await;
-        let (sender, graph) = sender(&f, mode);
+        let (sender, graph) = sender(&f, mode, true);
         let gate = RecordingGate::new(true);
         let trace = tracing::Span::none();
         let ctx = SendContext {

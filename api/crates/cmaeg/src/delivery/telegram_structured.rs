@@ -32,7 +32,7 @@ impl Sender {
         let Some(content) = &message.structured_content else {
             return (unsupported(), effects);
         };
-        if message.validate().is_err() {
+        if !self.relay.native_telegram_structured_replies || message.validate().is_err() {
             return (unsupported(), effects);
         }
         let Some(store) = &self.relay.interactions else {

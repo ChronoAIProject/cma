@@ -1,14 +1,17 @@
 use super::*;
 
 #[tokio::test]
-async fn native_whatsapp_control_discovery_requires_exact_owner_and_consumer_authority() {
+async fn native_whatsapp_control_discovery_requires_its_own_gate_and_exact_owner() {
     for named in [false, true] {
         let (mut app, graph) = fixture_for(named).await;
-        for (relay, consumers, expected) in [
-            (false, false, !named),
-            (true, false, !named),
-            (false, true, true),
+        for (native, relay, consumers, expected) in [
+            (false, false, false, false),
+            (false, true, true, false),
+            (true, false, false, !named),
+            (true, false, true, true),
+            (false, false, true, false),
         ] {
+            app.state.native_whatsapp_interactions_enabled = native;
             app.state.whatsapp_interactions_enabled = relay;
             app.state.consumer_interactions_enabled = consumers;
             let response = context(&app).await;
@@ -30,14 +33,16 @@ async fn native_whatsapp_control_discovery_requires_exact_owner_and_consumer_aut
 async fn native_whatsapp_media_control_discovery_requires_all_private_owner_gates() {
     for named in [false, true] {
         let (mut app, graph) = fixture_for(named).await;
-        for (media, controls, consumers, expected) in [
-            (true, true, true, true),
-            (false, true, true, false),
-            (true, false, true, false),
-            (true, true, false, !named),
+        for (media, controls, native, consumers, expected) in [
+            (true, true, true, true, true),
+            (false, true, true, true, false),
+            (true, false, true, true, false),
+            (true, true, false, true, false),
+            (true, true, true, false, !named),
         ] {
             app.state.native_whatsapp_outbound_media_enabled = media;
             app.state.native_whatsapp_media_controls_enabled = controls;
+            app.state.native_whatsapp_interactions_enabled = native;
             app.state.consumer_interactions_enabled = consumers;
             app.state.native_telegram_media_controls_enabled = true;
             app.state.native_discord_media_controls_enabled = true;

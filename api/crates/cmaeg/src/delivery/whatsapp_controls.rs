@@ -37,6 +37,7 @@ impl Sender {
         };
         let media = !message.native_attachments.is_empty();
         if message.reply_to.is_some()
+            || !self.relay.native_whatsapp_interactions_enabled()
             || (media
                 && (!self.relay.native_whatsapp_media_controls_enabled()
                     || !self.relay.native_whatsapp_outbound_media_enabled()))

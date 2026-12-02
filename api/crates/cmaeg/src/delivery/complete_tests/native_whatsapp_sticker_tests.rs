@@ -145,7 +145,7 @@ async fn native_whatsapp_sticker_unknown_upload_send_and_revocation_stop_the_bat
 }
 
 #[tokio::test]
-async fn sticker_requests_are_refused_before_discord_and_relay_transports() {
+async fn sticker_requests_are_refused_before_native_or_relay_transports_other_than_whatsapp() {
     let (mut sender, relay, channel, mut event) = setup();
     sender.relay = sender.relay.with_native_media(true);
     let mut message = message("Must not send".into());
@@ -174,6 +174,14 @@ async fn sticker_requests_are_refused_before_discord_and_relay_transports() {
         bot_id: "12345".into(),
         channel_id: "34567".into(),
         message_id: "45678".into(),
+        thread_id: None,
+    };
+    let (receipt, _) = sender.reply(&ctx, &event, &message).await;
+    assert!(matches!(receipt.delivery, DeliveryOutcome::Unsupported));
+    event.reply = ReplyAddress::Telegram {
+        bot_id: "12345".into(),
+        chat_id: "-42".into(),
+        message_id: "123".into(),
         thread_id: None,
     };
     let (receipt, _) = sender.reply(&ctx, &event, &message).await;

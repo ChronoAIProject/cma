@@ -17,7 +17,7 @@ fn media_message(mime: &str) -> OutboundMessage {
     message
 }
 fn media_sender(f: &Fixture, mode: usize) -> (Sender, Arc<Graph>) {
-    let (mut sender, graph) = sender(f, mode);
+    let (mut sender, graph) = sender(f, mode, true);
     sender.relay = sender
         .relay
         .with_native_whatsapp_outbound_media(true)
@@ -139,13 +139,14 @@ async fn native_whatsapp_media_controls_bind_one_header_and_replay_original_call
 
 #[tokio::test]
 async fn native_whatsapp_media_controls_refuse_unsupported_mixtures_and_gates_before_effects() {
-    for defect in (0..16).filter(|defect| *defect != 2) {
+    for defect in 0..16 {
         let f = Fixture::new(true).await;
         let (mut sender, graph) = media_sender(&f, 0);
         let mut message = media_message("image/png");
         match defect {
             0 => sender.relay = sender.relay.with_native_whatsapp_media_controls(false),
             1 => sender.relay = sender.relay.with_native_whatsapp_outbound_media(false),
+            2 => sender.relay = sender.relay.with_native_whatsapp_interactions(false),
             3 => sender.relay = sender.relay.with_consumer_interactions(false),
             4 => message.blocks = controls(true).blocks,
             5 => message.native_attachments.push(message.native_attachments[0].clone()),

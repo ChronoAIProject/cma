@@ -155,13 +155,11 @@ async fn received_reaction_independent_discovery_gate_and_retained_execution() {
             .payload
             .consumer
             .is_some());
-        if native == Native::Discord {
-            f.gate(false);
-            assert!(f.context().await.received_message.is_none());
-            assert!(!crate::mcp::catalog::view(&f.app.state)
-                .iter()
-                .any(|t| t.name == "setMessageReaction"));
-        }
+        f.gate(false);
+        assert!(f.context().await.received_message.is_none());
+        assert!(!crate::mcp::catalog::view(&f.app.state)
+            .iter()
+            .any(|t| t.name == "setMessageReaction"));
         assert_eq!(
             f.app
                 .state

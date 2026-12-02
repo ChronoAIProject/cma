@@ -24,13 +24,15 @@ fn issuance_is_destination_specific_and_legacy_whatsapp_stickers_are_unchanged()
     };
     for kind in ["voice", "animation", "sticker"] {
         let message = message(kind);
-        assert!(allowed(&telegram, &message));
-        assert!(!allowed(&ReplyAddress::None, &message));
-        assert_eq!(allowed(&whatsapp, &message), kind != "animation");
+        assert!(!allowed(false, &telegram, &message));
+        assert!(allowed(true, &telegram, &message));
+        assert!(!allowed(true, &ReplyAddress::None, &message));
+        assert_eq!(allowed(true, &whatsapp, &message), kind != "animation");
+        assert_eq!(allowed(false, &whatsapp, &message), kind == "sticker");
     }
     for kind in ["image", "file", "audio", "video"] {
-        assert!(allowed(&telegram, &message(kind)));
-        assert!(allowed(&whatsapp, &message(kind)));
+        assert!(allowed(false, &telegram, &message(kind)));
+        assert!(allowed(false, &whatsapp, &message(kind)));
     }
 }
 
@@ -48,7 +50,7 @@ fn native_presentations_do_not_acquire_control_or_album_authority() {
             json!([{"type":"buttons","id":"choose","options":[{"id":"ok","label":"OK"}]}]),
         )
         .unwrap();
-        assert!(!allowed(&telegram, &request));
+        assert!(!allowed(true, &telegram, &request));
         assert!(!crate::telegram::album_supported(
             &[request.native_attachments[0].kind; 2]
         ));
