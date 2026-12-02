@@ -22,7 +22,7 @@ pub(crate) struct MongoSandboxPhases<'a> {
     pub(in crate::store::sandbox_transactions) status: &'static str,
 }
 
-enum PhaseWrite<T> {
+pub(in crate::store::sandbox_transactions) enum PhaseWrite<T> {
     Known(Confirmed<T>),
     Unknown {
         session: Box<ClientSession>,
@@ -274,19 +274,7 @@ impl MongoSandboxPhases<'_> {
         })
     }
 
-    pub(in crate::store::sandbox_transactions) async fn write_phase_where(
-        &self,
-        ctx: &OperationContext,
-        session: &mut ClientSession,
-        predicate: Document,
-        mutation: Document,
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        self.write_phase_where_in_session(ctx, session, predicate, mutation)
-            .await
-            .map_err(domain_error)
-    }
-
-    async fn write_phase_where_in_session(
+    pub(in crate::store::sandbox_transactions) async fn write_phase_where_in_session(
         &self,
         ctx: &OperationContext,
         session: &mut ClientSession,
@@ -345,7 +333,7 @@ impl MongoSandboxPhases<'_> {
         .await
     }
 
-    async fn run_phase_write<T: Send>(
+    pub(in crate::store::sandbox_transactions) async fn run_phase_write<T: Send>(
         &self,
         ctx: &OperationContext,
         write: impl for<'tx> Fn(
