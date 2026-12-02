@@ -65,7 +65,7 @@ it('does not leak unknown phases or infer completed stages from an unknown phase
   expect(screen.getByText('Preparing your sandbox')).toBeInTheDocument();
   expect(screen.queryByText('unrecognized_wire_phase')).not.toBeInTheDocument();
   expect(screen.queryByText('Done')).not.toBeInTheDocument();
-  expect(screen.getByRole('status')).toHaveTextContent('Status updates interrupted');
+  expect(screen.getByText(/Status updates interrupted/)).toHaveAttribute('role', 'status');
   await act(async () => {});
 });
 
@@ -110,11 +110,13 @@ it('retains the last stage during an outage, recovers and aborts on unmount', as
   );
   await act(async () => {});
   await act(() => vi.advanceTimersByTimeAsync(1500));
-  expect(screen.getByRole('status')).toHaveTextContent('Status updates interrupted');
+  expect(screen.getByText(/Status updates interrupted/)).toHaveAttribute('role', 'status');
   expect(screen.getByText('Last confirmed stage')).toBeInTheDocument();
   expect(screen.queryByText(/private diagnostic/)).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(/Status updates interrupted/, { selector: ':not([aria-hidden="true"])' }),
+  ).not.toBeInTheDocument();
   expect(screen.getAllByText('Done')).toHaveLength(4);
   const signal = readSandbox.mock.calls.at(-1)?.[1].signal as AbortSignal;
   view.unmount();

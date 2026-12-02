@@ -7,7 +7,8 @@
   "required_problems": [
     "authentication_required",
     "response_not_found",
-    "invalid_output_cursor"
+    "invalid_output_cursor",
+    "response_unavailable"
   ],
   "documentation": {
     "section": "responses",

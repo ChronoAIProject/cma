@@ -5,7 +5,8 @@ use serde::Deserialize;
 use super::{paths, BodyKind, Corpus, ResponseFixture};
 
 use super::super::contract_operations::{
-    declared_openapi, exported_openapi, operations, Classification, Operation,
+    check_openapi_coverage, declared_openapi, exported_openapi, operations, Classification,
+    Operation,
 };
 
 #[derive(Deserialize)]
@@ -20,11 +21,8 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
     let document = serde_json::to_value(super::super::openapi::document()).unwrap();
     let entries = operations();
     let openapi = exported_openapi(&document);
-    assert_eq!(
-        openapi,
-        declared_openapi(entries),
-        "OpenAPI operation inventory differs"
-    );
+    check_openapi_coverage(&openapi, &declared_openapi(entries))
+        .unwrap_or_else(|error| panic!("{error}"));
     let path = super::directory().with_file_name("public-contract-inventory.json");
     let metadata: Metadata = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(metadata.version, 1);
@@ -44,19 +42,25 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
             );
         }
     }
-    assert_fixture_coverage(entries);
+    assert_fixture_coverage(entries, &document);
 }
 
-fn assert_fixture_coverage(entries: &BTreeMap<String, Operation>) {
+fn assert_fixture_coverage(entries: &BTreeMap<String, Operation>, document: &serde_json::Value) {
     let mut ids = BTreeSet::new();
     let mut covered: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut response_headers = BTreeSet::new();
     let mut protocol_failures: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut success = BTreeSet::new();
     for path in paths() {
         let corpus: Corpus = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(corpus.version, 1);
         for case in corpus.cases {
-            case.response.expected_headers();
+            let headers = case.response.expected_headers();
+            response_headers.extend(
+                headers.headers.into_iter().map(|(name, value)| {
+                    (case.operation.clone(), case.response.status, name, value)
+                }),
+            );
             assert!(ids.insert(case.id.clone()), "duplicate case {}", case.id);
             let entry = entries
                 .get(&case.operation)
@@ -127,6 +131,26 @@ fn assert_fixture_coverage(entries: &BTreeMap<String, Operation>) {
             .chain(entry.unreachable_protocol_failures.values())
         {
             assert_source(source);
+        }
+        for (status, headers) in &entry.required_response_headers {
+            let (method, path) = operation.split_once(' ').unwrap();
+            for (name, value) in headers {
+                let header = &document["paths"][path][method.to_ascii_lowercase()]["responses"]
+                    [status.to_string()]["headers"][name];
+                assert_eq!(
+                    header["schema"]["enum"],
+                    serde_json::json!([value]),
+                    "{operation} {status} {name}"
+                );
+                if !response_headers.contains(&(
+                    operation.clone(),
+                    *status,
+                    name.clone(),
+                    value.clone(),
+                )) {
+                    missing.push(format!("{operation}: {status} {name}={value}"));
+                }
+            }
         }
         for code in &entry.required_problems {
             assert!(

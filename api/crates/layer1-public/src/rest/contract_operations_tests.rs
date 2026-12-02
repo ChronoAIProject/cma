@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn rejects_a_missing_declaration_in_the_real_openapi_export() {
+    let document = serde_json::to_value(super::super::openapi::document()).unwrap();
+    let exported = exported_openapi(&document);
+    let mut declared = declared_openapi(operations());
+    check_openapi_coverage(&exported, &declared).unwrap();
+
+    let operation = "GET /api/v2/responses/{response_id}/output";
+    assert!(declared.remove(operation));
+    let error = check_openapi_coverage(&exported, &declared).unwrap_err();
+    assert!(error.contains(&format!("Missing declarations: [\"{operation}\"]")));
+}
+
+#[test]
 fn matches_the_shared_loader_examples() {
     let cases: Value = serde_json::from_str(include_str!(
         "../../tests/fixtures/contract-operation-loader-cases.json"

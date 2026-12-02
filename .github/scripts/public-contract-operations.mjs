@@ -12,6 +12,7 @@ const text = (value) => typeof value === "string";
 const stringList = (value) => Array.isArray(value) && value.every(text);
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const stringMap = (value) => object(value) && Object.values(value).every(text);
+const status = (value) => /^\+?\d+$/.test(value) && Number(value) <= 65535;
 const nullable = (check) => (value) => value === null || check(value);
 
 function fields(value, required, optional = {}) {
@@ -48,11 +49,13 @@ export function parseOperation(raw) {
       required_problems: stringList,
     },
     {
+      required_response_headers: (value) =>
+        object(value) && Object.entries(value).every(([code, headers]) => status(code) && stringMap(headers)),
       required_protocol_failures: stringList,
       opaque_protocol_failures: nullable(text),
       unsupported_success: nullable(text),
       non_problem_statuses: (value) =>
-        stringMap(value) && Object.keys(value).every((status) => /^\+?\d+$/.test(status) && Number(status) <= 65535),
+        stringMap(value) && Object.keys(value).every(status),
       unreachable_problems: stringMap,
       unreachable_protocol_failures: stringMap,
       documentation: nullable(documentation),

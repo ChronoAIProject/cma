@@ -46,6 +46,39 @@ function setupUnconfiguredSpend() {
 }
 
 describe('Platform Settings SpendField accessibility validation', () => {
+  it('validates an edited Platform period cap before Save and clears the error without writing', async () => {
+    const { client, user } = setupUnconfiguredSpend();
+    render(<PlatformSettings client={client} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Edit Platform period' }));
+    await user.click(screen.getByRole('button', { name: 'Configure platform period' }));
+
+    const cap = screen.getByLabelText(platformAmounts.period_cap);
+    const warning = screen.getByLabelText(platformAmounts.warning_percent);
+    const save = screen.getByRole('button', { name: 'Save settings' });
+    await user.type(cap, '-1');
+    expect(cap).toHaveAttribute('aria-invalid', 'true');
+    expect(cap).toHaveAccessibleDescription(/^Enter a whole number from 1 to /);
+    expect(save).toBeDisabled();
+
+    await user.tab();
+    expect(warning).toHaveFocus();
+    expect(warning).toHaveAttribute('aria-invalid', 'false');
+    expect(cap).toHaveAttribute('aria-invalid', 'true');
+    expect(cap).toHaveAccessibleDescription(/^Enter a whole number from 1 to /);
+    expect(save).toBeDisabled();
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+
+    await user.clear(cap);
+    await user.type(cap, '10000');
+    await user.tab();
+    expect(cap).toHaveAttribute('aria-invalid', 'false');
+    expect(cap).not.toHaveAccessibleDescription();
+    expect(save).toBeEnabled();
+    expect(screen.getByText('Revision 4')).toBeInTheDocument();
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+  });
+
   it('marks all seven Platform period fields aria-invalid with accessible errors when submitted empty and clears them when filled', async () => {
     const { client, user } = setupUnconfiguredSpend();
     render(<PlatformSettings client={client} />);

@@ -20,6 +20,8 @@ pub(super) struct Operation {
     pub source: String,
     pub required_problems: BTreeSet<String>,
     #[serde(default)]
+    pub required_response_headers: BTreeMap<u16, BTreeMap<String, String>>,
+    #[serde(default)]
     pub required_protocol_failures: BTreeSet<String>,
     pub opaque_protocol_failures: Option<String>,
     pub unsupported_success: Option<String>,
@@ -209,6 +211,20 @@ pub(super) fn declared_openapi(operations: &Operations) -> BTreeSet<String> {
         .filter(|(_, entry)| entry.classification == Classification::Openapi)
         .map(|(key, _)| key.clone())
         .collect()
+}
+
+pub(super) fn check_openapi_coverage(
+    exported: &BTreeSet<String>,
+    declared: &BTreeSet<String>,
+) -> Result<(), String> {
+    if exported == declared {
+        return Ok(());
+    }
+    let missing: Vec<_> = exported.difference(declared).collect();
+    let extra: Vec<_> = declared.difference(exported).collect();
+    Err(format!(
+        "OpenAPI operation inventory differs. Missing declarations: {missing:?}. Unexported declarations: {extra:?}"
+    ))
 }
 
 #[cfg(test)]

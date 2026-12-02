@@ -4,6 +4,11 @@
   "path": "/api/v1/agents",
   "classification": "openapi",
   "source": "api/crates/layer1-public/src/rest/agents.rs# Typed lifecycle migration handlers preserve authenticated admission and owner-visible recovery.",
+  "required_response_headers": {
+    "503": {
+      "cma-create-attempt": "not-admitted-v1"
+    }
+  },
   "required_problems": [
     "connection_required",
     "forbidden",
@@ -19,7 +24,8 @@
     "task_template_message_mismatch",
     "task_template_message_too_large",
     "task_template_version_unsupported",
-    "sandbox_limit_reached"
+    "sandbox_limit_reached",
+    "store_failed"
   ],
   "documentation": {
     "section": "agents",

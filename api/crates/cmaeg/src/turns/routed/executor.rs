@@ -31,6 +31,7 @@ pub struct RoutedTargetExecutor {
     worker: String,
     failure_text: String,
     acknowledgement_text: String,
+    preparation_acknowledgement: bool,
     retained_recovery: Option<RetainedRecovery>,
     pub(super) frame_limit: usize,
     pub(super) renew_interval: Duration,
@@ -55,6 +56,7 @@ impl RoutedTargetExecutor {
             worker: format!("routed-{}", uuid::Uuid::new_v4()),
             failure_text: config.failure_text.clone(),
             acknowledgement_text: config.ack_text.clone(),
+            preparation_acknowledgement: false,
             retained_recovery: None,
             frame_limit: MAX_FRAMES,
             renew_interval,
@@ -63,6 +65,11 @@ impl RoutedTargetExecutor {
     }
     pub(crate) fn with_legacy_recovery_pacing(mut self) -> Self {
         self.retained_recovery = Some(RetainedRecovery::new());
+        self
+    }
+
+    pub(crate) fn with_preparation_acknowledgement(mut self, enabled: bool) -> Self {
+        self.preparation_acknowledgement = enabled;
         self
     }
 
@@ -78,6 +85,7 @@ impl RoutedTargetExecutor {
             .with_readiness_acknowledgement(
                 self.delivery.coordinator.clone(),
                 &self.acknowledgement_text,
+                self.preparation_acknowledgement,
             );
         let journal = dispatcher.journal();
         let outcome = dispatcher
