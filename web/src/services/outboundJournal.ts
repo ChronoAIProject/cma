@@ -88,12 +88,16 @@ export function useOutboundJournal(owner: string, recordId: string) {
       update({ saved: { intent } });
       return true;
     } catch {
-      update({
-        saved: {
-          ...saved,
-          error:
-            'The message could not be saved. Restore browser session storage before continuing.',
-        },
+      setScope((current) => {
+        if (current.key !== key) return current;
+        return {
+          ...current,
+          saved: {
+            ...current.saved,
+            error:
+              'The message could not be saved. Restore browser session storage before continuing.',
+          },
+        };
       });
       return false;
     }

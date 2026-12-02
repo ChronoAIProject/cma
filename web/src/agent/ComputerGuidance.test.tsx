@@ -136,7 +136,7 @@ function fixture(
 it('explains policy-disabled Screen, offers keyboard help and returns to the usable composer without writes', async () => {
   const f = fixture();
   const view = render(<f.View />);
-  expect(await screen.findByText(restriction, { selector: '.agent-computer *' })).toBeVisible();
+  expect(await screen.findByText(restriction)).toBeVisible();
   const tab = within(screen.getByRole('tabpanel'));
   expect(tab.getByText('Live screen is not enabled')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
@@ -160,7 +160,7 @@ it('explains policy-disabled Screen, offers keyboard help and returns to the usa
 it('keeps Screen and Files explanations separate when switching tabs', async () => {
   const f = fixture();
   render(<f.View />);
-  await screen.findByText(restriction, { selector: '.agent-computer *' });
+  await screen.findByText(restriction);
   fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
   const tab = within(screen.getByRole('tabpanel'));
   expect(tab.getByText('File browsing is not available for this environment.')).toBeVisible();
@@ -179,7 +179,7 @@ it.each([
 ])('matches input admission when response controls are unbound: %j', async (state) => {
   const f = fixture({ ...state, controlsUnavailable: true });
   render(<f.View />);
-  await screen.findByText(restriction, { selector: '.agent-computer *' });
+  await screen.findByText(restriction);
   const back = screen.queryByRole('button', { name: 'Back to conversation' });
   if (state.available) expect(back).toBeVisible();
   else expect(back).toBeNull();
@@ -192,8 +192,9 @@ it.each(['pending', 'failed', 'wrong-owner'] as const)(
   async (policyRead) => {
     const f = fixture({ policyRead });
     render(<f.View />);
-    await screen.findByText('Live screen is not enabled', { selector: '.agent-computer *' });
-    expect(screen.queryByText(restriction, { selector: '.agent-computer *' })).toBeNull();
+    const tab = within(screen.getByRole('tabpanel'));
+    expect(await tab.findByText('Live screen is not enabled')).toBeVisible();
+    expect(tab.queryByText(restriction)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
     expect(f.configure).not.toHaveBeenCalled();
@@ -204,7 +205,7 @@ it('retains explicit enablement only for the current permitted runtime', async (
   const f = fixture({ policy: true });
   render(<f.View />);
   const enable = await screen.findByRole('button', { name: 'Enable browser' });
-  expect(screen.queryByText(restriction, { selector: '.agent-computer *' })).toBeNull();
+  expect(screen.queryByText(restriction)).toBeNull();
   expect(f.configure).not.toHaveBeenCalled();
   fireEvent.click(enable);
   await waitFor(() => expect(f.configure).toHaveBeenCalledOnce());
@@ -222,9 +223,10 @@ it.each([{ shared: true }, { incarnation: null }])(
   async (options) => {
     const f = fixture({ ...options, policy: true });
     render(<f.View />);
-    await screen.findByText('Live screen is not enabled', { selector: '.agent-computer *' });
+    const tab = within(screen.getByRole('tabpanel'));
+    expect(await tab.findByText('Live screen is not enabled')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
-    expect(screen.queryByText(restriction, { selector: '.agent-computer *' })).toBeNull();
+    expect(tab.queryByText(restriction)).toBeNull();
     expect(f.configure).not.toHaveBeenCalled();
   },
 );
@@ -266,19 +268,18 @@ it.each(['temporarily_unavailable', 'forbidden'] as const)(
   async (state) => {
     const f = fixture({ state });
     render(<f.View />);
-    const retry = await screen.findByRole('button', { name: 'Try again' });
+    const tab = within(screen.getByRole('tabpanel'));
+    const retry = await tab.findByRole('button', { name: 'Try again' });
     if (state === 'temporarily_unavailable') {
-      const status = within(screen.getByRole('tabpanel')).getByRole('status');
-      expect(within(status).getByText('Live screen is temporarily unavailable.')).toBeVisible();
-      expect(status).toContainElement(retry);
+      const notice = tab.getByText('Live screen is temporarily unavailable.');
+      expect(notice).toBeVisible();
+      expect(retry.closest('.agent-computer__guidance')).toContainElement(notice);
       expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
     }
     fireEvent.click(retry);
     await waitFor(() => expect(f.environment).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText(restriction, { selector: '.agent-computer *' })).toBeNull();
-    expect(
-      screen.queryByText('Live screen is not enabled', { selector: '.agent-computer *' }),
-    ).toBeNull();
+    expect(tab.queryByText(restriction)).toBeNull();
+    expect(tab.queryByText('Live screen is not enabled')).toBeNull();
     expect(f.configure).not.toHaveBeenCalled();
   },
 );
@@ -287,7 +288,7 @@ it('keeps preparation separate and does not advertise disabled capability action
   const f = fixture({ preparing: true });
   render(<f.View />);
   expect(screen.getByText('Preparing your environment.')).toBeVisible();
-  expect(screen.queryByText(restriction, { selector: '.agent-computer *' })).toBeNull();
+  expect(screen.queryByText(restriction)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
   expect(f.environment).not.toHaveBeenCalled();

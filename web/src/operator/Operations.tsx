@@ -3,7 +3,7 @@ import { useOperationsTab } from './useOperationsTab';
 import { PageHeader } from '../ui/PageHeader';
 import { focusLostToDocument } from '../ui/focus';
 import { focusElement } from '../ui/focus/focusElement';
-import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
+import { Tab, TabList, TabPanel, Tabs, resolveTabSelection } from '../ui/Tabs';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Capability } from '../auth/types';
 import type { OperatorClient } from './client';
@@ -25,6 +25,7 @@ import {
 import './Operations.css';
 
 export { canOpenOperations } from './capabilities';
+const operationsTabOrder = operatorViews.map((view) => view.id);
 
 export function Operations({
   client,
@@ -40,7 +41,12 @@ export function Operations({
   const authority = useContext(QueryIdentity);
   const available = operatorViews.filter((view) => capabilities.includes(view.capability));
   const [selected, setSelected] = useOperationsTab();
-  const selectedView = available.find((view) => view.id === selected) ?? available[0];
+  const activeTab = resolveTabSelection(
+    selected,
+    available.map((view) => view.id),
+    operationsTabOrder,
+  );
+  const selectedView = available.find((view) => view.id === activeTab);
   const id = useId();
   const tabButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusedConfigurationControl = useRef<HTMLElement | null>(null);
@@ -84,7 +90,7 @@ export function Operations({
             headingId={`${id}-heading`}
           />
         </div>
-        <Tabs selected={selectedView.id} onSelect={setSelected}>
+        <Tabs selected={selected} onSelect={setSelected} order={operationsTabOrder}>
           <TabList className="operator-tabs" label="Operations views">
             {available.map((view) => (
               <Tab

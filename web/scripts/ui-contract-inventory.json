@@ -537,6 +537,44 @@
           "cases": "viewport-in-color"
         }
       ]
+    },
+    {
+      "id": "session-sign-in-history-5434",
+      "issue": 5434,
+      "source": "src/auth/nyxid.ts",
+      "primitive": "state",
+      "status": "migrated",
+      "checks": ["state"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/account-session-continuity.check.ts",
+          "title": "LOCAL renewed browser session followed by revocation",
+          "cases": "viewport-in-color"
+        },
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/account-session-continuity.check.ts",
+          "title": "LOCAL renewed browser session followed by logout race",
+          "cases": "viewport-in-color"
+        }
+      ]
+    },
+    {
+      "id": "document-history-handoff-5434",
+      "issue": 5434,
+      "source": "src/routing/historyDocument.ts",
+      "primitive": "state",
+      "status": "migrated",
+      "checks": ["state"],
+      "browser": [
+        {
+          "config": "e2e/ui-primitives.config.ts",
+          "spec": "e2e/documents-unsaved.check.ts",
+          "title": "LOCAL unsaved Back restores an older entry without the app history marker",
+          "cases": "viewport-in-color"
+        }
+      ]
     }
   ],
   "exceptions": [

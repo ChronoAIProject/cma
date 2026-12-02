@@ -26,6 +26,7 @@ export default defineConfig({
     'task-templates.check.ts',
     'public-journeys.check.ts',
     'trigger-publisher-fields.check.ts',
+    'trigger-mobile-picker.check.ts',
     'trigger-source-review.check.ts',
     'home-simplification.check.ts',
     'preparation-simplification.check.ts',

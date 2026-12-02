@@ -118,6 +118,24 @@ it('preserves the active intent on archive storage failure', () => {
   expect(loadOutboundIntent(activeKey).intent).toEqual(intent);
 });
 
+it('retains the newly admitted request when the next write fails before a render', () => {
+  const { result, unmount } = setup();
+  const admitted = { ...intent, draft: { ...intent.draft, key: 'admitted-key' } };
+  act(() => {
+    const retain = result.current.retain;
+    expect(retain(admitted)).toBe(true);
+    vi.spyOn(sessionStorage, 'setItem').mockImplementationOnce(() => {
+      throw new Error('full');
+    });
+    expect(retain({ ...admitted, uncertain: false })).toBe(false);
+  });
+  expect(result.current.intent).toEqual(admitted);
+  expect(result.current.error).toContain('could not be saved');
+  unmount();
+  const reopened = renderHook(() => useOutboundJournal('alice', 'record'));
+  expect(reopened.result.current.intent).toEqual(admitted);
+});
+
 it('recovers an interrupted archive without losing or replacing either intent', () => {
   const mounted = setup();
   const remove = vi.spyOn(sessionStorage, 'removeItem').mockImplementation(() => {

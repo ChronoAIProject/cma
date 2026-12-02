@@ -12,6 +12,7 @@ for (const width of [390, 1600]) {
     test(`Navigation preferences survive reload at ${width}px in ${theme}`, async ({
       page,
       baseURL,
+      context,
     }) => {
       const boundary = new LocalStartup();
       await boundary.route(page, baseURL!);
@@ -35,6 +36,22 @@ for (const width of [390, 1600]) {
       await chooseStatus(page, sidebar, 'Agent status filter', 'Working');
       const environments = sidebar.getByRole('button', { name: 'Environments', exact: true });
       await environments.press('Enter');
+      const otherTab = await context.newPage();
+      try {
+        const writer = new URL('/preference-writer', baseURL).href;
+        await otherTab.route(writer, (route) => route.fulfill({ body: 'Preference writer' }));
+        await otherTab.goto(writer);
+        const key = 'cma:tree:local-owner:collapsed';
+        await otherTab.evaluate((name) => localStorage.setItem(name, '["group:live"]'), key);
+        await expect(
+          sidebar.getByRole('button', { name: 'Expand Live sandboxes', exact: true }),
+        ).toBeVisible();
+      } finally {
+        await otherTab.close();
+      }
+      await sidebar
+        .getByRole('button', { name: 'Expand Live sandboxes', exact: true })
+        .press('Enter');
       await sidebar
         .getByRole('button', { name: 'Collapse Live sandboxes', exact: true })
         .press('Enter');

@@ -23,13 +23,6 @@ export const test = base.extend<{ appearance: Appearance; capture: Capture }>({
     await page.route('**/*', (route) =>
       new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort(),
     );
-    // Keep the development-only toolbar out of captures and away from mobile controls.
-    await page.route(`${baseURL}/src/data/QueryDevtools.tsx`, (route) =>
-      route.fulfill({
-        contentType: 'application/javascript',
-        body: 'export default function QueryDevtools() { return null; }',
-      }),
-    );
     await page.clock.setFixedTime(new Date('2026-10-29T10:00:00Z'));
     await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), colorScheme);
     await provide(colorScheme);

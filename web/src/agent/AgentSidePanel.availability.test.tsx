@@ -44,7 +44,7 @@ it('explains an unavailable live screen without claiming the Agent is paused or 
   await act(async () => {});
   expect(
     currentTab().getByText(
-      /No live screen is available right now.*You can continue reading this conversation/,
+      'No live screen is available right now. You can continue reading this conversation.',
     ),
   ).toBeVisible();
   expect(currentTab().queryByText(/paused/i)).toBeNull();
@@ -225,15 +225,11 @@ it.each(['loading', 'failed', 'missing-detail', 'unsupported'] as const)(
     await act(async () => {});
     if (mode === 'unsupported')
       expect(
-        screen.getByText('Live screen is not supported by this environment.', {
-          selector: '.agent-computer *',
-        }),
+        currentTab().getByText('Live screen is not supported by this environment.'),
       ).toBeVisible();
     else {
       expect(
-        screen.queryByText('Live screen is not supported by this environment.', {
-          selector: '.agent-computer *',
-        }),
+        screen.queryByText('Live screen is not supported by this environment.'),
       ).not.toBeInTheDocument();
       expect(
         currentTab().getByText(
@@ -302,9 +298,7 @@ it('recovers all views on the existing visible 30-second refresh without enablin
   view.rerender(panel(client));
   await act(async () => {});
   expect(fileClient.list).toHaveBeenCalledTimes(1);
-  expect(
-    screen.queryByText('We couldn’t check file availability.', { selector: '.agent-computer *' }),
-  ).not.toBeInTheDocument();
+  expect(currentTab().queryByText('We couldn’t check file availability.')).not.toBeInTheDocument();
   view.rerender(panel(client, 'details'));
   view.rerender(panel(client));
   expect(fileClient.list).toHaveBeenCalledTimes(1);

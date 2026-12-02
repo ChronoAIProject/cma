@@ -41,6 +41,15 @@ export function useAgentModels(
       queryKey,
       enabled,
       queryFn,
+      placeholderData: (previous, previousQuery) => {
+        // A busy transition changes the observation key, but its confirmed
+        // labels still belong to this same authorized model catalogue.
+        const previousKey = previousQuery?.queryKey;
+        return previousKey?.length === queryKey.length &&
+          queryKey.slice(0, -1).every((part, index) => previousKey[index] === part)
+          ? previous
+          : undefined;
+      },
       gcTime: 0,
       retry: false,
       refetchOnWindowFocus: false,

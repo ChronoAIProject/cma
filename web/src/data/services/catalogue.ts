@@ -108,6 +108,7 @@ export function useServiceCatalogue<T>(
   return {
     value: inScope && denial === undefined ? retained.value : undefined,
     withdrawn: !ready || denial !== undefined,
+    refused: denial !== undefined,
     valueRevision: retained.valueRevision,
     error: inScope ? retained.failure?.cause.message : undefined,
     errorRevision: retained.errorRevision,
