@@ -34,6 +34,18 @@ mod b4_mongo_contracts {
     ) {
         worker_fixture::run(false, true).await;
     }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn expired_rollback_anchor_without_permit_parks_the_stopped_target() {
+        worker_fixture::run_expired_anchor(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn expired_rollback_anchor_with_unapplied_permit_parks_the_stopped_target() {
+        worker_fixture::run_expired_anchor(true).await;
+    }
 }
 
 const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

@@ -29,6 +29,9 @@ use std::time::Duration;
 #[path = "runtime_update_provider_tests.rs"]
 mod provider;
 use provider::UpdateRuntime;
+#[path = "runtime_update_rollback_tests.rs"]
+mod rollback;
+pub(super) use rollback::run_expired_anchor;
 
 struct UpdateEffects(NativeImageUpdate);
 
@@ -384,8 +387,18 @@ async fn verify_pause_and_revive_on_updated_image(
         paused.retained_runtime_binding().unwrap().runtime_version,
         TARGET
     );
+    verify_same_image_revive(worker, store, custody, &paused, original, TARGET).await;
+}
 
-    let revive = store.admit_updated_sandbox_revive_fixture(&paused).await;
+async fn verify_same_image_revive(
+    worker: &SandboxWorker,
+    store: &MongoSandboxStore,
+    custody: &Arc<MongoSandboxCredentialStore>,
+    paused: &Sandbox,
+    original: &Agent,
+    image: &str,
+) {
+    let revive = store.admit_updated_sandbox_revive_fixture(paused).await;
     let reply = worker
         .execute_retained_revive(store, &revive, None, custody)
         .await
@@ -402,12 +415,12 @@ async fn verify_pause_and_revive_on_updated_image(
             .unwrap(),
         Confirmed::Applied(()),
     );
-    let active_again = store.get_sandbox(&active.id).await.unwrap().unwrap();
+    let active_again = store.get_sandbox(&paused.id).await.unwrap().unwrap();
     assert_eq!(active_again.status, SandboxStatus::Active);
-    assert_eq!(active_again.lifecycle.home, active.lifecycle.home);
+    assert_eq!(active_again.lifecycle.home, paused.lifecycle.home);
     assert_eq!(
         active_again.runtime.as_ref().unwrap().runtime_version,
-        TARGET
+        image
     );
     let agent = store.get_agent(&original.id).await.unwrap().unwrap();
     assert_eq!(agent.status, AgentStatus::Ready);

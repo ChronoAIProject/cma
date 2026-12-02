@@ -11,7 +11,7 @@ use layer3_adapter::{
     RuntimeStartupPolicyObservation, RuntimeStatus, RuntimeTransitionAction,
     RuntimeTransitionPermit, SandboxAdapter, SandboxSpec,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -35,6 +35,10 @@ pub(super) struct UpdateRuntime {
     lose_upgrade: AtomicBool,
     lose_batch: AtomicBool,
     pub(super) refuse_status: AtomicBool,
+    pub(super) allow_fence: AtomicBool,
+    pub(super) hold_resume_permit: AtomicBool,
+    pub(super) hold_upgrade: AtomicBool,
+    pub(super) hold_target_absence: AtomicBool,
     cursor_change: Mutex<Option<(Arc<MongoSandboxStore>, Agent)>>,
 }
 
@@ -45,6 +49,8 @@ struct RuntimeState {
     image: String,
     suspend_keys: BTreeMap<u64, String>,
     upgrade_key: Option<String>,
+    fenced_launches: BTreeSet<String>,
+    park_key: Option<String>,
     batch: Option<RestoreAndReopenBatchReceipt>,
     batch_attempts: usize,
     batch_executions: usize,
@@ -78,6 +84,8 @@ impl UpdateRuntime {
                 image: runtime.runtime_version.clone(),
                 suspend_keys: BTreeMap::new(),
                 upgrade_key: None,
+                fenced_launches: BTreeSet::new(),
+                park_key: None,
                 batch: None,
                 batch_attempts: 0,
                 batch_executions: 0,
@@ -86,6 +94,10 @@ impl UpdateRuntime {
             lose_upgrade: AtomicBool::new(lose_transitions),
             lose_batch: AtomicBool::new(true),
             refuse_status: AtomicBool::new(false),
+            allow_fence: AtomicBool::new(false),
+            hold_resume_permit: AtomicBool::new(false),
+            hold_upgrade: AtomicBool::new(false),
+            hold_target_absence: AtomicBool::new(false),
             cursor_change: Mutex::new(None),
         }
     }
@@ -106,6 +118,15 @@ impl UpdateRuntime {
 
     pub(super) fn move_cursor_on_reply(&self, store: Arc<MongoSandboxStore>, agent: Agent) {
         *self.cursor_change.lock().unwrap() = Some((store, agent));
+    }
+
+    pub(super) fn closure(&self) -> (BTreeSet<String>, Option<String>) {
+        let state = self.state.lock().unwrap();
+        (state.fenced_launches.clone(), state.park_key.clone())
+    }
+
+    pub(super) fn accept_next_batch_reply(&self) {
+        self.lose_batch.store(false, Ordering::SeqCst);
     }
 
     fn verify_home(&self, request: &RuntimeAdoptionRequest) {
@@ -164,7 +185,14 @@ impl SandboxAdapter for UpdateRuntime {
     ) -> Result<RuntimeTransitionPermit> {
         self.verify_home(request);
         let state = self.state.lock().unwrap();
-        assert_eq!(request.generation, state.generation);
+        if request.generation != state.generation
+            || (action == RuntimeTransitionAction::Resume
+                && self.hold_resume_permit.load(Ordering::SeqCst))
+        {
+            return Err(AdapterError::Unavailable(
+                "fixture cannot read a permit for this generation".into(),
+            ));
+        }
         let version = if state.suspended { "2" } else { "1" };
         Ok(RuntimeTransitionPermit {
             runtime: self.handle.clone(),
@@ -230,7 +258,12 @@ impl SandboxAdapter for UpdateRuntime {
     async fn verify_suspended_runtime(&self, request: &RuntimeAdoptionRequest) -> Result<()> {
         self.verify_home(request);
         let state = self.state.lock().unwrap();
-        if !state.suspended || state.generation != request.generation {
+        if !state.suspended
+            || state.generation != request.generation
+            || request.expected_image.as_deref() != Some(state.image.as_str())
+            || (state.image == super::super::TARGET
+                && self.hold_target_absence.load(Ordering::SeqCst))
+        {
             return Err(AdapterError::Unavailable(
                 "fixture compute is still running".into(),
             ));
@@ -241,12 +274,23 @@ impl SandboxAdapter for UpdateRuntime {
     async fn fence_runtime_transition(
         &self,
         request: &RuntimeAdoptionRequest,
-        _: &RuntimeTransitionPermit,
+        permit: &RuntimeTransitionPermit,
     ) -> Result<()> {
         self.verify_home(request);
-        Err(AdapterError::Unavailable(
-            "fixture awaits provider finality".into(),
-        ))
+        if !self.allow_fence.load(Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "fixture awaits provider finality".into(),
+            ));
+        }
+        assert_eq!(permit.runtime, self.handle);
+        assert_eq!(permit.generation, request.generation);
+        assert_eq!(permit.action, RuntimeTransitionAction::Resume);
+        self.state
+            .lock()
+            .unwrap()
+            .fenced_launches
+            .insert(permit.operation_id.clone());
+        Ok(())
     }
 
     fn retained_startup_policy(&self) -> Option<&dyn RetainedStartupPolicyControl> {
@@ -366,6 +410,12 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
         );
         assert_eq!(admission.predecessor.uid, self.controller);
         let mut state = self.state.lock().unwrap();
+        assert!(!state.fenced_launches.contains(admission.operation_id));
+        if self.hold_upgrade.load(Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "fixture did not apply the admitted launch".into(),
+            ));
+        }
         if let Some(key) = &state.upgrade_key {
             assert_eq!(key, admission.operation_id);
             assert_eq!(state.generation, successor.generation);
@@ -384,6 +434,24 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
             ));
         }
         Ok(self.handle.clone())
+    }
+
+    async fn park_retained_runtime_policy(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        admission: &RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<()> {
+        let predecessor = self.inspect_retained_startup_policy(request).await?;
+        assert_eq!(&predecessor, admission.predecessor);
+        let mut state = self.state.lock().unwrap();
+        assert!(state.suspended);
+        assert!(state.park_key.is_none());
+        assert_eq!(admission.successor_generation, state.generation + 1);
+        assert_ne!(admission.target_image, state.image);
+        state.generation = admission.successor_generation;
+        state.image = admission.target_image.into();
+        state.park_key = Some(admission.operation_id.into());
+        Ok(())
     }
 
     async fn verify_retained_startup_policy(
