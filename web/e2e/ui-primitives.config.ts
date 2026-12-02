@@ -31,7 +31,7 @@ export default defineConfig({
   retries: 0,
   forbidOnly: true,
   timeout: 30_000,
-  reporter: 'list',
+  reporter: [['list'], ['./ui-primitive-contract-reporter.mjs']],
   outputDir:
     process.env.CMA_UI_PRIMITIVES_EVIDENCE_DIR ?? mkdtempSync(join(tmpdir(), 'cma-ui-primitives-')),
   webServer: {
