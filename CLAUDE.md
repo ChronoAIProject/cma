@@ -565,15 +565,16 @@ Full procedure in private maintainer guidance.
 
 ## 7. Frontend design authority
 
-The shared tokens and components in `web/src/styles` and `web/src/ui` are the **single source of truth** for frontend design and style. Use them for colours, spacing, typography, component patterns, and interactions.
+The shared tokens and components in `web/src/styles` and `web/src/ui` are the **single source of truth** for frontend design and style. Use them for colours, spacing, typography, component patterns, and interactions. Preserve shared control props and styling when changing their implementation.
 
-- Route application data reads through domain hooks in `web/src/data/`. The data layer uses the existing API client and owns query keys, caching, cancellation, retries, and polling.
-- Keep cross-component client state and browser storage access in `web/src/state/`. Component-local state belongs with its component.
-- Use interactive controls from `web/src/ui/`. Keep React Aria Components imports inside that layer and preserve the shared controls' props and styling.
+- Route application data reads through domain hooks in `web/src/data/`. This layer uses the existing API client and owns query keys, authority, caching, cancellation, retries, and polling. Keep TanStack Query imports inside it, with the root provider and test wiring exceptions named in ESLint.
+- Keep shared client state and browser storage access in `web/src/state/`. Import Zustand there. Keep component-local state with its component and keep shareable view state in the route.
+- Use interactive controls from `web/src/ui/`. Keep React Aria Components and the live announcer inside that layer. Use the shared action, focus recovery, and field contracts where the applicable lint rules cover the surface.
+- Use the shared native `Form` and `FormField` contracts for migrated forms. Use React Hook Form in the form owners named in ESLint and the shared adapters in `web/src/ui/forms/`. Use structured validation to attach field or indexed errors and preserve the API-client parser as the submission boundary. Follow the migrated Trigger form for multi-step validation and draft recovery.
 
-Apply these rules to new work and to surfaces as they migrate. Keep component contracts and their tests aligned with deliberate design changes.
+Keep Agent streaming, journal storage, replay, and recovery with `web/src/agent/controller.ts` and `web/src/agent/transport/`. The frontend migration connects that transport to the query cache through its bridge. Raw network and storage access required by the transport belongs to that transport.
 
-Keep Agent streaming, journal storage, replay, and recovery in `web/src/agent/controller.ts` and `web/src/agent/transport/`, and limit the migration of those paths to the query-cache bridge.
+Apply these rules to new work and to surfaces as they migrate. ESLint defines covered paths and exceptions. The migration count checks guard against increases in existing per-directory usage. Keep component contracts and their tests aligned with deliberate design changes.
 
 ---
 

@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { useDeleteChannel } from '../data/services/channels/delete';
 import { can, type Denied, type ServiceSession } from './client';
 import { ChannelEditor, DeleteChannel, type Channel } from './ChannelEditor';
 import { ChannelMap } from './ChannelMap';
@@ -38,6 +39,7 @@ export function AddressedChannel({
   readonly onDeleted: () => void;
 }) {
   const inspectorId = useId();
+  const deletion = useDeleteChannel(session);
   const [inspecting, setInspecting] = useState(false);
   const [sendAvailable, setSendAvailable] = useState(false);
   const [inspectorSection, setInspectorSection] = useState<'overview' | 'activity'>('overview');
@@ -168,6 +170,7 @@ export function AddressedChannel({
             <DeleteChannel
               allowed={deletable}
               channel={current}
+              deletion={deletion}
               denied={denied}
               onDone={onDeleted}
             />

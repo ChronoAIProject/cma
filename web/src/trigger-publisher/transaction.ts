@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
-import { CommandKeys, type CommandOptions } from '../api/client';
+import type { CommandOptions } from '../api/client';
+import { useCommand } from '../data/command';
+import { useResourceAuthority } from '../data/resourceQuery';
 
 export interface PublisherFailure {
   readonly message: string;
@@ -42,55 +44,74 @@ export function publisherFailure(error: unknown): PublisherFailure {
   };
 }
 
+type PublisherOperation<Result> = (options: CommandOptions) => Promise<Result>;
+
 /** The retained closure pins both the original payload and every key in a multi-step command. */
 export function usePublisherCommand<Result>(
   onSuccess: (result: Result) => void,
   onFailure?: (failure: PublisherFailure) => void,
 ) {
-  const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<PublisherFailure>();
-  const active = useRef<AbortController | undefined>(undefined);
-  const retained = useRef<((options: CommandOptions) => Promise<Result>) | undefined>(undefined);
-  const keys = useRef(new CommandKeys());
-  useEffect(() => () => active.current?.abort(), []);
-  const submit = async (operation: (options: CommandOptions) => Promise<Result>) => {
-    if (active.current !== undefined) return;
-    retained.current ??= operation;
-    const request = new AbortController();
-    active.current = request;
-    setPending(true);
-    setFailure(undefined);
-    try {
-      const result = await retained.current({
-        idempotencyKey: keys.current.for('command'),
-        signal: request.signal,
-      });
-      if (request.signal.aborted) return;
+  const { subject, epoch, enabled } = useResourceAuthority();
+  const scope = useMemo(() => ({ subject, epoch }), [subject, epoch]);
+  const committed = useRef<typeof scope | undefined>(undefined);
+  const retained = useRef<{ operation: PublisherOperation<Result>; key: string } | undefined>(
+    undefined,
+  );
+  const active = useRef(false);
+  const [state, setState] = useState<{
+    scope: typeof scope;
+    pending: boolean;
+    failure?: PublisherFailure;
+  }>();
+  const command = useCommand<PublisherOperation<Result>, Result>({
+    send: (operation, context) => operation(context),
+  });
+
+  useLayoutEffect(() => {
+    committed.current = scope;
+    return () => {
+      committed.current = undefined;
       retained.current = undefined;
-      keys.current.settle('command');
-      onSuccess(result);
+      active.current = false;
+    };
+  }, [scope]);
+
+  const submit = async (operation: PublisherOperation<Result>) => {
+    if (!enabled || active.current || committed.current !== scope) return;
+    const intent = (retained.current ??= { operation, key: crypto.randomUUID() });
+    active.current = true;
+    setState({ scope, pending: true });
+    let result: Result;
+    try {
+      result = await command.run(intent.operation, intent.key);
     } catch (error) {
-      if (request.signal.aborted) return;
-      const next = publisherFailure(error);
-      setFailure(next);
-      onFailure?.(next);
-      if (!next.uncertain) {
-        retained.current = undefined;
-        keys.current.settle('command');
-      }
-    } finally {
-      active.current = undefined;
-      if (!request.signal.aborted) setPending(false);
+      if (committed.current !== scope) return;
+      // A same-owner authority pause can interrupt an accepted write. Retain
+      // the original intent until its outcome is confirmed or rejected.
+      const failure = publisherFailure(error);
+      if (!failure.uncertain) retained.current = undefined;
+      active.current = false;
+      setState({ scope, pending: false, failure });
+      onFailure?.(failure);
+      return;
     }
+    if (committed.current !== scope) return;
+    retained.current = undefined;
+    active.current = false;
+    setState({ scope, pending: false });
+    onSuccess(result);
   };
+  const current = state?.scope === scope ? state : undefined;
+  const pending = current?.pending ?? false;
+  const failure = current?.failure;
   return {
     pending,
     failure,
-    locked: pending || failure?.uncertain === true,
+    locked: !enabled || pending || failure?.uncertain === true,
     submit,
-    clearFailure: () => setFailure(undefined),
+    clearFailure: () => setState({ scope, pending }),
     retry: () => {
-      if (retained.current !== undefined) void submit(retained.current);
+      if (retained.current !== undefined) void submit(retained.current.operation);
     },
   };
 }

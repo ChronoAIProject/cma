@@ -6,7 +6,7 @@ import { Modal } from '../ui/Modal';
 import { SkillsSettings } from './SkillsSettings';
 import { AgentHeader } from './AgentHeader';
 import { AgentPreferencesDialog } from './AgentPreferencesDialog';
-import { usePromptAvailability } from './usePromptAvailability';
+import { usePromptAvailability } from '../data/agentAuxiliary/promptAvailability';
 import { readRetainedPromptIntent } from './transport/journal';
 import { statusLabel } from '../vocabulary/status';
 

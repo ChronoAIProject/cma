@@ -1,3 +1,4 @@
+import { useProfileRead } from '../../data/profiles/queries';
 import { Presence } from '../../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import { CommandKeys } from '../../api/client';
@@ -47,9 +48,20 @@ function Detail({
   onUse,
   canManage = true,
 }: ProfileDetailProps) {
-  const [entry, setEntry] = useState<MarketplaceEntry>();
-  const [readError, setReadError] = useState<string>();
-  const [reload, setReload] = useState(0);
+  const {
+    value: entry,
+    error,
+    reload,
+  } = useProfileRead(client, ['marketplace-detail', kind, profileId], async (signal) => {
+    const result = await client.readMarketplace(kind, profileId, { signal });
+    if (
+      result.kind !== kind ||
+      result.summary.id !== profileId ||
+      result.revision.profileId !== profileId
+    )
+      throw new Error('Profile identity mismatch');
+    return result;
+  });
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<ProfileFailure>();
   const [forkedId, setForkedId] = useState<string>();
@@ -65,26 +77,6 @@ function Detail({
       navigate.current({ kind: 'profile', profileKind: kind, profileId: forkedId });
   }, [forkedId, kind]);
   useEffect(() => () => write.current?.abort(), []);
-  useEffect(() => {
-    const request = new AbortController();
-    void client
-      .readMarketplace(kind, profileId, { signal: request.signal })
-      .then((record) => {
-        if (request.signal.aborted) return;
-        if (
-          record.kind !== kind ||
-          record.summary.id !== profileId ||
-          record.revision.profileId !== profileId
-        )
-          throw new Error('Profile identity mismatch');
-        setEntry(record);
-        setReadError(undefined);
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setReadError('This marketplace profile could not be loaded.');
-      });
-    return () => request.abort();
-  }, [client, kind, profileId, reload]);
   useEffect(() => {
     document.title = `${entry?.summary.name ?? 'Profile'} · Marketplace · CMA`;
     if (entry !== undefined) heading.current?.focus();
@@ -118,12 +110,12 @@ function Detail({
       if (!request.signal.aborted) setPending(false);
     }
   };
-  if (readError !== undefined)
+  if (error !== undefined)
     return (
       <section className="marketplace" role="alert">
         <h1>Profile unavailable</h1>
-        <p>{readError}</p>
-        <Button onClick={() => setReload((version) => version + 1)}>Try again</Button>
+        <p>This marketplace profile could not be loaded.</p>
+        <Button onClick={reload}>Try again</Button>
       </section>
     );
   if (entry === undefined)

@@ -135,10 +135,10 @@
     "widgetRole": 0
   },
   "profile": {
-    "focus": 4,
-    "statusRole": 7,
+    "focus": 0,
+    "statusRole": 0,
     "busyState": 0,
-    "abortController": 5,
+    "abortController": 0,
     "visibilityListener": 0,
     "storage": 0,
     "widgetRole": 0
@@ -191,8 +191,8 @@
   "services": {
     "focus": 12,
     "statusRole": 20,
-    "busyState": 8,
-    "abortController": 6,
+    "busyState": 6,
+    "abortController": 5,
     "visibilityListener": 0,
     "storage": 0,
     "widgetRole": 1
