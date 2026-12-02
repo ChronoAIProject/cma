@@ -266,6 +266,12 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
     };
     let debts = database.collection::<Document>("outbox_debts");
     debts.insert_one(migrated.clone()).await.unwrap();
+    let original_grant = layer2_core::sandbox::RetirementAuthorityVersion {
+        grant: [37; 16],
+        scope: [31; 32],
+        granted_at_ms: 1_700_000_000_000,
+        token_generation: Some(6),
+    };
     database
         .collection::<Document>("sandbox_credential_issuance")
         .insert_one(doc! {
@@ -277,6 +283,7 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
                 "original_holder": "fixture-manager", "original_fence": 1_i64,
                 "created_at": &parent.created_at, "next_check_at": &parent.created_at,
                 "state": "accepted",
+                "owner_authority": bson::serialize_to_document(&original_grant).unwrap(),
             },
         })
         .await
@@ -304,6 +311,22 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
         .unwrap()
         .unwrap();
     assert_eq!(row.get_str("status").unwrap(), "pending");
+    let authority = crate::store::outbox_debts::decode_sealed_credential_authority(&row)
+        .unwrap()
+        .unwrap();
+    assert_eq!(authority.owner_id, parent.owner);
+    assert_eq!(authority.sandbox_id, parent.id);
+    let mint = authority
+        .targets
+        .iter()
+        .find(|entry| matches!(entry.target, CredentialTarget::Mint { .. }))
+        .unwrap();
+    assert_eq!(mint.original_grant, Some(original_grant));
+    assert_eq!(mint.issuance.as_ref().unwrap().generation, 1);
+    assert_eq!(
+        mint.issuance.as_ref().unwrap().mint_op_id,
+        "newly-observed-mint"
+    );
     let parent_row = parents.find_one(filter).await.unwrap().unwrap();
     assert!(!parent_row.contains_key("retirement_preemption"));
     let groups: ExpectedDebtGroups = bson::deserialize_from_document(

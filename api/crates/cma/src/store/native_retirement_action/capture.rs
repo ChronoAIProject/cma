@@ -14,6 +14,7 @@ use mongodb::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod credential_authority;
 mod mint;
 
 use crate::store::outbox_debts::{
@@ -27,6 +28,7 @@ use crate::store::outbox_debts::{
 pub(in crate::store) struct RetirementInventory {
     pub credential: Vec<CredentialTarget>,
     pub mint_guard: Option<GuardRef>,
+    credential_authority: credential_authority::OriginalIssuance,
     pub channels: Vec<UnbindTarget>,
     pub home: Vec<HomeReleaseTarget>,
     pub prior_credential: Vec<DebtRef>,
@@ -125,6 +127,7 @@ impl RetirementInventory {
     ) -> Result<(ExpectedDebtGroups, Vec<RetirementNoEffectProof>), RetirementApplyError> {
         use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
         let writer = store.outbox_debts();
+        let authority = self.credential_authority;
         let mut plan = DebtPlan {
             origin,
             intents: Vec::with_capacity(3),
@@ -161,6 +164,14 @@ impl RetirementInventory {
             .upsert_pending(tx, origin, &plan.intents, now_ms)
             .await
             .map_err(debt_writer_error)?;
+        let new_key = origin.debt_key(CredentialRevoke);
+        if matches!(&expected.credential, ExpectedDebtGroup::Debts { debts } if debts.iter().any(|debt| debt.key == new_key))
+        {
+            writer
+                .seal_credential_authority(tx, origin, |targets| authority.bind(origin, targets))
+                .await
+                .map_err(debt_writer_error)?;
+        }
         Ok((expected, plan.no_effect))
     }
 }
@@ -254,17 +265,20 @@ pub(in crate::store) async fn retirement_inventory(
                 "retirement credential issuance disagrees with its recorded custody",
             ));
         }
-        match issuance.identity {
+        match &issuance.identity {
             IssuanceIdentity::Prepared {
                 provider_identity: issuer,
                 request_digest,
             } => {
                 issuance_authority = Some((issuance.generation, issuer.clone()));
                 let mint = CredentialTarget::Mint {
-                    mint_op_id: issuance.operation_id,
-                    provider_identity: issuer,
-                    request_digest,
+                    mint_op_id: issuance.operation_id.clone(),
+                    provider_identity: issuer.clone(),
+                    request_digest: request_digest.clone(),
                 };
+                inventory
+                    .credential_authority
+                    .record(&sandbox, &issuance, issuer, request_digest);
                 if !historical.credential.contains(&mint) {
                     inventory.credential.push(mint);
                 }
@@ -303,7 +317,9 @@ pub(in crate::store) async fn retirement_inventory(
             let mut rows = database
                 .collection::<Document>(name)
                 .find(doc! { "sandbox_id": retire.sandbox_id.as_str() })
-                .projection(doc! { "owner": 1, "provider_key_id": 1, "generation": 1 })
+                .projection(
+                    doc! { "owner": 1, "provider_key_id": 1, "generation": 1, "github_route": 1 },
+                )
                 .session(&mut *tx)
                 .await
                 .map_err(RetirementApplyError::Driver)?;
@@ -320,10 +336,11 @@ pub(in crate::store) async fn retirement_inventory(
                     .contains_key("generation")
                     .then(|| super::transaction::positive_integer(&row, "generation"))
                     .transpose()?;
-                keys.insert((
-                    row.get_str("provider_key_id").map_err(invalid)?.into(),
-                    generation,
-                ));
+                let key = row.get_str("provider_key_id").map_err(invalid)?;
+                inventory
+                    .credential_authority
+                    .record_key_custody(key, generation, &row)?;
+                keys.insert((key.into(), generation));
             }
         }
     }
@@ -352,8 +369,16 @@ pub(in crate::store) async fn retirement_inventory(
             provider_key_id: key.clone(),
         };
         if !historical.credential.contains(&target) {
+            inventory.credential_authority.bind_key(&target);
             inventory.credential.push(target);
         }
+    }
+    if !sandbox.credential.source.is_managed() {
+        crate::store::sandbox_credentials::custody::finalize_supplied_retirement_custody(
+            tx, &database, &sandbox,
+        )
+        .await
+        .map_err(debt_writer_error)?;
     }
     inventory.home = historical.unpaid_homes(&sandbox)?;
     Ok(inventory)

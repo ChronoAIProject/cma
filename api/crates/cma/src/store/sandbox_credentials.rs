@@ -1,7 +1,7 @@
 //! Encrypted custody for one-time NyxID values awaiting sandbox delivery.
 
 mod binding;
-mod custody;
+pub(super) mod custody;
 #[cfg(test)]
 mod fixtures;
 pub(super) mod issuance;

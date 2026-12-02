@@ -423,6 +423,7 @@ pub(crate) trait DebtWriter {
 }
 
 mod claim_metadata;
+mod credential_authority;
 mod identity;
 mod quota;
 mod row_state;
@@ -430,6 +431,10 @@ mod settlement;
 mod worker;
 mod writer;
 
+pub(crate) use credential_authority::{
+    decode_sealed_credential_authority, SealedCredentialAuthority, SealedCredentialIssuance,
+    SealedCredentialTargetAuthority, CREDENTIAL_ISSUANCE_AUTHORITY,
+};
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use row_state::{HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality};
