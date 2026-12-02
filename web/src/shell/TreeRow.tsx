@@ -92,6 +92,7 @@ export function TreeRow({
   const Item = collection?.TreeItem;
   const rowRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const labelId = useId();
   const actionTarget = actionTargetLabel ?? label;
   const menuItems: MenuEntry[] = actions.map((action) => ({
     id: action.id,
@@ -108,7 +109,7 @@ export function TreeRow({
       <span className="tree-row__icon" aria-hidden="true">
         {icon}
       </span>
-      <span className="tree-row__content">
+      <span id={labelId} className="tree-row__content">
         <span className="tree-row__name" title={label}>
           {label}
         </span>
@@ -124,6 +125,7 @@ export function TreeRow({
     className: 'tree-row',
     role: 'treeitem',
     'aria-label': accessibleLabel,
+    'aria-labelledby': collection && !accessibleLabel ? labelId : undefined,
     tabIndex: roving ? -1 : 0,
     'aria-keyshortcuts': roving && actions.length > 0 ? 'Shift+F10 ContextMenu' : undefined,
     'aria-level': level,
@@ -178,7 +180,7 @@ export function TreeRow({
             tabIndex={-1}
             aria-label={`${expanded === true ? 'Collapse' : 'Expand'} ${actionTarget}`}
             aria-expanded={expanded === true}
-            aria-controls={collection ? undefined : controlsId}
+            aria-controls={controlsId}
             onClick={collection ? undefined : onToggle}
           >
             {expanded === true ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
@@ -196,9 +198,7 @@ export function TreeRow({
               onActivate === undefined && onToggle !== undefined ? expanded === true : undefined
             }
             aria-controls={
-              !collection && onActivate === undefined && onToggle !== undefined
-                ? controlsId
-                : undefined
+              onActivate === undefined && onToggle !== undefined ? controlsId : undefined
             }
             onClick={onActivate ?? onToggle}
           >
@@ -284,14 +284,7 @@ export function TreeRow({
     'data-layout': layout,
   };
   return Item ? (
-    <Item
-      nodeId={nodeId}
-      label={label}
-      href={route && !disabled ? routePath(route) : undefined}
-      expandable={onToggle !== undefined}
-      row={styled}
-      rowRef={rowRef}
-    >
+    <Item nodeId={nodeId} label={label} controlsId={controlsId} row={styled} rowRef={rowRef}>
       {children}
     </Item>
   ) : children === undefined ? (

@@ -14,8 +14,7 @@ import {
 import { useTaskClock } from './useTaskClock';
 import type { TreeProps } from './Tree';
 import { TreeRow } from './TreeRow';
-import { ShellTree, ShellTreeGroup } from './navigationTreeSpike';
-import { routePath } from '../routing/routes';
+import { Tree as NavigationTree, TreeGroup } from '../ui/Tree';
 import { agentActions } from './treeActions';
 import { agentListAction, agentSignal } from './treePresentation';
 import { taskPresentation } from './taskPresentation';
@@ -260,21 +259,16 @@ export function PersonalAgentTree({
             const rows = collapsedCards.filter((card) => card.sandbox.id === sandboxId);
             if (rows.length === 0) return null;
             return (
-              <ShellTree
+              <NavigationTree
                 selectedKey={selectedKey}
-                selectedRoute={routePath(route)}
                 aria-label={`Agents in ${rows[0]?.sandbox.name || 'Environment'}`}
               >
                 {rows.map(renderCard)}
-              </ShellTree>
+              </NavigationTree>
             );
           }}
         />
-        <ShellTree
-          selectedKey={selectedKey}
-          selectedRoute={routePath(route)}
-          aria-label="Personal Agents"
-        >
+        <NavigationTree selectedKey={selectedKey} aria-label="Personal Agents">
           {TASK_GROUPS.map((heading) => {
             const rows = normalCards.filter(
               ({ presentation, agent }) =>
@@ -283,15 +277,15 @@ export function PersonalAgentTree({
             );
             if (!rows.length) return null;
             return (
-              <ShellTreeGroup label={heading} key={heading}>
+              <TreeGroup label={heading} key={heading}>
                 {rows.map(renderCard)}
-              </ShellTreeGroup>
+              </TreeGroup>
             );
           })}
           {selectedRetired ? (
             <RetiredAgentRow detail={selectedRetired} onNavigate={onNavigate} />
           ) : null}
-        </ShellTree>
+        </NavigationTree>
         {normalCards.length === 0 && collapsedCards.length === 0 ? (
           <p className="resource-tree__empty">
             {statusFilter && statusFilter !== 'all'
@@ -331,5 +325,5 @@ export function RetiredAgentRow({
       onNavigate={onNavigate}
     />
   );
-  return <ShellTreeGroup label="Retired">{row}</ShellTreeGroup>;
+  return <TreeGroup label="Retired">{row}</TreeGroup>;
 }

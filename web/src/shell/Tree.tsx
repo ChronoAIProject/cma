@@ -21,8 +21,7 @@ import {
   IconPauseOutline16,
 } from '../ui/icons';
 import { TreeRow } from './TreeRow';
-import { ShellTree, experimentalNavigationTree } from './navigationTreeSpike';
-import { routePath } from '../routing/routes';
+import { Tree as NavigationTree } from '../ui/Tree';
 import { agentActions, sandboxActions, workspaceActions } from './treeActions';
 import { actionTargetContext, sandboxTreeActionLabels } from './treeActionLabels';
 import { CreationBadge, useTreeCreation } from './treeCreation';
@@ -51,6 +50,7 @@ export function Tree({
   selectedRetired,
   onShowAll,
   showAllRef,
+  focusFallbackRef,
   attention,
   showDeletionProgress = true,
   active = true,
@@ -89,7 +89,7 @@ export function Tree({
     viewerId,
   );
   const groupId = useId();
-  const focus = useTreeFocus();
+  const focus = useTreeFocus(active, focusFallbackRef);
   const { collapsed, toggle } = useTreeCollapse(viewerId);
   const actionLabels =
     view === 'sandbox' ? sandboxTreeActionLabels(groups, refreshError, currentTask) : undefined;
@@ -202,16 +202,14 @@ export function Tree({
         groups.map((group) => {
           const groupNode = `group:${group.id}`;
           const expanded = !collapsed.has(groupNode);
-          const expandedKeys = experimentalNavigationTree
-            ? new Set(
-                group.items
-                  .flatMap(({ sandbox, workspaces }) => [
-                    `sandbox:${sandbox.id}`,
-                    ...workspaces.map(({ id }) => `workspace:${id}`),
-                  ])
-                  .filter((key) => !collapsed.has(key)),
-              )
-            : undefined;
+          const expandedKeys = new Set(
+            group.items
+              .flatMap(({ sandbox, workspaces }) => [
+                `sandbox:${sandbox.id}`,
+                ...workspaces.map(({ id }) => `workspace:${id}`),
+              ])
+              .filter((key) => !collapsed.has(key)),
+          );
           const selectedKey =
             route.kind === 'agent'
               ? `agent:${route.agentId}`
@@ -240,12 +238,11 @@ export function Tree({
               </button>
               <div id={`${groupId}-${group.id}`} hidden={!expanded}>
                 {expanded ? (
-                  <ShellTree
+                  <NavigationTree
                     aria-label={`${group.label} sandboxes`}
                     expandedKeys={expandedKeys}
                     onExpandedChange={toggle}
                     selectedKey={selectedKey}
-                    selectedRoute={routePath(route)}
                   >
                     {group.items.map(({ sandbox, workspaces }) => {
                       const sandboxBusy = lifecycleBusy || busySandboxIds?.has(sandbox.id) === true;
@@ -442,14 +439,14 @@ export function Tree({
                         </TreeRow>
                       );
                     })}
-                    {group.items.length === 0 ? (
-                      <p className="resource-tree__empty">
-                        {statusFilter === 'all'
-                          ? `No ${group.label.toLowerCase()} sandboxes`
-                          : sandboxFilterEmpty(statusFilter)}
-                      </p>
-                    ) : null}
-                  </ShellTree>
+                  </NavigationTree>
+                ) : null}
+                {expanded && group.items.length === 0 ? (
+                  <p className="resource-tree__empty">
+                    {statusFilter === 'all'
+                      ? `No ${group.label.toLowerCase()} sandboxes`
+                      : sandboxFilterEmpty(statusFilter)}
+                  </p>
                 ) : null}
               </div>
             </section>

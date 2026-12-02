@@ -12,8 +12,6 @@ import { fileURLToPath } from 'node:url';
 
 export default defineConfig(({ command, mode }) => {
   const identity = buildIdentity(process.env);
-  if (!identity.local && (mode === 'tree-spike' || mode === 'navigation-tree-spike'))
-    throw new Error('Navigation tree spike modes require a local build.');
   const recovery = replicaRecoveryEnabled(process.env);
   const inputRefusal = inputRefusalRecoveryEnabled(process.env);
   return {

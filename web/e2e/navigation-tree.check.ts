@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type TestInfo } from '@playwright/test';
+import axe from 'axe-core';
 import { LocalStartup } from './agent-startup-fixtures';
 
 async function focusedRow(tree: Locator) {
@@ -8,9 +9,15 @@ async function focusedRow(tree: Locator) {
   });
 }
 
+async function capture(root: Locator, name: string, info: TestInfo) {
+  const path = info.outputPath(`${name}.png`);
+  await root.screenshot({ path, animations: 'disabled' });
+  await info.attach(name, { path, contentType: 'image/png' });
+}
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
-    test(`Navigation tree keyboard probe at ${width}px in ${theme}`, async ({
+    test(`Navigation tree preserves keyboard and disclosure behavior at ${width}px in ${theme}`, async ({
       page,
       baseURL,
     }, info) => {
@@ -38,12 +45,7 @@ for (const width of [390, 1600]) {
         await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
       }
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-      const tasks = page
-        .locator('[role="tree"],[role="treegrid"]')
-        .filter({
-          has: page.locator(`[data-node-id="agent:${second.id}"]`),
-        })
-        .first();
+      const tasks = page.getByRole('tree', { name: 'Personal Agents' });
       const rows = tasks.locator('[data-node-id]');
       const firstRow = rows.first();
       const lastRow = rows.last();
@@ -92,8 +94,18 @@ for (const width of [390, 1600]) {
       results.keyboardOptions = await menu.isVisible();
       if (results.keyboardOptions) await page.keyboard.press('Escape');
       results.focusAfterOptions = (await focusedRow(tasks)) === lastKey;
+      const navigation = page.locator('.manager-navigation');
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await capture(navigation, 'tasks', info);
       await page.getByRole('button', { name: 'Environments', exact: true }).press('Enter');
-      const environments = page.locator('[aria-label="Live sandboxes"][role]');
+      const environments = page.getByRole('tree', { name: 'Live sandboxes' });
+      for (const empty of [
+        'No changing sandboxes',
+        'No paused sandboxes',
+        'No needs attention sandboxes',
+      ]) {
+        await expect(page.getByText(empty, { exact: true })).toBeVisible();
+      }
       const root = environments.locator('[data-level="1"]').first();
       const workspace = environments.locator('[data-level="2"]').first();
       await expect(workspace).toBeVisible();
@@ -106,7 +118,10 @@ for (const width of [390, 1600]) {
       results.leftCollapses = (await workspace.getAttribute('aria-expanded')) === 'false';
       const workspaceKey = await workspace.getAttribute('data-node-id');
       const disclosure = workspace.locator('button.tree-row__disclosure');
-      results.disclosureControls = Boolean(await disclosure.getAttribute('aria-controls'));
+      const controlsId = await disclosure.getAttribute('aria-controls');
+      expect(controlsId).toBeTruthy();
+      const controlled = environments.locator(`[id="${controlsId}"]`);
+      await expect(controlled).toHaveAttribute('hidden', '');
       await page.keyboard.press('ArrowLeft');
       results.leftToParent =
         (await focusedRow(environments)) === (await root.getAttribute('data-node-id'));
@@ -115,11 +130,37 @@ for (const width of [390, 1600]) {
       results.rightExpands =
         (await workspace.getAttribute('aria-expanded')) === 'true' &&
         (await focusedRow(environments)) === workspaceKey;
-      await info.attach('keyboard', {
-        body: JSON.stringify(results),
-        contentType: 'application/json',
+      const environmentAgent = environments.getByRole('treeitem', { name: /Zulu example Agent/ });
+      await environmentAgent.focus();
+      boundary.workspace = {
+        ...boundary.workspace,
+        agents: boundary.workspace.agents.filter(({ id }) => id !== second.id),
+        agent_count: 1,
+      };
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await expect(environmentAgent).toHaveCount(0);
+      await expect(workspace).toBeFocused();
+
+      await page.addScriptTag({ content: axe.source });
+      const violations = await environments.evaluate(async (tree) => {
+        const engine = (window as unknown as { axe: typeof axe }).axe;
+        const scan = await engine.run(tree, {
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] },
+        });
+        return scan.violations.map(({ id, nodes }) => ({
+          id,
+          targets: nodes.map(({ target }) => target),
+        }));
       });
+      expect(violations).toEqual([]);
+
+      await capture(navigation, 'environments', info);
       expect(results).toMatchObject({
+        role: 'tree',
+        tabEntersSelectedRow: true,
+        typeahead: true,
+        exitsTreeInOneTab: true,
+        remembersRow: true,
         end: true,
         home: true,
         down: true,

@@ -9,7 +9,7 @@ import {
   type Ref,
 } from 'react';
 import { RetiredAgentRow } from './PersonalAgentTree';
-import { NavigationTree } from './NavigationTree';
+import { Tree as NavigationTree } from '../ui/Tree';
 import { DeletionProgressList } from './DeletionProgressList';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
@@ -316,6 +316,7 @@ function ViewerNavigation({
                 selectedRetired={retired}
                 onShowAll={() => filters.select('agent', 'all')}
                 showAllRef={panelView === 'agent' ? itemRef('show-all') : undefined}
+                focusFallbackRef={filtersOpen ? statusButtonRef : filterButtonRef}
                 attention={observedAttention}
                 showDeletionProgress={false}
                 currentTask={
@@ -377,7 +378,11 @@ function ViewerNavigation({
             </div>
           )}
           {panelView === 'agent' && navigation.status !== 'ready' && retired ? (
-            <NavigationTree aria-label="Personal Agents" className="agent-navigation">
+            <NavigationTree
+              aria-label="Personal Agents"
+              className="agent-navigation"
+              selectedKey={`agent:${retired.id}`}
+            >
               <RetiredAgentRow detail={retired} onNavigate={onNavigate} />
             </NavigationTree>
           ) : null}
