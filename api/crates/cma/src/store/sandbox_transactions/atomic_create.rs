@@ -409,9 +409,18 @@ mod terminal;
 pub(in crate::store) use progress::retirement_slot_release;
 pub(in crate::store) use progress::{
     cold_allocation_dispatch, cold_home_dispatch, create_publication_at, matches_prepared_agent,
-    matches_prepared_workspace, matches_unpublished_prepared_agent, prepared_workspace_predecessor,
+    matches_prepared_workspace, matches_unpublished_prepared_agent,
     read_prepared_publication_agent, settle_create_work,
 };
+
+pub(in crate::store) fn prepared_workspace_predecessor(ctx: &OperationContext) -> u64 {
+    // Current admissions put the warm bound in the initial parent fence minus one.
+    // Reserve child fence 1 for the historical admission that also starts at 1.
+    match ctx.lease.originating_fence() {
+        1 => 1,
+        fence => fence.saturating_sub(1).max(2),
+    }
+}
 
 #[cfg(test)]
 mod admission_context_tests {

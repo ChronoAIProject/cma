@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
 use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionReplay, SandboxAdmissionResult, SandboxAdmissionStore,
@@ -15,7 +14,7 @@ use super::outbox_debts::{DebtWriter, WriterError};
 use super::sandbox_events::event_document;
 use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandbox_transactions::ApplyError as CreateApplyError;
-use super::sandboxes::{admitted_sandbox_document, read_sandbox_admission_replay};
+use super::sandboxes::admitted_sandbox_document;
 use atomic_create::{create_admission_context, insert_create_with_guard};
 
 #[path = "sandbox_transactions/atomic_create.rs"]
@@ -25,10 +24,13 @@ mod catalogue;
 mod global;
 mod names;
 mod public_owner;
+mod replay;
 mod retry;
+pub(super) use replay::origin_filter;
+#[cfg(test)]
+use replay::unique_origin_replay;
+use replay::{durable_origin_replay, durable_replay, replay_in_transaction};
 mod runtime_image_origin;
-
-const REPLAY_CANDIDATE_LIMIT: i64 = 2;
 
 pub(super) enum AdmissionError {
     Domain(SandboxStoreError),
@@ -384,119 +386,6 @@ where
         event,
         prepared_outcome,
     })
-}
-
-async fn replay_in_transaction(
-    store: &MongoSandboxStore,
-    admission: &SandboxAdmission,
-    session: &mut mongodb::ClientSession,
-) -> Result<Option<Sandbox>, AdmissionError> {
-    let Some(filter) = admission_filter(admission) else {
-        return Ok(None);
-    };
-    let mut cursor = store
-        .sandboxes
-        .find(crate::store::work_schema::query(filter))
-        .limit(REPLAY_CANDIDATE_LIMIT)
-        .session(&mut *session)
-        .await
-        .map_err(AdmissionError::Driver)?;
-    let documents = cursor
-        .stream(&mut *session)
-        .try_collect::<Vec<_>>()
-        .await
-        .map_err(AdmissionError::Driver)?;
-    unique_origin_replay(documents)
-        .map_err(AdmissionError::Domain)?
-        .map(|replay| classify_replay_record(admission, replay).map_err(AdmissionError::Domain))
-        .transpose()
-}
-
-async fn durable_replay(
-    store: &MongoSandboxStore,
-    admission: &SandboxAdmission,
-) -> Result<Option<Sandbox>, SandboxStoreError> {
-    let Some(_) = admission.origin_key() else {
-        return Ok(None);
-    };
-    durable_origin_replay(store, &admission.sandbox.owner, &admission.sandbox.origin)
-        .await?
-        .map(|replay| classify_replay_record(admission, replay))
-        .transpose()
-}
-
-async fn durable_origin_replay(
-    store: &MongoSandboxStore,
-    owner: &SubjectId,
-    origin: &SandboxOrigin,
-) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-    let mut cursor = store
-        .sandboxes
-        .find(crate::store::work_schema::query(
-            origin_filter(owner.as_str(), origin).ok_or(SandboxStoreError::InvalidTransaction(
-                "manual origin has no replay identity",
-            ))?,
-        ))
-        .limit(REPLAY_CANDIDATE_LIMIT)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let mut documents = Vec::new();
-    while let Some(document) = cursor
-        .try_next()
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-    {
-        documents.push(document);
-    }
-    unique_origin_replay(documents)
-}
-
-fn admission_filter(admission: &SandboxAdmission) -> Option<mongodb::bson::Document> {
-    origin_filter(admission.sandbox.owner.as_str(), &admission.sandbox.origin)
-}
-
-pub(super) fn origin_filter(
-    owner: &str,
-    origin: &SandboxOrigin,
-) -> Option<mongodb::bson::Document> {
-    let (kind, id) = origin.replay_key()?;
-    let (query_field, record_field) = match origin {
-        SandboxOrigin::Trigger { .. } => ("origin_launch_id", "record.origin.launch_id"),
-        SandboxOrigin::Lifecycle { .. } => ("origin_operation_id", "record.origin.operation_id"),
-        SandboxOrigin::Manual => return None,
-    };
-    Some(doc! {
-        "$or": [
-            { "owner": owner, "origin_type": kind, query_field: id },
-            { "record.owner": owner, "record.origin.type": kind, record_field: id },
-        ],
-    })
-}
-
-fn unique_origin_replay(
-    mut documents: Vec<mongodb::bson::Document>,
-) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-    if documents.len() > 1 {
-        return Err(SandboxStoreError::Corrupt(
-            "multiple sandboxes claim one admission origin".into(),
-        ));
-    }
-    documents
-        .pop()
-        .as_ref()
-        .map(read_sandbox_admission_replay)
-        .transpose()
-}
-
-fn classify_replay_record(
-    admission: &SandboxAdmission,
-    replay: SandboxAdmissionReplay,
-) -> Result<Sandbox, SandboxStoreError> {
-    if replay.admission_fingerprint == admission.admission_fingerprint {
-        Ok(replay.sandbox)
-    } else {
-        Err(SandboxStoreError::SandboxOriginConflict)
-    }
 }
 
 fn classify_insert(error: mongodb::error::Error) -> AdmissionError {
