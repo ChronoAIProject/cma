@@ -255,14 +255,7 @@ pub(super) fn startup_pipeline(
         } else {
             // An effect-free startup also needs a turn to settle a foreign
             // Workspace reference. The claim transaction rechecks the lineage.
-            variables.insert(
-                "can_reject_workspace",
-                doc! {"$and": [
-                    {"$eq": ["$op_lease.phase", "executing"]},
-                    {"$eq": [{"$type": "$startup_open_payload"}, "missing"]},
-                    {"$eq": [{"$type": "$runtime_attachment"}, "missing"]},
-                ]},
-            );
+            variables.insert("can_reject_workspace", foreign_workspace_effect_free());
             (
                 doc! {"record.resolved_commit": {"$type": "string"}},
                 doc! {"$or": [
@@ -283,19 +276,102 @@ pub(super) fn startup_pipeline(
                             {"$eq": [{"$ifNull": ["$sandbox_id", "$_id"]}, "$$agent_sandbox"]},
                         ]},
                     }]}},
-                    {"$project": {"_id": 1}},
+                    {"$project": {"_id": 1, "owner": 1, "record.resolved_commit": 1}},
                 ],
                 "as": "eligible_parent",
             }},
             doc! {"$match": {"eligible_parent.0": {"$exists": true}}},
         ]);
     }
+    stages.extend(foreign_workspace_worktree(store));
     stages.extend([
         doc! {"$sort": {"work_ready_at": 1, "_id": 1}},
         doc! {"$limit": i64::from(limit) + 1},
         doc! {"$project": {"_id": 1, "sandbox_id": 1, "shard_id": 1, "work_ready_at": 1}},
     ]);
     stages
+}
+
+fn foreign_workspace_effect_free() -> Document {
+    let mut evidence = vec![doc! {"$eq": ["$op_lease.phase", "executing"]}];
+    for field in [
+        "startup_open_payload",
+        "startup_open_provenance",
+        "startup_purge_reservation",
+        "runtime_attachment",
+        "startup_ready_receipt",
+        "op_rollback_cause",
+        "owned_workspace_cleanup_admission_v1",
+        "channel_reuse_cleanup_execution",
+        "channel_history_seal",
+    ] {
+        evidence.push(doc! {"$eq": [{"$type": format!("${field}")}, "missing"]});
+    }
+    for field in [
+        "record.requested_stop_reason",
+        "record.work.original_open",
+        "record.work.resolved_skills",
+        "record.work.warm_conversation_id",
+        "record.conversation.conversation_id",
+        "record.conversation.runtime_generation",
+        "record.conversation.active_turn",
+        "record.conversation.operation",
+        "record.ready_at",
+    ] {
+        evidence.push(doc! {"$eq": [{"$ifNull": [format!("${field}"), Bson::Null]}, Bson::Null]});
+    }
+    for field in [
+        "record.work.receipts",
+        "record.work.cleanup_debt",
+        "record.work.live_skills",
+        "record.conversation.queued_messages",
+    ] {
+        let empty_array = Bson::Array(Vec::new());
+        evidence
+            .push(doc! {"$eq": [{"$ifNull": [format!("${field}"), &empty_array]}, &empty_array]});
+    }
+    doc! {"$and": evidence}
+}
+
+fn foreign_workspace_worktree(store: &MongoSandboxStore) -> [Document; 2] {
+    let workspace_owner = doc! {"$arrayElemAt": ["$eligible_parent.owner", 0]};
+    let owned = doc! {"$eq": [workspace_owner, "$owner"]};
+    let variables = doc! {
+        "owned": &owned,
+        "agent_id": "$_id",
+        "agent_owner": "$owner",
+        "sandbox_id": "$sandbox_id",
+        "workspace_id": "$workspace_id",
+        "resolved_commit": {"$arrayElemAt": ["$eligible_parent.record.resolved_commit", 0]},
+    };
+    let parent = doc! {"$and": [
+        {"$eq": ["$$owned", false]},
+        {"$eq": ["$record.agent_id", "$$agent_id"]},
+        {"$eq": ["$owner", "$$agent_owner"]},
+        {"$eq": ["$sandbox_id", "$$sandbox_id"]},
+        {"$eq": ["$workspace_id", "$$workspace_id"]},
+        {"$in": ["$record.base_commit", ["", "$$resolved_commit"]]},
+    ]};
+    let ready = doc! {"$match": {
+        "status": "creating",
+        "owned_workspace_cleanup_admission_v1": {"$exists": false},
+        "channel_reuse_cleanup_execution": {"$exists": false},
+        "ledger_maintenance": {"$exists": false},
+        "$expr": parent,
+    }};
+    [
+        doc! {"$lookup": {
+            "from": store.worktrees.name(),
+            "localField": "worktree_id", "foreignField": "_id",
+            "let": variables,
+            "pipeline": [ready, doc! {"$project": {"_id": 1}}],
+            "as": "rejectable_worktree",
+        }},
+        doc! {"$match": {"$expr": {"$or": [
+            owned,
+            {"$gt": [{"$size": "$rejectable_worktree"}, 0]},
+        ]}}},
+    ]
 }
 
 fn startup_acquisition_cooldown(

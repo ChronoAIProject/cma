@@ -476,5 +476,6 @@ mod retained_reuse;
 #[path = "creation_revival/startup_fixture.rs"]
 mod startup_fixture;
 pub(in crate::store) use startup_fixture::{
-    c3b_idle_startup_fixture, c3b_native_startup_fixture, c3b_startup_fixture,
+    c3b_idle_startup_fixture, c3b_native_startup_fixture, c3b_onboarding_startup_fixture,
+    c3b_startup_fixture,
 };

@@ -8,10 +8,7 @@ use crate::store::agent_log_segments::{
 use crate::store::agent_worker_transaction::{segmented, StartupHierarchy};
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
-use layer2_core::sandbox::{
-    AgentLogEntry, AgentLogKind, AgentPreparationStage, SandboxEventKind, TypedFailure,
-    WorktreeStatus,
-};
+use layer2_core::sandbox::{AgentLogEntry, SandboxEventKind, WorktreeStatus};
 
 pub(super) struct Rejection<'a> {
     pub row: &'a Document,
@@ -41,12 +38,7 @@ impl Rejection<'_> {
         if lease.phase != OpExecPhase::Executing
             || hierarchy.worktree.status != WorktreeStatus::Creating
             || agent.requested_stop_reason.is_some()
-            || !agent.work.receipts.is_empty()
-            || !agent.work.cleanup_debt.is_empty()
-            || agent.work.original_open.is_some()
-            || agent.work.warm_conversation_id.is_some()
-            || agent.conversation.conversation_id.is_some()
-            || agent.conversation.runtime_generation.is_some()
+            || !agent.startup_has_no_runtime_effects()
             || [
                 "startup_open_payload",
                 "startup_open_provenance",
@@ -105,29 +97,10 @@ impl Rejection<'_> {
         let at = mongodb::bson::DateTime::from_millis(now_ms)
             .try_to_rfc3339_string()
             .map_err(invalid)?;
-        let failure = TypedFailure {
-            class: "agent_lineage_invalid".into(),
-            detail: "agent parent records do not describe the same runtime resources".into(),
-        };
-        let mut next = agent.clone();
-        next.fail(failure.clone(), at.clone()).map_err(invalid)?;
-        next.work.settle(at.clone());
-        next.hydrate_operation_fence(lease.op_fence);
-        next.conversation.last_seq = next
-            .conversation
-            .last_seq
-            .checked_add(1)
-            .ok_or_else(|| invalid("Agent log sequence overflow"))?;
-        let log = AgentLogEntry {
-            agent_id: agent.id.clone(),
-            seq: next.conversation.last_seq,
-            appended_at: at.clone(),
-            kind: AgentLogKind::InitialPreparationFailed {
-                stage: AgentPreparationStage::WaitForWorkspace,
-                failure,
-            },
-        };
-        if !publish_failure(store, scope, row, agent, &next, lease, &log, filter).await? {
+        let (next, logs) = agent
+            .reject_startup_workspace(lease, &at)
+            .map_err(invalid)?;
+        if !publish_failure(store, scope, row, agent, &next, lease, &logs, filter).await? {
             return Ok(false);
         }
         if let Some(receipt) = first.receipt.as_ref() {
@@ -188,7 +161,7 @@ async fn publish_failure(
     current: &Agent,
     next: &Agent,
     lease: &ActiveOpLease,
-    log: &AgentLogEntry,
+    logs: &[AgentLogEntry],
     filter: Document,
 ) -> Result<bool, GuardedWriteError> {
     let mut fields = agents::agent_replacement_fields(next).map_err(invalid)?;
@@ -199,7 +172,6 @@ async fn publish_failure(
         &mut fields,
     )
     .map_err(invalid)?;
-    let logs = std::slice::from_ref(log);
     if crate::store::agent_log_segments::read_format(row)
         .map_err(invalid)?
         .is_none()
@@ -222,7 +194,7 @@ async fn publish_failure(
             .supervisor_operation_key("reject_agent_workspace")
             .to_string(),
         fingerprint: publication::request_digest(&(next, logs)).map_err(invalid)?,
-        appended_at: log.appended_at.clone(),
+        appended_at: next.updated_at.clone(),
     };
     writer_commit::publish_existing(
         store,

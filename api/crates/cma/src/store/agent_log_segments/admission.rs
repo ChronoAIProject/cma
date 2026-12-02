@@ -25,6 +25,7 @@ mod history;
 mod parent;
 pub(in crate::store) mod replay;
 mod reuse;
+pub(in crate::store) mod startup_claim;
 use parent::advance_parent_for_child;
 use reuse::reuse_profile_agent;
 

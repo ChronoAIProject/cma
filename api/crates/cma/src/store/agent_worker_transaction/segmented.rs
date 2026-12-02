@@ -102,7 +102,7 @@ pub(in crate::store) async fn write_startup_legacy(
     filter: Document,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
     use super::persistence::startup_log_error;
-    use crate::store::agent_log_integrity::{AppendCapacity, IntegrityFailurePolicy};
+    use crate::store::agent_log_integrity::IntegrityFailurePolicy;
     let mut prior = Vec::new();
     let summary = crate::store::agent_log_integrity::scan_complete_log_with_policy(
         ScanCaller::UnknownCommitProof,
@@ -134,7 +134,7 @@ pub(in crate::store) async fn write_startup_legacy(
         logs,
         next.revision,
         semantic,
-        AppendCapacity::Normal,
+        startup_append_capacity(next.status),
     )
     .map_err(invalid_startup)?;
     fields.insert("agent_log_integrity_v1", prepared.integrity);
@@ -157,6 +157,32 @@ pub(in crate::store) async fn write_startup_legacy(
             _ => invalid_startup("failed to append Agent startup log"),
         })?;
     Ok(TransitionOutcome::Applied)
+}
+
+fn startup_append_capacity(
+    status: AgentStatus,
+) -> crate::store::agent_log_integrity::AppendCapacity {
+    use crate::store::agent_log_integrity::AppendCapacity;
+    if status == AgentStatus::Failed {
+        AppendCapacity::StopOrFailure
+    } else {
+        AppendCapacity::Normal
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn startup_legacy_terminal_publication_uses_failure_capacity() {
+    use crate::store::agent_log_integrity::AppendCapacity;
+
+    assert_eq!(
+        startup_append_capacity(AgentStatus::Ready),
+        AppendCapacity::Normal
+    );
+    assert_eq!(
+        startup_append_capacity(AgentStatus::Failed),
+        AppendCapacity::StopOrFailure
+    );
 }
 
 fn invalid_startup(error: impl std::fmt::Display) -> GuardedWriteError {

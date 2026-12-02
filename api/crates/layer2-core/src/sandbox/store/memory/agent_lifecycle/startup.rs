@@ -111,7 +111,7 @@ pub(super) fn claim(
     }
     let Some((sandbox, workspace, worktree)) = hierarchy(state, agent, WorktreeStatus::Creating)
     else {
-        if rejected_workspace::is_due(state, agent) {
+        if rejected_workspace::can_settle(state, agent, retry_revision) {
             rejected_workspace::settle(
                 state,
                 &candidate.id,

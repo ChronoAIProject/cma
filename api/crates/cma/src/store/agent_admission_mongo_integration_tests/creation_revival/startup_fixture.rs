@@ -49,7 +49,7 @@ pub(in crate::store) async fn c3b_startup_fixture(
     AgentAdmission,
     layer2_core::ids::AgentCommandId,
 ) {
-    startup_fixture(suffix, false).await
+    startup_fixture(suffix, false, false).await
 }
 
 pub(in crate::store) async fn c3b_native_startup_fixture(
@@ -61,12 +61,25 @@ pub(in crate::store) async fn c3b_native_startup_fixture(
     AgentAdmission,
     layer2_core::ids::AgentCommandId,
 ) {
-    startup_fixture(suffix, true).await
+    startup_fixture(suffix, true, false).await
+}
+
+pub(in crate::store) async fn c3b_onboarding_startup_fixture(
+    suffix: &str,
+) -> (
+    Client,
+    String,
+    MongoSandboxStore,
+    AgentAdmission,
+    layer2_core::ids::AgentCommandId,
+) {
+    startup_fixture(suffix, true, true).await
 }
 
 async fn startup_fixture(
     suffix: &str,
     native: bool,
+    onboarding: bool,
 ) -> (
     Client,
     String,
@@ -107,14 +120,24 @@ async fn startup_fixture(
     use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
     admission.capabilities =
         layer2_core::RuntimeCapabilities::new([Conversation, Interrupt, Usage]);
-    admission.first_message = Some(
-        layer2_core::sandbox::FirstMessageRecord::new(
-            admission.creation_key.clone(),
-            "Test first command",
-            admission.event_at.clone(),
-        )
-        .unwrap(),
-    );
+    if onboarding {
+        admission.origin = AgentOrigin::Lifecycle {
+            operation_id: "fixture-onboarding".into(),
+        };
+        let digest = layer2_core::profiles::content_digest(&admission.origin).unwrap();
+        admission.creation_key = format!("lifecycle:{digest}");
+        admission.created_by = Some(layer2_core::resource_access::ResourceActor::Human {
+            subject: admission.owner.clone(),
+        });
+    }
+    let mut first = layer2_core::sandbox::FirstMessageRecord::new(
+        admission.creation_key.clone(),
+        "Test first command",
+        admission.event_at.clone(),
+    )
+    .unwrap();
+    first.purpose = onboarding.then_some(layer2_core::sandbox::FirstMessagePurpose::Task);
+    admission.first_message = Some(first);
     let created = store.admit_agent(admission.clone()).await.unwrap();
     assert!(matches!(created, AgentAdmissionResult::Created(_)));
     let row = store

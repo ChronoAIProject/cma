@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime};
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
+mod rejected_startup;
+
 mod discovery;
 pub use discovery::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
 

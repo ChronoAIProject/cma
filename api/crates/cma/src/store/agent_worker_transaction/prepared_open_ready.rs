@@ -75,7 +75,10 @@ pub(in crate::store) async fn observe_startup_hierarchy(
     if sandbox.status != SandboxStatus::Active
         || sandbox.runtime.is_none()
         || workspace.status != WorkspaceStatus::Ready
-        || workspace.resolved_commit.is_none()
+        || workspace
+            .resolved_commit
+            .as_ref()
+            .is_none_or(|base| !worktree.base_commit.is_empty() && &worktree.base_commit != base)
         || !matches!(
             worktree.status,
             WorktreeStatus::Creating | WorktreeStatus::Ready
