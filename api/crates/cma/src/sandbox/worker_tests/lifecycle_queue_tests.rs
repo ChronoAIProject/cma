@@ -177,6 +177,7 @@ async fn reopened_agent_settlement_rechecks_promptly_without_duplicate_runtime_w
         now_ms,
     )
     .unwrap();
+    lease.op_fence = ready.operation_fence().checked_add(1).unwrap();
     let filter =
         doc! {"_id": ready.id.as_str(), "revision": i64::try_from(ready.revision).unwrap()};
     let stored_lease = mongodb::bson::serialize_to_document(&lease).unwrap();
