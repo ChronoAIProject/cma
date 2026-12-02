@@ -54,7 +54,8 @@ async fn startup_ready_refuses_an_unrelated_log_before_the_owner_title() {
 
     let (client, database, store, admission) =
         c3b_idle_startup_fixture("ready_title_refusal").await;
-    let buckets = [layer2_core::sandbox_shard_id(admission.sandbox_id.as_str())];
+    let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
     let scope = WorkScope {
         member_instance_id: "fixture-manager",
         protocol: PROTOCOL_VERSION,
