@@ -375,11 +375,18 @@ pub(in crate::sandbox) mod fenced_mongo {
         }
 
         pub(in crate::sandbox) async fn worker(&self) -> std::sync::Arc<super::SandboxWorker> {
+            self.worker_for(&self.ctx.lease.owner_member).await
+        }
+
+        pub(in crate::sandbox) async fn worker_for(
+            &self,
+            member: &str,
+        ) -> std::sync::Arc<super::SandboxWorker> {
             use super::{Arc, Duration, Harness, SandboxWorker, SandboxWorkerConfig};
 
             let fixture = Harness::new(Vec::new(), 0, Duration::ZERO).await;
             let config = SandboxWorkerConfig::new(
-                &self.ctx.lease.owner_member,
+                member,
                 "fixture",
                 super::runtime_image(),
                 fixture.policy.clone(),

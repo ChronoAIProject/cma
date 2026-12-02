@@ -1,13 +1,12 @@
 //! Follow only immediately due progress; retries and external waits yield the sweep.
-use super::execution::{persisted_sandbox_status, SandboxOperationEffects};
-use super::fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome};
+use super::execution::SandboxOperationEffects;
+use super::fenced_timeout::{ExecError, OperationContext, Outcome};
 use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
 use crate::store::MongoSandboxStore;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
 use std::sync::Arc;
@@ -15,10 +14,17 @@ use std::time::SystemTime;
 use tokio::sync::Mutex as AsyncMutex;
 
 mod credential_receiver;
+pub(super) mod receiver_authority;
 pub(super) use credential_receiver::RegisteredCredentialReceiver;
+use receiver_authority::SandboxDispatchAuthority;
 
 const SWEEP_PAGES: usize = 4;
 type SandboxDuePage = DuePage<SandboxId, (i64, SandboxId)>;
+
+pub(super) struct ScopedSandboxClaim {
+    context: OperationContext,
+    authority: Option<SandboxDispatchAuthority>,
+}
 
 pub(super) struct SealedRetirements {
     store: Arc<MongoSandboxStore>,
@@ -39,12 +45,12 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
         routing: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
-    ) -> Result<Option<OperationContext>, SandboxStoreError>;
+    ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError>;
 
     async fn execute_claimed(
         &self,
         worker: &SandboxWorker,
-        claim: &OperationContext,
+        claim: &ScopedSandboxClaim,
     ) -> Result<Outcome, SandboxStoreError>;
 }
 
@@ -103,81 +109,25 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
         routing: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
-    ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        if candidate.id != candidate.sandbox_id || !scope.accepts(candidate) {
-            return Ok(None);
-        }
-        let Some(incumbent) = self
-            .store
-            .read_admitted_sandbox_operation(&candidate.id, candidate.shard_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        if incumbent.lease.op_kind == MajorOpKind::RetireSandbox
-            || !self.effects.supports_operation(incumbent.lease.op_kind)
-        {
-            return Ok(None);
-        }
-        let phases = self
-            .store
-            .sandbox_phases(persisted_sandbox_status(incumbent.lease.op_kind)?.as_str());
-        let available = incumbent.lease.lease_until_ms <= phases.server_time_ms().await?;
-        let current_member = incumbent.lease.owner_member == scope.member_instance_id;
-        if !available && !current_member {
-            return Ok(None);
-        }
-        if !available
-            && current_member
-            && incumbent.lease.op_kind == MajorOpKind::ProvisionSandbox
-            && incumbent.lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
-            && matches!(
-                &incumbent.quiescence_target,
-                super::fenced_timeout::QuiescenceTarget::Allocation {
-                    claim: None,
-                    controller: None,
-                    ..
-                }
-            )
-            && self.store.confirm_unbound_cold_create(&incumbent).await?
-        {
-            return Ok(placement_accepts(routing, candidate).then_some(incumbent));
-        }
-        let Some(epoch) = self.custody.confirm_epoch(scope, &incumbent).await? else {
-            return Ok(None);
-        };
-        // Receiver confirmation can outlive the placement that selected it.
-        if !placement_accepts(routing, candidate) {
-            return Ok(None);
-        }
-        if available {
-            return Ok(
-                match phases
-                    .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
-                    .await?
-                {
-                    Confirmed::Applied(lease) | Confirmed::Replayed(lease) => Some(lease),
-                    Confirmed::StaleFence | Confirmed::Superseded => None,
-                },
-            );
-        }
-        if epoch != incumbent.owner_epoch {
-            return Ok(None);
-        }
-        Ok(matches!(
-            phases.confirm_claim(&incumbent).await?,
-            Confirmed::Applied(()) | Confirmed::Replayed(())
-        )
-        .then_some(incumbent))
+    ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
+        self.claim_operation(routing, scope, candidate).await
     }
 
     async fn execute_claimed(
         &self,
         worker: &SandboxWorker,
-        claim: &OperationContext,
+        claim: &ScopedSandboxClaim,
     ) -> Result<Outcome, SandboxStoreError> {
+        let Some(authority) = &claim.authority else {
+            return Ok(Outcome::Superseded);
+        };
         worker
-            .execute_admitted(&self.store, claim, &self.effects)
+            .execute_admitted_with_authority(
+                &self.store,
+                &claim.context,
+                Some(authority),
+                &self.effects,
+            )
             .await
             .map_err(|error| match error {
                 ExecError::Store(error) => error,
@@ -224,7 +174,9 @@ impl SandboxWorker {
         let Some(claim) = work.claim_in(routing, &scope, &candidate).await? else {
             return Ok(false);
         };
-        if claim.sandbox_id != *id || claim.lease.owner_member != scope.member_instance_id {
+        if claim.context.sandbox_id != *id
+            || claim.context.lease.owner_member != scope.member_instance_id
+        {
             return Err(SandboxStoreError::Corrupt(
                 "Sandbox claim returned another resource or custodian".into(),
             ));
@@ -366,8 +318,8 @@ impl SandboxWorker {
                         continue;
                     }
                 };
-                if claim.sandbox_id != candidate.id
-                    || claim.lease.owner_member != current_scope.member_instance_id
+                if claim.context.sandbox_id != candidate.id
+                    || claim.context.lease.owner_member != current_scope.member_instance_id
                 {
                     first_error.get_or_insert(SandboxStoreError::Corrupt(
                         "Sandbox claim returned another resource or custodian".into(),

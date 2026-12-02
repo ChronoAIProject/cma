@@ -248,6 +248,7 @@ impl NativeImageUpdate {
                         return Ok(None);
                     }
                     let key = ctx.keys().supervisor_operation_key("update.park_original");
+                    crate::sandbox::worker::require_sandbox_provider_placement(ctx)?;
                     policy
                         .park_retained_runtime_policy(
                             source,
@@ -314,7 +315,13 @@ impl NativeImageUpdate {
             .await
             .map_err(store_error)
             .and_then(confirmed_permit)?;
+        if crate::sandbox::worker::image_update_replay_permit(ctx, effect)?
+            .is_some_and(|replay| permit.as_ref() != Some(&replay))
+        {
+            return Err(PhaseBError::CustodyLost);
+        }
         if let Some(permit) = &permit {
+            crate::sandbox::worker::require_sandbox_provider_placement(ctx)?;
             self.adapter
                 .fence_runtime_transition(source, &permit.transition)
                 .await
