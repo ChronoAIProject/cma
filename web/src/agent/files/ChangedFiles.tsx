@@ -1,7 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { createRequestCancellation } from '../../api-client/cancellation';
-import { useAgentFileReads } from '../../data/agentFiles/reads';
-import { useAgentFileCommand } from '../../data/agentFiles/commands';
+import { useLayoutEffect, useRef } from 'react';
+import { useAgentFileReadProgress, useAgentFileReads } from '../../data/agentFiles/reads';
 import type { AgentFileEntry, AgentFilesClient } from '../../api/agentFiles';
 import type { FileChange } from '../fileChanges';
 import { FileChangeStats } from './FileChangeStats';
@@ -25,33 +23,31 @@ export function ChangedFiles({
   readonly onSelect: (file: AgentFileEntry) => void;
   readonly onError: (cause: unknown) => void;
 }) {
-  const request = useRef<AbortController | undefined>(undefined);
+  const request = useRef<object | undefined>(undefined);
   const reads = useAgentFileReads(client, agentId, undefined, true);
-  const selection = useAgentFileCommand();
-  useEffect(() => () => request.current?.abort(), [client, agentId, active]);
+  const { loading } = useAgentFileReadProgress(reads);
+  useLayoutEffect(
+    () => () => {
+      request.current = undefined;
+      reads.cancel('standalone-directory');
+    },
+    [active, reads],
+  );
   const open = async (path: string) => {
     if (!active || !reads.ready || busy || request.current) return;
-    const controller = createRequestCancellation();
-    request.current = controller;
+    const attempt = {};
+    request.current = attempt;
     try {
       const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-      await selection.run({
-        lifetime: controller.signal,
-        download: false,
-        action: async (signal) => {
-          const entries = await reads.list(parent, signal);
-          signal.throwIfAborted();
-          const file = entries.find((entry) => entry.path === path && entry.kind === 'file');
-          if (!file) throw new Error('The changed file is no longer available.');
-          onSelect(file);
-        },
-      });
+      const entries = await reads.list(parent);
+      if (request.current !== attempt) return;
+      const file = entries.find((entry) => entry.path === path && entry.kind === 'file');
+      if (!file) throw new Error('The changed file is no longer available.');
+      onSelect(file);
     } catch (error) {
-      if (!controller.signal.aborted) onError(error);
+      if (request.current === attempt) onError(error);
     } finally {
-      if (request.current === controller) {
-        request.current = undefined;
-      }
+      if (request.current === attempt) request.current = undefined;
     }
   };
   if (!changes?.size) return null;
@@ -64,7 +60,7 @@ export function ChangedFiles({
             <button
               type="button"
               className="changed-files__file"
-              disabled={!active || busy || selection.isPending}
+              disabled={!active || busy || loading.size > 0}
               onClick={() => void open(change.path)}
               aria-label={`Open changed file ${change.path}`}
             >
