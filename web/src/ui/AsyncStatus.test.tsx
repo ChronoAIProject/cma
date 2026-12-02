@@ -62,3 +62,35 @@ it('does not announce an abandoned or hidden request, or retain its accessible m
   view.unmount();
   expect(channel('polite').queryByRole('img', { name: 'No records' })).not.toBeInTheDocument();
 });
+
+it('announces refresh and completion once while a separate operation remains pending', () => {
+  const view = render(
+    <>
+      <AsyncStatus kind="refresh" message="Refreshing records" />
+      <AsyncStatus kind="loading" message="Loading report" />
+    </>,
+  );
+  flushAnnouncements();
+  expect(channel('polite').getAllByRole('img', { name: 'Refreshing records' })).toHaveLength(1);
+  view.rerender(
+    <>
+      <AsyncStatus kind="complete" message="Records refreshed" />
+      <AsyncStatus kind="loading" message="Loading report" />
+    </>,
+  );
+  flushAnnouncements();
+  expect(channel('polite').getAllByRole('img', { name: 'Records refreshed' })).toHaveLength(1);
+  expect(channel('polite').getAllByRole('img', { name: 'Loading report' })).toHaveLength(1);
+  expect(
+    channel('polite').queryByRole('img', { name: 'Refreshing records' }),
+  ).not.toBeInTheDocument();
+  view.rerender(
+    <>
+      <AsyncStatus kind="complete" message="Records refreshed" />
+      <AsyncStatus kind="loading" message="Loading report" />
+    </>,
+  );
+  flushAnnouncements();
+  expect(channel('polite').getAllByRole('img', { name: 'Records refreshed' })).toHaveLength(1);
+  expect(channel('polite').getAllByRole('img', { name: 'Loading report' })).toHaveLength(1);
+});
