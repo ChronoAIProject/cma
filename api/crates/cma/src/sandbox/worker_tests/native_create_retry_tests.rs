@@ -27,17 +27,7 @@ fn cold_worker(h: &Harness, pools: Arc<Pools>, enabled: bool) -> Arc<SandboxWork
         template_generation: String::new(),
     };
     SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: h.store.clone(),
-            adapter,
-            credentials: h.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: h.actions.clone(),
-            }),
-            registry: h.registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(h.store.clone()),
-            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
-        },
+        h.worker_dependencies(h.store.clone(), adapter, h.credentials.clone()),
         SandboxWorkerConfig::new("native-test", "test", runtime_image(), h.policy.clone())
             .with_home_policy(Some(policy))
             .with_native_create_retry(enabled),
