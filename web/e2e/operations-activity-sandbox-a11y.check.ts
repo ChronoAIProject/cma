@@ -1,7 +1,7 @@
 import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
-import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
+import { LocalUsageFilterOptions, openUsageOwnerChoices } from './usage-filter-options.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { ADMIN_CAPABILITIES } from './operations-a11y-copy.fixture';
 import {
@@ -454,8 +454,8 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
   await verifyUniqueRowControls(pageOneIdentities);
 
   // Filtering by Owner preserves unique row-control names for colliding matches, and clearing restores all rows.
-  await page.getByRole('button', { name: 'Owner: Everyone' }).click();
-  await page
+  const ownerChoices = await openUsageOwnerChoices(page);
+  await ownerChoices
     .getByRole('menuitemradio', { name: /Alex Chen/ })
     .first()
     .click();
