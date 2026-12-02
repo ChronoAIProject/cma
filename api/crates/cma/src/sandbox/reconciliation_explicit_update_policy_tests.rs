@@ -468,3 +468,116 @@ pub(in crate::sandbox::reconciliation::sweep) async fn rollback_takeover() {
     assert_eq!(saved.get_str("runtime_version").unwrap(), image);
     fixture.drop_database().await;
 }
+
+/// Op 7 committed Active and the process stopped before Op 8 was admitted.
+/// The reconciler defers while admitted Agent work is unsettled, then admits
+/// the retained target under Op 7's request and wakes the dispatcher.
+pub(in crate::sandbox::reconciliation::sweep) async fn mongo_followup_recovery() {
+    use super::fixtures::mongo::{reconciler, traced_mongo};
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use layer2_core::sandbox::store::{AgentStore, SandboxEventStore};
+    use layer2_core::sandbox::AgentStatus;
+
+    async fn woken(wake: &tokio::sync::Notify) -> bool {
+        tokio::time::timeout(Duration::from_millis(200), wake.notified())
+            .await
+            .is_ok()
+    }
+
+    let target = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let (db, store, _) = traced_mongo().await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let store = Arc::new(store);
+    let (paused, reviving, revive) = store.seed_paused_image_update_fixture(target).await;
+    let active = store
+        .publish_original_image_without_followup_fixture(&revive, &reviving)
+        .await;
+    let id = active.id.clone();
+    let shard = layer2_core::sandbox_shard_id(id.as_str());
+    assert_eq!(active.status, SandboxStatus::Active);
+    assert_eq!(active.pending_followup_update(), Some(target));
+    assert!(active.in_flight_operation().is_none());
+    assert_eq!(active.operation_lease(), Some(&revive.lease));
+    let working = store.seed_working_followup_agent(&active).await;
+    let (candidate, orphan) = reconciler(store.clone(), DispatchRouting::fixture(), false).await;
+    let _ = woken(&store.sandbox_admitted).await;
+
+    // Unsettled Agent work defers Op 8 without changing anything.
+    let events = store.sandbox_events(&id, 0, 100).await.unwrap();
+    assert!(candidate
+        .reconcile_runtime_update(&id, now())
+        .await
+        .unwrap());
+    assert_eq!(
+        store.get_sandbox(&id).await.unwrap().as_ref(),
+        Some(&active)
+    );
+    assert_eq!(
+        store.get_agent(&working.id).await.unwrap().as_ref(),
+        Some(&working)
+    );
+    assert_eq!(store.sandbox_events(&id, 0, 100).await.unwrap(), events);
+    assert!(!woken(&store.sandbox_admitted).await);
+
+    // Once the turn settles the next pass admits Op 8 and wakes dispatch.
+    let settled = store.settle_followup_agent_fixture(&working).await;
+    assert!(candidate
+        .reconcile_runtime_update(&id, now())
+        .await
+        .unwrap());
+    assert!(woken(&store.sandbox_admitted).await);
+    let update = store
+        .read_admitted_sandbox_operation(&id, shard)
+        .await
+        .unwrap()
+        .expect("the reconciler must admit the retained target");
+    assert_eq!(update.lease.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(update.lease.phase, OpExecPhase::Executing);
+    assert_eq!(update.lease.owner_member, "fixture-member");
+    assert_ne!(update.lease.op_id, revive.lease.op_id);
+    assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
+    let (rotating, pinned) = store
+        .read_image_update_target(&update)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rotating.status, SandboxStatus::Rotating);
+    assert_eq!(rotating.in_flight_operation(), Some(&update.lease));
+    assert_eq!(rotating.pending_followup_update(), None);
+    assert_eq!(rotating.lifecycle.home, paused.lifecycle.home);
+    assert_eq!(
+        rotating.lifecycle.rollback_image.as_deref(),
+        Some(
+            paused
+                .retained_runtime_binding()
+                .unwrap()
+                .runtime_version
+                .as_str()
+        )
+    );
+    assert_eq!(pinned.target_image, target);
+    assert_eq!(Some(&pinned.original), active.runtime.as_ref());
+    assert_eq!(pinned.generation, revive.runtime_generation + 1);
+    // The idle cohort is parked under Op 8 with its own next Agent fence.
+    let parked = store.get_agent(&settled.id).await.unwrap().unwrap();
+    assert_eq!(parked.status, AgentStatus::Paused);
+    assert_eq!(parked.revision, settled.revision + 1);
+    let child = parked.operation_lease().unwrap();
+    assert_eq!(child.op_id, update.lease.op_id);
+    assert_eq!(child.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(child.phase, OpExecPhase::Executing);
+    assert_eq!(
+        child.op_fence,
+        settled.operation_lease().map_or(0, |prior| prior.op_fence) + 1
+    );
+
+    // A repeated pass after admission is a no-op.
+    candidate
+        .reconcile_runtime_update(&id, now())
+        .await
+        .unwrap();
+    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(rotating));
+    assert!(!woken(&store.sandbox_admitted).await);
+    assert!(super::fixtures::mongo::contains_runtime(&candidate, &orphan).await);
+    db.drop().await.unwrap();
+}

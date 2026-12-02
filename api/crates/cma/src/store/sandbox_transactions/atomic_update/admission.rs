@@ -12,7 +12,6 @@ use layer2_core::sandbox::lifecycle::{
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus};
-use layer2_core::{SandboxId, SubjectId};
 use mongodb::bson::{self, doc, Bson};
 use mongodb::ClientSession;
 
@@ -75,12 +74,14 @@ impl MongoSandboxStore {
     }
 
     /// Check the accepted request before resolving a current release or trying
-    /// to admit another Revive. The caller joins its ingress receipt in this session.
+    /// to admit another Revive. Only the contracts replay an accepted request
+    /// directly; production replays it through Sandbox maintenance.
+    #[cfg(test)]
     pub(in crate::store) async fn replay_paused_image_update(
         &self,
         session: &mut ClientSession,
-        sandbox: &SandboxId,
-        owner: &SubjectId,
+        sandbox: &layer2_core::SandboxId,
+        owner: &layer2_core::SubjectId,
         request_id: &str,
         target_image: &str,
     ) -> Result<Option<(Sandbox, ImageUpdateIntent)>, ApplyError> {
@@ -171,6 +172,7 @@ impl MongoSandboxStore {
             ] },
         };
         let mut fields = doc! { "op_image_update_intent": encoded };
+        let mut absent = bson::Document::new();
         if let Some(evidence) = request.evidence {
             copy_maintenance_evidence(&mut next, evidence);
             let lifecycle = bson::serialize_to_document(&next.lifecycle)
@@ -179,18 +181,25 @@ impl MongoSandboxStore {
                 "document_schema_version",
                 crate::store::work_schema::sandbox_version(&next),
             );
+            // An absent field stays absent, exactly as the aggregate serializes
+            // it: the envelope reader treats a present key as migration state.
             for field in [
                 "runtime_update",
                 "runtime_migration_admission",
                 "custom_runtime",
             ] {
-                fields.insert(
-                    format!("record.lifecycle.{field}"),
-                    lifecycle.get(field).cloned().unwrap_or(Bson::Null),
-                );
+                let path = format!("record.lifecycle.{field}");
+                match lifecycle.get(field) {
+                    Some(value) => fields.insert(path, value.clone()),
+                    None => absent.insert(path, ""),
+                };
             }
             next.validate()
                 .map_err(|error| corrupt(error.to_string()))?;
+        }
+        let mut mutation = doc! { "$set": fields };
+        if !absent.is_empty() {
+            mutation.insert("$unset", absent);
         }
         let outcome = transition_with_fence_where(
             &self.sandboxes,
@@ -199,7 +208,7 @@ impl MongoSandboxStore {
             lease.op_fence,
             "reviving",
             predicate,
-            doc! { "$set": fields },
+            mutation,
         )
         .await
         .map_err(guarded)?;

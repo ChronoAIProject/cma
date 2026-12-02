@@ -301,6 +301,23 @@ mod b4_mongo_contracts {
     }
 }
 
+/// Paused -> Op 7 -> automatic Op 8 through the production publication path.
+mod followup_mongo_contracts {
+    use super::worker_fixture;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn paused_update_revives_original_image_then_publishes_target_without_owner_retry() {
+        worker_fixture::run_paused_followup(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn paused_update_target_refusal_restores_the_revived_rollback_image() {
+        worker_fixture::run_paused_followup(true).await;
+    }
+}
+
 const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 #[tokio::test]
@@ -613,12 +630,34 @@ async fn explicit_update_from_paused_revives_the_original_image_before_admitting
     assert_eq!(reviving.retained_runtime_binding(), Some(original));
     assert!(reviving.runtime.is_none());
 
-    let active = complete_c1b_retained_revive(store.clone(), &revive, &reviving).await;
-    assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(active.pending_followup_update(), Some(TARGET));
-    assert_eq!(active.lifecycle.home, paused.lifecycle.home);
-    assert_eq!(active.profile, paused.profile);
-    let revived = active.runtime.as_ref().unwrap();
+    // Publishing Op 7 commits Active and then admits Op 8 in its own
+    // transaction; the owner never has to request the target again.
+    let rotating = complete_c1b_retained_revive(store.clone(), &revive, &reviving).await;
+    let shard = layer2_core::sandbox_shard_id(paused.id.as_str());
+    let update = store
+        .read_admitted_sandbox_operation(&paused.id, shard)
+        .await
+        .unwrap()
+        .expect("Op 7 publication must admit the retained target");
+    assert_eq!(update.lease.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(update.lease.phase, OpExecPhase::Executing);
+    assert_eq!(update.lease.owner_member, revive.lease.owner_member);
+    assert_ne!(update.lease.op_id, revive.lease.op_id);
+    assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
+    let (persisted, target) = store
+        .read_image_update_target(&update)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted, rotating);
+    assert_eq!(rotating.status, SandboxStatus::Rotating);
+    assert_eq!(rotating.in_flight_operation(), Some(&update.lease));
+    assert_eq!(rotating.lifecycle.home, paused.lifecycle.home);
+    assert_eq!(rotating.profile, paused.profile);
+    assert_eq!(rotating.pending_followup_update(), None);
+    assert_eq!(target.target_image, TARGET);
+    let revived = &target.original;
+    assert_eq!(rotating.runtime.as_ref(), Some(revived));
     assert_eq!(revived.runtime_version, original.runtime_version);
     assert_eq!(revived.runtime_id, original.runtime_id);
     assert_ne!(revived.boot_id, original.boot_id);
@@ -626,25 +665,6 @@ async fn explicit_update_from_paused_revives_the_original_image_before_admitting
         revived.provision_generation,
         Some(revive.runtime_generation)
     );
-
-    let update = store
-        .admit_image_update_followup_fixture(&active, &revive)
-        .await;
-    assert_eq!(update.lease.op_kind, MajorOpKind::UpdateSandboxImage);
-    assert_eq!(update.lease.phase, OpExecPhase::Executing);
-    assert_ne!(update.lease.op_id, revive.lease.op_id);
-    assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
-    let (rotating, target) = store
-        .read_image_update_target(&update)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(rotating.status, SandboxStatus::Rotating);
-    assert_eq!(rotating.in_flight_operation(), Some(&update.lease));
-    assert_eq!(rotating.lifecycle.home, paused.lifecycle.home);
-    assert_eq!(rotating.pending_followup_update(), None);
-    assert_eq!(target.target_image, TARGET);
-    assert_eq!(&target.original, revived);
     assert_eq!(target.generation, revive.runtime_generation + 1);
     assert_eq!(
         rotating.lifecycle.rollback_image.as_deref(),

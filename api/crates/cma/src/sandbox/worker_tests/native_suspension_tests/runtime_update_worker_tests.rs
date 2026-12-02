@@ -44,6 +44,9 @@ use provider::UpdateRuntime;
 #[path = "runtime_update_rollback_tests.rs"]
 mod rollback;
 pub(super) use rollback::run_expired_anchor;
+#[path = "runtime_update_followup_tests.rs"]
+mod followup;
+pub(super) use followup::run_paused_followup;
 
 struct UpdateEffects(NativeImageUpdate);
 

@@ -180,8 +180,41 @@ impl SandboxMaintenanceStore for MongoSandboxStore {
         request: SandboxImageRotationRequest,
     ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
         validate_image_rotation_request(&request)?;
+        if let Some(outcome) = continue_followup(self, &request).await? {
+            return Ok(outcome);
+        }
         custom_runtime::schedule_rotation(self, request).await
     }
+}
+
+/// Op 7 admitted this exact target and kept it on the Active row. Continue it
+/// under that original request; a new admission would not match its intent.
+async fn continue_followup(
+    store: &MongoSandboxStore,
+    request: &SandboxImageRotationRequest,
+) -> Result<Option<SandboxMaintenanceOutcome>, SandboxStoreError> {
+    use super::sandbox_transactions::atomic_update::ImageUpdateFollowup;
+
+    let Some(current) = store.get_sandbox(&request.sandbox_id).await? else {
+        return Ok(None);
+    };
+    if current.status != SandboxStatus::Active
+        || current.pending_followup_update() != Some(request.expected_runtime_version.as_str())
+    {
+        return Ok(None);
+    }
+    let member = store.sandbox_admission_member(&current.id)?;
+    Ok(
+        match store
+            .continue_image_update_followup(&current.id, &member)
+            .await?
+        {
+            ImageUpdateFollowup::Staged => Some(SandboxMaintenanceOutcome::Scheduled),
+            ImageUpdateFollowup::Deferred => Some(SandboxMaintenanceOutcome::NotEligible),
+            // Another writer staged it first. Ordinary admission reports it.
+            ImageUpdateFollowup::NotPending => None,
+        },
+    )
 }
 
 async fn schedule(
