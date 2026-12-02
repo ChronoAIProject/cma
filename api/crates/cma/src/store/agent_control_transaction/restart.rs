@@ -33,7 +33,7 @@ use plan::plan;
 
 pub(in crate::store) const ACTIVE_RESTART_FIELD: &str = "control_restart_active_v1";
 const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
-const ROLLBACK_STOP_FINALITY: &str = "agent_restart_rollback_finality";
+pub(super) const ROLLBACK_STOP_FINALITY: &str = "agent_restart_rollback_finality";
 
 pub(in crate::store) async fn schedule_restart(
     store: &MongoSandboxStore,
@@ -118,7 +118,7 @@ async fn apply(
         return Ok((acceptance, None, false));
     }
 
-    let (mut next, acceptance, logs) = plan(&current, request).map_err(ApplyError::Domain)?;
+    let (mut next, acceptance, logs) = plan(store, &current, request, &mut scope).await?;
     let stop_lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
         current
             .row
@@ -193,12 +193,14 @@ async fn apply(
     let sequence = signed(current.agent.conversation.last_seq, "Agent log sequence")
         .map_err(AgentControlStoreError::Corrupt)
         .map_err(ApplyError::Domain)?;
-    let (proof_field, proof) = [OWNER_STOP_ACKNOWLEDGEMENT, ROLLBACK_STOP_FINALITY]
-        .into_iter()
-        .find_map(|field| row.get_document(field).ok().map(|proof| (field, proof)))
-        .ok_or(ApplyError::Domain(
-            AgentControlStoreError::RestartEvidenceRequired,
-        ))?;
+    let proof_field = match stop_lease.op_kind {
+        MajorOpKind::StopAgent => OWNER_STOP_ACKNOWLEDGEMENT,
+        MajorOpKind::RestartAgent => ROLLBACK_STOP_FINALITY,
+        _ => return Err(ApplyError::Domain(AgentControlStoreError::Conflict)),
+    };
+    let proof = row
+        .get_document(proof_field)
+        .map_err(|_| ApplyError::Domain(AgentControlStoreError::RestartEvidenceRequired))?;
     let filter = lifecycle_admission_filter(
         current.agent.id.as_str(),
         Some(stop_lease.op_fence),
@@ -291,6 +293,7 @@ async fn apply(
         AggregateUpdate { filter, fields },
     )
     .await?;
+    plan::settle_historical_first_message(store, &current.agent, &logs, session).await?;
     // Keep the existing parent write-conflict fence shared with Agent creation.
     fence_restart_lineage(store, &current, &acceptance.operation_id, session).await?;
     let removed = transition_with_fence_where(
