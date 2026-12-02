@@ -9,7 +9,10 @@ mod claim_tests {
     use layer2_core::profiles::content_digest;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::AgentStore;
-    use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason, SandboxStoreError};
+    use layer2_core::sandbox::{
+        Agent, AgentStatus, AgentStopReason, AgentTitle, AgentTitleStore, SandboxStoreError,
+        SetAgentTitleOutcome,
+    };
     use layer2_core::SandboxId;
     use mongodb::bson::{doc, serialize_to_bson, Document};
 
@@ -116,14 +119,22 @@ mod claim_tests {
             .await
             .unwrap()
             .unwrap();
-        let mut edited = agent.clone();
-        edited.title = Some("Owner title during prepared startup".into());
-        edited.revision += 1;
-        fixture
-            .store
-            .save_agent(agent.revision, edited.clone())
-            .await
-            .unwrap();
+        let title = AgentTitle::new("Owner title during prepared startup").unwrap();
+        assert_eq!(
+            fixture
+                .store
+                .set_user_agent_title(&agent.id, &title, layer2_core::now_rfc3339())
+                .await
+                .unwrap(),
+            SetAgentTitleOutcome::Set
+        );
+        let edited = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(edited.title.as_deref(), Some(title.as_str()));
+        assert_eq!(edited.revision, agent.revision + 1);
+        assert_eq!(
+            edited.conversation.last_seq,
+            agent.conversation.last_seq + 1
+        );
 
         for mismatch in 0..7 {
             let mut proof = fixture.execute(receiver.clone()).await.unwrap();
