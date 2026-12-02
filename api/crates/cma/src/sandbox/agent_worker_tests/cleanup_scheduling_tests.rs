@@ -88,6 +88,44 @@ impl ScopedDeleteFixture {
             .unwrap()
     }
 
+    pub(super) async fn assert_first_prompt_stop_settlement(&self, ready: &Agent, status: &str) {
+        use crate::sandbox::agent_scheduler::DiagnosticOutput;
+
+        let logs = DiagnosticOutput::default();
+        let _subscriber = tracing::subscriber::set_default(logs.subscriber(true, "info"));
+        let request = AgentStopRequest {
+            target: AgentControlTarget::from(ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        };
+        let accepted = self
+            .harness
+            .store
+            .schedule_agent_stop(request.clone())
+            .await
+            .unwrap();
+        let lease = self.lease(&ready.id).await;
+        let replay = self
+            .harness
+            .store
+            .schedule_agent_stop(request)
+            .await
+            .unwrap();
+        assert_eq!(accepted.agent(), replay.agent());
+        let events = logs.events();
+        let mut settlements = events
+            .iter()
+            .map(|event| &event["fields"])
+            .filter(|fields| fields["event"] == "agent_control_settlement");
+        let fields = settlements.next().expect("confirmed Stop settlement");
+        assert!(settlements.next().is_none());
+        assert_eq!(fields["operation_id"], lease.op_id);
+        assert_eq!(fields["op_fence"], lease.op_fence);
+        for field in ["admitted", "pending_startup", "queued", "running"] {
+            assert_eq!(fields[field], u64::from(status == field), "{field}");
+        }
+    }
+
     pub(super) async fn assert_deleted_replay_and_history(
         &self,
         request: AgentDeleteRequest,

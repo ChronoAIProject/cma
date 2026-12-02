@@ -105,7 +105,7 @@ async fn stage(
     let operation = ControlOperation::restore(request, operation_id).map_err(ApplyError::Domain)?;
     admit_control(store, &operation, scope, current, true)
         .await
-        .map(|(result, _)| result)
+        .map(|admitted| admitted.result)
 }
 
 fn child_control_id(parent: &ActiveOpLease, child: &str, stopping: bool) -> String {

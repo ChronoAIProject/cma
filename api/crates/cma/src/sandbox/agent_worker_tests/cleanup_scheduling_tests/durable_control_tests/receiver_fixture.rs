@@ -340,15 +340,9 @@ pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
         first.get_str("status"),
         Ok("pending_startup" | "queued" | "running")
     ));
-    harness
-        .store
-        .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&ready),
-            reason: AgentStopReason::Owner,
-            requested_at: layer2_core::now_rfc3339(),
-        })
-        .await
-        .unwrap();
+    fixture
+        .assert_first_prompt_stop_settlement(&ready, first.get_str("status").unwrap())
+        .await;
     let stop = fixture.lease(&ready.id).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let stopped = harness.stored(&ready.id).await;

@@ -2,7 +2,6 @@
 
 use super::restart_publication::RecordedRestart;
 use super::*;
-use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget, Interrupted};
 use crate::store::agent_log_integrity::AppendCapacity;
 use crate::store::agent_log_segments::{
     publication::{self, PublicationIdentity},
@@ -19,7 +18,16 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::{Bson, Document};
 
+mod settlement;
 mod workspace;
+pub(in crate::store) use settlement::settle_control_admission;
+use settlement::StopSettlement;
+
+struct AdmittedControl {
+    result: AgentControlResult,
+    history: Vec<RecordedRestart>,
+    settlement: Option<StopSettlement>,
+}
 
 pub(super) async fn schedule(
     store: &MongoSandboxStore,
@@ -49,7 +57,11 @@ pub(super) async fn schedule(
             let current = scope.control_snapshot(store, target).await?;
             admit_control(store, &operation, &mut scope, current, false).await
         };
-        let (result, recorded) = match admission.await {
+        let AdmittedControl {
+            result,
+            history,
+            settlement,
+        } = match admission.await {
             Ok(result) => result,
             Err(error) => {
                 tx.abort_guarded().await.map_err(unavailable)?;
@@ -61,7 +73,12 @@ pub(super) async fn schedule(
             }
         };
         match commit_transaction(&mut tx).await {
-            CommitOutcome::Committed => return Ok(result),
+            CommitOutcome::Committed => {
+                if let Some(settlement) = settlement {
+                    settlement.record(operation.id());
+                }
+                return Ok(result);
+            }
             CommitOutcome::Retry(_) => continue,
             CommitOutcome::Unknown(_) if matches!(result, AgentControlResult::Existing(_)) => {
                 continue
@@ -70,15 +87,19 @@ pub(super) async fn schedule(
                 let operation_time = tx.operation_time().ok_or_else(|| unknown_control(&error))?;
                 let store = store.clone();
                 return wait_for_reconciliation("Agent control admission", async move {
-                    reconcile_control(
+                    let result = reconcile_control(
                         &store,
                         &operation,
                         result.agent(),
-                        &recorded,
+                        &history,
                         operation_time,
                         error,
                     )
-                    .await
+                    .await?;
+                    if let Some(settlement) = settlement {
+                        settlement.record(operation.id());
+                    }
+                    Ok(result)
                 })
                 .await
                 .map_err(AgentControlStoreError::Unavailable)?;
@@ -95,7 +116,7 @@ async fn admit_control(
     scope: &mut TransactionScope<'_>,
     current: ControlSnapshot,
     workspace_control: bool,
-) -> Result<(AgentControlResult, Vec<RecordedRestart>), ApplyError> {
+) -> Result<AdmittedControl, ApplyError> {
     let target = operation.request.target();
     let status = current.agent.status;
     let (kind, request_at, intent, reason) = match &operation.request {
@@ -121,7 +142,11 @@ async fn admit_control(
     let retirement_replay = operation.request.replays_retirement_stop(&current);
     if decision == AdmissionDecision::Idempotent || retirement_replay {
         if kind == MajorOpKind::DeleteAgent {
-            return Ok((AgentControlResult::Existing(current.agent), Vec::new()));
+            return Ok(AdmittedControl {
+                result: AgentControlResult::Existing(current.agent),
+                history: Vec::new(),
+                settlement: None,
+            });
         }
         let recorded_reason = current
             .agent
@@ -129,7 +154,11 @@ async fn admit_control(
             .as_ref()
             .or(current.agent.stop_reason.as_ref());
         return if recorded_reason == reason || retirement_replay {
-            Ok((AgentControlResult::Existing(current.agent), Vec::new()))
+            Ok(AdmittedControl {
+                result: AgentControlResult::Existing(current.agent),
+                history: Vec::new(),
+                settlement: None,
+            })
         } else {
             Err(ApplyError::Domain(
                 AgentControlStoreError::StopReasonConflict,
@@ -253,7 +282,7 @@ async fn admit_control(
     )
     .await
     .map_err(restart_publication::PublicationError::into_control)?;
-    scope
+    let counts = scope
         .settle_agent_control_admission(store, &current, &next, &lease, request_at, admitted_at)
         .await?;
     let mut recorded = Vec::from_iter(recorded);
@@ -271,45 +300,14 @@ async fn admit_control(
         recorded.push(history);
         next = deleted;
     }
-    Ok((AgentControlResult::Scheduled(next), recorded))
-}
-
-pub(in crate::store) async fn settle_control_admission(
-    store: &MongoSandboxStore,
-    tx: &mut mongodb::ClientSession,
-    current: &ControlSnapshot,
-    next: &Agent,
-    lease: &ActiveOpLease,
-    request_at: &str,
-    admitted_at: i64,
-) -> Result<(), ApplyError> {
-    fence_control_lineage(store, current, &lease.op_id, tx).await?;
-    store
-        .settle_unfinished(
-            tx,
-            CommandSettlementTarget {
-                previous_agent: &current.agent,
-                op_id: &lease.op_id,
-                op_fence: lease.op_fence,
-            },
-            CommandCutoff {
-                event_cursor: next.conversation.last_seq,
-                at: request_at,
-            },
-            Interrupted,
-        )
-        .await
-        .map_err(|error| match error {
-            crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
-            crate::store::agent_commands::ApplyError::Domain(error) => corrupt(error.to_string()),
-        })?;
-    if lease.op_kind == MajorOpKind::DeleteAgent {
-        return store
-            .enqueue_agent_channel_unbind(tx, next, lease, admitted_at)
-            .await
-            .map_err(storage_error);
-    }
-    Ok(())
+    Ok(AdmittedControl {
+        result: AgentControlResult::Scheduled(next),
+        history: recorded,
+        settlement: (kind == MajorOpKind::StopAgent).then_some(StopSettlement {
+            fence: lease.op_fence,
+            counts,
+        }),
+    })
 }
 
 pub(super) fn successor_fence(
