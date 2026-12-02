@@ -66,7 +66,8 @@ async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime()
         .await
         .unwrap()
         .is_none());
-    let SandboxAdmissionResult::Created(sandbox) = admit_at(&store, admission, NOW).await.unwrap()
+    let SandboxAdmissionResult::Created(sandbox) =
+        admit_at(&store, admission, LATER).await.unwrap()
     else {
         panic!("fresh admission")
     };
