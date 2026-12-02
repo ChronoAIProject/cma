@@ -295,7 +295,7 @@ describe('the value picker', () => {
     await user.keyboard('second{ArrowDown}');
     const option = screen.getByRole('option', { name: 'Second option' });
     expect(reopened).toHaveAttribute('aria-activedescendant', option.id);
-    expect(option.style.boxShadow).toBe('var(--focus-ring)');
+    expect(option).toHaveAttribute('data-focus-visible');
     await user.keyboard('{Enter}');
     expect(onChange).toHaveBeenCalledExactlyOnceWith('b');
   });
