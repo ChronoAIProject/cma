@@ -7,7 +7,7 @@ use layer2_core::sandbox::{Agent, AgentLogKind, Workspace, Worktree};
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_pause_resume_survives_lost_responses_and_each_control_plane_restart() {
     let mut fixture = FencedNativeFixture::new().await;
-    let image = runtime_image();
+    let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
     let different_default = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let created = fixture.create().await;
     let active = fixture
