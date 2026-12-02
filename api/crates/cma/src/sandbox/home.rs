@@ -2,7 +2,7 @@
 
 use crate::store::outbox_debts::{HomeReleaseTarget, HomeTarget, PendingIntent};
 use layer2_core::sandbox::SandboxHome;
-use layer2_core::{DerivedOpKey, SandboxId};
+use layer2_core::SandboxId;
 use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
 use layer3_adapter::{AdapterError, HomeVolumeAttachment, HomeVolumePolicy, SandboxAdapter};
 
@@ -77,51 +77,6 @@ pub(super) async fn release_home(
         home.released = true;
     }
     Ok(())
-}
-
-/// Called by the outbox worker with the original, committed home attachment.
-/// The native cleanup call waits for Claim, Sandbox and owned Pod absence
-/// before qualifying the controller-owned volume for final settlement.
-pub(crate) async fn settle_retiring_native_home(
-    adapter: &dyn SandboxAdapter,
-    sandbox_id: &SandboxId,
-    home: &HomeVolumeAttachment,
-    operation: &DerivedOpKey,
-) -> Result<String, AdapterError> {
-    home.validate_for(sandbox_id.as_str())?;
-    let storage = adapter.home_volumes().ok_or_else(|| {
-        AdapterError::Unsupported("retirement home storage is unavailable".into())
-    })?;
-    if !home.request.policy.is_native_vct()
-        || !home
-            .request
-            .scope
-            .as_ref()
-            .is_some_and(|scope| storage.accepts_scope(scope))
-    {
-        return Err(AdapterError::Rejected(
-            "retirement home provider scope is inconsistent".into(),
-        ));
-    }
-    let pools = adapter
-        .native_pools_for_home(&home.request)?
-        .ok_or_else(|| {
-            AdapterError::Unsupported("retirement allocation authority is unavailable".into())
-        })?;
-    let cleanup = native_retirement_cleanup(home)?;
-    pools.cleanup(&cleanup).await?;
-    let proof = storage.observe_native_home_finality(home).await?;
-    if proof.home() != home {
-        return Err(AdapterError::Rejected(
-            "retirement finality refers to another home".into(),
-        ));
-    }
-    tracing::debug!(sandbox_id = %sandbox_id, "Original retirement home is absent");
-    layer3_adapter::provider_request_digest(&(
-        "sandbox_retirement_home_absent",
-        operation.as_str(),
-        proof.home().identity()?,
-    ))
 }
 
 pub(crate) fn native_retirement_cleanup(

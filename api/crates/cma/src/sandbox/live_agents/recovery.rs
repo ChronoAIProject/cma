@@ -46,11 +46,6 @@ pub(crate) struct DurableAgentConnectionLossHandler {
 }
 
 impl DurableAgentConnectionLossHandler {
-    #[cfg(test)]
-    pub(crate) fn new(store: Arc<dyn AgentLifecycleStore>) -> Arc<Self> {
-        Self::with_capacity_recovery(store, Arc::new(OnceLock::new()))
-    }
-
     pub(crate) fn with_capacity_recovery(
         store: Arc<dyn AgentLifecycleStore>,
         capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
@@ -216,14 +211,7 @@ impl LiveAgentRegistry {
                 .is_some_and(|entry| exact_attachment(entry, &attachment));
             if !exact {
                 let opening = state.staged.get(&attachment.agent_id).is_some_and(|entry| {
-                    same_attachment(entry, &attachment)
-                        && !matches!(
-                            entry.input,
-                            super::AttachmentInput::Connected {
-                                activation: Some(_),
-                                ..
-                            }
-                        )
+                    same_attachment(entry, &attachment) && entry.input.activation.is_none()
                 });
                 if opening {
                     super::fence_authority(

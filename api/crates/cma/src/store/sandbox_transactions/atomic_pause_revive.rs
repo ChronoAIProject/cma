@@ -60,7 +60,8 @@ pub(in crate::store) enum RetainedPauseCause<'a> {
 /// The boot and payload that are authorized to receive one retained reopen.
 /// A renewed lease can repeat this dispatch. A replacement boot cannot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::store) struct ReviveBatchDispatch {
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReviveBatchDispatch {
     pub runtime_id: String,
     pub boot_id: String,
     pub home_identity: String,

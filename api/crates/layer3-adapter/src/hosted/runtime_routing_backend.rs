@@ -33,6 +33,22 @@ super::super::adapter::routing_hosted_backend! {
         }
         Some(headroom)
     }
+    async fn challenge_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &crate::owner_protocol::SandboxTransportOwner,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
+        self.for_handle(handle)?.challenge_sandbox_owner(handle, owner).await
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+        self.for_handle(handle)?.confirm_sandbox_owner(handle, confirmation).await
+    }
+
     fn desktop_ownership(
         &self,
         handle: &RuntimeHandle,
