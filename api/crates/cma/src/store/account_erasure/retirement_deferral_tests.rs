@@ -287,6 +287,23 @@ async fn prove_deferral_then_removal(erasure: bool) {
     } else {
         assert_eq!(blocked, Err(SandboxStoreError::Conflict.to_string()));
     }
+    // The parent reference also blocks a missing result after local custody disappears.
+    assert_eq!(
+        debts
+            .delete_one(doc! {"_id": debt_key})
+            .await
+            .unwrap()
+            .deleted_count,
+        1,
+    );
+    let missing = remove().await;
+    if erasure {
+        assert_eq!(missing, Ok(false));
+    } else {
+        assert_eq!(missing, Err(SandboxStoreError::Conflict.to_string()));
+    }
+    assert!(parents.find_one(id.clone()).await.unwrap().is_some());
+    debts.insert_one(debt.clone()).await.unwrap();
     // Model the settlement already committed by the independently owned
     // Outbox consumer. Parent removal must now re-read the exact receipt.
     debts

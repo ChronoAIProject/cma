@@ -4,7 +4,7 @@ use crate::{
     sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState},
     store::{
         durability::majority_collection,
-        outbox_debts::{CredentialTarget, WriterError},
+        outbox_debts::CredentialTarget,
         sandbox_credentials::{self, SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS},
         sandbox_mongo::MongoSandboxStore,
         sandbox_transactions::{
@@ -23,7 +23,9 @@ use mongodb::{
     ClientSession, Database,
 };
 
-pub(in crate::store) const SUPPLEMENT: &str = "retirement_credential_supplement";
+mod debt;
+use debt::supplemental_key;
+pub(in crate::store) use debt::{supplemental_debt_key, SUPPLEMENT};
 const AUTHORITY: &str = "credential_issuance_authority";
 pub(in crate::store) const SUPPLEMENT_KEYS: &str = "retirement_credential_supplement_keys";
 
@@ -100,7 +102,12 @@ pub(in crate::store) async fn qualify(
         {
             return Ok(Blocked);
         }
-        let Some((identity, authority, target)) = late_key(db, session, sandbox).await? else {
+        let Some(LateKey {
+            identity,
+            authority,
+            target,
+        }) = late_key(db, session, sandbox).await?
+        else {
             return Ok(Blocked);
         };
         let seal = Seal::read(row, &sandbox.id, &sandbox.owner, &lease)?;
@@ -190,27 +197,14 @@ pub(in crate::store) async fn qualify(
     let Some(keys) = row.get(SUPPLEMENT_KEYS) else {
         return Ok(Ready);
     };
-    let keys = keys
-        .as_array()
-        .ok_or_else(|| invalid("supplemental retirement credential keys"))?;
-    let settled = majority_collection::<Document>(db, OUTBOX_DEBTS)
-        .count_documents(doc! {
-            "_id": {"$in": keys},
-            "sandbox_id": sandbox.id.as_str(), "owner_id": sandbox.owner.as_str(),
-            "op_id": &lease.op_id,
-            "kind": CompensationDebtKind::CredentialRevoke.as_str(),
-            SUPPLEMENT: {"$type": "object"},
-            "status": "settled",
-            "settlement.evidence_id": {"$type": "string", "$ne": ""},
-        })
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    Ok(if settled == keys.len() as u64 {
-        Ready
-    } else {
-        Blocked
-    })
+    let seal = Seal::read(row, &sandbox.id, &sandbox.owner, &lease)?;
+    Ok(
+        if debt::supplements_are_settled(db, session, &seal, keys).await? {
+            Ready
+        } else {
+            Blocked
+        },
+    )
 }
 
 async fn fence_parent(
@@ -245,79 +239,17 @@ async fn fence_parent(
     Ok(changed.matched_count == 1)
 }
 
-fn supplemental_key(
-    sandbox_id: &str,
-    owner_id: &str,
-    op_id: &str,
-    fence: i64,
-    identity: &Document,
-) -> Result<String, ApplyError> {
-    layer2_core::profiles::content_digest(&(
-        "retirement-credential-supplement-v1",
-        sandbox_id,
-        owner_id,
-        op_id,
-        fence,
-        identity,
-    ))
-    .map_err(|_| invalid("supplemental retirement credential identity"))
-}
-
-/// Validate the deterministic envelope before treating it as an ordinary
-/// credential effect. The caller also verifies the parent seal while claiming
-/// or settling the debt.
-pub(in crate::store) fn supplemental_debt_key(
-    row: &Document,
-) -> Result<Option<String>, WriterError> {
-    if !row.contains_key(SUPPLEMENT) {
-        return Ok(None);
-    }
-    let invalid = |_| WriterError::Invalid("supplemental retirement credential identity");
-    let identity = row.get_document(SUPPLEMENT).map_err(invalid)?;
-    let sandbox = row.get_str("sandbox_id").map_err(invalid)?;
-    let owner = row.get_str("owner_id").map_err(invalid)?;
-    let op_id = row.get_str("op_id").map_err(invalid)?;
-    let fence = row.get_i64("op_fence").map_err(invalid)?;
-    let target = CredentialTarget::Key {
-        provider_identity: identity
-            .get_str("provider_identity")
-            .map_err(invalid)?
-            .to_owned(),
-        provider_key_id: identity
-            .get_str("provider_key_id")
-            .map_err(invalid)?
-            .to_owned(),
-    };
-    let target_bson = bson::serialize_to_bson(&target)
-        .map_err(|_| WriterError::Invalid("supplemental retirement credential target"))?;
-    if identity.len() != 3
-        || identity.get_i64("generation").map_err(invalid)? <= 0
-        || fence <= 0
-        || row.get_str("resource_kind").ok() != Some("sandbox")
-        || row.get_str("resource_id").ok() != Some(sandbox)
-        || row.get_str("kind").ok() != Some(CompensationDebtKind::CredentialRevoke.as_str())
-        || row.get("source_guard") != Some(&Bson::Null)
-        || row.get_document("payload").ok() != Some(&doc! {"targets": [target_bson]})
-    {
-        return Err(WriterError::Invalid(
-            "supplemental retirement credential identity",
-        ));
-    }
-    let key = supplemental_key(sandbox, owner, op_id, fence, identity)
-        .map_err(|_| WriterError::Invalid("supplemental retirement credential identity"))?;
-    if row.get_str("_id").ok() != Some(&key) || row.get_str("debt_key").ok() != Some(&key) {
-        return Err(WriterError::Invalid(
-            "supplemental retirement credential key",
-        ));
-    }
-    Ok(Some(key))
+struct LateKey {
+    identity: Document,
+    authority: Document,
+    target: Document,
 }
 
 async fn late_key(
     db: &Database,
     session: &mut ClientSession,
     sandbox: &Sandbox,
-) -> Result<Option<(Document, Document, Document)>, ApplyError> {
+) -> Result<Option<LateKey>, ApplyError> {
     if !sandbox.credential.source.is_managed()
         || sandbox.credential.current.is_some()
         || sandbox.credential.pending.is_some()
@@ -437,7 +369,11 @@ async fn late_key(
     {
         return Ok(None);
     }
-    Ok(Some((identity, authority, target)))
+    Ok(Some(LateKey {
+        identity,
+        authority,
+        target,
+    }))
 }
 
 pub(in crate::store) async fn qualify_purge(
