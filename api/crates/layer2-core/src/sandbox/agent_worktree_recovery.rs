@@ -57,14 +57,7 @@ impl WorktreeAddFailureEvidence {
         if self.operation_id != operation_id {
             return false;
         }
-        // The recorded add receipt used length-prefixed UTF-8 fields in this order.
-        let mut digest = Sha256::new();
-        digest.update(b"chrono.worktree.add.v1\0");
-        for field in [workspace_name, &worktree.name, &worktree.base_commit] {
-            digest.update(u32::try_from(field.len()).unwrap_or(u32::MAX).to_be_bytes());
-            digest.update(field.as_bytes());
-        }
-        self.request_sha256 == format!("{:x}", digest.finalize())
+        self.request_sha256 == worktree_add_digest(workspace_name, worktree)
     }
 
     fn matches_recorded_worktree(&self, worktree: &Worktree) -> bool {
@@ -106,6 +99,33 @@ fn is_indeterminate_checkout(failure: &TypedFailure) -> bool {
         && failure
             .detail
             .starts_with("runtime_mutation_outcome_unknown: ")
+        || is_numbered_checkout_failure(failure)
+}
+
+fn is_numbered_checkout_failure(failure: &TypedFailure) -> bool {
+    failure.class == "agent_runtime_rejected"
+        && failure
+            .detail
+            .starts_with("agent_worktree_checkout_retained: ")
+}
+
+/// Fingerprint the disputed checkout using the Worktree recovery receipt format.
+pub fn worktree_add_cleanup_debt(workspace: &Workspace, worktree: &Worktree) -> AgentCleanupDebt {
+    AgentCleanupDebt::worktree(
+        format!("worktree:{}:{}:add:v1", workspace.name, worktree.name),
+        worktree_add_digest(&workspace.name, worktree),
+    )
+}
+
+fn worktree_add_digest(workspace_name: &str, worktree: &Worktree) -> String {
+    // The recorded add receipt used length-prefixed UTF-8 fields in this order.
+    let mut digest = Sha256::new();
+    digest.update(b"chrono.worktree.add.v1\0");
+    for field in [workspace_name, &worktree.name, &worktree.base_commit] {
+        digest.update(u32::try_from(field.len()).unwrap_or(u32::MAX).to_be_bytes());
+        digest.update(field.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
 }
 
 pub(super) fn exact_recorded_worktree_debt(debt: &AgentCleanupDebt, worktree: &Worktree) -> bool {
@@ -225,7 +245,12 @@ pub fn plan_agent_worktree_recovery(
         && agent.conversation.queued_messages.is_empty()
         && agent.conversation.observations.is_empty()
         && agent.work.receipts.is_empty()
-        && agent.work.resolved_skills.is_none()
+        && (agent.work.resolved_skills.is_none()
+            || (agent.operation_fence() > 0
+                && agent
+                    .failure
+                    .as_ref()
+                    .is_some_and(is_numbered_checkout_failure)))
         && agent.work.warm_conversation_id.is_none()
         && agent.work.live_skills.is_empty()
         && agent

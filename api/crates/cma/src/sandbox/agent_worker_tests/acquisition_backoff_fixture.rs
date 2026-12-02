@@ -9,8 +9,7 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::{
 };
 use crate::sandbox::agent_worker::ConnectionSweep;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, ExecError, OperationContext, Outcome, QuiescenceProof, RollbackCause,
-    TimeoutPersistence,
+    Confirmed, ExecError, OperationContext, Outcome, RollbackCause, TimeoutPersistence,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady};
@@ -247,6 +246,17 @@ impl StartupAttemptPersistence for MemoryAttempt<'_> {
         Ok(Confirmed::Applied(()))
     }
 
+    fn observe_worktree_refusal(&self, _: crate::store::startup_open::StartupWorktreeRefusal) {
+        unreachable!()
+    }
+
+    async fn read_worktree_refusal(
+        &self,
+        _: &OperationContext,
+    ) -> Result<Option<crate::store::startup_open::StartupWorktreeRefusal>, SandboxStoreError> {
+        Ok(None)
+    }
+
     async fn reserve_purge(
         &self,
         _: &OperationContext,
@@ -257,7 +267,7 @@ impl StartupAttemptPersistence for MemoryAttempt<'_> {
     async fn publish_failed(
         &self,
         _: &OperationContext,
-        _: QuiescenceProof,
+        _: crate::store::startup_open::StartupRollbackProof,
         _: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         panic!("the healthy Agent must publish Ready")

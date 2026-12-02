@@ -9,7 +9,7 @@ use mongodb::bson::{deserialize_from_bson, doc, serialize_to_bson, Bson, Documen
 
 use super::{
     invalid, Failure, OperationContext, TransactionScope, RESOLVED_SKILLS, SETTLED_OPERATION,
-    SKILL_FAILURE, WITNESS,
+    SKILL_FAILURE, WITNESS, WORKTREE_REFUSAL,
 };
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_integrity::AppendCapacity;
@@ -23,7 +23,7 @@ use crate::store::sandbox_mongo::{record_bson, signed};
 use crate::store::worktrees::{read_worktree, worktree_replacement_fields};
 use crate::store::MongoSandboxStore;
 
-mod classification;
+pub(super) mod classification;
 pub(super) use classification::{unavailable, ApplyError};
 
 pub(super) struct FailedProjection {
@@ -42,17 +42,13 @@ impl FailedProjection {
     ) -> Result<Self, ApplyError> {
         let at = &failure.appended_at;
         let mut next = agent.clone();
-        let failure = classification::startup_failure(failure.cause, reservation)?;
-        next.fail(failure, at.clone()).map_err(invalid)?;
-        next.work.settle(at.clone());
         let mut worktree = tree.clone();
         if worktree.status != WorktreeStatus::Creating {
             return Err(SandboxStoreError::Conflict.into());
         }
-        worktree
-            .remove_abandoned_agent_worktree()
-            .and_then(|()| worktree.transition(WorktreeStatus::Removed))
-            .map_err(invalid)?;
+        let reason = failure.project_reason(&mut next, &mut worktree, reservation)?;
+        next.fail(reason, at.clone()).map_err(invalid)?;
+        next.work.settle(at.clone());
         let seq = next
             .conversation
             .last_seq
@@ -92,7 +88,7 @@ impl FailedProjection {
                 "op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
                 "observation_generation": signed(self.agent.revision, "Agent revision").map_err(invalid)?,
             },
-            "purge_proof": serialize_to_bson(failure.proof.observation()).map_err(invalid)?,
+            "purge_proof": failure.purge_proof()?,
             "rollback_cause": serialize_to_bson(&failure.cause).map_err(invalid)?,
             "first_command": record_bson(&claim.first_command).map_err(invalid)?,
             "first_command_hold": record_bson(&claim.first_command_hold).map_err(invalid)?,
@@ -172,7 +168,7 @@ impl FailedProjection {
         .await
     }
 
-    pub(super) async fn remove_worktree(
+    pub(super) async fn publish_worktree(
         &self,
         store: &MongoSandboxStore,
         scope: &mut TransactionScope<'_>,
@@ -332,11 +328,13 @@ impl Failure<'_> {
             .remove(RESOLVED_SKILLS)
             .filter(|value| !matches!(value, Bson::Null));
         recorded_identity.remove(SKILL_FAILURE);
+        recorded_identity.remove(WORKTREE_REFUSAL);
         if &recorded_identity != reservation
             || row.contains_key("startup_open_payload")
             || row.contains_key("startup_open_provenance")
             || row.contains_key(RESOLVED_SKILLS)
             || row.contains_key(SKILL_FAILURE)
+            || row.contains_key(WORKTREE_REFUSAL)
         {
             return Ok(None);
         }
@@ -388,8 +386,7 @@ impl Failure<'_> {
         {
             return Ok(None);
         }
-        self.rollback
-            .check_startup_command(store, scope, &row, &persisted)
+        self.check_startup_command(store, scope, &row, &persisted)
             .await?;
         // The transaction fence and witness prove custody. History readers
         // must use the decoded persisted record without the in-memory fence.
@@ -397,7 +394,11 @@ impl Failure<'_> {
         if !projection.side_writes_match(store, scope, &event).await? {
             return Ok(None);
         }
-        if let Some(command) = &claim.first_command {
+        if let Some(command) = claim
+            .first_command
+            .as_ref()
+            .filter(|_| !self.retains_command())
+        {
             let identity = doc! {
                 "op_id": &lease.op_id,
                 "admission_key": lease.effect_keys(id)
@@ -419,26 +420,6 @@ impl Failure<'_> {
             }
         }
         Ok(Some(Confirmed::Replayed(())))
-    }
-}
-
-impl super::Rollback<'_> {
-    pub(super) async fn check_startup_command(
-        &self,
-        store: &MongoSandboxStore,
-        scope: &mut TransactionScope<'_>,
-        row: &Document,
-        agent: &Agent,
-    ) -> Result<(), ApplyError> {
-        use crate::store::agent_log_segments::admission::first_message::command_witness;
-
-        let durable = command_witness(store, row, agent, scope.session()).await?;
-        if durable.receipt != self.claim.first_command
-            || durable.hold != self.claim.first_command_hold
-        {
-            return Err(SandboxStoreError::Conflict.into());
-        }
-        Ok(())
     }
 }
 
