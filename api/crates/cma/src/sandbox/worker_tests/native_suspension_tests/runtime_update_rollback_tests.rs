@@ -106,8 +106,34 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
     );
     let before = store.get_sandbox(&original.id).await.unwrap().unwrap();
     assert_eq!(before.status, SandboxStatus::Rotating);
+    assert!(restarted_effects
+        .0
+        .prove_stopped_without_image_update_launch(&fencing)
+        .await
+        .unwrap()
+        .is_none());
+    let evidence = restarted_effects
+        .0
+        .prove_stopped_without_image_update_launch(&successor)
+        .await
+        .unwrap();
+    if record_anchor_permit {
+        assert!(evidence.is_none());
+    } else {
+        let evidence =
+            evidence.expect("the exact retained target is stopped before anchor dispatch");
+        assert_eq!(evidence.generation, target.generation);
+        assert_eq!(evidence.image, TARGET);
+        assert_eq!(evidence.home_identity, topology.home_identity);
+    }
 
     adapter.hold_target_absence.store(true, Ordering::SeqCst);
+    assert!(restarted_effects
+        .0
+        .prove_stopped_without_image_update_launch(&successor)
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(
         restarted_worker
             .execute_admitted(&store, &successor, &restarted_effects)
