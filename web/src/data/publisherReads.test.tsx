@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { publisherFixture } from '../trigger-publisher/fixtures';
 import { usePublisherPages, usePublisherRead } from './publisherReads';
 import { createQueryClient } from './queryClient';
-import { QueryAuthorityEpoch } from './queryIdentity';
+import { QueryAuthorityEpoch, QueryIdentityReady } from './queryIdentity';
 import { deferred } from './testing/deferred.test-support';
 
 it('keeps a publisher read during refresh and clears it at the next authority epoch', async () => {
@@ -96,4 +96,98 @@ it('cancels the last observed page and ignores its late result after unmount', a
   const current = mount();
   await waitFor(() => expect(current.result.current).toMatchObject({ items: [], loading: false }));
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it.each(['second-page', 'third-page'])(
+  'rejects a continuation returning cursor %s and retries the same page',
+  async (next) => {
+    const { client } = publisherFixture();
+    const read = vi
+      .fn<
+        (
+          cursor: string | undefined,
+          signal: AbortSignal,
+        ) => Promise<{ items: string[]; next?: string }>
+      >()
+      .mockResolvedValueOnce({ items: ['first'], next: 'second-page' })
+      .mockResolvedValueOnce({ items: ['second'], next: 'third-page' })
+      .mockResolvedValueOnce({ items: ['discarded'], next })
+      .mockResolvedValueOnce({ items: ['third'] });
+    const { result } = renderHook(() => usePublisherPages(client, ['pages'], read, (item) => item));
+    await waitFor(() => expect(result.current.items).toEqual(['first']));
+    await act(async () => {
+      await result.current.more();
+    });
+    await waitFor(() => expect(result.current.items).toEqual(['first', 'second']));
+    await act(async () => {
+      await result.current.more();
+    });
+    await waitFor(() => expect(result.current.failedMore).toBe(true));
+    await waitFor(() => expect(result.current.items).toEqual(['first', 'second']));
+    await act(async () => {
+      await result.current.more();
+    });
+    await waitFor(() => expect(result.current.items).toEqual(['first', 'second', 'third']));
+    expect(result.current.hasMore).toBe(false);
+    expect(read.mock.calls.map(([cursor]) => cursor)).toEqual([
+      undefined,
+      'second-page',
+      'third-page',
+      'third-page',
+    ]);
+  },
+);
+
+it('pauses a publisher document read until authorization and cancels it on a pause', async () => {
+  const { client } = publisherFixture();
+  const pending = deferred<string>();
+  const read = vi
+    .fn<(signal: AbortSignal) => Promise<string>>()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce('current');
+  let ready = false;
+  let epoch = 0;
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryIdentityReady value={ready}>
+      <QueryAuthorityEpoch value={epoch}>{children}</QueryAuthorityEpoch>
+    </QueryIdentityReady>
+  );
+  const hook = renderHook(() => usePublisherRead(client, ['draft'], read), { wrapper });
+  expect(read).not.toHaveBeenCalled();
+  ready = true;
+  hook.rerender();
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  ready = false;
+  epoch++;
+  hook.rerender();
+  expect(read.mock.calls[0]?.[0].aborted).toBe(true);
+  await act(async () => pending.resolve('former'));
+  expect(hook.result.current.data).toBeUndefined();
+  ready = true;
+  hook.rerender();
+  await waitFor(() => expect(hook.result.current.data).toBe('current'));
+});
+
+it('clears a former list for a refused new owner and reads again on explicit retry', async () => {
+  const { client } = publisherFixture();
+  const fetchPage = vi
+    .fn<(cursor: string | undefined, signal: AbortSignal) => Promise<{ items: string[] }>>()
+    .mockResolvedValueOnce({ items: ['first'] })
+    .mockRejectedValueOnce(new ApiError(403, 'Publisher access denied'))
+    .mockResolvedValueOnce({ items: [] });
+  const hook = renderHook(
+    ({ owner, attempt }) =>
+      usePublisherPages(client, ['list', owner, attempt], fetchPage, (item) => item),
+    { initialProps: { owner: 'first', attempt: 0 } },
+  );
+  await waitFor(() => expect(hook.result.current.items).toEqual(['first']));
+  hook.rerender({ owner: 'second', attempt: 0 });
+  expect(hook.result.current.items).toEqual([]);
+  await waitFor(() => expect(hook.result.current.failed).toBe(true));
+  expect(hook.result.current.items).toEqual([]);
+  hook.rerender({ owner: 'second', attempt: 1 });
+  await waitFor(() =>
+    expect(hook.result.current).toMatchObject({ items: [], failed: false, loading: false }),
+  );
+  expect(fetchPage).toHaveBeenCalledTimes(3);
 });
