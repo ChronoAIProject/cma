@@ -353,6 +353,24 @@ impl AgentWorker {
             false => Err(SandboxStoreError::Conflict),
         }
     }
+
+    #[cfg(test)]
+    pub(in crate::sandbox) async fn execute_numbered_startup_for_test(
+        &self,
+        claim: layer2_core::sandbox::store::AgentStartupClaim,
+        authority: &Arc<layer2_core::agent_ownership::Authority>,
+    ) -> Result<super::worker::fenced_timeout::Outcome, super::worker::fenced_timeout::ExecError>
+    {
+        let claim = support::effects::AgentOperationClaim::from_startup(claim)?;
+        let operations = self
+            .scoped_operations
+            .get()
+            .ok_or_else(attempt::scoped_store_unavailable)?;
+        Ok(authority
+            .run(claim.execute(self, operations, &|| authority.is_current()))
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))??)
+    }
 }
 
 #[cfg(test)]

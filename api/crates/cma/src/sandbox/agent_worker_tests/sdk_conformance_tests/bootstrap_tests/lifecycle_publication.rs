@@ -52,6 +52,7 @@ struct Fixture {
     database: String,
     trace: Arc<Trace>,
     bootstrap: BootstrapHarness<MongoSandboxStore>,
+    coordinator: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
 }
 
 impl Fixture {
@@ -60,6 +61,10 @@ impl Fixture {
     }
 
     async fn with_workspace_retry(enabled: bool) -> Self {
+        Self::with_options(enabled, false).await
+    }
+
+    async fn with_options(enabled: bool, scoped_lineage: bool) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
             .expect("a disposable replica set is required");
         let suffix = uuid::Uuid::new_v4().simple().to_string();
@@ -89,7 +94,12 @@ impl Fixture {
                         std::thread::sleep(remaining + Duration::from_millis(100));
                     }
                 }
-                if event.command.get_bool("startTransaction").ok() == Some(true) {
+                let starts_body = if scoped_lineage {
+                    event.command.get_str("comment").ok() == Some("agent.startup_lineage")
+                } else {
+                    event.command.get_bool("startTransaction").ok() == Some(true)
+                };
+                if starts_body {
                     parent_interleaving::advance(&callback, &observer);
                 }
                 if event.command_name == "commitTransaction" {
@@ -120,6 +130,19 @@ impl Fixture {
             _ => {}
         }));
         let client = Client::with_options(options).unwrap();
+        if scoped_lineage {
+            let scoped =
+                ScopedBootstrap::with_database(client, database.clone(), false, false, enabled)
+                    .await;
+            return Self {
+                admin,
+                app,
+                database,
+                trace,
+                bootstrap: scoped.bootstrap,
+                coordinator: Some(scoped.coordinator),
+            };
+        }
         let store = Arc::new(
             MongoSandboxStore::open(&client, &database)
                 .await
@@ -136,6 +159,7 @@ impl Fixture {
             database,
             trace,
             bootstrap,
+            coordinator: None,
         }
     }
 

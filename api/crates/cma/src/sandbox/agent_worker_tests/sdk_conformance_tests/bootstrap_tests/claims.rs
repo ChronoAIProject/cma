@@ -36,8 +36,18 @@ impl ScopedBootstrap {
     }
 
     async fn with_options(client: Client, startup_hold: bool, retry_hints: bool) -> Self {
-        const MEMBER: &str = "bootstrap-worker";
         let name = format!("cma_bootstrap_controls_{}", uuid::Uuid::new_v4().simple());
+        Self::with_database(client, name, startup_hold, retry_hints, false).await
+    }
+
+    pub(super) async fn with_database(
+        client: Client,
+        name: String,
+        startup_hold: bool,
+        retry_hints: bool,
+        workspace_retry: bool,
+    ) -> Self {
+        const MEMBER: &str = "bootstrap-worker";
         let database = client.database(&name);
         let store = Arc::new(
             MongoSandboxStore::open(&client, &name)
@@ -46,6 +56,7 @@ impl ScopedBootstrap {
                 .enable_agent_ownership(MEMBER.into())
                 .await
                 .unwrap()
+                .with_workspace_authority_retry(workspace_retry)
                 .with_ownership_retry_hints(retry_hints),
         );
         store.install_sandbox_admission_routing_fixture().unwrap();
