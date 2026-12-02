@@ -1,0 +1,5 @@
+[
+  { "source": "src/services/channelForm/newChannelDraft.ts", "rules": ["state"] },
+  { "source": "src/services/outboundJournal.ts", "rules": ["state"] },
+  { "source": "src/services/partitionRecovery.ts", "rules": ["state"] }
+]

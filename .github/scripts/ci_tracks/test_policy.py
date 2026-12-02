@@ -71,6 +71,17 @@ class PolicyTests(unittest.TestCase):
         result = select(['api/crates/cmaeg/assets/docs/public/guide.md'], self.graph)
         self.assertTrue(result['web'] and result['eg'])
 
+    def test_screenshot_workflows_select_web_without_rust_tracks(self):
+        for path in ('.github/workflows/ci-web.yml', '.github/workflows/ci-web-screenshots.yml'):
+            with self.subTest(path=path):
+                result = select([path], self.graph)
+                self.assertTrue(result['web'] and result['repo'])
+                self.assertFalse(result['am'] or result['eg'])
+
+    def test_shared_screenshot_fixture_keeps_rust_coverage(self):
+        result = select(['api/crates/layer1-public/tests/fixtures/public-contract/agents.json'], self.graph)
+        self.assertTrue(result['web'] and result['am'] and result['eg'])
+
     def test_unknown_and_ci_paths_broaden_tests(self):
         for path in ['new-file', 'api/unknown/config', 'api/crates/new/src/lib.rs']:
             result = select([path], self.graph)

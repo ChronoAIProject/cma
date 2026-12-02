@@ -55,7 +55,7 @@ def check_component_cache_writers(documents)
     step = images.find { |s| s.fetch('uses', '').start_with?(action + '@') }
     require_check(step&.dig('with', option) == writer, "#{action} may save a PR cache")
   end
-  web_jobs = documents.fetch('ci-web').fetch('jobs').values_at(*WEB_JOBS).map { |job| job.fetch('steps') }
+  web_jobs = documents.fetch('ci-web').fetch('jobs').values_at(*WEB_BROWSER_AND_CHECK_JOBS).map { |job| job.fetch('steps') }
   require_check(web_jobs.all? { |steps|
     web_nodes = steps.select(&node_setup)
     web_nodes.size == 1 && web_nodes.first.dig('with', 'package-manager-cache') == false &&
@@ -87,13 +87,20 @@ end
 WEB_SETUP = 5
 WEB_PRODUCERS = ['Production build', 'Install pinned local browser'].freeze
 
-WEB_JOBS = %w[web web-journeys web-lifecycle web-design web-conversation].freeze
+WEB_BROWSER_AND_CHECK_JOBS = %w[web web-journeys web-lifecycle web-design web-conversation].freeze
+WEB_JOBS = (WEB_BROWSER_AND_CHECK_JOBS + ['web-screenshots']).freeze
 
 # CI / Web sees only the reusable workflow's aggregate result. The always()
 # web-result job must need exactly the named Web jobs and require success.
 def check_web_result(documents)
   all = documents.fetch('ci-web').fetch('jobs')
   require_check(all.keys.sort == (WEB_JOBS + ['web-result']).sort, 'Web jobs differ from the named Web track')
+  require_check(all['web-screenshots'] == {
+    'name' => 'Web screenshot regression',
+    'uses' => './.github/workflows/ci-web-screenshots.yml',
+    'with' => {'compare-only' => true}
+  }, 'the Web gate must run the screenshot comparison as a dedicated job')
+  check_web_screenshot_workflow(documents.fetch('ci-web-screenshots'))
   result = all.fetch('web-result')
   require_check(result['if'] == 'always()' && result['needs'] == WEB_JOBS &&
     result['timeout-minutes'] == 5 && result['runs-on'] == 'ubuntu-latest', 'web-result must always run and need every Web job')
@@ -108,8 +115,24 @@ def check_web_result(documents)
   require_check(listed == WEB_JOBS, 'web_result.py must list the named Web jobs')
 end
 
+def check_web_screenshot_workflow(workflow)
+  job = workflow.fetch('jobs').fetch('screenshot-regression')
+  steps = job.fetch('steps')
+  compare = steps.find { |step| step['name'] == 'Compare fixture screenshots' }
+  generate = steps.find { |step| step['name'] == 'Generate baseline candidates' }
+  require_check(workflow['permissions'] == {'contents' => 'read'} &&
+    job['runs-on'] == 'ubuntu-latest' && !job.key?('if') && !job.key?('continue-on-error') &&
+    compare && compare['if'] == "github.event_name != 'workflow_dispatch' || inputs.compare-only" &&
+    compare['env'] == {'SNAPSHOT_MODE' => "${{ github.event_name == 'pull_request' && 'missing' || 'none' }}"} &&
+    compare['run'] == 'node node_modules/playwright/cli.js test --config e2e/screenshot-regression.config.ts --update-snapshots="$SNAPSHOT_MODE"' &&
+    !compare.key?('continue-on-error') && generate &&
+    generate['if'] == "github.event_name == 'workflow_dispatch' && !inputs.compare-only" &&
+    generate['run'] == 'node node_modules/playwright/cli.js test --config e2e/screenshot-regression.config.ts --update-snapshots=all',
+    'screenshot comparisons must be required and full baseline updates must be manual')
+end
+
 def check_web_jobs(documents)
-  jobs = documents.fetch('ci-web').fetch('jobs').values_at(*WEB_JOBS)
+  jobs = documents.fetch('ci-web').fetch('jobs').values_at(*WEB_BROWSER_AND_CHECK_JOBS)
   setup = jobs.first.fetch('steps').take(WEB_SETUP)
   require_check(setup.last&.fetch('name', nil) == 'Install (lockfile integrity)', 'Web setup prefix differs')
   require_check(jobs.all? { |job|
@@ -128,3 +151,28 @@ def check_web_jobs(documents)
       "#{producer} must be identical in each browser job")
   end
 end
+
+WEB_JOB_MUTATIONS = [
+  ->(d) { d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Restore npm download cache' }['uses'] = 'actions/cache@v4' },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s['name'] == 'Restore npm download cache' }['uses'] = 'actions/cache@v4' },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s.fetch('uses', '').start_with?('actions/setup-node@') }['with']['cache'] = 'npm' },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].delete_at(4) },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['continue-on-error'] = true },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['timeout-minutes'] = 120 },
+  ->(d) { d['ci-web']['jobs'].delete('web-conversation'); d['ci-web']['jobs']['web-result']['needs'].delete('web-conversation') },
+  ->(d) { d['ci-web']['jobs'].delete('web-screenshots'); d['ci-web']['jobs']['web-result']['needs'].delete('web-screenshots') },
+  ->(d) { d['ci-web']['jobs']['web-result']['needs'].delete('web-screenshots') },
+  ->(d) { d['ci-web']['jobs']['web-screenshots']['if'] = 'false' },
+  ->(d) { d['ci-web']['jobs']['web-screenshots']['with']['compare-only'] = false },
+  ->(d) { d['ci-web-screenshots']['jobs']['screenshot-regression']['steps'].find { |s| s['name'] == 'Compare fixture screenshots' }['continue-on-error'] = true },
+  ->(d) { d['ci-web-screenshots']['jobs']['screenshot-regression']['steps'].find { |s| s['name'] == 'Generate baseline candidates' }['if'] = 'true' },
+  ->(d) { d['ci-web']['jobs']['web-result']['needs'].delete('web-design') },
+  ->(d) { d['ci-web']['jobs']['web-result']['if'] = 'success()' },
+  ->(d) { d['ci-web']['jobs'].delete('web-result') },
+  ->(d) { d['ci-web']['jobs']['web-result']['continue-on-error'] = true },
+  ->(d) { d['ci-web']['jobs']['web-result']['steps'].last['run'] = 'true' },
+  ->(d) { d['ci-web']['jobs']['web-result']['steps'].last['if'] = 'false' },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].reject! { |s| s['name'] == 'Install pinned local browser' } },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'] << d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Tests and critical Agent browser coverage' }.dup },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s['name'] == 'Production build' }['env'].delete('CHRONO_BUILD_ARTIFACT') },
+].freeze
