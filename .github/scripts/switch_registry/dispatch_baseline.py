@@ -7,7 +7,7 @@ descriptor families checked separately against source declarations.
 
 # Review source and membership changes with the mapping's input list before
 # refreshing this digest with legacy_scope.workspace_digest.
-LEGACY_SCOPE_DIGEST = "2650c1d64ace0ac323418a6a45df67df2b47c3d16df0223739227b9ded6f3e0c"
+LEGACY_SCOPE_DIGEST = "ce8bd9a5b02bacfa91125353f70ed381bc2516c4a7dfc65216b0be0cdf9bc0ef"
 
 ADAPTERS = {
     (
@@ -159,7 +159,7 @@ ADAPTERS = {
         "api/crates/cma/src/config/sandbox_metrics.rs",
         "value",
         "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424",
-    ): "e6db217f4e42abeb963da4f87f49301205d59ef277b2d3217625ae61fc5d39f9",
+    ): "a6343e84ce49c031bce62a2170ff65ab7a7ea7ee4538900019bb53d136716c93",
     (
         "api/crates/cma/src/config/staging_sandbox.rs",
         "sandbox_from_lookup",
@@ -184,7 +184,7 @@ ADAPTERS = {
         "api/crates/cma/src/producer_token.rs",
         "token",
         "a2f703219ec934cfb245aadd7d588d3c6374a7ff061c32f11fb41774f48c2c2f",
-    ): "d2cae82005ed68ac025aef464ba8d6c58cb98e5b1aa20155532bb3ea599588d1",
+    ): "8e0843591e0c4dc6fd76763e4bceb287d8939ed98d2a74d52f53838931ee77d3",
     (
         "api/crates/cma/src/retirement_archive/command.rs",
         "command",
@@ -194,12 +194,12 @@ ADAPTERS = {
         "api/crates/cma/src/sandbox/funding/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "60b332e5a8c4bbbb17ce0408d7e9f7b11d532d0ba9aef50ddc7f1a4ce195117b",
+    ): "a58bce43419d8bd409968dbc9f75d472e35dbaeddae53fdeb561530db396c4b5",
     (
         "api/crates/cma/src/sandbox_usage_export/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "db4bd7bec3b0363020c32bef4c0605c0fb96c92e192cb6e072c6168d1d3d2bf8",
+    ): "dfd481b8f663c4068b9c00d4fd43bfb9f0ed8cb0510115a1656d2b704b0b6151",
     (
         "api/crates/cma/src/store/online_backfill/cli.rs",
         "cohort",
@@ -219,7 +219,7 @@ ADAPTERS = {
         "api/crates/cmaeg/src/config/graduated.rs",
         "resolve",
         "fe1a35e4cab6cc04b4604b3a87c68388cbf79203978c92bf1ad053fd24c84a2c",
-    ): "e1109ba76252c26ecd73a08b41a19a09d785b09caa88a2f4915b5e415e9dfe32",
+    ): "c04364c05faaff30e59f6a665794f429e67804b4b6b00281d6a15f874559bd45",
     (
         "api/crates/cmaeg/src/config/media/budgets.rs",
         "budgets",

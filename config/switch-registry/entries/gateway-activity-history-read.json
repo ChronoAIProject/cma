@@ -1,0 +1,35 @@
+{
+  "entries": [
+    {
+      "id": "event_gateway:CMAEG_ACTIVITY_HISTORY_ENABLED",
+      "key": "CMAEG_ACTIVITY_HISTORY_ENABLED",
+      "service": "event_gateway",
+      "kind": "bool",
+      "default": {"literal": false},
+      "activation_class": "reversible",
+      "environment_defaults": {"staging": true, "production": false},
+      "runtime_eligibility": {
+        "profile": "acceptance-v2",
+        "boundary": "request",
+        "qualification": {
+          "required_checks": ["reader_backend_readiness", "owner_and_cursor_compatibility"],
+          "minimum_rollback_version": null
+        }
+      },
+      "definition": {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "CMAEG_ACTIVITY_HISTORY_ENABLED"},
+      "read_sites": [{"path": "api/crates/cmaeg/src/config/activity_history.rs", "symbol": "from_env"}, {"path": "api/crates/cmaeg/src/config/activity_history.rs", "symbol": "read"}, {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "CMAEG_ACTIVITY_HISTORY_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "settings"}, {"path": "api/crates/cma-runtime-policy/src/versioned/registry.rs", "symbol": "keys"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [3053, 5088],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
+    }
+  ]
+}

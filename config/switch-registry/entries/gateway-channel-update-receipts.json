@@ -1,0 +1,35 @@
+{
+  "entries": [
+    {
+      "id": "event_gateway:CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED",
+      "key": "CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED",
+      "service": "event_gateway",
+      "kind": "bool",
+      "default": {"literal": false},
+      "activation_class": "reversible",
+      "environment_defaults": {"staging": true, "production": false},
+      "runtime_eligibility": {
+        "profile": "acceptance-v2",
+        "boundary": "operation",
+        "qualification": {
+          "required_checks": ["mixed_release_receipt_replay", "concurrent_keyed_update", "lost_response_replay"],
+          "minimum_rollback_version": null
+        }
+      },
+      "definition": {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED"},
+      "read_sites": [{"path": "api/crates/cmaeg/src/config/management.rs", "symbol": "channel_update_receipts_enabled"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED"}, {"path": "api/crates/cma-runtime-policy/src/versioned/registry.rs", "symbol": "keys"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "preserve_durable_state",
+      "issues": [4836, 4928, 4933, 5035],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
+    }
+  ]
+}

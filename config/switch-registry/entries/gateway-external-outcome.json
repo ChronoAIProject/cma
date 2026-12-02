@@ -1,0 +1,35 @@
+{
+  "entries": [
+    {
+      "id": "event_gateway:CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED",
+      "key": "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED",
+      "service": "event_gateway",
+      "kind": "bool",
+      "default": {"literal": false},
+      "activation_class": "reversible",
+      "environment_defaults": {"staging": true, "production": false},
+      "runtime_eligibility": {
+        "profile": "acceptance-v2",
+        "boundary": "operation",
+        "qualification": {
+          "required_checks": ["paired_attempt_observation", "provider_effect_parity"],
+          "minimum_rollback_version": null
+        }
+      },
+      "definition": {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED"},
+      "read_sites": [{"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "config_from_env"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED"}, {"path": "api/crates/cma-runtime-policy/src/versioned/registry.rs", "symbol": "keys"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [4487, 4787, 4836],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
+    }
+  ]
+}

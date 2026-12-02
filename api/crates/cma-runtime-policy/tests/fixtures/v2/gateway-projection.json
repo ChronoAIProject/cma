@@ -1,0 +1,59 @@
+{
+  "version": {
+    "epoch": "00000000-0000-0000-0000-000000000001",
+    "revision": "9007199254740993",
+    "document_schema_version": 2,
+    "registry_version": 2,
+    "defaults_digest": "c414c937ec8ae6d40d52d6bde18a84a50937e253aa7b1760ca775ccc42870dc1"
+  },
+  "environment": "staging",
+  "profile": "acceptance-v2",
+  "scope": "event_gateway",
+  "decisions": {
+    "CMAEG_ACTIVITY_HISTORY_CAPTURE": {
+      "enabled": false,
+      "source": "startup_default",
+      "readiness": "not_adopted",
+      "reason": "startup",
+      "change_revision": null
+    },
+    "CMAEG_ACTIVITY_HISTORY_ENABLED": {
+      "enabled": false,
+      "source": "startup_default",
+      "readiness": "not_adopted",
+      "reason": "startup",
+      "change_revision": null
+    },
+    "CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED": {
+      "enabled": false,
+      "source": "startup_default",
+      "readiness": "not_adopted",
+      "reason": "startup",
+      "change_revision": null
+    },
+    "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED": {
+      "enabled": false,
+      "source": "platform_override",
+      "readiness": "ready",
+      "reason": "resolved",
+      "change_revision": "9007199254740993"
+    },
+    "CMAEG_LEGACY_ROUTED_RECOVERY_PACING_ENABLED": {
+      "enabled": false,
+      "source": "startup_default",
+      "readiness": "not_adopted",
+      "reason": "startup",
+      "change_revision": null
+    },
+    "CMAEG_ROUTED_PREPARATION_ACKNOWLEDGEMENT_ENABLED": {
+      "enabled": false,
+      "source": "startup_default",
+      "readiness": "not_adopted",
+      "reason": "startup",
+      "change_revision": null
+    }
+  },
+  "digest": "067746c60d331be9f00ddbc4a0c57a0eb282b234008a157174f6f3d1f8dd8fce",
+  "source_age_ms": 7,
+  "stale": false
+}
