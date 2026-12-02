@@ -8,13 +8,13 @@ use layer3_adapter::wire::v4::{
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_workspace_removal_matrix_guarded_pause_executing_materialization() {
-    verify_materialization(OpExecPhase::Executing).await;
+    Box::pin(verify_materialization(OpExecPhase::Executing)).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_workspace_removal_matrix_guarded_pause_rollback_materialization() {
-    verify_materialization(OpExecPhase::FencingRollback).await;
+    Box::pin(verify_materialization(OpExecPhase::FencingRollback)).await;
 }
 
 async fn verify_materialization(phase: OpExecPhase) {
@@ -402,5 +402,20 @@ async fn seed_child(
         )
         .await
         .unwrap();
+    store
+        .append_agent_log(
+            &agent.id,
+            at.into(),
+            AgentLogKind::ConversationOpened {
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                runtime_generation: agent.conversation.runtime_generation.unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let current = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let logs = store.agent_log(&agent.id, 0, 20).await.unwrap();
+    assert_eq!(current.conversation.last_seq, 2);
+    assert_eq!(logs.len(), 2);
     (agent.id, tree, payload)
 }
