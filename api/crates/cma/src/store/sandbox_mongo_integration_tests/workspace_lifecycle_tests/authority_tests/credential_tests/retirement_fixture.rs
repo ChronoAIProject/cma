@@ -232,10 +232,7 @@ pub(super) async fn assert_independent_queued_debt_holds_retirement() {
         assert_eq!(committed.get_i64("claim_revision").unwrap(), claim_revision);
         assert!(!committed.contains_key("claim"));
         if unavailable {
-            assert_eq!(
-                committed.get_str("last_error").unwrap(),
-                AttemptError::Unavailable.as_str()
-            );
+            assert_eq!(committed.get_str("last_error").unwrap(), "unavailable");
             assert!(committed.get_i64("next_attempt_at_ms").unwrap() > now_ms);
         } else {
             assert!(
