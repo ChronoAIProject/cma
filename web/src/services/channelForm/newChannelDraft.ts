@@ -92,13 +92,14 @@ function accessDraft(
   try {
     const { draft, save } = store.getState();
     visit(draft, (next) => {
-      if (next) {
-        save(next);
-        if (!store.isDurable()) return;
-      }
+      save(next);
+      // Older clients still need their recovery copy during the compatibility
+      // release. A durable tombstone prevents reimport if removal fails.
+      if (next !== null || !store.isDurable()) return;
       const raw = readChannelRecord(newChannelDraftKey);
-      if (raw !== null && parseNewChannelDraft(owner, raw)) clearChannelRecord(newChannelDraftKey);
-      if (!next) clearChannelRecord(channelDraftStorageKey(owner));
+      const legacy = raw === null ? undefined : parseNewChannelDraft(owner, raw);
+      if (legacy && (!draft?.record || !legacy.record || legacy.record === draft.record))
+        clearChannelRecord(newChannelDraftKey);
     });
   } catch {
     console.warn('Could not finish updating the saved channel draft.');
