@@ -238,7 +238,11 @@ fn is_scoped_page(command: &Value) -> bool {
     let cursor_fields = match filter.get("_id") {
         None => 0,
         Some(Value::Object(cursor))
-            if cursor.len() == 1 && cursor["$gt"].as_str().is_some_and(|id| !id.is_empty()) =>
+            if cursor.len() == 1
+                && cursor
+                    .get("$gt")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty()) =>
         {
             1
         }
