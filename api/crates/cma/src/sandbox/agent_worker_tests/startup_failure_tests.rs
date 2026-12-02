@@ -106,7 +106,10 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
                     tokio::time::sleep(Duration::from_millis(
                         layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
                     )).await;
-                    fixture.coordinator.maintain().await.unwrap();
+                    tokio::try_join!(
+                        fixture.coordinator.maintain(),
+                        fixture.coordinator.renew_tracked_lifecycle_leases(),
+                    ).unwrap();
                 }
             } => unreachable!("ownership maintenance runs until startup returns"),
         };
