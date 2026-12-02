@@ -9,7 +9,6 @@ use layer2_core::agent_ownership::{
 };
 use layer2_core::sandbox::agent_io::{
     AgentCommandStore, AgentCommandWorker, AgentCommandWorkerStore, AgentResponseStatus,
-    CommandFailureCode,
 };
 use layer2_core::sandbox::store::owner_restart_ready;
 use layer2_core::sandbox::{
@@ -68,7 +67,17 @@ async fn publish_ready(segmented: bool) {
             .await
             .unwrap(),
     );
+    let old_id = &old_command.receipt.envelope.command_id;
     let (mut stopped, source) = stop_fixture(&store, predecessor).await;
+    let mut cancelled = old_command.clone();
+    cancelled.status = AgentResponseStatus::Cancelled;
+    cancelled.revision += 1;
+    cancelled.work.lease = None;
+    cancelled.work.failure = None;
+    assert_eq!(
+        store.get_command(old_id).await.unwrap(),
+        Some(cancelled.clone())
+    );
     if segmented {
         cancellation::adopt(&client, &name, &store, &stopped).await;
         stopped = store.get_agent(&stopped.id).await.unwrap().unwrap();
@@ -334,15 +343,9 @@ async fn publish_ready(segmented: bool) {
     let (execution, sends) = fixture_command_execution(&store, &ready);
     let worker =
         AgentCommandWorker::new(store.clone(), execution, "command-worker".into()).unwrap();
-    let old_id = &old_command.receipt.envelope.command_id;
     worker.run_one(old_id).await.unwrap();
     let refused = store.get_command(old_id).await.unwrap().unwrap();
-    assert_eq!(refused.receipt, old_command.receipt);
-    assert_eq!(refused.status, AgentResponseStatus::Failed);
-    assert_eq!(
-        refused.work.failure.as_ref().map(|failure| failure.code),
-        Some(CommandFailureCode::AgentUnavailable)
-    );
+    assert_eq!(refused, cancelled);
     assert!(refused.work.dispatch.is_none());
     assert_eq!(sends.load(Ordering::SeqCst), 0);
     let parent = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();

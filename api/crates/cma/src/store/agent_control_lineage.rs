@@ -352,6 +352,15 @@ pub(super) async fn fence_control_lineage(
     fence_lineage(store, snapshot, operation_id, session, false).await
 }
 
+pub(super) fn workspace_permits_stop(snapshot: &ControlSnapshot) -> bool {
+    use layer2_core::sandbox::WorkspaceStatus;
+    matches!(
+        snapshot.workspace.status,
+        WorkspaceStatus::Ready | WorkspaceStatus::Removing
+    ) || (snapshot.workspace.status == WorkspaceStatus::Preparing
+        && super::agent_control_transaction::undispatched::qualifies(snapshot))
+}
+
 pub(super) async fn fence_restart_lineage(
     store: &MongoSandboxStore,
     snapshot: &ControlSnapshot,
@@ -368,6 +377,13 @@ async fn fence_lineage(
     session: &mut mongodb::ClientSession,
     requires_active_parent: bool,
 ) -> Result<(), LineageError> {
+    let stopping = snapshot.agent.operation_lease().is_some_and(|lease| {
+        lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
+            && lease.op_id == operation_id
+    });
+    if stopping && !workspace_permits_stop(snapshot) {
+        return Err(LineageError::Domain(AgentControlStoreError::Conflict));
+    }
     let mutation = lineage_write(operation_id);
     let worktree_revision = signed(snapshot.worktree.revision, "worktree revision")
         .map_err(|_| LineageError::Domain(AgentControlStoreError::Conflict))?;
@@ -392,16 +408,17 @@ async fn fence_lineage(
 
     let workspace_revision = signed(snapshot.workspace.revision, "workspace revision")
         .map_err(|_| LineageError::Domain(AgentControlStoreError::Conflict))?;
-    let workspace_filter = active_parent_filter(
-        doc! {
-            "_id": snapshot.workspace.id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": workspace_revision,
-            "sandbox_id": snapshot.agent.sandbox_id.as_str(),
-            "owner": snapshot.agent.owner.as_str(),
-        },
-        requires_active_parent,
-    );
+    let mut workspace_filter = doc! {
+        "_id": snapshot.workspace.id.as_str(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "revision": workspace_revision,
+        "sandbox_id": snapshot.agent.sandbox_id.as_str(),
+        "owner": snapshot.agent.owner.as_str(),
+    };
+    if stopping {
+        workspace_filter.insert("status", snapshot.workspace.status.as_str());
+    }
+    let workspace_filter = active_parent_filter(workspace_filter, requires_active_parent);
     let result = store
         .workspaces
         .update_one(workspace_filter, mutation.clone())

@@ -10,6 +10,9 @@ use crate::owner_protocol::{
 };
 use serde::{de::DeserializeOwned, Serialize};
 
+#[path = "provider_ownership/sandbox.rs"]
+mod sandbox;
+
 // Two bounded negotiations plus the intervening sleep fit within the receiver
 // lifetime, including a slow initial confirmation. Never extend a challenge.
 const NEGOTIATION_DEADLINE: Duration = Duration::from_secs(3);
