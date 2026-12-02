@@ -9,10 +9,12 @@ pub(super) enum ReceiptCase {
 }
 
 pub(super) async fn assert_retirement_receipt(case: ReceiptCase) {
+    use cma_am_auth::auth::keys::CredentialRetirementReceipt;
     use layer2_core::OutboxStatus;
     use retirement_fixture::outbox_worker::{
         await_debt, mint_receipt_request, read_debt, RunningOutbox,
     };
+    use sha2::{Digest, Sha256};
 
     let mut f = Fixture::new("retirement_receipt").await;
     let issuing = f.issue(1);
@@ -126,11 +128,12 @@ pub(super) async fn assert_retirement_receipt(case: ReceiptCase) {
     } else {
         "fixture-foreign-owner"
     };
-    lookup.json(json!({
+    let reply = json!({
         "operation_id": intent.operation_id, "owner": receipt_owner,
         "request_sha256": request_digest, "receipt_id": "provider-retirement-receipt",
         "revision": 1, "state": "revoked", "key_id": "fixture-key-id"
-    }));
+    });
+    lookup.json(reply.clone());
     if invalidated {
         observation.wait().await;
         running.stop().await;
@@ -205,14 +208,21 @@ pub(super) async fn assert_retirement_receipt(case: ReceiptCase) {
         f.cleanup().await;
         return;
     }
+    let provider_receipt: CredentialRetirementReceipt = serde_json::from_value(reply).unwrap();
+    assert!(provider_receipt.matches(&intent.operation_id, &f.claim.owner, request_digest));
+    let provider_evidence = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(provider_identity, provider_receipt)).unwrap())
+    );
+    let expected_evidence =
+        layer3_adapter::provider_request_digest(&vec![provider_evidence]).unwrap();
     assert_eq!(
         stored
             .get_document("settlement")
             .unwrap()
             .get_str("evidence_id")
-            .unwrap()
-            .len(),
-        64
+            .unwrap(),
+        expected_evidence
     );
     let reopened = peer(&f.name).await;
     let RetirementPublication::Retired { purge_after } = reopened
@@ -225,6 +235,7 @@ pub(super) async fn assert_retirement_receipt(case: ReceiptCase) {
     let saved = reopened.get_sandbox(&f.claim.id).await.unwrap().unwrap();
     assert_eq!(saved.status, SandboxStatus::Retired);
     assert_eq!(saved.purge_after.as_deref(), Some(purge_after.as_str()));
+    let terminal_events = reopened.sandbox_events(&f.claim.id, 0, 100).await.unwrap();
     assert_eq!(
         reopened
             .seal_retirement_with_wake(&request, |_, _| {})
@@ -238,6 +249,16 @@ pub(super) async fn assert_retirement_receipt(case: ReceiptCase) {
     let events = reopened.sandbox_events(&f.claim.id, 0, 100).await.unwrap();
     assert_eq!(events.len(), before_events.len() + 1);
     assert!(events.starts_with(&before_events));
+    let event = events.last().unwrap();
+    assert_eq!(event.sandbox_id, f.claim.id);
+    assert_eq!(
+        event.kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Retiring,
+            to: SandboxStatus::Retired,
+        }
+    );
+    assert_eq!(events, terminal_events);
     f.cleanup().await;
 }
 

@@ -271,11 +271,11 @@ pub(super) async fn protected_completion() {
             install_commands: Vec::new(),
         },
     );
-    let make_receipt = || {
+    let make_receipt = |bootstrap: BootstrapRuntimeResponse| {
         ColdCreateReceipt::for_publication_fixture(
             parent.clone(),
             credential.clone(),
-            bootstrap.clone(),
+            bootstrap,
             workspace_id.clone(),
             profile.clone(),
         )
@@ -293,7 +293,12 @@ pub(super) async fn protected_completion() {
     assert_eq!(prefix[0].kind, SandboxEventKind::Created);
     assert_eq!(
         store
-            .commit_cold_create(&ctx, &custody, make_receipt(), &completed_at)
+            .commit_cold_create(
+                &ctx,
+                &custody,
+                make_receipt(bootstrap.clone()),
+                &completed_at
+            )
             .await
             .unwrap(),
         Confirmed::Applied(())
@@ -301,7 +306,7 @@ pub(super) async fn protected_completion() {
     let independent = peer(&name).await;
     assert_eq!(
         independent.get_sandbox(&parent.id).await.unwrap(),
-        Some(expected)
+        Some(expected.clone())
     );
     assert!(Kind::Sandbox
         .sandbox_operation(&independent)
@@ -332,7 +337,12 @@ pub(super) async fn protected_completion() {
     );
     assert_eq!(
         independent
-            .commit_cold_create(&ctx, &custody, make_receipt(), &completed_at)
+            .commit_cold_create(
+                &ctx,
+                &custody,
+                make_receipt(bootstrap.clone()),
+                &completed_at
+            )
             .await
             .unwrap(),
         Confirmed::Replayed(())
@@ -344,7 +354,7 @@ pub(super) async fn protected_completion() {
     assert_eq!(Kind::Sandbox.row(&independent).await, terminal);
     assert_eq!(
         independent.get_workspace(&workspace_id).await.unwrap(),
-        Some(ready)
+        Some(ready.clone())
     );
     let events = independent.sandbox_events(&parent.id, 0, 10).await.unwrap();
     assert_eq!(&events[..prefix.len()], prefix.as_slice());
@@ -358,7 +368,7 @@ pub(super) async fn protected_completion() {
     assert_eq!(
         events[2].kind,
         SandboxEventKind::WorkspaceReady {
-            workspace_id,
+            workspace_id: workspace_id.clone(),
             resolved_commit: "b".repeat(40)
         }
     );
@@ -368,6 +378,28 @@ pub(super) async fn protected_completion() {
             from: SandboxStatus::Provisioning,
             to: SandboxStatus::Active
         }
+    );
+    let mut changed = bootstrap;
+    changed.receipt.default_workspace.resolved_commit = "c".repeat(40);
+    assert_eq!(
+        independent
+            .commit_cold_create(&ctx, &custody, make_receipt(changed), &completed_at)
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
+    assert_eq!(Kind::Sandbox.row(&independent).await, terminal);
+    assert_eq!(
+        independent.get_sandbox(&parent.id).await.unwrap(),
+        Some(expected)
+    );
+    assert_eq!(
+        independent.get_workspace(&workspace_id).await.unwrap(),
+        Some(ready)
+    );
+    assert_eq!(
+        independent.sandbox_events(&parent.id, 0, 10).await.unwrap(),
+        events
     );
     client.database(&name).drop().await.unwrap();
 }

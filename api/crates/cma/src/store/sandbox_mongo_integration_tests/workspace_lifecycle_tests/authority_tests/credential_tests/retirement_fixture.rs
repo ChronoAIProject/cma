@@ -107,6 +107,9 @@ impl ExactKeyRetirement for QueuedRevocation {
 }
 
 pub(super) async fn assert_independent_queued_debt_holds_retirement() {
+    use cma_am_auth::auth::keys::CredentialRetirementReceipt;
+    use sha2::{Digest, Sha256};
+
     let mut f = Fixture::new("retirement_queued_debt").await;
     let issuing = f.issue(1);
     accepted(f.prepare().await);
@@ -206,17 +209,18 @@ pub(super) async fn assert_independent_queued_debt_holds_retirement() {
         );
         let CredentialTarget::Mint {
             mint_op_id,
+            provider_identity,
             request_digest,
-            ..
         } = &mint
         else {
             unreachable!()
         };
-        request.json(json!({
+        let reply = json!({
             "operation_id": mint_op_id, "owner": f.claim.owner.as_str(),
             "request_sha256": request_digest, "receipt_id": "fixture-queued-mint-revoked",
             "revision": 1, "state": "revoked", "key_id": provider_key_id,
-        }));
+        });
+        request.json(reply.clone());
         let expected = if unavailable {
             OutboxStatus::Pending
         } else {
@@ -235,14 +239,34 @@ pub(super) async fn assert_independent_queued_debt_holds_retirement() {
             assert_eq!(committed.get_str("last_error").unwrap(), "unavailable");
             assert!(committed.get_i64("next_attempt_at_ms").unwrap() > now_ms);
         } else {
-            assert!(
+            let mint_receipt: CredentialRetirementReceipt = serde_json::from_value(reply).unwrap();
+            assert!(mint_receipt.matches(mint_op_id, &owner, request_digest));
+            let mint_evidence = format!(
+                "{:x}",
+                Sha256::digest(serde_json::to_vec(&(provider_identity, mint_receipt)).unwrap())
+            );
+            let key_receipt = ExactKeyReceipt {
+                provider_identity: provider_identity.clone(),
+                owner: owner.clone(),
+                key_id: provider_key_id.clone(),
+                receipt_id: "fixture-queued-key-revoked".into(),
+                revision: 1,
+                disposition: ExactKeyDisposition::Revoked,
+            };
+            let key_evidence = format!(
+                "{:x}",
+                Sha256::digest(serde_json::to_vec(&key_receipt).unwrap())
+            );
+            let expected_evidence =
+                layer3_adapter::provider_request_digest(&vec![mint_evidence, key_evidence])
+                    .unwrap();
+            assert_eq!(
                 committed
                     .get_document("settlement")
                     .unwrap()
                     .get_str("evidence_id")
-                    .unwrap()
-                    .len()
-                    == 64
+                    .unwrap(),
+                expected_evidence
             );
         }
         let finished = mongodb::bson::DateTime::now().timestamp_millis();

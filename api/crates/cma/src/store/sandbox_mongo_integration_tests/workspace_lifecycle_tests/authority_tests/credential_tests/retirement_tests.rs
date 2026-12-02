@@ -289,6 +289,15 @@ async fn retirement_unknown_settlement_commit_holds_cleanup_until_successor_rech
     let after = successor.sandbox_events(&f.claim.id, 0, 100).await.unwrap();
     assert_eq!(after.len(), events.len() + 1);
     assert!(after.starts_with(&events));
+    let event = after.last().unwrap();
+    assert_eq!(event.sandbox_id, f.claim.id);
+    assert_eq!(
+        event.kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Retiring,
+            to: SandboxStatus::Retired,
+        }
+    );
     assert_eq!(
         f.store
             .publish_retirement(&target, now_ms, Duration::ZERO)

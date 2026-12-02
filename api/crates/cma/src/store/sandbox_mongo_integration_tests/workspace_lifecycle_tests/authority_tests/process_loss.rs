@@ -52,7 +52,14 @@ async fn process_loss(kind: Kind, resume: bool) {
         .unwrap()
         .with_renewable_work(true);
     let competitor = peer(&name).await.with_renewable_work(true);
-    seed(&survivor).await;
+    match kind {
+        Kind::Sandbox => seed(&survivor).await,
+        Kind::Workspace => {
+            let parent = sandbox(Kind::Sandbox.id());
+            survivor.create_sandbox(parent.clone()).await.unwrap();
+            seed_workspace(&survivor, &parent).await;
+        }
+    }
     let control = client.database(&name).collection::<Document>(CONTROL);
     let mut owner = OwnerProcess::start(&name, kind);
 
@@ -81,10 +88,9 @@ async fn process_loss(kind: Kind, resume: bool) {
     assert_ne!(owner.0.id(), std::process::id());
     let stale = captured(&survivor, kind).await;
     let original = kind.row(&survivor).await;
-    let original_expiry = original
-        .get_str("work_lease_expires_at")
-        .unwrap()
-        .to_owned();
+    let original_expiry = lease_expiry(kind, &original);
+    assert_eq!(lease_holder(kind, &original), "process-owner");
+    assert_eq!(lease_fence(kind, &original), kind.first_fence());
     let revision = original.get_i64("revision").unwrap();
     let mut expiry = original_expiry.clone();
     let mut renewals = 0;
@@ -94,16 +100,14 @@ async fn process_loss(kind: Kind, resume: bool) {
         loop {
             let held = kind.row(&survivor).await;
             assert_eq!(held.get_i64("revision").unwrap(), revision);
-            assert_eq!(
-                held["record"]["work"]["lease"]["holder"].as_str(),
-                Some("process-owner")
-            );
-            let current = held.get_str("work_lease_expires_at").unwrap();
+            assert_eq!(lease_holder(kind, &held), "process-owner");
+            assert_eq!(lease_fence(kind, &held), kind.first_fence());
+            let current = lease_expiry(kind, &held);
             if current != expiry {
-                assert!(current > expiry.as_str());
-                expiry = current.to_owned();
+                assert!(current > expiry);
+                expiry = current;
                 renewals += 1;
-                if at(0) > original_expiry {
+                if SystemTime::now() > original_expiry && renewals >= 5 {
                     break;
                 }
             }
@@ -126,11 +130,9 @@ async fn process_loss(kind: Kind, resume: bool) {
         assert_eq!(status.signal(), Some(9));
     }
     let stopped = kind.row(&survivor).await;
-    let expires_at = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(
-            layer2_core::seconds_from_rfc3339(stopped.get_str("work_lease_expires_at").unwrap())
-                .unwrap(),
-        );
+    let expires_at = lease_expiry(kind, &stopped);
+    assert_eq!(lease_holder(kind, &stopped), "process-owner");
+    assert_eq!(lease_fence(kind, &stopped), kind.first_fence());
     let deadline = expires_at + SLACK;
     let remaining = deadline
         .duration_since(SystemTime::now())
@@ -186,12 +188,28 @@ async fn process_loss(kind: Kind, resume: bool) {
         claim_latencies.last().unwrap().as_secs_f64() * 1000.0,
         claim_latencies.len(),
     );
-    assert_eq!(fence, 2);
+    assert_eq!(fence, kind.first_fence() + 1);
     let successor = captured(winner, kind).await;
     let held = kind.row(winner).await;
+    assert_eq!(lease_fence(kind, &held), fence);
+    assert!(matches!(
+        lease_holder(kind, &held),
+        "survivor-a" | "survivor-b"
+    ));
+    if let Kind::Sandbox = kind {
+        assert_eq!(held["op_lease"]["op_id"], original["op_lease"]["op_id"]);
+        assert_eq!(
+            held["op_lease"]["deadline_at_ms"],
+            original["op_lease"]["deadline_at_ms"]
+        );
+        assert_eq!(
+            held.get_i64("owner_epoch").unwrap(),
+            original.get_i64("owner_epoch").unwrap() + 1
+        );
+    }
     assert!(renew(winner, &stale).await.unwrap().is_none());
     let attempted = std::sync::atomic::AtomicBool::new(false);
-    let rejected = WorkAuthority::new(stale.clone(), Instant::now())
+    let rejected = WorkAuthority::new(stale.work.clone(), Instant::now())
         .run(
             async {
                 attempted.store(true, Ordering::SeqCst);
@@ -239,13 +257,26 @@ async fn process_loss(kind: Kind, resume: bool) {
         assert_eq!(kind.row(winner).await, held);
     }
 
-    WorkAuthority::new(successor.clone(), Instant::now())
+    WorkAuthority::new(successor.work.clone(), Instant::now())
         .run(complete(winner, &successor), || renew(winner, &successor))
         .await
         .unwrap();
     let completed = kind.row(winner).await;
     assert!(!completed.get_bool("work_pending").unwrap());
-    assert_eq!(completed.get_i64("revision").unwrap(), revision + 2);
+    let expected_revision = match kind {
+        Kind::Sandbox => revision + 1,
+        Kind::Workspace => revision + 2,
+    };
+    assert_eq!(completed.get_i64("revision").unwrap(), expected_revision);
+    if let Kind::Sandbox = kind {
+        assert_eq!(completed.get_str("status").unwrap(), "active");
+        assert_eq!(lease_fence(kind, &completed), fence);
+        assert_eq!(
+            completed["op_terminal_result"]["op_fence"].as_i64(),
+            Some(i64::try_from(fence).unwrap())
+        );
+        assert!(kind.sandbox_operation(winner).await.unwrap().is_none());
+    }
     assert_eq!(
         completed["record"]["name"].as_str(),
         Some("survivor-publication")
@@ -261,6 +292,39 @@ async fn process_loss(kind: Kind, resume: bool) {
         takeover.as_millis(), fault.elapsed().as_millis(), fence);
     drop(owner);
     client.database(&name).drop().await.unwrap();
+}
+
+fn lease_expiry(kind: Kind, row: &Document) -> SystemTime {
+    match kind {
+        Kind::Sandbox => mongodb::bson::DateTime::from_millis(
+            row["op_lease"]["lease_until_ms"].as_i64().unwrap(),
+        )
+        .to_system_time(),
+        Kind::Workspace => {
+            SystemTime::UNIX_EPOCH
+                + Duration::from_secs(
+                    layer2_core::seconds_from_rfc3339(
+                        row.get_str("work_lease_expires_at").unwrap(),
+                    )
+                    .unwrap(),
+                )
+        }
+    }
+}
+
+fn lease_holder(kind: Kind, row: &Document) -> &str {
+    match kind {
+        Kind::Sandbox => row["op_lease"]["owner_member"].as_str().unwrap(),
+        Kind::Workspace => row["record"]["work"]["lease"]["holder"].as_str().unwrap(),
+    }
+}
+
+fn lease_fence(kind: Kind, row: &Document) -> u64 {
+    let value = match kind {
+        Kind::Sandbox => &row["op_lease"]["op_fence"],
+        Kind::Workspace => &row["record"]["work"]["lease"]["fence"],
+    };
+    u64::try_from(value.as_i64().unwrap()).unwrap()
 }
 
 async fn measured_claim(
@@ -351,11 +415,11 @@ async fn owner_subprocess() {
         kind.claim(&store, "process-owner", at(0), at(15))
             .await
             .unwrap(),
-        Some(1)
+        Some(kind.first_fence())
     );
     let claim = captured(&store, kind).await;
     let control = store.client.database(&name).collection::<Document>(CONTROL);
-    let result = WorkAuthority::new(claim.clone(), start)
+    let result = WorkAuthority::new(claim.work.clone(), start)
         .run(
             async {
                 control

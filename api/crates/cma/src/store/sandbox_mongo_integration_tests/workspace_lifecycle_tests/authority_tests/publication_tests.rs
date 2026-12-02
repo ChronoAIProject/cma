@@ -3,6 +3,12 @@ use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority, WorkLeaseGrant};
 
 mod numbered;
 
+async fn seed_active_workspace(store: &MongoSandboxStore) {
+    let parent = sandbox(Kind::Sandbox.id());
+    store.create_sandbox(parent.clone()).await.unwrap();
+    seed_workspace(store, &parent).await;
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn malformed_claim_identity_cannot_authorize_renewal_or_publication() {
@@ -10,7 +16,7 @@ async fn malformed_claim_identity_cannot_authorize_renewal_or_publication() {
     let (client, name) = database("work_scalar_identity").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let independent = peer(&name).await;
-    seed(&store).await;
+    seed_active_workspace(&store).await;
     for kind in [Kind::Workspace] {
         kind.claim(&store, "original", at(0), at(15))
             .await
@@ -180,7 +186,7 @@ async fn worker_publication_preserves_current_renewal_and_rejects_server_expiry(
     let (client, name) = database("work_publication_expiry").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let independent = peer(&name).await;
-    seed(&first).await;
+    seed_active_workspace(&first).await;
     for kind in [Kind::Workspace] {
         kind.claim(&first, "original", at(0), at(5))
             .await
@@ -212,7 +218,7 @@ async fn predecessor_cannot_publish_successor_snapshot_under_original_scope() {
     let (client, name) = database("work_publication_takeover").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let successor = peer(&name).await;
-    seed(&first).await;
+    seed_active_workspace(&first).await;
     for kind in [Kind::Workspace] {
         kind.claim(&first, "original", at(0), at(5))
             .await
@@ -258,7 +264,7 @@ async fn workspace_policy_publication_refuses_changed_parent_without_child_mutat
     let (client, name) = database("work_publication_parent").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let independent = peer(&name).await;
-    seed(&first).await;
+    seed_active_workspace(&first).await;
     let kind = Kind::Workspace;
     kind.claim(&first, "original", at(0), at(10))
         .await
@@ -302,7 +308,7 @@ async fn workspace_parent_runtime_is_captured_before_effect_and_fenced_at_public
     let (client, name) = database("work_captured_parent").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let independent = peer(&name).await;
-    seed(&first).await;
+    seed_active_workspace(&first).await;
     Kind::Workspace
         .claim(&first, "original", at(0), at(15))
         .await
