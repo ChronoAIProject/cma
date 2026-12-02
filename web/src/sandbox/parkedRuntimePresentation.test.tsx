@@ -69,9 +69,8 @@ it('keeps the recorded stage and request time without ticking or promising conti
         seq: 1,
         appendedAt: '2026-11-19T00:01:00Z',
         kind: {
-          type: 'work_step_failed',
-          step: 'run_lifecycle_operation',
-          failure: { detail: 'private error' },
+          type: 'failed',
+          failure: { class: 'restore_failed', detail: 'private error' },
         },
       },
     ])
@@ -88,7 +87,10 @@ it('keeps the recorded stage and request time without ticking or promising conti
   expect(screen.getByText('Last confirmed stage')).toBeInTheDocument();
   expect(screen.queryByText('In progress')).not.toBeInTheDocument();
   expect(screen.queryByText(/Preparation continues|Elapsed:/)).not.toBeInTheDocument();
-  expect(screen.getByText(/Started:/)).toBeInTheDocument();
+  expect(screen.getByText(/Started:/).querySelector('time')).toHaveAttribute(
+    'datetime',
+    '2026-11-19T00:00:00Z',
+  );
   expect(screen.getByText(/Status updates interrupted/)).toBeVisible();
   await tick(4999);
   expect(readSandboxEvents).toHaveBeenCalledTimes(1);
@@ -96,7 +98,7 @@ it('keeps the recorded stage and request time without ticking or promising conti
   expect(readSandboxEvents).toHaveBeenCalledTimes(3);
   expect(screen.queryByText('private error')).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Recorded activity' })).toHaveTextContent(
-    'needs attention',
+    'Sandbox needs attention',
   );
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);

@@ -51,9 +51,9 @@ it.each(['pause_sandbox', 'revive_sandbox'] as const)(
       lifecycle: {
         ...target.lifecycle!,
         operation: {
-          purpose: resume ? 'revive' : 'pause',
-          phase: 'resume_agents',
-          startedAt: new Date().toISOString(),
+          opId: 'sandbox-request',
+          opKind: resume ? 'revive_sandbox' : 'pause_sandbox',
+          phase: 'executing',
         },
       },
     };

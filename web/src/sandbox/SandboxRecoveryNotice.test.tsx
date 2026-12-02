@@ -24,7 +24,14 @@ function recovering(
       pause: { allowed: false },
       revive: { allowed: false },
       interruption: { cause, detectedAt, memoryLimitMib: 8192 },
-      operation: { purpose: 'revive', phase: 'checkpoint_verification', startedAt: detectedAt },
+      operation: { opId: 'revive-original', opKind: 'revive_sandbox', phase: 'executing' },
+      result: {
+        operationId: 'revive-original',
+        state: 'in_progress',
+        startedAt: detectedAt,
+        continuing: true,
+        actions: ['observe'],
+      },
     },
   };
 }
@@ -48,9 +55,9 @@ it('reports confirmed memory exhaustion and changes only with recorded recovery 
   const view = render(<SandboxRecoveryNotice sandbox={sandbox} />);
   expect(screen.getByRole('status')).toHaveTextContent('Recovering your sandbox');
   expect(screen.getByText(/ran out of memory. Configured memory: 8 GiB/)).toBeInTheDocument();
-  expect(screen.getByText('Checking your saved work')).toBeInTheDocument();
+  expect(screen.getByText('Operation in progress')).toBeInTheDocument();
   act(() => vi.advanceTimersByTime(60_000));
-  expect(screen.getByText('Checking your saved work')).toBeInTheDocument();
+  expect(screen.getByText('Operation in progress')).toBeInTheDocument();
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   view.rerender(
     <SandboxRecoveryNotice
@@ -58,13 +65,13 @@ it('reports confirmed memory exhaustion and changes only with recorded recovery 
         ...sandbox,
         lifecycle: {
           ...sandbox.lifecycle!,
-          operation: { ...sandbox.lifecycle!.operation!, phase: 'conversation_reopen' },
+          operation: { ...sandbox.lifecycle!.operation!, phase: 'fencing_rollback' },
         },
       }}
     />,
   );
-  expect(screen.getByText('Reopening your agents')).toBeInTheDocument();
-  expect(screen.queryByText('Checking your saved work')).not.toBeInTheDocument();
+  expect(screen.getByText('Rolling back the operation')).toBeInTheDocument();
+  expect(screen.queryByText('Operation in progress')).not.toBeInTheDocument();
 });
 
 it.each(['runtime_restarted', 'runtime_unavailable'] as const)(
@@ -127,7 +134,12 @@ it('does not reuse a historical OOM as the cause of a later manual resume', () =
         ...sandbox,
         lifecycle: {
           ...sandbox.lifecycle!,
-          operation: { ...sandbox.lifecycle!.operation!, startedAt: '2026-10-16T09:00:00Z' },
+          operation: { ...sandbox.lifecycle!.operation!, opId: 'revive-successor' },
+          result: {
+            ...sandbox.lifecycle!.result!,
+            operationId: 'revive-successor',
+            startedAt: '2026-10-16T09:00:00Z',
+          },
         },
       }}
     />,
@@ -258,7 +270,7 @@ it('uses only the server result for prolonged recovery and never publishes readi
     ),
   ).toBeInTheDocument();
   expect(screen.queryByText('Sandbox ready')).not.toBeInTheDocument();
-  expect(screen.getByText('Checking your saved work')).toBeInTheDocument();
+  expect(screen.getByText('Operation in progress')).toBeInTheDocument();
 });
 
 it('shows a typed reopen failure even when resumption followed an ordinary pause', () => {
@@ -290,12 +302,19 @@ it('shows recorded retained recovery after an ordinary pause and waits for a fre
     lifecycle: {
       pause: { allowed: false },
       revive: { allowed: false },
-      operation: { purpose: 'revive', phase: 'conversation_reopen', startedAt: detectedAt },
+      operation: { opId: 'owner-revive', opKind: 'revive_sandbox', phase: 'executing' },
+      result: {
+        state: 'in_progress',
+        operationId: 'owner-revive',
+        startedAt: detectedAt,
+        continuing: true,
+        actions: ['observe'],
+      },
     },
   };
   view.rerender(<SandboxRecoveryNotice sandbox={resuming} />);
   expect(screen.getByRole('status')).toHaveTextContent('Resuming — about 30 seconds');
-  expect(screen.getByText('Reopening your agents')).toBeInTheDocument();
+  expect(screen.getByText('Operation in progress')).toBeInTheDocument();
   expect(screen.queryByText(/ran out of memory|internal error/)).not.toBeInTheDocument();
   act(() => vi.advanceTimersByTime(300_000));
   expect(screen.queryByText('Sandbox ready')).not.toBeInTheDocument();

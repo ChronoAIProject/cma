@@ -10,6 +10,9 @@ import { SandboxOverview } from './SandboxOverview';
 import { SandboxInterruptionHistory } from './SandboxRecoveryNotice';
 import { SandboxTabs } from './SandboxTabs';
 import { SandboxWorkspaces } from './SandboxWorkspaces';
+import { sandboxCheckpointCaptureHeld } from './lifecycle';
+import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
+import { sandboxProgressCopy } from '../vocabulary/sandboxProgress';
 import type { SandboxTab } from './sandboxTabRoute';
 import { useSandboxContents } from './useSandboxContents';
 
@@ -19,8 +22,8 @@ export function sandboxQuiet(sandbox: SandboxDetail): boolean {
   return (
     sandbox.status === 'active' &&
     lifecycle?.operation === undefined &&
-    lifecycle?.checkpoint === undefined &&
-    lifecycle?.backgroundSave === undefined
+    !sandboxCheckpointCaptureHeld(sandbox) &&
+    !sandboxHasParkedRuntimeUpdate(sandbox)
   );
 }
 
@@ -131,6 +134,7 @@ export function SandboxSections({
               {sandboxQuiet(sandbox) ? (
                 <>
                   <p>No Sandbox operation is in progress.</p>
+                  <p>{sandboxProgressCopy.savedHome}</p>
                   <SandboxActivity client={client} sandboxId={sandbox.id} settled />
                 </>
               ) : (

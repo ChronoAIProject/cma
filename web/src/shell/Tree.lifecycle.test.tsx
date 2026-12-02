@@ -25,16 +25,16 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
       random.mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(0);
     const transition = (
       status: 'pausing' | 'reviving' | 'active',
-      purpose: 'pause' | 'revive',
+      opKind: 'pause_sandbox' | 'revive_sandbox',
     ): SandboxDetail => ({
       ...sandboxFixture(status),
       lifecycle: {
         pause: { allowed: false, reason: 'work_in_progress' },
         revive: { allowed: false, reason: 'work_in_progress' },
-        operation: { purpose, phase: 'publish_active', startedAt: '2026-10-14T10:09:15Z' },
+        operation: { opId: opKind, opKind, phase: 'executing' },
       },
     });
-    let sandbox = transition('pausing', 'pause');
+    let sandbox = transition('pausing', 'pause_sandbox');
     const runAgent = vi.fn().mockResolvedValue(undefined);
     const readSandbox = vi.fn(async () => sandbox);
     const client = agentClient({ readSandbox, runAgent });
@@ -103,8 +103,8 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
     for (const next of [
       sandbox,
       sandboxFixture('paused'),
-      transition('reviving', 'revive'),
-      transition('active', 'revive'),
+      transition('reviving', 'revive_sandbox'),
+      transition('active', 'revive_sandbox'),
     ]) {
       // Exercise unchanged observations up to the maximum backoff before the
       // next phase, then require its read within the scheduler's jitter bound.

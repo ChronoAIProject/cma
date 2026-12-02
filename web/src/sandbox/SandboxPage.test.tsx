@@ -47,12 +47,11 @@ function lifecyclePage(readSandbox: () => Promise<SandboxDetail>) {
   );
 }
 
-const savingSandbox = (phase: 'capture' | 'resume_writers'): SandboxDetail => ({
+const savingSandbox = (): SandboxDetail => ({
   ...sandboxFixture(),
   lifecycle: {
     pause: { allowed: false, reason: 'checkpoint_in_progress' },
     revive: { allowed: false, reason: 'not_paused' },
-    checkpoint: { phase, startedAt: '2026-09-08T00:00:00Z', epoch: 7 },
   },
 });
 
@@ -81,19 +80,7 @@ it.each(['pausing', 'reviving', 'retiring'] as const)(
 );
 
 it('explains provider persistence while workspace, pause and delete actions remain usable', async () => {
-  lifecyclePage(async () => ({
-    ...sandboxFixture(),
-    lifecycle: {
-      pause: { allowed: true },
-      revive: { allowed: false, reason: 'not_paused' },
-      backgroundSave: {
-        phase: 'exporting',
-        startedAt: '2026-09-10T00:00:00Z',
-        capturedAt: '2026-09-10T00:00:02Z',
-        epoch: 8,
-      },
-    },
-  }));
+  lifecyclePage(async () => sandboxFixture());
   fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
   expect(
     await screen.findByText(/keeps its files and installed software on its saved home/),
@@ -169,7 +156,7 @@ it.each(['https://catalog.example.test', 'https://second.example.test'])(
 );
 
 it('explains persistent PV storage in Technical details and exposes no snapshot controls', async () => {
-  const sandbox = savingSandbox('capture');
+  const sandbox = savingSandbox();
   lifecyclePage(async () => ({
     ...sandbox,
     lifecycle: sandbox.lifecycle,
@@ -186,13 +173,14 @@ it('explains persistent PV storage in Technical details and exposes no snapshot 
   expect(screen.queryByRole('link', { name: 'Download snapshot' })).not.toBeInTheDocument();
 });
 
-it('refreshes lifecycle phases and restores Pause only after authoritative eligibility clears', async () => {
+it('refreshes save eligibility and restores Pause only after the server clears it', async () => {
   vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce(sandboxFixture())
-    .mockResolvedValueOnce(savingSandbox('capture'))
-    .mockResolvedValueOnce(savingSandbox('resume_writers'))
+    .mockResolvedValueOnce(savingSandbox())
+    .mockResolvedValueOnce(savingSandbox())
     .mockResolvedValue(sandboxFixture());
   lifecyclePage(readSandbox);
   await act(async () => {});
@@ -221,7 +209,9 @@ it('refreshes lifecycle phases and restores Pause only after authoritative eligi
     screen.getByText('Live', { selector: '[role="status"] .badge__word' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2999));
+  expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
   expect(screen.queryByText(/Saving started/)).not.toBeInTheDocument();
   expect(readSandbox).toHaveBeenCalledTimes(4);
@@ -525,7 +515,7 @@ it('deletes from the last More actions row and explains held header actions', as
           lifecycle: {
             pause: { allowed: false, reason: 'work_in_progress' },
             revive: { allowed: false, reason: 'not_paused' },
-            operation: { purpose: 'pause', phase: 'capture', startedAt: '2026-10-21T00:00:00Z' },
+            operation: { opId: 'pause-observed', opKind: 'pause_sandbox', phase: 'executing' },
           },
         }),
       })}

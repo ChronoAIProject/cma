@@ -109,6 +109,9 @@ export function sandboxLifecycleAction(sandbox: SandboxSummary, stale = false) {
   else if (eligibility === undefined) reason = 'Action availability is not reported.';
   else if (!eligibility.allowed) {
     switch (eligibility.reason) {
+      case 'checkpoint_in_progress':
+        reason = 'Progress is being saved.';
+        break;
       case 'work_in_progress':
         reason = 'Sandbox work is in progress. This action will be available when it finishes.';
         break;
