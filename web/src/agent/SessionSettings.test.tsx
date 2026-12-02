@@ -537,3 +537,29 @@ it('closes the card with Escape or an outside press, and Escape in the model lis
     screen.queryByRole('dialog', { name: 'Model and reasoning effort' }),
   ).not.toBeInTheDocument();
 });
+
+it('links the expanded model effort trigger to its named dialog across reopen', async () => {
+  const user = userEvent.setup();
+  render(
+    draw(
+      agentClient({
+        readAgentModels: catalog,
+        readAgentSettings: async () => defaults,
+        updateAgentSettings: vi.fn(),
+      }),
+    ),
+  );
+  await expandSettings();
+  expect(chip()).not.toHaveAttribute('aria-controls');
+
+  await openCard(user);
+  const dialogId = chip().getAttribute('aria-controls');
+  expect(dialogId).toBeTruthy();
+  expect(document.getElementById(dialogId ?? '')).toBe(card());
+
+  await user.keyboard('{Escape}');
+  expect(chip()).not.toHaveAttribute('aria-controls');
+  await openCard(user);
+  expect(chip()).toHaveAttribute('aria-controls', dialogId);
+  expect(document.getElementById(dialogId ?? '')).toBe(card());
+});

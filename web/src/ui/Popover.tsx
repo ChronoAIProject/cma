@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import type { ReactNode } from 'react';
+import { cloneElement, useEffect, useId, useRef } from 'react';
+import type { AriaAttributes, ReactElement, ReactNode } from 'react';
 import { Popover as AriaPopover } from 'react-aria-components/Popover';
 import type { MenuAlign, MenuSide } from './menuPlacement';
 import { usePresenceExiting } from './Presence';
@@ -21,7 +21,7 @@ export function Popover({
 }: {
   readonly open: boolean;
   /** The trigger, rendered in place. */
-  readonly anchor: ReactNode;
+  readonly anchor: ReactElement<Pick<AriaAttributes, 'aria-controls'>>;
   /** The card's accessible name. */
   readonly label: string;
   readonly onClose: () => void;
@@ -35,6 +35,7 @@ export function Popover({
   /** Hover previews leave keyboard focus where it is. */
   readonly autoFocus?: boolean;
 }) {
+  const dialogId = useId();
   const root = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const pressedInside = useRef<Event | undefined>(undefined);
@@ -91,7 +92,7 @@ export function Popover({
         }
       }}
     >
-      {anchor}
+      {cloneElement(anchor, { 'aria-controls': active ? dialogId : undefined })}
       <AriaPopover
         ref={(element) => {
           element?.toggleAttribute('inert', !active);
@@ -118,6 +119,7 @@ export function Popover({
       >
         <div
           ref={card}
+          id={dialogId}
           role="dialog"
           aria-label={label}
           className={cardClassName ? `popover ${cardClassName}` : 'popover'}
