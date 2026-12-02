@@ -227,10 +227,10 @@ pub fn validate_agent_workspace_binding(
     sandbox: &Sandbox,
     workspace: &crate::sandbox::Workspace,
 ) -> Result<(), SandboxStoreError> {
-    if !mutation
+    if mutation
         .worktree
         .as_ref()
-        .is_some_and(|tree| !tree.worktree.base_commit.is_empty())
+        .is_none_or(|tree| tree.worktree.base_commit.is_empty())
         || current.status != AgentStatus::Starting
         || !current.has_no_runtime_effects()
     {

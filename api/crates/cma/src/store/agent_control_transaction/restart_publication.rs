@@ -1,87 +1,91 @@
 //! Atomically publish the restart and any terminal event from the original Stop.
 
+pub(in crate::store) use super::restart_receipt::RecordedRestart;
 use super::{
     commit_transaction, fence_control_lineage, load_control_snapshot, signed, start_transaction,
-    store_error, unavailable, unknown_control, ApplyError, CommitOutcome, DOCUMENT_SCHEMA_VERSION,
+    ApplyError, CommitOutcome, DOCUMENT_SCHEMA_VERSION,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{
-    agent_log::{log_id, read_entry},
     agent_log_integrity::{
-        carry_integrity_for_revision, prepare_append, trusted_summary_at_head, TransactionLogError,
-        INTEGRITY_FIELD,
+        carry_integrity_for_revision, prepare_append, scan_complete_log_with_policy,
+        trusted_summary_at_head, IntegrityFailurePolicy, LogSummary, SemanticCheckpoint,
+        TransactionLogError, INTEGRITY_FIELD,
     },
     agent_log_segments::{
         read_format,
         transaction_scope::TransactionScope,
-        writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
+        writer_commit::{self, AggregateUpdate, PublicationInput},
     },
+    agent_log_telemetry::ScanCaller,
     sandbox_mongo::{record_bson, MongoSandboxStore},
     work_publication,
 };
-use layer2_core::sandbox::{
-    store::{AgentControlStoreError, SandboxStoreError},
-    Agent, AgentLogEntry, AgentLogKind,
-};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogKind};
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
     options::ReadConcern,
     ClientSession,
 };
 
-pub(super) enum RecordedRestart {
-    Segmented(Box<Recorded>),
-    Legacy(Vec<AgentLogEntry>),
-}
+#[path = "publication_error.rs"]
+mod error;
+pub(in crate::store) use error::PublicationError;
 
-impl RecordedRestart {
-    pub(super) async fn verify(
-        &self,
-        store: &MongoSandboxStore,
-        session: &mut ClientSession,
-    ) -> Result<(), AgentControlStoreError> {
-        let matches = match self {
-            Self::Segmented(publication) => publication
-                .matches(store, session)
-                .await
-                .map_err(store_error)?,
-            Self::Legacy(entries) => {
-                for entry in entries {
-                    let row = store
-                        .agent_log
-                        .find_one(doc! {"_id": log_id(&entry.agent_id, entry.seq)})
-                        .read_concern(ReadConcern::snapshot())
-                        .session(&mut *session)
-                        .await
-                        .map_err(unavailable)?;
-                    if row
-                        .as_ref()
-                        .map(read_entry)
-                        .transpose()
-                        .map_err(store_error)?
-                        .as_ref()
-                        != Some(entry)
-                    {
-                        return Err(unknown_control("restart publication is absent"));
-                    }
-                }
-                true
-            }
-        };
-        if !matches {
-            return Err(unknown_control("restart publication is absent"));
-        }
-        Ok(())
+async fn legacy_summary(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    row: &Document,
+    session: &mut ClientSession,
+) -> Result<LogSummary, TransactionLogError> {
+    if let Some(summary) = trusted_summary_at_head(store, current, row, session)
+        .await?
+        .filter(|summary| {
+            summary
+                .semantic()
+                .is_some_and(|checkpoint| checkpoint.valid)
+        })
+    {
+        return Ok(summary);
     }
+    let mut entries = Vec::new();
+    let summary = scan_complete_log_with_policy(
+        ScanCaller::RecoveryProof,
+        store,
+        &current.id,
+        current.conversation.last_seq,
+        session,
+        IntegrityFailurePolicy::ReportOnly,
+        |entry| {
+            entries.push(entry);
+            Ok(())
+        },
+    )
+    .await?;
+    let semantic = SemanticCheckpoint::from_entries(current, &entries)?;
+    Ok(summary.with_semantic(semantic))
 }
 
-pub(super) async fn record<'session>(
+pub(in crate::store) async fn record<'session>(
     store: &MongoSandboxStore,
     mut scope: TransactionScope<'session>,
     row: &Document,
     input: PublicationInput<'_>,
-    mut update: AggregateUpdate,
+    update: AggregateUpdate,
 ) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError> {
+    let recorded = record_in_scope(store, &mut scope, row, input, update)
+        .await
+        .map_err(PublicationError::into_control)?;
+    Ok((recorded, scope.release()))
+}
+
+pub(in crate::store) async fn record_in_scope(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    row: &Document,
+    input: PublicationInput<'_>,
+    update: AggregateUpdate,
+) -> Result<Option<RecordedRestart>, PublicationError> {
     if input
         .logs
         .iter()
@@ -89,37 +93,32 @@ pub(super) async fn record<'session>(
     {
         scope
             .settle_owner_stop_budget(store, input.current, &input.operation.appended_at)
-            .await
-            .map_err(log_error)?;
+            .await?;
     }
-    if read_format(row).map_err(domain_error)?.is_some() {
-        let recorded = writer_commit::publish_existing(store, &mut scope, input, update)
-            .await
-            .map_err(log_error)?;
-        return Ok((
-            Some(RecordedRestart::Segmented(Box::new(recorded))),
-            scope.release(),
-        ));
+    if read_format(row)?.is_some() {
+        let recorded = writer_commit::publish_existing(store, scope, input, update).await?;
+        return Ok(Some(RecordedRestart::Segmented(Box::new(recorded))));
     }
+    scope
+        .record_legacy_agent_control(store, row, input, update)
+        .await
+}
 
-    let session = scope.release();
+pub(in crate::store) async fn record_legacy(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    row: &Document,
+    input: PublicationInput<'_>,
+    mut update: AggregateUpdate,
+) -> Result<Option<RecordedRestart>, PublicationError> {
     let interruption = if !input.logs.is_empty() {
-        let summary = trusted_summary_at_head(store, input.current, row, session)
-            .await
-            .map_err(log_error)?
-            .ok_or(ApplyError::Domain(
-                AgentControlStoreError::RestartTurnUnsettled,
-            ))?;
-        let checkpoint = summary.semantic().ok_or(ApplyError::Domain(
-            AgentControlStoreError::RestartTurnUnsettled,
-        ))?;
-        let semantic = checkpoint
-            .after_append(input.logs, input.next)
-            .map_err(domain_error)?;
+        let summary = legacy_summary(store, input.current, row, session).await?;
+        let checkpoint = summary
+            .semantic()
+            .ok_or(PublicationError::LegacyTurnUnsettled)?;
+        let semantic = checkpoint.after_append(input.logs, input.next)?;
         if !semantic.valid {
-            return Err(ApplyError::Domain(
-                AgentControlStoreError::RestartTurnUnsettled,
-            ));
+            return Err(PublicationError::LegacyTurnUnsettled);
         }
         let prepared = prepare_append(
             input.current,
@@ -128,19 +127,16 @@ pub(super) async fn record<'session>(
             input.next.revision,
             semantic,
             input.capacity,
-        )
-        .map_err(domain_error)?;
+        )?;
         update.fields.insert(INTEGRITY_FIELD, prepared.integrity);
         update.fields.insert(
             "last_seq",
             signed(input.next.conversation.last_seq, "agent log sequence")
-                .map_err(SandboxStoreError::Corrupt)
-                .map_err(domain_error)?,
+                .map_err(SandboxStoreError::Corrupt)?,
         );
         Some(prepared.documents)
     } else {
-        carry_integrity_for_revision(row, input.current, input.next, &mut update.fields)
-            .map_err(domain_error)?;
+        carry_integrity_for_revision(row, input.current, input.next, &mut update.fields)?;
         None
     };
     update
@@ -148,18 +144,18 @@ pub(super) async fn record<'session>(
         .insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
     let filter = work_publication::for_collection(&store.agents, update.filter)
         .map_err(mongodb::error::Error::custom)
-        .map_err(ApplyError::Driver)?;
+        .map_err(TransactionLogError::Driver)?;
     let applied = store
         .agents
         .update_one(filter, doc! {"$set": update.fields})
         .session(&mut *session)
         .await
-        .map_err(ApplyError::Driver)?;
+        .map_err(TransactionLogError::Driver)?;
     if applied.matched_count != 1 {
-        return Err(ApplyError::Domain(AgentControlStoreError::Conflict));
+        return Err(PublicationError::LegacyConflict);
     }
     let Some(documents) = interruption else {
-        return Ok((None, session));
+        return Ok(None);
     };
     for document in documents {
         store
@@ -168,23 +164,9 @@ pub(super) async fn record<'session>(
             .insert_one(document)
             .session(&mut *session)
             .await
-            .map_err(ApplyError::Driver)?;
+            .map_err(TransactionLogError::Driver)?;
     }
-    Ok((Some(RecordedRestart::Legacy(input.logs.to_vec())), session))
-}
-
-fn domain_error(error: SandboxStoreError) -> ApplyError {
-    ApplyError::Domain(match error {
-        SandboxStoreError::AgentLogCapacityExceeded => AgentControlStoreError::RestartTurnUnsettled,
-        other => store_error(other),
-    })
-}
-
-fn log_error(error: TransactionLogError) -> ApplyError {
-    match error {
-        TransactionLogError::Driver(error) => ApplyError::Driver(error),
-        TransactionLogError::Domain(error) => domain_error(error),
-    }
+    Ok(Some(RecordedRestart::Legacy(input.logs.to_vec())))
 }
 
 /// Receiver authority reserved before issuing a rollback Stop. Admission of a
@@ -306,7 +288,7 @@ impl MongoSandboxStore {
             agent_control_lineage::matches_retained_runtime, agents::agent_replacement_fields,
         };
         use cma_am_mongo_primitives::guarded::{
-            check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+            check_fence, lifecycle_admission_filter, FenceCheck, TransitionOutcome,
         };
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
@@ -415,7 +397,7 @@ impl MongoSandboxStore {
         carry_integrity_for_revision(&current.row, agent, &stopped, &mut fields)?;
         let settled = doc! {
             "operation_id": &lease.op_id,
-            "op_fence": fence,
+            "op_fence": authority,
             "observation_generation": signed(stopped.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
         };
         fields.insert("agent_settled_operation", &settled);
@@ -426,24 +408,33 @@ impl MongoSandboxStore {
             "completed_at": at,
         };
         fields.insert("agent_restart_rollback_finality", &witness);
-        let result = transition_with_fence_where(&self.agents, &mut tx, agent.id.as_str(),
-            lease.op_fence, "restarting", doc! {
+        fields.insert("op_lease.op_fence", authority);
+        fields.insert(
+            "op_lease.admitted_fence",
+            signed(original, "original Restart fence").map_err(SandboxStoreError::Corrupt)?,
+        );
+        let filter = lifecycle_admission_filter(
+            agent.id.as_str(),
+            Some(lease.op_fence),
+            "restarting",
+            doc! {
                 "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
                 "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
                 RESTART_ROLLBACK_RESERVATION: reservation.clone(),
                 "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
             },
-            doc! {"$set": fields, "$unset": {
+        ).map_err(guard_failure)?;
+        let result = self.agents.update_one(filter, doc! {"$set": fields, "$unset": {
                 (super::restart::ACTIVE_RESTART_FIELD): "",
                 (super::restart_dispatch::DISPATCH_FIELD): "",
                 (super::restart::plan::PINNED_RESTART_DISPATCH): "",
                 RESTART_ROLLBACK_RESERVATION: "", (super::restart::plan::ACTIVE_RESTART_STREAM): "",
                 (super::restart::plan::ACTIVE_RESTART_RELAY_PREDECESSOR): "",
             }},
-        ).await.map_err(guard_failure)?;
-        if result != TransitionOutcome::Applied {
+        ).session(&mut tx).await.map_err(rollback_db_error)?;
+        if result.matched_count != 1 {
             tx.abort_guarded().await.map_err(rollback_db_error)?;
-            return Ok(result);
+            return Ok(TransitionOutcome::Superseded);
         }
         use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
         append_in_transaction(
@@ -467,6 +458,7 @@ impl MongoSandboxStore {
             CommitOutcome::Unknown(_) => {
                 let found = self.agents.find_one(doc! {
                     "_id": agent.id.as_str(), "status": "stopped",
+                    "op_lease.op_fence": authority,
                     "agent_settled_operation": settled, "agent_restart_rollback_finality": witness,
                 }).read_concern(ReadConcern::majority()).await.map_err(rollback_db_error)?;
                 if found.is_some() {
