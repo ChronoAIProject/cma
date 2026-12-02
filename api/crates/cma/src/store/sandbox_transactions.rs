@@ -14,9 +14,10 @@ use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
 use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
-use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, WorkspaceStatus};
+use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
 use mongodb::options::ReadConcern;
 
@@ -28,7 +29,7 @@ mod command_revival;
 mod commit;
 mod launch_repair_receipt;
 mod readback;
-mod repository_failure;
+pub(in crate::store) mod repository_failure;
 use readback::reconcile;
 mod sandbox_save;
 pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
@@ -248,10 +249,11 @@ impl From<TransactionEventError> for ApplyError {
 
 async fn apply_transaction(
     store: &MongoSandboxStore,
-    session: &mut mongodb::ClientSession,
+    mut scope: TransactionScope<'_>,
     transaction: &SandboxTransaction,
 ) -> Result<Receipt, ApplyError> {
-    crate::store::work_publication::fence_transaction(store, session)
+    scope
+        .fence_ordinary_work(store)
         .await
         .map_err(|error| match error {
             crate::store::work_publication::FenceError::Domain(error) => ApplyError::Domain(error),
@@ -264,6 +266,7 @@ async fn apply_transaction(
             event_at,
             event,
         } => {
+            let session = scope.release();
             store
                 .worktrees
                 .insert_one(worktree_document(worktree).map_err(ApplyError::Domain)?)
@@ -294,6 +297,7 @@ async fn apply_transaction(
             event_at,
             event,
         } => {
+            let session = scope.release();
             sandbox_save::apply(
                 store,
                 session,
@@ -312,64 +316,86 @@ async fn apply_transaction(
             event_at,
             event,
         } => {
-            let next = expected_revision
-                .checked_add(1)
-                .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-            if workspace.revision != next {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-            }
-            let aggregate = store
-                .workspaces
-                .find_one(doc! { "_id": workspace.id.as_str() })
-                .session(&mut *session)
-                .await
-                .map_err(ApplyError::Driver)?
-                .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-            let current = read_workspace(&aggregate).map_err(ApplyError::Domain)?;
-            workspace_ready::check_parent(store, session, &current, workspace).await?;
-            layer2_core::sandbox::ProvisioningExecution::validate_successor(
-                current.work.execution,
-                workspace.work.execution,
-            )
-            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-            let advanced = store
-                .workspaces
-                .update_one(
-                    crate::store::work_schema::query(crate::store::work_publication::workspace(doc! {
-                            "_id": workspace.id.as_str(),
-                            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                            "channel_reuse_cleanup_execution": { "$exists": false },
-                    "owned_workspace_cleanup_admission_v1": { "$exists": false },
-                            "revision": signed(*expected_revision, "expected workspace revision")
-                                .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-                        }, workspace.id.as_str()).map_err(ApplyError::Domain)?),
-                    crate::store::work_lease_update::replacement(
-                        workspace_replacement_fields(workspace).map_err(ApplyError::Domain)?,
-                    ),
-                )
-                .session(&mut *session)
-                .await
-                .map_err(classify_write)?;
-            if advanced.matched_count != 1 {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-            }
-            let event = append_in_transaction(
-                store,
-                session,
-                &workspace.sandbox_id,
-                event_at.clone(),
-                event.clone(),
-            )
-            .await?;
+            let (current, event) = scope
+                .stage_workspace_aggregate(store, *expected_revision, workspace, event_at, event)
+                .await?;
             let retirement = if let Some(runtime) = repository_runtime {
-                repository_failure::settle(store, session, &current, workspace, runtime, event_at)
-                    .await?
+                repository_failure::settle(
+                    store, &mut scope, &current, workspace, runtime, event_at,
+                )
+                .await?
             } else {
                 None
             };
             Ok(Receipt::SaveWorkspace(event, retirement))
         }
     }
+}
+
+pub(in crate::store) async fn stage_workspace_aggregate(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    expected_revision: u64,
+    workspace: &Workspace,
+    event_at: &str,
+    event: &SandboxEventKind,
+) -> Result<(Workspace, SandboxEvent), ApplyError> {
+    let next = expected_revision
+        .checked_add(1)
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    if workspace.revision != next {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    let aggregate = store
+        .workspaces
+        .find_one(doc! { "_id": workspace.id.as_str() })
+        .session(&mut *session)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    let current = read_workspace(&aggregate).map_err(ApplyError::Domain)?;
+    workspace_ready::check_parent(store, session, &current, workspace).await?;
+    layer2_core::sandbox::ProvisioningExecution::validate_successor(
+        current.work.execution,
+        workspace.work.execution,
+    )
+    .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let advanced = store
+        .workspaces
+        .update_one(
+            crate::store::work_schema::query(
+                crate::store::work_publication::workspace(
+                    doc! {
+                        "_id": workspace.id.as_str(),
+                        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                        "channel_reuse_cleanup_execution": { "$exists": false },
+                        "owned_workspace_cleanup_admission_v1": { "$exists": false },
+                        "revision": signed(expected_revision, "expected workspace revision")
+                            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
+                    },
+                    workspace.id.as_str(),
+                )
+                .map_err(ApplyError::Domain)?,
+            ),
+            crate::store::work_lease_update::replacement(
+                workspace_replacement_fields(workspace).map_err(ApplyError::Domain)?,
+            ),
+        )
+        .session(&mut *session)
+        .await
+        .map_err(classify_write)?;
+    if advanced.matched_count != 1 {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    let event = append_in_transaction(
+        store,
+        session,
+        &workspace.sandbox_id,
+        event_at.to_owned(),
+        event.clone(),
+    )
+    .await?;
+    Ok((current, event))
 }
 
 fn classify_write(error: mongodb::error::Error) -> ApplyError {
