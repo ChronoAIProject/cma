@@ -41,23 +41,35 @@ impl AgentRestartObservation for ClosedProcess {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_first_message_restart_repairs_exact_history() {
     for segmented in [false, true] {
-        check_repair(segmented, false).await;
-        check_repair(segmented, true).await;
+        for case in [
+            FirstMessageHistory::Working,
+            FirstMessageHistory::Interrupted,
+            FirstMessageHistory::LaterTurn,
+        ] {
+            check_repair(segmented, case).await;
+        }
     }
 }
 
-async fn check_repair(segmented: bool, stale: bool) {
+#[derive(Clone, Copy)]
+enum FirstMessageHistory {
+    Working,
+    Interrupted,
+    LaterTurn,
+}
+
+async fn check_repair(segmented: bool, case: FirstMessageHistory) {
     let (client, name) = database("restart_first_message").await;
     crate::store::MongoOperationStore::open_for_test(&client, &name)
         .await
         .unwrap();
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let ready = ready_conversation_fixture(&store, "restart-admission").await;
-    let (mut seeded, stale_source) = if stale {
+    let (mut seeded, historical_source) = if matches!(case, FirstMessageHistory::Working) {
+        (ready, None)
+    } else {
         let (stopped, source) = stop_fixture(&store, ready).await;
         (stopped, Some(source))
-    } else {
-        (ready, None)
     };
     // Keep the full numbered startup prefix, including its Ready transition.
     let startup_tail = seeded.conversation.last_seq;
@@ -82,10 +94,15 @@ async fn check_repair(segmented: bool, stale: bool) {
             recovery_generation: 0,
         },
     ];
-    if stale {
+    if matches!(case, FirstMessageHistory::Working) {
+        seeded.status = AgentStatus::Working;
+        seeded.conversation.active_turn = Some(first_turn_sequence);
+    } else {
         log.push(AgentLogKind::TurnInterrupted {
             turn_sequence: first_turn_sequence,
         });
+    }
+    if matches!(case, FirstMessageHistory::LaterTurn) {
         let later_turn_sequence = first_turn_sequence + log.len() as u64;
         log.extend([
             AgentLogKind::TurnStarted {
@@ -100,9 +117,6 @@ async fn check_repair(segmented: bool, stale: bool) {
                 turn_sequence: later_turn_sequence,
             },
         ]);
-    } else {
-        seeded.status = AgentStatus::Working;
-        seeded.conversation.active_turn = Some(first_turn_sequence);
     }
     seeded.conversation.last_seq = startup_tail + log.len() as u64;
     store
@@ -131,7 +145,7 @@ async fn check_repair(segmented: bool, stale: bool) {
         .await
         .unwrap();
     let seeded = store.get_agent(&seeded.id).await.unwrap().unwrap();
-    let (stopped, source) = if let Some(source) = stale_source {
+    let (stopped, source) = if let Some(source) = historical_source {
         (seeded, source)
     } else {
         let before_stop = seeded.conversation.last_seq;
@@ -171,8 +185,32 @@ async fn check_repair(segmented: bool, stale: bool) {
     });
     let restart = AgentRestartService::new(store.clone(), proof.clone());
     let result = restart.restart(&caller, &stopped.id, "owner-restart").await;
-    if !stale {
+    if matches!(case, FirstMessageHistory::LaterTurn) {
+        assert_eq!(result, Err(AgentServiceError::RestartTurnUnsettled));
+        assert_eq!(
+            store.get_agent(&stopped.id).await.unwrap().as_ref(),
+            Some(&stopped)
+        );
+        assert_eq!(store.agent_log(&stopped.id, 0, 20).await.unwrap(), history);
+    } else {
         let accepted = result.unwrap();
+        let published = store.agent_log(&stopped.id, 0, 20).await.unwrap();
+        if matches!(case, FirstMessageHistory::Interrupted) {
+            let appended = published.strip_prefix(history.as_slice()).unwrap();
+            assert!(matches!(
+                appended,
+                [AgentLogEntry {
+                    seq,
+                    kind: AgentLogKind::FirstMessageChanged {
+                        state: FirstMessageDelivery::Failed,
+                        ..
+                    },
+                    ..
+                }] if *seq == stopped.conversation.last_seq + 1
+            ));
+        } else {
+            assert_eq!(published, history);
+        }
         assert_eq!(
             restart
                 .restart(&caller, &stopped.id, "owner-restart")
@@ -187,15 +225,11 @@ async fn check_repair(segmented: bool, stale: bool) {
         assert_eq!(first.state, FirstMessageDelivery::Failed);
         assert_eq!(first.turn_sequence, Some(first_turn_sequence));
         assert_eq!(first.write_confirmed_at.as_deref(), Some(NOW));
-        assert_eq!(proof.observations.load(Ordering::SeqCst), 1);
-    } else {
-        assert_eq!(result, Err(AgentServiceError::RestartTurnUnsettled));
         assert_eq!(
-            store.get_agent(&stopped.id).await.unwrap().as_ref(),
-            Some(&stopped)
+            store.agent_log(&stopped.id, 0, 20).await.unwrap(),
+            published
         );
-        assert_eq!(proof.observations.load(Ordering::SeqCst), 1);
     }
-    assert_eq!(store.agent_log(&stopped.id, 0, 20).await.unwrap(), history);
+    assert_eq!(proof.observations.load(Ordering::SeqCst), 1);
     client.database(&name).drop().await.unwrap();
 }
