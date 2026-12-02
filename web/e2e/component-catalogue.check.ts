@@ -177,3 +177,45 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+test('catalogue menus stay open after keyboard navigation scrolls the trigger into view', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/_dev/components');
+  await page.locator('a[href="#Menu"]').press('Enter');
+
+  for (const [buttonLabel, menuLabel, choice] of [
+    ['Open menu', 'Example menu', 'Remove'],
+    ['Open menu rows', 'Example menu rows', 'Down'],
+  ]) {
+    const button = page.getByRole('button', { name: buttonLabel, exact: true });
+    const menu = page.getByRole('menu', { name: menuLabel, exact: true });
+    await button.evaluate((trigger) => {
+      trigger.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      // Queue the same ancestor scroll as keyboard focus, in the opening key's frame.
+      trigger.addEventListener(
+        'keydown',
+        () => trigger.scrollIntoView({ block: 'center', behavior: 'instant' }),
+        { once: true },
+      );
+    });
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await menu.getByRole('menuitemradio', { name: choice, exact: true }).click();
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(menu.getByRole('menuitemradio', { name: choice, exact: true })).toBeChecked();
+    await page.locator('#Menu').getByRole('heading', { name: 'Menu', exact: true }).click();
+    await expect(menu).toBeHidden();
+  }
+});
