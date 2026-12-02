@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useId } from 'react';
 import { type AccessibleSandboxSummary, type AccessibleWorkspaceSummary } from '@cma/client';
 import type { AppRoute } from '../routing/routes';
@@ -102,9 +103,9 @@ function SandboxChildren({
   const current = useSandboxHierarchy(client, id, onAccessChanged);
   if (current.state.status === 'loading')
     return (
-      <p className="resource-tree__notice" role="status">
+      <AsyncStatus as="p" live="polite" className="resource-tree__notice">
         Loading Workspaces
-      </p>
+      </AsyncStatus>
     );
   if (current.state.status === 'error')
     return (
@@ -213,9 +214,9 @@ function WorkspaceChildren({
   );
   if (current.state.status === 'loading')
     return (
-      <p className="resource-tree__notice" role="status">
+      <AsyncStatus as="p" live="polite" className="resource-tree__notice">
         Loading Agents
-      </p>
+      </AsyncStatus>
     );
   if (current.state.status === 'error')
     return (

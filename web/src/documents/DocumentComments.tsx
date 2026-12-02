@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useRef, useState, type Ref } from 'react';
 import type {
   DocumentsClient,
@@ -13,7 +14,11 @@ import { Alert } from '../ui/Alert';
 import { presenceAttributes, usePresence } from '../ui/Presence';
 
 import { useDocumentQuery } from '../data/documents/query';
-import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
+import {
+  useDocumentCommand,
+  useDocumentOperation,
+  useDocumentRequest,
+} from '../data/documents/requests';
 
 const MAX_COMMENT_BYTES = 8192;
 
@@ -46,7 +51,7 @@ export function DocumentComments({
   const [readError, setReadError] = useState<string>();
   const [postError, setPostError] = useState<string>();
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [reload, setReload] = useState(0);
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
@@ -119,41 +124,41 @@ export function DocumentComments({
     };
     const mutation = request.begin();
     if (!mutation) return;
-    setBusy(true);
     setIntent(retained);
     if (intent === undefined) setPostError(undefined);
-    try {
-      const value = await runComment(
-        (options) =>
-          client.comment(
-            document.id,
-            { body: retained.text, document_revision: retained.revision },
-            { ...options, shareToken },
-          ),
-        mutation.signal,
-        retained.key,
-      );
-      if (mutation.signal.aborted) return;
-      onUpdated(value.document);
-      setPostError(undefined);
-      setIntent(undefined);
-      setText('');
-      setCursor(undefined);
-      setReload((value) => value + 1);
-    } catch (cause) {
-      if (!mutation.signal.aborted) {
-        if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
-          setIntent(undefined);
-        setPostError(
-          cause instanceof Error
-            ? cause.message
-            : 'Comment could not be confirmed. Retry the same request.',
+    await perform(async () => {
+      try {
+        const value = await runComment(
+          (options) =>
+            client.comment(
+              document.id,
+              { body: retained.text, document_revision: retained.revision },
+              { ...options, shareToken },
+            ),
+          mutation.signal,
+          retained.key,
         );
+        if (mutation.signal.aborted) return;
+        onUpdated(value.document);
+        setPostError(undefined);
+        setIntent(undefined);
+        setText('');
+        setCursor(undefined);
+        setReload((value) => value + 1);
+      } catch (cause) {
+        if (!mutation.signal.aborted) {
+          if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
+            setIntent(undefined);
+          setPostError(
+            cause instanceof Error
+              ? cause.message
+              : 'Comment could not be confirmed. Retry the same request.',
+          );
+        }
+      } finally {
+        mutation.finish();
       }
-    } finally {
-      mutation.finish();
-      if (!mutation.signal.aborted) setBusy(false);
-    }
+    });
   };
   if (!present) return null;
   return (
@@ -175,7 +180,7 @@ export function DocumentComments({
       </header>
       <div className="document-comments__list">
         {loading ? (
-          <p role="status">Loading comments…</p>
+          <AsyncStatus kind="loading" message="Loading comments…" />
         ) : comments.length === 0 ? (
           <p>No comments yet.</p>
         ) : null}
