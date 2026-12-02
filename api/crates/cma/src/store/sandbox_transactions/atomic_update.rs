@@ -4,12 +4,13 @@ use super::{read_sandbox, sandbox_replacement_fields, signed, ApplyError, MongoS
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::RuntimeBinding;
+use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::RuntimeTransitionPermit;
 use mongodb::bson;
 use serde::{Deserialize, Serialize};
 
 mod admission;
+mod admission_write;
 mod dispatch;
 pub(crate) use dispatch::ImageUpdateBatchDispatch;
 mod ingress;
@@ -18,9 +19,11 @@ mod late_target_tests;
 #[cfg(test)]
 mod mongo_fixture;
 mod permits;
-mod publication;
 #[cfg(test)]
-use publication::ImageUpdatePublication;
+mod worker_fixture;
+pub(crate) use permits::{ImageUpdateEffect, ImageUpdatePermit};
+mod publication;
+pub(crate) use publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
 mod recovery;
 pub(in crate::store) use recovery::recovery_quiescence_filter;
 mod terminal;
@@ -31,7 +34,9 @@ pub(in crate::store) struct PausedImageUpdate<'a> {
     pub(in crate::store) target_image: &'a str,
     pub(in crate::store) owner_member: &'a str,
     pub(in crate::store) owner_epoch: u64,
+    pub(in crate::store) admitted_at_ms: i64,
     pub(in crate::store) at: &'a str,
+    pub(in crate::store) evidence: Option<&'a Sandbox>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

@@ -31,16 +31,6 @@ pub(super) fn fields(
     Ok(fields)
 }
 
-pub(super) fn proves_unused_claim(row: &Document, agent: &Agent) -> bool {
-    unused_initial_claim(agent)
-        && has_explicit_empty_journal(row)
-        && row
-            .get_i64(FIELD)
-            .ok()
-            .zip(i64::try_from(agent.revision).ok())
-            .is_some_and(|(proved, current)| proved == current)
-}
-
 fn has_explicit_empty_journal(row: &Document) -> bool {
     row.get_document("record")
         .and_then(|record| record.get_document("work"))

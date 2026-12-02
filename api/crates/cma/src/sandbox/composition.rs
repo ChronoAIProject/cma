@@ -17,6 +17,7 @@ use super::{
     },
     credential::{ManagedSandboxCredentials, SandboxCredentialController},
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
+    native_image_update::NativeImageUpdate,
     reconciliation::SandboxReconciler,
     scheduler::SandboxScheduler,
     scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver},
@@ -44,7 +45,7 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub credentials: Arc<dyn SandboxCredentialController>,
     pub managed_credentials: Option<Arc<ManagedSandboxCredentials>>,
     pub credential_store: Arc<MongoSandboxCredentialStore>,
-    pub sandbox_receiver: Option<Arc<dyn SandboxReceiverCustody>>,
+    pub sandbox_receiver: Arc<dyn SandboxReceiverCustody>,
     pub registry: Arc<LiveAgentRegistry>,
     pub workspaces: Arc<WorkspaceService>,
     pub agents: Arc<AgentService>,
@@ -257,7 +258,7 @@ impl SandboxLifecycleComposition {
             AgentWorkerConfig::new(config.holder.clone(), config.deployment_id.clone())
                 .with_parent_readiness(Arc::clone(&dependencies.store.agent_parent_ready))
                 .with_command_wake(dependencies.store.agent_turn_terminal.clone())
-                .with_ownership(config.ownership)
+                .with_ownership(config.ownership.clone())
                 .with_skip_ineligible_reconciliation(config.skip_ineligible_reconciliation)
                 .with_defer_foreign_reconciliation(config.defer_foreign_reconciliation)
                 .with_ownership_retry_hints(dependencies.store.ownership_retry_hints())
@@ -298,6 +299,14 @@ impl SandboxLifecycleComposition {
                 .map_err(|error| error.to_string())?;
         }
         let funding_renewal = FundingRenewalWorker::new(Arc::clone(&dependencies.funding));
+        let image_update = NativeImageUpdate::new(
+            dependencies.store.clone(),
+            dependencies.adapter.clone(),
+            dependencies.funding.clone(),
+            dependencies.credentials.clone(),
+            dependencies.credential_store.clone(),
+            config.deployment_id.clone(),
+        );
         let mut sandbox_config = SandboxWorkerConfig::with_policy_source(
             config.holder,
             config.deployment_id,
@@ -332,6 +341,14 @@ impl SandboxLifecycleComposition {
             sandbox_config,
             dependencies.funding,
         );
+        if config.renewable_work {
+            let ownership = config
+                .ownership
+                .ok_or("Renewable Sandbox work requires the generation ownership coordinator")?;
+            sandbox_worker
+                .install_lifecycle_renewal(ownership)
+                .map_err(|error| error.to_string())?;
+        }
         sandbox_worker
             .install_sealed_retirements(dependencies.store.clone())
             .map_err(|error| error.to_string())?;
@@ -343,22 +360,19 @@ impl SandboxLifecycleComposition {
                 )
                 .map_err(|error| error.to_string())?;
         }
-        if let Some(receiver) = dependencies.sandbox_receiver {
-            let receiver = SandboxReceiver(Some(receiver));
-            sandbox_worker
-                .install_scoped_operations(
-                    dependencies.store.clone(),
-                    receiver.clone(),
-                    RetainedSandboxEffects {
-                        worker: Arc::downgrade(&sandbox_worker),
-                        store: dependencies.store.clone(),
-                        managed_credentials: dependencies.managed_credentials,
-                        credential_store: dependencies.credential_store,
-                        receiver,
-                    },
-                )
-                .map_err(|error| error.to_string())?;
-        }
+        sandbox_worker
+            .install_scoped_operations(
+                dependencies.store.clone(),
+                SandboxReceiver(dependencies.sandbox_receiver),
+                RetainedSandboxEffects {
+                    worker: Arc::downgrade(&sandbox_worker),
+                    store: dependencies.store.clone(),
+                    managed_credentials: dependencies.managed_credentials,
+                    credential_store: dependencies.credential_store,
+                    image_update,
+                },
+            )
+            .map_err(|error| error.to_string())?;
 
         Ok(Self {
             inline_lifecycle: None,
