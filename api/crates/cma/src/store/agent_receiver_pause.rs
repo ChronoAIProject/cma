@@ -1,11 +1,12 @@
 use super::{sandboxes::read_sandbox, MongoSandboxStore};
 use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::owner_protocol::{ReceiverPauseLookup, ReceiverSettlementFailure};
 use layer3_adapter::RuntimeHandle;
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub(crate) fn pause_receipt_sha256(
@@ -42,13 +43,54 @@ impl ReceiverPauseLookup for MongoSandboxStore {
 }
 
 fn committed_generation(row: &Document, sandbox: &Sandbox, runtime: &RuntimeHandle) -> Option<u64> {
+    let (binding, terminal) = committed_pause(row, sandbox)?;
+    if binding.runtime_id != runtime.as_str() {
+        return None;
+    }
+    let lease = sandbox.operation_lease()?;
+    match sandbox.status {
+        SandboxStatus::Paused => terminal.match_pause_lease(lease)?,
+        SandboxStatus::Retiring => {
+            let seal = super::sandbox_transactions::atomic_retire::Seal::read(
+                row,
+                &sandbox.id,
+                &sandbox.owner,
+                lease,
+            )
+            .ok()?;
+            let pause: RetirementPause = bson::deserialize_from_document(
+                row.get_document("retirement_seal")
+                    .ok()?
+                    .get_document("preceding_pause")
+                    .ok()?
+                    .clone(),
+            )
+            .ok()?;
+            if pause.retire_op_id != seal.receipt.op_id
+                || pause.retire_fence != seal.receipt.op_fence
+                || pause.pause_op_id.is_empty()
+                || pause.pause_op_id == pause.retire_op_id
+                || pause.terminal != terminal
+                || terminal.fence >= pause.retire_fence
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    binding
+        .provision_generation
+        .filter(|generation| *generation > 0)
+}
+
+fn committed_pause<'a>(
+    row: &Document,
+    sandbox: &'a Sandbox,
+) -> Option<(&'a RuntimeBinding, PauseTerminal)> {
     if row.get_str("op_committed_phase").ok()? != "executing" || sandbox.runtime.is_some() {
         return None;
     }
     let binding = sandbox.lifecycle.suspended_runtime.as_deref()?;
-    let generation = binding
-        .provision_generation
-        .filter(|generation| *generation > 0)?;
     let QuiescenceTarget::RetainedRuntime {
         runtime_id,
         boot_id,
@@ -57,34 +99,75 @@ fn committed_generation(row: &Document, sandbox: &Sandbox, runtime: &RuntimeHand
     else {
         return None;
     };
-    if binding.runtime_id != runtime.as_str()
-        || binding.runtime_id != runtime_id
+    let receipt_sha256 = row.get_str("op_pause_receipt_sha256").ok()?;
+    if binding.runtime_id != runtime_id
         || binding.boot_id.as_deref() != Some(boot_id.as_str())
-        || row.get_str("op_pause_receipt_sha256").ok()?
-            != pause_receipt_sha256(binding, &home_identity).ok()?
+        || receipt_sha256 != pause_receipt_sha256(binding, &home_identity).ok()?
     {
         return None;
     }
-    let lease = sandbox.operation_lease()?;
-    let terminal_fence = unsigned(row.get_document("op_terminal_result").ok()?, "op_fence")?;
-    match (sandbox.status, lease.op_kind, lease.phase) {
-        (SandboxStatus::Paused, MajorOpKind::PauseSandbox, OpExecPhase::Executing)
-            if terminal_fence == lease.op_fence =>
-        {
-            Some(generation)
+    let terminal = row.get_document("op_terminal_result").ok()?;
+    let terminal_sha256 = terminal.get_str("sha256").ok()?;
+    if terminal_sha256.len() != 64 || !terminal_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some((
+        binding,
+        PauseTerminal {
+            fence: unsigned(terminal, "op_fence")?,
+            sha256: terminal_sha256.to_owned(),
+            receipt_sha256: receipt_sha256.to_owned(),
+        },
+    ))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RetirementPause {
+    pause_op_id: String,
+    terminal: PauseTerminal,
+    retire_op_id: String,
+    retire_fence: u64,
+}
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PauseTerminal {
+    fence: u64,
+    sha256: String,
+    receipt_sha256: String,
+}
+
+impl PauseTerminal {
+    fn match_pause_lease(&self, lease: &ActiveOpLease) -> Option<()> {
+        (lease.op_kind == MajorOpKind::PauseSandbox
+            && lease.phase == OpExecPhase::Executing
+            && lease.op_fence == self.fence
+            && !lease.op_id.is_empty())
+        .then_some(())
+    }
+}
+
+impl RetirementPause {
+    /// The guarded Retire seal is replacing this exact committed Pause.
+    pub(super) fn capture(
+        row: &Document,
+        sandbox: &Sandbox,
+        retire: &ActiveOpLease,
+    ) -> Option<Self> {
+        if sandbox.status != SandboxStatus::Paused {
+            return None;
         }
-        // DELETE may seal Retire after Pause and before shutdown. The seal
-        // preserves the immediate predecessor and the completed Pause receipt.
-        (SandboxStatus::Retiring, MajorOpKind::RetireSandbox, _) => {
-            let predecessor = row.get_document("retirement_preemption").ok()?;
-            (unsigned(predecessor, "predecessor_write_fence")? == terminal_fence
-                && unsigned(predecessor, "retire_fence")? == lease.originating_fence()
-                && terminal_fence.checked_add(1)? == lease.originating_fence()
-                && predecessor.get_str("retire_op_id").ok()? == lease.op_id
-                && !predecessor.get_str("predecessor_op_id").ok()?.is_empty())
-            .then_some(generation)
-        }
-        _ => None,
+        let (_, terminal) = committed_pause(row, sandbox)?;
+        let pause = sandbox.operation_lease()?;
+        terminal.match_pause_lease(pause)?;
+        Some(Self {
+            pause_op_id: pause.op_id.clone(),
+            terminal,
+            retire_op_id: retire.op_id.clone(),
+            retire_fence: retire.op_fence,
+        })
     }
 }
 
