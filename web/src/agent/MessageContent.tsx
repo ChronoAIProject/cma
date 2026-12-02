@@ -1,4 +1,4 @@
-import { memo, useContext } from 'react';
+import { memo, useContext, useId, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
@@ -15,6 +15,16 @@ import { remarkLinkSemicolon } from './remarkLinkSemicolon';
 import { isSandboxLocalHost } from './sandboxLocalHost';
 import { streamingCaret } from './streamingCaret';
 import './MessageContent.css';
+
+function SandboxLocalAddress({ children }: { readonly children: ReactNode }) {
+  const id = useId();
+  return (
+    <span role="group" tabIndex={0} aria-labelledby={id} aria-describedby={`${id}-description`}>
+      <span id={id}>{children}</span> (
+      <span id={`${id}-description`}>This address works only inside the Sandbox.</span>)
+    </span>
+  );
+}
 
 const components: Components = {
   h1: ({ children }) => <h2>{children}</h2>,
@@ -54,7 +64,7 @@ const components: Components = {
       );
     const safeHref = safeHttpUrl(href);
     if (safeHref && isSandboxLocalHost(new URL(safeHref).hostname))
-      return <span>{children} (Sandbox-local address)</span>;
+      return <SandboxLocalAddress>{children}</SandboxLocalAddress>;
     const path = messageFilePath(href, access?.workingDirectory);
     if (href && (safeHref || (access && path)) && messageMediaType(safeHref ?? path ?? '')) {
       return <MessageMedia src={href} label={typeof children === 'string' ? children : 'Media'} />;

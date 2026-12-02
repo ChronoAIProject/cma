@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MessageContent } from './MessageContent';
 
@@ -52,7 +53,8 @@ it.each([
   );
 
   expect(screen.queryByRole('link', { name: 'Preview the page' })).not.toBeInTheDocument();
-  expect(screen.getByText('Preview the page (Sandbox-local address)')).toBeVisible();
+  expect(screen.getByRole('group', { name: 'Preview the page' })).toBeVisible();
+  expect(screen.getByText('This address works only inside the Sandbox.')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Report' })).toHaveAttribute(
     'href',
     'https://example.test/report',
@@ -64,7 +66,27 @@ it('keeps a bare Sandbox-local URL visible without making it clickable', () => {
   render(<MessageContent content={`Preview at ${url}`} />);
 
   expect(screen.queryByRole('link')).not.toBeInTheDocument();
-  expect(screen.getByText(`${url} (Sandbox-local address)`)).toBeVisible();
+  expect(screen.getByRole('group', { name: url })).toBeVisible();
+});
+
+it('lets keyboard users focus a Sandbox-local destination and read why it is local', async () => {
+  const user = userEvent.setup();
+  render(
+    <MessageContent
+      content={'[Preview the page](http://localhost:8080/) [Reference](https://example.test/)'}
+    />,
+  );
+
+  await user.tab();
+  expect(document.activeElement).toHaveTextContent('Preview the page');
+  const preview = screen.getByRole('group', { name: 'Preview the page' });
+  expect(preview).toHaveFocus();
+  expect(preview).toHaveAccessibleDescription('This address works only inside the Sandbox.');
+  await user.keyboard('{Enter}');
+  expect(preview).toHaveFocus();
+  expect(screen.queryByRole('link', { name: 'Preview the page' })).not.toBeInTheDocument();
+  await user.tab();
+  expect(screen.getByRole('link', { name: 'Reference' })).toHaveFocus();
 });
 
 it('renders a Sandbox-local media link as text with a streaming caret', () => {
@@ -72,7 +94,7 @@ it('renders a Sandbox-local media link as text with a streaming caret', () => {
     <MessageContent content="[Clip](http://localhost:8080/clip.mp4)" streaming />,
   );
 
-  expect(screen.getByText('Clip (Sandbox-local address)')).toBeVisible();
+  expect(screen.getByRole('group', { name: 'Clip' })).toBeVisible();
   expect(container.querySelector('a, video')).toBeNull();
   expect(container.querySelector('[data-streaming-caret]')).toBeInTheDocument();
 });

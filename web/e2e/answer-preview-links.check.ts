@@ -36,7 +36,7 @@ test('LOCAL a completed website answer keeps the HTML download and shows the loc
       appended_at: timestamp,
       kind: {
         type: 'agent_message',
-        content: `The website is ready.\n\n[Preview the page](http://localhost:8080/index.html)\n\n[Reference](https://example.test/reference)\n<!--cma-deliverable:v1:${marker}-->`,
+        content: `The website is ready.\n\n[Project notes](https://example.test/notes)\n\n[Preview the page](http://localhost:8080/index.html)\n\n[Reference](https://example.test/reference)\n<!--cma-deliverable:v1:${marker}-->`,
       },
     },
     { seq: 4, appended_at: timestamp, kind: { type: 'turn_completed', turn_sequence: 1 } },
@@ -57,11 +57,26 @@ test('LOCAL a completed website answer keeps the HTML download and shows the loc
     'https://example.test/reference',
   );
   await expect(answer.getByRole('link', { name: 'Preview the page' })).toHaveCount(0);
-  await expect(answer.getByText('Preview the page (Sandbox-local address)')).toBeVisible();
+  await answer.getByRole('link', { name: 'Project notes' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(answer.locator(':focus')).toContainText('Preview the page');
+  const preview = answer.getByRole('group', { name: 'Preview the page' });
+  await expect(preview).toBeFocused();
+  await expect(preview).toHaveAccessibleDescription('This address works only inside the Sandbox.');
+  await expect(preview).toHaveText(
+    'Preview the page (This address works only inside the Sandbox.)',
+  );
+  await expect(preview).not.toHaveCSS('box-shadow', 'none');
+  expect(await preview.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(preview).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(answer.getByRole('link', { name: 'Reference' })).toBeFocused();
   const download = answer.getByRole('button', { name: 'Download index.html' });
   await expect(download).toBeEnabled();
+  await download.focus();
   const saved = page.waitForEvent('download');
-  await download.click();
+  await page.keyboard.press('Enter');
   const file = await saved;
   expect(file.suggestedFilename()).toBe('index.html');
   expect(await readFile((await file.path())!, 'utf8')).toBe(html);
