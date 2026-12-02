@@ -1,3 +1,4 @@
+pub(in crate::store) use super::super::restart_cancel::read_rollback_stop_evidence;
 use super::*;
 use crate::store::{
     agent_control_lineage::matches_retained_runtime,
@@ -243,12 +244,22 @@ fn qualify_source<'a>(
         .as_ref()
         .ok_or(AgentControlStoreError::RestartEvidenceRequired)?;
     let sandbox = &current.sandbox;
-    let stored = read_owner_stop_acknowledgement(&current.row, agent)
-        .map_err(|error| match error {
-            SandboxStoreError::Conflict => AgentControlStoreError::Conflict,
-            other => store_error(other),
-        })?
-        .ok_or(AgentControlStoreError::RestartEvidenceRequired)?;
+    let stored = if current.row.contains_key(OWNER_STOP_ACKNOWLEDGEMENT) {
+        let evidence = read_owner_stop_acknowledgement(&current.row, agent)
+            .map_err(map_stop_error)?
+            .ok_or(AgentControlStoreError::RestartEvidenceRequired)?;
+        if evidence.conversation_id != source.conversation_id
+            || evidence.worktree_id != agent.worktree_id
+        {
+            return Err(AgentControlStoreError::Conflict);
+        }
+        evidence.stop
+    } else {
+        read_rollback_stop_evidence(&current.row, agent)
+            .map_err(map_stop_error)?
+            .map(|(stop, _)| stop)
+            .ok_or(AgentControlStoreError::RestartEvidenceRequired)?
+    };
     if current.workspace.status != WorkspaceStatus::Ready
         || sandbox.status != SandboxStatus::Active
         || !sandbox.credential.delivered
@@ -259,13 +270,18 @@ fn qualify_source<'a>(
         || current.workspace.revision != source.workspace_revision
         || sandbox.revision != source.sandbox_revision
         || agent.conversation.conversation_id.as_ref() != Some(&source.conversation_id)
-        || stored.stop != source.stop
-        || stored.conversation_id != source.conversation_id
-        || stored.worktree_id != agent.worktree_id
+        || stored != source.stop
     {
         return Err(AgentControlStoreError::Conflict);
     }
     Ok(source)
+}
+
+fn map_stop_error(error: SandboxStoreError) -> AgentControlStoreError {
+    match error {
+        SandboxStoreError::Conflict => AgentControlStoreError::Conflict,
+        other => store_error(other),
+    }
 }
 
 async fn qualify_interrupted_first_message(
@@ -377,6 +393,24 @@ fn plan_transition(
         predecessor_stop_operation: source.stop.operation_id.clone(),
     };
     Ok((next, acceptance, logs))
+}
+
+pub(super) async fn settle_historical_first_message(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    logs: &[AgentLogEntry],
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    crate::store::agent_commands::reconcile::settle_interrupted_first_message(
+        store, current, logs, session,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+        crate::store::agent_commands::ApplyError::Domain(_) => {
+            ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
+        }
+    })
 }
 
 #[cfg(test)]
