@@ -48,6 +48,8 @@ mod scheduling;
 pub(in crate::sandbox) use scheduling::receiver_authority::{
     stopped_sandbox_provider, with_confirmed_sandbox_receiver,
 };
+#[cfg(test)]
+pub(in crate::sandbox) use scheduling::{ScopedSandboxClaim, ScopedSandboxOperations};
 mod startup_hold;
 mod support;
 

@@ -355,6 +355,12 @@ struct WorkspaceDirectoryRemoval {
     paths: Vec<(String, String)>,
 }
 
+type NumberedReviveDispatch = (
+    layer3_adapter::RuntimeHandle,
+    layer3_adapter::wire::v4::RuntimeIdentity,
+    String,
+);
+
 #[derive(Clone, Default)]
 struct State {
     admission_control: crate::admission::AdmissionControl,
@@ -393,7 +399,12 @@ struct State {
     #[cfg(test)]
     expected_recovery_release: Option<layer3_adapter::ReleasedRuntime>,
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
+    sandbox_numbered_cold_dispatch:
+        HashMap<(SandboxId, String, u64), (bool, Option<layer3_adapter::HomeVolumeRequest>)>,
+    sandbox_numbered_retained_permits:
+        HashMap<(SandboxId, String, u64), layer3_adapter::RuntimeTransitionPermit>,
     runtime_loss_images: HashMap<SandboxId, (String, String)>,
+    sandbox_numbered_revive_dispatch: HashMap<(SandboxId, String, u64), NumberedReviveDispatch>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
     #[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
