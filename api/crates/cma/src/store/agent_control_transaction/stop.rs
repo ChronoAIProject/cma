@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget, Interrupted};
-use crate::store::agent_log_integrity::AppendCapacity;
+use crate::store::agent_log_integrity::{AppendCapacity, TransactionLogError};
 use crate::store::agent_log_segments::{
     publication::{self, PublicationIdentity},
     transaction_scope::TransactionScope,
@@ -78,7 +78,7 @@ pub(super) async fn schedule(
                         &store,
                         &operation,
                         result.agent(),
-                        recorded.as_ref(),
+                        &recorded,
                         operation_time,
                         error,
                     )
@@ -100,7 +100,7 @@ async fn admit_control(
 ) -> Result<
     (
         AgentControlResult,
-        Option<restart_publication::RecordedRestart>,
+        Vec<restart_publication::RecordedRestart>,
     ),
     ApplyError,
 > {
@@ -124,7 +124,7 @@ async fn admit_control(
     let decision = admit(AdmissionState::new(current.sandbox.status), intent);
     if decision == AdmissionDecision::Idempotent {
         if kind == MajorOpKind::DeleteAgent {
-            return Ok((AgentControlResult::Existing(current.agent), None));
+            return Ok((AgentControlResult::Existing(current.agent), Vec::new()));
         }
         let recorded_reason = current
             .agent
@@ -132,7 +132,7 @@ async fn admit_control(
             .as_ref()
             .or(current.agent.stop_reason.as_ref());
         return if recorded_reason == reason {
-            Ok((AgentControlResult::Existing(current.agent), None))
+            Ok((AgentControlResult::Existing(current.agent), Vec::new()))
         } else {
             Err(ApplyError::Domain(
                 AgentControlStoreError::StopReasonConflict,
@@ -230,9 +230,9 @@ async fn admit_control(
         fingerprint: publication::request_digest(&operation.request).map_err(storage_error)?,
         appended_at: request_at.clone(),
     };
-    let (recorded, tx) = restart_publication::record(
+    let recorded = restart_publication::record_in_scope(
         store,
-        scope,
+        &mut scope,
         &current.row,
         PublicationInput {
             operation: &identity,
@@ -244,8 +244,47 @@ async fn admit_control(
         },
         AggregateUpdate { filter, fields },
     )
-    .await?;
-    fence_control_lineage(store, &current, operation.id(), tx).await?;
+    .await
+    .map_err(restart_publication::PublicationError::into_control)?;
+    scope
+        .settle_agent_control_admission(store, &current, &next, &lease, request_at, admitted_at)
+        .await?;
+    let mut recorded = Vec::from_iter(recorded);
+    if kind == MajorOpKind::DeleteAgent
+        && current.sandbox.status == layer2_core::sandbox::SandboxStatus::Paused
+    {
+        let finality = super::delete::paused_finality(store, &mut scope, &current)
+            .await
+            .map_err(storage_error)?;
+        let (_, history) = store
+            .settle_child_delete(
+                &mut scope,
+                &layer2_core::sandbox::store::AgentControlTarget::from(&next),
+                &lease,
+                finality,
+                request_at,
+            )
+            .await
+            .map_err(|error| match error {
+                TransactionLogError::Domain(error) => storage_error(error),
+                TransactionLogError::Driver(error) => ApplyError::Driver(error),
+            })?;
+        recorded.push(history.ok_or_else(conflict)?);
+        next = scope.control_snapshot(store, target).await?.agent;
+    }
+    Ok((AgentControlResult::Scheduled(next), recorded))
+}
+
+pub(in crate::store) async fn settle_control_admission(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    current: &ControlSnapshot,
+    next: &Agent,
+    lease: &ActiveOpLease,
+    request_at: &str,
+    admitted_at: i64,
+) -> Result<(), ApplyError> {
+    fence_control_lineage(store, current, &lease.op_id, tx).await?;
     store
         .settle_unfinished(
             tx,
@@ -265,32 +304,13 @@ async fn admit_control(
             crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
             crate::store::agent_commands::ApplyError::Domain(error) => corrupt(error.to_string()),
         })?;
-    if kind == MajorOpKind::DeleteAgent {
-        store
-            .enqueue_agent_channel_unbind(tx, &next, &lease, admitted_at)
+    if lease.op_kind == MajorOpKind::DeleteAgent {
+        return store
+            .enqueue_agent_channel_unbind(tx, next, lease, admitted_at)
             .await
-            .map_err(storage_error)?;
-        if current.sandbox.status == layer2_core::sandbox::SandboxStatus::Paused {
-            let finality = super::delete::paused_finality(store, tx, &current)
-                .await
-                .map_err(storage_error)?;
-            let outcome = store
-                .settle_child_delete(
-                    tx,
-                    &layer2_core::sandbox::store::AgentControlTarget::from(&next),
-                    &lease,
-                    finality,
-                    request_at,
-                )
-                .await
-                .map_err(storage_error)?;
-            if outcome != cma_am_mongo_primitives::guarded::TransitionOutcome::Applied {
-                return Err(conflict());
-            }
-            next = load_control_snapshot(store, target, tx, false).await?.agent;
-        }
+            .map_err(storage_error);
     }
-    Ok((AgentControlResult::Scheduled(next), recorded))
+    Ok(())
 }
 
 pub(super) fn successor_fence(
@@ -341,13 +361,6 @@ fn control_predecessor(row: &Document) -> Result<(Option<u64>, Option<ActiveOpLe
     let lease = mongodb::bson::deserialize_from_document::<ActiveOpLease>(document.clone())
         .map_err(|error| corrupt(error.to_string()))?;
     Ok((Some(fence), Some(lease)))
-}
-
-fn advance_fence(fence: u64) -> Result<u64, ApplyError> {
-    fence
-        .checked_add(1)
-        .filter(|next| i64::try_from(*next).is_ok())
-        .ok_or_else(conflict)
 }
 
 fn seal_conversation(

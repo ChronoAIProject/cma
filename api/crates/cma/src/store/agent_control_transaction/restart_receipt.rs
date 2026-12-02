@@ -3,15 +3,17 @@ use layer2_core::sandbox::{
     store::{
         AgentControlStoreError, AgentRestartAcceptance, AgentRuntimeLineage, SandboxStoreError,
     },
-    Agent, AgentStatus,
+    Agent, AgentLogEntry, AgentStatus,
 };
 use layer2_core::OperationClaim;
 use layer3_adapter::{AgentOpenRequest, RuntimeStatusRequest};
 use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, Document};
-use mongodb::{options::ReadConcern, Collection};
+use mongodb::{options::ReadConcern, ClientSession, Collection};
 use sha2::{Digest, Sha256};
 
 use crate::store::{
+    agent_log::{log_id, read_entry},
+    agent_log_segments::writer_commit::Recorded,
     agent_worker_transaction::restart_ready::CONNECTION_FIELD,
     agents::read_agent,
     durability::majority_collection,
@@ -21,6 +23,54 @@ use crate::store::{
 };
 
 const HISTORICAL_RUNTIME: &str = "restart_runtime";
+
+pub(in crate::store) enum RecordedRestart {
+    Segmented(Box<Recorded>),
+    Legacy(Vec<AgentLogEntry>),
+}
+
+impl RecordedRestart {
+    pub(in crate::store) async fn verify(
+        &self,
+        store: &MongoSandboxStore,
+        session: &mut ClientSession,
+    ) -> Result<(), AgentControlStoreError> {
+        use super::{store_error, unavailable, unknown_control};
+
+        let matches = match self {
+            Self::Segmented(publication) => publication
+                .matches(store, session)
+                .await
+                .map_err(store_error)?,
+            Self::Legacy(entries) => {
+                for entry in entries {
+                    let row = store
+                        .agent_log
+                        .find_one(doc! {"_id": log_id(&entry.agent_id, entry.seq)})
+                        .read_concern(ReadConcern::snapshot())
+                        .session(&mut *session)
+                        .await
+                        .map_err(unavailable)?;
+                    if row
+                        .as_ref()
+                        .map(read_entry)
+                        .transpose()
+                        .map_err(store_error)?
+                        .as_ref()
+                        != Some(entry)
+                    {
+                        return Err(unknown_control("restart publication is absent"));
+                    }
+                }
+                true
+            }
+        };
+        if !matches {
+            return Err(unknown_control("restart publication is absent"));
+        }
+        Ok(())
+    }
+}
 
 pub(in crate::store) async fn load_restart_connection(
     store: &MongoSandboxStore,
