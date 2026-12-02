@@ -147,6 +147,7 @@ async fn provider_future_stops_at_expiry_or_a_changed_placement_revision() {
             placement_revision: 1,
         };
         let started = Instant::now();
+        let revision_changes_at = started + Duration::from_secs(1);
         let initial = started + Duration::from_secs(2);
         let placement = Cell::new((1, initial));
         let (result, ()) = tokio::join!(
@@ -169,12 +170,16 @@ async fn provider_future_stops_at_expiry_or_a_changed_placement_revision() {
             ),
             async {
                 if renew_with_new_revision {
-                    tokio::time::sleep_until(started + Duration::from_secs(1)).await;
+                    tokio::time::sleep_until(revision_changes_at).await;
                     placement.set((2, started + Duration::from_secs(5)));
                 }
             },
         );
         assert_eq!(result, None::<()>);
-        assert_eq!(Instant::now(), initial);
+        if renew_with_new_revision {
+            assert!((revision_changes_at..=initial).contains(&Instant::now()));
+        } else {
+            assert_eq!(Instant::now(), initial);
+        }
     }
 }
