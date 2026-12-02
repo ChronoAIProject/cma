@@ -7,7 +7,7 @@ use layer2_core::{
     SandboxId,
 };
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     options::{FindOneOptions, Hint, IndexOptions, ReadConcern},
     ClientSession, IndexModel,
 };
@@ -61,6 +61,12 @@ impl Receipt {
             .map_err(ApplyError::Domain)?;
         let event_seq = i64::try_from(event_seq).map_err(|_| ApplyError::Domain(corrupt()))?;
         document.insert(EVENT_SEQ, event_seq);
+        if let Self::Idle(receipt) = &self {
+            let fence = transaction::numbered_fence(receipt)
+                .and_then(|fence| i64::try_from(fence).ok())
+                .ok_or_else(|| ApplyError::Domain(corrupt()))?;
+            document.insert(transaction::ADMITTED_FENCE_FIELD, fence);
+        }
         Ok(document)
     }
 }
@@ -73,6 +79,7 @@ fn event_receipt(
     row: &Document,
     parent: &Sandbox,
     last_seq: u64,
+    idle_event_seq: Option<i64>,
 ) -> Result<(RetainedReopenReplay, bool), SandboxStoreError> {
     let event = read_event(row)?;
     let mut envelope = row.get_document(RECEIPT).map_err(|_| corrupt())?.clone();
@@ -80,14 +87,22 @@ fn event_receipt(
     if envelope.remove(EVENT_SEQ) != Some(mongodb::bson::Bson::Int64(seq)) {
         return Err(corrupt());
     }
+    let admitted_fence = transaction::admitted_fence(&envelope)?;
+    envelope.remove(transaction::ADMITTED_FENCE_FIELD);
     let receipt: Receipt =
         mongodb::bson::deserialize_from_document(envelope).map_err(|_| corrupt())?;
     let (replay, personal): (RetainedReopenReplay, bool) = match receipt {
         Receipt::Idle(receipt) => {
-            transaction::validate_receipt(&receipt, parent)?;
+            if idle_event_seq == Some(seq) && transaction::numbered_fence(&receipt).is_none() {
+                return Err(corrupt());
+            }
+            transaction::validate_receipt(&receipt, parent, admitted_fence)?;
             (receipt.into(), false)
         }
         Receipt::Suspended(receipt) => {
+            if admitted_fence.is_some() {
+                return Err(corrupt());
+            }
             suspended::validate_receipt(&receipt, parent, last_seq)?;
             if receipt.event_seq != event.seq {
                 return Err(corrupt());
@@ -110,6 +125,55 @@ fn event_receipt(
         return Err(corrupt());
     }
     Ok((replay, personal))
+}
+
+pub(super) async fn read_original(
+    store: &MongoSandboxStore,
+    row: &Document,
+    session: &mut ClientSession,
+    read_concern: Option<ReadConcern>,
+) -> Result<Option<RetainedReopenReceipt>, ApplyError> {
+    let domain = ApplyError::Domain;
+    let original = transaction::read_receipt(row).map_err(domain)?;
+    let Some(receipt) = original.as_ref() else {
+        return Ok(None);
+    };
+    if transaction::numbered_fence(receipt).is_some() {
+        return Ok(original);
+    }
+    // Earlier numbered writes kept only the latest idle admission sequence.
+    // An original can still be historical if that sequence belongs to a later repeat.
+    let pointer = match row.get(transaction::EVENT_SEQ_FIELD) {
+        None => return Ok(original),
+        Some(Bson::Int64(seq)) if *seq > 0 => *seq,
+        _ => return Err(domain(corrupt())),
+    };
+    let parent = read_sandbox(row).map_err(domain)?;
+    let last_seq = last_event_seq(row).map_err(domain)?;
+    let event = store
+        .sandbox_events
+        .find_one(doc! { "_id": event_id(&parent.id, pointer as u64) })
+        .with_options(FindOneOptions::builder().read_concern(read_concern).build())
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or_else(|| domain(corrupt()))?;
+    let (repeat, personal) =
+        event_receipt(&event, &parent, last_seq, Some(pointer)).map_err(domain)?;
+    if personal
+        || repeat.expected_revision <= receipt.accepted.revision
+        || repeat.key_sha256 == receipt.key_sha256
+    {
+        return Err(domain(corrupt()));
+    }
+    Ok(original)
+}
+
+fn last_event_seq(row: &Document) -> Result<u64, SandboxStoreError> {
+    row.get_i64("last_seq")
+        .ok()
+        .and_then(|seq| u64::try_from(seq).ok())
+        .ok_or_else(corrupt)
 }
 
 pub(in crate::store) async fn read_for_service(
@@ -150,24 +214,23 @@ pub(in crate::store) async fn read(
     read_concern: Option<ReadConcern>,
 ) -> Result<RetainedReopenHistory, ApplyError> {
     let domain = ApplyError::Domain;
-    let options = FindOneOptions::builder().read_concern(read_concern).build();
+    let options = FindOneOptions::builder()
+        .read_concern(read_concern.clone())
+        .build();
     let parent = read_sandbox(row).map_err(domain)?;
     let observed_parent = Some((parent.owner.clone(), parent.revision));
     let (original, original_personal) = if row.contains_key(suspended::SUSPENDED_FIELD) {
         (suspended::pair(row).map_err(domain)?.map(Into::into), true)
     } else {
         (
-            transaction::read_receipt(row)
-                .map_err(domain)?
+            read_original(store, row, session, read_concern)
+                .await?
                 .map(Into::into),
             false,
         )
     };
-    let last_seq = row
-        .get_i64("last_seq")
-        .ok()
-        .and_then(|seq| u64::try_from(seq).ok())
-        .ok_or_else(|| domain(corrupt()))?;
+    let last_seq = last_event_seq(row).map_err(domain)?;
+    let idle_event_seq = row.get_i64(transaction::EVENT_SEQ_FIELD).ok();
     let latest = store
         .sandbox_events
         .find_one(doc! { "sandbox_id": parent.id.as_str(), RECEIPT: { "$exists": true } })
@@ -177,7 +240,7 @@ pub(in crate::store) async fn read(
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?
-        .map(|row| event_receipt(&row, &parent, last_seq))
+        .map(|row| event_receipt(&row, &parent, last_seq, idle_event_seq))
         .transpose()
         .map_err(domain)?;
     let Some(original): Option<RetainedReopenReplay> = original else {
@@ -223,7 +286,7 @@ pub(in crate::store) async fn read(
             .await
             .map_err(ApplyError::Driver)?
             .map(|row| {
-                let (receipt, personal) = event_receipt(&row, &parent, last_seq)?;
+                let (receipt, personal) = event_receipt(&row, &parent, last_seq, idle_event_seq)?;
                 if receipt.key_sha256 != key
                     || receipt.expected_revision <= original.accepted.revision
                     || Some(receipt.accepted.revision) >= latest_revision
