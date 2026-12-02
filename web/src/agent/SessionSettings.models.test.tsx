@@ -38,8 +38,12 @@ it.each([
     name: `Model and reasoning effort: ${label}, High`,
   });
   expect(summary).toHaveTextContent(`${label} · High`);
+  expect(chip).not.toHaveAttribute('aria-controls');
   await user.click(chip);
   const card = screen.getByRole('dialog', { name: 'Model and reasoning effort' });
+  expect(card.id).not.toBe('');
+  expect(chip).toHaveAttribute('aria-controls', card.id);
+  expect(document.getElementById(card.id)).toBe(card);
   await user.click(within(card).getByRole('button', { name: 'Model' }));
   const menu = await screen.findByRole('menu', { name: 'Model' });
   const selected = within(menu).getByRole('menuitemradio', { checked: true });
