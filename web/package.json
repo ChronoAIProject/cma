@@ -54,7 +54,8 @@
     "recharts": "3.10.1",
     "remark-cjk-friendly": "2.3.4",
     "remark-gfm": "^4.0.1",
-    "three": "0.184.0"
+    "three": "0.184.0",
+    "zustand": "5.1.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",
