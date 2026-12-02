@@ -13,7 +13,7 @@ pub(crate) mod funding;
 mod lifecycle_failure;
 pub(crate) use lifecycle_failure::{discovery_batch_id, OWNED_AGENT_DISCOVERY_DEADLINE};
 pub(crate) mod ownership_retry_hint;
-pub(crate) use credential::owner_tokens::ServiceAccessOwnerTokens;
+pub(crate) use credential::owner_tokens::{issuance_connection_ref, ServiceAccessOwnerTokens};
 mod home;
 mod home_native;
 mod live_agent_stopper;
