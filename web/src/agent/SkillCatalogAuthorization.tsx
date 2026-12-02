@@ -1,60 +1,72 @@
-import { useEffect, useRef, useState } from 'react';
 import { signInPath } from '../auth/nyxid';
 import {
   navigateToServiceAuthorization,
   startServiceAuthorization,
 } from '../auth/serviceAuthorization';
+import { useCommand } from '../data/command';
 import { routePath } from '../routing/routes';
-import { Button } from '../ui/Button';
+import { ActionButton } from '../ui/actions/ActionButton';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
 
-export function SkillCatalogAuthorization({
-  agentId,
-  owner,
-}: {
+interface AuthorizationProps {
   readonly agentId: string;
   readonly owner: string;
-}) {
-  const pending = useRef<AbortController | undefined>(undefined);
-  const [starting, setStarting] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const returnTo = routePath({ kind: 'agent', agentId });
-  useEffect(() => () => pending.current?.abort(), []);
+}
 
-  async function authorize() {
-    if (pending.current) return;
-    const request = new AbortController();
-    pending.current = request;
-    setStarting(true);
-    setFailed(false);
-    try {
-      const destination = await startServiceAuthorization(
+export function SkillCatalogAuthorization(props: AuthorizationProps) {
+  return <AuthorizationAction key={JSON.stringify([props.owner, props.agentId])} {...props} />;
+}
+
+function AuthorizationAction({ agentId, owner }: AuthorizationProps) {
+  const returnTo = routePath({ kind: 'agent', agentId });
+  const { run } = useCommand({
+    send: (_input: undefined, { signal }) =>
+      startServiceAuthorization(
         { type: 'agent', id: agentId },
         owner,
         returnTo,
-        request.signal,
+        signal,
         'skill_catalog',
-      );
-      if (request.signal.aborted) return;
-      navigateToServiceAuthorization(window, destination);
-    } catch {
-      if (request.signal.aborted) return;
-      pending.current = undefined;
-      setStarting(false);
-      setFailed(true);
-    }
-  }
+      ),
+  });
+  const pendingLabel = 'Opening authorization…';
+  const failure = 'Ornn authorization could not start.';
+  const action = useAsyncAction({
+    availability: { allowed: true },
+    pendingLabel,
+    unknownMessage: failure,
+    reportUnexpectedError,
+    async execute() {
+      try {
+        const destination = await run(undefined);
+        navigateToServiceAuthorization(window, destination);
+        return { kind: 'succeeded', message: pendingLabel };
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'AbortError'))
+          reportUnexpectedError(error);
+        return { kind: 'rejected', message: failure };
+      }
+    },
+  });
 
+  const outcome = action.state.phase === 'settled' ? action.state.outcome : undefined;
+  const navigating = outcome?.kind === 'succeeded';
   return (
     <>
-      {failed ? (
+      {outcome?.kind === 'rejected' ? (
         <p>
-          Ornn authorization could not start. Try again or{' '}
-          <a href={signInPath(returnTo)}>sign in again</a>.
+          {failure} Try again or <a href={signInPath(returnTo)}>sign in again</a>.
         </p>
       ) : null}
-      <Button variant="primary" disabled={starting} onClick={() => void authorize()}>
-        {starting ? 'Opening authorization…' : 'Authorize Ornn access'}
-      </Button>
+      <ActionButton variant="primary" action={{ ...action, canRun: action.canRun && !navigating }}>
+        {action.busy || navigating ? pendingLabel : 'Authorize Ornn access'}
+      </ActionButton>
     </>
   );
+}
+
+function reportUnexpectedError(error: unknown) {
+  console.warn('Could not start Agent skill catalogue authorization.', {
+    reason: error instanceof Error ? error.name : 'unknown',
+  });
 }
