@@ -200,9 +200,17 @@ function PickerAnchor(props: ComponentPropsWithRef<'button'>) {
         enterPressed.current = false;
         event.preventDefault();
         event.stopPropagation();
-        // Finish the opening press before focusing an option so the same key
-        // cannot select it. The popup tracks any subsequent anchor scroll.
-        if (!event.currentTarget.disabled) select?.toggle('first');
+        if (!select || event.currentTarget.disabled) return;
+        // A refreshed list can push its focused trigger below the scrollport.
+        // Reveal it before positioning the popup and moving focus into it.
+        if (!select.isOpen) {
+          event.currentTarget.scrollIntoView?.({
+            block: 'nearest',
+            inline: 'nearest',
+            behavior: 'instant',
+          });
+        }
+        select.toggle('first');
       }}
     />
   );
