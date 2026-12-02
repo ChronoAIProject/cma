@@ -7,6 +7,8 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 #[path = "provider_replay_tests.rs"]
 mod provider_replay_tests;
+#[path = "rule_d_replay_tests.rs"]
+mod rule_d_replay_tests;
 
 pub(in crate::sandbox::worker_tests) async fn retained_worker(
     store: Arc<MongoSandboxStore>,
@@ -1845,16 +1847,15 @@ async fn verify_mixed_reopen(failed_index: usize) {
     .await
     .unwrap();
     assert_eq!(resumed, observed);
-    let result = retained_dispatch_fixture_scope(
+    let receipt = retained_dispatch_fixture_scope(
         &store,
         &ctx,
         worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &resumed, batch),
     )
     .await
-    .unwrap()
-    .publish(&store, &ctx, now_ms, &at)
-    .await
     .unwrap();
+    let identity = receipt.fixture_replay_identity().unwrap();
+    let result = receipt.publish(&store, &ctx, now_ms, &at).await.unwrap();
     assert_eq!(result, Confirmed::Applied(()));
     let active = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
     assert_eq!(active.status, SandboxStatus::Active);
@@ -1936,5 +1937,13 @@ async fn verify_mixed_reopen(failed_index: usize) {
         );
         assert_eq!(published.conversation.last_seq, status_entry.seq);
     }
+    rule_d_replay_tests::assert_single_retained_publication(
+        &store,
+        &reader.database(&database),
+        &ctx,
+        &first.id,
+        identity,
+    )
+    .await;
     client.database(&database).drop().await.unwrap();
 }
