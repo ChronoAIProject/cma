@@ -124,9 +124,8 @@
       "issues": [4438],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/interface_feature_tests.rs", "symbol": "terminal_observation_is_strict_and_default_off"}
+      "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_TRIGGER_COMMAND_ADMISSION_ENABLED",
@@ -167,9 +166,8 @@
       "issues": [2027, 2862],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_USAGE_BILLING_ENABLED",
@@ -189,9 +187,8 @@
       "issues": [1286, 3317, 3460, 3501, 3512, 3686],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/sandbox_billing.rs", "symbol": "validates_configuration_without_reading_secrets_or_allowing_two_emitters"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_USAGE_METRICS_ENABLED",
@@ -211,9 +208,8 @@
       "issues": [1352, 4825],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/sandbox_metrics_tests.rs", "symbol": "cluster_is_required_only_for_enabled_collection_and_has_no_default_authority"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_USAGE_RECEIPTS_ENABLED",
@@ -233,9 +229,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/report_views_tests.rs", "symbol": "usage_receipts_have_independent_explicit_activation"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_USAGE_REPORT_AGGREGATE_PROJECTIONS_ENABLED",
@@ -255,9 +250,8 @@
       "issues": [3850],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_USAGE_REPORT_VIEWS_ENABLED",
@@ -277,9 +271,8 @@
       "issues": [1986],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/report_views_tests.rs", "symbol": "retained_usage_views_and_warmer_require_separate_explicit_activation"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_USAGE_REPORT_VIEW_SCOPES",
@@ -321,9 +314,8 @@
       "issues": [1986],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/report_views_tests.rs", "symbol": "retained_usage_views_and_warmer_require_separate_explicit_activation"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_USAGE_REPORT_WARM_SCOPES",

@@ -144,9 +144,8 @@
       "issues": [3694],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_RETAINED_RUNTIME_TRANSITION_OWNERS",
@@ -209,9 +208,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/feature_bundle_extension_tests.rs", "symbol": "extension_keeps_bundle_validation_and_empty_defaults"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_RETIREMENT_REAUTHORIZATION_ENABLED",
@@ -317,9 +315,8 @@
       "issues": [3659, 3694],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_RUNTIME_IMAGE_ORIGIN_ENABLED",
@@ -402,9 +399,8 @@
       "issues": [3641, 4020],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_RUNTIME_MIGRATION_POLICY_FILE",

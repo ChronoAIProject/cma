@@ -7,7 +7,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED"},
-      "read_sites": [{"path": "api/crates/cmaeg/src/config/native_discord.rs", "symbol": "AUTHORITY_BACKOFF"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED"}],
+      "read_sites": [{"path": "api/crates/cmaeg/src/config/native_discord.rs", "symbol": "AUTHORITY_BACKOFF"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED"}, {"path": "api/crates/cmaeg/src/config/native_discord.rs", "symbol": "config_from_env"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
@@ -18,9 +18,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_NATIVE_DISCORD_CHANNEL_RECORDS",
@@ -150,9 +149,8 @@
       "issues": [1219, 2859],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED",
@@ -404,9 +402,8 @@
       "issues": [3570],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_NATIVE_TELEGRAM_MESSAGE_EVENTS_WRITES_ENABLED",

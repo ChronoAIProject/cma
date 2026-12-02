@@ -216,9 +216,8 @@
       "issues": [1007, 3555],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/tests/management/binary_independent.rs", "symbol": "independent_records_preserve_console_media_and_portal_authority"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_CONSOLE_INDEX_MAX_RECORDS",

@@ -22,6 +22,7 @@ class Registry:
     version: int
     entries: dict
     mappings: tuple
+    other_inputs: frozenset
 
 
 def unique_object(pairs):
@@ -141,6 +142,7 @@ def load(root):
     }:
         raise InvalidRegistry("unexpected catalog file")
     entries, mappings = {}, []
+    other_inputs = set()
     ids = set()
     for file in sorted(shards.iterdir()):
         if not SHARD.fullmatch(file.name):
@@ -154,6 +156,13 @@ def load(root):
             verify_entry(root, row)
             entries[key] = row
             ids.add(row["id"])
+        for record in data.get("other_inputs", []):
+            check_site(root, record["site"])
+            site = record["site"]
+            identity = (site["path"], site["symbol"], record["key"])
+            if identity in other_inputs:
+                raise InvalidRegistry("duplicate non-switch input classification")
+            other_inputs.add(identity)
         for mapping in data.get("mappings", []):
             check_site(root, mapping["site"])
             mappings.append(mapping)
@@ -167,4 +176,6 @@ def load(root):
             raise InvalidRegistry(f"{key}: missing policy parent")
         if key in row["dependencies"] or set(row["dependencies"]) - entries.keys():
             raise InvalidRegistry(f"{key}: invalid switch dependency")
-    return Registry(index["registry_version"], entries, tuple(mappings))
+    return Registry(
+        index["registry_version"], entries, tuple(mappings), frozenset(other_inputs)
+    )

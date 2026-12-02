@@ -20,7 +20,11 @@ if (
 export default defineConfig({
   projects: browserProjects(),
   testDir: '.',
-  testMatch: ['focus-recovery.check.ts'],
+  testMatch: [
+    'focus-recovery.check.ts',
+    'focus-recovery-pages.check.ts',
+    'artifacts-settings-focus.check.ts',
+  ],
   workers: 1,
   retries: 0,
   forbidOnly: true,

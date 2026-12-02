@@ -18,9 +18,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "protected",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/feature_bundle_tests.rs", "symbol": "bundled_machine_modes_preserve_default_and_exact_canary_scope"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-null"], "boundary": "read"},
+      "status": "active"
     }
   ]
 }

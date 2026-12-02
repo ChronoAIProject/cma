@@ -43,8 +43,16 @@ function verifyConfig(source, entries) {
 
 function verifyDiscovery(list, entries) {
   for (const entry of entries) {
+    const spec = read(`../../web/e2e/${entry.browserSpec}`);
+    // Matrix cases are listed at the shared helper's source location.
+    const matrixCase =
+      spec.includes("operationsAccessibilityTest as test") &&
+      spec.includes(`test('${entry.scenario}'`);
     assert.ok(
-      list.split("\n").some((line) => line.includes(entry.browserSpec) && line.includes(entry.scenario)),
+      list.split("\n").some((line) =>
+        line.includes(entry.scenario) &&
+        (line.includes(entry.browserSpec) || (matrixCase && line.includes("operations-a11y-matrix.ts:"))),
+      ),
       `The runner must discover ${entry.scenario}`,
     );
   }
