@@ -6,6 +6,8 @@ use super::*;
 
 mod offline_child;
 #[cfg(test)]
+mod replay_tests;
+#[cfg(test)]
 mod victim_tests;
 use offline_child::settle_offline_child;
 
@@ -168,6 +170,23 @@ pub(super) fn validate_removal_victims(
     workspace: &Workspace,
     effect: &WorkspaceEffectState,
 ) -> Result<(), SandboxStoreError> {
+    if state.worktrees.values().any(|tree| {
+        tree.workspace_id == workspace.id
+            && (tree.sandbox_id != workspace.sandbox_id || tree.owner != workspace.owner)
+    }) || state.agents.values().any(|agent| {
+        agent.workspace_id == workspace.id
+            && (agent.sandbox_id != workspace.sandbox_id
+                || agent.owner != workspace.owner
+                || (agent.status != AgentStatus::Deleted
+                    && state.worktrees.get(&agent.worktree_id).is_none_or(|tree| {
+                        tree.workspace_id != workspace.id
+                            || tree.agent_id.as_ref() != Some(&agent.id)
+                    })))
+    }) {
+        return Err(SandboxStoreError::Corrupt(
+            "workspace child lineage is inconsistent".into(),
+        ));
+    }
     if !victims_match(state, workspace, effect)
         || effect.agents.iter().any(|id| {
             let agent = &state.agents[id];
@@ -348,9 +367,7 @@ pub(super) fn settle_offline_memory(
         .workspace_effects
         .get(&workspace.id)
         .ok_or(SandboxStoreError::Conflict)?;
-    if workspace.status != WorkspaceStatus::Removing
-        || effect.lease.op_kind != MajorOpKind::RemoveWorkspace
-    {
+    if workspace.status != WorkspaceStatus::Removing {
         return Err(SandboxStoreError::Conflict);
     }
     validate_removal_victims(state, workspace, effect)?;
@@ -359,6 +376,7 @@ pub(super) fn settle_offline_memory(
         if !offline_parent(parent) || !terminal {
             return Err(SandboxStoreError::SandboxNotReady);
         }
+        validate_removal_lease(workspace, effect)?;
         return finish_memory_removal(state, workspace, at);
     }
     if !offline_parent(parent)
@@ -367,6 +385,7 @@ pub(super) fn settle_offline_memory(
     {
         return Ok(workspace.clone());
     }
+    validate_removal_lease(workspace, effect)?;
 
     let mut candidate = state.clone();
     let mut effect = effect.clone();
@@ -396,6 +415,18 @@ pub(super) fn settle_offline_memory(
         .insert(removed.id.clone(), effect);
     *state = candidate;
     Ok(removed)
+}
+
+fn validate_removal_lease(
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> Result<(), SandboxStoreError> {
+    if !workspace.has_valid_removal_lease(&effect.lease)
+        || effect.lease.originating_fence() != effect.originating_fence
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
 }
 
 fn child_control_error(error: super::super::super::AgentControlStoreError) -> SandboxStoreError {

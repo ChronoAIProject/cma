@@ -10,7 +10,7 @@ use crate::store::workspace_worker_store::cascade::stage_child_controls;
 
 use crate::store::workspaces::read_workspace;
 use layer2_core::ids::{SubjectId, WorkspaceId};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::{Workspace, WorkspaceStatus};
 
 pub(in crate::store) struct PreparedWorkspaceRemoval {
@@ -166,7 +166,7 @@ pub(in crate::store) async fn prepare_removal(
         )
         .await?
     };
-    if lease.op_kind != MajorOpKind::RemoveWorkspace {
+    if !workspace.has_valid_removal_lease(&lease) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     if let Some(parent_fence) = paused_fence {

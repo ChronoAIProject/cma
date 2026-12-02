@@ -207,19 +207,24 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if current.status == WorkspaceStatus::Removed {
             return Ok(current);
         }
-        let parent = state
-            .sandboxes
-            .get(&current.sandbox_id)
-            .ok_or(SandboxStoreError::SandboxNotReady)?;
-        if parent.owner != *owner {
-            return Err(SandboxStoreError::SandboxNotReady);
-        }
-        let offline = matches!(
-            parent.status,
-            SandboxStatus::Paused | SandboxStatus::Retired
-        );
+        let parent = state.sandboxes.get(&current.sandbox_id);
+        let offline = parent.is_some_and(|sandbox| {
+            matches!(
+                sandbox.status,
+                SandboxStatus::Paused | SandboxStatus::Retired
+            )
+        });
         if current.status == WorkspaceStatus::Removing && !offline {
             return Ok(current);
+        }
+        let parent = parent.ok_or(SandboxStoreError::SandboxNotReady)?;
+        if current.status == WorkspaceStatus::Removing {
+            parent.validate().map_err(|error| {
+                SandboxStoreError::Corrupt(format!("stored Sandbox is invalid: {error}"))
+            })?;
+        }
+        if parent.owner != *owner {
+            return Err(SandboxStoreError::SandboxNotReady);
         }
         if parent.status == SandboxStatus::Pausing {
             return Err(SandboxStoreError::WorkspaceRemovalSandboxPaused);
@@ -227,17 +232,6 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if parent.lifecycle.checkpoint_capture.is_some() || parent.status == SandboxStatus::Rotating
         {
             return Err(SandboxStoreError::SandboxNotReady);
-        }
-        if state.agents.values().any(|agent| {
-            agent.workspace_id == current.id
-                && (agent.owner != current.owner || agent.sandbox_id != current.sandbox_id)
-        }) || state.worktrees.values().any(|worktree| {
-            worktree.workspace_id == current.id
-                && (worktree.owner != current.owner || worktree.sandbox_id != current.sandbox_id)
-        }) {
-            return Err(SandboxStoreError::Corrupt(
-                "workspace child lineage is inconsistent".into(),
-            ));
         }
         if current.status == WorkspaceStatus::Removing {
             return settle_offline_memory(&mut state, &current, &now);
