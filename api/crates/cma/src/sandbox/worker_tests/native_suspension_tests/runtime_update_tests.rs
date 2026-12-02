@@ -227,12 +227,14 @@ pub(super) mod worker_fixture {
             assert_eq!(current.conversation, child.conversation);
             let wrong_child = agents.find_one(child_id.clone()).await.unwrap().unwrap();
 
-            assert!(matches!(
-                self.effects
-                    .commit_phase_r(ctx, proof, receipt, RollbackCause::EffectRefused)
-                    .await,
-                Err(SandboxStoreError::Conflict)
-            ));
+            let result = self
+                .effects
+                .commit_phase_r(ctx, proof, receipt, RollbackCause::EffectRefused)
+                .await;
+            assert!(
+                matches!(result, Err(SandboxStoreError::Conflict)),
+                "expected Conflict for the unrelated child operation, got {result:?}"
+            );
             assert_eq!(sandboxes.find_one(sandbox_id).await.unwrap(), Some(parent));
             assert_eq!(
                 agents.find_one(child_id.clone()).await.unwrap(),
