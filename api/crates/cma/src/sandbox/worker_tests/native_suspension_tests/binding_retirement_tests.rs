@@ -394,7 +394,9 @@ async fn settle_binding_home(
         Some(sealed.in_flight_operation().unwrap().op_fence)
     );
     let database = fixture.database();
-    let controller = native.clone();
+    // The pool stores this callback. Keep the shared controller state without an Arc back to the pool.
+    let mut controller = native.clone();
+    controller.pools = None;
     let retained_handle = RuntimeHandle::new(&binding.runtime_id);
     let original_claim = original
         .receipt
