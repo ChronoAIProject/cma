@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 
 for (const [width, height] of [
-  [390, 844],
-  [1600, 1000],
+  [390, 900],
+  [1600, 900],
 ] as const) {
   for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL command search selects text at ${width}px in ${theme}`, async ({
@@ -67,7 +67,20 @@ for (const [width, height] of [
       await expect(options.last()).toHaveAttribute('aria-selected', 'true');
       await field.press('Home');
       await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+      await field.press('ArrowUp');
+      await expect(options.last()).toHaveAttribute('aria-selected', 'true');
+      await field.press('ArrowDown');
+      await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+      if (width === 1600) {
+        await options.last().hover();
+        await expect(options.last()).toHaveAttribute('aria-selected', 'true');
+      }
       await expect(field).toBeFocused();
+      await field.press('Escape');
+      await expect(opener).toBeFocused();
+      await opener.press('Enter');
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('');
       await field.press('Escape');
       await expect(opener).toBeFocused();
       expect(fixture.writes).toEqual([]);
