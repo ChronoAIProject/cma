@@ -12,6 +12,8 @@ use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::PreparedAgentOpenContext;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorktreeStatus};
 
+mod title_history;
+
 pub(in crate::store) struct StartupHierarchy {
     pub sandbox: Sandbox,
     pub sandbox_fence: Option<u64>,
@@ -292,13 +294,7 @@ pub(in crate::store) async fn verify_startup_source(
         ]},
     };
     // Numbered operation custody permits renewals independently of Agent writes.
-    let record_matches = crate::store::agent_log_segments::startup_failure::matches_startup_record(
-        &row, &current, claim,
-    )
-    .map_err(invalid)?
-        || matches_title_update(&current, &claim.agent)?;
-    if !record_matches
-        || current.requested_stop_reason.is_some()
+    if current.requested_stop_reason.is_some()
         || store
             .agents
             .find_one(now_filter)
@@ -317,6 +313,21 @@ pub(in crate::store) async fn verify_startup_source(
         || row.get("startup_receiver_epoch")
             != Some(&record_bson(&claim.receiver_epoch).map_err(invalid)?)
     {
+        return Ok(StartupSource::Refused(StartupOutcome::Superseded));
+    }
+    let record_matches = crate::store::agent_log_segments::startup_failure::matches_startup_record(
+        &row, &current, claim,
+    )
+    .map_err(invalid)?
+        || Box::pin(title_history::matches(
+            store,
+            &row,
+            &current,
+            &claim.agent,
+            session,
+        ))
+        .await?;
+    if !record_matches {
         return Ok(StartupSource::Refused(StartupOutcome::Superseded));
     }
     let first = match first_message::command_witness(store, &row, &current, session).await {
@@ -354,22 +365,6 @@ pub(in crate::store) async fn verify_startup_source(
         current,
         hierarchy,
     })))
-}
-
-fn matches_title_update(current: &Agent, claimed: &Agent) -> Result<bool, GuardedWriteError> {
-    if current.revision <= claimed.revision
-        || current.title == claimed.title
-        || current.conversation.first_message != claimed.conversation.first_message
-    {
-        return Ok(false);
-    }
-
-    // Ready writes from the fresh snapshot and fences that exact revision.
-    // Only the title and revision may differ here. Custody is checked separately.
-    let mut expected = claimed.clone();
-    expected.title.clone_from(&current.title);
-    expected.revision = current.revision;
-    Ok(record_bson(&expected).map_err(invalid)? == record_bson(current).map_err(invalid)?)
 }
 
 /// Renewal may extend the deadline of the lease, while the admitted effect
