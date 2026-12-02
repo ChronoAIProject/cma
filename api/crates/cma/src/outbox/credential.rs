@@ -49,6 +49,8 @@ enum DirectDisposition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) enum ExactKeyDisposition {
     Pending,
+    // Only fixture issuers return an exact key retirement receipt.
+    #[cfg(test)]
     Revoked,
 }
 
