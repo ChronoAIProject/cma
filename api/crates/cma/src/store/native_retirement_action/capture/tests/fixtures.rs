@@ -157,6 +157,51 @@ impl MongoSandboxStore {
         (database, store)
     }
 
+    pub(crate) async fn seed_b5_retirement_issuance(
+        &self,
+        parent: &Sandbox,
+        mint: &str,
+        provider_identity: &str,
+    ) {
+        let database = self.client.database(&self.sandboxes.namespace().db);
+        let mut session = self.client.start_session().await.unwrap();
+        crate::store::sandbox_mongo::start_transaction(&mut session)
+            .await
+            .unwrap();
+        crate::store::work_schema::floor::retain(self, &mut session)
+            .await
+            .unwrap();
+        database
+            .collection::<bson::Document>(crate::store::sandbox_credentials::issuance::COLLECTION)
+            .insert_one(doc! {
+                "_id": parent.id.as_str(), "document_schema_version": 1_i64,
+                "record": {
+                    "operation_id": mint, "sandbox_id": parent.id.as_str(),
+                    "owner": parent.owner.as_str(), "generation": 1_i64,
+                    "identity": { "kind": "prepared",
+                        "provider_identity": provider_identity,
+                        "request_digest": "b".repeat(64) },
+                    "original_holder": "fixture-create-manager", "original_fence": 1_i64,
+                    "created_at": &parent.created_at, "next_check_at": &parent.created_at,
+                    "state": "accepted",
+                },
+            })
+            .session(&mut session)
+            .await
+            .unwrap();
+        let matched = self
+            .sandboxes
+            .update_one(
+                doc! { "_id": parent.id.as_str() },
+                doc! { "$set": { "credential_issuance_fence": 1_i64 } },
+            )
+            .session(&mut session)
+            .await
+            .unwrap();
+        assert_eq!(matched.matched_count, 1);
+        session.commit_transaction().await.unwrap();
+    }
+
     pub(crate) async fn seed_b5_owned_route(
         &self,
         database: &mongodb::Database,
