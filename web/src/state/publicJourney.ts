@@ -1,3 +1,4 @@
+import { tabStorage } from './persisted';
 import type { CreateLaunchRequest, LaunchRepeatChoice, StartLaunchRequest } from '@cma/client';
 import { routePath, type AppRoute } from '../routing/routes';
 
@@ -31,7 +32,7 @@ export class IntentConflictError extends Error {
 }
 
 export function writeIntent(intent: BrowserIntent): void {
-  const stored = sessionStorage.getItem(KEY);
+  const stored = tabStorage().getItem(KEY);
   let raw: unknown;
   try {
     raw = JSON.parse(stored ?? 'null');
@@ -64,7 +65,7 @@ export function writeIntent(intent: BrowserIntent): void {
   const wireBody = intent.wireBody ?? (sameCommand ? saved.wireBody : undefined);
   const recoveryRequired =
     intent.recoveryRequired ?? (sameCommand ? saved.recoveryRequired : undefined);
-  sessionStorage.setItem(KEY, JSON.stringify({ ...intent, submitted, wireBody, recoveryRequired }));
+  tabStorage().setItem(KEY, JSON.stringify({ ...intent, submitted, wireBody, recoveryRequired }));
 }
 
 export function hasCurrentConsent(intent: BrowserIntent): boolean {
@@ -103,7 +104,7 @@ export function createIntent(
 
 export function readIntent(path: string): BrowserIntent | undefined {
   try {
-    const intent = parseIntent(JSON.parse(sessionStorage.getItem(KEY) ?? 'null'));
+    const intent = parseIntent(JSON.parse(tabStorage().getItem(KEY) ?? 'null'));
     return intent?.path === path && (intent.submitted || hasCurrentConsent(intent))
       ? intent
       : undefined;
@@ -181,9 +182,9 @@ function parseIntent(raw: unknown): BrowserIntent | undefined {
 
 export function forgetIntent(id: string): void {
   try {
-    const raw: unknown = JSON.parse(sessionStorage.getItem(KEY) ?? 'null');
+    const raw: unknown = JSON.parse(tabStorage().getItem(KEY) ?? 'null');
     if (typeof raw === 'object' && raw !== null && 'id' in raw && raw.id === id)
-      sessionStorage.removeItem(KEY);
+      tabStorage().removeItem(KEY);
   } catch {
     /* Storage failure must not hide recorded progress. */
   }
@@ -217,7 +218,7 @@ export function readDraftRecovery(launchId: string): DraftCredentialRecovery | u
 
 export function readDraftRecoverySnapshot(launchId: string): DraftRecoverySnapshot {
   try {
-    const raw = sessionStorage.getItem(draftRecoveryKey(launchId));
+    const raw = tabStorage().getItem(draftRecoveryKey(launchId));
     if (raw === null) return { recovery: undefined, raw };
     const value: unknown = JSON.parse(raw);
     if (value === null || typeof value !== 'object' || Array.isArray(value))
@@ -256,7 +257,7 @@ export function readDraftRecoverySnapshot(launchId: string): DraftRecoverySnapsh
 }
 
 export function assertDraftRecovery(launchId: string, expected: DraftRecoverySnapshot) {
-  if (sessionStorage.getItem(draftRecoveryKey(launchId)) !== expected.raw)
+  if (tabStorage().getItem(draftRecoveryKey(launchId)) !== expected.raw)
     throw new DraftRecoveryChangedError('Saved request changed');
 }
 
@@ -268,7 +269,7 @@ export function replaceDraftRecovery(
   assertDraftRecovery(launchId, expected);
   // A new attempt owns completion even when it replays the same command.
   const raw = JSON.stringify({ ...recovery, generation: crypto.randomUUID() });
-  sessionStorage.setItem(draftRecoveryKey(launchId), raw);
+  tabStorage().setItem(draftRecoveryKey(launchId), raw);
   return { recovery, raw };
 }
 
@@ -276,7 +277,7 @@ export function clearDraftRecovery(launchId: string, expected: DraftRecoverySnap
   try {
     if (expected.raw === null) return;
     assertDraftRecovery(launchId, expected);
-    sessionStorage.removeItem(draftRecoveryKey(launchId));
+    tabStorage().removeItem(draftRecoveryKey(launchId));
   } catch {
     // A storage failure must not hide an accepted Start result.
   }
@@ -296,7 +297,7 @@ export function readConnectionReturn(
   service: string,
 ): ConnectionReturn | undefined {
   try {
-    const raw = sessionStorage.getItem(connectionReturnKey(request, service));
+    const raw = tabStorage().getItem(connectionReturnKey(request, service));
     if (raw === null) return undefined;
     const value: unknown = JSON.parse(raw);
     if (
@@ -324,7 +325,7 @@ export function rememberConnectionReturn(
   value: ConnectionReturn,
 ): void {
   try {
-    sessionStorage.setItem(
+    tabStorage().setItem(
       connectionReturnKey(request, service),
       JSON.stringify({
         handoff_id: value.handoff_id,
@@ -338,7 +339,7 @@ export function rememberConnectionReturn(
 
 export function clearConnectionReturn(request: string, service: string): void {
   try {
-    sessionStorage.removeItem(connectionReturnKey(request, service));
+    tabStorage().removeItem(connectionReturnKey(request, service));
   } catch {
     // A later read remains owner-checked by the connection endpoint.
   }

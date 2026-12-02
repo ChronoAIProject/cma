@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import {
   Component,
@@ -158,7 +159,7 @@ function RouteArrival({
             document.activeElement === heading)
         ) {
           if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1;
-          heading.focus({ preventScroll: true });
+          focusTarget(heading, { preventScroll: true });
         }
       }
       return true;

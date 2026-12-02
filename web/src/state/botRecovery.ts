@@ -1,3 +1,4 @@
+import { tabStorage } from './persisted';
 type RecordKind = 'creation' | 'profile';
 
 function storageKey(kind: RecordKind, owner: string) {
@@ -8,20 +9,20 @@ function storageKey(kind: RecordKind, owner: string) {
 const draftKey = 'cma:bot-father-draft:v1';
 
 export function readBotRecovery(kind: RecordKind, owner: string) {
-  return sessionStorage.getItem(storageKey(kind, owner));
+  return tabStorage().getItem(storageKey(kind, owner));
 }
 
 export function writeBotRecovery(kind: RecordKind, owner: string, value: string | undefined) {
   const key = storageKey(kind, owner);
-  if (value === undefined) sessionStorage.removeItem(key);
-  else sessionStorage.setItem(key, value);
+  if (value === undefined) tabStorage().removeItem(key);
+  else tabStorage().setItem(key, value);
 }
 
 export function readBotSetupDraft() {
-  return sessionStorage.getItem(draftKey);
+  return tabStorage().getItem(draftKey);
 }
 
 export function writeBotSetupDraft(value: string | undefined) {
-  if (value === undefined) sessionStorage.removeItem(draftKey);
-  else sessionStorage.setItem(draftKey, value);
+  if (value === undefined) tabStorage().removeItem(draftKey);
+  else tabStorage().setItem(draftKey, value);
 }

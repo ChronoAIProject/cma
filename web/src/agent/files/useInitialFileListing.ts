@@ -1,5 +1,4 @@
-import { createRequestCancellation } from '../../api-client/cancellation';
-import { useCallback, useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef } from 'react';
 import type { FileNavigationMemory } from './useFileNavigation';
 
 export function useInitialFileListing(
@@ -7,37 +6,28 @@ export function useInitialFileListing(
   preserveListing: boolean,
   initialRoot: string,
   navigationMemory: FileNavigationMemory | undefined,
-  load: (path: string, signal: AbortSignal) => Promise<boolean>,
-  requestRef: RefObject<AbortController | undefined>,
+  load: (path: string) => Promise<boolean>,
+  cancel: () => void,
 ) {
   const started = useRef(false);
   const retained = active || preserveListing;
-  const list = useCallback(
-    (signal: AbortSignal) => {
-      void load(initialRoot, signal);
-      const remembered = navigationMemory?.read();
-      if (remembered !== undefined && remembered !== initialRoot) void load(remembered, signal);
-    },
-    [initialRoot, load, navigationMemory],
-  );
   useEffect(() => {
     if (!retained) return;
-    const controller = createRequestCancellation();
-    requestRef.current = controller;
     started.current = false;
-    return () => controller.abort();
-  }, [retained, list, requestRef]);
+    return cancel;
+  }, [retained, initialRoot, load, navigationMemory, cancel]);
   useEffect(() => {
-    const signal = requestRef.current?.signal;
-    if (!active || !signal) return;
+    if (!active) return;
     let cancelled = false;
     queueMicrotask(() => {
-      if (cancelled || signal.aborted || started.current) return;
+      if (cancelled || started.current) return;
       started.current = true;
-      list(signal);
+      void load(initialRoot);
+      const remembered = navigationMemory?.read();
+      if (remembered !== undefined && remembered !== initialRoot) void load(remembered);
     });
     return () => {
       cancelled = true;
     };
-  }, [active, retained, list, requestRef]);
+  }, [active, retained, initialRoot, load, navigationMemory]);
 }

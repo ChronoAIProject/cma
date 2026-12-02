@@ -113,7 +113,11 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
   }
   disconnected = true;
   await expect(live).not.toBeVisible({ timeout: 5000 });
-  await expect(page.getByText('Last frame · Reconnecting…')).toBeVisible();
+  await expect(
+    page
+      .getByRole('region', { name: 'Browser observation' })
+      .getByText('Last frame · Reconnecting…'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Close computer' }).click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
     'Keep this conversation draft',

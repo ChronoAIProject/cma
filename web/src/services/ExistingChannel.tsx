@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { isServiceDenial } from '../data/services/adapter';
 import { useChannelAddress } from '../data/services/channels/detail';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { hasChannelAddress, type ChannelListItem } from './channelTypes';
@@ -36,7 +37,9 @@ export function ExistingChannel({
     <>
       <p>This existing channel keeps its original configuration and address.</p>
       {busy ? (
-        <p role="status">Loading channel endpoints…</p>
+        <AsyncStatus as="p" live="polite">
+          Loading channel endpoints…
+        </AsyncStatus>
       ) : (
         <form
           className="service-form"

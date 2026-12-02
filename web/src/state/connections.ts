@@ -3,7 +3,7 @@ import {
   type ActiveConnection,
   type StartedConnection,
 } from '../connections/client';
-import { firstOpen, persisted } from './persisted';
+import { firstOpen, persisted, tabStorage } from './persisted';
 
 export interface PendingConnectionIntent extends ActiveConnection {
   readonly force: boolean;
@@ -174,7 +174,7 @@ export function savedConnection(
   includeExpired: boolean,
 ): StartedConnection | undefined {
   try {
-    const raw = sessionStorage.getItem(`cma.connection.${key}`);
+    const raw = tabStorage().getItem(`cma.connection.${key}`);
     const value = raw === null ? undefined : decodeHandoff(parse(raw));
     if (value && (includeExpired || Date.parse(value.expires_at) > Date.now())) return value;
   } catch {
@@ -185,8 +185,8 @@ export function savedConnection(
 export function saveLegacyConnection(key: string, value?: StartedConnection): void {
   try {
     const storageKey = `cma.connection.${key}`;
-    if (value === undefined) sessionStorage.removeItem(storageKey);
-    else sessionStorage.setItem(storageKey, JSON.stringify(decodeHandoff(value)));
+    if (value === undefined) tabStorage().removeItem(storageKey);
+    else tabStorage().setItem(storageKey, JSON.stringify(decodeHandoff(value)));
   } catch {
     console.warn('Could not update the saved connection handoff.');
   }
