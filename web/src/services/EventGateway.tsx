@@ -44,7 +44,7 @@ interface EventGatewayProps {
 export function EventGateway(props: EventGatewayProps) {
   const identity = JSON.stringify([props.session.subject, [...props.session.permissions].sort()]);
   return (
-    <RelayCapabilitiesProvider key={identity} denied={props.denied}>
+    <RelayCapabilitiesProvider key={identity} denied={props.denied} session={props.session}>
       <EventGatewayBody {...props} />
     </RelayCapabilitiesProvider>
   );
