@@ -48,9 +48,14 @@ async fn list_keys(State(issuer): State<Arc<Issuer>>) -> Json<Value> {
 }
 
 async fn revoke_key(State(issuer): State<Arc<Issuer>>) -> StatusCode {
-    issuer.calls.lock().unwrap().push("delete");
-    assert!(!issuer.revoked.swap(true, Ordering::SeqCst));
-    StatusCode::NO_CONTENT
+    // The sealed Mint and Key targets can both address the same issued key.
+    let (call, status) = if issuer.revoked.swap(true, Ordering::SeqCst) {
+        ("delete_already_absent", StatusCode::NOT_FOUND)
+    } else {
+        ("delete_removed_key", StatusCode::NO_CONTENT)
+    };
+    issuer.calls.lock().unwrap().push(call);
+    status
 }
 
 #[derive(Default)]

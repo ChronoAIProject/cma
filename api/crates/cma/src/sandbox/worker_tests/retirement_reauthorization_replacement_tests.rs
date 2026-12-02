@@ -126,7 +126,7 @@ async fn retirement_reauthorization_replaces_an_admission_after_the_owner_callba
             fixture
                 .calls()
                 .iter()
-                .filter(|call| **call == "delete")
+                .filter(|call| **call == "delete_removed_key")
                 .count(),
             1
         );
