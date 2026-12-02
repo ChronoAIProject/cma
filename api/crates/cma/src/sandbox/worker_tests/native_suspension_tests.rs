@@ -33,6 +33,11 @@ mod service_access;
 mod status_reuse_tests;
 use backend::NativeBackend;
 
+/// The native pool fixture provisions this digest-pinned image.
+pub(in crate::sandbox::worker_tests) fn runtime_image() -> String {
+    format!("registry.example/runtime@sha256:{}", "a".repeat(64))
+}
+
 fn revive_admitted(sandbox: &Sandbox) -> bool {
     sandbox.status == SandboxStatus::Reviving
         && sandbox.in_flight_operation().is_some_and(|lease| {
