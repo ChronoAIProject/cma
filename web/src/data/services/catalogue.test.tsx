@@ -44,6 +44,7 @@ it('keeps a confirmed catalogue through refresh and transient failure, then with
   act(() => hook.result.current.refresh());
   await waitFor(() => expect(hook.result.current.withdrawn).toBe(true));
   expect(hook.result.current.value).toBeUndefined();
+  expect(hook.result.current.refused).toBe(true);
   expect(denied).toHaveBeenCalledExactlyOnceWith(403);
   expect(fetch).toHaveBeenCalledTimes(4);
 });

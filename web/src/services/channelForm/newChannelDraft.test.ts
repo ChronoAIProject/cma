@@ -64,6 +64,16 @@ it('preserves the older create record across migration, edits, close and release
   expect(readNewChannelDraft('original')).toBeUndefined();
 });
 
+it('keeps a discarded scoped draft cleared when the legacy record is malformed', () => {
+  writeNewChannelDraft('original', fields, false);
+  sessionStorage.setItem(newChannelDraftKey, '{incomplete');
+  expect(readNewChannelDraft('original')?.fields.name).toBe(fields.name);
+
+  clearNewChannelDraft('original');
+
+  expect(readNewChannelDraft('original')).toBeUndefined();
+});
+
 it('leaves a tombstone when legacy removal fails after confirmed creation', () => {
   const legacy = seedLegacy();
   expect(readNewChannelDraft('original')?.record).toBe(record);

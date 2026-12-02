@@ -183,8 +183,10 @@ it('mounts the Gateway once its owner is known, so resolving sign-in keeps an op
 
   await identity.answer(identity.owner('mock-subject'));
   const editor = await openChannelDraft('kept draft');
-  // A background check that confirms the same owner retains the editor.
+  // A background check withholds the draft until the same owner is confirmed.
   identity.recheck();
+  expect(editor).toBeInTheDocument();
+  expect(editor).not.toBeVisible();
   await identity.answer(identity.owner('mock-subject'));
   expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(editor);
   expect(editor).toHaveValue('kept draft');

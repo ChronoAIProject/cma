@@ -308,6 +308,7 @@ it('ignores a late update after switching Agents', async () => {
   await screen.findByRole('textbox');
   fireEvent.change(input('rename'), { target: { value: 'Old Agent title' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(updates).toHaveBeenCalledOnce());
   page.rerender(form(client, 'rename', 'agent-two', close, title));
   await waitFor(() => expect(input('rename')).toHaveValue('Original'));
   expect(updates.mock.calls[0]?.[2].signal.aborted).toBe(true);

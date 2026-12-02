@@ -1,5 +1,5 @@
 import { renderWithQueryClient as render } from '../test/query';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { expect, it, vi } from 'vitest';
@@ -102,12 +102,15 @@ it('draws every state as its badge tone and the last test in words', async () =>
 
 it('reserves rows while loading, then says when there are no consumers yet', async () => {
   let finish!: (page: { items: never[]; next_after: null }) => void;
-  const pending = new Promise<{ items: never[]; next_after: null }>((resolve) => {
-    finish = resolve;
-  });
-  const list = vi.fn(() => pending);
+  const list = vi.fn(
+    () =>
+      new Promise<{ items: never[]; next_after: null }>((resolve) => {
+        finish = resolve;
+      }),
+  );
   render(<BotsList viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
   expect(screen.getByRole('status')).toHaveTextContent('Loading consumers');
+  await waitFor(() => expect(list).toHaveBeenCalledOnce());
   finish({ items: [], next_after: null });
   expect(await screen.findByRole('cell', { name: 'No consumers yet' })).toBeVisible();
   expect(screen.queryByRole('status')).not.toBeInTheDocument();

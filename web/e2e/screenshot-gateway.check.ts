@@ -32,9 +32,13 @@ test.describe('Event Gateway', () => {
       .getByRole('region', { name: 'Delivery map' })
       .getByRole('button', { name: 'Activity', exact: true })
       .click();
-    await expect(
-      page.getByRole('dialog').getByText('event-fixture', { exact: true }),
-    ).toBeVisible();
+    const activity = page.getByRole('dialog');
+    await expect(activity.getByText('event-fixture', { exact: true })).toBeVisible();
+    const receipt = activity
+      .getByRole('list', { name: 'Delivery receipts for Nyxbot reviewer' })
+      .getByText('Delivery confirmed', { exact: true });
+    await receipt.scrollIntoViewIfNeeded();
+    await expect(receipt).toBeInViewport({ ratio: 1 });
     await capture('gateway-activity');
   });
 });

@@ -9,7 +9,6 @@ export function useAgentFileReads(
   api: AgentFilesClient,
   agentId: string,
   viewerId: string | undefined,
-  readOnly: boolean,
 ) {
   const client = useQueryClient(useResourceQueryClient());
   const { subject, session, epoch, enabled } = useResourceAuthority();
@@ -21,7 +20,8 @@ export function useAgentFileReads(
   const serial = useRef(0);
 
   return useMemo(() => {
-    const scope = [owner, 'agent-files', epoch, agentId, source, lifetime, observer, readOnly];
+    // An admitted file read can continue while a refresh holds write access.
+    const scope = [owner, 'agent-files', epoch, agentId, source, lifetime, observer];
     const cache = client.getQueryCache();
 
     async function read<Result>(
@@ -104,7 +104,7 @@ export function useAgentFileReads(
       download: (path: string, signal: AbortSignal) =>
         read('download', path, signal, (scoped) => api.download(agentId, path, { signal: scoped })),
     };
-  }, [api, agentId, client, epoch, lifetime, observer, owner, readOnly, ready, session, source]);
+  }, [api, agentId, client, epoch, lifetime, observer, owner, ready, session, source]);
 }
 
 export function useAgentFileReadProgress(reads: ReturnType<typeof useAgentFileReads>) {

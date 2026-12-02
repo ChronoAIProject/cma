@@ -3,7 +3,7 @@ import { useDefaultModel } from './channelForm/defaultModel';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { HmacCredentialsScope } from './channelForm/HmacCredentialsScope';
 import { ValidationMessageScope } from './channelForm/ValidationPath';
-import { useDraftReloadWarning } from '../routing/useDraftReloadWarning';
+import { useChannelDraftGuard } from './channelForm/useChannelDraftGuard';
 import {
   clearNewChannelDraft,
   releaseNewChannelDraft,
@@ -122,7 +122,7 @@ export function ChannelEditor({
         );
     },
   );
-  useDraftReloadWarning(active && ((create && edited) || pending !== undefined));
+  const navigationPrompt = useChannelDraftGuard(active, edited, pending !== undefined);
   useEffect(() => {
     onPendingChange?.(pending !== undefined);
   }, [onPendingChange, pending]);
@@ -192,31 +192,35 @@ export function ChannelEditor({
         if (request.section.kind === 'producer')
           setSavedProducer({ index: request.section.index, version: value.version });
         if (request.kind === 'channel') {
-          const current = form.getValues();
-          form.reset({
-            ...current,
-            draft: confirmedDraft(
-              current.draft,
-              channelDraft(value),
-              request.section,
-              object(JSON.parse(request.body)),
-            ),
-            credentials: Object.fromEntries(
-              Object.entries(current.credentials).filter(
-                ([key]) => !request.credentialKeys.includes(key),
+          channelForm.confirm(
+            (current) => ({
+              ...current,
+              draft: confirmedDraft(
+                current.draft,
+                channelDraft(value),
+                request.section,
+                object(JSON.parse(request.body)),
               ),
-            ),
-          });
+              credentials: Object.fromEntries(
+                Object.entries(current.credentials).filter(
+                  ([key]) => !request.credentialKeys.includes(key),
+                ),
+              ),
+            }),
+            create,
+          );
         } else {
-          const current = form.getValues();
-          form.reset({
-            ...current,
-            routing: routingProjection(
-              current.routing,
-              object(value.definition.routing),
-              request.section,
-            ),
-          });
+          channelForm.confirm(
+            (current) => ({
+              ...current,
+              routing: routingProjection(
+                current.routing,
+                object(value.definition.routing),
+                request.section,
+              ),
+            }),
+            false,
+          );
         }
       }
       setNotice(
@@ -440,6 +444,7 @@ export function ChannelEditor({
         </Form>
       ) : null}
       {error ? <ValidationError error={error} canEdit={!pending && !busy} root={editor} /> : null}
+      {navigationPrompt}
       <ChannelSaveFeedback
         notice={notice}
         activation={baseline?.native_discord_activation?.detail}

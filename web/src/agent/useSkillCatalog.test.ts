@@ -89,14 +89,30 @@ it('aborts old queries, inactivity and sources and ignores late successes and fa
   expect(result.current.failure).toBeUndefined();
   rerender({ source: initialSource, active: true });
   await tick();
-  const nextSource = { searchSkills: vi.fn().mockResolvedValue({ items: [entry('next-source')] }) };
+  const unmounted = deferred<Page>();
+  const nextSource = {
+    searchSkills: vi
+      .fn<SkillCatalogClient['searchSkills']>()
+      .mockResolvedValueOnce({ items: [entry('next-source')] })
+      .mockReturnValueOnce(unmounted.promise),
+  };
   rerender({ source: nextSource, active: true });
   expect(searchSkills.mock.calls[4]?.[1]?.signal?.aborted).toBe(true);
   await act(async () => oldSource.resolve({ items: [entry('stale-source')] }));
   await tick();
   expect(result.current.entries).toEqual([entry('next-source')]);
+
+  act(() => result.current.search('pending at unmount'));
+  await tick();
+  expect(nextSource.searchSkills).toHaveBeenLastCalledWith(
+    'pending at unmount',
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  const signal = nextSource.searchSkills.mock.calls[1]?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
   unmount();
-  expect(nextSource.searchSkills.mock.calls[0]?.[1].signal.aborted).toBe(true);
+  expect(signal?.aborted).toBe(true);
+  await act(async () => unmounted.resolve({ items: [entry('late')] }));
 });
 
 it('honors Retry-After across retries, searches and panel inactivity without retrying automatically', async () => {

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type {
   RepositoryAccessRefusal,
   RepositoryScopeRepair,
@@ -7,6 +8,7 @@ import { Button } from '../ui/Button';
 import type { ConnectionReport, ConnectionTarget } from './client';
 import { GitHubConnectionCard } from './GithubConnectionCard';
 import { githubManagementUrl } from './githubConnectionSchema';
+import { useGithubConnectionReport } from './useGithubConnectionReport';
 
 export function needsManualGitHubRepair(report: ConnectionReport): boolean {
   return report.services.some(
@@ -43,6 +45,19 @@ export function RepositoryConnectionRepair({
   onRecheck,
 }: Props) {
   const exact = repair && githubManagementUrl(repair.manage_url, repair.connection_id);
+  const inventory = useGithubConnectionReport(
+    reason === 'runtime_unsupported' ? undefined : owner,
+    target,
+  );
+  const { refresh } = inventory;
+  const recheck = useRef(false);
+  useEffect(() => {
+    if (pending || !recheck.current) return;
+    recheck.current = false;
+    // A repeated refusal can keep the same target while permissions change.
+    refresh();
+  }, [pending, refresh]);
+
   return (
     <Alert tone="warning" title="Check GitHub access for this task">
       <div className="github-connection-card">
@@ -71,6 +86,7 @@ export function RepositoryConnectionRepair({
             owner={owner}
             target={target}
             operation={repair?.operation}
+            connectionReport={inventory}
             repositoryRecovery
           />
         ) : null}
@@ -79,7 +95,10 @@ export function RepositoryConnectionRepair({
           variant="outline"
           placement="github-connection-card__continue"
           disabled={pending}
-          onClick={onRecheck}
+          onClick={() => {
+            recheck.current = true;
+            onRecheck();
+          }}
         >
           Recheck and continue original task
         </Button>

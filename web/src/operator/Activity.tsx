@@ -159,7 +159,7 @@ export function Activity({
             </AsyncStatus>
           ) : null}
         </label>
-        <label className="operator-field">
+        <label className="operator-field operator-activity-actor">
           <span>Actor</span>
           <Picker
             label="Activity actor"
