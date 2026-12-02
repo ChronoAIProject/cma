@@ -15,7 +15,7 @@ import { hasInvalidProfile } from './channelForm/profileIdentifiers';
 import { revealInvalidField } from './channelForm/AdvancedFields';
 import { ChannelSaveFeedback, type PendingChannelSave } from './channelForm/ChannelSaveFeedback';
 import { ValidationError } from './channelForm/ValidationError';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Form } from '../ui/Form';
@@ -56,6 +56,7 @@ export function ChannelEditor({
   ownerSubject = '',
   recoverDraft = false,
   initialDraft,
+  renderEditor,
   onPendingChange,
   onDone,
   denied,
@@ -67,6 +68,8 @@ export function ChannelEditor({
   readonly ownerSubject?: string;
   readonly recoverDraft?: boolean;
   readonly initialDraft?: NewChannelDraft;
+  /** The inspector wraps the fields while the navigation prompt stays outside it. */
+  readonly renderEditor?: (editor: ReactNode) => ReactNode;
   readonly onPendingChange?: (pending: boolean) => void;
   readonly onDone: (channel?: Channel) => void;
   readonly denied: Denied;
@@ -88,6 +91,7 @@ export function ChannelEditor({
   const create = !baseline;
   const hmacValidation = { draft, value: credentials, create, saved: baseline?.definition };
   const canWrite = useChannelWriteGuard(create || writable);
+  const canEdit = useChannelWriteGuard(active && (create || writable));
   const isMounted = useChannelWriteGuard(true);
   const profile = object(draft.profile);
   const model = object(profile.model);
@@ -122,12 +126,13 @@ export function ChannelEditor({
         );
     },
   );
-  const navigationPrompt = useChannelDraftGuard(active, edited, pending !== undefined);
+  const retainedDraft = (active || !create) && (edited || pending !== undefined);
+  const navigationPrompt = useChannelDraftGuard(retainedDraft, pending !== undefined, active);
   useEffect(() => {
     onPendingChange?.(pending !== undefined);
   }, [onPendingChange, pending]);
   function editDraft(next: Fields) {
-    if (!canWrite() || pending || activeRequest.current) return;
+    if (!canEdit() || pending || activeRequest.current) return;
     setError(undefined);
     form.clearErrors();
     setSavedProducer(undefined);
@@ -140,14 +145,14 @@ export function ChannelEditor({
       );
   }
   function editCredentials(next: Fields) {
-    if (!canWrite() || pending || activeRequest.current) return;
+    if (!canEdit() || pending || activeRequest.current) return;
     setError(undefined);
     form.clearErrors();
     channelForm.edit('credentials', next);
     if (create && recoverDraft) writeNewChannelDraft(ownerSubject, draft, true);
   }
   function editRouting(next: Fields | ((current: Fields) => Fields)) {
-    if (!canWrite() || pending || activeRequest.current) return;
+    if (!canEdit() || pending || activeRequest.current) return;
     setError(undefined);
     form.clearErrors();
     channelForm.edit(
@@ -168,7 +173,7 @@ export function ChannelEditor({
     (section.kind === 'consumer' &&
       (!activeConsumer || Boolean(consumerNameError(activeConsumer.name))));
   async function send(request: PendingChannelSave) {
-    if (!canWrite() || activeRequest.current) return;
+    if (!canEdit() || activeRequest.current) return;
     activeRequest.current = true;
     setBusy(true);
     setError(undefined);
@@ -262,7 +267,7 @@ export function ChannelEditor({
     }
   }
   function submit(kind: 'channel' | 'routing', values: ChannelFormValues) {
-    if (!canWrite() || activeRequest.current) return;
+    if (!canEdit() || activeRequest.current) return;
     if (pending) {
       void send(pending);
       return;
@@ -286,7 +291,7 @@ export function ChannelEditor({
     void send(request);
   }
   async function recover() {
-    if (!pending || activeRequest.current) return;
+    if (!active || !pending || activeRequest.current) return;
     activeRequest.current = true;
     setBusy(true);
     try {
@@ -308,7 +313,7 @@ export function ChannelEditor({
       setBusy(false);
     }
   }
-  return (
+  const fields = (
     <div className="channel-node-editor" ref={editor}>
       {create && initialDraft?.privateFields ? (
         <AsyncStatus as="p" live="polite">
@@ -444,7 +449,6 @@ export function ChannelEditor({
         </Form>
       ) : null}
       {error ? <ValidationError error={error} canEdit={!pending && !busy} root={editor} /> : null}
-      {navigationPrompt}
       <ChannelSaveFeedback
         notice={notice}
         activation={baseline?.native_discord_activation?.detail}
@@ -463,5 +467,11 @@ export function ChannelEditor({
         onCheck={() => void recover()}
       />
     </div>
+  );
+  return (
+    <>
+      {renderEditor ? renderEditor(fields) : fields}
+      {navigationPrompt}
+    </>
   );
 }
