@@ -126,6 +126,7 @@ export function ConsoleContent({
     },
   });
   const ready = agent.state.status === 'ready' ? agent.state : undefined;
+  const historyIncomplete = ready?.historyLoading || Boolean(ready?.historyUnavailable);
   const deleted = ready?.detail.id === selectedAgent && ready?.detail.status === 'deleted';
   useDraftAccess(user.id, selectedAgent, agentAccess.state, deleted);
   useEffect(() => {
@@ -381,7 +382,7 @@ export function ConsoleContent({
               onClose={panels.closePanel}
               {...fileDownload.sidePanel}
               publicationScope={artifactPublicationScope}
-              historyLoading={ready?.historyLoading || !!ready?.historyUnavailable}
+              historyLoading={historyIncomplete}
               controlReady={agent.controlBaselineReady}
               pending={agent.pending}
               onOpenSandbox={
@@ -409,7 +410,10 @@ export function ConsoleContent({
                 ? {
                     active:
                       canCreateInScope && (route.kind === 'home' || route.kind === 'agent_manager'),
-                    onCreate: () => onCreate?.({ kind: 'new_agent' }),
+                    onCreate: () => {
+                      onSidebarNavigate();
+                      newAgent();
+                    },
                     unavailableReason: newAgentUnavailable,
                   }
                 : undefined
@@ -441,11 +445,7 @@ export function ConsoleContent({
                 navigation={navigation}
                 currentAgent={ready?.detail}
                 currentActivity={ready?.activityStatus}
-                currentTurnId={
-                  ready?.historyLoading || ready?.historyUnavailable
-                    ? undefined
-                    : ready?.conversation.latestTurnId
-                }
+                currentTurnId={historyIncomplete ? undefined : ready?.conversation.latestTurnId}
                 permissions={permissions}
                 pending={actions.pending}
                 busySandboxIds={actions.busySandboxIds}
