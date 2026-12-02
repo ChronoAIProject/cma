@@ -374,7 +374,9 @@ impl ProviderHostedControlTransport {
                 ),
             )
             .header(name, token);
-        if let Some(owner) = crate::owner_protocol::current_header()? {
+        if let Some((name, owner)) = endpoint.sandbox_owner() {
+            request = request.header(name, owner);
+        } else if let Some(owner) = crate::owner_protocol::current_header()? {
             request = request.header(crate::owner_protocol::OWNER_HEADER, owner);
         }
         let request = request.body(Full::new(Bytes::from(body))).map_err(|_| {
