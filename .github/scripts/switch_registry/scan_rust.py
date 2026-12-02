@@ -3,17 +3,19 @@
 import hashlib
 import re
 from dataclasses import replace
+from pathlib import Path
 
-from ci_tracks.syntax import RUST, descendants, parse, string_value
+from ci_tracks.syntax import descendants, string_value
 from effective_config_reads import ENV_READS, compact, phase, tail
-from effective_config_scope import split_arguments, test_files, tokens
+from effective_config_scope import split_arguments, tokens
 
+from .callback_evidence import dispatch_evidence
 from .defaults import read_defaults
 from .dispatch import resolve
-from .legacy_scope import workspace_digest
-from .model import KEY, SWITCH, Read, Scan, Site, Unresolved, source_files, symbol
+from .model import KEY, SWITCH, Read, Scan, Site, Unresolved, symbol
 from .parser_defaults import linked_defaults, parser_reads
 from .rust_contracts import AM_DEFAULTS, EG_DEFAULTS, structured_reads
+from .source_index import SourceIndex
 
 BOOL_CALLS = {
     "flag",
@@ -247,9 +249,9 @@ def expression_default(node):
                     and pattern
                     and value
                     and compact(pattern) == f'"{fallback[1]}"'
+                    and compact(value) in {"true", "false"}
                 ):
-                    if compact(value) in {"true", "false"}:
-                        return compact(value) == "true"
+                    return compact(value) == "true"
                 if pattern and has_absent_pattern(pattern) and value is not None:
                     evidence = re.fullmatch(r"(?:Ok\()?(true|false)\)?", compact(value))
                     if evidence:
@@ -411,18 +413,9 @@ def ancestors(node):
 
 
 def scan(root, known):
-    crates = root / "api/crates"
-    trees = {}
-    for file in source_files(root, "api/crates", {".rs"}):
-        try:
-            trees[file.resolve()] = parse(file.read_bytes(), RUST)
-        except (OSError, ValueError):
-            raise ValueError(
-                f"{file.relative_to(root)}: Rust source could not be scanned"
-            ) from None
-    if not trees:
-        return Scan([], [])
-    external_tests = test_files(trees, crates)
+    index = SourceIndex(root)
+    trees = index.trees
+    external_tests = index.test_paths
     reads, unresolved = [], []
     constants = {}
     conflicts = set()
@@ -465,9 +458,42 @@ def scan(root, known):
     reads.extend(linked_defaults(relative))
     test_paths = {path.relative_to(root) for path in external_tests}
     dynamic_reads = list(resolve(relative, test_paths, unresolved))
-    scope = (
-        workspace_digest(root)
-        if any(read.keys is None for read in dynamic_reads)
-        else None
+    dynamic_reads, invocations, macro_reads, diagnostics = dispatch_evidence(
+        index, dynamic_reads
     )
-    return Scan(reads, dynamic_reads, scope)
+    for path, node in macro_reads:
+        key = literal(node)
+        if key and KEY.fullmatch(key):
+            reads.append(
+                Read(
+                    key,
+                    Site(path, symbol(node)),
+                    node.start_point.row + 1,
+                    "rust" if key in known else "rust-input",
+                )
+            )
+        else:
+            diagnostics += (
+                f"{path}:{node.start_point.row + 1}: unresolved switch lookup in macro",
+            )
+    for item, call in invocations:
+        args = call.child_by_field_name("arguments")
+        values = [
+            arg for arg in args.named_children if not arg.type.endswith("comment")
+        ]
+        if len(values) != 1:
+            continue
+        key = argument_key(
+            values[0], constant_values(relative[Path(item.path)]), imported
+        )
+        if key and KEY.fullmatch(key):
+            reads.append(
+                Read(
+                    key,
+                    Site(item.path, symbol(call)),
+                    call.start_point.row + 1,
+                    "rust" if key in known else "rust-input",
+                    default=expression_default(call),
+                )
+            )
+    return Scan(reads, dynamic_reads, diagnostics)

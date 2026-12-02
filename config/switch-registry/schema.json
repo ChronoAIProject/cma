@@ -241,6 +241,8 @@
         "site": {"$ref": "#/$defs/site"},
         "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 128},
         "evidence": {"enum": ["finite_dispatch", "legacy_unproven"]},
+        "analysis_version": {"type": "integer", "const": 1},
+        "contract_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "keys": {
           "type": "array",
           "uniqueItems": true,
@@ -264,6 +266,9 @@
         "issue": {"type": "integer", "minimum": 1}
       },
       "required": ["site", "fingerprint", "keys", "evidence", "reason", "issue"],
+      "if": {"properties": {"evidence": {"const": "legacy_unproven"}}},
+      "then": {"required": ["analysis_version", "contract_digest"]},
+      "else": {"not": {"anyOf": [{"required": ["analysis_version"]}, {"required": ["contract_digest"]}]}},
       "additionalProperties": false
     },
     "other_input": {

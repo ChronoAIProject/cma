@@ -1,0 +1,11 @@
+{
+  "entries": [],
+  "mappings": [
+    {"site": {"path": "api/crates/cma/src/producer_token.rs", "symbol": "token"}, "fingerprint": "a2f703219ec934cfb245aadd7d588d3c6374a7ff061c32f11fb41774f48c2c2f", "evidence": "legacy_unproven", "reason": "credential_reference", "keys": [], "issue": 4836, "analysis_version": 1, "contract_digest": "2bea36aa012d90c2435f2546a85c8dc228b2086d120a3acd2d401fbe8fa66075"},
+    {"site": {"path": "api/crates/cma/src/retirement_archive/command.rs", "symbol": "command"}, "fingerprint": "bd9471ce5d40904f08ee5c8eb15e28ff8ba8a8612bb9824dc336ac1571cb713c", "evidence": "legacy_unproven", "reason": "config_parser", "keys": [], "issue": 4836, "analysis_version": 1, "contract_digest": "bbaf522a42b6939b5587c4f3f788dee4c5e340812b9276b68702fd4903343f4e"},
+    {"site": {"path": "api/crates/cma/src/sandbox/funding/nyxid.rs", "symbol": "new"}, "fingerprint": "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815", "evidence": "legacy_unproven", "reason": "credential_reference", "keys": [], "issue": 4836, "analysis_version": 1, "contract_digest": "c0f969df0142c4304276614422a805b0f047deb2390eed5a9cf53d945560001c"},
+    {"site": {"path": "api/crates/cma/src/sandbox_usage_export/nyxid.rs", "symbol": "new"}, "fingerprint": "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815", "evidence": "legacy_unproven", "reason": "credential_reference", "keys": [], "issue": 4836, "analysis_version": 1, "contract_digest": "73c2f984bdecd65cd46fc2c6b714506169414507484fb4c985edd6d88c823351"},
+    {"site": {"path": "api/crates/cma/src/store/online_backfill/cli.rs", "symbol": "cohort"}, "fingerprint": "bd9471ce5d40904f08ee5c8eb15e28ff8ba8a8612bb9824dc336ac1571cb713c", "evidence": "legacy_unproven", "reason": "config_parser", "keys": ["CHRONO_SANDBOX_PROVIDER"], "issue": 4836, "analysis_version": 1, "contract_digest": "b22357f9f0aabb953e35b36aee5fcba8887f017d49ebdaf656a8cfbfa055cd8d"},
+    {"site": {"path": "api/crates/cma/src/store/sandbox_usage_export/measured/cli.rs", "symbol": "command"}, "fingerprint": "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815", "evidence": "legacy_unproven", "reason": "config_parser", "keys": ["CHRONO_MONGODB_AUTHORITY_MODE"], "issue": 4836, "analysis_version": 1, "contract_digest": "027b0e099b3164b5063c3ded8679031467d6b307617d336f9393085792d3b770"}
+  ]
+}

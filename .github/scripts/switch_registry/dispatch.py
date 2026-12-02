@@ -10,7 +10,6 @@ from pathlib import Path
 from ci_tracks.syntax import descendants, string_value
 from effective_config_reads import compact, phase
 
-from .dispatch_baseline import ADAPTERS
 from .model import KEY
 
 
@@ -24,14 +23,19 @@ def authority(read, mapping, families):
         return mapping["evidence"] == "finite_dispatch" and set(read.keys) == set(keys)
     if mapping["evidence"] != "legacy_unproven":
         return False
-    identity = (read.site.path, read.site.symbol, read.fingerprint)
-    expected = ADAPTERS.get(identity)
-    if expected is None or read.dispatch_digest is None:
+    version = mapping.get("analysis_version")
+    if read.dispatch_digest is None or type(version) is not int or version != 1:
         return False
-    if read.site in families:
-        return expected == read.dispatch_digest and set(keys) == families[read.site]
-    claims = json.dumps([read.dispatch_digest, mapping["reason"], sorted(keys)])
-    return expected == digest(claims.encode())
+    if read.site in families and set(keys) != families[read.site]:
+        return False
+    return mapping.get("contract_digest") == mapping_digest(
+        read.dispatch_digest, mapping["reason"], keys
+    )
+
+
+def mapping_digest(contract, reason, keys):
+    claims = json.dumps([contract, reason, sorted(keys)])
+    return digest(claims.encode())
 
 
 def direct_argument(node, index):
@@ -146,20 +150,4 @@ def resolve(trees, external_tests, reads):
                 yield replace(read, keys=tuple(sorted(set(keys))))
                 continue
 
-        # Complex pre-existing adapters carry an exact source binding. Include
-        # callers and references so a new use invalidates the migration record.
-        # This binding does not admit a new generic adapter.
-        identities = [digest(trees[path].text)]
-        for source, node in callers:
-            context = node.parent
-            while context.parent is not None and context.type not in {
-                "use_declaration",
-                "call_expression",
-                "let_declaration",
-                "function_item",
-            }:
-                context = context.parent
-            identities.append(f"{source.as_posix()}:{digest(context.text)}")
-        yield replace(
-            read, dispatch_digest=digest("\n".join(sorted(identities)).encode())
-        )
+        yield read
