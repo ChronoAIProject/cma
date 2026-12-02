@@ -131,29 +131,19 @@ async fn foreign_parent_is_rejected_before_runtime_adoption() {
         .await
         .unwrap();
 
-    // Leave the bound runtime unavailable so the test distinguishes rejected
-    // lineage at claim time from a retry after native inspection.
+    // Unavailable runtime inspection would retry. Invalid lineage must
+    // terminalize startup before the worker contacts the runtime.
     harness.adapter.teardown(&harness.runtime).await.unwrap();
     let requests = harness.backend.requests().await.len();
-    let lease = harness.store.startup_lease_for_test(&agent.id).unwrap();
-    let worktree = harness
-        .store
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap();
-    let logs = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
-    let events = harness
-        .store
-        .sandbox_events(&agent.sandbox_id, 0, 100)
-        .await
-        .unwrap();
-    assert!(!harness
+    harness
         .worker
         .run_one(&agent.id, SystemTime::now())
         .await
-        .unwrap());
-    assert_eq!(harness.store.startup_lease_for_test(&agent.id), Some(lease));
-    assert_eq!(harness.stored(&agent.id).await, agent);
+        .unwrap();
+    let rejected = harness.stored(&agent.id).await;
+    assert_eq!(rejected.status, AgentStatus::Failed);
+    assert_eq!(rejected.failure.unwrap().class, "agent_lineage_invalid");
+    assert!(rejected.work.receipts.is_empty());
     assert_eq!(
         harness
             .store
@@ -161,26 +151,6 @@ async fn foreign_parent_is_rejected_before_runtime_adoption() {
             .await
             .unwrap(),
         Some(workspace)
-    );
-    assert_eq!(
-        harness
-            .store
-            .get_worktree(&agent.worktree_id)
-            .await
-            .unwrap(),
-        worktree
-    );
-    assert_eq!(
-        harness.store.agent_log(&agent.id, 0, 100).await.unwrap(),
-        logs
-    );
-    assert_eq!(
-        harness
-            .store
-            .sandbox_events(&agent.sandbox_id, 0, 100)
-            .await
-            .unwrap(),
-        events
     );
     assert_eq!(harness.backend.requests().await.len(), requests);
 }
