@@ -51,6 +51,15 @@ pub(crate) trait SandboxOperationEffects: Send + Sync {
         true
     }
 
+    /// Prove the retained source is stopped and the current leg has no
+    /// admitted launch. This authorizes provider work only.
+    async fn prove_stopped_source(
+        &self,
+        _ctx: &OperationContext,
+    ) -> Result<Option<layer3_adapter::RetainedStartupPolicyPredecessor>, PhaseBError> {
+        Ok(None)
+    }
+
     type Receipt: Send;
     type RollbackReceipt: Send;
 
