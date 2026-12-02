@@ -28,8 +28,7 @@ use harness::fixture_with_conversation_state;
 pub(crate) use harness::{
     fixture, fixture_for_owner, fixture_for_owner_with_fence_race,
     fixture_for_owner_with_revocation_race, fixture_for_owner_with_router,
-    fixture_for_owner_with_router_and_context, fixture_for_owner_with_unavailable_context,
-    fixture_with_admission_race,
+    fixture_for_owner_with_unavailable_context, fixture_with_admission_race,
 };
 
 struct BindingAuthority {

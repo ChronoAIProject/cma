@@ -85,9 +85,6 @@ pub(super) const SWITCHES: [Switch; 56] = [
     ("CHRONO_CMAEG_BINDING_PREPARATION_ENABLED", |config| {
         config.gateway.as_ref().unwrap().binding_preparation_enabled
     }),
-    ("CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED", |config| {
-        config.features.retained_context_lookup
-    }),
     ("CHRONO_COMMAND_CANCEL_WAKE_ENABLED", |config| {
         config.features.command_cancel_wake
     }),

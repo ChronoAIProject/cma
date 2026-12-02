@@ -285,34 +285,11 @@ pub(crate) async fn fixture_for_owner_with_router(
     Arc<BindingAccessService>,
     BindingPrincipal,
 ) {
-    fixture_for_owner_with_router_and_context(
-        conversation_state,
-        admission_race,
-        owner_kind,
-        router,
-        false,
-    )
-    .await
-}
-
-pub(crate) async fn fixture_for_owner_with_router_and_context(
-    conversation_state: BindingConversationState,
-    admission_race: bool,
-    owner_kind: &str,
-    router: Option<Arc<dyn BindingEventRouter>>,
-    retained_context_lookup: bool,
-) -> (
-    axum::Router,
-    Arc<InMemorySandboxStore>,
-    Arc<BindingAccessService>,
-    BindingPrincipal,
-) {
     fixture_for_owner_with_context_mode(ContextFixtureMode {
         conversation_state,
         admission_race,
         owner_kind,
         router,
-        retained_context_lookup,
         unavailable_context: false,
         fence_race: false,
         revoke_on_lookup: false,
@@ -334,7 +311,6 @@ pub(crate) async fn fixture_for_owner_with_unavailable_context(
         admission_race: false,
         owner_kind,
         router: None,
-        retained_context_lookup: true,
         unavailable_context: true,
         fence_race: false,
         revoke_on_lookup: false,
@@ -356,7 +332,6 @@ pub(crate) async fn fixture_for_owner_with_fence_race(
         admission_race: false,
         owner_kind,
         router: None,
-        retained_context_lookup: true,
         unavailable_context: false,
         fence_race: true,
         revoke_on_lookup: false,
@@ -378,7 +353,6 @@ pub(crate) async fn fixture_for_owner_with_revocation_race(
         admission_race: false,
         owner_kind,
         router: None,
-        retained_context_lookup: true,
         unavailable_context: false,
         fence_race: false,
         revoke_on_lookup: true,
@@ -391,7 +365,6 @@ struct ContextFixtureMode<'a> {
     admission_race: bool,
     owner_kind: &'a str,
     router: Option<Arc<dyn BindingEventRouter>>,
-    retained_context_lookup: bool,
     unavailable_context: bool,
     fence_race: bool,
     revoke_on_lookup: bool,
@@ -485,8 +458,7 @@ async fn fixture_for_owner_with_context_mode<'a>(
         commands,
         state.reads.with_resource_access(access),
     )
-    .with_bindings(bindings.clone())
-    .with_retained_context_lookup(mode.retained_context_lookup);
+    .with_bindings(bindings.clone());
     if let Some(router) = mode.router {
         state = state.with_event_router(router);
     }

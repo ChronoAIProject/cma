@@ -6,6 +6,7 @@ use super::super::{BackendFreeConfig, Config, StartupConfig};
 use super::runtime_canaries::{agent_catalog, native_config};
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
+const CONTEXT_LOOKUP: &str = "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED";
 const OWNER: &str = "synthetic-owner";
 const WARM_POOL: &str = "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED";
 const STARTUP_HEALTH: &str = "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED";
@@ -345,6 +346,74 @@ fn extension_keeps_bundle_validation_and_empty_defaults() {
         native(&[(BUNDLE, &oversized)]).unwrap_err(),
         format!("{BUNDLE} exceeds 16384 bytes")
     );
+}
+
+#[test]
+fn retired_context_lookup_accepts_legacy_inputs_without_changing_features() {
+    let defaults = native(&[]).unwrap().features;
+    for value in ["true", "false"] {
+        let entry = format!("{CONTEXT_LOOKUP}={value}");
+        for input in [
+            (CONTEXT_LOOKUP, value),
+            (BUNDLE, &entry),
+            ("CHRONO_FEATURE_SWITCHES_1", &entry),
+        ] {
+            assert_eq!(native(&[input]).unwrap().features, defaults);
+        }
+        let opposite = if value == "true" { "false" } else { "true" };
+        assert_eq!(
+            native(&[(BUNDLE, &entry), (CONTEXT_LOOKUP, opposite)])
+                .unwrap()
+                .features,
+            defaults
+        );
+    }
+}
+
+#[test]
+fn retired_context_lookup_preserves_invalid_input_and_bundle_refusals() {
+    const FIRST: &str = "CHRONO_FEATURE_SWITCHES_1";
+    const SECOND: &str = "CHRONO_FEATURE_SWITCHES_2";
+    let enabled = format!("{CONTEXT_LOOKUP}=true");
+    let disabled = format!("{CONTEXT_LOOKUP}=false");
+    for invalid in ["", "TRUE", "1", "\"true\""] {
+        let entry = format!("{CONTEXT_LOOKUP}={invalid}");
+        assert_eq!(
+            native(&[(CONTEXT_LOOKUP, invalid)]).unwrap_err(),
+            format!("{CONTEXT_LOOKUP} must be true or false")
+        );
+        for source in [BUNDLE, FIRST] {
+            assert_eq!(
+                native(&[(source, &entry)]).unwrap_err(),
+                format!("{source} entry 1 must set {CONTEXT_LOOKUP} to true or false")
+            );
+        }
+    }
+    for source in [BUNDLE, FIRST] {
+        assert_eq!(
+            native(&[(source, &format!("{enabled},{disabled}"))]).unwrap_err(),
+            format!("{source} entry 2 repeats {CONTEXT_LOOKUP}")
+        );
+    }
+    for source in [BUNDLE, FIRST] {
+        assert_eq!(
+            native(&[(source, &enabled), (SECOND, &disabled)]).unwrap_err(),
+            format!("{CONTEXT_LOOKUP} appears in both {source} and {SECOND}")
+        );
+    }
+    assert_eq!(
+        native(&[(FIRST, &enabled), (CONTEXT_LOOKUP, "false")]).unwrap_err(),
+        format!(
+            "{CONTEXT_LOOKUP} appears in both {FIRST} and standalone variable {CONTEXT_LOOKUP}"
+        )
+    );
+    for (source, limit) in [(BUNDLE, 16384), (FIRST, 4096)] {
+        let oversized = format!("{enabled}{}", " ".repeat(limit));
+        assert_eq!(
+            native(&[(source, &oversized)]).unwrap_err(),
+            format!("{source} exceeds {limit} bytes")
+        );
+    }
 }
 
 #[test]

@@ -14,6 +14,7 @@ const STRING_SETTINGS: &[&str] = &[
 
 // Each switch uses the startup lookup on its serving path. Switches that also
 // drive independent environment readers, such as role generation, stay standalone.
+// The bundle also accepts keys retained for startup validation.
 const SUPPORTED: &[&str] = &[
     "CHRONO_ACCESS_SNAPSHOT_SESSION_ENABLED",
     "CHRONO_ACCOUNT_DELETION_ENABLED",
