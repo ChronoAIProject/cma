@@ -68,7 +68,7 @@ async fn numbered_stop_refuses_workspace_changed_before_the_execution_read() {
         1,
         "Stop reached the runtime after the Workspace changed"
     );
-    assert_eq!(outcome, ScheduleOutcome::Completed);
+    assert_eq!(outcome, ScheduleOutcome::Idle);
     fixture.assert_pending(&admitted).await;
     let workspace = database
         .collection::<Document>("workspaces")
