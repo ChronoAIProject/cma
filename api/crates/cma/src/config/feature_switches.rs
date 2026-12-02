@@ -1,10 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const PART_PREFIX: &str = "CHRONO_FEATURE_SWITCHES_";
 const MAX_BUNDLE_BYTES: usize = 16 * 1024;
 const MAX_PART_BYTES: usize = 4 * 1024;
 const RETIRED_IMAGE_MANAGER_SWITCH: &str = "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED";
+const RETIRED_BUNDLE_KEYS: &[&str] = &["CHRONO_BINDING_DIAGNOSTICS_ENABLED"];
 
 const STRING_SETTINGS: &[&str] = &[
     "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
@@ -76,7 +77,6 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_AM_MEMBER_WRITE_ADMISSION_ENABLED",
     "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED",
     "CHRONO_BINDING_CONVERSATION_RESET_ENABLED",
-    "CHRONO_BINDING_DIAGNOSTICS_ENABLED",
     "CHRONO_BOT_EFFECT_RESERVATIONS_ENABLED",
     "CHRONO_BOUNDED_INACTIVITY_LEGACY_LOG_ENABLED",
     "CHRONO_CMAEG_BINDING_PREPARATION_ENABLED",
@@ -194,7 +194,8 @@ pub(super) fn with_bundle(
         .map(|(key, value)| (key, (value, BUNDLE.to_owned())))
         .collect();
 
-    for source in numbered_parts(names)?.into_values() {
+    let names: BTreeSet<_> = names.into_iter().collect();
+    for source in numbered_parts(names.iter().cloned())?.into_values() {
         let Some(raw) = lookup(&source)? else {
             continue;
         };
@@ -205,8 +206,17 @@ pub(super) fn with_bundle(
             bundled.insert(key, (value, source.clone()));
         }
     }
-    for (key, (_, source)) in &bundled {
-        if source != BUNDLE && lookup(key)?.is_some() {
+    for (key, (value, source)) in &bundled {
+        if source == BUNDLE {
+            continue;
+        }
+        // A discarded entry participates in duplicate checks without reading its value.
+        let standalone = if value.is_none() {
+            names.contains(key)
+        } else {
+            lookup(key)?.is_some()
+        };
+        if standalone {
             return Err(format!(
                 "{key} appears in both {source} and standalone variable {key}"
             ));
@@ -216,7 +226,10 @@ pub(super) fn with_bundle(
     // Deployed bundles can carry the old key across an upgrade.
     bundled.remove(RETIRED_IMAGE_MANAGER_SWITCH);
     Ok(move |key: &str| {
-        Ok(lookup(key)?.or_else(|| bundled.get(key).map(|(value, _)| value.clone())))
+        if RETIRED_BUNDLE_KEYS.contains(&key) {
+            return Ok(None);
+        }
+        Ok(lookup(key)?.or_else(|| bundled.get(key).and_then(|(value, _)| value.clone())))
     })
 }
 
@@ -240,7 +253,11 @@ fn numbered_parts(
     Ok(parts)
 }
 
-fn parse(source: &str, raw: &str, max_bytes: usize) -> Result<BTreeMap<String, String>, String> {
+fn parse(
+    source: &str,
+    raw: &str,
+    max_bytes: usize,
+) -> Result<BTreeMap<String, Option<String>>, String> {
     if raw.len() > max_bytes {
         return Err(format!("{source} exceeds {max_bytes} bytes"));
     }
@@ -255,20 +272,28 @@ fn parse(source: &str, raw: &str, max_bytes: usize) -> Result<BTreeMap<String, S
         let (value, next) = if name.contains(',') {
             return Err(invalid());
         } else if STRING_SETTINGS.contains(&name) {
-            parse_string(value).ok_or_else(|| {
-                format!("{source} entry {index} must use a JSON string value for {name}")
-            })?
-        } else if SUPPORTED.contains(&name) || name == RETIRED_IMAGE_MANAGER_SWITCH {
+            parse_string(value)
+                .ok_or_else(|| {
+                    format!("{source} entry {index} must use a JSON string value for {name}")
+                })
+                .map(|(value, next)| (Some(value), next))?
+        } else if RETIRED_BUNDLE_KEYS.contains(&name)
+            || SUPPORTED.contains(&name)
+            || name == RETIRED_IMAGE_MANAGER_SWITCH
+        {
             let (value, next) = value
                 .split_once(',')
                 .map_or((value, None), |(value, next)| (value, Some(next)));
             let value = value.trim();
-            if !matches!(value, "true" | "false") {
+            if RETIRED_BUNDLE_KEYS.contains(&name) {
+                (None, next)
+            } else if matches!(value, "true" | "false") {
+                (Some(value.to_owned()), next)
+            } else {
                 return Err(format!(
                     "{source} entry {index} must set {name} to true or false"
                 ));
             }
-            (value.to_owned(), next)
         } else {
             return Err(format!("{source} entry {index} has an unsupported switch"));
         };
