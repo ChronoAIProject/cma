@@ -61,8 +61,8 @@ for (const theme of ['light', 'dark']) {
     await expect(chart.getByText('10 of 20,001 owners · largest allocation first')).toBeVisible();
     const creates = metrics.creates.length;
     const select = async (name: string) => {
-      await chart.getByRole('button', { name: 'Owners shown' }).click();
-      await page.getByRole('option', { name, exact: true }).click();
+      await chart.getByRole('button', { name: 'Owners shown' }).press('Enter');
+      await page.getByRole('option', { name, exact: true }).press('Enter');
     };
     await chart.scrollIntoViewIfNeeded();
     await expect(scroll.locator('.recharts-bar-rectangle').first()).toBeVisible();
@@ -136,6 +136,9 @@ for (const theme of ['light', 'dark']) {
     }
     await page.screenshot({ path: info.outputPath(`cross-page-duplicates-${theme}.png`) });
     await page.mouse.move(0, 0);
+    // Keep the predecessor and both targets inside the scroll window before Tab.
+    await scroll.evaluate((element) => element.scrollTo(0, 198 * 48));
+    await expect(scroll.getByTitle('Owner 00198', { exact: true })).toBeInViewport({ ratio: 1 });
     await scroll.getByTitle('Owner 00198', { exact: true }).focus();
     for (const date of ['2026-01-01', '2026-02-01']) {
       const label = `Boundary Alex · Joined ${date}`;

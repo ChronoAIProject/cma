@@ -24,6 +24,7 @@ import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
 import { emptyState, searchStatusMessage, type DocumentScope } from './documentRegistryMessages';
+import { readLibraryFilters, rememberLibraryFilters } from './libraryHistory';
 export function DocumentRegistry({
   client,
   viewer,
@@ -35,8 +36,9 @@ export function DocumentRegistry({
   readonly canCreate: boolean;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [scope, setScope] = useState<DocumentScope>('all');
-  const [query, setQuery] = useState('');
+  const [initialFilters] = useState(() => readLibraryFilters(viewer));
+  const [scope, setScope] = useState<DocumentScope>(initialFilters.scope);
+  const [query, setQuery] = useState(initialFilters.query);
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
@@ -127,6 +129,10 @@ export function DocumentRegistry({
     setLoading(true);
     setError(undefined);
   };
+  const openDocument = (documentId: string) => {
+    rememberLibraryFilters(viewer, { scope, query });
+    onNavigate({ kind: 'document', documentId });
+  };
   const createDocument = async () => {
     if (
       mutation.pending() ||
@@ -165,7 +171,7 @@ export function DocumentRegistry({
             return;
           }
           setSaved({});
-          onNavigate({ kind: 'document', documentId: document.id });
+          openDocument(document.id);
         }
       } catch (cause) {
         if (!request.signal.aborted) {
@@ -315,7 +321,7 @@ export function DocumentRegistry({
                 )
                   return;
                 event.preventDefault();
-                onNavigate({ kind: 'document', documentId: document.id });
+                openDocument(document.id);
               }}
             >
               <div className="document-card__preview" aria-hidden="true">
