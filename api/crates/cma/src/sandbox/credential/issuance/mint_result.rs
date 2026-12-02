@@ -48,16 +48,27 @@ impl ManagedSandboxCredentials {
     }
 
     async fn revoke_rejected_mint(&self, id: &str, token: &str) -> Result<(), KeyIssuerError> {
-        let first = self.issuer.revoke(id, token).await;
-        let result = match first {
-            Err(
-                KeyIssuerError::Unavailable(_) | KeyIssuerError::Refused(408 | 429 | 500..=599),
-            ) => self.issuer.revoke(id, token).await,
-            result => result,
-        };
-        match result {
-            Ok(()) | Err(KeyIssuerError::Refused(404 | 409)) => Ok(()),
-            Err(error) => Err(error),
+        let mut retry_available = true;
+        loop {
+            let error = match self.issuer.revoke(id, token).await {
+                Ok(()) => return Ok(()),
+                Err(error) => error,
+            };
+            let retry = match error {
+                KeyIssuerError::Unavailable(_) | KeyIssuerError::Refused(408 | 429 | 500..=599) => {
+                    true
+                }
+                KeyIssuerError::Refused(404 | 409) => match self.issuer.owned_keys(token).await {
+                    Ok(keys) if keys.iter().all(|key| key.id != id) => return Ok(()),
+                    Ok(_) => true,
+                    Err(_) => false,
+                },
+                _ => false,
+            };
+            if !retry_available || !retry {
+                return Err(error);
+            }
+            retry_available = false;
         }
     }
 }
