@@ -59,7 +59,14 @@ fn admit_deletion(agent: &mut Agent) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
-    for scenario in ["turn", "cleanup", "workspace", "workspace_lease", "idle"] {
+    for scenario in [
+        "turn",
+        "cleanup",
+        "workspace",
+        "workspace_lease",
+        "unreadable_ceilings",
+        "idle",
+    ] {
         let (client, name, store) = database().await;
         let sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
         store.create_sandbox(sandbox.clone()).await.unwrap();
@@ -88,6 +95,14 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
         }
         insert_agent(&store, &agent, IDLE_AT).await;
         store.create_workspace(workspace.clone()).await.unwrap();
+        if scenario == "unreadable_ceilings" {
+            store.budget_settings.insert_one(doc! {
+                "_id": "platform",
+                "document_schema_version": crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
+                "settings": mongodb::bson::serialize_to_bson(&store.initial_settings.platform()).unwrap(),
+                "admission_ceilings": "malformed ceilings",
+            }).await.unwrap();
+        }
         let now_ms = store
             .sandbox_phases("active")
             .server_time_ms()
@@ -127,10 +142,12 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
                 Some(rotating)
             );
         } else {
-            assert!(matches!(
-                result,
-                Err(UpdateError::Domain(SandboxStoreError::Conflict))
-            ));
+            let expected = if scenario == "unreadable_ceilings" {
+                SandboxStoreError::Budget(layer2_core::budget::BudgetError::Unavailable)
+            } else {
+                SandboxStoreError::Conflict
+            };
+            assert!(matches!(result, Err(UpdateError::Domain(error)) if error == expected));
             session.abort_transaction().await.unwrap();
         }
         assert_eq!(
@@ -262,7 +279,7 @@ async fn runtime_update_mongo_fence_conflicts_with_a_turn_after_idle_snapshot() 
         .await
         .unwrap();
     let result = store
-        .stage_active_image_update(&mut session, &sandbox, request())
+        .stage_active_image_update(&mut session, &sandbox, request(), None)
         .await;
     assert!(matches!(result, Err(UpdateError::Driver(error)) if is_transient(&error)));
     session.abort_transaction().await.unwrap();
