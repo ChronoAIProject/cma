@@ -105,7 +105,7 @@ it('shows an unmet task after reopen and verifies only its exact turn and output
   const plan = screen.getByRole('region', { name: 'Plan' });
   expect(within(sidebar).getByText('Needs attention')).toBeVisible();
   expect(screen.getAllByText('Needs attention')).toHaveLength(2);
-  expect(plan.querySelector('.plan-card__status')).toHaveTextContent(
+  expect(within(plan).getByRole('status')).toHaveTextContent(
     'Required outputs still need verification.',
   );
   const verify = await screen.findByRole('button', { name: 'Verify required output' });
@@ -113,7 +113,7 @@ it('shows an unmet task after reopen and verifies only its exact turn and output
   expect(screen.getAllByRole('button', { name: 'Verify required output' })).toHaveLength(1);
   fireEvent.click(verify);
   expect(await within(sidebar).findByText('Task complete')).toBeVisible();
-  expect(plan.querySelector('.plan-card__status')).toHaveTextContent('Task complete');
+  expect(within(plan).getByRole('status')).toHaveTextContent('Task complete');
   expect(confirm).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'Verify required output' })).toBeNull();
 });
@@ -180,7 +180,7 @@ it.each([
     expect(within(sidebar).getByText(label)).toBeVisible();
     expect(within(screen.getByRole('banner')).queryByText('Task complete')).toBeNull();
     expect(
-      screen.getByRole('region', { name: 'Plan' }).querySelector('.plan-card__status'),
+      within(screen.getByRole('region', { name: 'Plan' })).getByRole('status'),
     ).toHaveTextContent('Task complete');
   },
 );

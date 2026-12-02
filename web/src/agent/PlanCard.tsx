@@ -50,38 +50,6 @@ export function PlanCard({
   const { completed, currentIndex, multiple, known, summary } = reportedPlanProgress(plan);
   const acceptance = taskAcceptanceLabel(taskAcceptance);
   const reason = taskAcceptanceReason(taskAcceptance);
-  const outcomeSummary = active
-    ? undefined
-    : acceptance
-      ? [acceptance, reason].filter(Boolean).join(' · ')
-      : outcome === 'completed'
-        ? known && completed === plan.entries.length && plan.entries.length > 0
-          ? `Turn ended · ${completed} plan ${completed === 1 ? 'step' : 'steps'} reported complete`
-          : known
-            ? 'Turn ended · Check unfinished plan steps and output.'
-            : 'Turn ended · Check plan progress and output.'
-        : outcome === 'failed'
-          ? 'Response failed'
-          : outcome === 'interrupted'
-            ? 'Response cancelled'
-            : 'Outcome unknown';
-  const progressSummary =
-    active || !known || completed !== plan.entries.length ? summary : undefined;
-  const unknown = 'Progress unknown';
-  const concurrent = 'Multiple steps in progress';
-  const current =
-    active && currentIndex >= 0
-      ? `Current step ${currentIndex + 1}: ${plan.entries[currentIndex]!.title}`
-      : undefined;
-  const announcement = [
-    outcomeSummary,
-    progressSummary,
-    known ? undefined : unknown,
-    multiple ? concurrent : undefined,
-    current,
-  ]
-    .filter(Boolean)
-    .join('. ');
   return (
     <section
       className="plan-card"
@@ -94,21 +62,36 @@ export function PlanCard({
         <span className="plan-card__eyebrow" aria-hidden="true">
           Plan
         </span>
-        <div className="plan-card__status" aria-hidden="true">
-          {outcomeSummary === undefined ? null : (
-            <span className="plan-card__summary">{outcomeSummary}</span>
+        <AsyncStatus className="plan-card__status" live="polite" aria-atomic="true">
+          {active ? null : (
+            <span className="plan-card__summary">
+              {acceptance
+                ? [acceptance, reason].filter(Boolean).join(' · ')
+                : outcome === 'completed'
+                  ? known && completed === plan.entries.length && plan.entries.length > 0
+                    ? `Turn ended · ${completed} plan ${completed === 1 ? 'step' : 'steps'} reported complete`
+                    : known
+                      ? 'Turn ended · Check unfinished plan steps and output.'
+                      : 'Turn ended · Check plan progress and output.'
+                  : outcome === 'failed'
+                    ? 'Response failed'
+                    : outcome === 'interrupted'
+                      ? 'Response cancelled'
+                      : 'Outcome unknown'}
+            </span>
           )}
-          {progressSummary === undefined ? null : (
-            <span className="plan-card__summary">{progressSummary}</span>
+          {active || !known || completed !== plan.entries.length ? (
+            <span className="plan-card__summary">{summary}</span>
+          ) : null}
+          {known ? null : <span className="plan-card__current">Progress unknown</span>}
+          {multiple ? <span className="plan-card__current">Multiple steps in progress</span> : null}
+          {!active || currentIndex < 0 ? null : (
+            <span className="plan-card__current plan-card__current-step">
+              Current step {currentIndex + 1}: {plan.entries[currentIndex]!.title}
+            </span>
           )}
-          {known ? null : <span className="plan-card__current">{unknown}</span>}
-          {multiple ? <span className="plan-card__current">{concurrent}</span> : null}
-          {current === undefined ? null : (
-            <span className="plan-card__current plan-card__current-step">{current}</span>
-          )}
-        </div>
+        </AsyncStatus>
       </div>
-      <AsyncStatus as="span" className="sr-only" kind="refresh" message={announcement} />
       {known && open ? (
         <div
           className="plan-card__progress"
