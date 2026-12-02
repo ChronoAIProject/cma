@@ -1,18 +1,19 @@
-import { useCallback, useRef, useState, type RefObject } from 'react';
-import type { FileCreationKind } from './FileCreateForm';
-import type { FileToolbarFocus } from './FileToolbar';
+import { useCallback, useRef, useState, type ComponentProps } from 'react';
+import type { FileCreateForm } from './FileCreateForm';
 
-export function useFileCreation(toolbar: RefObject<FileToolbarFocus | null>) {
-  const [create, setCreate] = useState<FileCreationKind>();
+type CreationKind = ComponentProps<typeof FileCreateForm>['kind'];
+
+export function useFileCreation() {
+  const [create, setCreate] = useState<CreationKind>();
   const [name, setName] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const clearCreation = useCallback(() => {
     setCreate(undefined);
     setName('');
   }, []);
-  const openCreation = (kind: FileCreationKind, guardDraft: (action: () => void) => void) => {
-    if (create === kind) {
-      inputRef.current?.focus();
+  const openCreation = (kind: CreationKind, guardDraft: (action: () => void) => void) => {
+    if (create === kind && inputRef.current) {
+      inputRef.current.focus();
       return;
     }
     guardDraft(() => {
@@ -20,9 +21,5 @@ export function useFileCreation(toolbar: RefObject<FileToolbarFocus | null>) {
       setName('');
     });
   };
-  const cancelCreation = () => {
-    if (create) toolbar.current?.focusCreationTrigger(create);
-    clearCreation();
-  };
-  return { create, name, setName, inputRef, clearCreation, openCreation, cancelCreation };
+  return { create, name, inputRef, setName, openCreation, clearCreation };
 }

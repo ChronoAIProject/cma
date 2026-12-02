@@ -1,16 +1,12 @@
-import { useImperativeHandle, useRef, type Ref } from 'react';
+import { useRef, type Ref, type RefCallback } from 'react';
 import { Button } from '../../ui/Button';
 import { IconRefreshOutline16, IconPlusOutline16, IconPaperclipOutline16 } from '../../ui/icons';
 import { fileBlockLabel, type FileBlockReason } from './fileAccessState';
-import type { FileCreationKind } from './FileCreateForm';
-
-export interface FileToolbarFocus {
-  focusAfterDismiss(): void;
-  focusCreationTrigger(kind: FileCreationKind): void;
-}
 
 export function FileToolbar({
-  ref,
+  feedbackRef,
+  newFileRef,
+  newFolderRef,
   hidden,
   onHidden,
   busy,
@@ -20,40 +16,25 @@ export function FileToolbar({
   onCreate,
   onUpload,
 }: {
-  readonly ref?: Ref<FileToolbarFocus>;
+  readonly feedbackRef: RefCallback<HTMLElement>;
+  readonly newFileRef: Ref<HTMLButtonElement>;
+  readonly newFolderRef: Ref<HTMLButtonElement>;
   readonly hidden: boolean;
   readonly onHidden: (hidden: boolean) => void;
   readonly busy: boolean;
   readonly blockReason?: FileBlockReason;
   readonly denied: boolean;
   readonly onRefresh: () => void;
-  readonly onCreate: (kind: FileCreationKind) => void;
+  readonly onCreate: (kind: 'file' | 'directory') => void;
   readonly onUpload: (files: readonly File[]) => void;
 }) {
   const upload = useRef<HTMLInputElement>(null);
-  const showHidden = useRef<HTMLInputElement>(null);
-  const refresh = useRef<HTMLButtonElement>(null);
-  const newFile = useRef<HTMLButtonElement>(null);
-  const newFolder = useRef<HTMLButtonElement>(null);
-  useImperativeHandle(ref, () => {
-    const focusAfterDismiss = () => {
-      const button = refresh.current;
-      (button && !button.disabled ? button : showHidden.current)?.focus();
-    };
-    return {
-      focusAfterDismiss,
-      focusCreationTrigger(kind) {
-        const opener = kind === 'file' ? newFile.current : newFolder.current;
-        if (opener && !opener.disabled) opener.focus();
-        else focusAfterDismiss();
-      },
-    };
-  }, []);
+  const refreshUnavailable = busy || denied;
   return (
     <div className="agent-files__toolbar">
       <label className="agent-files__hidden">
         <input
-          ref={showHidden}
+          ref={refreshUnavailable ? feedbackRef : undefined}
           type="checkbox"
           checked={hidden}
           onChange={(event) => onHidden(event.target.checked)}
@@ -62,25 +43,30 @@ export function FileToolbar({
       </label>
       <Button
         size="sm"
-        ref={refresh}
+        ref={refreshUnavailable ? undefined : feedbackRef}
         icon={<IconRefreshOutline16 />}
         aria-label="Refresh files"
         title="Refresh files"
-        disabled={busy || denied}
+        disabled={refreshUnavailable}
         onClick={onRefresh}
       />
       {blockReason === undefined ? (
         <>
           <Button
-            ref={newFile}
             size="sm"
             icon={<IconPlusOutline16 />}
             disabled={busy}
+            ref={newFileRef}
             onClick={() => onCreate('file')}
           >
             New file
           </Button>
-          <Button ref={newFolder} size="sm" disabled={busy} onClick={() => onCreate('directory')}>
+          <Button
+            size="sm"
+            ref={newFolderRef}
+            disabled={busy}
+            onClick={() => onCreate('directory')}
+          >
             New folder
           </Button>
           <Button

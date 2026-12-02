@@ -7,6 +7,7 @@
 
 pub mod account_deletion;
 pub mod activity;
+mod activity_coverage;
 pub mod activity_detail;
 pub mod activity_service;
 pub mod admission;
@@ -61,6 +62,7 @@ pub use activity::{
     ActivityResult, ActivitySummary, ActivityTarget, ACTIVITY_OUTCOME_UNCONFIRMED,
     DEFAULT_ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT,
 };
+pub use activity_coverage::{ActivityPage, ActivityRetention};
 pub use activity_detail::{ActivityDetail, DetailKey};
 pub use activity_service::{ActivityService, ActivityStore};
 pub use authz::{Authorization, Caller, Capability};

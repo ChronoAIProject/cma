@@ -143,6 +143,7 @@ export {
   Cmaeg,
   type ChannelConfigurationView,
   type ChannelConfigurationViewOptions,
+  type ChannelProfileRevisionOptions,
   type CmaegConfig,
 } from './cmaeg/index.js';
 export * as cmaeg from './cmaeg/index.js';

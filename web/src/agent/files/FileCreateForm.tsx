@@ -1,8 +1,6 @@
-import { useId, useRef, type RefObject } from 'react';
+import { useId, useRef, type Ref, type RefObject } from 'react';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
-
-export type FileCreationKind = 'file' | 'directory';
 
 export function fileNameIssue(name: string): string | undefined {
   if (
@@ -18,6 +16,7 @@ export function fileNameIssue(name: string): string | undefined {
 }
 
 export function FileCreateForm({
+  ref,
   kind,
   inputRef,
   renameFrom,
@@ -27,7 +26,8 @@ export function FileCreateForm({
   onCancel,
   onCreate,
 }: {
-  readonly kind: FileCreationKind;
+  readonly ref?: Ref<HTMLFormElement>;
+  readonly kind: 'file' | 'directory';
   readonly inputRef?: RefObject<HTMLInputElement | null>;
   readonly renameFrom?: string;
   readonly name: string;
@@ -49,6 +49,7 @@ export function FileCreateForm({
   const unchanged = renaming && name === renameFrom;
   return (
     <form
+      ref={ref}
       className="agent-files__create"
       onSubmit={(event) => {
         event.preventDefault();

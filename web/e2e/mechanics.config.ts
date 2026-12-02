@@ -8,6 +8,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'mechanics.check.ts',
+    'staging-smoke-guard.check.ts',
     'connection-journey.check.ts',
     'ready-observation.check.ts',
     'public-badge-artwork.check.ts',

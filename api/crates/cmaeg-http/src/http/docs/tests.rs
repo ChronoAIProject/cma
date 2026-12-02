@@ -25,6 +25,18 @@ fn published_guide_explains_channels_and_the_optional_consumer_route() {
 }
 
 #[test]
+fn binding_contract_link_resolves_in_html_and_downloaded_markdown() {
+    let anchor = "protocol-cma-binding-api-verified-sender-line-and-replay";
+    let html = page();
+    assert!(html.contains(&format!("<a href=\"#{anchor}\">the CMA binding API</a>")));
+    assert!(html.contains(&format!("id=\"{anchor}\"")));
+    let markdown = download_markdown();
+    assert!(markdown.contains(&format!("[the CMA binding API](#{anchor})")));
+    assert!(markdown.contains(&format!("<a id=\"{anchor}\"></a>")));
+    assert!(!markdown.contains("](API_REST.md)"));
+}
+
+#[test]
 fn document_links_headings_and_unsafe_markup_are_handled() {
     let (output, _) = render::render("# Heading\n\n## 8. Tools API and MCP\n\n## 8. Tools API and MCP\n\n[protocol](CMAEG_Protocol.md#8-tools-api-and-mcp)\n\n[internal](CMAEG_Operations.md)\n\n[bad](javascript:alert%281%29)\n\n<img src=x onerror=alert(1)>\n", "protocol");
     assert!(output.contains("id=\"protocol-8-tools-api-and-mcp\""));
