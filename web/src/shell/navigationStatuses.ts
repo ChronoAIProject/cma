@@ -1,3 +1,4 @@
+import type { AgentTaskStatus } from '@cma/client';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import { statusLabel } from '../vocabulary/status';
 import { taskWords } from './taskStatus';
@@ -15,10 +16,28 @@ const sandboxFilters = [
   'failed',
 ] as const;
 
-export const navigationStatuses = (view: NavigationView) => [
+const inventoryTaskStatuses = {
+  not_started: true,
+  completed: true,
+  working: true,
+  waiting_approval: true,
+  starting: true,
+  paused: true,
+  stopped: true,
+  failed: true,
+  unknown: true,
+} satisfies Record<AgentTaskStatus, true>;
+
+export function isInventoryTaskStatus(value: string): value is AgentTaskStatus {
+  return Object.hasOwn(inventoryTaskStatuses, value);
+}
+
+export const navigationStatuses = (view: NavigationView, scoped = false) => [
   { value: 'all', label: 'All statuses' },
   ...(view === 'agent'
-    ? Object.entries(taskWords).map(([value, label]) => ({ value, label }))
+    ? Object.entries(taskWords)
+        .filter(([value]) => !scoped || isInventoryTaskStatus(value))
+        .map(([value, label]) => ({ value, label }))
     : sandboxFilters.map((value) => ({ value, label: statusLabel(value) }))),
 ];
 

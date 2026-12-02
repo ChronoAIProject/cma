@@ -15,6 +15,41 @@ const session = {
 };
 const json = (value: unknown) => new Response(JSON.stringify(value));
 
+it('keeps the channel refresh focused when a read fails and can be retried', async () => {
+  const actor = userEvent.setup();
+  let rejectRead!: (error: Error) => void;
+  const pending = new Promise<Response>((_resolve, reject) => {
+    rejectRead = reject;
+  });
+  const read = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(json({ items: [channel('Existing')] }))
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(json({ items: [] }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string) => (path.endsWith('/v1/channels') ? read() : Promise.resolve(json({})))),
+  );
+  render(<EventGateway session={session} denied={vi.fn()} />);
+  const sidebar = within(screen.getByRole('region', { name: 'Channels' }));
+  await sidebar.findByRole('button', { name: /^Existing/ });
+  const refresh = sidebar.getByRole('button', { name: 'Refresh channels' });
+  refresh.focus();
+  await actor.keyboard('{Enter}');
+  expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  expect(refresh).toHaveFocus();
+  await actor.keyboard('{Enter} ');
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => rejectRead(new Error('Channel read failed')));
+  expect(sidebar.getByRole('alert')).toHaveTextContent('Channel read failed');
+  expect(refresh).toHaveFocus();
+  await actor.keyboard('{Enter}');
+  expect(await sidebar.findByText('No channels yet.')).toBeVisible();
+  expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
+  expect(refresh).toHaveFocus();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
 it.each(['keyboard', 'pointer'])(
   'returns from a channel draft to the landing page by %s',
   async (input) => {

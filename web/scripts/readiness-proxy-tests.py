@@ -145,7 +145,7 @@ server {
             script = directory / name
             shutil.copyfile(ROOT / "web/scripts" / name, script)
             script.chmod(0o755)
-        image = re.search(r"^FROM (nginxinc/\S+) AS runtime$", (ROOT / "web/Dockerfile").read_text(), re.M)[1]
+        image = re.search(r"^FROM (nginxinc/\S+) AS runtime-filesystem$", (ROOT / "web/Dockerfile").read_text(), re.M)[1]
         cls.container = docker(
             "run", "--detach", "--publish", "127.0.0.1::8080",
             "--publish", "127.0.0.1::8081",
