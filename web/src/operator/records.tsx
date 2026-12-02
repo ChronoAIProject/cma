@@ -1,7 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { raceWithAbortSignal } from '../api-client/http';
 import { Presence } from '../ui/Presence';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { ActionButton } from '../ui/actions/ActionButton';
+import type { ActionOutcome, AsyncActionHandle } from '../ui/actions/types';
 import {
   IconChevronLeftOutline14,
   IconChevronRightOutline14,
@@ -14,42 +17,68 @@ export interface RecordPage<T> {
   readonly next?: string | null;
 }
 
-export function useRecords<T>(
-  load: (cursor: string | undefined, signal: AbortSignal) => Promise<RecordPage<T>>,
-  { retainOnError = true }: { readonly retainOnError?: boolean } = {},
+export function useRecords<Page extends RecordPage<unknown>>(
+  load: (cursor: string | undefined, signal: AbortSignal) => Promise<Page>,
+  {
+    retainOnError = true,
+    describeFailure = operatorFailure,
+  }: {
+    readonly retainOnError?: boolean;
+    readonly describeFailure?: (error: unknown) => OperatorFailure;
+  } = {},
 ) {
   const [pages, setPages] = useState<readonly { cursor: string | undefined; offset: number }[]>([
     { cursor: undefined, offset: 0 },
   ]);
-  const [reload, setReload] = useState(0);
+  const active = useRef<AbortController | undefined>(undefined);
   const [state, setState] = useState<{
-    page?: RecordPage<T>;
+    page?: Page;
     error?: OperatorFailure;
     loading: boolean;
   }>({ loading: true });
   const { cursor, offset } = pages[pages.length - 1]!;
   const nextCursor = state.page?.next;
   const nextOffset = offset + (state.page?.items.length ?? 0);
+  const read = useCallback(
+    (pageCursor: string | undefined): Promise<ActionOutcome> => {
+      active.current?.abort();
+      const controller = new AbortController();
+      active.current = controller;
+      const interrupted = {
+        kind: 'rejected',
+        message: 'The records read was interrupted.',
+      } satisfies ActionOutcome;
+      return raceWithAbortSignal(controller.signal, () => load(pageCursor, controller.signal))
+        .then<ActionOutcome, ActionOutcome>(
+          (page) => {
+            if (controller.signal.aborted) return interrupted;
+            setState({ page, loading: false });
+            return { kind: 'succeeded', message: 'Records updated.' };
+          },
+          (error: unknown) => {
+            if (controller.signal.aborted) return interrupted;
+            const failure = describeFailure(error);
+            setState((previous) => ({
+              ...(retainOnError ? previous : {}),
+              error: failure,
+              loading: false,
+            }));
+            return { kind: 'rejected', message: failure.message };
+          },
+        )
+        .finally(() => {
+          if (active.current === controller) active.current = undefined;
+        });
+    },
+    [load, retainOnError, describeFailure],
+  );
   useEffect(() => {
-    const controller = new AbortController();
-    load(cursor, controller.signal).then(
-      (page) => {
-        if (!controller.signal.aborted) setState({ page, loading: false });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted)
-          setState((previous) => ({
-            ...(retainOnError ? previous : {}),
-            error: operatorFailure(error),
-            loading: false,
-          }));
-      },
-    );
-    return () => controller.abort();
-  }, [load, cursor, reload, retainOnError]);
+    void read(cursor);
+    return () => active.current?.abort();
+  }, [read, cursor]);
   const refresh = () => {
     setState((previous) => ({ ...previous, error: undefined, loading: true }));
-    setReload((value) => value + 1);
+    return read(cursor);
   };
   return {
     ...state,
@@ -107,23 +136,20 @@ export function RecordControls({
   previous,
   next,
   position,
+  refreshRef,
 }: {
   readonly loading: boolean;
-  readonly refresh: () => void;
+  readonly refresh: AsyncActionHandle;
   readonly previous?: () => void;
   readonly next?: () => void;
   readonly position?: ReactNode;
+  readonly refreshRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <div className="operator-actions">
-      <Button
-        size="sm"
-        disabled={loading}
-        aria-label="Refresh records"
-        title="Refresh records"
-        icon={<IconRefreshOutline16 />}
-        onClick={refresh}
-      />
+      <ActionButton action={refresh} ref={refreshRef} size="sm" icon={<IconRefreshOutline16 />}>
+        Refresh records
+      </ActionButton>
       <PageButton
         label="Previous page"
         icon={<IconChevronLeftOutline14 />}

@@ -30,6 +30,21 @@ pub(super) fn mount(
     router.layer(from_fn(crate::telemetry::http::count_errors))
 }
 
+pub(super) fn ingress_callbacks(
+    ingress: crate::ingress::IngressState,
+    waiters: Arc<crate::delivery::sync::SyncRegistry>,
+) -> Router {
+    use crate::http;
+    http::events::router(http::events::CustomIngressState {
+        ingress: ingress.clone(),
+        waiters,
+    })
+    .merge(http::native_lark::router(ingress.clone()))
+    .merge(http::whatsapp::router(ingress.clone()))
+    .merge(http::telegram::router(ingress.clone()))
+    .merge(http::callbacks::router(ingress))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

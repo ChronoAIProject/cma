@@ -199,7 +199,8 @@ pub(crate) async fn compose(
     } else {
         tools
     });
-    let mut executor = RoutedTargetExecutor::new(port, delivery, deps.tracker, &config.delivery);
+    let mut executor = RoutedTargetExecutor::new(port, delivery, deps.tracker, &config.delivery)
+        .with_preparation_acknowledgement(config.routing.preparation_acknowledgement_enabled);
     if deps.partitions.is_none() && config.routing.legacy_recovery_pacing_enabled {
         executor = executor.with_legacy_recovery_pacing();
     }

@@ -21,6 +21,8 @@ use utoipa::OpenApi;
         crate::native_media::Capabilities,
     )),
     paths(
+        http::effective_config::read,
+        http::effective_config::head,
         crate::github::http::capabilities,
         crate::github::http::create_app,
         crate::github::http::list_apps,
@@ -60,6 +62,7 @@ use utoipa::OpenApi;
         http::record_management::read,
         http::record_management::retire,
         http::management::get_channel,
+        http::configuration_view::read,
         http::partitions::inspect,
         http::profile_revisions::baseline,
         http::profile_revisions::publish,
@@ -111,6 +114,7 @@ impl utoipa::Modify for ManagementSecurity {
         let components = document.components.get_or_insert_with(Default::default);
         for (name, description) in [
             ("creatorBearer", "NyxID creator bearer token"),
+            ("settingsBearer", "NyxID Event Gateway token with the cma:admin:settings permission"),
             ("serviceBearer", "CMA service token; rekey only"),
             ("agentBearer", "NyxID bot agent key; tools only"),
             (

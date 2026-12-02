@@ -1,12 +1,20 @@
 use super::*;
 use crate::{
+    activity::facts,
+    delivery::{
+        durable::receipt_for,
+        intents::{DeliveryCommand, DeliveryOutcome},
+    },
     ingress::routing_store::test_server::Memory,
-    turns::routed::{
-        adapter_test_server::HttpServer,
-        delivery_tests::stored,
-        executor_tests::executor,
-        scheduler::{Disposition, TargetExecutor},
-        Dispatcher, Phase,
+    turns::{
+        observer::{ActivityObserver, DeliveryStep, Destination},
+        routed::{
+            adapter_test_server::HttpServer,
+            delivery_tests::stored,
+            executor_tests::executor,
+            scheduler::{Disposition, TargetExecutor},
+            Dispatcher, Phase,
+        },
     },
 };
 
@@ -81,18 +89,55 @@ async fn routed_execution_receipt_recovers_from_activity_outage_without_replayin
             setup.port.clone(),
         )
     };
-    setup.dispatcher = bind(&setup, activity);
+    setup.dispatcher = bind(&setup, activity.clone());
+    let observer = ObservedActivity::new(activity, Arc::new(NoopObserver));
     let http = HttpServer::start().await;
     http.memory.lock().unwrap().config.replay_frames = Some(vec![
         json!({"type":"response.created","sequence_number":0,"response":{"id":"resp_accepted","object":"response","status":"queued","conversation":{"id":"agt_native"},"metadata":{},"output":[]}}),
-        json!({"type":"response.completed","sequence_number":1,"response":{"id":"resp_accepted","object":"response","status":"completed","conversation":{"id":"agt_native"},"metadata":{},"output":[],"receipt":"fixture-terminal-handoff"}}),
+        json!({"type":"response.output_text.delta","sequence_number":1,"item_id":"message","delta":"fixture answer"}),
+        json!({"type":"response.completed","sequence_number":2,"response":{"id":"resp_accepted","object":"response","status":"completed","conversation":{"id":"agt_native"},"metadata":{},"output":[],"receipt":"fixture-terminal-handoff"}}),
     ]);
     let (runner, mut sends, work) = executor(&setup, &http);
-    assert!(matches!(runner.execute(&work).await, Disposition::Retry(_)));
+    let (outcome, ()) = tokio::join!(runner.execute(&work), async {
+        let Some(DeliveryCommand::DurableReply(reply)) =
+            tokio::time::timeout(Duration::from_secs(2), sends.recv())
+                .await
+                .expect("routed answer should reach delivery")
+        else {
+            panic!("expected one routed answer");
+        };
+        assert_eq!(reply.message.text.as_deref(), Some("fixture answer"));
+        assert_eq!(reply.answer_response_id.as_deref(), Some("resp_accepted"));
+        let _route = reply.gate.enter_route("fixture").await.unwrap();
+        let _permit = reply.gate.attempt().await.unwrap();
+        assert!(reply.gate.commit());
+        let outcome = DeliveryOutcome::Confirmed {
+            platform_message_id: Some("fixture-delivery".into()),
+        };
+        let change = facts::delivery(
+            reply
+                .event
+                .consumer
+                .as_ref()
+                .map_or("default", |id| id.as_str()),
+            DeliveryStep::Answer,
+            &outcome,
+            Destination::Origin,
+            &reply.event.reply,
+            None,
+        )
+        .with_answer_response(reply.answer_response_id.as_deref());
+        observer
+            .platform_receipt(&identity.record_id, &identity.event_id, change)
+            .await
+            .unwrap();
+        reply.receipt.send(receipt_for(outcome)).unwrap();
+    });
+    assert!(matches!(outcome, Disposition::Retry(_)));
     assert!(matches!(
         stored(&setup).await.phase,
         Phase::Accepted {
-            durable_cursor: Some(1),
+            durable_cursor: Some(2),
             ..
         }
     ));
@@ -108,7 +153,7 @@ async fn routed_execution_receipt_recovers_from_activity_outage_without_replayin
     assert!(matches!(
         stored(&setup).await.phase,
         Phase::Completed {
-            durable_cursor: Some(1),
+            durable_cursor: Some(2),
             ..
         }
     ));
@@ -117,9 +162,23 @@ async fn routed_execution_receipt_recovers_from_activity_outage_without_replayin
     assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
 
     state.activity = cold_store();
-    let page = read_visible_activity(state, creator, request.channel.id.to_string()).await;
+    let channel = request.channel.id.to_string();
+    let page = read_visible_activity(state.clone(), creator.clone(), channel.clone()).await;
     let actor = &page["items"][0]["consumers"][0];
     assert_eq!(actor["execution_reference"], "executor-after-handoff");
     assert_eq!(actor["agent_id"], "agt_native");
     assert_eq!(actor["response_id"], "resp_accepted");
+    assert!(actor["deliveries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|delivery| {
+            delivery["step"] == "answer"
+                && delivery["outcome"] == "confirmed"
+                && delivery["answer_response_id"] == "resp_accepted"
+        }));
+
+    state.activity = cold_store();
+    let refreshed = read_visible_activity(state, creator, channel).await;
+    assert_eq!(refreshed, page);
 }

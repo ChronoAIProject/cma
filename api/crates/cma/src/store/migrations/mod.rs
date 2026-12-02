@@ -20,6 +20,7 @@ pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
 mod index_plan;
 mod index_toolkit;
+pub(in crate::store) mod legacy_answer_proofs;
 pub(in crate::store) mod measured_batches;
 pub(in crate::store) mod measured_custody;
 pub(in crate::store) mod measured_index;
@@ -240,6 +241,7 @@ async fn apply_indexes(
             | Step::MeasuredBatches
             | Step::MeasuredIndex
             | Step::AgentLogActiveProofs
+            | Step::LegacyAnswerProofs
             | Step::UsageProjections
     ) {
         step.inspect(database).await?;

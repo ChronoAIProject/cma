@@ -154,12 +154,57 @@ describe('Activity settled-result live announcements (#4918)', () => {
 
     await chooseOptionValue(user, screen.getByLabelText('Activity action'), '');
     await user.click(screen.getByRole('button', { name: 'Apply filters' }));
-    await screen.findByText('No records match these filters.');
-    expect(status).toHaveTextContent('No activity records found. Page 1 · 0 records · Last page.');
+    await screen.findByText('No records to show in the retained history.');
+    expect(status).toHaveTextContent(
+      'No activity records to show in the retained history. Page 1 · 0 records · Last page.',
+    );
 
     await user.click(screen.getByRole('button', { name: 'Refresh records' }));
     await screen.findByRole('alert');
     expect(status).toHaveTextContent('');
     expect(liveStatus(container)).toBe(status);
+  });
+
+  it.each([
+    new DOMException('The read was interrupted', 'AbortError'),
+    new ApiError(503, 'Unavailable', 'unavailable'),
+  ])('keeps keyboard focus through a failed refresh and a successful retry (%s)', async (error) => {
+    const client = operatorClient();
+    const failed = deferred();
+    const retry = deferred();
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [row('first-record')], next: 'page-2' })
+      .mockReturnValueOnce(failed.promise)
+      .mockReturnValueOnce(retry.promise);
+    const user = userEvent.setup();
+    render(<Activity client={client} />);
+    await screen.findByText('first-record');
+
+    const refresh = screen.getByRole('button', { name: 'Refresh records' });
+    refresh.focus();
+    await user.keyboard('{Enter}');
+    expect(refresh).toHaveFocus();
+    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    expect(refresh.tabIndex).toBe(0);
+    await user.keyboard('{Enter}');
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(2);
+
+    await act(async () => failed.reject(error));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not load Activity records. Use Refresh records to try again.',
+    );
+    expect(refresh).toHaveFocus();
+    expect(refresh).toBeEnabled();
+    expect(screen.queryByText('first-record')).not.toBeInTheDocument();
+
+    await user.keyboard('{Enter}');
+    expect(refresh).toHaveFocus();
+    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    await act(async () => retry.resolve({ items: [row('restored-record')], next: 'page-2' }));
+    expect(await screen.findByText('restored-record')).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(refresh).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Next page' })).toHaveFocus();
   });
 });

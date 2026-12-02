@@ -425,10 +425,6 @@ instead of failing startup. An explicit `true` on a dependent is validated as
 before. The graduated gates are:
 
 - `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`
-- `CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED`
-- `CMAEG_GITHUB_ENABLED`
-- `CMAEG_MULTI_CONSUMER_WRITES_ENABLED`
-- `CMAEG_NATIVE_BOT_MENTIONS_WRITES_ENABLED`
 - `CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED`
 - `CMAEG_NATIVE_DISCORD_ENABLED`
 - `CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED`
@@ -698,6 +694,9 @@ string itself for signing as described in §6.
 Every top-level field above is required. `credentials.agent_key` is required;
 `channel_key` is optional for custom sources and required for relay sources.
 `hmac_secrets` defaults to `[]`; entries are `{key_id,secret}` with unique IDs.
+New HMAC credential IDs and references contain 1–512 UTF-8 bytes without
+leading or trailing Unicode whitespace. The gateway compares the exact IDs.
+Provider slugs use 1–32 lowercase ASCII letters, digits or underscores.
 Agent/channel credentials contain 1–16384 printable non-space ASCII bytes;
 HMAC IDs contain 1–512 bytes and secrets 1–4096 bytes. Public replies never echo
 these credentials. A provider slug MUST be in the operator's allowlist and match
@@ -900,6 +899,7 @@ new binding negotiation. `definition.secrets` contains only `agent_key_hash`.
 | `GET /v1/channel-records/{record_id}/management` | No body | 200 tagged retained-record summary | 400 malformed UUID; 404 absent or other owner; 500 unreadable record; 503 store unavailable |
 | `DELETE /v1/channel-records/{record_id}/management` | Query `expected_version` | 204 legacy channel retired | 400 invalid record or missing version; 404 absent or other owner; 409 stale version or cleanup unconfirmed; 503 store unavailable |
 | `GET /v1/channels/{channel_id}` | No body | 200 channel response | 404 absent or other owner |
+| `GET /v1/channels/{channel_id}/configuration-view` | No body, creator bearer, optional `X-CMAEG-Owner` | 200 owner-scoped configuration snapshot with `Cache-Control: no-store` | 404 absent or other owner, 409 changed channel version |
 | `GET /v1/channels/{channel_id}/activity` | No body | 200 bounded recent activity snapshot with cursor, retention and truncation | 404 absent or other owner; 503 store unavailable |
 | `GET /v1/channels/{channel_id}/activity/stream` | Optional `Last-Event-ID` or `cursor` | SSE `activity`/`reset` full snapshots; initial snapshot on every connection | 400 invalid cursor; 404 absent or other owner |
 | `GET /v1/channels/{channel_id}/activity/history` | UTC `from`, `until`, optional `limit`, or continuation `cursor` | 200 retained receipts, current summaries, coverage and `next_cursor` | 400 invalid range/cursor; 410 expired export; 501 unsupported backend; 503 disabled/unavailable |
@@ -913,6 +913,24 @@ new binding negotiation. `definition.secrets` contains only `agent_key_hash`.
 | `POST /v1/channels/{channel_id}/test` | No body | 200 `{"accepted_after_ms":42,"first_text":"...","level":"l1"}` | Provider refusal, timeout or no usable result |
 | `POST /v1/channels/{channel_id}/rekey` | CMA service bearer; no body | 200 `{"kid":1}` | 401 service authentication failure |
 | `GET /v1/permissions` | No body; creator bearer | 200 `{"subject":"...","roles":[...]}` for the authenticated creator | 401 unauthenticated |
+
+The configuration view reports the retained channel version and observation time.
+Each source has an opaque identity scope and, where applicable, its saved
+`AdmissionPolicy`. Relay ownership and synchronization are unknown until the
+upstream authority supplies evidence. `management.can_edit` describes whether
+the owner can edit the policy saved in Event Gateway. Ingress effectivity remains unconfirmed
+until execution evidence covers the reported revision. The default consumer's
+profile summary reports availability and any retained revision for future
+partition assignments. Publication requires a fresh scoped Agent credential.
+
+The authenticated capabilities catalog advertises this read with
+`channel_configuration_view_v1` in `source_features`. On an older gateway,
+clients may fall back to saved configuration after confirming both that this
+capability is absent and that the same channel is still readable.
+Configuration view statuses and reason codes may grow over time. The SDK keeps
+saved configuration readable and uses conservative states for unrecognized
+status values. An unfamiliar management authority or publication scope grants
+no edit or publication capability.
 
 Activity snapshots may include `produced_by` when `produced_at` is unavailable.
 It is the earliest confirmation time of an Answer receipt whose
@@ -1302,19 +1320,13 @@ metadata are retained server-side. The route cannot provision, remove or retarge
 consumers, and does not call provider lifecycle operations. The existing full
 channel PUT continues to carry stored routing through unchanged.
 
-New or changed routing requires `CMAEG_MULTI_CONSUMER_WRITES_ENABLED=true` after
-all readers support it. Ownership, full policy validation, record size and CAS
-are enforced. A lost success may be confirmed by an exact retry only when the
+New or changed routing is subject to ownership, full policy validation, record
+size and compare-and-swap checks. A lost success may be confirmed by an exact retry only when the
 stored version is `expected_version + 1` and the requested routing is identical;
 this confirms the desired state, not which request performed it. Different
 policy or any later version returns 409. There is no automatic mutation retry.
 
 ## 6. Sources
-
-With dynamic source writes disabled, management creates and updates channels with
-one to four sources: at most one native Telegram source, one NyxID relay of any
-platform and one custom source. `CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED=true` admits
-the extended shapes below after every reader supports them.
 
 Every source occupies a slot with a derived, stable source id that is never
 stored: `telegram` for the native Telegram source, `relay_<platform>` for a
@@ -1324,8 +1336,7 @@ NyxID relay (`relay_telegram`, `relay_lark`, `relay_feishu`, `relay_discord`,
 configurable. A relay removed and later added again on the same platform gets
 the same id.
 
-Readers accept extended source lists, and management writes them only after
-`CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED=true`. A stored definition may hold zero to eight sources: at most one native
+A stored definition may hold zero to eight sources: at most one native
 Telegram source, one custom source and one relay per platform, so at most six
 relays. All relays share one `issuer`, `jwks_url` and `key_id`, because NyxID
 signs a channel's callbacks and replies for one agent key and the gateway
@@ -1333,13 +1344,6 @@ answers every relay with one channel key. No route ID appears in two relays, so
 the `x-nyxid-platform` header and the route select exactly one source. A
 channel with no sources refuses every ingress with the refusal below for that
 transport, and its management `GET` still answers.
-
-Writes of these shapes are refused while `CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED`
-is explicitly false; it is a [graduated gate](#graduated-rollout-gates) and an unset value enables them. A write the rules above refuse gets the
-same 400 `invalid_request` it always has, for example
-`/sources/1: source variant is duplicated` for a second relay. A full `PUT` that
-repeats a stored extended source list, its partition and the source credentials
-unchanged is accepted, and so is a write that returns a channel to today's rules.
 
 ### NyxID relay
 
@@ -2358,11 +2362,7 @@ check that every present source has an applicable key (a custom source's
 effective key is a custom key, and chat sources cannot use `per_event`, both at
 `/partition/key`), but a key no longer needs a present source of its kind: a
 `thread` key with no chat source, and a `custom_key` with no custom source,
-stay inert until such a source is present. Like the extended source lists of
-§6, `custom_key` is in the reader phase: management refuses a write that
-carries it with 400 `invalid_request` and detail
-`/partition/custom_key: dynamic_sources_disabled`, unless today's rules already
-refuse the write, which then gets that error. The resulting conversation ID is **deterministic and stable for
+stay inert until such a source is present. The resulting conversation ID is **deterministic and stable for
 the channel; opaque to clients**. A partition change affects future mapping;
 clients MUST NOT manufacture IDs by copying an implementation's hash algorithm.
 
@@ -2732,13 +2732,13 @@ Native Telegram, interactive/edit and legacy relay chunking preserves UTF-16
 boundaries and complete escape atoms. Complete ordinary relay rendering applies
 the same escaping and block degradation without chunking.
 
-Lark, Feishu and Discord text, native or through `nyxid_relay`, keeps Markdown
-punctuation and backslashes literal instead of escaping them: Lark and Feishu
-show plain text, and Discord parses its own Markdown, so link labels and URL
-destinations arrive intact. Mention neutralization (`@` followed by a zero-width
-space, `<` and `>` replaced by `‹` and `›`) and control/bidi filtering still
-apply; inside an `http(s)://` destination an `@` stays literal unless it starts
-`@everyone` or `@here`. Chunking and block degradation are unchanged.
+Native Lark and Feishu replies use rich text for HTTP(S) links, with the label
+and destination in separate fields. An existing native text or rich-text
+message keeps its type when edited. Discord and the opt-in CommonMark relay
+explicitly delimit bare URLs next to punctuation. A link that fits within a
+Gateway text part stays together when the Gateway splits that message.
+Mention neutralization and control/bidi filtering still apply. Legacy Lark and
+Feishu relay replies carry literal Markdown punctuation in plain text.
 
 A reply/update receipt is `{message_ref?,rendering,delivery}`. Rendering is
 `{outcome:"rendered|degraded|unsupported",blocks:[{index,outcome}]}`, where each
@@ -3359,6 +3359,30 @@ received, not as a projection of it.
 Synthetic management tests omit this extension. Unsupported/unavailable reads
 must fail explicitly; the gateway does not invent a context from the sealed ref.
 
+### CMA binding API verified sender line and replay
+
+For an existing-Agent binding with sender verification enabled, CMA prefixes the
+original input with `cma_verified_sender: `, a compact JSON object, and a single
+LF. The original input follows unchanged. For example, a verified custom event
+from a human in a custom conversation starts with this line:
+
+```text
+cma_verified_sender: {"v":1,"source_kind":"custom","platform":null,"actor_id":"example-actor","actor_kind":"human","conversation_kind":"custom","human_sender":true}
+```
+
+`source_kind` and `conversation_kind` come from the attested Activity. `actor_id`
+and `actor_kind` identify its sender. `human_sender` is true when `actor_kind` is
+`human`. `platform` is the provider platform, `lark` or `feishu` for native Lark,
+and null for a custom event. Control characters and Unicode line separators are
+escaped so the JSON remains on one line.
+
+Exact replay of admitted input never contacts the gateway. CMA compares the
+complete request, including its ExternalEvent, to the retained command using
+local deterministic prefix rendering. Only new admissions call attestation;
+reference expiry and gateway outages do not prevent exact replay. A changed
+request still conflicts. Disabled-policy turns retain ordinary admission;
+only a ledger conflict invokes the prefixed replay comparison.
+
 ### Verified sender context (CMA Responses v2 dialect)
 
 CMA's opaque `profile.environment.verified_sender_context:true` extension is
@@ -3366,8 +3390,8 @@ supported for existing-Agent bindings. The provider lists the enabled extension
 in `honoured`; omitted/false disables it. Profile targets refuse it by name.
 Other existing-Agent profile settings remain unapplied as before. Policy-only
 PUTs preserve the borrowed Agent, credentials, binding generation and history.
-See [the CMA binding API](API_REST.md) for the exact first-line format and replay
-contract. CMAEG forwards the profile and full Activity without interpreting this
+See [the CMA binding API](#cma-binding-api-verified-sender-line-and-replay) for
+the exact first-line format and replay contract. CMAEG forwards the profile and full Activity without interpreting this
 policy or any product workflow.
 
 These precise refusals without `x-cma-response-id` precede **durable turn admission**, including input
@@ -3394,13 +3418,6 @@ answers an event it cannot accept with a body of exactly `error:
 `application/json` and with no `x-cma-response-id`. Either refusal settles the
 consumer as refused, so the conversation's next queued event can start. Any
 other 400 remains `Unknown`.
-
-Exact replay of admitted input never contacts the gateway. CMA compares the
-complete request, including its ExternalEvent, to the retained command using
-local deterministic prefix rendering. Only new admissions call attestation;
-reference expiry and gateway outages do not prevent exact replay. A changed
-request still conflicts. Disabled-policy turns retain ordinary admission;
-only a ledger conflict invokes the prefixed replay comparison.
 
 Attestation has a **2-second** deadline; opted-in sender preflight has a
 **5-second** deadline and holds no Mongo transaction, binding lock or worker lease
@@ -3963,6 +3980,8 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 <!-- openapi-operations:start -->
 | Operation | operationId |
 | --- | --- |
+| `GET /v1/admin/effective-config` | `read` |
+| `HEAD /v1/admin/effective-config` | `head` |
 | `POST /v1/callbacks/{channel_id}` | `receiveRelayCallback` |
 | `GET /v1/channels` | `listChannels` |
 | `POST /v1/channels` | `createChannel` |
@@ -3973,6 +3992,7 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `DELETE /v1/channel-records/{record_id}/management` | `retireLegacyChannelRecord` |
 | `DELETE /v1/channels/{channel_id}` | `deleteChannel` |
 | `GET /v1/channels/{channel_id}` | `getChannel` |
+| `GET /v1/channels/{channel_id}/configuration-view` | `getChannelConfigurationView` |
 | `GET /v1/channels/{channel_id}/partition` | `inspectChannelPartition` |
 | `POST /v1/channels/{channel_id}/partition/resets` | `resetChannelPartition` |
 | `POST /v1/channels/{channel_id}/profile-revisions/baseline` | `baselineChannelProfileRevisions` |
@@ -4044,13 +4064,9 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `GET /v1/github/tasks/{task_id}` | Read the durable admission task associated with a GitHub delivery. |
 <!-- openapi-operations:end -->
 
-GitHub storage initializes in the background only when `CMAEG_GITHUB_ENABLED` is
-true. The flag is a [graduated gate](#graduated-rollout-gates), defaults to true and is read at startup. Until initialization succeeds,
-integration operations return 503 and capabilities report `store_ready: false`;
-ordinary gateway readiness and other channel sources remain independent. Disabled
-support preserves records and performs no GitHub schema writes. New or changed
-GitHub sources remain subject to `github_writes_disabled`; retaining unchanged
-sources or removing them remains allowed.
+GitHub storage initializes in the background. Until initialization succeeds,
+integration operations return 503 and capabilities report `store_ready: false`.
+Ordinary gateway readiness and other channel sources remain independent.
 
 Startup prepares missing/version-1/version-2/version-3/version-4/version-5 storage with the existing database
 credential and commits the `github_integrations` version-6 marker last. It verifies
@@ -4394,18 +4410,10 @@ exclude `@_all`, and refuse ambiguous duplicate placeholder identities. Provider
 event delivery prerequisites remain required; the gateway cannot receive an
 update withheld by Telegram/Lark configuration.
 
-Rollout uses reader-before-writer deployment. Ship this reader to every replica
-and retained rollback target first. Upgrade the consuming application
-replicas to enforce automated guest execution and durable loop bounds before
-enabling its opt-in writer. Keep
-`CMAEG_NATIVE_BOT_MENTIONS_WRITES_ENABLED=false` explicitly during that phase; the
-flag is now a [graduated gate](#graduated-rollout-gates) and an unset value enables it. Once all readers are ready, enabling the flag advertises
-`source_features:["native_bot_mentions_v1"]` on the authenticated
-`GET /v1/channel-capabilities` endpoint and permits new opt-in writes. Consumers
-must discover that capability before sending the field. An absent capability or
-old gateway preserves its existing human-only connection and policy shape.
-Unchanged opted-in definitions and removal remain writable with the flag off.
-The flag gates writes, not execution of retained definitions.
+The authenticated `GET /v1/channel-capabilities` endpoint advertises
+`source_features:["native_bot_mentions_v1"]`. Consumers discover this capability
+before sending the field and enforce automated guest execution and durable loop
+bounds. Each Channel still explicitly opts in.
 
 Before rolling back to an image without this reader, disable opt-in writers,
 remove `bot_messages` opt-ins with the current reader (the existing extension
@@ -4863,11 +4871,10 @@ admission checks remain authoritative.
 `native_bot_mentions_writes_enabled`, and `thread_contract_writes_enabled`.
 The dedicated `CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED` flag, a [graduated gate](#graduated-rollout-gates)
 that defaults to true, admits raw-event verification after every active reader and rollback target can
-read it, without enabling additional source topology or partition extensions.
+read it. Dynamic source, routing and native bot mention authoring are available independently.
 When disabled, existing exact sources, partition and credentials can be retained
 through unrelated writes; new or changed raw sources receive
-`relay_raw_verification_writes_disabled`. A disabled broader gate still refuses
-new dynamic source/partition shapes. The server remains authoritative if flags
+`relay_raw_verification_writes_disabled`. The server remains authoritative if flags
 change after discovery.
 
 Older gateways may omit `relay_authoring` or return 404 for discovery. Clients

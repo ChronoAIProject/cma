@@ -262,7 +262,7 @@ impl ControlPlaneComposition {
         })?;
         let (trigger_routes, launch_scheduler) = trigger.into_parts();
         let context = AgentContextService::new(
-            sandbox_service,
+            sandbox_service.clone(),
             workspace_service,
             projections.agents(),
             stores.sandbox_profiles.clone(),
@@ -341,7 +341,14 @@ impl ControlPlaneComposition {
         )?;
         let event_workers = bots::event_worker_profiles(config, &stores, &settings);
         let metadata = routes::agent_metadata(&stores, resource_access.clone(), config);
-        let accounts = routes::accounts(config, &stores, deletions, standing, projections.reads());
+        let accounts = routes::accounts(
+            config,
+            &stores,
+            deletions,
+            standing,
+            projections.reads(),
+            sandbox_service,
+        );
         let resource_routes = rest::profiles_router(profiles)
             .merge(runtime_canary_routes)
             .merge(accounts)

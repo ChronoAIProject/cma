@@ -99,7 +99,7 @@ function MetricsDashboardContent({
     scope: string;
     sandbox: string;
   }>();
-  const dashboardRef = useRef<HTMLDivElement>(null);
+  const dashboardRef = useRef<HTMLElement>(null);
   const detailTriggerRef = useRef<HTMLElement | null>(null);
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
@@ -286,7 +286,7 @@ function MetricsDashboardContent({
     </>
   );
   return (
-    <div
+    <section
       ref={dashboardRef}
       className="usage-metrics"
       aria-label={admin ? 'Operations resource dashboard' : 'Your usage resources'}
@@ -439,6 +439,7 @@ function MetricsDashboardContent({
               history={history}
               reportId={report.report_id}
               sandboxId={detail.sandbox}
+              receiptAtMs={Number(report.effective_range.to) * 1000 - 1}
               measured={measured}
               reportStale={reportStale}
               active={visible}
@@ -451,6 +452,6 @@ function MetricsDashboardContent({
           )}
         </section>
       )}
-    </div>
+    </section>
   );
 }

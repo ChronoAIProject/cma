@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 /// Compare `actual` with the fixture at `fixtures/<relative>`, or write it
 /// when `CMAEG_GOLDEN_UPDATE=1` is set.
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 pub fn assert_golden(relative: &str, actual: &str) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden/fixtures")

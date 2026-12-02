@@ -5,6 +5,7 @@ import { useEscapeDismiss } from '../../ui/plate';
 import { UsageIdentity } from './UsageIdentity';
 import { Badge } from '../../ui/Badge';
 import { UsageHistory } from '../UsageHistory';
+import { UsageReceiptPanel } from './UsageReceiptPanel';
 import { MetricChart } from './MetricChart';
 import { AllocatedCapacity, AllocatedPeriod, MetricReading } from './MetricSummary';
 import { MetricsNotice } from './MetricsNotice';
@@ -19,6 +20,7 @@ export function MetricDetail({
   history,
   reportId,
   sandboxId,
+  receiptAtMs,
   active,
   admin,
   measured,
@@ -32,6 +34,7 @@ export function MetricDetail({
   readonly history: Pick<Cma['usage'], 'events'>;
   readonly reportId: string;
   readonly sandboxId: string;
+  readonly receiptAtMs?: number;
   readonly active: boolean;
   readonly admin: boolean;
   readonly measured: boolean;
@@ -138,6 +141,9 @@ export function MetricDetail({
             <AllocatedCapacity value={detail.data.row.allocation} />
           )}
           <AllocatedPeriod value={detail.data.row.allocated_period} />
+          {api.receipt && receiptAtMs !== undefined && (
+            <UsageReceiptPanel api={api} sandbox={sandboxId} atMs={receiptAtMs} active={active} />
+          )}
           {detail.data.series.map((series) => (
             <MetricChart
               key={series.metric}
