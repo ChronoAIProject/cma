@@ -113,7 +113,11 @@ impl ScopedBootstrap {
             .unwrap()
     }
 
-    async fn claim_startup(&self, agent: &Agent, owner: &Authority) -> Option<AgentStartupClaim> {
+    async fn claim_startup(
+        &self,
+        agent: &Agent,
+        owner: &Arc<Authority>,
+    ) -> Option<AgentStartupClaim> {
         let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
         let scope = WorkScope {
             member_instance_id: &owner.token.instance_id,
