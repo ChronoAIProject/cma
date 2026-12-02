@@ -170,7 +170,7 @@ async fn seed_child(
     let name = format!("project-{number}");
     workspace.name.clone_from(&name);
     workspace.path = worktree.path.split_once("/.worktrees/").unwrap().0.into();
-    workspace.resolved_commit = worktree.base_commit.clone();
+    workspace.resolved_commit = Some(worktree.base_commit.clone());
     workspace.profile.content.name.clone_from(&name);
     workspace.profile.content.location = WorkspaceLocation::Directory { name };
     workspace.profile.digest =
