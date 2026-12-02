@@ -96,12 +96,13 @@ for (const { theme, width } of [
     const heading = page.getByRole('heading', { name: 'Account deletion', exact: true });
     await expect(heading).toBeFocused();
     await expect(page.getByRole('heading', { name: 'What account deletion covers' })).toBeVisible();
-    await expect(page.getByText('Cleanup in progress', { exact: true })).toBeVisible();
-    const refresh = page.getByRole('button', { name: 'Refresh status' });
+    const status = page.getByRole('region', { name: 'Request status' });
+    await expect(status.getByText('Cleanup in progress', { exact: true })).toBeVisible();
+    const refresh = status.getByRole('button', { name: 'Refresh status' });
 
     response = { status: 200, body: completed };
     await refresh.press('Enter');
-    await expect(page.getByText('Cleanup reported complete')).toBeVisible();
+    await expect(status.getByText('Cleanup reported complete')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Cleanup steps' }).getByText('Done')).toHaveCount(
       7,
     );
@@ -114,13 +115,13 @@ for (const { theme, width } of [
 
     response = { status: 403, body: ownerRequired };
     await refresh.press('Enter');
-    await expect(page.getByText(/verified account owner session/)).toBeVisible();
-    await expect(page.getByText('Cleanup reported complete')).toHaveCount(0);
+    await expect(status.getByText(/verified account owner session/)).toBeVisible();
+    await expect(status.getByText('Cleanup reported complete')).toHaveCount(0);
     response = { status: 404, body: notFound };
     await refresh.press('Enter');
-    await expect(page.getByText(/no account deletion request on record/)).toBeVisible();
+    await expect(status.getByText(/no account deletion request on record/)).toBeVisible();
     await page.reload();
-    await expect(page.getByText(/no account deletion request on record/)).toBeVisible();
+    await expect(status.getByText(/no account deletion request on record/)).toBeVisible();
 
     await page.keyboard.press('Tab');
     await expect(page.getByRole('button', { name: 'Back to CMA' })).toBeFocused();

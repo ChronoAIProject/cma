@@ -32,7 +32,8 @@ for (const width of [390, 1600]) {
       await expect(
         page.getByRole('heading', { name: 'Account deletion', exact: true }),
       ).toBeFocused();
-      await expect(page.getByText(/no account deletion request on record/i)).toBeVisible();
+      const status = page.getByRole('region', { name: 'Request status' });
+      await expect(status.getByText(/no account deletion request on record/i)).toBeVisible();
 
       const scope = page.getByRole('region', { name: 'What account deletion covers' });
       const list = scope.getByRole('list');

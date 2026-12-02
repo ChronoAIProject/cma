@@ -111,8 +111,13 @@ for (const width of [390, 1600]) {
       const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
       await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
       const screen = computer.getByRole('tabpanel', { name: 'Screen', exact: true });
-      await expect(screen.getByRole('status')).toHaveCount(1);
-      await expect(screen.getByRole('status')).toHaveText('Live screen is not enabled');
+      await expect(screen.getByText('Live screen is not enabled', { exact: true })).toBeVisible();
+      await expect(
+        page
+          .locator('[data-live-announcer] [aria-live="polite"]')
+          .getByText('Live screen is not enabled', { exact: true })
+          .last(),
+      ).toBeAttached();
       await expect(screen).toContainText(
         'This service does not currently allow you to enable a live screen for this environment.',
       );
@@ -140,10 +145,14 @@ for (const width of [390, 1600]) {
       await entry.click();
       await computer.getByRole('tab', { name: 'Files', exact: true }).click();
       const files = computer.getByRole('tabpanel', { name: 'Files', exact: true });
-      await expect(files.getByRole('status')).toHaveCount(1);
-      await expect(files.getByRole('status')).toHaveText(
-        'File browsing is not available for this environment.',
-      );
+      const fileNotice = 'File browsing is not available for this environment.';
+      await expect(files.getByText(fileNotice, { exact: true })).toBeVisible();
+      await expect(
+        page
+          .locator('[data-live-announcer] [aria-live="polite"]')
+          .getByText(fileNotice, { exact: true })
+          .last(),
+      ).toBeAttached();
       await expect(files).not.toContainText('Live screen is not enabled');
       await expect(files).not.toContainText('This service does not currently allow');
       const filesHelp = files.getByRole('button', { name: 'About Computer tools' });
@@ -273,7 +282,13 @@ for (const width of [390, 1600]) {
           animations: 'disabled',
         });
         await page.keyboard.press('Enter');
-        await expect(status).toHaveText('Live screen is not enabled');
+        await expect(screen.getByText('Live screen is not enabled', { exact: true })).toBeVisible();
+        await expect(
+          page
+            .locator('[data-live-announcer] [aria-live="polite"]')
+            .getByText('Live screen is not enabled', { exact: true })
+            .last(),
+        ).toBeAttached();
         expect(reads).toBe(2);
         await screenTab.focus();
         await page.keyboard.press('ArrowRight');
