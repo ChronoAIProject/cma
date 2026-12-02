@@ -14,7 +14,7 @@ use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
-use cma_am_mongo_primitives::guarded::FenceCheck;
+use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     SandboxLifecycleAgentMutation, SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS,
@@ -64,18 +64,36 @@ impl MongoSandboxStore {
         {
             return Ok(Confirmed::Superseded);
         }
+        let phases = self.sandbox_phases("rotating");
+        let now_ms = phases.server_time_ms().await?;
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         crate::store::sandbox_mongo::start_transaction(&mut session)
             .await
             .map_err(unavailable)?;
-        let phases = self.sandbox_phases("rotating");
         let operation = async {
+            match check_fence(&self.sandboxes, &mut session, ctx.resource_id(), ctx.lease.op_fence)
+                .await
+                .map_err(guarded)?
+            {
+                FenceCheck::Current => (),
+                FenceCheck::StaleFence => return Ok((Confirmed::StaleFence, None)),
+                FenceCheck::Superseded => return Ok((Confirmed::Superseded, None)),
+            }
+            let receipt_sha256 = layer2_core::profiles::content_digest(&(
+                &suspended, proof.observation(), cause,
+            )).map_err(|error| corrupt(error.to_string()))?;
+            let rollback_generation = ctx.runtime_generation.checked_add(1).ok_or_else(conflict)?;
             let filter = sandbox_phase_filter("rotating", ctx, OpExecPhase::FencingRollback, true)
                 .map_err(ApplyError::Domain)?;
             let Some(row) = self.sandboxes.find_one(filter).session(&mut session).await
                 .map_err(ApplyError::Driver)?
             else {
-                return Ok((Confirmed::Superseded, None));
+                let replay = image_update_replay(
+                    ctx, SandboxStatus::Paused, &receipt_sha256, rollback_generation, true,
+                ).map_err(ApplyError::Domain)?;
+                let matched = self.sandboxes.find_one(replay).projection(doc! {"_id": 1})
+                    .session(&mut session).await.map_err(ApplyError::Driver)?.is_some();
+                return Ok((if matched { Confirmed::Replayed(()) } else { Confirmed::Superseded }, None));
             };
             let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
             let leg = super::permits::read_rollback(&row, &target)?.ok_or_else(conflict)?;
@@ -90,10 +108,6 @@ impl MongoSandboxStore {
             let mut next = current.clone();
             let home = next.lifecycle.home.as_ref().and_then(|home| home.attachment())
                 .ok_or_else(conflict)?;
-            let receipt_sha256 = layer2_core::profiles::content_digest(&(
-                &suspended, proof.observation(), cause,
-            )).map_err(|error| corrupt(error.to_string()))?;
-            let now_ms = self.sandbox_phases("rotating").server_time_ms().await.map_err(ApplyError::Domain)?;
             next.runtime = None;
             next.lifecycle.suspended_runtime = Some(Box::new(suspended));
             next.lifecycle.runtime_generation_high_water = leg.generation;

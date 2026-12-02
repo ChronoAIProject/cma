@@ -10,8 +10,7 @@ use super::{SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxStoreEr
 
 pub const PERIODIC_CHECKPOINT_QUIET_SECONDS: u64 = 120;
 
-/// Begin must supply every live Agent's exact durable log head in its transaction.
-/// This debounce does not apply to explicit lifecycle checkpoints or writer recovery.
+/// Validate durable quiet evidence for a live writer roster.
 pub fn validate_checkpoint_capture_quiet(
     sandbox: &Sandbox,
     live_agents: &[SandboxAgentActivity],
@@ -41,7 +40,7 @@ pub fn validate_checkpoint_capture_quiet(
     Ok(())
 }
 
-/// Stores must inspect all writer-capable rows in the same transaction as Begin.
+/// Check the historical capture preconditions for a Sandbox and its writer roster.
 pub fn validate_checkpoint_capture_work(
     sandbox: &Sandbox,
     agents: &[Agent],
@@ -126,7 +125,7 @@ pub fn profile_agents_pending(workspace: &Workspace, agents: &[Agent]) -> bool {
 
 pub(super) fn validate_capture_mutation(
     current: &Sandbox,
-    agents: &[(Agent, u64)],
+    _agents: &[(Agent, u64)],
     mutation: &SandboxLifecycleMutation,
 ) -> Result<(), SandboxStoreError> {
     if mutation.agent_scope != SandboxLifecycleAgentScope::Touched
@@ -142,23 +141,7 @@ pub(super) fn validate_capture_mutation(
         &current.lifecycle.checkpoint_capture,
         &next.lifecycle.checkpoint_capture,
     ) {
-        (None, Some(_)) => {
-            if !current.checkpoint_capture_cooldown_elapsed(at) {
-                return Err(SandboxStoreError::Conflict);
-            }
-            if agents
-                .iter()
-                .any(|(agent, tail)| agent.conversation.last_seq != *tail)
-            {
-                return Err(SandboxStoreError::SequenceConflict);
-            }
-            let rows = agents
-                .iter()
-                .map(|(agent, _)| agent.clone())
-                .collect::<Vec<_>>();
-            validate_checkpoint_capture_work(current, &rows, &[])?;
-            expected.begin_checkpoint_capture(at.clone())
-        }
+        (None, Some(_)) => return Err(SandboxStoreError::Conflict),
         (Some(capture), Some(submitted))
             if submitted.work.lease.is_some() && submitted.work.lease != capture.work.lease =>
         {

@@ -10,7 +10,6 @@ pub(super) enum PublicationKind {
     Retry,
     WorkspaceBound,
     Advance,
-    Ready,
     StartupFailure,
     Stop,
     Delete,

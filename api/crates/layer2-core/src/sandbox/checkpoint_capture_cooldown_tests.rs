@@ -27,7 +27,7 @@ fn failed_capture() -> Sandbox {
 }
 
 fn failed_capture_from(mut current: Sandbox) -> Sandbox {
-    current.begin_checkpoint_capture(NOW.into()).unwrap();
+    seed_historical_capture(&mut current, NOW);
     current
         .claim_checkpoint_capture("capture".into(), NOW.into(), EXPIRES.into())
         .unwrap();
@@ -59,17 +59,14 @@ fn mutation(current: &Sandbox, next: Sandbox, at: &str) -> SandboxLifecycleMutat
     }
 }
 
-fn forged_early_begin(current: &Sandbox, at: &str) -> SandboxLifecycleMutation {
+fn forged_begin(current: &Sandbox, at: &str) -> SandboxLifecycleMutation {
     let mut next = current.clone();
-    next.lifecycle.checkpoint_capture_completed_at = None;
-    next.begin_checkpoint_capture(at.into()).unwrap();
-    next.lifecycle.checkpoint_capture_completed_at =
-        current.lifecycle.checkpoint_capture_completed_at.clone();
+    seed_historical_capture(&mut next, at);
     mutation(current, next, at)
 }
 
 #[test]
-fn failed_capture_completion_survives_restart_and_defers_only_new_periodic_capture() {
+fn writer_resume_completion_survives_restart_and_online_capture_stays_closed() {
     let debt = failed_capture();
     let mut encoded = serde_json::to_value(&debt).unwrap();
     assert!(encoded["lifecycle"]
@@ -103,18 +100,11 @@ fn failed_capture_completion_survives_restart_and_defers_only_new_periodic_captu
         serde_json::from_value(serde_json::to_value(&recovered).unwrap()).unwrap();
     assert_eq!(restored, recovered);
     for at in [RELEASED, BEFORE, "invalid"] {
-        let mut next = restored.clone();
-        assert!(!sandbox_checkpoint_due(&next, at));
-        assert!(next.begin_checkpoint_capture(at.into()).is_err());
-        assert_eq!(next, restored);
+        assert!(!sandbox_checkpoint_due(&restored, at));
     }
     assert!(sandbox_checkpoint_due(&restored, BOUNDARY));
-    let mut next = restored.clone();
-    next.begin_checkpoint_capture(BOUNDARY.into()).unwrap();
-    assert_eq!(
-        next.lifecycle.checkpoint_capture_completed_at,
-        restored.lifecycle.checkpoint_capture_completed_at
-    );
+    assert!(restored.checkpoint_capture_cooldown_elapsed(BOUNDARY));
+    assert!(restored.lifecycle.checkpoint_capture.is_none());
 }
 
 #[test]
@@ -125,9 +115,9 @@ fn legacy_without_a_completed_capture_does_not_invent_a_cooldown() {
     assert!(encoded["lifecycle"]
         .get("checkpoint_capture_completed_at")
         .is_none());
-    let mut restored: Sandbox = serde_json::from_value(encoded).unwrap();
+    let restored: Sandbox = serde_json::from_value(encoded).unwrap();
     assert!(sandbox_checkpoint_due(&restored, NOW));
-    restored.begin_checkpoint_capture(NOW.into()).unwrap();
+    assert!(restored.checkpoint_capture_cooldown_elapsed(NOW));
     assert!(restored.lifecycle.checkpoint_capture_completed_at.is_none());
 }
 
@@ -232,7 +222,7 @@ fn cooldown_is_minted_only_by_exact_resume_completion_and_never_backdated() {
 }
 
 #[tokio::test]
-async fn memory_cooldown_rejects_forged_begin_and_generic_timestamp_changes_atomically() {
+async fn memory_rejects_forged_online_capture_and_timestamp_changes_atomically() {
     let store = InMemorySandboxStore::default();
     let mut debt = failed_capture();
     debt.revision = 1;
@@ -246,10 +236,10 @@ async fn memory_cooldown_rejects_forged_begin_and_generic_timestamp_changes_atom
         .await
         .unwrap();
     let events = store.sandbox_events(&current.id, 0, 100).await.unwrap();
-    for at in [RELEASED, BEFORE] {
+    for at in [RELEASED, BEFORE, BOUNDARY] {
         assert_eq!(
             store
-                .commit_sandbox_lifecycle(forged_early_begin(&current, at))
+                .commit_sandbox_lifecycle(forged_begin(&current, at))
                 .await,
             Err(SandboxStoreError::Conflict)
         );
@@ -284,17 +274,11 @@ async fn memory_cooldown_rejects_forged_begin_and_generic_timestamp_changes_atom
         store.sandbox_events(&current.id, 0, 100).await.unwrap(),
         events
     );
-    let mut next = current.clone();
-    next.begin_checkpoint_capture(BOUNDARY.into()).unwrap();
-    store
-        .commit_sandbox_lifecycle(mutation(&current, next.clone(), BOUNDARY))
-        .await
-        .unwrap();
-    assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(next));
 }
 
 mod lease_and_retry {
     use super::super::tests::{active, claim, fence, mutation, EXPIRES, HOLDER, LATER};
+    use super::seed_historical_capture;
     use crate::sandbox::lifecycle::MajorOpKind;
     use crate::sandbox::lifecycle_test_support::{checkpoint, NOW};
     use crate::sandbox::lifecycle_tests::lease;
@@ -360,15 +344,10 @@ mod lease_and_retry {
     #[tokio::test]
     async fn checkpoint_renewal_is_exact_fenced_unexpired_and_capture_only() {
         let store = InMemorySandboxStore::default();
-        let mut current = active();
-        current.revision = 1;
-        store.create_sandbox(current.clone()).await.unwrap();
-        let mut begun = current.clone();
-        begun.begin_checkpoint_capture(LATER.into()).unwrap();
-        store
-            .commit_sandbox_lifecycle(mutation(&current, begun.clone()))
-            .await
-            .unwrap();
+        let mut begun = active();
+        seed_historical_capture(&mut begun, LATER);
+        begun.revision = 1;
+        store.create_sandbox(begun.clone()).await.unwrap();
         let mut claimed = begun.clone();
         claim(&mut claimed);
         store
@@ -393,12 +372,12 @@ mod lease_and_retry {
                 .unwrap();
             match change {
                 0 => capture.phase = SandboxCheckpointCapturePhase::ResumeWriters,
-                1 => capture.capture_id = "a".repeat(64),
+                1 => capture.authority.writer_resume_token = Some("b".repeat(64)),
                 _ => capture.work.attempts += 1,
             }
             assert!(store.commit_sandbox_lifecycle(invalid).await.is_err());
             assert_eq!(
-                store.get_sandbox(&current.id).await.unwrap(),
+                store.get_sandbox(&begun.id).await.unwrap(),
                 Some(claimed.clone())
             );
         }
@@ -414,13 +393,13 @@ mod lease_and_retry {
                 .checkpoint_capture
                 .as_ref()
                 .unwrap()
-                .capture_id,
+                .authority,
             claimed
                 .lifecycle
                 .checkpoint_capture
                 .as_ref()
                 .unwrap()
-                .capture_id
+                .authority
         );
         assert_eq!(
             renewed

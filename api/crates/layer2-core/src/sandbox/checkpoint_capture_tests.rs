@@ -1,9 +1,13 @@
+use super::seed_historical_capture;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
 use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
-    checkpoint_capture::validate_checkpoint_capture_work, AgentLogStore, AgentStore,
-    AgentWorkerStore, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
+    checkpoint_capture::{
+        profile_agents_pending, validate_checkpoint_capture_quiet, validate_checkpoint_capture_work,
+    },
+    AgentLogStore, AgentStore, AgentWorkerStore, SandboxCheckpointAgentGuard,
+    SandboxCheckpointMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
     SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore, SandboxStoreError,
     SandboxTransaction, SandboxTransactionStore, SandboxWorkerStore, WorkspaceStore,
 };
@@ -14,17 +18,18 @@ pub(super) const EXPIRES: &str = "2026-09-05T00:36:00Z";
 pub(super) const HOLDER: &str = "checkpoint-worker";
 
 #[test]
-fn capture_publication_preserves_credential_work_and_debt_until_exact_resume() {
+fn historical_checkpoint_and_credential_work_survive_until_exact_writer_resume() {
     let mut value = active();
     value.work = SandboxWorkState::settled(EXPIRES.into());
     let work = value.work.clone();
-    value.begin_checkpoint_capture(NOW.into()).unwrap();
-    let capture_id = value
+    value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
+    seed_historical_capture(&mut value, NOW);
+    let authority = value
         .lifecycle
         .checkpoint_capture
         .as_ref()
         .unwrap()
-        .capture_id
+        .authority
         .clone();
     claim(&mut value);
     let claimed = value.clone();
@@ -33,7 +38,7 @@ fn capture_publication_preserves_credential_work_and_debt_until_exact_resume() {
         .is_err());
     assert_eq!(value, claimed);
     value
-        .publish_captured_checkpoint(checkpoint(1, NOW), HOLDER, fence(&value), LATER.into())
+        .require_checkpoint_writer_resume(HOLDER, fence(&value), LATER.into())
         .unwrap();
     assert_eq!(value.work, work);
     assert_eq!(
@@ -46,8 +51,8 @@ fn capture_publication_preserves_credential_work_and_debt_until_exact_resume() {
             .checkpoint_capture
             .as_ref()
             .unwrap()
-            .capture_id,
-        capture_id
+            .authority,
+        authority
     );
     assert_eq!(
         value.lifecycle.checkpoints.latest.as_ref().unwrap().epoch,
@@ -71,7 +76,7 @@ fn capture_publication_preserves_credential_work_and_debt_until_exact_resume() {
 #[test]
 fn retirement_preserves_independently_acquired_checkpoint_debt() {
     let mut periodic = active();
-    periodic.begin_checkpoint_capture(NOW.into()).unwrap();
+    seed_historical_capture(&mut periodic, NOW);
     let before = periodic.clone();
     let retirement = lease(
         periodic.operation_lease(),
@@ -121,7 +126,7 @@ fn only_exact_runtime_loss_discards_capture_debt_without_resume() {
     let mut value = active();
     let archived = checkpoint(1, NOW);
     value.lifecycle.checkpoints.latest = Some(archived.clone());
-    value.begin_checkpoint_capture(LATER.into()).unwrap();
+    seed_historical_capture(&mut value, LATER);
     value
         .recover_runtime_loss(&[], false, LATER.into())
         .unwrap();
@@ -134,19 +139,13 @@ fn only_exact_runtime_loss_discards_capture_debt_without_resume() {
 }
 
 #[tokio::test]
-async fn begin_and_resume_are_atomic_and_generic_writes_cannot_erase_debt() {
+async fn existing_debt_resumes_atomically_and_generic_writes_cannot_erase_it() {
     let store = InMemorySandboxStore::default();
     let mut current = active();
+    seed_historical_capture(&mut current, LATER);
     current.revision = 1;
     store.create_sandbox(current.clone()).await.unwrap();
-    let mut next = current.clone();
-    next.begin_checkpoint_capture(LATER.into()).unwrap();
-    let begin = mutation(&current, next.clone());
-    store.commit_sandbox_lifecycle(begin.clone()).await.unwrap();
-    assert_eq!(
-        store.commit_sandbox_lifecycle(begin).await,
-        Err(SandboxStoreError::Conflict)
-    );
+    let next = current.clone();
     let mut erased = next.clone();
     erased.lifecycle.checkpoint_capture = None;
     erased.revision += 1;
@@ -182,95 +181,142 @@ async fn begin_and_resume_are_atomic_and_generic_writes_cannot_erase_debt() {
     resumed
         .require_checkpoint_writer_resume(HOLDER, fence(&claimed), LATER.into())
         .unwrap();
+    let mut writer = agent("agt_a", "conversation-a", 0);
+    writer.revision = 1;
+    store.create_agent(writer.clone()).await.unwrap();
+    let checkpoint = checkpoint(1, LATER);
+    let mut forged = resumed.clone();
+    forged
+        .lifecycle
+        .checkpoints
+        .publish(checkpoint.clone())
+        .unwrap();
+    let publication = SandboxCheckpointMutation {
+        guard: SandboxMutationGuard::capture(&claimed),
+        agents: vec![SandboxCheckpointAgentGuard::capture(&writer)],
+        nonblocking: false,
+        checkpoint,
+        sandbox: forged,
+        appended_at: LATER.into(),
+    };
+    assert!(store.publish_sandbox_checkpoint(publication).await.is_err());
+    assert_eq!(
+        store.get_sandbox(&claimed.id).await.unwrap(),
+        Some(claimed.clone())
+    );
+    assert_eq!(store.get_agent(&writer.id).await.unwrap(), Some(writer));
+
+    let resume = mutation(&claimed, resumed.clone());
     store
-        .commit_sandbox_lifecycle(mutation(&claimed, resumed.clone()))
+        .commit_sandbox_lifecycle(resume.clone())
         .await
         .unwrap();
-    assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(resumed));
+    assert_eq!(
+        store.commit_sandbox_lifecycle(resume).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_sandbox(&current.id).await.unwrap(),
+        Some(resumed.clone())
+    );
+    let mut settling = resumed.clone();
+    claim(&mut settling);
+    store
+        .commit_sandbox_lifecycle(mutation(&resumed, settling.clone()))
+        .await
+        .unwrap();
+    let mut settled = settling.clone();
+    settled
+        .complete_checkpoint_writer_resume(HOLDER, fence(&settling), LATER.into())
+        .unwrap();
+    store
+        .commit_sandbox_lifecycle(mutation(&settling, settled.clone()))
+        .await
+        .unwrap();
+    assert!(settled.lifecycle.checkpoint_capture.is_none());
+    assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(settled));
 }
 
 #[tokio::test]
-async fn begin_rejects_a_mismatched_conversation_log_tail_without_persisting_debt() {
+async fn online_capture_refuses_missing_log_evidence_and_leaves_no_debt() {
     let store = InMemorySandboxStore::default();
     let mut current = active();
     current.revision = 1;
     store.create_sandbox(current.clone()).await.unwrap();
     let mut writer = agent("agt_bad_tail", "capture-conversation", 1);
     writer.revision = 1;
+    let activity = SandboxAgentActivity::from_live_agent(&writer, None).unwrap();
+    assert!(activity.newest_log.is_none());
+    assert_eq!(
+        validate_checkpoint_capture_quiet(&current, &[activity], LATER),
+        Err(SandboxStoreError::Conflict)
+    );
     store.create_agent(writer).await.unwrap();
     let mut next = current.clone();
-    next.begin_checkpoint_capture(LATER.into()).unwrap();
-    assert_eq!(
-        store
-            .commit_sandbox_lifecycle(mutation(&current, next))
-            .await,
-        Err(SandboxStoreError::SequenceConflict)
-    );
-    assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(current));
-}
-
-#[tokio::test]
-async fn begin_rejects_busy_or_expired_writer_authority_and_blocks_child_claims() {
-    let store = InMemorySandboxStore::default();
-    let mut current = active();
-    current.revision = 1;
-    store.create_sandbox(current.clone()).await.unwrap();
-    let mut writer = agent("agt_capture", "capture-conversation", 0);
-    writer.revision = 1;
-    let startup = |at| {
-        ActiveOpLease::successor(
-            None,
-            "capture-startup".into(),
-            MajorOpKind::StartAgent,
-            HOLDER.into(),
-            i64::try_from(crate::seconds_from_rfc3339(at).unwrap()).unwrap() * 1000,
-        )
-        .unwrap()
-    };
-    writer.hydrate_operation_lease(Some(startup(NOW)));
-    assert!(validate_checkpoint_capture_work(&current, &[writer.clone()], &[]).is_err());
-    store.create_agent(writer.clone()).await.unwrap();
-    let mut next = current.clone();
-    next.begin_checkpoint_capture(LATER.into()).unwrap();
+    seed_historical_capture(&mut next, LATER);
     assert_eq!(
         store
             .commit_sandbox_lifecycle(mutation(&current, next))
             .await,
         Err(SandboxStoreError::Conflict)
     );
+    assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(current));
+}
+
+#[tokio::test]
+async fn historical_capture_debt_blocks_an_otherwise_claimable_child() {
+    let mut current = active();
+    current.revision = 1;
+    let mut writer = agent("agt_capture", "capture-conversation", 0);
+    writer.revision = 1;
+    writer.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "capture-startup".into(),
+        MajorOpKind::StartAgent,
+        HOLDER.into(),
+        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+    ));
+    assert!(
+        validate_checkpoint_capture_work(&current, std::slice::from_ref(&writer), &[]).is_err()
+    );
+
+    writer.status = AgentStatus::Stopping;
+    writer.requested_stop_reason = Some(AgentStopReason::Owner);
     writer.work = AgentWorkState::settled(NOW.into());
-    writer.conversation.last_seq = 1;
-    store
-        .append_agent_log(
-            &writer.id,
-            "2026-09-05T00:28:00Z".into(),
-            AgentLogKind::Created {
-                workspace_id: writer.workspace_id.clone(),
-                worktree_id: writer.worktree_id.clone(),
-            },
-        )
+    writer.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "capture-stop".into(),
+        MajorOpKind::StopAgent,
+        "unclaimed".into(),
+        i64::try_from(crate::seconds_from_rfc3339(LATER).unwrap()).unwrap() * 1000,
+    ));
+
+    let control = InMemorySandboxStore::default();
+    control.create_sandbox(current.clone()).await.unwrap();
+    control.create_agent(writer.clone()).await.unwrap();
+    let claimed = control
+        .claim_agent_work(&writer.id, HOLDER, LATER.into(), EXPIRES.into())
         .await
+        .unwrap()
         .unwrap();
-    writer.revision += 1;
-    store.save_agent(1, writer.clone()).await.unwrap();
-    let mut next = current.clone();
-    next.begin_checkpoint_capture(LATER.into()).unwrap();
-    store
-        .commit_sandbox_lifecycle(mutation(&current, next))
-        .await
-        .unwrap();
-    writer.hydrate_operation_lease(Some(startup(LATER)));
-    writer.revision += 1;
-    store.save_agent(2, writer.clone()).await.unwrap();
+    assert_eq!(claimed.operation_lease().unwrap().owner_member, HOLDER);
+
+    let store = InMemorySandboxStore::default();
+    seed_historical_capture(&mut current, LATER);
+    current.revision = 1;
+    store.create_sandbox(current.clone()).await.unwrap();
+    store.create_agent(writer.clone()).await.unwrap();
     assert!(store
         .claim_agent_work(&writer.id, HOLDER, LATER.into(), EXPIRES.into())
         .await
         .unwrap()
         .is_none());
+    assert_eq!(store.get_agent(&writer.id).await.unwrap(), Some(writer));
+    assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(current));
 }
 
 #[tokio::test]
-async fn begin_waits_for_pinned_profile_agents_before_fencing_a_ready_workspace() {
+async fn ready_workspace_keeps_its_pinned_profile_roster_and_refuses_online_capture() {
     let store = InMemorySandboxStore::default();
     let mut current = active();
     current.revision = 1;
@@ -280,9 +326,10 @@ async fn begin_waits_for_pinned_profile_agents_before_fencing_a_ready_workspace(
     child.origin = AgentOrigin::WorkspaceProfile { index: 0 };
     child.creation_key = crate::sandbox::agent::profile_agent_creation_key(&workspace.id, 0);
     store.create_sandbox(current.clone()).await.unwrap();
-    store.create_workspace(workspace).await.unwrap();
+    assert!(profile_agents_pending(&workspace, &[]));
+    store.create_workspace(workspace.clone()).await.unwrap();
     let mut next = current.clone();
-    next.begin_checkpoint_capture(LATER.into()).unwrap();
+    seed_historical_capture(&mut next, LATER);
     assert_eq!(
         store
             .commit_sandbox_lifecycle(mutation(&current, next.clone()))
@@ -306,10 +353,14 @@ async fn begin_waits_for_pinned_profile_agents_before_fencing_a_ready_workspace(
         )
         .await
         .unwrap();
-    store
-        .commit_sandbox_lifecycle(mutation(&current, next))
-        .await
-        .unwrap();
+    assert!(!profile_agents_pending(&workspace, &[child]));
+    assert_eq!(
+        store
+            .commit_sandbox_lifecycle(mutation(&current, next))
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(current));
 }
 
 #[test]
