@@ -12,15 +12,19 @@ mod backfill;
 mod capture_hold_release;
 mod convergence;
 mod debts;
+mod revive_drain;
 mod schema;
 #[cfg(test)]
 mod tests;
+
 mod wave_one;
 
 pub use debts::{debt_key, sandbox_shard_id, OUTBOX_DEBTS};
+pub use revive_drain::{require_revive_predecessor_evidence, revive_drain_index, ReviveDrainError};
 pub use schema::{agent_log_sequence_index, outbox_debt_indexes};
 
 pub const MIGRATION_ID: &str = "atomic-lifecycle-v2-convergence-safety";
+pub const REVIVE_DRAIN_BOOTSTRAP_ID: &str = "atomic-lifecycle-revive-drain-index-v1";
 pub const SERVICE: &str = "cma-agent-manager";
 const MIGRATOR_ROLE: &str = "cma_am_lifecycle_migrator";
 /// The older Agent Manager ledger uses a different receipt and lock format.
@@ -33,7 +37,11 @@ pub fn role(database: &str, apply: bool) -> Document {
         if apply { vec!["find", "insert", "update", "createCollection"] } else { vec!["find"] }},
     ];
     let collections = [
-        ("sandboxes", &["find"][..], &["update"][..]),
+        (
+            "sandboxes",
+            &["find", "listIndexes"][..],
+            &["update", "createIndex", "createCollection"][..],
+        ),
         ("workspaces", &["find"][..], &["update"][..]),
         ("agents", &["find"][..], &["update"][..]),
         ("agent_commands", &["find"][..], &["update"][..]),
@@ -67,6 +75,7 @@ pub async fn runner_with(db: &Database, additional: &[Manifest]) -> Result<Runne
         wave_one::MANIFEST,
         manifest(db).await?,
         wave_one::owner_index::manifest(db).await?,
+        revive_drain::bootstrap_manifest(db).await?,
     ];
     manifests.extend_from_slice(additional);
     Ok(Runner::new(db, LEDGER, SERVICE, &manifests))
@@ -103,6 +112,12 @@ pub async fn apply(
     release: Release<'_>,
 ) -> Result<serde_json::Value> {
     let manifest = registered_manifest(runner).await?;
+    if checksum != manifest.checksum() {
+        return Err("manifest checksum mismatch");
+    }
+    release.validate(runner.service)?;
+    revive_drain::bootstrap(runner, &release).await?;
+    revive_drain::enforce(&runner.db).await?;
     runner
         .apply(
             manifest,
@@ -111,6 +126,7 @@ pub async fn apply(
             || inspect(runner, manifest),
             || async {
                 let db = &runner.db;
+                revive_drain::enforce(db).await?;
                 schema::register(db).await?;
                 if runner.completed(wave_one::MANIFEST).await? {
                     wave_one::apply(db).await?;
@@ -124,6 +140,12 @@ pub async fn apply(
 
 pub async fn plan(runner: &Runner) -> Result<serde_json::Value> {
     let manifest = registered_manifest(runner).await?;
+    if !revive_drain::index_ready(&runner.db).await? {
+        let mut result = runner.plan(manifest, false).await?;
+        result["revive_drain_preflight"] = serde_json::json!("index_bootstrap_required");
+        return Ok(result);
+    }
+    revive_drain::enforce(&runner.db).await?;
     runner
         .plan(manifest, inspect(runner, manifest).await?)
         .await

@@ -57,7 +57,15 @@ fn sandbox(id: &str, status: &str, step: &str) -> Document {
 
 async fn runner(db: &Database) -> (Runner, Manifest) {
     let manifest = manifest(db).await.unwrap();
-    let runner = Runner::new(db, crate::tests::LEDGER, SERVICE, &[manifest]);
+    let runner = Runner::new(
+        db,
+        crate::tests::LEDGER,
+        SERVICE,
+        &[
+            manifest,
+            revive_drain::bootstrap_manifest(db).await.unwrap(),
+        ],
+    );
     runner.activate("fixture cutover").await.unwrap();
     (runner, manifest)
 }

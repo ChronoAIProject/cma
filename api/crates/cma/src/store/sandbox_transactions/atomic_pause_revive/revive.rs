@@ -214,9 +214,9 @@ impl MongoSandboxStore {
             })
             .map_err(ApplyError::Domain)?;
             let attachments = revive_attachment_fields(&mutation, attachments)?;
-            let predecessor: Option<ActiveOpLease> = row.get("op_revive_predecessor_operation")
-                .map(|value| bson::deserialize_from_bson(value.clone())).transpose()
-                .map_err(|error| corrupt(error.to_string()))?.flatten();
+            let predecessor: Option<ActiveOpLease> = bson::deserialize_from_bson(
+                row.get("op_revive_predecessor_operation").cloned().ok_or_else(conflict)?,
+            ).map_err(|error| corrupt(error.to_string()))?;
             let next = &mutation.sandbox;
             let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
             fields.insert("op_revive_receipt_sha256", receipt_sha256);
