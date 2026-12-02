@@ -87,13 +87,17 @@ it('retries the failed continuation explicitly and makes the next page selectabl
 
   await actor.click(screen.getByRole('button', { name: 'More Agents' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Select More Agents to try again.');
+  expect(screen.getByRole('button', { name: 'More Agents' })).toHaveFocus();
   expect(screen.getAllByRole('option')).toHaveLength(20);
   expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('agt_20');
   expect(fetchInventory).toHaveBeenCalledTimes(2);
 
   await actor.click(screen.getByRole('button', { name: 'More Agents' }));
   await screen.findByRole('option', { name: 'Agent 21' });
-  expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('agt_21');
+  const select = screen.getByRole('combobox', { name: 'Agent' });
+  expect(select).toHaveValue('agt_20');
+  expect(select).toHaveFocus();
+  expect(screen.getAllByRole('option')).toHaveLength(21);
   expect(screen.getByRole('button', { name: 'Download conversation' })).toBeEnabled();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(fetchInventory.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
@@ -101,6 +105,13 @@ it('retries the failed continuation explicitly and makes the next page selectabl
     [continuationPath, 'GET'],
     [continuationPath, 'GET'],
   ]);
+  await actor.click(screen.getByRole('button', { name: 'Download conversation' }));
+  expect(fetchInventory.mock.calls[3]?.[0]).toBe(
+    `${inventoryPath}/agents/agt_20/transcript?limit=32`,
+  );
+  await screen.findByRole('alert');
+  await actor.selectOptions(select, 'agt_21');
+  expect(select).toHaveValue('agt_21');
   expect(clickDownload).not.toHaveBeenCalled();
 });
 

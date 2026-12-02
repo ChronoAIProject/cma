@@ -160,6 +160,7 @@ test('LOCAL Account export keeps More Agents focused until the final page', asyn
   const dialog = page.getByRole('dialog', { name: 'Export account data' });
   const more = dialog.getByRole('button', { name: 'More Agents', exact: true });
   const agent = dialog.getByRole('combobox', { name: 'Agent', exact: true });
+  await agent.selectOption('agt_07');
   await more.press('Enter');
   await expect(more).toBeDisabled();
   await expect(more).toBeFocused();
@@ -169,7 +170,8 @@ test('LOCAL Account export keeps More Agents focused until the final page', asyn
   await expect(dialog.getByRole('alert')).toContainText('Select More Agents to try again');
   await expect(more).toBeFocused();
   await more.press('Enter');
-  await expect(agent).toHaveValue('agt_21');
+  await expect(agent.getByRole('option', { name: 'Last Agent' })).toHaveCount(1);
+  await expect(agent).toHaveValue('agt_07');
   await expectFocusAndNextTab(
     page,
     agent,
