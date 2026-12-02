@@ -10,6 +10,9 @@ use layer2_core::sandbox::{
 use layer2_core::WorkspaceId;
 use layer3_adapter::owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION};
 
+#[path = "phase_c_identity/inline_admission.rs"]
+mod inline_admission;
+
 const INLINE_ORIGIN: &str = "inline-create-fixture";
 
 #[derive(Clone, Copy, Debug)]
@@ -18,6 +21,7 @@ enum Occupancy {
     SameOrigin,
     SameOriginThenRemove,
     InvalidSeed(SeedChange),
+    HistoricalSlotZero,
     ForeignName,
     WrongOriginAtReservedId,
 }
@@ -46,6 +50,12 @@ async fn cold_phase_c_refuses_missing_or_blank_cold_seeds() {
     for change in [SeedChange::Missing, SeedChange::Blank] {
         exercise(Occupancy::InvalidSeed(change)).await;
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_phase_c_inline_admission_refuses_historical_wrong_id() {
+    exercise(Occupancy::HistoricalSlotZero).await;
 }
 
 #[tokio::test]
@@ -122,6 +132,14 @@ async fn exercise(occupancy: Occupancy) {
         return;
     }
 
+    if matches!(occupancy, Occupancy::HistoricalSlotZero) {
+        inline_admission::assert_historical_id_refused(
+            &store, &database, &ctx, profiles, &parent, &reference, profile,
+        )
+        .await;
+        database.drop().await.unwrap();
+        return;
+    }
     let mut early_agent = None;
     let incumbent = match occupancy {
         Occupancy::Empty => None,
@@ -178,7 +196,9 @@ async fn exercise(occupancy: Occupancy) {
             );
             Some(workspace)
         }
-        Occupancy::InvalidSeed(_) => unreachable!("invalid seed is checked before Bootstrap"),
+        Occupancy::InvalidSeed(_) | Occupancy::HistoricalSlotZero => {
+            unreachable!("admission refusals are checked before Bootstrap")
+        }
     };
 
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
@@ -330,7 +350,9 @@ async fn exercise(occupancy: Occupancy) {
                 "Phase C must classify {occupancy:?} as an identity conflict, got {result:?}"
             );
         }
-        Occupancy::InvalidSeed(_) => unreachable!("invalid seed is checked before Bootstrap"),
+        Occupancy::InvalidSeed(_) | Occupancy::HistoricalSlotZero => {
+            unreachable!("admission refusals are checked before Bootstrap")
+        }
     }
     database.drop().await.unwrap();
 }
