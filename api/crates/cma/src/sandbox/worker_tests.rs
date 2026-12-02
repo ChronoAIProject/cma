@@ -94,7 +94,8 @@ fn settle_fixture_sandbox_work(ready_at: String, sandbox: &mut Sandbox) {
 }
 
 fn runtime_image() -> String {
-    CodexSandboxSpec::default().deployment.image.uri
+    "registry.example/cma-runtime@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        .into()
 }
 
 #[derive(Clone, Default)]
