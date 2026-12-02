@@ -64,7 +64,9 @@ pub(crate) use worker::settle_connected_fixture;
 mod workspace;
 
 #[cfg(test)]
-pub(crate) use workspace::tests::fixture::creation_test_router;
+pub(crate) use workspace::tests::fixture::{
+    creation_test_router, reserve_phase_c_workspace_for_test,
+};
 
 #[path = "agent_lifecycle_admission.rs"]
 mod admission;
