@@ -106,7 +106,6 @@ export function Popover({
         isNonModal
         shouldCloseOnInteractOutside={(element) => !root.current?.contains(element)}
         placement={side === 'right' ? 'right top' : `${side} ${align}`}
-        shouldFlip={false}
         offset={4}
         containerPadding={12}
         className="popover-positioner"

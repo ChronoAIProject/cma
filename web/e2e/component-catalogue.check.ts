@@ -40,6 +40,57 @@ test('shared collection examples respond to keyboard and pointer input', async (
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`Popover stays usable near the viewport edge at ${width}px in ${theme}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/_dev/components?theme=${theme}`);
+      const trigger = page.getByRole('button', { name: 'Toggle popover', exact: true });
+      const card = page.getByRole('dialog', { name: 'Example popover' });
+      const done = card.getByRole('button', { name: 'Done', exact: true });
+      const positioner = page.locator('.popover-positioner').filter({ has: card });
+
+      const openAt = async (top: number) => {
+        await trigger.evaluate(async (element, offset) => {
+          element.focus({ preventScroll: true });
+          window.scrollBy({
+            top: element.getBoundingClientRect().top - offset,
+            behavior: 'instant',
+          });
+          // Let the document dispatch the scroll before opening a scroll-dismissable overlay.
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }, top);
+        await expect.poll(async () => Math.round((await trigger.boundingBox())?.y ?? -1)).toBe(top);
+        await page.keyboard.press('Enter');
+        await expect(done).toBeFocused();
+      };
+      const expectUsableCard = async (side: 'top' | 'bottom') => {
+        await expect(positioner).toHaveAttribute('data-placement', side);
+        await expect
+          .poll(async () =>
+            done.evaluate((element) => {
+              const bounds = element.getBoundingClientRect();
+              const x = bounds.left + bounds.width / 2;
+              return [bounds.top + 1, bounds.bottom - 1].every((y) =>
+                element.contains(document.elementFromPoint(x, y)),
+              );
+            }),
+          )
+          .toBe(true);
+      };
+
+      await openAt(18);
+      await expectUsableCard('bottom');
+      await page.setViewportSize({ width, height: 640 });
+      await expectUsableCard('bottom');
+      await page.keyboard.press('Escape');
+      await expect(card).toBeHidden();
+      await expect(trigger).toBeFocused();
+      await openAt(240);
+      await expectUsableCard('top');
+    });
+
     test(`Picker dismissal and styles at ${width}px in ${theme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.setViewportSize({ width, height: 900 });
