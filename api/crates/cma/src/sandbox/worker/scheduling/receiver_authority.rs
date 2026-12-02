@@ -87,8 +87,10 @@ tokio::task_local! {
 impl ReceiverScope {
     fn placement_deadline(&self) -> Option<Instant> {
         let view = self.routing.snapshot(Instant::now())?;
-        view.work_scope()
-            .filter(|scope| scope.accepts(&self.candidate))?;
+        view.work_scope().filter(|scope| {
+            scope.member_instance_id == self.claim.lease.owner_member
+                && scope.accepts(&self.candidate)
+        })?;
         Some(view.valid_until())
     }
 
