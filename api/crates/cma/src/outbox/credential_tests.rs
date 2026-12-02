@@ -52,6 +52,7 @@ fn retire(
             issuer: &issuer,
             grants: &Grants,
             exact_keys: None,
+            settlement: CredentialSettlement::Receipts,
         }
         .retire_credential(&SubjectId::new(OWNER), &target, key.as_ref(), &|| {
             custody.load(Ordering::SeqCst)
@@ -443,6 +444,7 @@ async fn d2_outbox_key_only_requires_exact_terminal_receipt() {
             issuer: &issuer,
             grants: &Grants,
             exact_keys: port,
+            settlement: CredentialSettlement::Receipts,
         }
         .retire_credential(&owner, target, Some(&key), &|| true)
         .await
