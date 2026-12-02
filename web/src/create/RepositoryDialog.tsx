@@ -97,7 +97,7 @@ export function RepositoryDialog({
             placeholder="Default branch"
             value={ref}
             aria-invalid={invalidRef}
-            aria-describedby={invalidRef ? `${id}-error` : `${id}-helper`}
+            aria-describedby={invalidRef ? `${id}-error ${id}-helper` : `${id}-helper`}
             onChange={(event) => setRef(event.target.value)}
           />
           {invalidRef ? (
@@ -107,7 +107,8 @@ export function RepositoryDialog({
           ) : null}
         </div>
         <p id={`${id}-helper`} className="repository-dialog__helper">
-          The requested ref is verified during preparation.
+          Leave blank to use the repository’s default branch. The requested ref is verified during
+          preparation.
         </p>
         <div className="repository-dialog__footer">
           <Button variant="outline" placement="repository-dialog__action" onClick={onClose}>

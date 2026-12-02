@@ -173,7 +173,11 @@ export function SandboxWorkspaces({
                               title={reason}
                               aria-label={`New agent in ${workspace.name}`}
                               onClick={() =>
-                                onAction({ kind: 'new_agent', workspaceId: workspace.id })
+                                onAction({
+                                  kind: 'new_agent',
+                                  workspaceId: workspace.id,
+                                  workspaceLabel: workspace.name || workspace.path,
+                                })
                               }
                             >
                               New agent here

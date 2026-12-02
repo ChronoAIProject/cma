@@ -155,7 +155,7 @@ class CIEventSelectionTests(unittest.TestCase):
         cd = selection.determine(self.root, push, 'push')
         selective = selection.determine_ci(self.root, pull, 'pull_request', repository)
         self.assertEqual(selective, dict(selection.determine(self.root, pull, 'pull_request'),
-                                         approval_contract=False, two_am_features=False))
+                                         approval_contract=False, two_am_features=False, pr_image_candidate='none'))
         self.assertFalse(selective['am'])
         self.assertEqual(cd['deployables'], ['cma-web'])
         self.assertFalse(cd['eg'])
@@ -169,6 +169,7 @@ class CIEventSelectionTests(unittest.TestCase):
                 self.assertEqual(result['deployables'], baseline['deployables'])
                 self.assertEqual(result['test_tracks'], dict(repo=True, am=True, eg=True, web=True))
                 self.assertTrue(result['approval_contract'])
+                self.assertEqual(result['pr_image_candidate'], 'none')
                 self.assertEqual(result['head'], head)
                 for track in ('am', 'eg'):
                     self.assertEqual(result[track + '_packages'], sorted(Workspace(metadata(self.root), self.root).owned[track] | SHARED))
@@ -183,6 +184,25 @@ class CIEventSelectionTests(unittest.TestCase):
         self.assertEqual(queued, selection.determine_ci(self.root, pull, 'pull_request', repository))
         self.assertFalse(queued['am'])
         self.assertEqual((queued['base'], queued['head']), (release_base, head))
+
+    def test_image_candidate_uses_the_verified_merge_checkout(self):
+        repository = 'example/repository'
+        base = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-qb', 'mongo-validation')
+        self.write('.github/scripts/mongo-contract-gate.py', '# Synthetic gate change\n')
+        head = self.commit()
+        self.git('checkout', '-q', 'develop')
+        self.git('merge', '--no-ff', '-qm', 'Synthetic PR merge', 'mongo-validation')
+        checkout = self.git('rev-parse', 'HEAD')
+        pull = {'number': 7, 'repository': {'full_name': repository}, 'pull_request': {
+            'base': {'ref': 'develop', 'sha': base, 'repo': {'full_name': repository}},
+            'head': {'ref': 'mongo-validation', 'sha': head, 'repo': {'full_name': repository}}}}
+        with patch.dict(os.environ, GITHUB_SHA=checkout):
+            selection.validate_ci_checkout(self.root, pull, 'pull_request')
+            result = selection.determine_ci(self.root, pull, 'pull_request', repository)
+        self.assertEqual(result['pr_image_candidate'], 'mongo-validation-only')
+        self.assertEqual(result['deployables'], [])
+        self.assertEqual(result['test_tracks'], dict(repo=True, am=True, eg=True, web=True))
 
     def test_two_manager_fixture_change_selects_the_agent_manager_images(self):
         base = self.git('rev-parse', 'HEAD')

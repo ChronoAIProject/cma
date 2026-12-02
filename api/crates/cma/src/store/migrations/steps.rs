@@ -2,9 +2,9 @@
 use super::{
     activity_audit_index, activity_indexes, activity_page_index, agent_log_active_proofs,
     agent_log_segments, agent_log_source_keys, agent_owner_index, binding_indexes,
-    collection_indexes, command_cohort_index, command_review_index, measured_batches,
-    measured_custody, measured_index, opening_index, runtime_switches, sandbox_usage_capture,
-    turn_policy_index, usage_projections, Result,
+    collection_indexes, command_cohort_index, command_review_index, legacy_answer_proofs,
+    measured_batches, measured_custody, measured_index, opening_index, runtime_switches,
+    sandbox_usage_capture, turn_policy_index, usage_projections, Result,
 };
 use mongodb::bson::{doc, Document};
 
@@ -22,6 +22,7 @@ pub(super) enum Step {
     AgentLogSegments,
     AgentLogSourceKeys,
     AgentLogActiveProofs,
+    LegacyAnswerProofs,
     BindingIndexes,
     CommandCohort,
     CommandReview,
@@ -35,8 +36,9 @@ pub(super) enum Step {
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 20] = [
+    pub(super) const ALL: [Self; 21] = [
         Self::AgentLogActiveProofs,
+        Self::LegacyAnswerProofs,
         Self::MeasuredIndex,
         Self::MeasuredBatches,
         Self::MeasuredCustody,
@@ -85,6 +87,7 @@ impl Step {
             Self::AgentLogSegments => agent_log_segments::ID,
             Self::AgentLogSourceKeys => agent_log_source_keys::ID,
             Self::AgentLogActiveProofs => agent_log_active_proofs::ID,
+            Self::LegacyAnswerProofs => legacy_answer_proofs::ID,
         }
     }
     pub(super) fn checksum(self) -> String {
@@ -109,6 +112,7 @@ impl Step {
             Self::AgentLogSegments => agent_log_segments::checksum(),
             Self::AgentLogSourceKeys => agent_log_source_keys::checksum(),
             Self::AgentLogActiveProofs => agent_log_active_proofs::checksum(),
+            Self::LegacyAnswerProofs => legacy_answer_proofs::checksum(),
         }
     }
     pub(super) fn manifest(self) -> String {
@@ -118,7 +122,10 @@ impl Step {
         match self {
             Self::StartupFloorIndexes => 5,
             Self::CommandCohort | Self::CommandReview => 1,
-            Self::MeasuredCustody | Self::MeasuredBatches | Self::AgentLogActiveProofs => 1,
+            Self::MeasuredCustody
+            | Self::MeasuredBatches
+            | Self::AgentLogActiveProofs
+            | Self::LegacyAnswerProofs => 1,
             Self::MeasuredIndex => 5,
             Self::UsageProjections => usage_projections::INDEX_COUNT,
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::schema::MAX_STEPS,
@@ -146,6 +153,7 @@ impl Step {
                 measured_index::BATCHES,
             ],
             Self::AgentLogActiveProofs => &[agent_log_active_proofs::COLLECTION],
+            Self::LegacyAnswerProofs => &[legacy_answer_proofs::COLLECTION],
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::COLLECTIONS,
             Self::PlatformRuntimeSwitches => crate::store::runtime_switches::schema::COLLECTIONS,
             Self::BindingIndexes => crate::store::bindings::schema::COLLECTIONS,
@@ -178,6 +186,7 @@ impl Step {
             | Self::MeasuredBatches
             | Self::MeasuredIndex
             | Self::AgentLogActiveProofs
+            | Self::LegacyAnswerProofs
             | Self::StartupFloorIndexes
             | Self::BindingIndexes => "created_indexes",
         }
@@ -203,6 +212,7 @@ impl Step {
             Self::MeasuredBatches => measured_batches::inspect(database).await,
             Self::MeasuredIndex => measured_index::inspect(database).await,
             Self::AgentLogActiveProofs => agent_log_active_proofs::inspect(database).await,
+            Self::LegacyAnswerProofs => legacy_answer_proofs::inspect(database).await,
             Self::SandboxUsageCapture | Self::PlatformRuntimeSwitches => {
                 Err("migration requires schema-unit inspection")
             }
@@ -262,6 +272,9 @@ impl Step {
             }
             Self::AgentLogActiveProofs if collection == agent_log_active_proofs::COLLECTION => {
                 agent_log_active_proofs::create(database, index).await
+            }
+            Self::LegacyAnswerProofs if collection == legacy_answer_proofs::COLLECTION => {
+                legacy_answer_proofs::create(database, index).await
             }
             Self::MeasuredCustody if collection == measured_custody::COLLECTION => {
                 measured_custody::create(database, index).await

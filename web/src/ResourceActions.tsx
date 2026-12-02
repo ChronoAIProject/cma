@@ -1,6 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { ResourceChange } from './agent/resourceChange';
 import { Presence } from './ui/Presence';
+import { Button } from './ui/Button';
 import type { CmaWebClient } from './api/client';
 import { CommandKeys } from './api/client';
 import type { TreeAction } from './shell/Tree';
@@ -51,13 +52,25 @@ export function useResourceActions(
     changed.current = onChanged;
   }, [onChanged]);
   const [deletion, setDeletion] = useState<
-    { request: DeletionRequest; restored: boolean; origin?: object } | undefined
+    | {
+        request: DeletionRequest;
+        restored: boolean;
+        origin?: object;
+        getReturnFocus?: () => HTMLElement | null;
+      }
+    | undefined
   >(() => {
     const request = restoreDeletion(viewerId);
     return request === undefined || request.accepted ? undefined : { request, restored: true };
   });
   const [deletionRequests, setDeletionRequests] = useState(() => restoreDeletions(viewerId));
   const notice = useDeletionNotice(viewerId, deletionRequests, noticeContext);
+  const queueOpener = useRef<HTMLElement | null>(null);
+  const openDeletionList = (event?: MouseEvent<HTMLButtonElement>) => {
+    const opener = event?.currentTarget ?? document.activeElement;
+    queueOpener.current = opener instanceof HTMLElement ? opener : null;
+    notice.openList();
+  };
   const settled =
     settlements?.client === client && settlements.viewerId === viewerId ? settlements.requests : [];
   const [deletionScope, setDeletionScope] = useState({ viewerId, settlements });
@@ -76,10 +89,11 @@ export function useResourceActions(
       reconcileDeletionRequests(current, restoreDeletions(viewerId), settled),
     );
   };
-  const reopenDeletion = (request: DeletionRequest) =>
+  const reopenDeletion = (request: DeletionRequest, getReturnFocus?: () => HTMLElement | null) =>
     setDeletion({
       request: restoreDeletions(viewerId).find((item) => item.key === request.key) ?? request,
       restored: true,
+      getReturnFocus,
     });
   const [stopping, setStopping] = useState<{ agentId: string; key: string }>();
   const [sandboxRequests, setSandboxRequests] = useState<readonly SandboxActionRequest[]>([]);
@@ -245,7 +259,7 @@ export function useResourceActions(
     <DeletionNotice
       requests={deletionRequests.filter((request) => request !== agentDeletion)}
       disabled={noticeDisabled}
-      onViewStatus={notice.openList}
+      onViewStatus={openDeletionList}
       onDismiss={notice.dismiss}
     />
   );
@@ -279,7 +293,12 @@ export function useResourceActions(
         ? () => reopenDeletion(agentDeletion)
         : retained === undefined
           ? undefined
-          : notice.openList,
+          : openDeletionList,
+    deletionStatusButton: retained ? (
+      <Button size="sm" disabled={noticeDisabled} onClick={openDeletionList}>
+        View deletion status
+      </Button>
+    ) : null,
     notice: (
       <>
         {history.notice ? (
@@ -302,8 +321,14 @@ export function useResourceActions(
             requests={deletionRequests}
             onClose={notice.closeList}
             onViewStatus={(request) => {
+              const opener = queueOpener.current;
+              const surface = opener?.closest<HTMLElement>('main[tabindex="-1"]');
               notice.closeList();
-              reopenDeletion(request);
+              reopenDeletion(request, () => {
+                if (opener?.isConnected && !opener.closest('[hidden], [inert], :disabled'))
+                  return opener;
+                return surface?.isConnected ? surface : null;
+              });
             }}
           />
         ) : null}
@@ -378,6 +403,7 @@ export function useResourceActions(
               }}
               onAccepted={() => setDeletion(undefined)}
               onAbandoned={(request) => keys.current.settle(JSON.stringify(request.action))}
+              getReturnFocus={deletion.getReturnFocus}
               onClose={() => {
                 setDeletion(undefined);
                 refreshDeletions();
