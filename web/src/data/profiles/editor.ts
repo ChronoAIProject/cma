@@ -54,7 +54,7 @@ export function useProfileEditor<Content>(
   );
   const runCommand = useCommand({
     send: (transaction: Transaction<Content>, options) => transaction.execute(options),
-    invalidate: [{ queryKey: [...scope.ownerKey, 'list'] }],
+    invalidate: [{ queryKey: scope.listKey }],
   });
   const profile = savedProfile ?? observation.value;
   const draft = editedDraft ?? (profile === undefined ? initial : draftOf(profile));
