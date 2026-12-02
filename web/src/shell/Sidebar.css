@@ -399,12 +399,16 @@
   align-items: center;
   gap: 4px;
 }
-.sidebar__account > :first-child {
+.sidebar__account > .profile,
+.sidebar__account > .sidebar__sign-in {
   flex: 1;
   min-width: 0;
 }
 .sidebar__settings {
   flex: none;
+}
+.sidebar__settings:empty {
+  display: none;
 }
 @media (pointer: coarse) {
   .sidebar__settings .sidebar__toggle {
