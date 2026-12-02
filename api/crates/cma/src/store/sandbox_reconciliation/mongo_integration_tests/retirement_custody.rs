@@ -112,10 +112,18 @@ async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
         let mut newer = before.clone();
         newer.revision += 1;
         newer.updated_at = OBSERVED.into();
-        store
-            .save_agent(before.revision, newer.clone())
-            .await
-            .unwrap();
+        let save_preimage = async |next| {
+            if segmented {
+                crate::store::agents::save::save_connection_recovery(&store, before, next).await
+            } else {
+                store.save_agent(before.revision, next).await
+            }
+        };
+        save_preimage(newer.clone()).await.unwrap();
+        assert_eq!(
+            store.get_agent(&before.id).await.unwrap(),
+            Some(newer.clone())
+        );
         let history = store.agent_log(&before.id, 0, 100).await.unwrap();
         let request = request(&parent);
         let result = store
@@ -127,10 +135,7 @@ async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
         assert_eq!(retired.revision, newer.revision + 1);
         let logs = store.agent_log(&before.id, 0, 100).await.unwrap();
         assert_eq!(&logs[..history.len()], history);
-        assert_eq!(
-            store.save_agent(before.revision, newer).await,
-            Err(SandboxStoreError::Conflict)
-        );
+        assert_eq!(save_preimage(newer).await, Err(SandboxStoreError::Conflict));
         assert_eq!(
             store
                 .seal_retirement_with_wake(&request, |_, _| {})
