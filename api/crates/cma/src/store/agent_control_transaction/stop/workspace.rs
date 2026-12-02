@@ -4,6 +4,7 @@ use super::*;
 use crate::store::agent_control_transaction::{delete, restart_publication::RecordedRestart};
 use crate::store::agent_log_integrity::TransactionLogError;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use futures_util::{future::BoxFuture, TryFutureExt as _};
 use layer2_core::sandbox::{
     lifecycle::OpExecPhase, store::AgentControlTarget, AgentStopReason, SandboxStatus,
     WorkspaceStatus,
@@ -12,15 +13,15 @@ use layer2_core::sandbox::{
 impl MongoSandboxStore {
     /// The caller must fence the Sandbox, Workspace lease and exact admitted
     /// victim set before staging any child control in this same scope.
-    pub(in crate::store) async fn stage_workspace_child_control(
-        &self,
-        scope: &mut TransactionScope<'_>,
+    pub(in crate::store) fn stage_workspace_child_control<'a>(
+        &'a self,
+        scope: &'a mut TransactionScope<'_>,
         request: ControlRequest,
-        workspace_lease: &ActiveOpLease,
-    ) -> Result<AgentControlResult, TransactionLogError> {
-        stage(self, scope, request, workspace_lease)
-            .await
-            .map_err(control_error)
+        workspace_lease: &'a ActiveOpLease,
+    ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>> {
+        // Box at the shared entry point so polling the cascade does not retain
+        // the child-control state machine while Mongo decodes its lineage.
+        Box::pin(stage(self, scope, request, workspace_lease).map_err(control_error))
     }
 }
 

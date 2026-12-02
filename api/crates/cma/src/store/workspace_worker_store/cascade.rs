@@ -223,9 +223,8 @@ pub(in crate::store) async fn stage_child_controls(
             }),
             _ => return Err(conflict()),
         };
-        // Child control owns a large transaction future and can decode a full
-        // Agent record while the Workspace admission transaction is on stack.
-        let result = Box::pin(store.stage_workspace_child_control(scope, request, lease))
+        let result = store
+            .stage_workspace_child_control(scope, request, lease)
             .await
             .map_err(|error| match error {
                 TransactionLogError::Domain(error) => ApplyError::Domain(error),
