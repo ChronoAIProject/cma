@@ -33,7 +33,9 @@ for (const source of ['header', 'task row'] as const) {
     const trigger =
       source === 'header'
         ? page.getByRole('button', { name: 'More Agent actions', exact: true })
-        : resourceRow(page, 'agent', boundary.agent.id);
+        : resourceRow(page, 'agent', boundary.agent.id).getByRole('button', {
+            name: /^Options for /,
+          });
     const menu = page.getByRole('menu');
     const remove = page.getByRole('menuitem', {
       name: source === 'header' ? /^Delete task\b/ : /^Delete\b/,
@@ -41,7 +43,7 @@ for (const source of ['header', 'task row'] as const) {
     // The header can draw before the exact Sandbox observation arrives.
     await expect(async () => {
       if (await menu.isVisible()) await page.keyboard.press('Escape');
-      await trigger.press(source === 'header' ? 'Enter' : 'Shift+F10');
+      await trigger.press('Enter');
       await expect(remove).toContainText(
         'Resume the Sandbox before deleting this Agent and its Worktree.',
         { timeout: 500 },
