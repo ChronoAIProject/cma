@@ -13,6 +13,7 @@ use crate::sandbox::{
     scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver},
     workspace_worker::DurableProfileWorkspaceProvisioner,
 };
+use crate::store::native_pool_admission::MongoNativePoolAdmission;
 use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
 use crate::store::{
     DefaultProfileSpec, MongoBindingCredentials, MongoProfileStore, MongoSandboxCredentialStore,
@@ -25,7 +26,7 @@ use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
     SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
 };
-use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeScope};
+use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy};
 use mongodb::bson::{doc, DateTime, Document};
 
 const MEMBER: &str = "fixture-member";
@@ -97,7 +98,8 @@ impl Fixture {
         let mut spec = CodexSandboxSpec::default();
         spec.deployment.image.uri.clone_from(&image);
         let backend = Arc::new(NativeProvider::new(
-            HomeVolumeScope::from_authority("binding-fixture", &[name]).unwrap(),
+            MongoNativePoolAdmission::for_sandbox_store(&store, "fixture", "fixture", DEPLOYMENT)
+                .unwrap(),
         ));
         let adapter: Arc<dyn SandboxAdapter> =
             Arc::new(CodexAdapter::new(backend.clone(), spec).with_home_volumes(backend.clone()));
