@@ -1,74 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { SkeletonRows } from '../ui/Skeleton';
 import { Input } from '../ui/Input';
 import { ServiceError, serviceRequest, type Denied, type Service } from './client';
-export interface Page<T> {
-  items: T[];
-  next_cursor: string | null;
-}
-export function usePage<T>(service: Service, path: string, denied: Denied) {
-  const [value, setValue] = useState<Page<T>>();
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(true);
-  const [revision, setRevision] = useState(0);
-  const [valueRevision, setValueRevision] = useState(0);
-  const [errorRevision, setErrorRevision] = useState(0);
-  const [cursor, setCursor] = useState('');
-  const refresh = useCallback(() => {
-    setBusy(true);
-    setCursor('');
-    setRevision((v) => v + 1);
-  }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    serviceRequest<Page<T>>(
-      service,
-      `${path}${cursor ? `${path.includes('?') ? '&' : '?'}after=${encodeURIComponent(cursor)}` : ''}`,
-      { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) },
-    )
-      .then((next) => {
-        if (!controller.signal.aborted) {
-          setValue((previous) =>
-            cursor ? { ...next, items: [...(previous?.items ?? []), ...next.items] } : next,
-          );
-          setError(undefined);
-          setValueRevision((previous) => previous + 1);
-        }
-      })
-      .catch((e: unknown) => {
-        if (!controller.signal.aborted) {
-          if (e instanceof ServiceError && [401, 403].includes(e.status)) {
-            setValue(undefined);
-            if ([401, 403].includes(e.status)) denied(e.status);
-          }
-          setError(e instanceof Error ? e.message : 'Service unavailable.');
-          setErrorRevision((previous) => previous + 1);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setBusy(false);
-      });
-    return () => controller.abort();
-  }, [service, path, cursor, revision, denied]);
-  return {
-    value,
-    error,
-    valueRevision,
-    errorRevision,
-    busy,
-    refresh,
-    firstPage: cursor === '',
-    more: () => {
-      if (value?.next_cursor) {
-        setBusy(true);
-        setCursor(value.next_cursor);
-      }
-    },
-  };
-}
+export type { Page } from '../data/services/catalogue';
+export { useServiceCatalogue as usePage } from '../data/services/catalogue';
 export function PageStatus({
   busy = false,
   error,
