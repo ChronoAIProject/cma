@@ -287,8 +287,7 @@ async fn run(changes: bool) {
     )
     .unwrap()
     .with_routed(Some(Arc::new(routed)))
-    .with_whatsapp_receipts(receipts)
-    .with_whatsapp_message_events(changes);
+    .with_whatsapp_receipts(receipts);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!(
         "http://{}/v1/whatsapp/{channel}",

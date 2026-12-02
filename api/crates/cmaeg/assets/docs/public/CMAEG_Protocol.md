@@ -438,19 +438,11 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED`
 - `CMAEG_NATIVE_TYPING_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_GROUPS_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_MEDIA_CONTROLS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_MESSAGE_EVENTS_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED`
 - `CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED`
 - `CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED`
 - `CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED`
@@ -4581,8 +4573,7 @@ and source authority. Confirmed messages retain durable receipts; unknown or
 partial delivery never automatically resends. See native Lark outbound media (maintainer guidance)
 for exact limits, remaining format gaps and official regional API evidence.
 
-Native WhatsApp private replies advertise a separate bounded subset only when
-`CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED=true`: `kinds: ["image", "file", "audio", "sticker", "video"]`,
+Native WhatsApp private replies advertise a separate bounded subset with `kinds: ["image", "file", "audio", "sticker", "video"]`,
 `mime_types: ["image/jpeg", "image/png", "application/pdf", "text/plain",
 "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -4755,11 +4746,11 @@ complete-reply gates, and neither of those gates enables text edit issuance.
 
 Native `whatsapp` source and source-request objects accept optional `group_ids`,
 at most 16 unique opaque Meta IDs. Absent/empty values preserve private behavior.
-New opt-ins require `CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED` and advertised
-`relay_authoring.native_whatsapp_groups_writes_enabled: true`. New group intake
-and sends independently require `CMAEG_NATIVE_WHATSAPP_GROUPS_ENABLED`. Current
-phone OBA status and existing group membership are verified read-only at authoring
-and before each effect. Exact retention/removal remains possible with writes off.
+An owner selects each existing group explicitly. Authoring discovery exposes
+`relay_authoring.native_whatsapp_groups_writes_enabled` when durable admission
+is available. The gateway verifies current phone OBA status and group membership
+at authoring and before each effect. An owner can retain or remove an existing
+selection without another provider lookup.
 
 Signed `messages[].group_id` becomes the group conversation; `messages[].from`
 remains the actor. Source allowlist and sender/chat/group admission rules all apply.
@@ -4771,7 +4762,7 @@ Ambiguous acceptance, receipt failure and partial delivery remain unknown withou
 automatic resend. See native groups (maintainer guidance) for current
 Meta eligibility, bounded membership proof and connected v25 acceptance limits.
 
-Group media requires the existing independent media gates. Discovery omits sticker
+Group media uses the same media budgets as private native replies. Discovery omits sticker
 and `image/webp`; the existing image/document/audio/video profiles and limits apply.
 Eligible group template discovery includes `whatsapp_templates: true` and optional
 `whatsapp_template_components: ["header", "body"]`; all button components refuse
@@ -4782,14 +4773,11 @@ unavailable.
 
 `OutboundMessage.whatsapp_template` is an optional typed object. It is accepted
 for a NyxID WhatsApp relay event when `CMAEG_WHATSAPP_TEMPLATES_ENABLED=true`,
-or for a verified private native WhatsApp event (or an opted-in group under its
-additional groups gate) under the independent
-`CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED=true` gate. The relay flag defaults to
-false; the native flag is a [graduated gate](#graduated-rollout-gates) and defaults to true.
-`readEventContext` then includes `capabilities.whatsapp_templates: true`; native
-discovery also requires exact current source custody and a matching sealed
-recipient. The capability is absent for other destinations and while the
-applicable gate is disabled. The template must already be approved in the destination
+for a verified private native WhatsApp event, or for a verified event in an
+explicitly configured native group. The relay flag defaults to false.
+`readEventContext` includes `capabilities.whatsapp_templates: true` when the
+destination supports templates. Native discovery requires exact current source
+custody and a matching sealed recipient. The template must already be approved in the destination
 WhatsApp Business account. Meta validates approval, the language variant and
 placeholder compatibility; the gateway does not create or approve templates.
 

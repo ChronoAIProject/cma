@@ -212,8 +212,7 @@ fn a_removed_consumer_is_answered_as_an_expired_reference() {
 
 #[test]
 fn native_whatsapp_media_discovery_is_independent_and_reports_exact_subset() {
-    assert!(NativeMediaCapabilities::native_whatsapp(false).is_none());
-    let capability = NativeMediaCapabilities::native_whatsapp(true).unwrap();
+    let capability = NativeMediaCapabilities::native_whatsapp();
     assert_eq!(
         capability.kinds,
         ["image", "file", "audio", "sticker", "video"]
@@ -273,7 +272,7 @@ fn native_whatsapp_template_discovery_requires_verified_private_destination_and_
         whatsapp::tests::{credentials, source},
     };
     use cmaeg_core::{activity::ConversationKind, channel::Secret, seal::ReplyAddress};
-    for defect in 0..11 {
+    for defect in [0, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
         let mut request = fixture::request(|_| {}, fixture::message("invoice please"));
         let channel = std::sync::Arc::make_mut(&mut request.channel);
         channel.definition.sources = vec![source()];
@@ -297,7 +296,7 @@ fn native_whatsapp_template_discovery_requires_verified_private_destination_and_
             message_id: "wamid.original".into(),
         };
         match defect {
-            0..=2 => {}
+            0 | 2 => {}
             3 => channel.definition.sources.clear(),
             4 => channel.definition.secrets.whatsapp = None,
             5 => {
@@ -324,7 +323,7 @@ fn native_whatsapp_template_discovery_requires_verified_private_destination_and_
             _ => unreachable!(),
         }
         assert_eq!(
-            native_whatsapp_templates(defect != 1, channel, &event, &request.activity, defect != 2),
+            native_whatsapp_templates(channel, &event, &request.activity, defect != 2),
             defect == 0,
             "{defect}"
         );
@@ -360,21 +359,12 @@ fn native_whatsapp_group_discovery_retains_exact_participant_and_supported_subse
         .payload;
     event.reply = ReplyAddress::WhatsappGroup(reply());
     assert!(native_whatsapp_templates(
-        true,
         channel,
         &event,
         &request.activity,
         true
     ));
     assert!(!native_whatsapp_templates(
-        false,
-        channel,
-        &event,
-        &request.activity,
-        true
-    ));
-    assert!(!native_whatsapp_templates(
-        true,
         channel,
         &event,
         &request.activity,
@@ -382,13 +372,12 @@ fn native_whatsapp_group_discovery_retains_exact_participant_and_supported_subse
     ));
     request.activity.actor.id = "447700900999".into();
     assert!(!native_whatsapp_templates(
-        true,
         channel,
         &event,
         &request.activity,
         true
     ));
-    let media = NativeMediaCapabilities::native_whatsapp_group(true).unwrap();
+    let media = NativeMediaCapabilities::native_whatsapp_group();
     assert_eq!(media.kinds, vec!["image", "file", "audio", "video"]);
     assert!(media.sticker.is_none());
     assert!(media.video.is_some());

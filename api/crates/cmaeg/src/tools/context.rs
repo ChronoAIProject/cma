@@ -274,17 +274,7 @@ pub(super) fn project(
                     ..
                 }
             ))
-            || native_whatsapp_templates(
-                state.native_whatsapp_templates_enabled
-                    && (!matches!(
-                        event.reply,
-                        cmaeg_core::seal::ReplyAddress::WhatsappGroup(_)
-                    ) || state.native_whatsapp_groups_enabled),
-                channel,
-                event,
-                &activity,
-                activity_verified,
-            ))
+            || native_whatsapp_templates(channel, event, &activity, activity_verified))
         .then_some(true),
         native_media: NativeMediaCapabilities::for_event(
             state,

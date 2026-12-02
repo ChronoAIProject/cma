@@ -48,11 +48,11 @@ pub(super) fn discord_history(
     )))
 }
 
-/// Return Forms storage readiness independently of issuance so recovery can run.
+/// Probe Forms storage independently of issuance so retained callbacks can recover.
 pub(super) async fn configure(
     config: &Config,
     state: &mut ManagementState,
-) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     state.thread_contract_writes_enabled = config.thread_contract_writes_enabled;
     state.relay_raw_verification_writes_enabled = config.relay_raw_verification_writes_enabled;
     state.managed_telegram_setup_enabled = config.managed_telegram_setup_enabled;
@@ -60,14 +60,8 @@ pub(super) async fn configure(
     state.native_lark = Some(std::sync::Arc::new(
         crate::native_lark::Client::production()?
     ));
-    let whatsapp_forms_ready = state.records.whatsapp_flows_ready().await;
-    state.native_whatsapp_forms_enabled =
-        config.native_whatsapp_forms_enabled && whatsapp_forms_ready;
-    state.native_whatsapp_flow_writes_enabled =
-        config.native_whatsapp_flow_writes_enabled && whatsapp_forms_ready;
-    state.native_whatsapp_message_events_enabled = config.native_whatsapp_message_events_enabled;
-    state.native_whatsapp_writes_enabled = config.native_whatsapp_writes_enabled;
-    state.native_whatsapp_groups_writes_enabled = config.native_whatsapp_groups_writes_enabled;
+    state.whatsapp_flows_ready = state.records.whatsapp_flows_ready().await;
+    state.native_whatsapp_forms_enabled = config.native_whatsapp_forms_enabled;
     state.native_whatsapp_admission_enabled = true;
     state.native_discord_writes_enabled = true;
     state.native_telegram_member_joins_enabled = config.native_telegram_member_joins_enabled;
@@ -103,7 +97,7 @@ pub(super) async fn configure(
     state.native_discord_forwards_enabled = config.native_discord.forwards_enabled;
     state.native_discord = crate::discord::selection::Selection::new(&config.native_discord);
     state.native_discord_admission_enabled = true;
-    Ok(whatsapp_forms_ready)
+    Ok(())
 }
 
 impl crate::delivery::relay_client::RelayClient {
@@ -113,8 +107,7 @@ impl crate::delivery::relay_client::RelayClient {
             .with_native_discord_voice(config.native_discord_voice_enabled)
             .with_native_telegram_albums(config.native_telegram_albums_enabled)
             .with_native_whatsapp_structured_replies(
-                config.native_whatsapp_structured_replies_enabled
-                    && config.native_whatsapp_writes_enabled,
+                config.native_whatsapp_structured_replies_enabled,
             )
             .with_native_telegram_structured_replies(
                 config.native_telegram_structured_replies_enabled,
@@ -132,11 +125,7 @@ impl crate::delivery::relay_client::RelayClient {
     }
 
     pub(super) fn with_native_whatsapp_config(self, config: &Config) -> Self {
-        self.with_native_whatsapp_outbound_media(config.native_whatsapp_outbound_media_enabled)
-            .with_native_whatsapp_templates(config.native_whatsapp_templates_enabled)
-            .with_native_whatsapp_interactions(config.native_whatsapp_interactions_enabled)
-            .with_native_whatsapp_media_controls(config.native_whatsapp_media_controls_enabled)
-            .with_native_whatsapp_groups(config.native_whatsapp_groups_enabled)
+        self.with_native_whatsapp_interactions(config.native_whatsapp_interactions_enabled)
     }
 }
 
@@ -167,7 +156,7 @@ pub(super) fn native_typing(
     Ok(Some(Arc::new(crate::tools::NativeTyping::new(
         crate::whatsapp::Client::production()?,
         crate::discord::DiscordRest::new()?,
-        state.native_whatsapp_admission_enabled && state.native_whatsapp_writes_enabled,
+        state.native_whatsapp_admission_enabled,
         state.native_discord_admission_enabled
             && state.native_discord_writes_enabled
             && config.native_discord.enabled,
@@ -183,8 +172,6 @@ impl crate::ingress::IngressState {
             .with_native_lark_intake(true)
             .with_native_lark_media(true)
             .with_native_lark_stickers(true)
-            .with_whatsapp_message_events(config.native_whatsapp_message_events_enabled)
             .with_whatsapp_media(config.native_whatsapp_media_enabled)
-            .with_whatsapp_groups(config.native_whatsapp_groups_enabled)
     }
 }

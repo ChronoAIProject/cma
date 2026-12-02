@@ -76,7 +76,7 @@ pub(crate) async fn serve(
     )?);
     state.telegram = Some(telegram.clone());
     state.media_enabled = config.media.enabled;
-    let whatsapp_forms_ready = source_settings::configure(&config, &mut state).await?;
+    source_settings::configure(&config, &mut state).await?;
     state.outbound_messages_writes_enabled = config.outbound_messages_writes_enabled;
     state.outbound_relay = Some(
         delivery::relay_client::RelayClient::new(
@@ -127,13 +127,10 @@ pub(crate) async fn serve(
         state.resolver.clone(),
         interactions.as_ref().clone(),
         whatsapp.clone(),
-        effect(
-            &registry::WHATSAPP_FORMS,
-            state.native_whatsapp_forms_enabled && state.native_whatsapp_admission_enabled,
-        ),
+        effect(&registry::WHATSAPP_FORMS, state.whatsapp_forms_available()),
         effect(
             &registry::WHATSAPP_FLOW_WRITES,
-            state.native_whatsapp_flow_writes_enabled && state.native_whatsapp_admission_enabled,
+            state.whatsapp_flows_ready && state.native_whatsapp_admission_enabled,
         ),
     ));
     let native_typing = source_settings::native_typing(&config, &state)?;
@@ -316,7 +313,6 @@ pub(crate) async fn serve(
         native_discord_media_card_sets_enabled: true,
         whatsapp_interactions_enabled: whatsapp_interactions,
         native_whatsapp_interactions_enabled: config.native_whatsapp_interactions_enabled,
-        native_whatsapp_media_controls_enabled: config.native_whatsapp_media_controls_enabled,
         consumer_interactions_enabled: consumer_interactions,
         native_media_enabled: native_media,
         native_lark_sticker_replies_enabled: true,
@@ -333,17 +329,13 @@ pub(crate) async fn serve(
             .native_telegram_structured_replies_enabled,
         native_whatsapp_structured_replies_enabled: effect(
             &registry::WHATSAPP_STRUCTURED_REPLIES,
-            config.native_whatsapp_structured_replies_enabled
-                && config.native_whatsapp_writes_enabled,
+            config.native_whatsapp_structured_replies_enabled,
         ),
         native_telegram_albums_enabled: config.native_telegram_albums_enabled,
-        native_whatsapp_outbound_media_enabled: config.native_whatsapp_outbound_media_enabled,
         whatsapp_reactions: Some(Arc::new(tools::WhatsappReactionsClient::new(
             crate::whatsapp::Client::production()?,
             config.native_whatsapp_reactions_enabled,
         ))),
-        native_whatsapp_templates_enabled: config.native_whatsapp_templates_enabled,
-        native_whatsapp_groups_enabled: config.native_whatsapp_groups_enabled,
         relay_text_edits_enabled: relay_text_edits,
         native_discord_edits_enabled: true,
         discord_effects_issuance_enabled: effect(&registry::DISCORD_EFFECTS_ISSUANCE, true),
@@ -389,7 +381,7 @@ pub(crate) async fn serve(
         ingress.clone(),
         state.readiness.clone(),
     );
-    let whatsapp_form_worker = whatsapp_forms_ready.then(|| {
+    let whatsapp_form_worker = state.whatsapp_flows_ready.then(|| {
         crate::whatsapp::forms::worker::Worker::start(
             ingress.clone(),
             whatsapp_forms.provisioner.clone(),

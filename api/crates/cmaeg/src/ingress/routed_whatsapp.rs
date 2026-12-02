@@ -186,16 +186,6 @@ impl IngressState {
             let existing = existing_plan.is_some();
             let body = match existing_plan {
                 None => {
-                    if matches!(
-                        verified.message.content,
-                        Content::Edit { .. } | Content::Revoke { .. }
-                    ) && !self.native_whatsapp_message_events_enabled
-                    {
-                        return refusal(422, "native_whatsapp_message_events_disabled");
-                    }
-                    if verified.message.group_id.is_some() && !self.native_whatsapp_groups_enabled {
-                        return refusal(422, "native_whatsapp_groups_disabled");
-                    }
                     if matches!(verified.message.content, Content::Media { .. })
                         && !(self.media_enabled && self.native_whatsapp_media_enabled)
                     {
