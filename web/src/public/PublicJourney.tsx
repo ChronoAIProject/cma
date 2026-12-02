@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../api-client/cancellation';
 import { useBootstrapRead } from '../data/bootstrapRead';
 import { LaunchSubjectUnverifiedError } from '@cma/client';
 import { Presence } from '../ui/Presence';
@@ -153,7 +154,7 @@ function Entry({
     async (selected: BrowserIntent) => {
       if (owner === undefined || !allowed) return;
       submission.current?.abort();
-      const controller = new AbortController();
+      const controller = createRequestCancellation();
       submission.current = controller;
       setPending({ owner, client, signal: controller.signal });
       setError(undefined);
