@@ -18,6 +18,8 @@ const workflow = readFileSync(
   "utf8",
 );
 const checks = "node --test ../.github/scripts/ui-contract-inventory.test.mjs";
+const fetchBase =
+  'git fetch --no-tags --depth=1 origin "$CMA_UI_CONTRACT_BASE"';
 const runner = "node scripts/ui-contracts/run-browser.mjs run";
 
 function verifyWorkflow(source, configs = browserConfigs()) {
@@ -27,11 +29,20 @@ function verifyWorkflow(source, configs = browserConfigs()) {
     (step) => step.run === checks,
     "UI contract inventory integrity",
   );
-  const integrity = job.steps.find((step) => step.run === checks);
+  const integrityIndex = job.steps.findIndex((step) => step.run === checks);
+  const integrity = job.steps[integrityIndex];
+  const fetch = job.steps[integrityIndex - 1];
   assert.equal(
     integrity.env?.CMA_UI_CONTRACT_BASE,
     "${{ github.event.pull_request.base.sha }}",
   );
+  assert.equal(fetch?.run, fetchBase);
+  assert.equal(fetch.if, "github.event.pull_request.base.sha != ''");
+  assert.equal(
+    fetch.env?.CMA_UI_CONTRACT_BASE,
+    integrity.env.CMA_UI_CONTRACT_BASE,
+  );
+  assert.equal(fetch["continue-on-error"], undefined);
   for (const location of [job, integrity]) {
     assert.equal(location.if, undefined);
     assert.equal(location["continue-on-error"], undefined);
@@ -75,6 +86,7 @@ test("rejects a removed or filtered workflow run and permissive failure", () => 
   ])
     assert.throws(() => verifyWorkflow(workflow.replace(command, replacement)));
   assert.throws(() => verifyWorkflow(workflow.replace(checks, "true")));
+  assert.throws(() => verifyWorkflow(workflow.replace(fetchBase, "true")));
   assert.throws(() =>
     verifyWorkflow(
       workflow.replace("github.event.pull_request.base.sha", "''"),
