@@ -15,6 +15,7 @@ pub(in crate::sandbox::store) struct StartupOpen {
     worktree_id: WorktreeId,
     worktree_path: String,
     worktree_branch: String,
+    resolved_skills: Option<Vec<crate::sandbox::ResolvedAgentSkill>>,
 }
 
 fn provenance(claim: &AgentStartupClaim) -> Option<(String, MutationProvenance)> {
@@ -56,6 +57,12 @@ impl StartupOpen {
         }) && self.worktree_id == claim.worktree.id
             && self.worktree_path == claim.worktree.path
             && targets_worktree(&self.payload, claim)
+    }
+
+    pub(in crate::sandbox::store::memory) fn resolved_skills(
+        &self,
+    ) -> Option<&[crate::sandbox::ResolvedAgentSkill]> {
+        self.resolved_skills.as_deref()
     }
 
     pub(in crate::sandbox::store::memory) fn home_identity(&self) -> &str {
@@ -175,6 +182,16 @@ impl InMemorySandboxStore {
         claim: &AgentStartupClaim,
         payload: &OpenAgentCompletePayload,
     ) -> Result<String, SandboxStoreError> {
+        self.pin_startup_open_with_skills(claim, payload, None)
+    }
+
+    /// Pin the Open together with the skill material resolved for it.
+    pub fn pin_startup_open_with_skills(
+        &self,
+        claim: &AgentStartupClaim,
+        payload: &OpenAgentCompletePayload,
+        resolved_skills: Option<&[crate::sandbox::ResolvedAgentSkill]>,
+    ) -> Result<String, SandboxStoreError> {
         let key = claim
             .lease
             .effect_keys(claim.agent.id.as_str())
@@ -193,7 +210,7 @@ impl InMemorySandboxStore {
         let digest = crate::profiles::content_digest(payload).map_err(invalid)?;
         let mut state = self.lock();
         let current = live_startup(&mut state, claim)?;
-        let pin = StartupOpen {
+        let mut pin = StartupOpen {
             payload: payload.clone(),
             digest: digest.clone(),
             operation_id: claim.lease.op_id.clone(),
@@ -202,10 +219,17 @@ impl InMemorySandboxStore {
             worktree_id: claim.worktree.id.clone(),
             worktree_path: claim.worktree.path.clone(),
             worktree_branch: claim.worktree.branch.clone(),
+            resolved_skills: resolved_skills.map(<[_]>::to_vec),
         };
         match &current.open {
-            Some(existing) if existing.as_ref() != &pin => return Err(SandboxStoreError::Conflict),
-            Some(_) => {}
+            Some(existing) => {
+                if pin.resolved_skills.is_none() {
+                    pin.resolved_skills.clone_from(&existing.resolved_skills);
+                }
+                if existing.as_ref() != &pin {
+                    return Err(SandboxStoreError::Conflict);
+                }
+            }
             None => current.open = Some(Arc::new(pin)),
         }
         Ok(digest)

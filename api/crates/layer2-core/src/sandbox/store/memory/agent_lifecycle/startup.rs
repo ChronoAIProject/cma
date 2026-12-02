@@ -279,6 +279,9 @@ pub(super) fn publish(
     {
         next.conversation.first_message = None;
     }
+    if let Some(skills) = pin.resolved_skills() {
+        next.work.resolved_skills = Some(skills.to_vec());
+    }
     next.conversation.conversation_id = Some(proof.conversation_id.clone());
     next.conversation.runtime_generation = Some(proof.runtime_generation);
     next.transition(AgentStatus::Ready, at.to_owned(), None)
