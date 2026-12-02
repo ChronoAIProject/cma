@@ -12,6 +12,7 @@ import {
 } from './mediaSources';
 import { CodeBlock, CodeStreamingContext } from './CodeBlock';
 import { remarkLinkSemicolon } from './remarkLinkSemicolon';
+import { isSandboxLocalHost } from './sandboxLocalHost';
 import { streamingCaret } from './streamingCaret';
 import './MessageContent.css';
 
@@ -52,6 +53,8 @@ const components: Components = {
         </a>
       );
     const safeHref = safeHttpUrl(href);
+    if (safeHref && isSandboxLocalHost(new URL(safeHref).hostname))
+      return <span>{children} (Sandbox-local address)</span>;
     const path = messageFilePath(href, access?.workingDirectory);
     if (href && (safeHref || (access && path)) && messageMediaType(safeHref ?? path ?? '')) {
       return <MessageMedia src={href} label={typeof children === 'string' ? children : 'Media'} />;
@@ -113,7 +116,9 @@ export const MessageContent = memo(function MessageContent({
                     streamingCaret,
                     (href: string) => {
                       const path = messageFilePath(href, access?.workingDirectory);
-                      const source = safeHttpUrl(href) ?? (access ? path : undefined);
+                      const remote = safeHttpUrl(href);
+                      if (remote && isSandboxLocalHost(new URL(remote).hostname)) return false;
+                      const source = remote ?? (access ? path : undefined);
                       return (
                         !inertResources && source !== undefined && Boolean(messageMediaType(source))
                       );

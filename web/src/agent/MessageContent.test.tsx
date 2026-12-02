@@ -31,6 +31,60 @@ it('renders GFM structure without activating unsafe links', () => {
   expect(screen.getByText('Unsafe')).toBeInTheDocument();
 });
 
+it.each([
+  'http://localhost:8080/',
+  'http://preview.LOCALHOST.:8080/',
+  'http://preview:8080/',
+  'http://preview.internal:8080/',
+  'http://preview.local:8080/',
+  'http://127.1:8080/',
+  'http://0.0.0.0:8080/',
+  'http://10.0.0.1:8080/',
+  'http://100.64.0.1:8080/',
+  'http://172.31.0.1:8080/',
+  'http://192.168.1.1:8080/',
+  'http://169.254.1.1:8080/',
+])('renders a Sandbox-local destination as plain text (%s)', (url) => {
+  render(
+    <MessageContent
+      content={`[Preview the page](${url}) · [Report](https://example.test/report)`}
+    />,
+  );
+
+  expect(screen.queryByRole('link', { name: 'Preview the page' })).not.toBeInTheDocument();
+  expect(screen.getByText('Preview the page (Sandbox-local address)')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Report' })).toHaveAttribute(
+    'href',
+    'https://example.test/report',
+  );
+});
+
+it('keeps a bare Sandbox-local URL visible without making it clickable', () => {
+  const url = 'http://localhost:8080/index.html';
+  render(<MessageContent content={`Preview at ${url}`} />);
+
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  expect(screen.getByText(`${url} (Sandbox-local address)`)).toBeVisible();
+});
+
+it('renders a Sandbox-local media link as text with a streaming caret', () => {
+  const { container } = render(
+    <MessageContent content="[Clip](http://localhost:8080/clip.mp4)" streaming />,
+  );
+
+  expect(screen.getByText('Clip (Sandbox-local address)')).toBeVisible();
+  expect(container.querySelector('a, video')).toBeNull();
+  expect(container.querySelector('[data-streaming-caret]')).toBeInTheDocument();
+});
+
+it.each(['https://localhost.example.test/', 'http://192.0.2.1/'])(
+  'keeps ordinary browser destinations clickable (%s)',
+  (url) => {
+    render(<MessageContent content={`[Reference](${url})`} />);
+    expect(screen.getByRole('link', { name: 'Reference' })).toHaveAttribute('href', url);
+  },
+);
+
 it('keeps native command placeholders visible while streaming and after completion', () => {
   const { container, rerender } = render(
     <MessageContent content="Use /goal <objective> to set a goal." streaming />,
