@@ -1,5 +1,5 @@
 mod agents;
-use agents::{validate_agent_change, validate_checkpoint_agents};
+use agents::validate_agent_change;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -247,66 +247,20 @@ pub fn validate_checkpoint_mutation(
     mutation: &SandboxCheckpointMutation,
 ) -> Result<(), SandboxStoreError> {
     validate_guard(current, &mutation.guard)?;
+    if !mutation.nonblocking || !agents.is_empty() || !mutation.agents.is_empty() {
+        return Err(SandboxStoreError::Conflict);
+    }
     validate_next_sandbox(current, &mutation.sandbox, &mutation.appended_at)?;
     mutation
         .checkpoint
         .validate()
         .map_err(|_| invalid("checkpoint reference is invalid"))?;
-    let advanced = if mutation.nonblocking {
-        if !agents.is_empty() || !mutation.agents.is_empty() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        checkpoint_sandbox_advanced(
-            current,
-            &mutation.sandbox,
-            &mutation.checkpoint,
-            &mutation.appended_at,
-        )
-    } else {
-        let capture = current
-            .lifecycle
-            .checkpoint_capture
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let custody = capture
-            .work
-            .lease
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let live = agents.iter().filter(|(agent, _)| agent.status.is_live());
-        let expected = live
-            .clone()
-            .map(|(agent, _)| SandboxCheckpointAgentGuard::capture(agent))
-            .collect::<BTreeSet<_>>();
-        let supplied = mutation.agents.iter().cloned().collect::<BTreeSet<_>>();
-        if live.count() != expected.len()
-            || supplied.len() != mutation.agents.len()
-            || supplied != expected
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if agents.iter().any(|(agent, last_seq)| {
-            agent.status.is_live() && agent.conversation.last_seq != *last_seq
-        }) {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-        let rows = agents
-            .iter()
-            .map(|(agent, _)| agent.clone())
-            .collect::<Vec<_>>();
-        validate_checkpoint_agents(current, &rows, &mutation.checkpoint)?;
-        let mut expected = current.clone();
-        expected
-            .publish_captured_checkpoint(
-                mutation.checkpoint.clone(),
-                &custody.holder,
-                custody.fence,
-                mutation.appended_at.clone(),
-            )
-            .is_ok()
-            && expected == mutation.sandbox
-    };
-    if !advanced {
+    if !checkpoint_sandbox_advanced(
+        current,
+        &mutation.sandbox,
+        &mutation.checkpoint,
+        &mutation.appended_at,
+    ) {
         return Err(invalid(
             "checkpoint publication changed unrelated sandbox state",
         ));
