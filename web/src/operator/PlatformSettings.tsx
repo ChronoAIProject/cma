@@ -29,6 +29,7 @@ import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spen
 import { SettingCard, SettingsOverview } from './SettingCard';
 import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
+import { SettingsDraftGuard } from './SettingsDraftGuard';
 import { AutoPauseControls } from './AutoPauseControls';
 import { spendAvailability, type SpendAvailability } from './spendAvailability';
 
@@ -301,6 +302,7 @@ function SettingsEditor({
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasSpendFieldAlert =
     hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
+  const hasUnconfirmedSave = (busy && !refreshing) || needsReview === 'write';
   if (!authority.ready) return null;
   return (
     <Form
@@ -310,6 +312,14 @@ function SettingsEditor({
         void form.handleSubmit(save, () => setValidationAttempt((value) => value + 1))(event);
       }}
     >
+      <SettingsDraftGuard
+        protectedChanges={isDirty || hasUnconfirmedSave}
+        unconfirmed={hasUnconfirmedSave}
+        discard={() => {
+          form.reset({ settings: base });
+          setNeedsReview(undefined);
+        }}
+      />
       <p className="operator-notice">Revision {displayed.revision}</p>
       <SettingsOverview inventory={inventory} />
       <FailureNotice failure={failure} />
