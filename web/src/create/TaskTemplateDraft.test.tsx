@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { unavailableClient, type CmaWebClient } from '../api/client';
 import { taskExperience } from '../test/taskExperience';
@@ -88,7 +89,9 @@ it('moves focus into the replacement template and announces the switch', async (
   await waitFor(() => expect(screen.queryByText('Checking task creation…')).toBeNull());
   click('Research a topic');
   await waitFor(() => expect(screen.getByLabelText('Topic')).toHaveFocus());
-  click('Write a document');
+  const actor = userEvent.setup();
+  await actor.click(screen.getByRole('button', { name: 'Templates' }));
+  await actor.click(screen.getByRole('menuitem', { name: 'Write a document' }));
   await waitFor(() => expect(screen.getByLabelText('Document type')).toHaveFocus());
   expect(screen.getByText('Template changed to Write a document.')).toHaveAttribute(
     'aria-live',

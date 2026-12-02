@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { Console } from '../Console';
@@ -74,6 +74,7 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
       </CmaClientProvider>
     </AuthContextProvider>,
   );
+  await act(async () => vi.dynamicImportSettled());
   fireEvent.click(
     await within(await screen.findByRole('region', { name: 'Channel workspace' })).findByRole(
       'button',
@@ -89,12 +90,14 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
   const reads = gatewayReads().length;
   expect(motion.records.filter((record) => record.element === surface)).toHaveLength(1);
   chooseService('Agent Manager');
+  const confirmation = await screen.findByRole('dialog', { name: 'Leave without saving?' });
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Leave without saving' }));
   await screen.findByRole('heading', { name: 'Welcome to CMA' });
   expect(field).not.toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: /^Service: / }));
   expect(screen.queryByRole('menuitemradio', { name: /^Image Manager/ })).not.toBeInTheDocument();
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-  chooseService('Event Gateway');
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Event Gateway' }));
+  await waitFor(() => expect(field).toBeVisible());
   expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(field);
   expect(field).toHaveValue(draft);
   expect(motion.records.filter((record) => record.element === surface)).toHaveLength(2);

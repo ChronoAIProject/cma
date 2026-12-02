@@ -11,6 +11,9 @@ import { SandboxPage } from './SandboxPage';
 import { SandboxRecoveryNotice } from './SandboxRecoveryNotice';
 import { Tree } from '../shell/Tree';
 
+// Runtime presentation is tested after the connection gate has released the page.
+vi.mock('../connections/ConnectionWizard', () => ({ ConnectionWizard: () => null }));
+
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();

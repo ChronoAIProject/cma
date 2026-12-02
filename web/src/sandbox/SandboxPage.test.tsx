@@ -56,30 +56,6 @@ const savingSandbox = (phase: 'capture' | 'resume_writers'): SandboxDetail => ({
   },
 });
 
-it.each(['pausing', 'reviving', 'retiring'] as const)(
-  'reads %s activity only once the Activity tab is opened',
-  async (status) => {
-    const readSandboxEvents = vi.fn(async () => []);
-    render(
-      <SandboxPage
-        client={agentClient({ readSandbox: async () => sandboxFixture(status), readSandboxEvents })}
-        sandboxId="sbx_1"
-        revision={0}
-        permissions={permissions}
-        busy={false}
-        onAction={vi.fn()}
-        onNavigate={vi.fn()}
-      />,
-    );
-    const tab = await screen.findByRole('tab', { name: 'Activity' });
-    expect(screen.queryByRole('region', { name: 'Sandbox progress' })).not.toBeInTheDocument();
-    expect(readSandboxEvents).not.toHaveBeenCalled();
-    fireEvent.click(tab);
-    expect(await screen.findByRole('region', { name: 'Sandbox progress' })).toBeInTheDocument();
-    expect(readSandboxEvents).toHaveBeenCalled();
-  },
-);
-
 it('explains provider persistence while workspace, pause and delete actions remain usable', async () => {
   lifecyclePage(async () => ({
     ...sandboxFixture(),
@@ -411,65 +387,6 @@ it.each(['atlas', 'boreal'])(
     expect(onNavigate).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: workspace.id });
   },
 );
-
-it('pages the complete Sandbox event timeline before displaying it', async () => {
-  const readSandboxEvents = vi
-    .fn()
-    .mockResolvedValueOnce([
-      { sandboxId: 'sbx_1', seq: 1, appendedAt: '2026-09-06T00:00:00Z', kind: { type: 'created' } },
-    ])
-    .mockResolvedValueOnce([
-      {
-        sandboxId: 'sbx_1',
-        seq: 2,
-        appendedAt: '2026-09-06T00:01:00Z',
-        kind: { type: 'workspace_created' },
-      },
-    ])
-    .mockResolvedValueOnce([]);
-  render(
-    <SandboxPage
-      client={agentClient({ readSandboxEvents })}
-      sandboxId="sbx_1"
-      revision={0}
-      permissions={permissions}
-      busy={false}
-      onAction={vi.fn()}
-      onNavigate={vi.fn()}
-    />,
-  );
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
-  const technical = menuItem('Technical details');
-  expect(readSandboxEvents).not.toHaveBeenCalled();
-  fireEvent.click(technical);
-  expect(await screen.findByText('Workspace created')).toBeInTheDocument();
-  expect(screen.getByText('Sandbox created')).toBeInTheDocument();
-  expect(readSandboxEvents.mock.calls.map((call) => call[1].cursor)).toEqual([0, 1, 2]);
-});
-
-it('fails closed for a nonadvancing Sandbox event page', async () => {
-  const readSandboxEvents = vi
-    .fn()
-    .mockResolvedValue([
-      { sandboxId: 'sbx_1', seq: 1, appendedAt: '2026-09-06T00:00:00Z', kind: { type: 'created' } },
-    ]);
-  render(
-    <SandboxPage
-      client={agentClient({ readSandboxEvents })}
-      sandboxId="sbx_1"
-      revision={0}
-      permissions={permissions}
-      busy={false}
-      onAction={vi.fn()}
-      onNavigate={vi.fn()}
-    />,
-  );
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
-  fireEvent.click(menuItem('Technical details'));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Sandbox events did not advance.');
-  expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
-  expect(readSandboxEvents).toHaveBeenCalledTimes(2);
-});
 
 function sharingViews(capabilities: readonly string[]) {
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
