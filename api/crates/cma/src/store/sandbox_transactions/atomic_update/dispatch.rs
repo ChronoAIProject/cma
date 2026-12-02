@@ -106,6 +106,9 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
+        if !dispatch_phase_matches(ctx.lease.phase, &row) {
+            return Ok(None);
+        }
         let target = read_target(&row, ctx)?;
         let sandbox = read_sandbox(&row)?;
         let rollback = read_rollback(&row, &target).map_err(store_error)?;
@@ -133,7 +136,8 @@ impl MongoSandboxStore {
             Some(&permit),
         )
         .map_err(store_error)?;
-        validate_receiver(ctx, &sandbox, &target, generation, &dispatch).map_err(store_error)?;
+        validate_dispatch(ctx, &row, &sandbox, &target, generation, &dispatch)
+            .map_err(store_error)?;
         Ok(Some(dispatch))
     }
 
@@ -171,10 +175,15 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
+        if !dispatch_phase_matches(ctx.lease.phase, &row) {
+            return Ok(None);
+        }
         let target = read_target(&row, ctx)?;
         let rollback = read_rollback(&row, &target).map_err(store_error)?;
         if ctx.lease.phase == OpExecPhase::FencingRollback
-            && rollback.is_none()
+            && rollback
+                .as_ref()
+                .is_none_or(|leg| leg.target_finality.closed_launch.is_none())
             && (row.contains_key(ImageUpdateEffect::StartTarget.field())
                 || row.contains_key(TARGET_DISPATCH))
         {
@@ -331,6 +340,9 @@ impl MongoSandboxStore {
         else {
             return Ok(Confirmed::Superseded);
         };
+        if !dispatch_phase_matches(ctx.lease.phase, &row) {
+            return Ok(Confirmed::Superseded);
+        }
         let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
         let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
         let (field, generation, deadline) = match ctx.lease.phase {
@@ -342,7 +354,7 @@ impl MongoSandboxStore {
                 (ANCHOR_DISPATCH, leg.generation, leg.deadline_at_ms)
             }
         };
-        validate_receiver(ctx, &sandbox, &target, generation, dispatch)?;
+        validate_dispatch(ctx, &row, &sandbox, &target, generation, dispatch)?;
         let within_deadline = doc! {"$expr": {"$lt": [{"$toLong": "$$NOW"}, deadline]}};
         let predicate = doc! {"$and": [predicate, within_deadline]};
         if let Some(stored) = read_batch_dispatch(&row, field)? {
@@ -381,6 +393,42 @@ impl MongoSandboxStore {
             TransitionOutcome::Superseded => Confirmed::Superseded,
         })
     }
+}
+
+fn dispatch_phase_matches(phase: OpExecPhase, row: &bson::Document) -> bool {
+    phase == OpExecPhase::FencingRollback
+        || ![
+            "op_rollback_cause",
+            "op_image_update_rollback",
+            ANCHOR_DISPATCH,
+            ImageUpdateEffect::SuspendRollbackSource.field(),
+            ImageUpdateEffect::SuspendTarget.field(),
+            ImageUpdateEffect::StartAnchor.field(),
+            ImageUpdateEffect::SuspendAnchor.field(),
+        ]
+        .into_iter()
+        .any(|field| row.contains_key(field))
+}
+
+fn validate_dispatch(
+    ctx: &OperationContext,
+    row: &bson::Document,
+    sandbox: &Sandbox,
+    target: &ImageUpdateTarget,
+    generation: u64,
+    dispatch: &ImageUpdateBatchDispatch,
+) -> Result<(), ApplyError> {
+    validate_receiver(ctx, sandbox, target, generation, dispatch)?;
+    if ctx.lease.phase != OpExecPhase::FencingRollback {
+        return Ok(());
+    }
+    if let Some(predecessor) = read_batch_dispatch(row, TARGET_DISPATCH)? {
+        validate_receiver(ctx, sandbox, target, target.generation, &predecessor)?;
+        if predecessor.receiver.boot_id == dispatch.receiver.boot_id {
+            return Err(conflict());
+        }
+    }
+    Ok(())
 }
 
 fn validate_receiver(
