@@ -56,7 +56,9 @@ pub(super) fn admit(
     if busy {
         return Err(SandboxStoreError::Conflict);
     }
-    let application = apply_custom_runtime_migration(&current, &agents, &admission)?;
+    let application = apply_custom_runtime_migration(&current, &agents, &admission, |kind| {
+        super::super::lifecycle_command::memory_lifecycle_lease_at(&current, kind, now_ms)
+    })?;
     super::maintenance::persist_application(&mut state, application, admission.basis.admitted_at)?;
     state
         .sandboxes
