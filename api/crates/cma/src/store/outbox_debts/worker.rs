@@ -12,6 +12,8 @@ use mongodb::options::ReturnDocument;
 
 mod candidate;
 mod custody;
+// The operator resume writer has no Wave 2 production surface yet.
+#[cfg(test)]
 mod hold;
 
 use candidate::candidate;
