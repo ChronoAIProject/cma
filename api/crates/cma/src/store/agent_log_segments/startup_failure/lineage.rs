@@ -124,9 +124,10 @@ async fn apply(
     if !same_startup_parent_identity(&hierarchy, claim) || hierarchy.worktree != claim.worktree {
         return Ok(false);
     }
-    if hierarchy.workspace.owner == claim.agent.owner
-        && hierarchy.workspace.resolved_commit == claim.workspace.resolved_commit
-    {
+    let worktree_base = hierarchy.worktree.base_commit.as_str();
+    let compatible_commit = worktree_base.is_empty()
+        || hierarchy.workspace.resolved_commit.as_deref() == Some(worktree_base);
+    if hierarchy.workspace.owner == claim.agent.owner && compatible_commit {
         return refusal(rejection.is_some());
     }
     let observed = RejectedParents {
