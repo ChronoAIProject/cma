@@ -412,20 +412,25 @@ async fn paused_workspace_create_scenario() {
         [(_, HostedMutation::RestoreAndReopen(_))]
     ));
     for _ in 0..8 {
-        if fixture
+        let pending = fixture
             .store
             .get_workspace(&workspace.id)
             .await
             .unwrap()
-            .unwrap()
-            .status
-            == WorkspaceStatus::Ready
-        {
+            .unwrap();
+        if pending.status == WorkspaceStatus::Ready {
             break;
         }
+        let lease_due = pending
+            .operation_lease()
+            .map_or(SystemTime::UNIX_EPOCH, |lease| {
+                SystemTime::UNIX_EPOCH
+                    + Duration::from_millis(u64::try_from(lease.lease_until_ms).unwrap())
+            });
+        let due = stamp_time(&pending.work.ready_at).max(lease_due);
+        tokio::time::sleep(due.duration_since(SystemTime::now()).unwrap_or_default()).await;
         let prepare_at = SystemTime::now();
         worker.run_one(&workspace.id, prepare_at).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(
         fixture
