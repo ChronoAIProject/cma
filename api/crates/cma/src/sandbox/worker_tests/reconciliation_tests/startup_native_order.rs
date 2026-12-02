@@ -145,7 +145,13 @@ impl<S: SandboxStore + ReconciliationStore + 'static> NativeStartup<S> {
         open_store: impl AsyncFnOnce(SandboxId, Arc<Control>) -> S,
     ) -> Self {
         let (mut active, now, sandbox_policy) = seed;
-        let native = fixture::NativeFixture::with_fs_group_policy(&mut active, policy).await;
+        // The provider setup future owns the Kubernetes request state. Keep it
+        // off the default test thread stack while the Mongo setup is pending.
+        let native = Box::pin(fixture::NativeFixture::with_fs_group_policy(
+            &mut active,
+            policy,
+        ))
+        .await;
         active.revision = 1;
         if record_boot {
             active.runtime.as_mut().unwrap().boot_id = None;
@@ -326,14 +332,14 @@ impl FencedNativeStartup {
             boot_id: None,
             bound_at: at,
         });
-        Self::prepare(
+        Box::pin(Self::prepare(
             (sandbox, now, harness.policy),
             record_boot,
             refuse_status,
             None,
             released_image,
             ObservedMongoStore::open,
-        )
+        ))
         .await
     }
 
