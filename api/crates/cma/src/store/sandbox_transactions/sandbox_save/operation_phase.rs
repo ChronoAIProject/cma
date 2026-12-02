@@ -9,7 +9,8 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
 };
 use futures_util::future::BoxFuture;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, Document};
 use mongodb::{ClientSession, Collection};
 
@@ -26,7 +27,25 @@ enum PhaseWrite<T> {
     Unknown {
         session: Box<ClientSession>,
         error: mongodb::error::Error,
+        applied: T,
     },
+}
+
+struct RollbackMarker {
+    cause: RollbackCause,
+    failure: Option<bson::Bson>,
+}
+
+impl RollbackMarker {
+    fn qualify(self, phase: Document) -> Result<Document, SandboxStoreError> {
+        let Some(failure) = self.failure else {
+            return Ok(phase);
+        };
+        Ok(doc! {"$and": [phase, {"$expr": {"$and": [
+            {"$eq": ["$op_rollback_cause", {"$literal": value(&self.cause)?}]},
+            {"$eq": ["$record.lifecycle.runtime_update.request.failure", {"$literal": failure}]},
+        ]}}]})
+    }
 }
 
 fn domain_error(error: ApplyError) -> SandboxStoreError {
@@ -132,7 +151,7 @@ impl MongoSandboxPhases<'_> {
         ctx: &OperationContext,
         session: &mut ClientSession,
         cause: Option<RollbackCause>,
-    ) -> Result<Confirmed<RollbackCause>, ApplyError> {
+    ) -> Result<Confirmed<RollbackMarker>, ApplyError> {
         let collection: &Collection<Document> = &self.store.sandboxes;
         match check_fence(collection, session, ctx.resource_id(), ctx.lease.op_fence)
             .await
@@ -146,14 +165,26 @@ impl MongoSandboxPhases<'_> {
             .filters(ctx, OpExecPhase::FencingRollback, true)
             .map_err(ApplyError::Domain)?;
         if let Some(row) = collection
-            .find_one(rollback)
+            .find_one(rollback.clone())
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?
         {
-            return Ok(Confirmed::Replayed(
-                Self::cause(&row).map_err(ApplyError::Domain)?,
-            ));
+            let persisted_cause = Self::cause(&row).map_err(ApplyError::Domain)?;
+            let next = if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage {
+                super::super::atomic_update::prepare_rollback_marker(&row, ctx, persisted_cause)?
+            } else {
+                None
+            };
+            if next.is_some() {
+                return self
+                    .write_rollback_marker(ctx, session, rollback, persisted_cause, next)
+                    .await;
+            }
+            return Ok(Confirmed::Replayed(RollbackMarker {
+                cause: persisted_cause,
+                failure: None,
+            }));
         }
         let Some(cause) = cause else {
             return Ok(Confirmed::Superseded);
@@ -169,20 +200,75 @@ impl MongoSandboxPhases<'_> {
                 } }],
             );
         }
+        let next = if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage {
+            let Some(row) = collection
+                .find_one(ready.clone())
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?
+            else {
+                return Ok(Confirmed::Superseded);
+            };
+            super::super::atomic_update::prepare_rollback_marker(&row, ctx, cause)?
+        } else {
+            None
+        };
+        self.write_rollback_marker(ctx, session, ready, cause, next)
+            .await
+    }
+
+    async fn write_rollback_marker(
+        &self,
+        ctx: &OperationContext,
+        session: &mut ClientSession,
+        mut predicate: Document,
+        cause: RollbackCause,
+        next: Option<Sandbox>,
+    ) -> Result<Confirmed<RollbackMarker>, ApplyError> {
+        let mut fields = match &next {
+            Some(sandbox) => {
+                predicate.insert(
+                    "revision",
+                    signed(sandbox.revision - 1, "rollback revision")
+                        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+                );
+                sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?
+            }
+            None => Document::new(),
+        };
+        fields.insert(
+            "op_lease.phase",
+            value(&OpExecPhase::FencingRollback).map_err(ApplyError::Domain)?,
+        );
+        fields.insert(CAUSE, value(&cause).map_err(ApplyError::Domain)?);
         let result = self
-            .write_phase_where_in_session(
-                ctx,
+            .write_phase_where_in_session(ctx, session, predicate, doc! { "$set": fields })
+            .await?;
+        if let Some(next) = next
+            .as_ref()
+            .filter(|_| matches!(result, Confirmed::Applied(())))
+        {
+            crate::store::sandbox_usage::save::record_saved(
+                self.store,
                 session,
-                ready,
-                doc! { "$set": {
-                    "op_lease.phase": value(&OpExecPhase::FencingRollback).map_err(ApplyError::Domain)?,
-                    CAUSE: value(&cause).map_err(ApplyError::Domain)?,
-                } },
+                next,
+                next.revision - 1,
             )
             .await?;
+        }
+        let receipt = RollbackMarker {
+            cause,
+            failure: next
+                .as_ref()
+                .and_then(Sandbox::runtime_update_request)
+                .and_then(|request| request.failure.as_ref())
+                .map(value)
+                .transpose()
+                .map_err(ApplyError::Domain)?,
+        };
         Ok(match result {
-            Confirmed::Applied(()) => Confirmed::Applied(cause),
-            Confirmed::Replayed(()) => Confirmed::Replayed(cause),
+            Confirmed::Applied(()) => Confirmed::Applied(receipt),
+            Confirmed::Replayed(()) => Confirmed::Replayed(receipt),
             Confirmed::StaleFence => Confirmed::StaleFence,
             Confirmed::Superseded => Confirmed::Superseded,
         })
@@ -287,7 +373,7 @@ impl MongoSandboxPhases<'_> {
                 Err(error) => return Err(unavailable(error)),
             }
             let applied = match write(self, ctx, &mut session).await {
-                Ok(applied @ Confirmed::Applied(_)) => applied,
+                Ok(Confirmed::Applied(applied)) => applied,
                 Ok(refusal) => {
                     session.abort_guarded().await.map_err(unavailable)?;
                     return Ok(PhaseWrite::Known(refusal));
@@ -303,11 +389,14 @@ impl MongoSandboxPhases<'_> {
                 }
             };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(PhaseWrite::Known(applied)),
+                CommitOutcome::Committed => {
+                    return Ok(PhaseWrite::Known(Confirmed::Applied(applied)))
+                }
                 CommitOutcome::Unknown(error) => {
                     return Ok(PhaseWrite::Unknown {
                         session: Box::new(session),
                         error,
+                        applied,
                     });
                 }
                 CommitOutcome::Retry(error) => last_error = Some(error),
@@ -333,15 +422,22 @@ impl TimeoutPersistence for MongoSandboxPhases<'_> {
             })
             .await?
         {
-            PhaseWrite::Known(result) => Ok(result),
-            PhaseWrite::Unknown { session, error } => {
+            PhaseWrite::Known(result) => Ok(match result {
+                Confirmed::Applied(marker) => Confirmed::Applied(marker.cause),
+                Confirmed::Replayed(marker) => Confirmed::Replayed(marker.cause),
+                Confirmed::StaleFence => Confirmed::StaleFence,
+                Confirmed::Superseded => Confirmed::Superseded,
+            }),
+            PhaseWrite::Unknown {
+                session,
+                error,
+                applied,
+            } => {
+                let predicate =
+                    applied.qualify(self.filters(ctx, OpExecPhase::FencingRollback, true)?)?;
                 let row = self
                     .store
-                    .read_sandbox_operation_commit(
-                        &session,
-                        self.filters(ctx, OpExecPhase::FencingRollback, true)?,
-                        error,
-                    )
+                    .read_sandbox_operation_commit(&session, predicate, error)
                     .await?;
                 Ok(Confirmed::Replayed(Self::cause(&row)?))
             }
@@ -373,7 +469,7 @@ impl TimeoutPersistence for MongoSandboxPhases<'_> {
             .await?
         {
             PhaseWrite::Known(result) => Ok(result),
-            PhaseWrite::Unknown { session, error } => {
+            PhaseWrite::Unknown { session, error, .. } => {
                 let mut predicate = self.filters(&next, OpExecPhase::Executing, true)?;
                 predicate.insert(RETRY_AT, ready_at_ms);
                 self.store

@@ -128,6 +128,12 @@ pub(crate) struct SandboxTerminalWrite {
     mutation: Document,
 }
 
+impl SandboxTerminalWrite {
+    pub(in crate::store) fn replace_replay(&mut self, replay: Document) {
+        self.replay = replay;
+    }
+}
+
 impl MongoSandboxPhases<'_> {
     /// Reserve the original create operation's mint before sending its request.
     /// Only a newly reserved result in a confirmed transaction permits dispatch.

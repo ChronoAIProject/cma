@@ -148,40 +148,83 @@ impl ReceiverTarget {
         original: &RuntimeBinding,
         target_generation: u64,
     ) -> Option<Self> {
+        if sandbox.runtime.as_ref() != Some(original) {
+            return None;
+        }
+        let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
+        Self::allocated_receiver(ctx, original, attachment)
+    }
+
+    /// Qualify a replacement named by the admitted launch and its dispatch.
+    /// For unpublished recovery, the suspended binding cannot grant its old
+    /// receiver, but it still identifies the source of the replacement.
+    pub(super) fn image_update_replacement(
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        original: &RuntimeBinding,
+        target_generation: u64,
+        runtime_id: String,
+        runtime: RuntimeIdentity,
+    ) -> Option<Self> {
+        let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
+        let source_matches = match &sandbox.runtime {
+            Some(binding) => {
+                binding == original
+                    && binding
+                        .boot_id
+                        .as_ref()
+                        .is_some_and(|boot| !boot.is_empty())
+            }
+            None => {
+                sandbox.lifecycle.suspended_runtime.as_deref() == Some(original)
+                    && sandbox
+                        .lifecycle
+                        .unpublished_recovery
+                        .as_ref()
+                        .is_some_and(|recovery| {
+                            recovery.quiescence.is_some() && recovery.validate_for(sandbox).is_ok()
+                        })
+            }
+        };
+        let generation = match ctx.lease.phase {
+            OpExecPhase::Executing => target_generation,
+            OpExecPhase::FencingRollback => target_generation.checked_add(1)?,
+        };
+        if !source_matches
+            || original.runtime_id != runtime_id
+            || sandbox.id.as_str() != runtime.sandbox_id
+            || attachment.identity().ok()? != runtime.home_identity
+            || original.boot_id.as_ref() == Some(&runtime.boot_id)
+            || runtime.generation != generation
+        {
+            return None;
+        }
+        Some(Self {
+            handle: RuntimeHandle::new(runtime_id),
+            runtime,
+            member: ctx.lease.owner_member.clone(),
+            epoch: ctx.owner_epoch,
+        })
+    }
+
+    fn image_update_home(
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        original: &RuntimeBinding,
+        target_generation: u64,
+    ) -> Option<HomeVolumeAttachment> {
+        let original_generation = original.provision_generation?;
         if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
             || sandbox.status != SandboxStatus::Rotating
-            || sandbox.runtime.as_ref() != Some(original)
             || target_generation != ctx.runtime_generation
-            || original.provision_generation? >= target_generation
+            || original_generation == 0
+            || original_generation >= target_generation
         {
             return None;
         }
         let attachment = Self::allocated_home(ctx, sandbox, sandbox.id.as_str())?;
         attachment.receipt.native_authority.as_ref()?;
-        Self::allocated_receiver(ctx, original, attachment)
-    }
-
-    /// The B4 dispatcher qualifies the ready boot against this attempt's
-    /// durable launch permit. A replacement cannot borrow the old receipt.
-    pub(super) fn replacement(
-        self,
-        ctx: &OperationContext,
-        runtime_id: String,
-        runtime: RuntimeIdentity,
-    ) -> Option<Self> {
-        let generation = match ctx.lease.phase {
-            OpExecPhase::Executing => ctx.runtime_generation,
-            OpExecPhase::FencingRollback => ctx.runtime_generation.checked_add(1)?,
-        };
-        if self.handle.as_str() != runtime_id
-            || self.runtime.sandbox_id != runtime.sandbox_id
-            || self.runtime.home_identity != runtime.home_identity
-            || self.runtime.boot_id == runtime.boot_id
-            || runtime.generation != generation
-        {
-            return None;
-        }
-        Some(Self { runtime, ..self })
+        Some(attachment)
     }
 
     fn allocated_receiver(

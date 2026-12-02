@@ -97,6 +97,10 @@ impl NativeImageUpdate {
                         })
                         .collect();
                     let mut next = current.sandbox;
+                    next.require_unpublished_runtime_quiescence()
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                    next.lifecycle.unpublished_recovery = None;
+                    next.lifecycle.unpublished_recovery_attempted = false;
                     next.runtime = Some(RuntimeBinding {
                         runtime_id: handle.0,
                         boot_id: Some(dispatch.receiver.boot_id.clone()),
@@ -112,6 +116,7 @@ impl NativeImageUpdate {
                     }
                     next.lifecycle.home_recovery = None;
                     next.lifecycle.rollback_image = None;
+                    next.lifecycle.paused_notice = None;
                     next.transition(SandboxStatus::Active, at.clone(), None)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                     next.validate()

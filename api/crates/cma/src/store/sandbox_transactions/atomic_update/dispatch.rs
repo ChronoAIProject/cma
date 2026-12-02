@@ -111,7 +111,7 @@ impl MongoSandboxStore {
         }
         let target = read_target(&row, ctx)?;
         let sandbox = read_sandbox(&row)?;
-        let rollback = read_rollback(&row, &target).map_err(store_error)?;
+        let rollback = read_rollback(&row, &target, &sandbox).map_err(store_error)?;
         let generation = match ctx.lease.phase {
             OpExecPhase::Executing => target.generation,
             OpExecPhase::FencingRollback => {
@@ -141,8 +141,8 @@ impl MongoSandboxStore {
         Ok(Some(dispatch))
     }
 
-    /// The stored absence of a launch permit is useful only alongside a fresh
-    /// provider observation of the stopped native member.
+    /// Read before qualifying a stopped source or entering unpublished
+    /// provider work. A stored launch takes precedence for replay.
     pub(crate) async fn read_image_update_unlaunched_source(
         &self,
         ctx: &OperationContext,
@@ -179,7 +179,8 @@ impl MongoSandboxStore {
             return Ok(None);
         }
         let target = read_target(&row, ctx)?;
-        let rollback = read_rollback(&row, &target).map_err(store_error)?;
+        let sandbox = read_sandbox(&row)?;
+        let rollback = read_rollback(&row, &target, &sandbox).map_err(store_error)?;
         if ctx.lease.phase == OpExecPhase::FencingRollback
             && rollback
                 .as_ref()
@@ -189,7 +190,7 @@ impl MongoSandboxStore {
         {
             return Ok(None);
         }
-        Ok(Some((read_sandbox(&row)?, target, rollback)))
+        Ok(Some((sandbox, target, rollback)))
     }
 
     pub(crate) async fn read_image_update_participants(
@@ -350,7 +351,8 @@ impl MongoSandboxStore {
                 (TARGET_DISPATCH, target.generation, ctx.lease.deadline_at_ms)
             }
             OpExecPhase::FencingRollback => {
-                let leg = super::permits::read_rollback(&row, &target)?.ok_or_else(conflict)?;
+                let leg =
+                    super::permits::read_rollback(&row, &target, &sandbox)?.ok_or_else(conflict)?;
                 (ANCHOR_DISPATCH, leg.generation, leg.deadline_at_ms)
             }
         };
