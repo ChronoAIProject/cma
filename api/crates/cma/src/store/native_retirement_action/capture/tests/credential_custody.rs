@@ -93,6 +93,13 @@ pub(super) async fn prove_finalization(
     let filter = doc! {"sandbox_id": parent.id.as_str(), "provider_key_id": KEY};
     let original = credentials.find_one(filter.clone()).await.unwrap().unwrap();
     let mut session = credential_transaction(database, parent).await;
+    let mut unlinked = debt.clone();
+    unlinked.debt_key = "unlinked-credential-debt".into();
+    assert!(matches!(
+        finalize_retired_credential_custody(&mut session, database, &unlinked, Some(authority))
+            .await,
+        Err(WriterError::Superseded)
+    ));
     finalize_retired_credential_custody(&mut session, database, debt, Some(authority))
         .await
         .unwrap();

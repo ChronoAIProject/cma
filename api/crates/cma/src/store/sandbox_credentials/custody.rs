@@ -240,13 +240,12 @@ pub(crate) async fn finalize_retired_credential_custody(
         .session(&mut *session)
         .await?
         .ok_or(WriterError::Superseded)?;
-    let sandbox: Sandbox = bson::deserialize_from_document(
-        parent
-            .get_document("record")
-            .map_err(|_| retirement_authority_error())?
-            .clone(),
-    )
-    .map_err(|_| retirement_authority_error())?;
+    let (sandbox, _, seal) =
+        crate::store::sandbox_transactions::atomic_retire::Seal::read_snapshot(&parent)
+            .map_err(|_| retirement_authority_error())?;
+    if !seal.authorizes_credential_debt(&parent, debt) {
+        return Err(WriterError::Superseded);
+    }
     if sandbox.id != sandbox_id
         || sandbox.owner != debt.owner_id
         || !matches!(
