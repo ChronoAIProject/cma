@@ -14,8 +14,12 @@ import { Activity } from './Activity';
 import { EffectiveConfig } from './EffectiveConfig';
 import { operatorViews } from './capabilities';
 import { defaultSelection, type MetricsClient } from '../usage/metrics/model';
-import { prefetchUsageReport } from '../usage/metrics/useReport';
-import { anonymousReportOwner, type UsageReportOwner } from '../usage/metrics/reportOwner';
+import { prefetchUsageReport } from '../data/usageReport';
+import {
+  anonymousReportOwner,
+  UsageReportOwnerContext,
+  type UsageReportOwner,
+} from '../usage/metrics/reportOwner';
 import './Operations.css';
 
 export { canOpenOperations } from './capabilities';
@@ -65,74 +69,76 @@ export function Operations({
   if (selectedView === undefined) return null;
   const canControl = capabilities.includes('control_any_sandbox');
   return (
-    <section className="operator" aria-labelledby={`${id}-heading`}>
-      <div className="operator-header">
-        <PageHeader
-          breadcrumb={[{ label: 'Operations' }, { label: selectedView.label }]}
-          title="Operations"
-          headingId={`${id}-heading`}
-        />
-      </div>
-      <Tabs selected={selectedView.id} onSelect={setSelected}>
-        <TabList className="operator-tabs" label="Operations views">
-          {available.map((view) => (
-            <Tab
-              key={view.id}
-              id={view.id}
-              reveal
-              ref={(element) => {
-                if (element === null) tabButtons.current.delete(view.id);
-                else tabButtons.current.set(view.id, element);
-              }}
-              onHover={view.id === 'sandboxes' ? warmDefault : undefined}
-              onFocus={(element) => {
-                if (view.id === 'sandboxes') warmDefault();
-                focusedConfigurationControl.current =
-                  view.id === 'effective_config' ? element : null;
-              }}
-            >
-              {view.label}
-            </Tab>
-          ))}
-        </TabList>
-        <TabPanel
-          id={selectedView.id}
-          className="operator-scroll"
-          onFocus={(target) => {
-            focusedConfigurationControl.current =
-              selectedView.id === 'effective_config' && target instanceof HTMLElement
-                ? target
-                : null;
-          }}
-        >
-          {selectedView.id === 'sandboxes' ? (
-            <>
-              {bindingDiagnostics && principal.principal !== undefined && (
-                <BindingHolds key={principal.cacheKey} client={client} />
-              )}
-              <Sandboxes client={client} canControl={canControl} principal={principal} />
-            </>
-          ) : null}
-          {selectedView.id === 'settings' ? (
-            <PlatformSettings
-              client={client}
-              canReadAudit={capabilities.includes('read_activity_log')}
-            />
-          ) : null}
-          {selectedView.id === 'warm_pools' ? <WarmPools client={client} /> : null}
-          {selectedView.id === 'activity' ? (
-            <Activity
-              key={principal.cacheKey}
-              client={client}
-              canSearchActors={capabilities.includes('read_user_directory')}
-            />
-          ) : null}
-          {selectedView.id === 'effective_config' ? (
-            <EffectiveConfig key={principal.cacheKey} client={client} />
-          ) : null}
-        </TabPanel>
-      </Tabs>
-    </section>
+    <UsageReportOwnerContext value={principal}>
+      <section className="operator" aria-labelledby={`${id}-heading`}>
+        <div className="operator-header">
+          <PageHeader
+            breadcrumb={[{ label: 'Operations' }, { label: selectedView.label }]}
+            title="Operations"
+            headingId={`${id}-heading`}
+          />
+        </div>
+        <Tabs selected={selectedView.id} onSelect={setSelected}>
+          <TabList className="operator-tabs" label="Operations views">
+            {available.map((view) => (
+              <Tab
+                key={view.id}
+                id={view.id}
+                reveal
+                ref={(element) => {
+                  if (element === null) tabButtons.current.delete(view.id);
+                  else tabButtons.current.set(view.id, element);
+                }}
+                onHover={view.id === 'sandboxes' ? warmDefault : undefined}
+                onFocus={(element) => {
+                  if (view.id === 'sandboxes') warmDefault();
+                  focusedConfigurationControl.current =
+                    view.id === 'effective_config' ? element : null;
+                }}
+              >
+                {view.label}
+              </Tab>
+            ))}
+          </TabList>
+          <TabPanel
+            id={selectedView.id}
+            className="operator-scroll"
+            onFocus={(target) => {
+              focusedConfigurationControl.current =
+                selectedView.id === 'effective_config' && target instanceof HTMLElement
+                  ? target
+                  : null;
+            }}
+          >
+            {selectedView.id === 'sandboxes' ? (
+              <>
+                {bindingDiagnostics && principal.principal !== undefined && (
+                  <BindingHolds key={principal.cacheKey} client={client} />
+                )}
+                <Sandboxes client={client} canControl={canControl} principal={principal} />
+              </>
+            ) : null}
+            {selectedView.id === 'settings' ? (
+              <PlatformSettings
+                client={client}
+                canReadAudit={capabilities.includes('read_activity_log')}
+              />
+            ) : null}
+            {selectedView.id === 'warm_pools' ? <WarmPools client={client} /> : null}
+            {selectedView.id === 'activity' ? (
+              <Activity
+                key={principal.cacheKey}
+                client={client}
+                canSearchActors={capabilities.includes('read_user_directory')}
+              />
+            ) : null}
+            {selectedView.id === 'effective_config' ? (
+              <EffectiveConfig key={principal.cacheKey} client={client} />
+            ) : null}
+          </TabPanel>
+        </Tabs>
+      </section>
+    </UsageReportOwnerContext>
   );
 }
 

@@ -1,0 +1,196 @@
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useContext } from 'react';
+import type {
+  EffectiveConfigService,
+  MarketplaceSummary,
+  ProfileKind,
+  WarmPoolList,
+  WarmPoolView,
+} from '@cma/client';
+import type { OperatorClient } from '../operator/client';
+import { operatorFailure } from '../operator/failure';
+import { QueryIdentityReady } from './queryIdentity';
+import { useDomainQuery, useReadScope } from './readScope';
+
+export function useEffectiveConfig(
+  client: { admin: Pick<OperatorClient['admin'], 'readEffectiveConfig'> },
+  service: EffectiveConfigService,
+) {
+  return useDomainQuery(
+    'operator',
+    client,
+    ['effective-config', service],
+    (signal) => client.admin.readEffectiveConfig(service, { signal }),
+    { retry: false, gcTime: 0 },
+  );
+}
+
+export function usePlatformSettings(client: OperatorClient) {
+  return useDomainQuery(
+    'operator',
+    client,
+    ['platform-settings'],
+    (signal) => client.admin.readSettings({ signal }),
+    { retry: false, gcTime: 0, refetchOnWindowFocus: false },
+  );
+}
+
+export function useOperatorSandbox(client: OperatorClient, id: string, after: number) {
+  const cache = useQueryClient();
+  const current = useDomainQuery(
+    'operator',
+    client,
+    ['sandbox', id, after],
+    async (signal) => {
+      const [detail, events] = await Promise.all([
+        client.admin.readSandbox(id, { signal }),
+        client.admin.sandboxEvents(id, { after, limit: 50, signal }),
+      ]);
+      return { detail, events };
+    },
+    { retry: false, gcTime: 0 },
+  );
+  return {
+    ...current,
+    update: (
+      update: (
+        detail: NonNullable<typeof current.data>['detail'],
+      ) => NonNullable<typeof current.data>['detail'],
+    ) =>
+      cache.setQueryData<typeof current.data>(current.queryKey, (value) =>
+        value === undefined ? undefined : { ...value, detail: update(value.detail) },
+      ),
+  };
+}
+
+export function useActivityActors(client: OperatorClient, search: string, enabled: boolean) {
+  return useDomainQuery(
+    'operator',
+    client,
+    ['activity-actors', search],
+    (signal) => client.admin.searchActivityActors(search, { signal }),
+    { enabled, retry: false, gcTime: 0, refetchOnWindowFocus: false },
+  );
+}
+
+export function useBindingObservations(client: OperatorClient) {
+  return useDomainQuery(
+    'operator',
+    client,
+    ['binding-holds'],
+    (signal) => client.admin.bindingHolds({ signal, timeoutMs: 10_000 }),
+    { retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false },
+  );
+}
+
+export function useOperatorReadActions(client: OperatorClient) {
+  const queryClient = useQueryClient();
+  const scope = useReadScope('operator', client);
+  const ready = useContext(QueryIdentityReady);
+  const read = <Value>(
+    key: readonly unknown[],
+    request: (signal: AbortSignal) => Promise<Value>,
+  ) => {
+    if (!ready) return Promise.reject(new Error('The operator identity is changing.'));
+    return queryClient.fetchQuery({
+      queryKey: [...scope, 'explicit', ...key],
+      queryFn: ({ signal }) => request(signal),
+      staleTime: 0,
+      gcTime: 0,
+      retry: false,
+    });
+  };
+  return {
+    settings: () => read(['settings'], (signal) => client.admin.readSettings({ signal })),
+    spend: () => read(['spend'], (signal) => client.admin.readSpend({ signal })),
+    pools: () => read(['warm-pools'], (signal) => client.admin.listWarmPools({ signal })),
+    sandbox: (id: string) =>
+      read(['sandbox', id], (signal) => client.admin.readSandbox(id, { signal })),
+    idlePreview: (cursor: string | undefined) =>
+      read(['idle-sandbox-preview', cursor], (signal) =>
+        client.admin.previewAutoPause({ limit: 25, cursor, signal }),
+      ),
+  };
+}
+
+export function useDefaultProfiles(client: OperatorClient, kind: ProfileKind, search: string) {
+  const cache = useQueryClient();
+  const scope = useReadScope('operator', client);
+  const ready = useContext(QueryIdentityReady);
+  const queryKey = [...scope, 'default-profiles', kind, search];
+  const query = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }) =>
+      client.listPublicProfiles(kind, {
+        q: search || undefined,
+        cursor: pageParam,
+        limit: 50,
+        signal,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page, _, cursor, cursors) =>
+      page.next && page.next !== cursor && !cursors.includes(page.next) ? page.next : undefined,
+    enabled: ready,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const items = new Map<string, MarketplaceSummary>();
+  for (const page of ready ? (query.data?.pages ?? []) : []) {
+    for (const item of page.items) {
+      const key = JSON.stringify([item.id, item.latest_revision]);
+      if (!items.has(key)) items.set(key, item);
+    }
+  }
+  return {
+    items: [...items.values()],
+    next: ready && query.hasNextPage,
+    loading: query.isFetching,
+    error: query.error === null ? undefined : operatorFailure(query.error),
+    more: () => void query.fetchNextPage({ cancelRefetch: false }),
+    refresh: () => {
+      cache.setQueryData<typeof query.data>(
+        queryKey,
+        (current) =>
+          current && {
+            pages: current.pages.slice(0, 1),
+            pageParams: current.pageParams.slice(0, 1),
+          },
+      );
+      void query.refetch();
+    },
+  };
+}
+
+export function useWarmPools(client: OperatorClient) {
+  const cache = useQueryClient();
+  const query = useDomainQuery(
+    'operator',
+    client,
+    ['warm-pools'],
+    (signal) => client.admin.listWarmPools({ signal }),
+    { retry: false, refetchInterval: 10_000, refetchIntervalInBackground: false },
+  );
+  return {
+    ...query,
+    accept: async (pool: WarmPoolView) => {
+      const wasRefreshing = cache.getQueryState(query.queryKey)?.fetchStatus === 'fetching';
+      await cache.cancelQueries({ queryKey: query.queryKey, exact: true });
+      cache.setQueryData<WarmPoolList>(query.queryKey, (current) =>
+        current === undefined
+          ? current
+          : {
+              ...current,
+              items: current.items.some((item) => item.id === pool.id)
+                ? current.items.map((item) =>
+                    item.id === pool.id
+                      ? { ...pool, current_runtime: pool.current_runtime ?? item.current_runtime }
+                      : item,
+                  )
+                : [...current.items, pool],
+            },
+      );
+      if (wasRefreshing) void cache.invalidateQueries({ queryKey: query.queryKey, exact: true });
+    },
+  };
+}

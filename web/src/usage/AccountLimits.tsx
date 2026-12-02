@@ -1,10 +1,8 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
-import type { AccountQuota, Cma } from '@cma/client';
+import { useLayoutEffect, useId, useRef, useState, type RefObject } from 'react';
+import type { AccountQuota } from '@cma/client';
+import { useAccountQuota, type QuotaReader } from '../data/usage';
 import { Button } from '../ui/Button';
 import './AccountLimits.css';
-
-type QuotaReader = Pick<Cma['accountQuotas'], 'read'>;
-type LoadResult = { kind: 'ready'; quota: AccountQuota } | { kind: 'unavailable' };
 
 export function AccountLimits({ api, active }: { api: QuotaReader; active: boolean }) {
   const panel = useId();
@@ -42,15 +40,12 @@ function AccountLimitsRead({
 }) {
   const retry = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
-  const [settled, setSettled] = useState<{
-    api: QuotaReader;
-    attempt: number;
-    result: LoadResult;
-  }>();
-  const result = settled?.api === api && settled.attempt === attempt ? settled.result : undefined;
-  const pending = result === undefined;
+  const query = useAccountQuota(api);
+  const pending = query.isPending || query.isFetching;
   const retrying = pending && attempt > 0;
-  const ready = result?.kind === 'ready';
+  const quota = !pending && !query.isError ? query.data : undefined;
+  const ready = quota !== undefined;
+  const restoreFocus = useRef(false);
   let status = '';
   if (ready) {
     if (attempt > 0) status = 'Account limits updated.';
@@ -59,39 +54,30 @@ function AccountLimitsRead({
   } else {
     status = 'Account limits are temporarily unavailable.';
   }
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void api.read({ signal: controller.signal }).then(
-      (quota) => {
-        if (controller.signal.aborted) return;
-        if (retry.current && document.activeElement === retry.current) {
-          disclosure.current?.focus({ preventScroll: true });
-        }
-        setSettled({ api, attempt, result: { kind: 'ready', quota } });
-      },
-      () => {
-        if (!controller.signal.aborted) {
-          setSettled({ api, attempt, result: { kind: 'unavailable' } });
-        }
-      },
-    );
-    return () => controller.abort();
-  }, [api, attempt, disclosure]);
+  useLayoutEffect(() => {
+    if (ready && restoreFocus.current && document.activeElement === document.body) {
+      disclosure.current?.focus({ preventScroll: true });
+    }
+    if (!pending) restoreFocus.current = false;
+  }, [disclosure, pending, ready]);
 
   return (
     <>
       <p role="status" aria-atomic="true" className={ready ? 'sr-only' : undefined}>
         {status}
       </p>
-      {ready && <Limits quota={result.quota} />}
-      {(retrying || result?.kind === 'unavailable') && (
+      {ready && <Limits quota={quota} />}
+      {(retrying || query.isError) && (
         <Button
           ref={retry}
           size="sm"
           aria-disabled={pending}
           onClick={() => {
-            if (!pending) setAttempt(attempt + 1);
+            if (!pending) {
+              restoreFocus.current = document.activeElement === retry.current;
+              setAttempt(attempt + 1);
+              void query.refetch();
+            }
           }}
         >
           Retry

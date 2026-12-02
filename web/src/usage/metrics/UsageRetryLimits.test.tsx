@@ -1,9 +1,11 @@
-import { act, renderHook } from '@testing-library/react';
+import { act } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { defaultSelection } from './model';
 import { metricsClient, reportFixture } from './testFixtures';
-import { useUsageRead, useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
+import { useUsageRead } from '../../data/usage';
 
 const flush = () => act(async () => {});
 function clock() {
@@ -81,7 +83,7 @@ it('recovers child reads automatically after the dependency Retry-After floor', 
     .fn()
     .mockRejectedValueOnce(new ApiError(503, 'Unavailable', undefined, undefined, 5000))
     .mockResolvedValue('page');
-  const hook = renderHook(() => useUsageRead(load, true, api));
+  const hook = renderHook(() => useUsageRead(['test-member'], load, true, api));
   await flush();
   expect(hook.result.current.error).toBeUndefined();
   await act(async () => vi.advanceTimersByTimeAsync(4999));

@@ -1,6 +1,7 @@
 import { chooseOptionValue } from '../test/select';
 import { stubHorizontalStripLayout } from '../test/horizontalStrip';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Operations, canOpenOperations } from './Operations';
@@ -164,11 +165,12 @@ describe('operator capabilities and record views', () => {
       'Activity',
     ]);
     expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
-    act(() => screen.getByRole('tab', { name: 'Sandboxes & usage' }).focus());
-    await userEvent.keyboard('{ArrowRight}');
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Sandboxes & usage' }), {
+      key: 'ArrowRight',
+    });
     expect(screen.getByRole('tab', { name: 'Activity' })).toHaveFocus();
     await screen.findByRole('cell', { name: 'Morgan Park' });
-    await userEvent.keyboard('{Home}');
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Activity' }), { key: 'Home' });
     expect(screen.getByRole('tab', { name: 'Sandboxes & usage' })).toHaveFocus();
     await screen.findByText('Research Sandbox');
     rerender(<Operations client={client} capabilities={['read_activity_log']} />);
@@ -404,8 +406,7 @@ describe('operator record tables', () => {
       );
 
       // Switching back to the first tab via keyboard Home scrolls the strip back to reveal it.
-      act(() => reloadedSettings.focus());
-      await userEvent.keyboard('{Home}');
+      fireEvent.keyDown(reloadedSettings, { key: 'Home' });
       expect(reloadedSandboxes).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBe(0);
       expect(reloadedSandboxes.getBoundingClientRect().left).toBeGreaterThanOrEqual(
@@ -414,7 +415,7 @@ describe('operator record tables', () => {
       await screen.findByText('Research Sandbox');
 
       // Switching back to Platform settings reveals it again.
-      await userEvent.click(reloadedSettings);
+      fireEvent.click(reloadedSettings);
       expect(reloadedSettings).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBeGreaterThan(0);
       expect(reloadedSettings.getBoundingClientRect().right).toBeLessThanOrEqual(
