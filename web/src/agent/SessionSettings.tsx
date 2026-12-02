@@ -11,6 +11,7 @@ import { useSettingsEditor, type SettingsEditorAdapter } from './useSettingsEdit
 import { unconfirmedSettingsWarning, useUnconfirmedSettings } from './useUnconfirmedSettings';
 import { parseSettingsIntentBody } from './settingsIntent';
 import { agentTransportJournal } from './transport/journal';
+import { tabStorage } from '../state/persisted';
 import { Presence } from '../ui/Presence';
 import { ModelEffortPicker } from './ModelEffortPicker';
 import { PermissionChip } from './PermissionChip';
@@ -93,7 +94,7 @@ function SessionSettingsForm({
       retention: viewerId
         ? {
             journal: () =>
-              agentTransportJournal(sessionStorage, viewerId, agentId).settingsIntent(
+              agentTransportJournal(tabStorage(), viewerId, agentId).settingsIntent(
                 'settings',
                 parseSettingsIntentBody,
               ),

@@ -1,3 +1,4 @@
+import { tabStorage } from './persisted';
 import type { ResourceRevocationStatus, ResourceShare, ShareReceipt } from '@cma/client';
 import { requireTaskStorage } from '../create/taskIdentity';
 import type { ShareTarget } from '../resources/sharing';
@@ -21,7 +22,7 @@ export function readShareChanges(
   target: ShareTarget,
 ): readonly RetainedShareChange[] {
   requireTaskStorage();
-  const raw = sessionStorage.getItem(shareChangeKey(owner, target));
+  const raw = tabStorage().getItem(shareChangeKey(owner, target));
   if (raw === null) return [];
   const parsed: unknown = JSON.parse(raw);
   if (
@@ -75,7 +76,7 @@ export function saveShareChange(owner: string, target: ShareTarget, change: Reta
     throw new Error('Confirm the saved share change before starting another one.');
   const next = [...rows.filter((row) => row.shareId !== change.shareId), change];
   if (next.length > 64) throw new Error('Too many share changes are waiting for confirmation.');
-  sessionStorage.setItem(shareChangeKey(owner, target), JSON.stringify(next));
+  tabStorage().setItem(shareChangeKey(owner, target), JSON.stringify(next));
 }
 export function forgetShareChange(owner: string, target: ShareTarget, change: RetainedShareChange) {
   const rows = readShareChanges(owner, target);
@@ -83,8 +84,8 @@ export function forgetShareChange(owner: string, target: ShareTarget, change: Re
   if (prior && prior.key !== change.key)
     throw new Error('The saved share request changed. Check it before continuing.');
   const next = rows.filter((row) => row.shareId !== change.shareId);
-  if (next.length) sessionStorage.setItem(shareChangeKey(owner, target), JSON.stringify(next));
-  else sessionStorage.removeItem(shareChangeKey(owner, target));
+  if (next.length) tabStorage().setItem(shareChangeKey(owner, target), JSON.stringify(next));
+  else tabStorage().removeItem(shareChangeKey(owner, target));
 }
 export function matchesShareChange(
   receipt: ShareReceipt,
@@ -126,7 +127,7 @@ const boundedText = (value: unknown, length: number) =>
 
 export function assertRevocationScope(scope: RevocationScope) {
   requireTaskStorage();
-  const viewer = sessionStorage.getItem('cma:task-viewer');
+  const viewer = tabStorage().getItem('cma:task-viewer');
   if (
     !boundedText(scope.owner, 1024) ||
     !boundedText(scope.id, 1024) ||
@@ -159,7 +160,7 @@ function valid(row: unknown): row is RevocationEvidence {
 }
 
 export function readRevocationEvidence(scope: RevocationScope): readonly RevocationEvidence[] {
-  const raw = sessionStorage.getItem(revocationEvidenceKey(scope));
+  const raw = tabStorage().getItem(revocationEvidenceKey(scope));
   if (raw === null) return [];
   if (raw.length > limit || new TextEncoder().encode(raw).length > limit)
     throw new Error('Saved external request status is too large.');
@@ -180,12 +181,12 @@ export function readRevocationEvidence(scope: RevocationScope): readonly Revocat
 
 function write(scope: RevocationScope, records: readonly RevocationEvidence[]) {
   const key = revocationEvidenceKey(scope);
-  if (records.length === 0) sessionStorage.removeItem(key);
+  if (records.length === 0) tabStorage().removeItem(key);
   else {
     const raw = JSON.stringify({ version: 1, records });
     if (records.length > 64 || new TextEncoder().encode(raw).length > limit)
       throw new Error('Too many external requests are waiting for confirmation.');
-    sessionStorage.setItem(key, raw);
+    tabStorage().setItem(key, raw);
   }
   window.dispatchEvent(new Event(changed));
 }
@@ -257,7 +258,7 @@ const revocationIntentKey = (owner: string, agent: string) =>
 
 export function readRevocations(owner: string, agent: string): readonly RevocationIntent[] {
   requireTaskStorage();
-  const raw = sessionStorage.getItem(revocationIntentKey(owner, agent));
+  const raw = tabStorage().getItem(revocationIntentKey(owner, agent));
   if (raw === null) return [];
   const value: unknown = JSON.parse(raw);
   if (
@@ -291,13 +292,13 @@ export function saveRevocation(owner: string, agent: string, intent: RevocationI
   const previous = readRevocations(owner, agent);
   const rows = [...previous.filter((row) => row.shareId !== intent.shareId), intent];
   if (rows.length > 64) throw new Error('Too many share changes are waiting for confirmation.');
-  sessionStorage.setItem(revocationIntentKey(owner, agent), JSON.stringify(rows));
+  tabStorage().setItem(revocationIntentKey(owner, agent), JSON.stringify(rows));
 }
 
 export function forgetRevocation(owner: string, agent: string, share: string) {
   const rows = readRevocations(owner, agent).filter((row) => row.shareId !== share);
-  if (rows.length === 0) sessionStorage.removeItem(revocationIntentKey(owner, agent));
-  else sessionStorage.setItem(revocationIntentKey(owner, agent), JSON.stringify(rows));
+  if (rows.length === 0) tabStorage().removeItem(revocationIntentKey(owner, agent));
+  else tabStorage().setItem(revocationIntentKey(owner, agent), JSON.stringify(rows));
 }
 
 const shareHandoffPrefix = 'cma:agent-share:';
@@ -310,7 +311,7 @@ export function isAgentShareToken(value: string): boolean {
 // A bearer handoff stays in its existing tab-scoped record and expires independently.
 export function readAgentShareHandoff(id: string): string | undefined {
   try {
-    const stored: unknown = JSON.parse(sessionStorage.getItem(shareHandoffPrefix + id) ?? 'null');
+    const stored: unknown = JSON.parse(tabStorage().getItem(shareHandoffPrefix + id) ?? 'null');
     if (
       stored &&
       typeof stored === 'object' &&
@@ -330,7 +331,7 @@ export function readAgentShareHandoff(id: string): string | undefined {
 
 export function writeAgentShareHandoff(id: string, token: string) {
   if (!isAgentShareToken(token)) throw new Error('Invalid share handoff.');
-  sessionStorage.setItem(
+  tabStorage().setItem(
     shareHandoffPrefix + id,
     JSON.stringify({ token, expiresAt: Date.now() + shareHandoffLifetime }),
   );
@@ -338,7 +339,7 @@ export function writeAgentShareHandoff(id: string, token: string) {
 
 export function clearAgentShareHandoff(id: string) {
   try {
-    sessionStorage.removeItem(shareHandoffPrefix + id);
+    tabStorage().removeItem(shareHandoffPrefix + id);
   } catch {
     // Storage may be disabled.
   }

@@ -1,3 +1,4 @@
+import { tabStorage } from './persisted';
 import { persist, type PersistStorage } from 'zustand/middleware';
 import { createStore } from 'zustand/vanilla';
 import { readDocumentLimitReasons, type DocumentLimitReason } from '../api/documents';
@@ -101,14 +102,14 @@ function decodeRecovery(value: unknown): CreationSnapshot {
 function creationStore(viewer: string, skipHydration = false) {
   const storage: PersistStorage<CreationSnapshot> = {
     getItem(name) {
-      const raw = sessionStorage.getItem(name);
+      const raw = tabStorage().getItem(name);
       return raw === null ? null : { state: decodeRecovery(JSON.parse(raw)) };
     },
     setItem(name, { state }) {
-      if (state.recovery) sessionStorage.setItem(name, JSON.stringify({ version: 1, ...state }));
-      else sessionStorage.removeItem(name);
+      if (state.recovery) tabStorage().setItem(name, JSON.stringify({ version: 1, ...state }));
+      else tabStorage().removeItem(name);
     },
-    removeItem: (name) => sessionStorage.removeItem(name),
+    removeItem: (name) => tabStorage().removeItem(name),
   };
 
   // Use the existing versioned session record as the backing format for rollback.
@@ -147,7 +148,7 @@ export function readDocumentShareToken(id: string): string | undefined {
   const fragment = new URLSearchParams(window.location.hash.slice(1)).get('token');
   if (validDocumentShareToken(fragment)) return fragment;
   try {
-    const stored: unknown = JSON.parse(sessionStorage.getItem(sharePrefix + id) ?? 'null');
+    const stored: unknown = JSON.parse(tabStorage().getItem(sharePrefix + id) ?? 'null');
     if (
       stored &&
       typeof stored === 'object' &&
@@ -170,7 +171,7 @@ export function retainDocumentShareToken(id: string, requireStorage = false): st
   const token = readDocumentShareToken(id);
   if (!token) return undefined;
   try {
-    sessionStorage.setItem(
+    tabStorage().setItem(
       sharePrefix + id,
       JSON.stringify({ token, expiresAt: Date.now() + 30 * 60 * 1000 }),
     );

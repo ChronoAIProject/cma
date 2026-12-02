@@ -105,7 +105,7 @@ it('keeps a current value on foreground and coalesces focus and visibility into 
   await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
   expect(hook.result.current.refreshing).toBe(false);
   act(() => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     window.dispatchEvent(new Event('focus'));
   });
   // Still inside its authority deadline: no loading flash while revalidating.
@@ -163,7 +163,7 @@ it('does not refresh or clear when the tab becomes hidden', async () => {
   const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
   visibility.mockReturnValue('hidden');
-  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(hook.result.current.state).toEqual({ status: 'ready', value: 'fact' });
   expect(read).toHaveBeenCalledTimes(1);
   visibility.mockRestore();

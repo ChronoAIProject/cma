@@ -53,9 +53,13 @@ it('keeps same-name channel rows concise and independently selectable with the k
       expect(title.getAttribute('title')).not.toContain(created_at);
     }
   }
+  expect(rows[0]).toHaveAttribute('tabindex', '0');
+  expect(rows[1]).toHaveAttribute('tabindex', '-1');
   rows[0]!.focus();
   await userEvent.keyboard('{ArrowDown}');
   expect(rows[1]).toHaveFocus();
+  expect(rows[0]).toHaveAttribute('tabindex', '-1');
+  expect(rows[1]).toHaveAttribute('tabindex', '0');
   await userEvent.keyboard('{Enter}');
   expect(rows[1]).toHaveAttribute('aria-selected', 'true');
   expect(within(rows[1]!).getByRole('button')).toHaveAttribute('aria-current', 'page');
@@ -255,7 +259,8 @@ it.each(['completed', 'timeout'] as const)(
       return controller.signal;
     });
     try {
-      fireEvent.click(send);
+      await act(async () => fireEvent.click(send));
+      await act(() => vi.advanceTimersByTimeAsync(0));
       expect(timeout).toHaveBeenCalledWith(125_000);
       expect(screen.getByRole('button', { name: 'Sending test…' })).toBeDisabled();
       await act(() => vi.advanceTimersByTimeAsync(120_000));

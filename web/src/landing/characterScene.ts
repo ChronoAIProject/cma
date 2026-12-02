@@ -1,3 +1,4 @@
+import { subscribeToPageFocus } from '../data/pageFocus';
 import * as THREE from 'three';
 import { readPalette, type CharacterState } from './characterPalette';
 import { clamp } from './characterGeometry';
@@ -268,7 +269,7 @@ export function mountCharacter(host: HTMLElement, options: CharacterOptions = {}
   host.addEventListener('click', onClick);
   host.addEventListener('pointerenter', onInvite);
   host.addEventListener('focus', onInvite);
-  document.addEventListener('visibilitychange', onVisibility);
+  const unsubscribe = subscribeToPageFocus(onVisibility);
   motion.addEventListener('change', onMotion);
   renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
@@ -304,7 +305,7 @@ export function mountCharacter(host: HTMLElement, options: CharacterOptions = {}
       host.removeEventListener('click', onClick);
       host.removeEventListener('pointerenter', onInvite);
       host.removeEventListener('focus', onInvite);
-      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribe();
       motion.removeEventListener('change', onMotion);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       resizeObserver.disconnect();

@@ -3,6 +3,8 @@ import { Presence, usePresenceExiting } from '../ui/Presence';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, type Launch, type TriggerPreview } from '@cma/client';
 import { Button } from '../ui/Button';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import type { ActionOutcome } from '../ui/actions/types';
 import {
   checkCredentialRecoveryOwner,
   CredentialAccountError,
@@ -74,7 +76,6 @@ export function ReviewCard({
   );
   const [connectionsReady, setConnectionsReady] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(
     storageBlocked
       ? publicCopy.storageReadUnavailable
@@ -82,7 +83,6 @@ export function ReviewCard({
         ? undefined
         : credentialSetupMessage,
   );
-  const active = useRef(false);
   const command = useRef<DraftStartCommand | undefined>(recovery?.command);
   const unresolved = useRef(recovery?.command !== undefined);
   const [uncertain, setUncertain] = useState(recovery?.command !== undefined);
@@ -116,25 +116,24 @@ export function ReviewCard({
     setError(next.snapshot?.recovery === undefined ? undefined : credentialSetupMessage);
   };
 
-  const start = async (explicit = false) => {
+  const start = async (): Promise<ActionOutcome> => {
     const controller = lifetime.current;
+    const interrupted: ActionOutcome = { kind: 'rejected', message: publicCopy.retry };
     if (
       controller === undefined ||
       controller.signal.aborted ||
       exiting ||
-      active.current ||
       storageBlocked ||
-      needsSignIn ||
-      (!explicit && explicitRetryRequired.current)
+      needsSignIn
     )
-      return;
+      return interrupted;
     const owner = recovery?.owner ?? credentialOwner ?? expectedSubject;
     if (owner === undefined || snapshot === undefined) {
-      setError('Your CMA account could not be checked. Try again.');
-      return;
+      const message = 'Your CMA account could not be checked. Try again.';
+      setError(message);
+      return { kind: 'rejected', message };
     }
-    if (explicit) explicitRetryRequired.current = false;
-    active.current = true;
+    explicitRetryRequired.current = false;
     command.current ??= {
       key: crypto.randomUUID(),
       body: {
@@ -142,7 +141,6 @@ export function ReviewCard({
         acknowledgements: [],
       },
     };
-    setBusy(true);
     setError(undefined);
     let attempt: DraftRecoverySnapshot | undefined;
     let dispatched = false;
@@ -154,7 +152,7 @@ export function ReviewCard({
       });
       setSaved({ snapshot: attempt, blocked: false });
       await checkCredentialRecoveryOwner(recovery?.owner, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return interrupted;
       assertDraftRecovery(record.id, attempt);
       dispatched = true;
       const result = await client.requests.start(record.id, command.current.body, {
@@ -165,19 +163,20 @@ export function ReviewCard({
       unresolved.current = false;
       setUncertain(false);
       onChanged(result);
+      return { kind: 'succeeded', message: publicCopy.continue };
     } catch (cause) {
-      if (!dispatched && controller.signal.aborted) return;
+      if (!dispatched && controller.signal.aborted) return interrupted;
       if (cause instanceof DraftRecoveryChangedError) {
         setSaved((current) => ({ ...current, blocked: true }));
         explicitRetryRequired.current = true;
         setError(publicCopy.storageChanged);
-        return;
+        return { kind: 'rejected', message: publicCopy.storageChanged };
       }
       if (!dispatched && !(cause instanceof CredentialAccountError)) {
         explicitRetryRequired.current = true;
         setUncertain(true);
         setError(publicCopy.storageUnavailable);
-        return;
+        return { kind: 'unknown', message: publicCopy.storageUnavailable };
       }
       const credentialRefusal = needsSandboxCredentialSetup(cause);
       const unknown =
@@ -188,7 +187,8 @@ export function ReviewCard({
       setNeedsSignIn(required);
       explicitRetryRequired.current = true;
       if (!unknown) command.current = undefined;
-      setError(refusalSentence(cause));
+      let message = refusalSentence(cause);
+      setError(message);
       if (attempt !== undefined) {
         const retained: DraftCredentialRecovery = {
           owner,
@@ -207,13 +207,14 @@ export function ReviewCard({
           if (storageError instanceof DraftRecoveryChangedError) {
             setSaved((current) => ({ ...current, blocked: true }));
             setError(publicCopy.storageChanged);
-            return;
+            return { kind: 'unknown', message: publicCopy.storageChanged };
           }
           // The write-ahead packet remains recoverable if this update fails.
           command.current = attempt.recovery?.command;
           unresolved.current = command.current !== undefined;
           setUncertain(unresolved.current);
-          setError(publicCopy.storageUnavailable);
+          message = publicCopy.storageUnavailable;
+          setError(message);
         }
       }
       if (
@@ -236,14 +237,24 @@ export function ReviewCard({
           /* Keep the last observed review when its refresh fails. */
         }
       }
-    } finally {
-      active.current = false;
-      setBusy(false);
+      return { kind: unresolved.current ? 'unknown' : 'rejected', message };
     }
   };
+  const startAction = useAsyncAction({
+    availability: { allowed: true },
+    execute: start,
+    reconcile: start,
+    pendingLabel: publicCopy.continue,
+    unknownMessage: publicCopy.retry,
+    reportUnexpectedError: (cause) => {
+      explicitRetryRequired.current = true;
+      setError(refusalSentence(cause));
+    },
+  });
   const satisfy = () => {
     setConnectionsReady(true);
-    if (!ownerReview && (trust === undefined || confirmed)) void start();
+    if (!explicitRetryRequired.current && !ownerReview && (trust === undefined || confirmed))
+      void startAction.run();
   };
   const canStart = connectionsReady && (trust === undefined || confirmed);
   const connectionTarget: ConnectionTarget = { type: 'launch', id: record.id };
@@ -252,12 +263,17 @@ export function ReviewCard({
       open
       title={connectionsOnly ? connectionCopy.required : publicCopy.review}
       onClose={onClose}
-      dismissible={!busy}
+      dismissible={!startAction.busy}
       footer={
         <Button
           variant="primary"
-          disabled={busy || (!storageBlocked && (needsSignIn || (!uncertain && !canStart)))}
-          onClick={() => (storageBlocked ? retryRead() : void start(true))}
+          disabled={
+            startAction.busy || (!storageBlocked && (needsSignIn || (!uncertain && !canStart)))
+          }
+          onClick={() => {
+            if (storageBlocked) retryRead();
+            else void (startAction.canReconcile ? startAction.reconcile() : startAction.run());
+          }}
         >
           {storageBlocked || uncertain
             ? publicCopy.retry
@@ -285,7 +301,7 @@ export function ReviewCard({
                     <input
                       type="checkbox"
                       checked={confirmed}
-                      disabled={busy || uncertain || storageBlocked}
+                      disabled={startAction.busy || uncertain || storageBlocked}
                       onChange={(event) => setConfirmed(event.target.checked)}
                     />
                     {publicCopy.confirmation}

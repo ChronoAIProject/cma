@@ -216,9 +216,14 @@ export function ChannelActivityView({
       <p className="channel-activity__notice">
         An agent’s reply isn’t proof the other side received it.
       </p>
-      <p className="channel-activity__notice" role="status" aria-label="Activity history boundary">
+      <AsyncStatus
+        as="p"
+        live="polite"
+        className="channel-activity__notice"
+        aria-label="Activity history boundary"
+      >
         {activityHistoryBoundary(page)}
-      </p>
+      </AsyncStatus>
       {feed.history && page ? (
         <ActivityHistory key={JSON.stringify(feed.history)} {...feed.history} />
       ) : null}

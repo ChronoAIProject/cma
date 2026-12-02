@@ -1,3 +1,4 @@
+import { tabStorage } from './persisted';
 const key = 'cma.connection-same-tab.v1';
 
 function localPath(path: unknown): path is string {
@@ -11,7 +12,7 @@ export function rememberSameTabReturn(launchId: string, expiresAt: string): bool
     const path = `/launches/${encodeURIComponent(launchId)}`;
     const expires = Date.parse(expiresAt);
     if (!localPath(path) || !Number.isFinite(expires) || expires <= Date.now()) return false;
-    sessionStorage.setItem(key, JSON.stringify({ path, expires }));
+    tabStorage().setItem(key, JSON.stringify({ path, expires }));
     return true;
   } catch {
     return false;
@@ -21,7 +22,7 @@ export function rememberSameTabReturn(launchId: string, expiresAt: string): bool
 export function readSameTabReturn(): string | undefined {
   if (import.meta.env.VITE_CONNECTION_INTENT_RECOVERY_ENABLED !== 'true') return undefined;
   try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+    const value: unknown = JSON.parse(tabStorage().getItem(key) ?? 'null');
     if (typeof value !== 'object' || value === null) return undefined;
     const { path, expires } = value as { path?: unknown; expires?: unknown };
     if (
@@ -39,7 +40,7 @@ export function readSameTabReturn(): string | undefined {
 
 export function clearSameTabReturn(): void {
   try {
-    sessionStorage.removeItem(key);
+    tabStorage().removeItem(key);
   } catch {
     // The connection is verified independently after navigation.
   }

@@ -1,6 +1,8 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
+import { focusElement } from '../ui/focus/focusElement';
 import { Presence } from '../ui/Presence';
 import type { Channel } from './ChannelEditor';
 import { OpenProducerConfiguration } from './ConfigurationSections';
@@ -58,7 +60,7 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
       before.message !== status?.message &&
       (document.activeElement === before.focus || document.activeElement === document.body)
     )
-      statusElement.current?.focus();
+      focusElement(statusElement.current);
   }, [pending, status?.message]);
   useEffect(() => () => active.current?.abort(), []);
   const source =
@@ -122,7 +124,7 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
     const abort = new AbortController();
     active.current = abort;
     // A send can synchronously remove its focused control when uncertainty is retained.
-    if (action === 'send' || action === 'cancel') statusElement.current?.focus();
+    if (action === 'send' || action === 'cancel') focusElement(statusElement.current);
     fromAction.current = { focus: document.activeElement, message: status?.message };
     setPending(true);
     setError('');
@@ -217,9 +219,9 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
             <OutboundMediaReview items={nativeAttachments(media)} />
           ) : null}
           {mediaError && mediaEnabled ? (
-            <p className="channel-field-hint" role="status">
+            <AsyncStatus as="p" live="polite" className="channel-field-hint">
               {mediaError}
-            </p>
+            </AsyncStatus>
           ) : null}
         </fieldset>
       ) : null}
@@ -233,9 +235,9 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
         </div>
       ) : null}
       {mediaUnavailable ? (
-        <p className="channel-field-hint" role="status">
+        <AsyncStatus as="p" live="polite" className="channel-field-hint">
           Your attachments are retained. Media sending is currently unavailable on this gateway.
-        </p>
+        </AsyncStatus>
       ) : null}
       <Presence>
         {journal.error || error ? <Alert tone="warning">{journal.error ?? error}</Alert> : null}
