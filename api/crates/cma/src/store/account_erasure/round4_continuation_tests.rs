@@ -15,8 +15,8 @@ use layer2_core::{
             AgentAdmission, AgentAdmissionStore, SandboxStore, SandboxStoreError,
             WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
         },
-        AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, Workspace, WorkspaceOrigin,
-        WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+        AgentOrigin, Sandbox, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource,
+        WorkspaceStatus, WorkspaceWorkState,
     },
     AgentId, RuntimeCapabilities, RuntimeCapability, WorkspaceId, WorktreeId,
 };
@@ -60,15 +60,8 @@ impl Fixture {
             // namespace; the policy, rather than the string, proves ownership.
             Ownership::DeletingPerson | Ownership::Organization => seed.owner.clone(),
         };
-        parent.origin = SandboxOrigin::Lifecycle {
-            operation_id: "fixture-profile-bootstrap".into(),
-        };
         parent.profile = SandboxProfileSnapshot::from(&exact);
-        tests::retain_workspace_fixture_runtime(&mut parent);
-        parent.status = SandboxStatus::Provisioning;
-        tests::idle_fixture_sandbox(&mut parent);
-        parent.validate().unwrap();
-        store.create_sandbox(parent.clone()).await.unwrap();
+        tests::seed_admitted_provisioning_parent(&db, &mut parent).await;
         if matches!(ownership, Ownership::Organization) {
             let policy = ResourcePolicyRecord {
                 sandbox_id: parent.id.clone(),

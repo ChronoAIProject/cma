@@ -7,6 +7,8 @@ use mongodb::{
 
 use super::{convergence, debts::*, *};
 
+#[path = "capture_hold_tests.rs"]
+mod capture_holds;
 #[path = "safety_tests.rs"]
 mod safety;
 

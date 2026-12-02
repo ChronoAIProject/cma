@@ -3,8 +3,8 @@ use super::*;
 use crate::agent_manager::shard_router::preferred_member;
 use layer2_core::agent_ownership::{AgentPlacementTarget, ParentPlacement};
 use layer3_adapter::owner_protocol::{
-    ReceiverCleanup, ReceiverConfirmationCustody, ReceiverRevocation, ReceiverSettlementFailure,
-    ReceiverSettlementWatch, TransportAuthority,
+    ReceiverCleanup, ReceiverRevocation, ReceiverSettlementFailure, ReceiverSettlementWatch,
+    TransportAuthority,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::Notify;
@@ -174,7 +174,6 @@ impl ReceiverRevocation for Receiver {
     }
     async fn settle_typed(
         &self,
-        _: ReceiverConfirmationCustody,
         _: &ReceiverSettlementWatch,
     ) -> Result<ReceiverCleanup, ReceiverSettlementFailure> {
         self.revoke()

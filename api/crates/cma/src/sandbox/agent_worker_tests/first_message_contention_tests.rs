@@ -177,6 +177,21 @@ pub(in crate::sandbox) mod scoped_startup {
             segment_adoption: bool,
             parent_wake: bool,
         ) -> Self {
+            Self::with_skills(
+                client,
+                segment_adoption,
+                parent_wake,
+                Arc::new(EmptyAgentSkillResolver),
+            )
+            .await
+        }
+
+        pub(in crate::sandbox::agent_worker_tests) async fn with_skills(
+            client: Client,
+            segment_adoption: bool,
+            parent_wake: bool,
+            skills: Arc<dyn AgentSkillResolver>,
+        ) -> Self {
             let name = format!("cma_scoped_startup_{}", uuid::Uuid::new_v4().simple());
             let database = client.database(&name);
             let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
@@ -203,7 +218,6 @@ pub(in crate::sandbox) mod scoped_startup {
                     .unwrap()
                     .with_segment_adoption_enabled(segment_adoption),
             );
-            let skills: Arc<dyn AgentSkillResolver> = Arc::new(EmptyAgentSkillResolver);
             let mut harness =
                 Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true)
                     .await;

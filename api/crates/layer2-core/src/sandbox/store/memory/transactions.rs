@@ -110,6 +110,69 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         memory_lifecycle_lease_at(current, MajorOpKind::ProvisionSandbox, store_clock_ms()?)
     }
 
+    async fn retire_owned_sandbox(
+        &self,
+        sandbox: &Sandbox,
+        requested_at: &str,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        let now_ms = crate::seconds_from_rfc3339(requested_at)
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| seconds.checked_mul(1_000))
+            .ok_or(SandboxStoreError::InvalidTransaction(
+                "invalid retirement timestamp",
+            ))?;
+        let mut state = self.lock();
+        let current = state
+            .sandboxes
+            .get(&sandbox.id)
+            .ok_or(SandboxStoreError::NotFound)?;
+        if current.owner != sandbox.owner {
+            return Err(SandboxStoreError::NotFound);
+        }
+        if matches!(
+            current.status,
+            SandboxStatus::Retiring | SandboxStatus::Retired
+        ) {
+            return Ok(current.clone());
+        }
+        if current != sandbox {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let op_id = crate::DeterministicKeyTree::ingress_scope_key(
+            current.owner.as_str(),
+            "retire_sandbox",
+            current.id.as_str(),
+        );
+        let lease = ActiveOpLease::successor(
+            current.operation_lease(),
+            op_id,
+            MajorOpKind::RetireSandbox,
+            "in-memory-owner-retirement".into(),
+            now_ms,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        let mut next = current.clone();
+        next.begin_retirement(requested_at.to_owned(), lease)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        next.hydrate_owner_slot_released(true);
+        current
+            .validate_retirement_archive_successor(&next)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        let mut candidate = state.clone();
+        candidate.sandboxes.insert(next.id.clone(), next.clone());
+        append_sandbox_event(
+            &mut candidate,
+            &next.id,
+            requested_at.to_owned(),
+            SandboxEventKind::StatusChanged {
+                from: sandbox.status,
+                to: next.status,
+            },
+        )?;
+        *state = candidate;
+        Ok(next)
+    }
+
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
         self.apply_transaction(&mut self.lock(), transaction)
     }

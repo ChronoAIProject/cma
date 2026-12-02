@@ -7,7 +7,7 @@ use super::*;
 use crate::store::agent_ownership::FenceError;
 
 impl ScopedTimeout<'_> {
-    fn filter(&self, timing: StartupTiming) -> Result<Document, SandboxStoreError> {
+    pub(super) fn filter(&self, timing: StartupTiming) -> Result<Document, SandboxStoreError> {
         let phase = match timing {
             StartupTiming::Executing | StartupTiming::ExecutionExpired => OpExecPhase::Executing,
             StartupTiming::RollingBack => OpExecPhase::FencingRollback,
@@ -43,7 +43,7 @@ impl ScopedTimeout<'_> {
         })
     }
 
-    async fn check(
+    pub(super) async fn check(
         &self,
         ctx: &OperationContext,
         session: &mut ClientSession,
@@ -93,7 +93,7 @@ impl ScopedTimeout<'_> {
         }
     }
 
-    async fn update(
+    pub(super) async fn update(
         &self,
         ctx: &OperationContext,
         session: &mut ClientSession,
@@ -164,7 +164,7 @@ impl ScopedTimeout<'_> {
                 .writes
                 .agents
                 .find_one(doc! {"$and": [self.identity_filter()?, &witness]})
-                .projection(doc! {"startup_open_payload": 1, "startup_open_provenance": 1})
+                .projection(open_pin::fields())
                 .session(&mut session)
                 .await
                 .map_err(write_unavailable)?;
@@ -181,7 +181,7 @@ impl ScopedTimeout<'_> {
         result
     }
 
-    async fn confirm_observation<T>(
+    pub(super) async fn confirm_observation<T>(
         &self,
         session: &mut ClientSession,
         value: T,
@@ -258,62 +258,10 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
         context: &OperationContext,
         payload: &OpenAgentCompletePayload,
         provenance: &MutationProvenance,
+        resolved_skills: Option<&[ResolvedAgentSkill]>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        let mut session = self.writes.begin().await?;
-        let checked = self.check(context, &mut session).await?;
-        if checked != Confirmed::Applied(()) {
-            session.abort_guarded().await.map_err(write_unavailable)?;
-            return Ok(checked);
-        }
-        let payload = serialize_to_bson(payload)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let provenance = serialize_to_bson(provenance)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let mut predicate = self.filter(StartupTiming::Executing)?;
-        let Some(row) = self
-            .writes
-            .agents
-            .find_one(predicate.clone())
-            .projection(doc! {"startup_open_payload": 1, "startup_open_provenance": 1})
-            .session(&mut session)
+        self.pin_open(context, payload, provenance, resolved_skills)
             .await
-            .map_err(write_unavailable)?
-        else {
-            session.abort_guarded().await.map_err(write_unavailable)?;
-            return Ok(Confirmed::Superseded);
-        };
-        match (
-            row.get("startup_open_payload"),
-            row.get("startup_open_provenance"),
-        ) {
-            (None, None) => {}
-            (Some(existing_payload), Some(existing_provenance))
-                if existing_payload == &payload && existing_provenance == &provenance =>
-            {
-                return self.confirm_observation(&mut session, ()).await;
-            }
-            (Some(_), Some(existing_provenance)) if existing_provenance == &provenance => {
-                session.abort_guarded().await.map_err(write_unavailable)?;
-                return Err(SandboxStoreError::Conflict);
-            }
-            _ => {
-                session.abort_guarded().await.map_err(write_unavailable)?;
-                return Err(SandboxStoreError::Corrupt(
-                    "Agent startup Open pin has missing or conflicting provenance".into(),
-                ));
-            }
-        }
-        predicate.insert("startup_open_payload", doc! {"$exists": false});
-        predicate.insert("startup_open_provenance", doc! {"$exists": false});
-        self.update(
-            context,
-            &mut session,
-            predicate,
-            doc! {"$set": {"startup_open_payload": &payload, "startup_open_provenance": &provenance}},
-            doc! {"op_lease.phase": "executing", "startup_open_payload": payload,
-                "startup_open_provenance": provenance},
-        )
-        .await
     }
 
     async fn confirmed_rollback_lease(

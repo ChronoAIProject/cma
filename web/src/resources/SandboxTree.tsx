@@ -7,7 +7,7 @@ import { Button } from '../ui/Button';
 import { useAuthorizedRead } from './useAuthorizedRead';
 import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
 import { scopeValue } from './scope';
-import { SandboxBranch, type TreeExpansion } from './HierarchyTree';
+import { accessibleSandboxObservation, SandboxBranch, type TreeExpansion } from './HierarchyTree';
 import { keyboardNavigation } from '../shell/treePresentation';
 import '../shell/Tree.css';
 import { sandboxFilterEmpty, sandboxNavigation } from '../shell/navigationStatuses';
@@ -80,7 +80,7 @@ function SandboxTreePage({
   const current = useAuthorizedRead(read);
   const focus = useTreeFocus();
   const items = current.state.status === 'ready' ? current.state.value.items : [];
-  const { groups, deleting } = sandboxNavigation(items, (sandbox) => sandbox, statusFilter);
+  const { groups, deleting } = sandboxNavigation(items, accessibleSandboxObservation, statusFilter);
   const accessSummaries = useAccessSummaries(
     client,
     'sandbox',

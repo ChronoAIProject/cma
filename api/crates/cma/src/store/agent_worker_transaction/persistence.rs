@@ -66,8 +66,14 @@ pub(super) async fn read_startup_witness(
             != Some(&startup_attachment(claim, proof, &provenance)?)
         || row.contains_key("startup_open_provenance")
         || row.contains_key("startup_open_payload")
+        || row.contains_key(super::startup_open::RESOLVED_SKILLS)
     {
         return Ok(StartupOutcome::Unresolved);
+    }
+    if let Some(expected) = witness.get("resolved_skills") {
+        if record_bson(&current.work.resolved_skills).map_err(invalid_startup)? != *expected {
+            return Ok(StartupOutcome::Unresolved);
+        }
     }
     let worktree = &hierarchy.worktree;
     if !super::prepared_open_ready::same_startup_parents(&hierarchy, claim)

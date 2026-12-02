@@ -241,17 +241,20 @@ impl Sandbox {
     ) -> Result<(), SandboxModelError> {
         use super::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
 
+        if self.status == SandboxStatus::Retiring && self.in_flight_operation() == Some(&lease) {
+            return self.validate();
+        }
         if !matches!(
             admit(AdmissionState::new(self.status), AdmissionRequest::Retire),
             AdmissionDecision::Admit | AdmissionDecision::Preempt
-        ) || self.admitted_retained_runtime_transition().is_some()
-        {
+        ) {
             return Err(SandboxModelError::invalid_value("sandbox.retirement"));
         }
         self.validate_operation_successor(&lease, MajorOpKind::RetireSandbox)?;
         let mut next = self.clone();
         next.lifecycle.cancel_operation();
         next.hydrate_pending_followup_update(None)?;
+        next.lifecycle.rollback_image = None;
         next.work.settle(at.clone());
         next.transition(SandboxStatus::Retiring, at, None)?;
         next.hydrate_operation_lease(Some(lease));
