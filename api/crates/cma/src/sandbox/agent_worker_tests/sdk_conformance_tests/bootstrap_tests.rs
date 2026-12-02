@@ -245,7 +245,7 @@ async fn bootstrap_readiness_after_observation_budget_does_not_wait_for_failure_
     let agent = fixture.admit(None).await;
     h.backend.record_receiver_observations();
     let before = h.backend.requests().await.len();
-    scheduled_wait::assert_blocked_startup(h, &agent, h.now).await;
+    let due = scheduled_wait::assert_blocked_startup(h, &agent, h.now).await;
     let waiting = h.stored(&agent.id).await;
     let original = h.store.startup_lease_for_test(&agent.id).unwrap();
     assert_eq!(waiting.status, AgentStatus::Starting);
@@ -255,7 +255,7 @@ async fn bootstrap_readiness_after_observation_budget_does_not_wait_for_failure_
     tokio::time::advance(Duration::from_millis(1_100)).await;
     fixture.ready().await;
     // Publish before the old extra delay or the configured failure retry.
-    let ready_at = h.now + Duration::from_millis(1_100);
+    let ready_at = due + Duration::from_millis(1_100);
     let claim = scheduled_wait::claim_as(h, &agent, ready_at, "fixture-startup-worker")
         .await
         .unwrap();
@@ -283,9 +283,9 @@ async fn bootstrap_due_parent_wait_still_observes_a_bounded_interval_without_bus
     let h = &fixture.harness;
     let agent = fixture.admit(None).await;
     let before = h.backend.requests().await.len();
-    for attempt in 0..2 {
-        let due = h.now + Duration::from_secs(attempt);
-        scheduled_wait::assert_blocked_startup(h, &agent, due).await;
+    let mut due = h.now;
+    for _ in 0..2 {
+        due = scheduled_wait::assert_blocked_startup(h, &agent, due).await + Duration::from_secs(1);
         tokio::time::advance(Duration::from_secs(1)).await;
         let waiting = h.stored(&agent.id).await;
         assert_eq!(waiting.status, AgentStatus::Starting);

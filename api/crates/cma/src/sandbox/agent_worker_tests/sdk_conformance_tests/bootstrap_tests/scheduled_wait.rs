@@ -33,9 +33,17 @@ async fn discover_startup(h: &Harness, agent: &Agent, now: SystemTime) -> Vec<Ag
         .collect()
 }
 
-pub(super) async fn assert_blocked_startup(h: &Harness, agent: &Agent, due: SystemTime) {
+pub(super) async fn assert_blocked_startup(
+    h: &Harness,
+    agent: &Agent,
+    due: SystemTime,
+) -> SystemTime {
     let before = h.stored(&agent.id).await;
     let admitted = h.store.startup_lease_for_test(&agent.id).unwrap();
+    let lease_due = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(u64::try_from(admitted.lease_until_ms).unwrap());
+    let due = due.max(lease_due);
+    assert!(before.work.ready_at <= rfc3339_at(due));
     let result = tokio::time::timeout(Duration::from_secs(1), async {
         assert!(discover_startup(h, agent, due).await.is_empty());
         claim_as(h, agent, due, "fixture-startup-worker").await
@@ -45,6 +53,7 @@ pub(super) async fn assert_blocked_startup(h: &Harness, agent: &Agent, due: Syst
     assert!(result.is_none());
     assert_eq!(h.store.startup_lease_for_test(&agent.id), Some(admitted));
     assert_eq!(h.stored(&agent.id).await, before);
+    due
 }
 
 #[tokio::test(start_paused = true)]
