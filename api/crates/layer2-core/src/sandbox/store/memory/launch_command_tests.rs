@@ -302,6 +302,16 @@ async fn admit_paused(store: &InMemorySandboxStore, suffix: &str, launch_id: &st
     paused.credential.reaches = reaches;
     paused.work = SandboxWorkState::settled(COMMAND_AT.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(1, BOUND_AT));
+    paused.lifecycle.home = Some(Box::new(retained_launch_home(&paused.id)));
+    paused.lifecycle.runtime_generation_high_water = 1;
+    paused.lifecycle.suspended_runtime = Some(Box::new(RuntimeBinding {
+        boot_id: Some("a".repeat(32)),
+        runtime_id: format!("runtime-{suffix}"),
+        runtime_version: "image-v1".into(),
+        provision_generation: Some(1),
+        bound_at: BOUND_AT.into(),
+    }));
+    paused.lifecycle.home_recovery = paused.lifecycle.select_home_recovery().unwrap();
     paused.updated_at = COMMAND_AT.into();
     paused.revision = 2;
     store.save_sandbox(1, paused.clone()).await.unwrap();
@@ -355,7 +365,13 @@ fn manual_paused(suffix: &str) -> Sandbox {
     value.id = SandboxId(format!("sbx_launch_store_{suffix}"));
     value.name = format!("launch-store-{suffix}");
     value.status = SandboxStatus::Paused;
-    value.runtime = None;
+    let mut suspended = value.runtime.take().unwrap();
+    suspended.provision_generation = Some(1);
+    suspended.boot_id = Some("a".repeat(32));
+    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    value.lifecycle.runtime_generation_high_water = 1;
+    value.lifecycle.suspended_runtime = Some(Box::new(suspended));
+    value.lifecycle.home_recovery = value.lifecycle.select_home_recovery().unwrap();
     value.work = SandboxWorkState::settled(COMMAND_AT.into());
     value.lifecycle.checkpoints.latest = Some(checkpoint(2, BOUND_AT));
     value.revision = 1;

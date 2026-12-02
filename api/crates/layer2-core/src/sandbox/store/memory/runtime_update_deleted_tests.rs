@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use crate::sandbox::runtime_update_lifecycle_tests::{pause, provision, successor};
+use crate::sandbox::runtime_update_lifecycle_tests::{image, pause, provision, successor};
 use crate::sandbox::store::{
     AgentMessageCheckpoint, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
     SandboxLifecycleMutation, SandboxMutationGuard, WorktreeStore,
@@ -92,12 +92,13 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
             .agent_message_checkpoints
             .insert(deleted.id.clone(), checkpoint.clone());
     }
+    let target = image('b');
     let mut reviving = sandbox.clone();
     let revive = successor(&reviving, MajorOpKind::ReviveSandbox);
     reviving
-        .begin_revive_with_followup_update(TARGET_IMAGE.into(), NOW.into(), revive.clone())
+        .begin_revive_with_followup_update(target.clone(), NOW.into(), revive.clone())
         .unwrap();
-    assert_eq!(reviving.pending_followup_update(), Some(TARGET_IMAGE));
+    assert_eq!(reviving.pending_followup_update(), Some(target.as_str()));
     assert!(reviving.admitted_runtime_update_target().is_none());
     assert_eq!(reviving.retained_runtime_binding(), Some(&original_binding));
     assert_eq!(reviving.lifecycle.home, sandbox.lifecycle.home);
@@ -127,7 +128,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     };
     let mut active = reserved.clone();
     let mut wrong_image = rebound.clone();
-    wrong_image.runtime_version = TARGET_IMAGE.into();
+    wrong_image.runtime_version = target.clone();
     assert!(active
         .publish_same_image_revival(&revive, wrong_image, NOW.into())
         .is_err());
@@ -146,7 +147,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
 
     let active_revision = active.revision;
     assert!(active
-        .request_runtime_update(TARGET_IMAGE.into(), false, NOW.into())
+        .request_runtime_update(target.clone(), false, NOW.into())
         .unwrap());
     store
         .save_sandbox(active_revision, active.clone())
@@ -155,7 +156,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     let mut updating = active.clone();
     let update = successor(&updating, MajorOpKind::UpdateSandboxImage);
     updating
-        .begin_image_rotation(TARGET_IMAGE.into(), NOW.into(), update.clone())
+        .begin_image_rotation(target.clone(), NOW.into(), update.clone())
         .unwrap();
     assert_eq!(updating.in_flight_operation(), Some(&update));
     assert_eq!(update.phase, OpExecPhase::Executing);
@@ -163,7 +164,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     assert!(update.op_fence > revive.op_fence);
     assert_eq!(
         updating.admitted_runtime_update_target(),
-        Some(TARGET_IMAGE)
+        Some(target.as_str())
     );
     assert!(updating.pending_followup_update().is_none());
     assert_eq!(
@@ -188,7 +189,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     assert!(!request.automatic);
     request.completed_at = Some(NOW.into());
     updated.lifecycle.rollback_image = None;
-    updated.lifecycle.home_recovery = None;
+    updated.lifecycle.cancel_operation();
     updated
         .transition(SandboxStatus::Active, NOW.into(), None)
         .unwrap();
@@ -197,7 +198,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
         &updating,
         updated.clone(),
         Some(SandboxEventKind::Rotated {
-            runtime_version: TARGET_IMAGE.into(),
+            runtime_version: target.clone(),
         }),
     )
     .await;
@@ -230,7 +231,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     );
     assert_eq!(
         next.retained_runtime_binding().unwrap().runtime_version,
-        TARGET_IMAGE
+        target
     );
     assert!(next
         .runtime_update_request()

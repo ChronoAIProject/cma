@@ -312,7 +312,11 @@ async fn retirement_and_owner_delete_supersede_without_reconnect() {
         assert!(runtime.0.lock().unwrap().reconnects.is_empty());
         assert_eq!(
             store.0.lock().unwrap().fixture.agent.status,
-            AgentStatus::Failed
+            if retirement {
+                AgentStatus::Failed
+            } else {
+                AgentStatus::Deleting
+            }
         );
     }
 }

@@ -120,10 +120,7 @@ async fn checkpoint_between_policy_read_and_commit_refuses_without_retry_or_admi
 
 fn admit_pause(sandbox: &mut Sandbox) {
     let lease = parent_change_lease(sandbox, "pause", MajorOpKind::PauseSandbox);
-    sandbox
-        .transition(SandboxStatus::Pausing, LATER.into(), None)
-        .unwrap();
-    sandbox.hydrate_operation_lease(Some(lease));
+    sandbox.begin_pause(LATER.into(), None, lease).unwrap();
     assert!(sandbox.in_flight_operation().is_some());
 }
 

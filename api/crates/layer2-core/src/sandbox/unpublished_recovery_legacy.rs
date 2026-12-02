@@ -23,7 +23,6 @@ impl Sandbox {
             && self.lifecycle.checkpoint_capture.is_none()
             && self.lifecycle.unpublished_recovery.is_none()
             && !self.lifecycle.unpublished_recovery_attempted
-            && self.lifecycle.next_authority > 1
             && self
                 .lifecycle
                 .suspended_runtime

@@ -226,7 +226,15 @@ async fn prepared_refresh_excludes_generic_agents_mismatched_lifecycle_and_contr
                     operation_id: "other-creation".into(),
                 }
             }
-            3 => agent.hydrate_operation_lease(None),
+            3 => {
+                agent.hydrate_operation_lease(crate::sandbox::lifecycle::ActiveOpLease::successor(
+                    agent.operation_lease(),
+                    format!("stop:{}", agent.id),
+                    crate::sandbox::lifecycle::MajorOpKind::StopAgent,
+                    "fixture-member".into(),
+                    i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
+                ))
+            }
             4 => {}
             _ => unreachable!(),
         }

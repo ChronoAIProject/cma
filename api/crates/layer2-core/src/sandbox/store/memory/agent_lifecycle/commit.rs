@@ -3,11 +3,12 @@ use crate::sandbox::store::{
     apply_agent_sign_in, validate_agent_cleanup_capacity_log_with_retry,
     validate_agent_work_mutation_with_sandbox,
 };
+use crate::sandbox::WorktreeStatus;
 
 impl InMemorySandboxStore {
     pub(super) fn commit_work(
         &self,
-        mutation: AgentWorkMutation,
+        mut mutation: AgentWorkMutation,
         marker: Option<&AgentLogEntry>,
         skill_guard: Option<&crate::sandbox::store::AgentSkillResultGuard>,
     ) -> Result<(), SandboxStoreError> {
@@ -16,12 +17,14 @@ impl InMemorySandboxStore {
         }
         let mut state = self.lock();
         let mut candidate = state.clone();
-        validate_mutation(&candidate, &mutation, marker)?;
-
         let current = candidate
             .agents
             .get(&mutation.agent.id)
             .ok_or(SandboxStoreError::NotFound)?;
+        let claimed = startup_retry_snapshot(&candidate, current, &mutation)?;
+        let current = claimed.as_ref().unwrap_or(current);
+        validate_mutation(&candidate, current, &mutation, marker)?;
+
         let sandbox = candidate
             .sandboxes
             .get(&current.sandbox_id)
@@ -62,6 +65,10 @@ impl InMemorySandboxStore {
                     .insert(agent_id.clone(), carried);
             }
         }
+        // Keep numbered StartAgent custody in the Startup row.
+        if claimed.is_some() {
+            mutation.agent.hydrate_operation_lease(None);
+        }
         save_record!(
             candidate,
             agents,
@@ -95,15 +102,45 @@ impl InMemorySandboxStore {
     }
 }
 
+fn startup_retry_snapshot(
+    state: &State,
+    current: &Agent,
+    mutation: &AgentWorkMutation,
+) -> Result<Option<Agent>, SandboxStoreError> {
+    let Some(startup) = state
+        .agent_startup
+        .get(&current.id)
+        .filter(|_| current.status == AgentStatus::Starting)
+    else {
+        return Ok(None);
+    };
+    let lease = startup.lease.as_ref().ok_or(SandboxStoreError::Conflict)?;
+    let at = work_time_ms(&mutation.appended_at)?;
+    if mutation.agent.status != AgentStatus::Starting
+        || current.work.attempts.checked_add(1) != Some(mutation.agent.work.attempts)
+        || lease.op_kind != MajorOpKind::StartAgent
+        || lease.phase != OpExecPhase::Executing
+        || lease.owner_member == startup::UNCLAIMED_STARTUP
+        || lease.owner_member != mutation.holder
+        || lease.op_fence != mutation.fence
+        || mutation.agent.operation_lease() != Some(lease)
+        || at >= lease.lease_until_ms
+        || at >= lease.deadline_at_ms
+        || startup::hierarchy(state, current, WorktreeStatus::Creating).is_none()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let mut agent = current.clone();
+    agent.hydrate_operation_lease(Some(lease.clone()));
+    Ok(Some(agent))
+}
+
 fn validate_mutation(
     state: &State,
+    current: &Agent,
     mutation: &AgentWorkMutation,
     marker: Option<&AgentLogEntry>,
 ) -> Result<(), SandboxStoreError> {
-    let current = state
-        .agents
-        .get(&mutation.agent.id)
-        .ok_or(SandboxStoreError::NotFound)?;
     validate_agent_cleanup_capacity_log_with_retry(
         current,
         mutation,

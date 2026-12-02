@@ -144,6 +144,7 @@ fn custom_runtime_requires_idle_work_and_eligible_lifecycle() {
             2 => {
                 let mut pending = value.credential.current.clone().unwrap();
                 pending.generation += 1;
+                value.credential.key_generation = pending.generation;
                 value.credential.pending = Some(pending);
             }
             3 => {

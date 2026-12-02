@@ -27,8 +27,10 @@ impl Sandbox {
         let lease = self
             .in_flight_operation()
             .filter(|lease| {
-                lease.op_kind == MajorOpKind::ReviveSandbox
-                    && lease.phase == OpExecPhase::Executing
+                matches!(
+                    lease.op_kind,
+                    MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+                ) && lease.phase == OpExecPhase::Executing
                     && lease.owner_member == holder
                     && lease.op_fence == fence
             })
@@ -183,8 +185,10 @@ impl Sandbox {
                 || reservation.generation == 0
                 || reservation.generation != high_water
                 || self.in_flight_operation().is_none_or(|lease| {
-                    lease.op_kind != MajorOpKind::ReviveSandbox
-                        || lease.op_id != reservation.operation_id
+                    !matches!(
+                        lease.op_kind,
+                        MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+                    ) || lease.op_id != reservation.operation_id
                 })
             {
                 return Err(invalid_generation());
