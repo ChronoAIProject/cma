@@ -39,10 +39,9 @@ export function useMessageFeedback(
     viewerId !== undefined &&
     Boolean(client.readMessageFeedback && client.setMessageFeedback);
   const reasons = useFeedbackReasons(agentId, viewerId, supported);
-  const scope = useMemo(
-    () => ({ agentId, viewerId, supported, client }),
-    [agentId, viewerId, supported, client],
-  );
+  // Availability may pause while the same viewer's conversation is revalidated.
+  const owner = useMemo(() => ({ agentId, viewerId, client }), [agentId, viewerId, client]);
+  const scope = useMemo(() => ({ owner, supported }), [owner, supported]);
   const active = useRef<object | undefined>(scope);
   const lastConversation = useRef({ scope, cursor });
   const pending = useRef(new Map<string, { cancel: () => void }>());
@@ -53,20 +52,20 @@ export function useMessageFeedback(
     waitingForWrites: boolean;
   } | null>(null);
   const [state, setState] = useState<{
-    scope: object;
+    scope: typeof scope;
     ready: boolean;
     rows: Readonly<Record<string, FeedbackRow>>;
     error?: string;
   }>({ scope, ready: false, rows: {} });
   useLayoutEffect(() => {
-    active.current = scope;
+    active.current = supported ? scope : undefined;
     const requests = pending.current;
     return () => {
       active.current = undefined;
       for (const request of requests.values()) request.cancel();
       requests.clear();
     };
-  }, [scope]);
+  }, [scope, supported]);
   useLayoutEffect(() => {
     const previous = lastConversation.current;
     lastConversation.current = { scope, cursor };
@@ -146,7 +145,7 @@ export function useMessageFeedback(
               ready: false,
               // A transient read error does not replace the last confirmed vote.
               rows:
-                retryable && previous.scope === scope
+                retryable && previous.scope.owner === owner
                   ? Object.fromEntries(
                       Object.entries(previous.rows).map(([id, { vote }]) => [id, { vote }]),
                     )
@@ -191,7 +190,7 @@ export function useMessageFeedback(
       window.removeEventListener('blur', leaveForeground);
       window.removeEventListener('focus', foreground);
     };
-  }, [scope, supported, client, agentId, viewerId, startRead]);
+  }, [scope, owner, supported, client, agentId, viewerId, startRead]);
 
   return useMemo(() => {
     if (!supported) return undefined;
