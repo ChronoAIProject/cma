@@ -325,37 +325,6 @@ async fn late_key(
     {
         return Ok(None);
     }
-    let selector = doc! {"sandbox_id": sandbox.id.as_str()};
-    let materials = majority_collection::<Document>(db, SANDBOX_CREDENTIALS);
-    let Some(material) = materials
-        .find_one(selector.clone())
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-    else {
-        return Ok(None);
-    };
-    let Some(key) = material.get_str("provider_key_id").ok().filter(|key| {
-        cma_am_auth::auth::keys::valid_provider_key_id(key) && !key.starts_with("provided-")
-    }) else {
-        return Ok(None);
-    };
-    let Some(generation) = material
-        .get_i64("generation")
-        .ok()
-        .filter(|generation| *generation > 0)
-    else {
-        return Ok(None);
-    };
-    if material.get_str("owner").ok() != Some(sandbox.owner.as_str())
-        || material.get_str("_id").ok() != Some(format!("{}:{generation:020}", sandbox.id).as_str())
-        || material.get("source").is_some_and(|source| {
-            !bson::deserialize_from_bson::<SandboxCredentialSource>(source.clone())
-                .is_ok_and(|source| source.is_managed())
-        })
-    {
-        return Ok(None);
-    }
     let issuance = majority_collection::<Document>(db, sandbox_credentials::issuance::COLLECTION)
         .find_one(doc! {"_id": sandbox.id.as_str(), "document_schema_version": 1_i64})
         .session(&mut *session)
@@ -382,7 +351,10 @@ async fn late_key(
     if issuance.state != IssuanceState::Accepted
         || issuance.owner != sandbox.owner
         || issuance.sandbox_id != sandbox.id
-        || issuance.generation != generation as u64
+        || issuance.generation == 0
+        || issuance
+            .owner_authority
+            .is_some_and(|grant| grant.granted_at_ms == 0)
         || !digest(provider_identity)
         || !digest(request_digest)
         || issuance.original_fence == 0
@@ -395,6 +367,35 @@ async fn late_key(
     {
         return Ok(None);
     }
+    let generation = i64::try_from(issuance.generation)
+        .map_err(|_| invalid("retirement credential generation"))?;
+    let Some(material) = majority_collection::<Document>(db, SANDBOX_CREDENTIALS)
+        .find_one(doc! {
+            "_id": format!("{}:{generation:020}", sandbox.id),
+            "sandbox_id": sandbox.id.as_str(), "owner": sandbox.owner.as_str(),
+            "generation": generation,
+        })
+        .projection(doc! {"provider_key_id": 1, "source": 1})
+        .session(&mut *session)
+        .await
+        .map_err(ApplyError::Driver)?
+    else {
+        return Ok(None);
+    };
+    let source = match material.get("source") {
+        None => SandboxCredentialSource::Managed,
+        Some(source) => match bson::deserialize_from_bson(source.clone()) {
+            Ok(value) => value,
+            Err(_) => return Ok(None),
+        },
+    };
+    let Some(key) = material.get_str("provider_key_id").ok().filter(|key| {
+        source.is_managed()
+            && cma_am_auth::auth::keys::valid_provider_key_id(key)
+            && !key.starts_with("provided-")
+    }) else {
+        return Ok(None);
+    };
     let identity = doc! {
         "provider_identity": provider_identity, "provider_key_id": key, "generation": generation,
     };
@@ -412,6 +413,11 @@ async fn late_key(
             "original_grant",
             bson::serialize_to_bson(&grant).map_err(|_| invalid("retirement credential grant"))?,
         );
+    }
+    if source == sandbox.credential.source {
+        if let Some(connection) = source.initial_connection() {
+            captured.insert("connection_ref", &connection.selection.connection_id);
+        }
     }
     let authority = doc! {
         "owner_id": sandbox.owner.as_str(), "sandbox_id": sandbox.id.as_str(), "targets": [captured],

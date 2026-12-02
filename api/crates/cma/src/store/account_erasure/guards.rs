@@ -209,7 +209,7 @@ async fn check_owner_in_session(
             .map_err(|_| Error::InvalidRecord("sandboxes").attribute(owner.as_str()))?;
         let outcome = qualify(db, session, row, &sandbox)
             .await
-            .map_err(erasure_error)?;
+            .map_err(|error| erasure_error(error).attribute(owner.as_str()))?;
         if outcome != Removal::Ready {
             return Ok(outcome);
         }

@@ -234,7 +234,7 @@ pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Resul
             }
             match qualify(db, &mut session, &row, &sandbox)
                 .await
-                .map_err(erasure_error)?
+                .map_err(|error| erasure_error(error).attribute(owner.as_str()))?
             {
                 Removal::Ready => {}
                 Removal::Deferred => return Ok(Page::Deferred),
