@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import type {
   UsageMetricQuery,
   UsageMetricReport,
@@ -11,6 +11,14 @@ import {
   reportFixture,
   seriesFixture,
 } from '../src/usage/metrics/fixtures.test-support';
+
+export function renderedTextLines(value: Locator) {
+  return value.evaluate((element) => {
+    const text = element.ownerDocument.createRange();
+    text.selectNodeContents(element);
+    return new Set(Array.from(text.getClientRects(), (rect) => rect.top)).size;
+  });
+}
 
 /** Synthetic cohort: the browser sees 50-row requests, never a full inventory scan. */
 export class LocalUsageMetrics {

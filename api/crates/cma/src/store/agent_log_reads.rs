@@ -202,6 +202,43 @@ async fn read_captured_window(
     Ok(entries)
 }
 
+pub(super) async fn read_answer_range(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    after: u64,
+    limit: u16,
+    byte_budget: usize,
+) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    let through = after
+        .checked_add(u64::from(limit))
+        .filter(|through| *through <= agent.conversation.last_seq)
+        .ok_or(SandboxStoreError::InvalidPage)?;
+    let mut session = snapshot_session(store).await?;
+    let head = integrity::CapturedIntegrity(agent)
+        .read_head(store, &agent.id, &mut session)
+        .await?
+        .ok_or(SandboxStoreError::NotFound)?;
+    if head.segmented.is_some() {
+        return Err(SandboxStoreError::CaptureAdvanced);
+    }
+    // Use the same indexed interval and identity checks as point reads. A
+    // complete legacy scan on every page would make the cost depend on history
+    // outside the answer being proved.
+    read_bounded(
+        store,
+        &agent.id,
+        after,
+        through,
+        &head,
+        &mut session,
+        byte_budget,
+    )
+    .await
+}
+
 pub(super) async fn read_bounded(
     store: &MongoSandboxStore,
     agent_id: &AgentId,

@@ -165,10 +165,10 @@ async fn start_servers(
 
         let commands = AgentCommandService::new(
             source.clone(),
-            Arc::new(ResourceAccessService::new(
-                source.clone(),
-                replica_auth.clone(),
-            )),
+            Arc::new(
+                ResourceAccessService::new(source.clone(), replica_auth.clone())
+                    .with_account_standing(f.response_read_standing.clone()),
+            ),
             Arc::new(fixture::ObservationAdmission),
         );
         if shared_observation {

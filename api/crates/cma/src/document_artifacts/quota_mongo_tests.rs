@@ -46,6 +46,13 @@ async fn activate(
     store.install(database, &inventory, true).await.unwrap();
     inventory
 }
+fn exceeded(document_count: bool, retained_bytes: bool, retained_objects: bool) -> DocumentError {
+    DocumentError::QuotaExceeded(DocumentQuotaRefusal {
+        document_count,
+        retained_bytes,
+        retained_objects,
+    })
+}
 async fn usage(store: &MongoDocumentQuotaStore, owner: &str) -> [u64; 3] {
     let row = store
         .rows
@@ -85,7 +92,7 @@ async fn document_quota_cross_process_races_never_overshoot_and_reopen_preserves
         let (source, result) = result.unwrap();
         match result {
             Ok(()) => admitted.push(source),
-            Err(DocumentError::Capacity) => refused += 1,
+            Err(error) if error == exceeded(true, true, true) => refused += 1,
             other => panic!("unexpected admission: {other:?}"),
         }
     }
@@ -104,7 +111,7 @@ async fn document_quota_cross_process_races_never_overshoot_and_reopen_preserves
     assert_eq!(usage(&reopened, "other-owner").await, [1, 4, 1]);
     assert_eq!(
         reopened.reserve(&source("owner", 98, b"body")).await,
-        Err(DocumentError::Capacity)
+        Err(exceeded(true, true, true))
     );
     database.drop().await.unwrap();
 }
@@ -121,16 +128,16 @@ async fn document_quota_count_bytes_and_tiny_object_limits_are_independent_and_d
     store.reserve(&original).await.unwrap();
     assert_eq!(
         store.reserve(&source("owner", 2, b"x")).await,
-        Err(DocumentError::Capacity)
+        Err(exceeded(true, false, false))
     );
     assert_eq!(
         store.reserve(&source("owner", 1, b"new")).await,
-        Err(DocumentError::Capacity)
+        Err(exceeded(false, true, false))
     );
     store.reserve(&source("owner", 1, b"y")).await.unwrap();
     assert_eq!(
         store.reserve(&source("owner", 1, b"z")).await,
-        Err(DocumentError::Capacity)
+        Err(exceeded(false, false, true))
     );
     assert_eq!(usage(&store, "owner").await, [1, 5, 2]);
     assert_eq!(
@@ -151,16 +158,35 @@ async fn document_quota_accepts_exact_byte_limit_and_refuses_one_more_without_ch
     let database = database().await;
     let mut store = MongoDocumentQuotaStore::new(&database, true);
     store.limits = [3, 6, 4];
+    let owner = layer2_core::SubjectId::new("owner");
+    assert_eq!(
+        store.snapshot(&owner, None).await,
+        Ok(DocumentQuotaSnapshot::NotReady)
+    );
+    let disabled = MongoDocumentQuotaStore::new(&database, false);
+    assert_eq!(
+        disabled.snapshot(&owner, None).await,
+        Ok(DocumentQuotaSnapshot::Disabled)
+    );
     activate(&store, &database, &[]).await;
+    let snapshot = |usage| {
+        Ok(DocumentQuotaSnapshot::Ready {
+            usage,
+            limits: [3, 6, 4],
+            reclaim_state: None,
+        })
+    };
+    assert_eq!(store.snapshot(&owner, None).await, snapshot([0, 0, 0]));
 
     store.reserve(&source("owner", 1, b"body")).await.unwrap();
     assert_eq!(usage(&store, "owner").await, [1, 4, 1]);
     store.reserve(&source("owner", 1, b"v2")).await.unwrap();
     assert_eq!(usage(&store, "owner").await, [1, 6, 2]);
+    assert_eq!(store.snapshot(&owner, None).await, snapshot([1, 6, 2]));
 
     assert_eq!(
         store.reserve(&source("owner", 2, b"x")).await,
-        Err(DocumentError::Capacity)
+        Err(exceeded(false, true, false))
     );
     assert_eq!(usage(&store, "owner").await, [1, 6, 2]);
     assert_eq!(
@@ -243,7 +269,7 @@ async fn document_quota_baseline_retains_over_limit_orphans_and_refuses_changed_
     store.reserve(&orphan).await.unwrap();
     assert_eq!(
         store.reserve(&source("owner", 1, b"new")).await,
-        Err(DocumentError::Capacity)
+        Err(exceeded(true, true, true))
     );
     let changed = self::inventory(&inventory.activation, &[original]);
     assert_eq!(

@@ -260,3 +260,53 @@ it('reconciles terminal tools without duplicates or pending regression during re
   fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
   expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
 });
+
+it('announces completion again only after the new input has a completed turn', () => {
+  const completed = conversationFromTranscript({
+    agentId: 'agent',
+    throughSeq: 3,
+    turns: [
+      {
+        turnSequence: 1,
+        ownerMessage: '',
+        agentMessages: [],
+        outcome: { type: 'completed' },
+        startedAt,
+        messages: [],
+      },
+    ],
+  });
+  const stream = (props: Partial<React.ComponentProps<typeof MessageStream>> = {}) => (
+    <MessageStream conversation={completed} onApproval={vi.fn()} {...props} />
+  );
+  const { rerender } = render(stream());
+  expect(screen.getByText('Turn completed.')).toBeInTheDocument();
+  rerender(
+    stream({ optimisticMessages: [{ id: 'next', state: 'sending', content: 'Follow up' }] }),
+  );
+  expect(screen.queryByText('Turn completed.')).not.toBeInTheDocument();
+  rerender(stream({ pendingInput: true }));
+  expect(screen.queryByText('Turn completed.')).not.toBeInTheDocument();
+  rerender(stream({ turnAvailability: 'covered' }));
+  expect(screen.queryByText('Turn completed.')).not.toBeInTheDocument();
+  rerender(
+    stream({
+      conversation: foldAgentEvent(completed, {
+        seq: 4,
+        appendedAt: startedAt,
+        kind: { type: 'owner_message', content: 'Follow up' },
+      }),
+    }),
+  );
+  expect(screen.queryByText('Turn completed.')).not.toBeInTheDocument();
+  rerender(
+    stream({
+      conversation: {
+        ...completed,
+        latestTurnId: '5',
+        turnOutcomes: { 1: 'completed', 5: 'completed' },
+      },
+    }),
+  );
+  expect(screen.getByText('Turn completed.')).toBeInTheDocument();
+});

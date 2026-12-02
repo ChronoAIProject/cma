@@ -241,10 +241,34 @@ async fn settled_v2_parent_survives_legacy_write() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let pending = awaiting();
     let rows = &store.model_budget;
-    let stale: TurnRecord = decode(&legacy_row()).unwrap();
-    rows.insert_one(&pending).await.unwrap();
-
+    rows.insert_one(legacy_row()).await.unwrap();
     let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let mut stale: TurnRecord = decode(
+        &rows
+            .find_one(doc! {"_id": KEY})
+            .session(&mut session)
+            .await
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    // Force an actual legacy mutation so Mongo cannot optimize away the write.
+    stale.reservation.observed += 1;
+    assert_eq!(
+        rows.replace_one(doc! {"_id": KEY}, &pending)
+            .await
+            .unwrap()
+            .modified_count,
+        1
+    );
+
+    let error = save(&store, KEY, &stale, &mut session).await.unwrap_err();
+    assert!(
+        matches!(error, ApplyError::Driver(error) if crate::store::sandbox_mongo::is_transient(&error))
+    );
+    session.abort_guarded().await.unwrap();
+
     start_transaction(&mut session).await.unwrap();
     let error = save(&store, KEY, &stale, &mut session).await.unwrap_err();
     assert!(matches!(error, ApplyError::Driver(error) if is_duplicate_key(&error)));

@@ -281,7 +281,10 @@ export function registerComputerSkillsRedesignCases() {
       failure = 403;
       await search.fill('forbidden');
       await expect(modal.getByText(/do not have permission/)).toBeVisible();
-      await expect(search).toBeDisabled();
+      await expect(search).toHaveJSProperty('readOnly', true);
+      await expect(search).toBeFocused();
+      await page.keyboard.type('-extra');
+      await expect(search).toHaveValue('forbidden');
       await expect(modal.getByRole('button', { name: /Retry/ })).toHaveCount(0);
       expect(fixture.installs).toEqual([]);
       fixture.assertReadBoundary();

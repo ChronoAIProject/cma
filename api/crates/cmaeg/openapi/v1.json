@@ -2636,6 +2636,42 @@
         ],
         "type": "object"
       },
+      "ChannelConfigurationView": {
+        "properties": {
+          "channel_id": {
+            "type": "string"
+          },
+          "channel_version": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "observed_at": {
+            "type": "string"
+          },
+          "profile_revision": {
+            "$ref": "#/components/schemas/ProfileRevisionConfigurationView"
+          },
+          "record_id": {
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceConfigurationView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel_id",
+          "record_id",
+          "channel_version",
+          "observed_at",
+          "sources",
+          "profile_revision"
+        ],
+        "type": "object"
+      },
       "ChannelCreateRequest": {
         "additionalProperties": false,
         "description": "Request wrapper used by channel creation.\nTop-level `routing` is not accepted. After creation, configure routing with\n`PUT /v1/channels/{channel_id}/routing` and `{expected_version,routing}`.",
@@ -7103,6 +7139,65 @@
         ],
         "type": "object"
       },
+      "ProfileRevisionConfigurationView": {
+        "properties": {
+          "availability": {
+            "type": "string"
+          },
+          "baseline_complete": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "consumer_id": {
+            "type": "string"
+          },
+          "current_revision": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "editable_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "profile_digest": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "requires_new_agent_key": {
+            "type": "boolean"
+          },
+          "restrictions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "consumer_id",
+          "scope",
+          "availability",
+          "reason_code",
+          "profile_digest",
+          "editable_fields",
+          "requires_new_agent_key",
+          "restrictions"
+        ],
+        "type": "object"
+      },
       "ProviderBinding": {
         "additionalProperties": false,
         "properties": {
@@ -9169,6 +9264,26 @@
           }
         ]
       },
+      "SourceAdmissionManagement": {
+        "properties": {
+          "authority": {
+            "type": "string"
+          },
+          "can_edit": {
+            "description": "Whether the owner can edit the admission policy saved in this channel.",
+            "type": "boolean"
+          },
+          "reason_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authority",
+          "can_edit",
+          "reason_code"
+        ],
+        "type": "object"
+      },
       "SourceCheck": {
         "properties": {
           "detail": {
@@ -9229,6 +9344,69 @@
           "unavailable"
         ],
         "type": "string"
+      },
+      "SourceConfigurationEffectivity": {
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "SourceConfigurationSync": {
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "SourceConfigurationView": {
+        "properties": {
+          "effectivity": {
+            "$ref": "#/components/schemas/SourceConfigurationEffectivity"
+          },
+          "identity_scope": {
+            "type": "string"
+          },
+          "identity_verification": {
+            "type": "string"
+          },
+          "management": {
+            "$ref": "#/components/schemas/SourceAdmissionManagement"
+          },
+          "saved_admission": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdmissionPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SourceConfigurationSync"
+          }
+        },
+        "required": [
+          "source_id",
+          "identity_scope",
+          "identity_verification",
+          "management",
+          "sync",
+          "effectivity"
+        ],
+        "type": "object"
       },
       "SourceId": {
         "description": "A source slot's stable id, derived from a configured source and never stored\nwith it, though routing policies refer to slots by it: \"telegram\", \"relay_<platform>\"\n(\"relay_telegram\", \"relay_lark\", \"relay_feishu\", \"relay_discord\", \"relay_slack\",\n\"relay_whatsapp\"), native \"discord\" or \"whatsapp\", \"github\", \"custom\", or the\nreserved \"agent\" (hand-offs only; never configurable).\n\nAn id names a slot rather than a source instance. A channel holds at most\none source per variant and relay platform, so the id is unique within it,\nand a relay that is detached and later re-attached gets the same id back.",
@@ -12472,6 +12650,62 @@
               "text/event-stream": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            },
+            "description": ""
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "creatorBearer": []
+          }
+        ],
+        "tags": [
+          "channels"
+        ]
+      }
+    },
+    "/channels/{channel_id}/configuration-view": {
+      "get": {
+        "operationId": "getChannelConfigurationView",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CMAEG-Owner",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelConfigurationView"
                 }
               }
             },

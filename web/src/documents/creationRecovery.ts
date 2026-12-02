@@ -1,11 +1,13 @@
 import type { CreationRequest } from './CreationRequestHelp';
-import type { DocumentLimit } from './documentLimits';
+import { documentWriteRefused, type DocumentLimit } from './documentLimits';
+import { readDocumentLimitReasons, type DocumentLimitReason } from '../api/documents';
 
 export interface CreationRecovery {
   readonly request: CreationRequest;
   readonly uncertain: boolean;
   readonly status?: number;
   readonly limit?: DocumentLimit;
+  readonly limitReasons?: readonly DocumentLimitReason[];
 }
 
 const storageError =
@@ -44,13 +46,16 @@ export function readCreationRecovery(viewer: string): {
       (recovery.limit !== undefined &&
         !(
           (recovery.limit === 'capacity' && recovery.status === 429) ||
+          (recovery.limit === 'content-size' && recovery.status === 400) ||
           (recovery.limit === 'request-size' && recovery.status === 413)
         )) ||
-      (!recovery.uncertain && !creationRefused(recovery.status))
+      (!recovery.uncertain && !documentWriteRefused(recovery.status))
     ) {
       return { error: storageError };
     }
-    return { recovery };
+    return {
+      recovery: { ...recovery, limitReasons: readDocumentLimitReasons(recovery.limitReasons) },
+    };
   } catch {
     return { error: storageError };
   }
@@ -67,8 +72,4 @@ export function writeCreationRecovery(
   } catch {
     return storageError;
   }
-}
-
-export function creationRefused(status?: number): boolean {
-  return status !== undefined && status >= 400 && status < 500 && status !== 408;
 }

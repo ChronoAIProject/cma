@@ -226,11 +226,8 @@ export function Composer({
       inputRef.current?.focus({ preventScroll: true });
   }, [usable]);
 
-  const inputPlaceholder = preparing
-    ? 'Message Agent'
-    : running && queueWhileRunning
-      ? "Add a follow-up — it'll be queued while the agent works"
-      : placeholder(status, onRestart !== undefined);
+  const queue = !preparing && running && queueWhileRunning ? !inputBlocked : undefined;
+  const inputPlaceholder = placeholder(status, onRestart !== undefined, queue);
   useComposerResize(inputRef, visibleContent || inputPlaceholder);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
@@ -398,7 +395,6 @@ export function Composer({
             aria-describedby={hasNotice ? noticeId : undefined}
             aria-autocomplete="list"
             aria-haspopup="listbox"
-            aria-expanded={commands.open}
             aria-controls={commands.open ? commands.id : undefined}
             aria-activedescendant={commands.activeId}
             placeholder={inputPlaceholder}

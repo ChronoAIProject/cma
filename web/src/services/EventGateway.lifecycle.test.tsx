@@ -1,9 +1,12 @@
 import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
-// Load the real graph module before exercising lifecycle and editor interactions.
-import './DeliveryFlowCanvas';
 import type { Channel, ChannelListItem } from './channelTypes';
+
+// Render the real graph without React's deferred Suspense reveal in jsdom.
+vi.mock('./DeliveryFlow', async () => ({
+  DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
+}));
 
 const session = {
   authenticated: true as const,
@@ -54,8 +57,9 @@ async function open() {
       name: /^Original/,
     }),
   );
-  fireEvent.click(await screen.findByRole('button', { name: /^Channel: Original/ }));
-  return within(screen.getByRole('dialog', { name: 'Channel settings' }));
+  const details = within(screen.getByRole('region', { name: 'Original details' }));
+  fireEvent.click(await details.findByRole('button', { name: /^Channel: Original/ }));
+  return within(await screen.findByRole('dialog', { name: 'Channel settings' }));
 }
 async function refresh() {
   await act(async () => {
