@@ -82,6 +82,14 @@ impl AgentWorker {
         if hold {
             return Ok(ScheduleOutcome::Idle);
         }
+        let admitting = tokio::time::Instant::now();
+        let startup_admission = self.startup_admission(&candidate.id, now).await;
+        timing.startup_admission_ms = elapsed_ms(admitting);
+        let _startup_probe = match startup_admission {
+            super::startup_holds::Admission::Proceed => None,
+            super::startup_holds::Admission::Probe(permit) => Some(permit),
+            super::startup_holds::Admission::Hold => return Ok(ScheduleOutcome::Idle),
+        };
         let operations = self
             .scoped_operations
             .get()

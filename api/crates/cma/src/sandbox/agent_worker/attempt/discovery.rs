@@ -57,10 +57,16 @@ impl StartupDiscovery {
         limit: u16,
         filter: AgentWorkDiscovery<'_>,
     ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        let directed_probe = matches!(filter.startup, StartupWorkFilter::Probe(_));
+        let after = if directed_probe {
+            None
+        } else {
+            self.after.as_ref()
+        };
         let page = worker
             .dependencies
             .store
-            .due_in(scope, now, self.after.as_ref(), limit, filter)
+            .due_in(scope, now, after, limit, filter)
             .await?;
         if page.candidates.len() > usize::from(limit)
             || page
@@ -68,19 +74,63 @@ impl StartupDiscovery {
                 .iter()
                 .any(|candidate| !scope.accepts(candidate))
             || page.next.as_ref().is_some_and(|next| {
-                !scope.accepts_cursor(next)
-                    || self
-                        .after
-                        .as_ref()
-                        .is_some_and(|after| next.after <= after.after)
+                !scope.accepts_cursor(next) || after.is_some_and(|after| next.after <= after.after)
             })
         {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Invalid scoped Agent startup page",
             ));
         }
-        self.after = page.next;
+        if !directed_probe {
+            self.after = page.next;
+        }
         Ok(page.candidates)
+    }
+
+    async fn startup_page(
+        &mut self,
+        worker: &AgentWorker,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        limit: u16,
+        filter: AgentWorkDiscovery<'_>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        let Some(holds) = worker.startup_hold_discovery(limit).await else {
+            return self.page(worker, scope, now, limit, filter).await;
+        };
+        let mut probe = Vec::new();
+        if let Some(sandbox) = holds.probe.as_ref() {
+            let probe_filter = AgentWorkDiscovery {
+                startup: StartupWorkFilter::Probe(sandbox),
+                ..filter
+            };
+            match self.page(worker, scope, now, 1, probe_filter).await {
+                Ok(page)
+                    if page
+                        .iter()
+                        .all(|candidate| &candidate.sandbox_id == sandbox) =>
+                {
+                    probe = page;
+                }
+                Ok(_) | Err(_) => {
+                    tracing::warn!(sandbox_id = %sandbox, "Scoped Agent startup probe unavailable");
+                }
+            }
+        }
+        let remaining = limit - probe.len() as u16;
+        if remaining > 0 {
+            let startup = if holds.excluded.is_empty() {
+                StartupWorkFilter::All
+            } else {
+                StartupWorkFilter::Exclude(&holds.excluded)
+            };
+            let ordinary_filter = AgentWorkDiscovery { startup, ..filter };
+            let ordinary = self
+                .page(worker, scope, now, remaining, ordinary_filter)
+                .await?;
+            probe.extend(ordinary);
+        }
+        Ok(probe)
     }
 }
 
@@ -136,12 +186,12 @@ impl AgentWorker {
                     operations
                         .effects
                         .controls
-                        .due_control_in(scope, now, allowance, &holds)
+                        .due_control_in(scope, now, allowance, &Default::default())
                         .await?
                 }
                 DiscoveryLane::Startup => {
                     discovery
-                        .page(self, scope, now, allowance, startup_filter)
+                        .startup_page(self, scope, now, allowance, startup_filter)
                         .await?
                 }
                 DiscoveryLane::Skill => {
