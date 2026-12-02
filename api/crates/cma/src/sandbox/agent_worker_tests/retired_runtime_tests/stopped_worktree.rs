@@ -7,6 +7,7 @@ use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::native_retire::RetirementPublication;
 use crate::store::skill_result_test_support;
+use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{AgentControlResult, AgentLogPublicationIdentity};
 use layer2_core::sandbox::AgentCleanupDebt;
@@ -83,11 +84,21 @@ async fn stop_during_first_worktree(fixture: &ScopedDeleteFixture, record_intent
             request.request_sha256,
         ));
         starting.revision += 1;
-        harness
-            .store
-            .save_agent(revision, starting.clone())
+        let authority = fixture
+            .coordinator
+            .acquire_target(&AgentPlacementTarget {
+                agent_id: starting.id.clone(),
+                sandbox_id: starting.sandbox_id.clone(),
+            })
             .await
+            .unwrap()
             .unwrap();
+        authority
+            .run(harness.store.save_agent(revision, starting.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(harness.stored(&starting.id).await, starting);
     }
     let stopping = harness
         .store

@@ -107,6 +107,24 @@ impl AgentWorker {
         .map(Some)
     }
 
+    pub(in crate::sandbox::agent_worker) async fn control_context(
+        &self,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+    ) -> Result<AgentContext, WorkerFailure> {
+        let (sandbox, workspace, worktree) = self.read_parents(agent, None).await?;
+        validate_parents(agent, &sandbox, &workspace, &worktree)?;
+        // Use the same lineage rules as the unarmed control read. An in-flight
+        // Start may need to be stopped before its Worktree is Ready.
+        let expiry = self
+            .config
+            .inspection_refusal
+            .as_ref()
+            .and_then(|control| control.process_close_expiry(&sandbox.id));
+        self.inspect_context(agent, sandbox, workspace, worktree, Some(lease), expiry)
+            .await
+    }
+
     pub(in crate::sandbox::agent_worker) async fn context(
         &self,
         agent: &Agent,
