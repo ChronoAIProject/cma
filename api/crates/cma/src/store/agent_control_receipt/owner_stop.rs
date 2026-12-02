@@ -213,6 +213,7 @@ fn settlement_predicate(
         .then(|| signed(lease.originating_fence(), "originating Stop fence"))
         .transpose()
         .map_err(GuardedWriteError::Invalid)?;
+    // Stop cleanup can settle after the admitted deadline under live custody.
     Ok(doc! {
         "owner": agent.owner.as_str(),
         "workspace_id": agent.workspace_id.as_str(),
@@ -242,7 +243,6 @@ fn settlement_predicate(
             {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
             {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["int", "long"]]},
             {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
         ]},
     })
 }

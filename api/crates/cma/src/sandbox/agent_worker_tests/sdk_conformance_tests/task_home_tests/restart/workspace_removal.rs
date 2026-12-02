@@ -76,8 +76,20 @@ async fn owner_stop_publication_requires_exact_live_custody() {
     let successor = renewed
         .take_over("next-member".into(), now_ms + 62_000)
         .unwrap();
-    let mut expired = lease.clone();
-    expired.deadline_at_ms = now_ms - 1;
+    let stop_budget_ms = i64::try_from(MajorOpKind::StopAgent.hard_deadline().as_millis()).unwrap();
+    let expired = ActiveOpLease::successor(
+        None,
+        "fixture-expired-stop".into(),
+        MajorOpKind::StopAgent,
+        "first-member".into(),
+        now_ms - stop_budget_ms - 60_000,
+    )
+    .unwrap();
+    let cleanup_claim = expired
+        .take_over("next-member".into(), now_ms + 60_000)
+        .unwrap();
+    assert!(cleanup_claim.deadline_at_ms < now_ms);
+    assert_eq!(cleanup_claim.deadline_at_ms, expired.deadline_at_ms);
     let takeover_fence = i64::try_from(successor.originating_fence()).unwrap();
     let agents = database.collection::<Document>("agents");
     let key = doc! {"_id": current.id.as_str()};
@@ -96,6 +108,24 @@ async fn owner_stop_publication_requires_exact_live_custody() {
     .map(|alteration| (&lease, &lease, alteration, TransitionOutcome::Superseded));
     let remaining = [
         (&expired, &expired, doc! {}, TransitionOutcome::Superseded),
+        (
+            &cleanup_claim,
+            &expired,
+            doc! {},
+            TransitionOutcome::StaleFence,
+        ),
+        (
+            &cleanup_claim,
+            &cleanup_claim,
+            doc! {"op_lease.deadline_at_ms": expired.deadline_at_ms - 1},
+            TransitionOutcome::Superseded,
+        ),
+        (
+            &cleanup_claim,
+            &cleanup_claim,
+            doc! {},
+            TransitionOutcome::Applied,
+        ),
         (
             &successor,
             &successor,
@@ -142,16 +172,14 @@ async fn owner_stop_publication_requires_exact_live_custody() {
         let after = agents.find_one(key.clone()).await.unwrap().unwrap();
         if expected == TransitionOutcome::Applied {
             assert_eq!(after.get_str("status").unwrap(), "stopped");
-            assert_eq!(
-                store
-                    .read_owner_stop_acknowledgement(&terminal)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .stop
-                    .operation_id,
-                lease.op_id
-            );
+            assert_eq!(after.get("op_lease"), before.get("op_lease"));
+            let recorded = store
+                .read_owner_stop_acknowledgement(&terminal)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(recorded.stop.operation_id, claim.op_id);
+            assert_eq!(recorded.stop.originating_fence, claim.originating_fence());
         } else {
             assert_eq!(after, before);
         }
