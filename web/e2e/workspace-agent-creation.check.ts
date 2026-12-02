@@ -239,8 +239,13 @@ for (const width of [390, 1600]) {
           });
         });
         await page.goto(`/agents/${fixture.agent.id}`);
-        const completion = page.getByText('Turn completed.', { exact: true });
+        const completedText = 'Turn completed.';
+        const completion = page.getByRole('main').getByText(completedText, { exact: true });
+        const announcement = page
+          .locator('[data-live-announcer] [aria-live="polite"]')
+          .getByText(completedText, { exact: true });
         await expect(completion).toHaveCount(1);
+        await expect(announcement).toHaveCount(1);
         fixture.sandbox = {
           ...active,
           status: 'paused',
@@ -266,12 +271,14 @@ for (const width of [390, 1600]) {
         await expect(page.getByText('Follow-up question', { exact: true })).toBeVisible();
         await expect(composer).toBeFocused();
         await expect(completion).toHaveCount(0);
+        await expect(announcement).toHaveCount(0);
         const response = page.waitForResponse('**/api/v1/agui/run');
         finish();
         await response;
         await page.reload();
         await expect(page.getByText('Follow-up answer', { exact: true })).toBeVisible();
         await expect(completion).toHaveCount(1);
+        await expect(announcement).toHaveCount(1);
         expect(fixture.writes).toEqual([]);
         expect(fixture.unexpected).toEqual([]);
         expect(fixture.errors).toEqual([]);
