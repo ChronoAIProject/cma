@@ -14,6 +14,8 @@ mod effect_target;
 mod removal;
 mod removal_children;
 mod renewal;
+#[cfg(test)]
+pub(in crate::store) use effect_target::pin_effect_target_outcome;
 pub(in crate::store) use effect_target::{effect_runtime_target, pin_effect_target};
 pub(in crate::store) use removal::stage_workspace_removal;
 pub(in crate::store) use removal_children::{
@@ -22,6 +24,8 @@ pub(in crate::store) use removal_children::{
 pub(in crate::store) use renewal::{
     live_workspace_operation_claim, operation_binding_matches, renew_workspace_claim,
 };
+#[cfg(test)]
+pub(in crate::store) use renewal::{renew_workspace_operation, NumberedRenewal};
 
 pub(in crate::store) async fn admitted_candidate(
     store: &MongoSandboxStore,
@@ -37,8 +41,7 @@ pub(in crate::store) async fn admitted_candidate(
         .map(|row| read_workspace(row).map(|workspace| (row, workspace)))
         .transpose()?
         .filter(|(row, workspace)| {
-            row.get_document("op_lease").is_ok()
-                || (legacy_initialize_candidate(workspace) && workspace.work.next_fence == 1)
+            row.get_document("op_lease").is_ok() || workspace.is_unclaimed_initial_prepare()
         })
         .map(|(_, workspace)| ScopedCandidate {
             shard_id: layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str()),
@@ -48,14 +51,13 @@ pub(in crate::store) async fn admitted_candidate(
         }))
 }
 
-pub(in crate::store) fn legacy_initialize_candidate(workspace: &Workspace) -> bool {
-    workspace.is_initial_preparation() && workspace.work.attempts == 0
-}
-
 pub(in crate::store) async fn operation(
     store: &MongoSandboxStore,
     workspace: &Workspace,
 ) -> Result<(ActiveOpLease, u64), SandboxStoreError> {
+    let acquired = workspace
+        .operation_lease()
+        .ok_or(SandboxStoreError::Conflict)?;
     let work = crate::store::work_claim_authority::workspace_claim(workspace)?;
     let row = store.workspaces.find_one(doc! {"$and": [
         work,
@@ -74,6 +76,14 @@ pub(in crate::store) async fn operation(
     let active: ActiveOpLease = mongodb::bson::deserialize_from_document(lease.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let originating_fence = active.originating_fence();
+    if active.op_id != acquired.op_id
+        || active.op_kind != acquired.op_kind
+        || active.op_fence != acquired.op_fence
+        || active.owner_member != acquired.owner_member
+        || originating_fence != acquired.originating_fence()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
     Ok((active, originating_fence))
 }
 

@@ -2,6 +2,9 @@ use super::*;
 use layer2_core::sandbox::store::WorkspaceAdmissionStore;
 use layer2_core::{Authorization, Caller, Capability};
 
+#[path = "workspace_prepare_recovery_mongo_tests/guarded_effects.rs"]
+mod guarded_effects;
+
 fn failed(parent: &Sandbox) -> Workspace {
     let mut value = workspace(parent);
     value.status = WorkspaceStatus::Failed;
@@ -639,7 +642,7 @@ async fn workspace_directory_tombstones_keep_unacknowledged_incarnations() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_work() {
     use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
-    use layer2_core::sandbox::store::WorkspaceWorkerStore;
+    use layer2_core::sandbox::{lifecycle::MajorOpKind, store::WorkspaceWorkerStore};
     use mongodb::bson::doc;
 
     let (client, name, store) = database("workspace_due_recovery").await;
@@ -666,6 +669,7 @@ async fn scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_wo
     ready_for_claim.resolved_commit = None;
     ready_for_claim.ready_at = None;
     ready_for_claim.work.reset_schedule(NOW.into());
+    let mut refused_rows = Vec::new();
     for id in 0..3 {
         let name = format!("refused-{id}");
         let mut refused = ready_for_claim.clone();
@@ -674,7 +678,8 @@ async fn scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_wo
         refused.path = format!("/home/cma/{name}");
         refused.work.next_fence = 2;
         refused.work.attempts = 1;
-        store.create_workspace(refused).await.unwrap();
+        store.create_workspace(refused.clone()).await.unwrap();
+        refused_rows.push(refused);
     }
     store
         .create_workspace(ready_for_claim.clone())
@@ -695,11 +700,52 @@ async fn scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_wo
     assert_eq!(page.candidates.len(), 1);
     assert_eq!(page.candidates[0].id.id, ready_for_claim.id);
     let expiry = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(30));
-    assert!(store
-        .claim_workspace_work_in(&scope, &page.candidates[0], timestamp, expiry)
+    let scoped_claim = store
+        .claim_workspace_work_in(
+            &scope,
+            &page.candidates[0],
+            timestamp.clone(),
+            expiry.clone(),
+        )
         .await
         .unwrap()
-        .is_some());
+        .unwrap();
+    for refused in refused_rows {
+        assert!(store
+            .claim_workspace_work(
+                &refused.id,
+                scope.member_instance_id,
+                timestamp.clone(),
+                expiry.clone(),
+            )
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            store.get_workspace(&refused.id).await.unwrap(),
+            Some(refused)
+        );
+    }
+
+    let mut by_id = ready_for_claim;
+    by_id.id = WorkspaceId("wks_by_id_first_claim".into());
+    by_id.name = "by-id".into();
+    by_id.path = "/home/cma/by-id".into();
+    store.create_workspace(by_id.clone()).await.unwrap();
+    let by_id_claim = store
+        .claim_workspace_work(&by_id.id, scope.member_instance_id, timestamp, expiry)
+        .await
+        .unwrap()
+        .unwrap();
+    for claimed in [scoped_claim, by_id_claim] {
+        let (lease, origin) = store.workspace_operation(&claimed).await.unwrap();
+        assert_eq!(claimed.operation_lease(), Some(&lease));
+        assert_eq!(lease.op_kind, MajorOpKind::CreateWorkspace);
+        assert_eq!(lease.op_id, format!("workspace:{}:create", claimed.id));
+        assert_eq!(lease.op_fence, 1);
+        assert_eq!(origin, 1);
+        assert_eq!(lease.owner_member, scope.member_instance_id);
+    }
     client.database(&name).drop().await.unwrap();
 }
 
