@@ -164,7 +164,9 @@ async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime()
     }
     // Admission changes bound_at; it does not change the prepared process.
     let mut same_process = sandbox.clone();
-    same_process.runtime.as_mut().unwrap().bound_at = LATER.into();
+    let rebound = same_process.runtime.as_mut().unwrap();
+    rebound.bound_at = "2026-09-05T00:01:01Z".into();
+    assert_ne!(rebound.bound_at, sandbox.runtime.as_ref().unwrap().bound_at);
     assert_eq!(
         store
             .completed_installation_digest(&same_process)
