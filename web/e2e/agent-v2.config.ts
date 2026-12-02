@@ -57,6 +57,7 @@ export default defineConfig({
     'agent-computer-close-focus.check.ts',
     'file-preview.check.ts',
     'file-rename.check.ts',
+    'file-create-form.check.ts',
     'file-upload-recovery.check.ts',
   ],
   workers: 1,

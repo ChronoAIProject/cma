@@ -19,6 +19,7 @@ import { FileExplorerFrame, FileLocation, UploadRecoveryAlert } from './FileExpl
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { ImagePreview } from './ImagePreview';
+import { useFileCreation } from './useFileCreation';
 import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
 import { FILE_RENAMED_NOTICE, useFileRename } from './useFileRename';
@@ -81,8 +82,7 @@ export function FileExplorer({
   const [busy, setBusy] = useState(false);
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
-  const [create, setCreate] = useState<'file' | 'directory'>();
-  const [name, setName] = useState('');
+  const { create, name, inputRef, setName, openCreation, clearCreation } = useFileCreation();
   const [confirm, setConfirm] = useState<{
     text: string;
     action: (currentFile?: AgentFileEntry) => void;
@@ -92,10 +92,9 @@ export function FileExplorer({
   const readRequest = useRef<AbortController | undefined>(undefined);
   const mutation = useRef(false);
   const dismissInteractive = useCallback(() => {
-    setCreate(undefined);
-    setName('');
+    clearCreation();
     setConfirm(undefined);
-  }, []);
+  }, [clearCreation]);
   const clearSelection = useCallback(() => {
     setSelected(undefined);
     setContent(undefined);
@@ -323,7 +322,7 @@ export function FileExplorer({
         await openFile({ path, name, kind: 'file', hidden: name.startsWith('.'), size_bytes: 0 });
       if (signal.aborted) return;
       // Keep the form mounted until the toolbar can take focus again.
-      setCreate(undefined);
+      clearCreation();
       setNotice(folder ? 'Folder created.' : 'File created.');
     });
   };
@@ -394,11 +393,7 @@ export function FileExplorer({
             const path = renameRefreshPath ?? directory;
             if (signal) void load(path, signal, path === renameRefreshPath ? 'rename' : undefined);
           },
-          onCreate: (kind) =>
-            guardDraft(() => {
-              setCreate(kind);
-              setName('');
-            }),
+          onCreate: (kind) => openCreation(kind, guardDraft),
           onUpload: uploadFiles,
         }}
         alerts={{
@@ -419,10 +414,11 @@ export function FileExplorer({
           create && !blocked
             ? {
                 kind: create,
+                inputRef,
                 name,
                 busy,
                 onName: setName,
-                onCancel: () => setCreate(undefined),
+                onCancel: clearCreation,
                 onCreate: createFile,
               }
             : undefined

@@ -101,6 +101,7 @@ function verify(workflow, suite) {
     "agent-terminal-recovery.check.ts",
     "agent-tree-keyboard.check.ts",
     "assistant-avatar.check.ts",
+    "file-create-form.check.ts",
     "agent-computer-close-focus.check.ts",
   ])
     assert.ok(
@@ -295,6 +296,7 @@ test("omitting a test family, retrying or reusing another preview fails the cont
   for (const [from, to] of [
     ["'agent-v2-queued.check.ts'", "'other.check.ts'"],
     ["'assistant-avatar.check.ts'", "'other.check.ts'"],
+    ["'file-create-form.check.ts'", "'other.check.ts'"],
     ["'agent-computer-close-focus.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
