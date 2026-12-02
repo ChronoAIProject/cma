@@ -164,6 +164,8 @@ impl MongoSandboxStore {
         stopped.stop_reason = stopped.requested_stop_reason.take();
         stopped.stopped_at = Some(completed_at.clone());
         stopped.updated_at.clone_from(&completed_at);
+        stopped.work.settle(completed_at.clone());
+        stopped.hydrate_operation_fence(lease.op_fence);
         stopped.revision = stopped
             .revision
             .checked_add(1)
