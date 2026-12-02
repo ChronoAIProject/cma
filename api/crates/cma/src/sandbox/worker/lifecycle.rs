@@ -10,7 +10,6 @@ mod publish_active;
 mod queue;
 pub(in crate::sandbox) mod reopen_output;
 pub(in crate::sandbox) mod reopen_owned;
-mod reopen_publisher;
 mod reopen_refusal;
 pub(in crate::sandbox) mod support;
 mod tombstones;
