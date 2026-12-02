@@ -290,7 +290,7 @@ it('allows confirming Workspace deletion while its Sandbox is paused and blocks 
         ...sandboxFixture('active'),
         lifecycle: {
           ...sandboxFixture('active').lifecycle!,
-          checkpoint: { phase: 'capture' as const, startedAt: '2026-09-06T00:05:00Z', epoch: 1 },
+          pause: { allowed: false, reason: 'checkpoint_in_progress' as const },
         },
       },
       'Wait for the Sandbox to finish saving.',
@@ -343,9 +343,9 @@ it.each(['authorized', 'checkpoint', 'no-retire'] as const)(
             lifecycle: {
               ...sandbox.lifecycle!,
               operation: {
-                purpose: 'revive',
-                phase: 'conversation_reopen',
-                startedAt: '2026-11-16T00:00:00Z',
+                opId: 'revive-original',
+                opKind: 'revive_sandbox',
+                phase: 'executing',
               },
               result: {
                 state: 'in_progress',
@@ -355,10 +355,10 @@ it.each(['authorized', 'checkpoint', 'no-retire'] as const)(
                 continuing: true,
                 actions: condition === 'no-retire' ? ['observe'] : ['observe', 'retire'],
               },
-              checkpoint:
+              pause:
                 condition === 'checkpoint'
-                  ? { phase: 'capture', startedAt: '2026-11-16T00:00:00Z', epoch: 1 }
-                  : undefined,
+                  ? { allowed: false, reason: 'checkpoint_in_progress' }
+                  : sandbox.lifecycle!.pause,
             },
           }),
           deleteSandbox,
