@@ -77,7 +77,7 @@ pub(in crate::store::agent_log_segments::startup_failure) fn unavailable(
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-pub(super) fn startup_failure(
+pub(in crate::store::agent_log_segments::startup_failure) fn startup_failure(
     cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
     reservation: &mongodb::bson::Document,
 ) -> Result<layer2_core::sandbox::TypedFailure, ApplyError> {
