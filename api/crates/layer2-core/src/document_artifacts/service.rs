@@ -276,13 +276,6 @@ impl DocumentService {
         self.authorize(caller, id, token, false).await?;
         Ok(DocumentPage { items, next })
     }
-    pub async fn shares(
-        &self,
-        caller: &Caller,
-        id: &str,
-    ) -> Result<Vec<DocumentShare>, DocumentError> {
-        Ok(self.owner(caller, id).await?.shares)
-    }
     pub async fn links(
         &self,
         caller: &Caller,

@@ -1,5 +1,5 @@
 import type { CommandOptions, ReadOptions } from './client';
-import type { DocumentQuota, DocumentShareRecipient } from '@cma/client';
+import type { DocumentQuota, DocumentShare, DocumentShareRecipient } from '@cma/client';
 
 export type DocumentPermission = 'read' | 'comment';
 export interface DocumentView {
@@ -36,10 +36,7 @@ export interface DocumentComment {
   readonly document_revision: number;
   readonly created_at: string;
 }
-export interface DocumentShare {
-  readonly subject: string;
-  readonly permission: DocumentPermission;
-}
+export type { DocumentShare } from '@cma/client';
 export interface DocumentLink {
   readonly id: string;
   readonly permission: DocumentPermission;

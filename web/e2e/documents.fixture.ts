@@ -33,6 +33,7 @@ export class LocalDocuments {
     created_at: string;
   }[] = [];
   shares: { subject: string; permission: string }[] = [];
+  recipientNames = new Map([['Reviewer-A', 'Local Reviewer']]);
   links: { id: string; permission: string; created_at: string }[] = [];
   exists = true;
   saveFailures = 0;
@@ -116,13 +117,21 @@ export class LocalDocuments {
         return reply({ items: this.comments, next: null });
       }
       if (url.pathname.endsWith('/share-recipients')) {
-        const recipient = { subject: 'Reviewer-A', display_name: 'Local Reviewer' };
-        const search = url.searchParams.get('q')?.trim().toLowerCase();
-        return reply(
-          search && recipient.display_name.toLowerCase().includes(search) ? [recipient] : [],
+        const query = url.searchParams.get('q')?.trim();
+        const recipients = [...this.recipientNames].flatMap(([subject, name]) =>
+          query && (subject === query || name.toLowerCase().includes(query.toLowerCase()))
+            ? [{ subject, display_name: name }]
+            : [],
         );
+        return reply(recipients);
       }
-      if (url.pathname.endsWith('/shares')) return reply(this.shares);
+      if (url.pathname.endsWith('/shares'))
+        return reply(
+          this.shares.map((grant) => ({
+            ...grant,
+            display_name: this.recipientNames.get(grant.subject),
+          })),
+        );
       if (url.pathname.includes('/shares/')) {
         if (method === 'DELETE') {
           if (this.revokeFailures > 0) {
@@ -139,10 +148,8 @@ export class LocalDocuments {
           this.document.revision++;
           return reply(this.document);
         }
-        this.shares.push({
-          subject: decodeURIComponent(url.pathname.split('/').pop()!),
-          permission: String(body.permission),
-        });
+        const subject = decodeURIComponent(url.pathname.split('/').pop()!);
+        this.shares.push({ subject, permission: String(body.permission) });
         this.document.revision++;
         return reply(this.document);
       }

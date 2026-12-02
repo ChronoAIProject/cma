@@ -70,6 +70,7 @@ for (const width of [390, 1600]) {
     }) => {
       const fixture = new LocalDocuments();
       fixture.markdown = '# Product brief';
+      fixture.recipientNames.delete('Reviewer-A');
       fixture.shares.push({ subject: 'Reviewer-A', permission: 'read' });
       fixture.links.push({
         id: 'link_1',
@@ -98,7 +99,7 @@ for (const width of [390, 1600]) {
       await remove.focus();
       await page.keyboard.press('Enter');
       await expect(dialog.getByRole('alert')).toContainText('Revocation has not been confirmed');
-      await expect(people).toContainText('Reviewer-A');
+      await expect(people).toContainText('Name unavailable (…ewer-A)');
       expect(fixture.shares).toEqual([{ subject: 'Reviewer-A', permission: 'read' }]);
       await expect(remove).toBeDisabled();
       await page.screenshot({

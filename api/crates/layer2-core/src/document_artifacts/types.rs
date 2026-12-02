@@ -106,6 +106,13 @@ pub struct DocumentShare {
     pub subject: String,
     pub permission: DocumentPermission,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DocumentShareView {
+    #[serde(flatten)]
+    pub grant: DocumentShare,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentLink {
     pub id: String,
