@@ -12,15 +12,10 @@ pub(super) fn qualified_child_delete(
     // An existing numbered settlement is valid only for the same Agent and
     // Worktree incarnation. The control provider verifies the persisted
     // operation, fence and purge key, or its offline finality receipt.
-    let numbered = match row.get("op_lease") {
-        None | Some(Bson::Null) => false,
-        Some(Bson::Document(lease)) if lease.len() == 1 => match lease.get("op_fence") {
-            Some(Bson::Int32(fence)) => *fence <= 0,
-            Some(Bson::Int64(fence)) => *fence <= 0,
-            _ => true,
-        },
-        Some(_) => true,
-    } || row.contains_key("agent_settled_operation")
+    let numbered = row
+        .get("op_lease")
+        .is_some_and(|lease| lease != &Bson::Null)
+        || row.contains_key("agent_settled_operation")
         || row.contains_key("agent_delete_finality");
     let removed_tree = worktree.is_some_and(|tree| {
         tree.status == WorktreeStatus::Removed && tree.agent_id.as_ref() == Some(&child.id)
@@ -30,8 +25,8 @@ pub(super) fn qualified_child_delete(
             && crate::store::agent_control_lineage::has_settled_agent_delete(row, child);
     }
 
-    // Historical terminal rows carry no active operation or settlement
-    // marker. Retain only settled, timestamped historical deletions.
+    // Predecessor Delete used the ordinary Agent work lease. A top-level
+    // operation envelope, including a retained fence, requires numbered finality.
     (worktree.is_none() || removed_tree)
         && child
             .deleted_at

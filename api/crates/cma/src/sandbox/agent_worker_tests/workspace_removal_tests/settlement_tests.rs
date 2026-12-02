@@ -553,8 +553,14 @@ async fn refuse_unqualified_child_delete(
     let original = fixture.scoped.row(&fixture.agent.id).await;
     let receipt = &original["agent_delete_finality"];
     let settlement = &original["agent_settled_operation"];
+    let lease = original.get_document("op_lease").unwrap();
+    let fence = lease.get_i64("op_fence").unwrap();
     for mutation in [
         doc! {"$unset": {"agent_delete_finality": ""}},
+        doc! {
+            "$set": {"op_lease": {"op_fence": fence}},
+            "$unset": {"agent_delete_finality": "", "agent_settled_operation": ""},
+        },
         doc! {"$set": {"agent_settled_operation.operation_id": "wrong-operation"}},
         doc! {"$set": {"agent_settled_operation.op_fence": 0_i64}},
         doc! {"$set": {"agent_delete_finality.receipt.slot": "agt_other_incarnation"}},
@@ -582,6 +588,7 @@ async fn refuse_unqualified_child_delete(
             .update_one(
                 filter.clone(),
                 doc! {"$set": {
+                    "op_lease": lease,
                     "agent_delete_finality": receipt,
                     "agent_settled_operation": settlement,
                 }},
