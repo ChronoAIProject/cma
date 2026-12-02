@@ -611,6 +611,10 @@ async fn refuse_unqualified_child_delete(
         .unwrap();
     let mut substitute = tree.clone();
     substitute.insert("_id", "wkt_same_path_substitute");
+    substitute
+        .get_document_mut("record")
+        .unwrap()
+        .insert("id", "wkt_same_path_substitute");
     for replacement in [None, Some(&substitute)] {
         worktrees.delete_one(tree_filter.clone()).await.unwrap();
         if let Some(row) = replacement {

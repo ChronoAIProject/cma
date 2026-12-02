@@ -993,6 +993,7 @@ async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() 
     use layer2_core::sandbox::store::WorktreeStore;
     use layer2_core::sandbox::{Worktree, WorktreeStatus};
     use mongodb::bson::doc;
+    use mongodb::error::{ErrorKind, WriteFailure};
 
     for status in [SandboxStatus::Paused, SandboxStatus::Retired] {
         let (client, name, store) = database("workspace_offline_victim_drift").await;
@@ -1129,9 +1130,18 @@ async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() 
         assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
         let mut successor = target.clone();
         successor.id = WorkspaceId("wks_same_name_successor".into());
+        // These parents are offline. Check the name reservation independently
+        // of the separate parent guard on the public creation path.
+        let successor_row = crate::store::workspaces::workspace_document(&successor).unwrap();
+        let duplicate = store
+            .workspaces
+            .insert_one(&successor_row)
+            .await
+            .unwrap_err();
         assert!(matches!(
-            store.create_workspace(successor.clone()).await,
-            Err(SandboxStoreError::Duplicate)
+            duplicate.kind.as_ref(),
+            ErrorKind::Write(WriteFailure::WriteError(error))
+                if error.code == 11000 && error.message.contains("workspaces_sandbox_name_live")
         ));
         assert_eq!(
             store.get_workspace(&target.id).await.unwrap(),
@@ -1150,7 +1160,7 @@ async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() 
         store.agents.insert_one(admitted_row).await.unwrap();
         let receipt = remove().await.unwrap();
         assert_eq!(receipt.status, WorkspaceStatus::Removed);
-        store.create_workspace(successor.clone()).await.unwrap();
+        store.workspaces.insert_one(successor_row).await.unwrap();
         assert_eq!(remove().await.unwrap(), receipt);
         assert_eq!(
             store.get_workspace(&successor.id).await.unwrap(),
