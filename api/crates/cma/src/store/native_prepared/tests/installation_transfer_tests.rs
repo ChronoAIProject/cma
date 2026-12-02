@@ -1,4 +1,10 @@
 use super::*;
+use layer2_core::operation_keys::DeterministicKeyTree;
+use layer3_adapter::wire::v4::{BootstrapPreparedRuntimeReceipt, CommandPlan};
+use sha2::{Digest, Sha256};
+
+// Pinned v4 Bootstrap receipt for the managed default's empty command batch.
+const BOOTSTRAP_DIGEST: &str = "8cef7316277f829b941ef8554c5f86206e9d7533515d3e7bec6e64e0c8eee9b6";
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
@@ -7,11 +13,53 @@ async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime()
     open_ready_fixture::install_admission_routing(&store);
     let mut plan = plan();
     plan.warm.reaches = vec![ServiceId::new("scope-a"), ServiceId::new("scope-b")];
+    let install = CommandPlan {
+        commands: plan.warm.profile.content.software_install_commands.clone(),
+        timeout_seconds: plan.warm.execution.command_timeout_seconds,
+        total_timeout_seconds: plan.warm.execution.total_timeout_seconds,
+        output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+    };
+    assert!(install.commands.is_empty());
+    let expected_digest = format!(
+        "{:x}",
+        Sha256::new()
+            .chain_update(b"chrono.install.request.v2\0")
+            .chain_update(install.timeout_seconds.to_be_bytes())
+            .chain_update(install.total_timeout_seconds.to_be_bytes())
+            .chain_update(install.output_limit_bytes.to_be_bytes())
+            .chain_update(0_u32.to_be_bytes())
+            .finalize()
+    );
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
         .await
         .unwrap();
     let record = publish_ready(&store).await;
+    let claim = store
+        .claim_native_prepared_work(LATER, &lease_deadline())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.record.id, record.payload.id);
+    let receipt = BootstrapPreparedRuntimeReceipt {
+        rt_op_id: DeterministicKeyTree::new(
+            claim.record.id.as_str(),
+            claim.operation_id(),
+            claim.originating_fence(),
+        )
+        .supervisor_operation_key("bootstrap_prepared_runtime")
+        .to_string(),
+        install_request_sha256: BOOTSTRAP_DIGEST.into(),
+        install_commands: vec![],
+    };
+    assert_eq!(receipt.install_request_sha256, expected_digest);
+    assert_eq!(receipt.install_commands.len(), install.commands.len());
+    let mut completed = claim.record.clone();
+    completed.installed_request_sha256 = Some(receipt.install_request_sha256);
+    store
+        .finish_native_prepared_work(&claim, completed, LATER, LATER)
+        .await
+        .unwrap();
     let admission = admission(&store, &plan, "owner-a", "installation-proof").await;
     assert!(store
         .completed_installation_digest(&admission.sandbox)
@@ -23,11 +71,7 @@ async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime()
         panic!("fresh admission")
     };
     assert_eq!(sandbox.id, record.payload.id);
-    let expected_digest = record
-        .payload
-        .installed_request_sha256
-        .as_deref()
-        .expect("prepared installation fixture must publish its digest");
+    let expected_digest = expected_digest.as_str();
     assert_eq!(expected_digest.len(), 64);
     assert_eq!(
         store
@@ -133,8 +177,9 @@ async fn installation_transfer_digest_requires_exact_claimed_owner_and_runtime()
         reopened
             .completed_installation_digest(&sandbox)
             .await
-            .unwrap(),
-        record.payload.installed_request_sha256
+            .unwrap()
+            .as_deref(),
+        Some(expected_digest)
     );
     client.database(&name).drop().await.unwrap();
 }
