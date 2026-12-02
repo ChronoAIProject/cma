@@ -397,7 +397,8 @@ mod conversation_backpressure_tests {
                 ClientMessage::Binary(lanes::acknowledged_frame(stream, 3, b"still running"))
             );
             socket.close(None).await.unwrap();
-            bridge.terminate().await.unwrap();
+            bridge.seal_slot_ingress().await;
+            bridge.wait_reaped().await.unwrap();
             server.abort();
             let _ = server.await;
             std::fs::remove_dir_all(home).unwrap();
@@ -436,7 +437,9 @@ mod conversation_backpressure_tests {
                     .unwrap(),
                 crate::bridge::Outbound::Frame(b"still running".to_vec())
             );
-            bridge.terminate().await.unwrap();
+            // The echo fixture exits when the bridge closes its stdin.
+            bridge.seal_slot_ingress().await;
+            bridge.wait_reaped().await.unwrap();
             server.abort();
             let _ = server.await;
             std::fs::remove_dir_all(home).unwrap();

@@ -1,5 +1,7 @@
 use super::*;
-use crate::mutation_journal::HistoricalAgentHome;
+use crate::mutation_journal::{HistoricalAgentHome, Subject};
+use crate::mutation_ledger::{Fenced, MutationPermit};
+use layer3_adapter::wire::v4::StopAgentPayload;
 use layer3_adapter::{AgentHomePlan, AgentSkill, AgentSkillInstallRequest, SkillArchive};
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -41,8 +43,8 @@ pub(super) async fn prepare(
 ) -> Operation {
     match case {
         Case::Close => Operation::close_agent(&AgentCloseRequest::new(
-            "agent:probe:close:v1",
-            AgentSlot::new("probe"),
+            "agent:agent-1:close:v1",
+            AgentSlot::new(SLOT),
         )),
         Case::Remove | Case::Add | Case::AddFailed | Case::AddIndeterminate => {
             let config = &supervisor.config;
@@ -153,7 +155,7 @@ pub(super) async fn prepare(
 pub(super) fn effect_preserved(case: Case, config: &RuntimeConfig) -> bool {
     let worktree = crate::worktree::expected_path(&config.home, "project", "agent-1");
     match case {
-        Case::Close => true,
+        Case::Close => !config.agent_home(SLOT).exists(),
         Case::Remove | Case::AddFailed => !worktree.exists(),
         Case::Add => worktree.join(".git").is_file(),
         Case::AddIndeterminate => worktree.is_dir() && !worktree.join(".git").exists(),
@@ -173,6 +175,55 @@ pub(super) fn effect_preserved(case: Case, config: &RuntimeConfig) -> bool {
                 .as_deref()
                 == Some(b"preserve conflict")
         }
+    }
+}
+
+pub(super) async fn recover_effect(
+    supervisor: &Supervisor,
+    permit: &MutationPermit,
+    operation: Operation,
+) -> Fenced<serde_json::Value> {
+    let config = &supervisor.config;
+    match operation.subject {
+        Subject::CloseAgent { agent_id } => supervisor
+            .stop_agent_effect(
+                permit,
+                true,
+                StopAgentPayload {
+                    rt_op_id: id(2),
+                    slot: AgentSlot::new(agent_id),
+                },
+            )
+            .await
+            .map(|receipt| receipt.map(|receipt| serde_json::to_value(receipt).unwrap())),
+        Subject::RemoveWorktree { workspace, name } => {
+            let request = WorktreeRef::new(operation.operation_id, workspace, name);
+            crate::worktree::remove(&config.home, config.allow_local_git, &request).await?;
+            Ok(Ok(serde_json::json!({"removed": true})))
+        }
+        Subject::AddWorktree {
+            workspace,
+            name,
+            base,
+        } => {
+            let request = WorktreeRequest::new(operation.operation_id, workspace, name, base);
+            let receipt =
+                match crate::worktree::inspect_add(&config.home, config.allow_local_git, &request)
+                    .await?
+                {
+                    Some(receipt) => receipt,
+                    None => {
+                        crate::worktree::add(&config.home, config.allow_local_git, &request).await?
+                    }
+                };
+            Ok(Ok(serde_json::to_value(receipt).unwrap()))
+        }
+        Subject::InstallAgentSkill { request } => {
+            let receipt =
+                crate::agent_skill_install::install(config, &supervisor.http, &request).await?;
+            Ok(Ok(serde_json::to_value(receipt).unwrap()))
+        }
+        other => panic!("unexpected fixture effect: {other:?}"),
     }
 }
 
