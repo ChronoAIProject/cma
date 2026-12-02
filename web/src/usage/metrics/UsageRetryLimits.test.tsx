@@ -11,6 +11,15 @@ const flush = () => act(async () => {});
 function clock() {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
+  // The native timeout uses the host clock, which Vitest does not advance.
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
+    const controller = new AbortController();
+    setTimeout(
+      () => controller.abort(new DOMException('Request timed out.', 'TimeoutError')),
+      milliseconds,
+    );
+    return controller.signal;
+  });
 }
 afterEach(() => {
   vi.useRealTimers();
