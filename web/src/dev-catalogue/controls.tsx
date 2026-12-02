@@ -1,0 +1,215 @@
+import { useState } from 'react';
+import { Button, type ButtonVariant } from '../ui/Button';
+import { Input } from '../ui/Input';
+import { Picker } from '../ui/Picker';
+import { Pill } from '../ui/Pill';
+import { InlineConfirm } from '../ui/InlineConfirm';
+import { FieldFrame, FormField } from '../ui/forms/FormField';
+import { fieldState } from '../ui/forms/fieldBinding';
+import { IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
+import { Sample, type Example } from './example';
+import { ActionExamples, RecipientExamples } from './asyncExamples';
+
+const buttonVariants: readonly ButtonVariant[] = ['ghost', 'outline', 'toolbar', 'danger'];
+const options = [
+  { value: 'recent', label: 'Recent' },
+  { value: 'name', label: 'Name' },
+  { value: 'priority', label: 'Priority', unavailable: 'No priorities assigned' },
+];
+const noop = () => undefined;
+
+function PickerExamples() {
+  const [value, setValue] = useState('recent');
+  return (
+    <>
+      <Sample state="Default and searchable">
+        <Picker label="Sort order" value={value} options={options} onChange={setValue} />
+        <Picker
+          label="Find a sort order"
+          value={value}
+          options={options}
+          onChange={setValue}
+          searchable
+        />
+      </Sample>
+      <Sample state="Disabled">
+        <Picker
+          label="Unavailable sort order"
+          value={value}
+          options={options}
+          onChange={setValue}
+          disabled
+        />
+      </Sample>
+      <Sample state="Invalid">
+        <Picker
+          label="Invalid sort order"
+          value="removed"
+          options={options}
+          onChange={setValue}
+          invalid
+          unknownValueLabel="Unavailable option"
+        />
+      </Sample>
+    </>
+  );
+}
+
+function PillExamples() {
+  const [active, setActive] = useState(false);
+  return (
+    <Sample state="Static, unselected, selected, and disabled">
+      <Pill>Static</Pill>
+      <Pill active={active} onClick={() => setActive(!active)}>
+        Toggle
+      </Pill>
+      <Pill active onClick={() => setActive(true)}>
+        Selected
+      </Pill>
+      <Pill disabled onClick={noop}>
+        Disabled
+      </Pill>
+    </Sample>
+  );
+}
+
+function ConfirmExamples() {
+  const [show, setShow] = useState(false);
+  const showActions = () => setShow(false);
+  return (
+    <>
+      <Sample state="Confirm or cancel">
+        {show ? (
+          <InlineConfirm
+            question="Remove sample item?"
+            confirmLabel="Remove"
+            autoFocusCancel
+            onConfirm={showActions}
+            onCancel={showActions}
+          />
+        ) : (
+          <Button onClick={() => setShow(true)}>Ask for confirmation</Button>
+        )}
+      </Sample>
+      <Sample state="Pending and locked">
+        <InlineConfirm
+          question="Removing sample item…"
+          confirmLabel="Removing…"
+          busy
+          cancelDisabled
+          onConfirm={noop}
+          onCancel={noop}
+        />
+      </Sample>
+    </>
+  );
+}
+
+export const controlExamples: readonly Example[] = [
+  {
+    name: 'Button',
+    render: () => (
+      <>
+        <Sample state="Default">
+          <Button variant="primary">Primary</Button>
+          {buttonVariants.map((variant) => (
+            <Button key={variant} variant={variant}>
+              {variant}
+            </Button>
+          ))}
+        </Sample>
+        <Sample state="Compact and icon-only">
+          <Button size="sm" icon={<IconPlusOutline16 />}>
+            Add item
+          </Button>
+          <Button size="sm" variant="outline" icon={<IconPlusOutline16 />} aria-label="Add" />
+        </Sample>
+        <Sample state="Disabled and loading">
+          <Button variant="primary" disabled>
+            Disabled
+          </Button>
+          <Button aria-busy disabled>
+            Loading…
+          </Button>
+        </Sample>
+      </>
+    ),
+  },
+  {
+    name: 'Input',
+    render: () => (
+      <>
+        <Sample state="Default and populated">
+          <Input aria-label="Empty input" placeholder="Enter a name" />
+          <Input aria-label="Search input" defaultValue="Sample" icon={<IconSearchOutline16 />} />
+        </Sample>
+        <Sample state="Disabled, read-only, and invalid">
+          <Input aria-label="Disabled input" value="Disabled" disabled readOnly />
+          <Input aria-label="Read-only input" value="Read only" readOnly />
+          <Input aria-label="Invalid input" aria-invalid defaultValue="Invalid value" />
+        </Sample>
+      </>
+    ),
+  },
+  { name: 'Picker', render: PickerExamples },
+  { name: 'Pill', render: PillExamples },
+  { name: 'InlineConfirm', render: ConfirmExamples },
+  {
+    name: 'FieldFrame',
+    render: () => (
+      <Sample state="Hint and error">
+        <FieldFrame id="sample-field" label="Display name" hint="Visible to collaborators">
+          <Input
+            id="sample-field"
+            aria-describedby="sample-field-hint"
+            defaultValue="Sample name"
+          />
+        </FieldFrame>
+        <FieldFrame
+          id="sample-checkbox"
+          label="Enable updates"
+          layout="checkbox"
+          error="Confirm to continue"
+        >
+          <input
+            id="sample-checkbox"
+            type="checkbox"
+            aria-invalid
+            aria-describedby="sample-checkbox-error"
+          />
+        </FieldFrame>
+      </Sample>
+    ),
+  },
+  {
+    name: 'FormField',
+    render: () => (
+      <>
+        <Sample state="Valid and disabled">
+          <FormField
+            label="Project name"
+            hint="Use a short name"
+            revision={0}
+            state={fieldState(0)}
+          >
+            {(binding) => <Input {...binding} defaultValue="Sample project" />}
+          </FormField>
+          <FormField label="Locked name" revision={0} state={fieldState(0)}>
+            {(binding) => <Input {...binding} defaultValue="Locked" disabled />}
+          </FormField>
+        </Sample>
+        <Sample state="Error">
+          <FormField
+            label="Repository name"
+            revision={0}
+            state={fieldState(0, 'Enter a repository name')}
+          >
+            {(binding) => <Input {...binding} required />}
+          </FormField>
+        </Sample>
+      </>
+    ),
+  },
+  { name: 'ActionButton', render: ActionExamples },
+  { name: 'ShareRecipientSearch', render: RecipientExamples },
+];
