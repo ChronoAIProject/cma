@@ -198,12 +198,22 @@ it.each([true, false])(
 
 it('uses the short refresh on both cold reads and withholds control while the cache warms', async () => {
   const { environment, draw } = fixture();
-  environment.mockImplementation(async () =>
-    observation({ cold: environment.mock.calls.length % 2 === 1 }),
-  );
+  let completeWarmRead!: (value: AgentEnvironment) => void;
+  const warmRead = new Promise<AgentEnvironment>((resolve) => {
+    completeWarmRead = resolve;
+  });
+  environment
+    .mockImplementationOnce(async () => observation())
+    .mockReturnValueOnce(warmRead)
+    .mockImplementationOnce(async () => observation())
+    .mockImplementation(async () => observation({ cold: false }));
   render(draw());
   await settle();
   await advance(2000);
+  expect(environment).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('button', { name: 'Take control' })).not.toBeInTheDocument();
+  await advance(1000);
+  await act(async () => completeWarmRead(observation({ cold: false })));
   expect(screen.getByLabelText('Browser view')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Take control' })).toBeEnabled();
 

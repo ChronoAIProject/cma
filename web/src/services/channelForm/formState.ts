@@ -48,7 +48,7 @@ export function useChannelForm(
   const draft = useWatch({ control: form.control, name: 'draft' });
   const routing = useWatch({ control: form.control, name: 'routing' });
   const credentials = useWatch({ control: form.control, name: 'credentials' });
-  const { errors, isDirty } = form.formState;
+  const { errors, isDirty, defaultValues } = form.formState;
   useEffect(() => {
     if (initialRestored)
       form.reset(
@@ -59,9 +59,26 @@ export function useChannelForm(
   function edit(field: keyof ChannelFormValues, value: Fields) {
     form.setValue(field, value, { shouldDirty: true });
   }
+  function confirm(project: (values: ChannelFormValues) => ChannelFormValues, wholeForm: boolean) {
+    const values = project(form.getValues());
+    if (wholeForm) {
+      form.reset(values);
+      return;
+    }
+    // Each write confirms only one independently submitted section. Preserve
+    // the dirty comparison for other drafts and credentials.
+    form.reset(
+      project({
+        draft: object(defaultValues?.draft),
+        routing: object(defaultValues?.routing),
+        credentials: object(defaultValues?.credentials),
+      }),
+    );
+    form.reset(values, { keepDefaultValues: true });
+  }
   function reportIssues(messages: readonly string[]) {
     form.clearErrors();
     setFormIssues(form, messages.map(channelIssue));
   }
-  return { form, draft, routing, credentials, errors, isDirty, edit, reportIssues };
+  return { form, draft, routing, credentials, errors, isDirty, edit, confirm, reportIssues };
 }
