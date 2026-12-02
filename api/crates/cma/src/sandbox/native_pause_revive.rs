@@ -64,8 +64,7 @@ impl RetainedReviveRollback {
             .publish_rolled_back_revive(
                 custody,
                 ctx,
-                proof,
-                cause,
+                (proof, cause),
                 failure,
                 &fingerprint,
                 |current| self.prepare_publication(current, at),
