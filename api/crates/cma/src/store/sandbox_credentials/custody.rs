@@ -211,7 +211,6 @@ use crate::store::outbox_debts::{
     CredentialTarget, DebtCandidate, DebtPayload, SealedCredentialAuthority,
     SealedCredentialTargetAuthority, WriterError,
 };
-use futures_util::StreamExt as _;
 use layer2_core::{
     sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus},
     CompensationDebtKind,
