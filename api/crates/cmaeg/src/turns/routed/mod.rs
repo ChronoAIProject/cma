@@ -3,6 +3,7 @@
 //! A local lease cannot fence a network request already sent. A restart retries
 //! an uncertain start only when its provider proves exact-body idempotency;
 //! otherwise it retains Unknown. Platform delivery remains a separate effect.
+pub(crate) mod acceptance;
 mod adapter;
 mod answer_binding;
 mod answer_dispatch;

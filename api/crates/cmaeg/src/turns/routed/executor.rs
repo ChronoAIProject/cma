@@ -1,7 +1,7 @@
 //! Concrete opt-in scheduler executor. Accepted/uncertain starts are never reposted.
 use super::{
+    acceptance::ExecutorPolicy,
     replay_projection::ReplayProjection,
-    retained_recovery::RetainedRecovery,
     scheduler::{Disposition, TargetExecutor, WorkItem},
     DispatchOutcome, ExecutionError, FrameDelivery, FrozenTurn, HttpExecutionPort, Journal, Lease,
     ReattachError, RoutedDelivery, ToolReplyStatus,
@@ -31,8 +31,7 @@ pub struct RoutedTargetExecutor {
     worker: String,
     failure_text: String,
     acknowledgement_text: String,
-    preparation_acknowledgement: bool,
-    retained_recovery: Option<RetainedRecovery>,
+    policy: ExecutorPolicy,
     pub(super) frame_limit: usize,
     pub(super) renew_interval: Duration,
     pub(super) invocation_bound: Duration,
@@ -56,25 +55,32 @@ impl RoutedTargetExecutor {
             worker: format!("routed-{}", uuid::Uuid::new_v4()),
             failure_text: config.failure_text.clone(),
             acknowledgement_text: config.ack_text.clone(),
-            preparation_acknowledgement: false,
-            retained_recovery: None,
+            policy: ExecutorPolicy::default(),
             frame_limit: MAX_FRAMES,
             renew_interval,
             invocation_bound: INVOCATION_BOUND,
         }
     }
-    pub(crate) fn with_legacy_recovery_pacing(mut self) -> Self {
-        self.retained_recovery = Some(RetainedRecovery::new());
+    pub(crate) fn with_policy(mut self, policy: ExecutorPolicy) -> Self {
+        self.policy = policy;
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_legacy_recovery_pacing(mut self) -> Self {
+        self.policy.enable_legacy_recovery_pacing();
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_preparation_acknowledgement(mut self, enabled: bool) -> Self {
-        self.preparation_acknowledgement = enabled;
+        self.policy.set_preparation_acknowledgement(enabled);
         self
     }
 
     async fn run(&self, work: &WorkItem) -> Result<Disposition, ExecutionError> {
-        let recovery = self.retained_recovery.as_ref();
+        let policy = self.policy.for_work();
+        let recovery = policy.recovery;
         if recovery.is_some_and(|recovery| recovery.is_deferred(&work.target_id)) {
             return Ok(Disposition::Settled);
         }
@@ -85,7 +91,7 @@ impl RoutedTargetExecutor {
             .with_readiness_acknowledgement(
                 self.delivery.coordinator.clone(),
                 &self.acknowledgement_text,
-                self.preparation_acknowledgement,
+                policy.preparation_acknowledgement,
             );
         let journal = dispatcher.journal();
         let outcome = dispatcher
