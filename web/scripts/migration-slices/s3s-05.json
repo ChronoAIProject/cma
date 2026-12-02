@@ -1,0 +1,10 @@
+[
+  { "source": "src/agent/accessDecisionStorage.ts", "rules": ["state"] },
+  { "source": "src/agent/draftIdentity.ts", "rules": ["state"] },
+  { "source": "src/agent/draftStorage.ts", "rules": ["state"] },
+  { "source": "src/agent/environment/browserControlRecovery.ts", "rules": ["state"] },
+  { "source": "src/agent/feedbackRecovery.ts", "rules": ["state"] },
+  { "source": "src/agent/headerPin.ts", "rules": ["state"] },
+  { "source": "src/agent/scopeUpdateStorage.ts", "rules": ["state"] },
+  { "source": "src/agent/viewPosition.ts", "rules": ["state"] }
+]
