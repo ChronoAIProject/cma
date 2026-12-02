@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startAppearance } from '../theme/appearance';
+import { resetAsyncStatusAnnouncements } from '../ui/asyncStatus.fixture';
 import { BUILD_LOOKUP_TIMEOUT_MS } from './buildVersions';
 import { ProfileMenu, initialsFor } from './ProfileMenu';
 
@@ -18,6 +19,12 @@ vi.mock('../shell/build', async (importOriginal) => {
     },
   };
 });
+
+const politeEntry = '[data-live-announcer] [aria-live="polite"] > div';
+
+async function serviceAuthorizationDialog() {
+  return within(await screen.findByRole('dialog', { name: 'Service authorization' }));
+}
 
 const amPath = '/api/v1/build-info';
 const egPath = '/event-gateway/v1/readyz';
@@ -48,6 +55,7 @@ const user = {
 } as const;
 
 afterEach(() => {
+  resetAsyncStatusAnnouncements();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -130,7 +138,9 @@ describe('account menu', () => {
     await screen.findByText(/Signing in again will not change that access/);
     expect(screen.queryByRole('link', { name: 'Sign in again' })).toBeNull();
     expect(
-      await screen.findByRole('img', { name: 'The account grant status could not be verified.' }),
+      await screen.findByText('The account grant status could not be verified.', {
+        selector: politeEntry,
+      }),
     ).toBeInTheDocument();
   });
   it('keeps the original tab when its query cannot be restored through ordinary sign-in', async () => {
@@ -167,7 +177,11 @@ describe('account menu', () => {
         expect(link).toHaveAttribute('href', '/auth/login?return_to=%2F');
         expect(link).toHaveAttribute('target', '_blank');
       } else {
-        await screen.findByText('The account grant status could not be verified.');
+        expect(
+          await (
+            await serviceAuthorizationDialog()
+          ).findByText('The account grant status could not be verified.'),
+        ).toBeVisible();
         expect(screen.queryByRole('link', { name: 'Sign in again' })).toBeNull();
       }
     },
@@ -219,7 +233,7 @@ describe('account menu', () => {
       render(<ProfileMenu user={{ ...user, serviceAuthorization: true }} onSignOut={vi.fn()} />);
       await actor.click(screen.getByRole('button', { name: /account menu/i }));
       await actor.click(screen.getByRole('menuitem', { name: 'Service authorization' }));
-      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(await (await serviceAuthorizationDialog()).findByText(text)).toBeVisible();
       expect(screen.queryByRole('link', { name: 'Manage authorized apps in NyxID' })).toBeNull();
     },
   );
@@ -316,9 +330,11 @@ it('copies all three serving build identities even when the Gateway is unready',
     );
   }
   expect(await screen.findByRole('menuitem', { name: 'Build version copied' })).toBeInTheDocument();
-  expect(await screen.findByRole('img', { name: 'Build version copied' })).toBeInTheDocument();
+  expect(
+    await screen.findByText('Build version copied', { selector: politeEntry }),
+  ).toBeInTheDocument();
   expect(screen.getByRole('menu')).not.toContainElement(
-    screen.getByRole('img', { name: 'Build version copied' }),
+    screen.getByText('Build version copied', { selector: politeEntry }),
   );
 });
 
@@ -332,12 +348,14 @@ it('keeps the three revisions readable and selected when the clipboard refuses t
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
   await actor.click(await screen.findByRole('menuitem', { name: buildLabel }));
   expect(writeText).toHaveBeenCalledOnce();
-  expect(await screen.findByRole('img', { name: /Could not copy/ })).toBeInTheDocument();
+  expect(await screen.findByText(/Could not copy/, { selector: politeEntry })).toBeInTheDocument();
   expect(screen.getByText(copiedBuilds)).toBeInTheDocument();
   expect(window.getSelection()?.toString()).toBe(copiedBuilds);
   writeText.mockResolvedValue(undefined);
   await actor.click(screen.getByRole('menuitem', { name: /Copy build version/ }));
-  expect(await screen.findByRole('img', { name: 'Build version copied' })).toBeInTheDocument();
+  expect(
+    await screen.findByText('Build version copied', { selector: politeEntry }),
+  ).toBeInTheDocument();
 });
 
 it('provides a selectable identity when the Clipboard API is absent', async () => {
@@ -347,7 +365,7 @@ it('provides a selectable identity when the Clipboard API is absent', async () =
   render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
   await actor.click(await screen.findByRole('menuitem', { name: buildLabel }));
-  expect(await screen.findByRole('img', { name: /Could not copy/ })).toBeInTheDocument();
+  expect(await screen.findByText(/Could not copy/, { selector: politeEntry })).toBeInTheDocument();
   expect(screen.getByText(copiedBuilds)).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: /Copy build version/ })).toHaveAttribute(
     'aria-disabled',

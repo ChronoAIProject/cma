@@ -254,7 +254,9 @@ test('LOCAL uploaded references survive reload while unfinished files require re
     await settled();
     await page.reload();
     await expect(field(page)).toHaveValue(original);
-    await expect(page.getByText('Reselect this file or remove it before sending.')).toBeVisible();
+    await expect(
+      attachments.getByText('Reselect this file or remove it before sending.', { exact: true }),
+    ).toBeVisible();
     await expect(send(page)).toBeDisabled();
     expect(uploads).toBe(2);
     expect(fixture.writes).toEqual([]);
@@ -321,8 +323,12 @@ for (const width of [390, 1600]) {
         await field(page).fill(original);
         const picker = page.getByLabel('Choose attachments', { exact: true });
         const rows = page.getByRole('list', { name: 'Attachments' }).getByRole('listitem');
+        const uploadStatuses = rows.getByText(/^(Ready|Uploading…)$/);
         await picker.setInputFiles(names.map(file));
-        await expect(rows.getByRole('status')).toHaveText(['Ready', 'Uploading…', 'Ready']);
+        await expect(uploadStatuses).toHaveText(['Ready', 'Uploading…', 'Ready']);
+        await expect(page.locator('[data-live-announcer] [aria-live="polite"]')).toContainText(
+          'Uploading…',
+        );
         await expect.poll(() => uploads.length).toBe(3);
         await page.reload();
         await expect(field(page)).toHaveValue(original);
@@ -334,7 +340,7 @@ for (const width of [390, 1600]) {
         const chooser = page.waitForEvent('filechooser');
         await page.getByRole('button', { name: 'Attach files', exact: true }).click();
         await (await chooser).setFiles(file(interrupted));
-        await expect(rows.getByRole('status')).toHaveText(['Ready', 'Ready', 'Ready']);
+        await expect(uploadStatuses).toHaveText(['Ready', 'Ready', 'Ready']);
         for (const [index, name] of names.entries()) {
           await expect(rows.nth(index).getByText(name, { exact: true })).toBeVisible();
         }
