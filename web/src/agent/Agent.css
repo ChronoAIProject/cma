@@ -1,32 +1,3 @@
-.agent-workspace {
-  container: agent-workspace / inline-size;
-  display: flex;
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
-}
-
-.agent-workspace__panes {
-  display: grid;
-  flex: 1;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  min-width: 0;
-  min-height: 0;
-}
-
-.agent-workspace__panes[data-desktop] {
-  grid-template-columns: minmax(360px, 2fr) minmax(0, 3fr);
-}
-
-@container agent-workspace (max-width: 56rem) {
-  .agent-workspace__panes[data-desktop] {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) min(42dvh, 420px);
-  }
-}
-
 .agent-surface {
   container: agent-conversation / inline-size;
   flex: 1;
@@ -255,24 +226,8 @@
   padding: 12px 20px 0;
 }
 
-.agent-surface__desktop-action {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 8px;
-}
-
 .agent-surface__alerts:empty {
   display: none;
-}
-
-.agent-action-error {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 12px 14px;
-  color: var(--dsw-alias-workspace-secondary);
-  background: var(--dsw-alias-interactive-bg-hover-danger);
-  border-left: 2px solid var(--dsw-alias-state-warn-primary);
 }
 
 .message-stream__recovery {
@@ -311,12 +266,6 @@
 
 .message-stream__recovery a svg {
   vertical-align: -3px;
-}
-
-.agent-action-error {
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
 }
 
 .agent-event {

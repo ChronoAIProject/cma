@@ -249,5 +249,6 @@ it('distinguishes failed choices from empty choices and retries without changing
   api.owners.mockResolvedValue({ report_id: 'report-one', items: [], next: null });
   await actor.click(screen.getByRole('button', { name: 'Retry usage' }));
   await screen.findByText('No matching owner choices.');
+  expect(screen.getByRole('button', { name: 'Choose owner' })).toBeDisabled();
   expect(change).not.toHaveBeenCalled();
 });
