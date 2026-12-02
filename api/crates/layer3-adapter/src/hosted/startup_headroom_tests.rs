@@ -20,6 +20,7 @@ fn assignment() -> Arc<Assignment> {
                 pod_ip: "127.0.0.1".parse().unwrap(),
                 runtime_container_id: Some("container-fixture".into()),
                 runtime_restart_count: Some(0),
+                runtime_generation: None,
             },
             &request,
         )

@@ -91,7 +91,7 @@ impl AgentManager {
         let results = stream::iter(owned.into_iter().map(|authority| async move {
             self.registry.detach_owner(&authority.token);
             handoff(&self.coordinator, &authority, until, || {
-                authority.revoke_transports_after_local_drain()
+                authority.settle_transports_for_shutdown(self.pause_lookup.as_deref())
             })
             .await
         }))

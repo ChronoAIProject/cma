@@ -71,6 +71,7 @@ fn capture(status: StatusCode, body: &impl serde::Serialize) -> (Reply, String) 
                 pod_ip: std::net::Ipv4Addr::LOCALHOST.into(),
                 runtime_container_id: None,
                 runtime_restart_count: None,
+                runtime_generation: None,
             },
         )
         .with_native_identity(super::super::super::NativeRuntimeIdentity {

@@ -162,11 +162,11 @@ impl SandboxWorker {
         layer2_core::sandbox::store::SandboxStoreError,
     > {
         use layer2_core::sandbox::store::SandboxStoreError;
-        use sha2::{Digest, Sha256};
-
-        let evidence = serde_json::to_vec(&(&receipt.runtime, &receipt.home_identity))
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let proof_sha256 = format!("{:x}", Sha256::digest(evidence));
+        let proof_sha256 = crate::store::agent_receiver_pause::pause_receipt_sha256(
+            &receipt.runtime,
+            &receipt.home_identity,
+        )
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let outcome = store
             .publish_retained_pause(ctx, &proof_sha256, |current| {
                 receipt.prepare_publication(current, at)

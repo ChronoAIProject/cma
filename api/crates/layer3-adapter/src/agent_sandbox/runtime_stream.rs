@@ -15,6 +15,7 @@ use crate::hosted::{NativeHttpObservation, NativeRuntimeTransport};
 use crate::owner_protocol::ReceiverSettlementFailure;
 use crate::{AdapterError, Result, RuntimeHandle};
 use kube::api::{AttachedProcess, Portforwarder};
+use kube::ResourceExt;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 #[path = "runtime_exec.rs"]
@@ -60,6 +61,52 @@ impl StreamOwner {
 }
 
 impl AgentSandboxClient {
+    pub(crate) async fn verify_paused_receiver_absent(
+        &self,
+        runtime: &RuntimeHandle,
+        expected: &PodBinding,
+        sandbox_id: &str,
+        generation: u64,
+    ) -> Result<()> {
+        let (name, uid) = super::parse_handle(runtime)?;
+        if name != expected.sandbox_name
+            || uid != expected.sandbox_uid
+            || expected.pod_uid.is_empty()
+            || generation == 0
+            || expected.runtime_generation != Some(generation)
+        {
+            return Err(rejected("Pause binding differs from the captured receiver"));
+        }
+        let absent = || unavailable("Suspended Sandbox receiver absence is unconfirmed");
+        let before = self.get(runtime).await?.ok_or_else(absent)?;
+        let generation = generation.to_string();
+        if before.name_any() != name
+            || before.metadata.deletion_timestamp.is_some()
+            || before
+                .data
+                .pointer("/spec/operatingMode")
+                .and_then(|mode| mode.as_str())
+                != Some("Suspended")
+            || before.annotations().get("cma/sandbox").map(String::as_str) != Some(sandbox_id)
+            || before.annotations().get("cma/runtime-generation") != Some(&generation)
+        {
+            return Err(absent());
+        }
+        if self
+            .pools
+            .pod_absence_version(uid, Some(&expected.pod_uid))
+            .await?
+            .is_none()
+        {
+            return Err(absent());
+        }
+        let after = self.get(runtime).await?.ok_or_else(absent)?;
+        if before.resource_version() != after.resource_version() || before != after {
+            return Err(absent());
+        }
+        Ok(())
+    }
+
     pub(crate) async fn runtime_stream(
         &self,
         runtime: &RuntimeHandle,

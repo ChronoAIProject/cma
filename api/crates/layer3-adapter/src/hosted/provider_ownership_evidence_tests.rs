@@ -137,6 +137,7 @@ fn native_receiver_requires_complete_bounded_incarnation() {
         pod_ip: "10.0.0.1".parse().unwrap(),
         runtime_container_id: Some("container".into()),
         runtime_restart_count: Some(0),
+        runtime_generation: None,
     };
     let handle = crate::RuntimeHandle::new("runtime");
     assert!(OwnershipReceiver::from_native(&handle, &binding).is_some());

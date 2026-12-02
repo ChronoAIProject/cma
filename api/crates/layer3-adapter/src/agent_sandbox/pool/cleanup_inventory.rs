@@ -31,18 +31,27 @@ impl AgentSandboxPools {
         &self,
         uid: &str,
     ) -> Result<Option<String>> {
+        self.pod_absence_version(uid, None).await
+    }
+
+    pub(in crate::agent_sandbox) async fn pod_absence_version(
+        &self,
+        member_uid: &str,
+        captured_uid: Option<&str>,
+    ) -> Result<Option<String>> {
         let (pods, version) = complete_with_version(&self.pods).await?;
         let mut present = false;
         for pod in pods {
             if pod.namespace().as_deref() != Some(&self.config.namespace) {
                 return Err(rejected("native Pod is outside its namespace"));
             }
-            present |= pod
-                .metadata
-                .owner_references
-                .iter()
-                .flatten()
-                .any(|owner| owner.uid == uid);
+            present |= captured_uid.is_some_and(|uid| pod.metadata.uid.as_deref() == Some(uid))
+                || pod
+                    .metadata
+                    .owner_references
+                    .iter()
+                    .flatten()
+                    .any(|owner| owner.uid == member_uid);
         }
         Ok((!present).then_some(version))
     }

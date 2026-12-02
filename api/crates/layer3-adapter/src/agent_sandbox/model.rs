@@ -302,6 +302,8 @@ pub struct PodBinding {
     pub pod_uid: String,
     pub pod_ip: std::net::IpAddr,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_container_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_restart_count: Option<i32>,
@@ -354,6 +356,10 @@ pub(super) fn pod_binding(object: &DynamicObject, pod: &Pod) -> Result<PodBindin
             .filter(|s| !s.is_empty())
             .ok_or_else(|| rejected("Pod UID missing"))?,
         pod_ip: ip,
+        runtime_generation: object
+            .annotations()
+            .get("cma/runtime-generation")
+            .and_then(|value| value.parse().ok()),
         runtime_container_id: container.and_then(|container| container.container_id.clone()),
         runtime_restart_count: container.map(|container| container.restart_count),
     })
