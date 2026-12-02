@@ -158,8 +158,10 @@ impl NativeImageUpdate {
         {
             Some(permit) => permit,
             None => {
-                self.suspend(ctx, &original, ImageUpdateEffect::SuspendOriginal)
-                    .await?;
+                if super::worker::stopped_sandbox_provider(ctx).is_none() {
+                    self.suspend(ctx, &original, ImageUpdateEffect::SuspendOriginal)
+                        .await?;
+                }
                 self.reserve_permit(ctx, &original, ImageUpdateEffect::StartTarget)
                     .await?
             }
