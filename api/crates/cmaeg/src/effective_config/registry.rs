@@ -16,6 +16,7 @@ pub(crate) use runtime::*;
 
 cma_effective_config::settings! {
     CORE {
+        pub(crate) CMAEG_EFFECTIVE_CONFIG_READBACK_ENABLED: bool = Setting::boolean("CMAEG_EFFECTIVE_CONFIG_READBACK_ENABLED", Serve, Startup);
         pub(crate) CMAEG_RUNTIME_SWITCH_SOURCE: Labels = Setting::labels("CMAEG_RUNTIME_SWITCH_SOURCE", Serve, Startup, &["environment", "platform"]);
         pub(crate) RUST_LOG: Protected = Setting::protected("RUST_LOG", Serve, Startup);
         pub(crate) CMAEG_NYXID_TURN_TRACE_ENABLED: bool = Setting::boolean("CMAEG_NYXID_TURN_TRACE_ENABLED", Serve, Startup);

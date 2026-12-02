@@ -171,6 +171,48 @@ class ImageTests(unittest.TestCase):
                     self.assertEqual(self.selected(foreign), sorted(affected + ['cma-event-gateway']))
                     self.write(f'{package}/{path}', files[path])
 
+    def test_catalog_build_input_selects_its_service_images(self):
+        package = 'api/crates/cma-effective-config'
+        catalog = 'config/switch-registry'
+        self.write(f'{package}/build.rs', 'fn main() {}')
+        self.write(f'{catalog}/index.json', '{}')
+        self.write(f'{catalog}/schema.json', '{}')
+        self.write(f'{catalog}/entries/readback.json', '{}')
+        model = metadata(self.root)
+        model['packages'].append({
+            'name': 'cma-effective-config', 'id': 'cma-effective-config',
+            'manifest_path': str(self.root / package / 'Cargo.toml'),
+            'dependencies': [],
+        })
+        model['workspace_members'].append('cma-effective-config')
+        self.write(f'{package}/Cargo.toml', '[package]\n')
+        self.write(f'{package}/src/lib.rs', 'pub fn identity() {}')
+        for image in ('cma-agent-manager', 'cma-event-gateway'):
+            dockerfile = self.manifest[image]['dockerfile']
+            recipe = (self.root / dockerfile).read_text()
+            self.write(dockerfile, recipe.replace('COPY api/ /build/\n',
+                       'COPY api/ /build/\nCOPY config/switch-registry/ /config/switch-registry/\n'))
+        for item in model['packages']:
+            if item['name'] in {'cma', 'cmaeg'}:
+                item['dependencies'].append({'path': str(self.root / package), 'kind': None})
+        self.workspace = Workspace(model, self.root)
+        reviewed = BuildReview(
+            'build.rs',
+            {'build.rs': hashlib.sha256(b'fn main() {}').hexdigest()},
+            (), frozenset(), catalog=True,
+        )
+        with patch('rust_build_inputs.REVIEWED', {package: reviewed}):
+            affected = ['cma-agent-manager', 'cma-event-gateway']
+            self.assertEqual(self.selected(f'{catalog}/entries/readback.json'), affected)
+            self.assertEqual(self.selected(f'{catalog}/schema.json'), affected)
+            self.write(f'{catalog}/entries/new.json', '{}')
+            self.assertEqual(self.selected(f'{catalog}/entries/new.json'), affected)
+            self.assertEqual(self.selected('api/crates/layer4-runtime/src/lib.rs'),
+                             ['cma-runtime', 'cma-runtime-omarchy'])
+            self.write(f'{package}/build.rs', 'fn main() { changed(); }')
+            self.assertEqual(self.selected('api/crates/layer4-runtime/src/lib.rs'),
+                             sorted(affected + ['cma-runtime', 'cma-runtime-omarchy']))
+
     def test_custom_build_target_outside_the_conventional_path_stays_conservative(self):
         package = 'api/crates/cmaeg'
         self.write(f'{package}/scripts/build.rs', 'fn main() {}')
