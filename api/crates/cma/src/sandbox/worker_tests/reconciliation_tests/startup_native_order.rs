@@ -1,11 +1,19 @@
 //! Native proof and durable fencing inside the production concurrent startup barrier.
 //! Registered below binding_authority_tests to share its real Kubernetes fixture once.
 use super::*;
-use layer2_core::sandbox::store::SandboxStore;
+use crate::sandbox::reconciliation::ReconciliationStore;
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::store::{
+    Page, PageRequest, SandboxInactivityPauseRequest, SandboxMaintenanceOutcome,
+    SandboxMaintenanceStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
+    SandboxRuntimeLossRequest, SandboxStore,
+};
+use layer2_core::sandbox::{RuntimeBinding, SandboxHome};
 use layer3_adapter::agent_sandbox::{
     AgentSandboxClient, AgentSandboxConfig, NativeFsGroupChangePolicy, NativeHomeVolumes,
 };
 use layer3_adapter::hosted::AgentSandboxBackend;
+use mongodb::{Client, Database};
 use std::sync::atomic::AtomicBool;
 use tokio::sync::Semaphore;
 
@@ -75,6 +83,7 @@ impl Control {
             .calls
             .iter()
             .any(|(kind, _)| kind == "HOME_PHASE"));
+        fixture.drop_database().await;
     }
     fn assert_siblings_settled(&self) {
         let settled = self.other_settled.load(Ordering::SeqCst);
@@ -87,19 +96,15 @@ impl Control {
     }
 }
 
-struct NativeStartup {
+struct NativeStartup<S = store::Store> {
     native: fixture::NativeFixture,
     reconciler: SandboxReconciler,
-    store: Arc<store::Store>,
+    store: Arc<S>,
     control: Arc<Control>,
     original: Sandbox,
     now: SystemTime,
 }
 impl NativeStartup {
-    async fn new(record_boot: bool, refuse_status: bool) -> Self {
-        Self::with_fs_group_policy(record_boot, refuse_status, None).await
-    }
-
     async fn with_fs_group_policy(
         record_boot: bool,
         refuse_status: bool,
@@ -114,7 +119,33 @@ impl NativeStartup {
         policy: Option<NativeFsGroupChangePolicy>,
         released_image: Option<String>,
     ) -> Self {
-        let (original, mut active, now) = active_fixture().await;
+        let (original, active, now) = active_fixture().await;
+        Self::prepare(
+            (active, now, original.harness.policy),
+            record_boot,
+            refuse_status,
+            policy,
+            released_image,
+            async |native, control| store::Store {
+                inner: InMemorySandboxStore::default(),
+                control,
+                native,
+            },
+        )
+        .await
+    }
+}
+
+impl<S: SandboxStore + ReconciliationStore + 'static> NativeStartup<S> {
+    async fn prepare(
+        seed: (Sandbox, SystemTime, SandboxPolicy),
+        record_boot: bool,
+        refuse_status: bool,
+        policy: Option<NativeFsGroupChangePolicy>,
+        released_image: Option<String>,
+        open_store: impl AsyncFnOnce(SandboxId, Arc<Control>) -> S,
+    ) -> Self {
+        let (mut active, now, sandbox_policy) = seed;
         let native = fixture::NativeFixture::with_fs_group_policy(&mut active, policy).await;
         active.revision = 1;
         if record_boot {
@@ -122,12 +153,8 @@ impl NativeStartup {
         }
         active.validate().unwrap();
         let control = Control::new(native.api.state.clone(), refuse_status);
-        let store = Arc::new(store::Store {
-            inner: InMemorySandboxStore::default(),
-            control: control.clone(),
-            native: active.id.clone(),
-        });
-        store.inner.create_sandbox(active.clone()).await.unwrap();
+        let store = Arc::new(open_store(active.id.clone(), control.clone()).await);
+        store.create_sandbox(active.clone()).await.unwrap();
         let mut config = CodexSandboxSpec::default();
         config.deployment.image.uri = active.runtime.as_ref().unwrap().runtime_version.clone();
         config.deployment.image.labels.insert(
@@ -159,7 +186,7 @@ impl NativeStartup {
                 .unwrap();
             sibling.runtime.as_mut().unwrap().runtime_id = handle.0;
             sibling.validate().unwrap();
-            store.inner.create_sandbox(sibling).await.unwrap();
+            store.create_sandbox(sibling).await.unwrap();
         }
         let native_config = AgentSandboxConfig {
             namespace: "cma-test".into(),
@@ -202,7 +229,6 @@ impl NativeStartup {
         );
         let inventory = adapter.runtime_inventory().await.unwrap();
         let authority = store
-            .inner
             .sandbox_runtime_authority(&layer2_core::sandbox::store::PageRequest {
                 limit: 100,
                 cursor: None,
@@ -219,7 +245,7 @@ impl NativeStartup {
         let reconciler = SandboxReconciler::new(
             store.clone(),
             adapter,
-            Arc::new(original.harness.policy.clone()),
+            Arc::new(sandbox_policy),
             "test".into(),
         );
         assert_eq!(
@@ -278,6 +304,182 @@ impl NativeStartup {
     }
 }
 
+type FencedNativeStartup = NativeStartup<ObservedMongoStore>;
+
+impl FencedNativeStartup {
+    async fn open(record_boot: bool, refuse_status: bool, released_image: Option<String>) -> Self {
+        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let mut sandbox = harness.create().await;
+        let now = SystemTime::now();
+        let at = rfc3339_at(now);
+        sandbox.status = SandboxStatus::Active;
+        sandbox.work.settle(at.clone());
+        sandbox.hydrate_operation_lease(None);
+        sandbox.lifecycle.runtime_generation_high_water = 1;
+        sandbox.lifecycle.home = Some(Box::new(
+            SandboxHome::reserve(&sandbox.id, home_tests::home_policy()).unwrap(),
+        ));
+        // NativeFixture materializes this binding against its provider before insertion.
+        sandbox.runtime = Some(RuntimeBinding {
+            runtime_id: "fixture-native".into(),
+            runtime_version: runtime_image(),
+            provision_generation: Some(1),
+            boot_id: None,
+            bound_at: at,
+        });
+        Self::prepare(
+            (sandbox, now, harness.policy),
+            record_boot,
+            refuse_status,
+            None,
+            released_image,
+            ObservedMongoStore::open,
+        )
+        .await
+    }
+
+    async fn drop_database(&self) {
+        self.store.database.drop().await.unwrap();
+    }
+}
+
+struct ObservedMongoStore {
+    inner: MongoSandboxStore,
+    database: Database,
+    control: Arc<Control>,
+    native: SandboxId,
+}
+
+impl ObservedMongoStore {
+    async fn open(native: SandboxId, control: Arc<Control>) -> Self {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+        let client = Client::with_uri_str(uri).await.unwrap();
+        let database =
+            client.database(&format!("cma_b6_startup_{}", uuid::Uuid::new_v4().simple()));
+        let inner = MongoSandboxStore::open(&client, database.name())
+            .await
+            .unwrap();
+        Self {
+            inner,
+            database,
+            control,
+            native,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl SandboxStore for ObservedMongoStore {
+    async fn create_sandbox(&self, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
+        self.inner.create_sandbox(sandbox).await
+    }
+
+    async fn get_sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.inner.get_sandbox(id).await
+    }
+
+    async fn save_sandbox(&self, revision: u64, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
+        if sandbox.id == self.native {
+            self.control.record("DURABLE_CAS", sandbox.id.as_str());
+            self.control.fenced.notify_one();
+        }
+        self.inner.save_sandbox(revision, sandbox).await
+    }
+
+    async fn list_sandboxes(
+        &self,
+        owner: &SubjectId,
+        page: &PageRequest,
+    ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        self.inner.list_sandboxes(owner, page).await
+    }
+}
+
+#[async_trait::async_trait]
+impl SandboxReconciliationStore for ObservedMongoStore {
+    async fn reconciliation_sandbox(
+        &self,
+        id: &SandboxId,
+    ) -> Result<layer2_core::sandbox::store::ReconciliationSandbox, SandboxStoreError> {
+        if *id == self.native && self.control.cleanup.load(Ordering::SeqCst) == 0 {
+            self.control.record("DURABLE_READ", id.as_str());
+            self.control.fenced.notify_one();
+        }
+        self.inner.reconciliation_sandbox(id).await
+    }
+
+    async fn sandbox_runtime_authority(
+        &self,
+        page: &PageRequest,
+    ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        self.inner.sandbox_runtime_authority(page).await
+    }
+
+    async fn recover_runtime_loss(
+        &self,
+        request: SandboxRuntimeLossRequest,
+    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
+        self.inner.recover_runtime_loss(request).await
+    }
+
+    async fn unowned_runtime_authority(
+        &self,
+        id: &SandboxId,
+        generation: u64,
+        runtime_id: &str,
+    ) -> Result<bool, SandboxStoreError> {
+        self.control.assert_siblings_settled();
+        self.control.cleanup.fetch_add(1, Ordering::SeqCst);
+        self.control.record("ORPHAN_PHASE", id.as_str());
+        self.inner
+            .unowned_runtime_authority(id, generation, runtime_id)
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl SandboxMaintenanceStore for ObservedMongoStore {
+    async fn sandbox_maintenance_candidates(
+        &self,
+        page: &PageRequest,
+    ) -> Result<Page<SandboxId>, SandboxStoreError> {
+        assert!(self.control.background_sweep.load(Ordering::SeqCst));
+        self.inner.sandbox_maintenance_candidates(page).await
+    }
+
+    async fn schedule_inactivity_pause(
+        &self,
+        request: SandboxInactivityPauseRequest,
+    ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
+        self.inner.schedule_inactivity_pause(request).await
+    }
+
+    async fn preview_inactivity_pause(
+        &self,
+        request: SandboxInactivityPauseRequest,
+    ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
+        self.inner.preview_inactivity_pause(request).await
+    }
+
+    async fn set_sandbox_always_on(
+        &self,
+        id: SandboxId,
+        revision: u64,
+        always_on: bool,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        self.inner
+            .set_sandbox_always_on(id, revision, always_on)
+            .await
+    }
+
+    async fn schedule_image_rotation(
+        &self,
+        request: layer2_core::sandbox::store::SandboxImageRotationRequest,
+    ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
+        self.inner.schedule_image_rotation(request).await
+    }
+}
+
 // Timeouts bound a broken fixture; every ordering decision uses a gate/event.
 async fn until<T>(
     startup: &mut std::pin::Pin<&mut impl std::future::Future<Output = T>>,
@@ -292,9 +494,10 @@ async fn until<T>(
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_native_proof_status_and_durable_fence_keep_order_with_held_siblings() {
     for record_boot in [false, true] {
-        let fixture = NativeStartup::new(record_boot, false).await;
+        let fixture = FencedNativeStartup::open(record_boot, false, None).await;
         let startup = fixture.reconciler.initialize_before_workers(fixture.now);
         tokio::pin!(startup);
         until(&mut startup, fixture.control.status_entered.notified()).await;
@@ -340,6 +543,7 @@ async fn startup_native_proof_status_and_durable_fence_keep_order_with_held_sibl
             .calls
             .iter()
             .any(|(kind, _)| kind == "HOME_PHASE"));
+        fixture.drop_database().await;
     }
 }
 
@@ -353,8 +557,9 @@ mod admitted_spec;
 mod conflicts;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_native_false_is_nonfatal_and_defers_cleanup_with_a_binding_hold() {
-    let fixture = NativeStartup::new(false, true).await;
+    let fixture = FencedNativeStartup::open(false, true, None).await;
     // A deliberately future caller floor makes the fresh provider observation
     // stale for recovery. The production binding result is Ok(false), with no
     // recovery mutation or invented success for the refused installation state.
@@ -405,6 +610,7 @@ async fn startup_native_false_is_nonfatal_and_defers_cleanup_with_a_binding_hold
             .get_sandbox(&fixture.original.id)
             .await
             .unwrap(),
-        Some(fixture.original)
+        Some(fixture.original.clone())
     );
+    fixture.drop_database().await;
 }
