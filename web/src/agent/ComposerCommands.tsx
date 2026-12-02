@@ -51,7 +51,7 @@ export function useComposerCommands(
   };
   return {
     open,
-    id,
+    listId: open && matches.length > 0 ? id : undefined,
     activeId: open && activeIndex >= 0 ? `${id}-${activeIndex}` : undefined,
     onKeyDown,
     onFocus: () => setDismissed(undefined),
@@ -89,6 +89,7 @@ function ComposerCommands({
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const { present, exiting } = usePresence(open);
+  const hasMatches = matches.length > 0;
   useLayoutEffect(() => {
     if (!open || !present) return;
     const place = () => {
@@ -121,7 +122,7 @@ function ComposerCommands({
       window.visualViewport?.removeEventListener('resize', place);
       window.visualViewport?.removeEventListener('scroll', place);
     };
-  }, [input, open, present]);
+  }, [input, open, present, hasMatches]);
   useLayoutEffect(() => {
     if (open && activeIndex >= 0)
       document.getElementById(`${id}-${activeIndex}`)?.scrollIntoView?.({ block: 'nearest' });

@@ -20,7 +20,12 @@ import {
 import { useFileAccessState } from './fileAccessState';
 import { fileNameIssue } from './FileCreateForm';
 import { FileExplorerControls } from './FileExplorerControls';
-import { FileExplorerFrame, FileLocation, UploadRecoveryAlert } from './FileExplorerFrame';
+import {
+  FileExplorerFrame,
+  FileLocation,
+  UploadRecoveryAlert,
+  type FileConfirmation,
+} from './FileExplorerFrame';
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { ImagePreview } from './ImagePreview';
@@ -75,10 +80,9 @@ export function FileWorkspace({
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
   const { create, name, inputRef, setName, openCreation, clearCreation } = useFileCreation();
-  const [confirm, setConfirm] = useState<{
-    text: string;
-    action: (currentFile?: AgentFileEntry) => void;
-  }>();
+  const [confirm, setConfirm] = useState<
+    FileConfirmation & { readonly action: (currentFile?: AgentFileEntry) => void }
+  >();
   const lifetime = useRef<AbortController | undefined>(undefined);
   const previewRevision = useRef(0);
   const cancelInitialListing = useCallback(() => reads.cancel('standalone-directory'), [reads]);
@@ -256,9 +260,10 @@ export function FileWorkspace({
     setError,
     beginDownload,
   });
-  const remove = (path: string, folder: boolean) => {
+  const remove = (path: string, folder: boolean, opener: HTMLButtonElement) => {
     if (blocked) return;
     setConfirm({
+      opener,
       text: `Delete /home/${path}${folder ? ' and everything inside it' : ''}? This cannot be undone.`,
       action: (currentFile) => {
         const clearsSelection =
@@ -381,7 +386,7 @@ export function FileWorkspace({
           renameRefreshFailed: renameRefreshPath !== undefined,
           notice,
           downloading,
-          confirm: confirm?.text,
+          confirm,
           onDismissError: () => setError(undefined),
           onDismissNotice: () => setNotice(undefined),
           onCancel: () => setConfirm(undefined),
@@ -454,7 +459,7 @@ export function FileWorkspace({
           onSave={save}
           onReload={() => selected && guardDraft(() => void openFile(selected))}
           onDownload={() => selected && download(selected)}
-          onDelete={() => selected && remove(selected.path, false)}
+          onDelete={(event) => selected && remove(selected.path, false, event.currentTarget)}
           onRename={rename}
           selectedNameRef={rename ? selectedNameRef : undefined}
         />
@@ -463,7 +468,7 @@ export function FileWorkspace({
         directory={directory}
         canDelete={!blocked}
         busy={busy}
-        onDelete={() => remove(directory, true)}
+        onDelete={(event) => remove(directory, true, event.currentTarget)}
       />
     </FileExplorerFrame>
   );

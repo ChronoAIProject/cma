@@ -13,6 +13,29 @@ afterEach(() => {
 });
 
 describe('operator capabilities and record views', () => {
+  it('selects the next permitted tab and updates its route when configuration access is lost', async () => {
+    window.history.replaceState(null, '', '/operations?tab=effective_config');
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const view = render(
+      <Operations
+        client={client}
+        capabilities={['read_all_sandboxes', 'configure_platform', 'read_activity_log']}
+      />,
+    );
+    await user.tab();
+    expect(
+      screen.getByRole('tab', { name: 'Effective configuration', selected: true }),
+    ).toHaveFocus();
+
+    view.rerender(
+      <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
+    );
+    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: 'Activity' })).toBeVisible();
+    expect(window.location.search).toBe('?tab=activity');
+  });
+
   it('clears Activity state and ignores an old response when the account changes', async () => {
     const client = operatorClient();
     const user = userEvent.setup();

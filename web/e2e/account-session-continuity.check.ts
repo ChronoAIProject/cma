@@ -61,8 +61,16 @@ for (const width of [390, 1600]) {
           /could not verify your sign-in|temporarily unavailable/i,
         );
         const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+        const computerOverlay = page.getByRole('dialog', { name: 'Agent panel', exact: true });
 
         await page.goto('/agents/agt_contract');
+        await expect(composer.or(computerOverlay).first()).toBeVisible();
+        if (await computerOverlay.isVisible()) {
+          await computerOverlay
+            .getByRole('button', { name: 'Close computer', exact: true })
+            .click();
+          await expect(computerOverlay).toBeHidden();
+        }
         await expect(composer).toBeEditable();
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
         await composer.fill('Unsent work');
