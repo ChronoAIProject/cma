@@ -279,7 +279,7 @@ const fn invalid_launch_recovery() -> SandboxModelError {
 mod tests {
     use super::*;
     use crate::sandbox::{lifecycle_test_support::NOW, runtime_update_test_support::native};
-    use crate::sandbox::{ProvisioningExecution, TypedFailure};
+    use crate::sandbox::{ProvisioningExecution, SandboxCredentialSource, TypedFailure};
     use crate::ServiceId;
 
     fn failed_grant() -> Sandbox {
@@ -348,5 +348,66 @@ mod tests {
                 .is_err());
             assert_eq!(corrupt, before);
         }
+    }
+
+    #[test]
+    fn completed_launch_repair_replays_supplied_credential_authority() {
+        let mut sandbox = failed_grant();
+        let now_ms = i64::try_from(seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
+        let lease = ActiveOpLease::successor(
+            sandbox.operation_lease(),
+            "fixture-provision-repair".into(),
+            MajorOpKind::ProvisionSandbox,
+            "fixture-member".into(),
+            now_ms,
+        )
+        .unwrap();
+        sandbox
+            .repair_service_grant_failure("fixture-launch", NOW.into(), lease.clone())
+            .unwrap();
+        sandbox
+            .transition(SandboxStatus::Active, NOW.into(), None)
+            .unwrap();
+        sandbox.credential.key_generation = 1;
+        sandbox.credential.delivered = true;
+
+        let digest = "a".repeat(64);
+        let authority = SandboxCredentialAuthority {
+            generation: 1,
+            provider_key_id: format!("provided-{digest}"),
+            provider_state_version: 1,
+            issued_at: NOW.into(),
+            expires_at: String::new(),
+            grant_fingerprint: "b".repeat(64),
+        };
+        for source in [
+            SandboxCredentialSource::Provided { key_sha256: digest },
+            SandboxCredentialSource::Binding {
+                binding_id: "fixture-binding".into(),
+                tool_endpoint: None,
+            },
+        ] {
+            sandbox.credential.source = source;
+            sandbox.credential.current = Some(authority.clone());
+            sandbox.validate().unwrap();
+            assert_eq!(sandbox.operation_lease(), Some(&lease));
+            assert!(sandbox.is_post_install_repair_replay());
+
+            sandbox.credential.current.as_mut().unwrap().provider_key_id =
+                "unrelated-authority".into();
+            assert!(!sandbox.is_post_install_repair_replay());
+        }
+
+        sandbox.credential.source = SandboxCredentialSource::Managed;
+        sandbox.credential.current = Some(SandboxCredentialAuthority {
+            provider_key_id: "fixture-managed".into(),
+            expires_at: "2026-09-06T00:00:00Z".into(),
+            ..authority
+        });
+        sandbox.validate().unwrap();
+        assert!(sandbox.is_post_install_repair_replay());
+
+        sandbox.credential.current.as_mut().unwrap().expires_at = NOW.into();
+        assert!(!sandbox.is_post_install_repair_replay());
     }
 }
