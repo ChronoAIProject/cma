@@ -18,16 +18,7 @@ impl AgentWorker {
                 )
             })?;
         let request = self.recorded_open_request(agent, context).await?;
-        let recovered_prompt = agent.conversation.active_turn.map(|turn| {
-            layer3_adapter::PromptIdentity::new(
-                &target.conversation_id,
-                target.runtime_generation,
-                turn,
-            )
-        });
-        let (updates, mut receiver) = mpsc::channel(UPDATE_BUFFER);
-        let quiet =
-            recovered_prompt.is_none() && agent.status == layer2_core::sandbox::AgentStatus::Ready;
+        let (updates, receiver) = mpsc::channel(UPDATE_BUFFER);
         let restoring = async {
             let channel = self
                 .reconnect(
@@ -36,7 +27,6 @@ impl AgentWorker {
                     &request,
                     (
                         &target.conversation_id,
-                        recovered_prompt.clone(),
                         agent
                             .pending_managed_context()
                             .map(|(sequence, _)| sequence),
@@ -126,59 +116,14 @@ impl AgentWorker {
             }
             Ok(channel)
         };
-        if recovered_prompt.is_some() {
-            runtime_capabilities(self.dependencies.adapter.capabilities())
-                .require(agent.capabilities.iter())
-                .map_err(|capability| {
-                    WorkerFailure::terminal(
-                        "agent_capability_grant_unavailable",
-                        format!("replacement runtime does not provide {capability:?}"),
-                    )
-                })?;
-            let mut recovery = self
-                .dependencies
-                .registry
-                .begin_recovery(
-                    target,
-                    connection_fence,
-                    agent.capabilities.clone(),
-                    receiver,
-                    self.dependencies.updates.clone(),
+        let channel = tokio::time::timeout(self.config.open_timeout, restoring)
+            .await
+            .map_err(|_| {
+                WorkerFailure::retryable(
+                    "agent_conversation_open_timeout",
+                    "conversation reattachment timed out",
                 )
-                .map_err(registry_failure)?;
-            let restoring = tokio::time::timeout(self.config.open_timeout, restoring);
-            tokio::pin!(restoring);
-            let channel = tokio::select! {
-                biased;
-                result = &mut restoring => result.map_err(|_| WorkerFailure::retryable(
-                    "agent_conversation_open_timeout", "active conversation recovery timed out",
-                ))??,
-                _ = recovery.stopped() => return Err(WorkerFailure::retryable(
-                    "agent_connection_output_unavailable", "active recovery output stopped",
-                )),
-            };
-            let conversation_id = valid_conversation_id(channel.conversation_id)?;
-            if conversation_id != target.conversation_id {
-                return Err(WorkerFailure::terminal(
-                    "agent_conversation_identity_mismatch",
-                    "runtime replay returned another conversation",
-                ));
-            }
-            return recovery.finish(channel.input).map_err(registry_failure);
-        }
-        let channel = if quiet {
-            self.drain_connection_output(agent, restoring, &mut receiver)
-                .await?
-        } else {
-            tokio::time::timeout(self.config.open_timeout, restoring)
-                .await
-                .map_err(|_| {
-                    WorkerFailure::retryable(
-                        "agent_conversation_open_timeout",
-                        "conversation reattachment timed out",
-                    )
-                })??
-        };
+            })??;
         let conversation_id = valid_conversation_id(channel.conversation_id)?;
         if conversation_id != target.conversation_id {
             return Err(WorkerFailure::terminal(
@@ -200,20 +145,11 @@ impl AgentWorker {
         context: &AgentContext,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        (conversation_id, recovered_prompt, recovered_context): (
-            &str,
-            Option<layer3_adapter::PromptIdentity>,
-            Option<u64>,
-        ),
+        (conversation_id, recovered_context): (&str, Option<u64>),
         updates: mpsc::Sender<layer3_adapter::ConversationUpdate>,
     ) -> Result<ConversationChannel, WorkerFailure> {
         match tokio::time::timeout(self.config.open_timeout, async {
             if let Some(sequence) = recovered_context {
-                if recovered_prompt.is_some() {
-                    return Err(layer3_adapter::AdapterError::OperationIdentityConflict(
-                        "active turn cannot replay idle context".into(),
-                    ));
-                }
                 self.dependencies
                     .adapter
                     .reconnect_agent_with_context(
@@ -228,12 +164,11 @@ impl AgentWorker {
             } else {
                 self.dependencies
                     .adapter
-                    .reconnect_agent_with_prompt(
+                    .reconnect_agent(
                         &context.runtime,
                         authority_fence,
                         request,
                         conversation_id,
-                        recovered_prompt,
                         updates,
                     )
                     .await
