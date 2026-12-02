@@ -1,3 +1,4 @@
+import { focusTarget } from '../../ui/focus';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { metricQuery, type Selection } from './model';
 import { syncedRangeValue } from './CustomRangeFields';
@@ -58,7 +59,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
   const errorId = useId();
   useLayoutEffect(() => {
     // Attach the description before moving focus so assistive technology can read it.
-    if (error) fromInput.current?.focus();
+    if (error) focusTarget(fromInput.current);
   }, [error]);
 
   const changed = selectionFields.some((field) => draft[field] !== selection[field]);

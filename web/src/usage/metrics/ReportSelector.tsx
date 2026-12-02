@@ -1,3 +1,5 @@
+import { focusTarget } from '../../ui/focus';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useCallback, useMemo, useState } from 'react';
 import { ProtocolError, type UsageMetricReport } from '@cma/client';
 import { Button } from '../../ui/Button';
@@ -92,7 +94,7 @@ export function ReportSelector({
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);
-        event.currentTarget.querySelector('button')?.focus({ preventScroll: true });
+        focusTarget(event.currentTarget.querySelector('button'), { preventScroll: true });
       }}
     >
       <span className="usage-filter-label">{label}</span>
@@ -143,7 +145,11 @@ export function ReportSelector({
             {all}
           </Button>
           <MetricsNotice failure={report.error} onRetry={report.refresh} />
-          {report.busy && <p role="status">Loading {label.toLowerCase()} choices…</p>}
+          {report.busy && (
+            <AsyncStatus as="p" live="polite">
+              Loading {label.toLowerCase()} choices…
+            </AsyncStatus>
+          )}
           {!report.busy && report.report && (
             <ChoicePage
               key={report.report.report_id + appliedSearch}
@@ -193,7 +199,11 @@ function ChoicePage({
   return (
     <>
       <MetricsNotice failure={page.error} onRetry={page.retry} />
-      {page.loading && <p role="status">Loading choices…</p>}
+      {page.loading && (
+        <AsyncStatus as="p" live="polite">
+          Loading choices…
+        </AsyncStatus>
+      )}
       {page.data && (
         <>
           <Picker

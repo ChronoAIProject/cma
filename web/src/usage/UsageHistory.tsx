@@ -1,3 +1,5 @@
+import { focusTarget } from '../ui/focus';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRef, useState } from 'react';
 import type { Cma } from '@cma/client';
 import { Alert } from '../ui/Alert';
@@ -27,7 +29,7 @@ export function UsageHistory({
   const transactions = new Map(page?.items.map((event) => [event.transaction_id, event]));
   const next = page?.next;
   function retry() {
-    close.current?.focus();
+    focusTarget(close.current);
     void query.refetch();
   }
   return (
@@ -44,7 +46,9 @@ export function UsageHistory({
           actions={<Button onClick={retry}>Retry history</Button>}
         />
       ) : page?.items.length === 0 ? (
-        <p role="status">No usage intervals recorded.</p>
+        <AsyncStatus as="p" live="polite">
+          No usage intervals recorded.
+        </AsyncStatus>
       ) : (
         <Table
           label="Usage intervals"
