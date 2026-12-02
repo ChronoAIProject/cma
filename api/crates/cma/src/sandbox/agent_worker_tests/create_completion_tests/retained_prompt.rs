@@ -125,21 +125,39 @@ pub(in crate::sandbox::agent_worker_tests) async fn first_prompt_during_ready_re
         assert!(matches!(&reused, AgentAdmissionResult::Existing(_)));
         assert_eq!(reused.creation().agent.id, ready.id);
         assert_eq!(reused.creation().worktree.id, ready.worktree_id);
-        AgentOperationService::new(h.store.clone(), h.registry.clone())
-            .update_preferences(
-                &Caller::new(
-                    ready.owner.clone(),
-                    Authorization::new([Capability::UseOwnSandboxes]),
-                ),
+        let authority = fixture
+            .scope
+            .coordinator
+            .acquire_target(&AgentPlacementTarget {
+                agent_id: ready.id.clone(),
+                sandbox_id: ready.sandbox_id.clone(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let operations = AgentOperationService::new(h.store.clone(), h.registry.clone());
+        let caller = Caller::new(
+            ready.owner.clone(),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        );
+        let updated = authority
+            .run(operations.update_preferences(
+                &caller,
                 &ready.id,
                 layer2_core::sandbox::AgentPreferencesUpdate::Title {
                     expected_revision: reused.creation().agent.conversation.preferences.revision,
                     title: TITLE.into(),
                 },
-            )
+            ))
             .await
+            .unwrap()
             .unwrap();
-        assert_eq!(Harness::target(&h.stored(&agent.id).await), target);
+        assert_eq!(Harness::target(&updated), target);
+        assert_eq!(
+            updated.conversation.preferences.title.as_deref(),
+            Some(TITLE)
+        );
+        assert_eq!(h.stored(&agent.id).await, updated);
         assert!(h.registry.resolve(&target).is_none());
         let command = commands.find_one(filter.clone()).await.unwrap().unwrap();
         let id = layer2_core::ids::AgentCommandId(command.get_str("_id").unwrap().into());
@@ -199,7 +217,11 @@ pub(in crate::sandbox::agent_worker_tests) async fn first_prompt_during_ready_re
         [layer3_adapter::ContentBlock::Text(text)] if text.text == PROMPT));
     let current = h.stored(&agent.id).await;
     assert_eq!(Harness::target(&current), target);
-    assert_eq!(current.title.as_deref(), Some(TITLE));
+    assert_eq!(
+        current.conversation.preferences.title.as_deref(),
+        Some(TITLE)
+    );
+    assert_eq!(current.title, ready.title);
     let runtime = h.backend.snapshot(&h.runtime).await.unwrap();
     assert_eq!(runtime.agents.len(), 1);
     assert_eq!(runtime.worktrees.len(), 1);
@@ -208,6 +230,16 @@ pub(in crate::sandbox::agent_worker_tests) async fn first_prompt_during_ready_re
     assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     assert_eq!(commands.count_documents(filter).await.unwrap(), 1);
     let logs = h.store.agent_log(&agent.id, 0, 100).await.unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(
+                &entry.kind,
+                AgentLogKind::TitleSet { title, source }
+                    if title == TITLE && source == "owner_override"
+            ))
+            .count(),
+        1
+    );
     let messages: Vec<_> = logs
         .iter()
         .filter_map(|entry| match &entry.kind {
