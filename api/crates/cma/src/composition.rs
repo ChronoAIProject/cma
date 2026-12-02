@@ -17,6 +17,7 @@ pub(crate) mod event_routing;
 mod legal_consent;
 mod media;
 mod observation;
+mod outbox;
 mod profiles;
 mod routes;
 mod runtime;
