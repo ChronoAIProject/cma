@@ -295,65 +295,65 @@ async fn compatible_first_claim_preserves_its_legacy_dispatch_pin_after_worker_l
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn release_gate_blocks_unpinned_retained_and_numbered_dispatches() {
-    use mongodb::bson::{Bson, Document};
+async fn release_gate_blocks_unresolved_numbered_dispatches() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use mongodb::bson::{serialize_to_document, Document};
 
     let (client, name, lanes) = lanes().await;
     let database = client.database(&name);
     let sandboxes = database.collection::<Document>("sandboxes");
-    let legacy = doc! {
-        "_id": "dispatch-fixture",
-        "status": "provisioning",
-        "record": {"work": {"step": {"kind": "provision_runtime"}, "next_fence": 2_i64, "attempts": 0}},
-    };
-    let mut prior_attempt = legacy.clone();
-    prior_attempt.insert("op_lease", Bson::Null);
-    prior_attempt.insert(
-        "record",
-        doc! {
-            "work": {"step": {"kind": "provision_runtime"}, "next_fence": 1_i64, "attempts": 1}
-        },
+    let id = "dispatch-fixture";
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "fixture-provision".into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-owner".into(),
+        1_000,
+    )
+    .unwrap();
+    let untouched = doc! {"_id": id, "status": "provisioning", "record": {}};
+    let mut executing = untouched.clone();
+    executing.insert("op_lease", serialize_to_document(&lease).unwrap());
+    lease.phase = OpExecPhase::FencingRollback;
+    let mut rollback = executing.clone();
+    rollback.insert("op_lease", serialize_to_document(&lease).unwrap());
+    let mut pinned = executing.clone();
+    pinned.insert(
+        "initial_runtime_dispatch",
+        doc! {"generation": 1_i64, "image": image('a')},
     );
-    let mut untouched = legacy.clone();
-    untouched.insert(
+    let mut bound = executing.clone();
+    bound.insert(
         "record",
-        doc! {
-            "work": {"step": {"kind": "provision_runtime"}, "next_fence": 1_i64, "attempts": 0}
-        },
+        doc! {"runtime": {"runtime_id": "fixture-runtime"}},
     );
-    let mut numbered = legacy.clone();
-    numbered.insert(
+    let mut native = executing.clone();
+    native.insert("record", doc! {"lifecycle": {"home": {"native_pool": {}}}});
+    let mut custom = executing.clone();
+    custom.insert(
         "record",
-        doc! {"work": {"next_fence": 1_i64, "attempts": 0}},
+        doc! {"profile": {"content": {"runtime_image": image('b')}}},
     );
-    numbered.insert("op_lease", doc! {"op_kind": "provision_sandbox"});
-    let mut unrelated_lease = legacy.clone();
-    unrelated_lease.insert("op_lease", doc! {"op_kind": "claim_prepared_sandbox"});
+    let mut terminal = executing.clone();
+    terminal.insert("status", "failed");
+    let mut unrelated = untouched.clone();
+    lease.op_kind = MajorOpKind::ClaimPreparedSandbox;
+    lease.phase = OpExecPhase::Executing;
+    unrelated.insert("op_lease", serialize_to_document(&lease).unwrap());
 
     for (label, row, blocks) in [
-        ("retained fence", legacy.clone(), true),
-        ("retained attempt", prior_attempt, true),
-        ("numbered", numbered.clone(), true),
-        ("untouched", untouched, false),
-        ("unrelated numbered operation", unrelated_lease, false),
-    ]
-    .into_iter()
-    .chain(
-        [("retained", legacy), ("numbered", numbered)]
-            .into_iter()
-            .flat_map(|(label, row)| {
-                let mut pinned = row.clone();
-                pinned.insert(
-                    "initial_runtime_dispatch",
-                    doc! {"generation": 1_i64, "image": image('a')},
-                );
-                let mut terminal = row;
-                terminal.insert("status", "failed");
-                [(label, pinned, false), (label, terminal, false)]
-            }),
-    ) {
+        ("executing", executing, true),
+        ("fencing rollback", rollback, true),
+        ("pinned", pinned, false),
+        ("bound", bound, false),
+        ("native pool", native, false),
+        ("custom image", custom, false),
+        ("terminal", terminal, false),
+        ("no operation", untouched, false),
+        ("different operation", unrelated, false),
+    ] {
         sandboxes
-            .replace_one(doc! {"_id": "dispatch-fixture"}, row)
+            .replace_one(doc! {"_id": id}, row)
             .upsert(true)
             .await
             .unwrap();

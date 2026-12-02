@@ -7,13 +7,34 @@ mod cold_faults;
 #[path = "b2_mongo_contracts/rollback.rs"]
 mod rollback;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, OperationContext, PhaseBError, QuiescenceAuthority, QuiescenceEvidence,
+    QuiescenceProof,
+};
 use crate::store::{MongoProfileStore, MongoSandboxStore};
 use cold_faults::InstallationHome;
 use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use mongodb::bson::{doc, Document};
 use rollback::{fixture_home, verify_create_rollback, HomeInterruption};
+
+pub(super) fn allocation_proof(ctx: &OperationContext, pods: usize) -> Option<QuiescenceProof> {
+    QuiescenceProof::confirm(
+        ctx,
+        QuiescenceEvidence::Allocation {
+            authority: QuiescenceAuthority {
+                action_key: ctx.quiescence_key().to_string(),
+                runtime_generation: ctx.runtime_generation,
+                owner_member: ctx.lease.owner_member.clone(),
+                owner_epoch: ctx.owner_epoch,
+            },
+            target: ctx.quiescence_target.clone(),
+            late_requests_fenced: true,
+            inventory_complete: true,
+            surviving_pods: pods,
+        },
+    )
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -121,6 +142,8 @@ async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof
 async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
     use crate::sandbox::worker::native_create::PreparedCreateReceipt;
+    use layer2_core::sandbox::store::{AgentStore as _, WorkspaceStore as _, WorktreeStore as _};
+    use layer2_core::sandbox::{AgentStatus, WorkspaceStatus, WorktreeStatus};
     use layer3_adapter::wire::v4::{
         PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse, PreparedAgentResources,
     };
@@ -167,6 +190,7 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
     let ctx = store
         .stage_prepared_create_fixture(&parent, &at, true)
         .await;
+    let mut leases = std::collections::BTreeMap::new();
     for (collection, id, admitted, _) in hierarchy {
         let document = database
             .collection::<Document>(collection)
@@ -175,17 +199,20 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
             .unwrap()
             .unwrap();
         assert_eq!(document.get_str("status").unwrap(), admitted);
+        leases.insert(
+            collection,
+            document.get_document("op_lease").unwrap().clone(),
+        );
     }
     let commands = database.collection::<Document>("agent_commands");
     let command_filter = doc! {"agent_id": member.id.as_str()};
+    let admitted_command = commands
+        .find_one(command_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        commands
-            .find_one(command_filter.clone())
-            .await
-            .unwrap()
-            .unwrap()
-            .get_str("status")
-            .unwrap(),
+        admitted_command.get_str("status").unwrap(),
         "pending_startup"
     );
     let parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
@@ -260,13 +287,9 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
     let reopened = MongoSandboxStore::open(database.client(), database.name())
         .await
         .unwrap();
-    assert_eq!(
-        reopened
-            .commit_prepared_create(&ctx, &custody, result(), &later)
-            .await
-            .unwrap(),
-        Confirmed::Replayed(())
-    );
+    let events = reopened.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    let mut published = Vec::new();
+    let agent_fence = leases["agents"].get_i64("op_fence").unwrap();
     for (collection, id, _, ready) in hierarchy {
         let document = database
             .collection::<Document>(collection)
@@ -275,16 +298,100 @@ async fn prepared_hit_transfers_all_or_none_and_fires_first_command_once() {
             .unwrap()
             .unwrap();
         assert_eq!(document.get_str("status").unwrap(), ready);
-        if collection == "agents" {
-            rollback::assert_prepared_attachment(&document, &parent, &result().resources);
+        match collection {
+            "agents" => {
+                rollback::assert_prepared_attachment(&document, &parent, &result().resources);
+                assert_eq!(
+                    document.get_document("op_lease").unwrap(),
+                    &doc! {"op_fence": agent_fence}
+                );
+                assert_eq!(
+                    document.get_document("agent_settled_operation").unwrap(),
+                    &doc! {
+                        "operation_id": leases["agents"].get_str("op_id").unwrap(),
+                        "op_fence": agent_fence,
+                        "observation_generation": document.get_i64("revision").unwrap(),
+                    }
+                );
+            }
+            "workspaces" | "worktrees" => {
+                assert_eq!(
+                    document.get_document("op_lease").unwrap(),
+                    &leases[collection]
+                );
+            }
+            _ => {}
         }
+        published.push((collection, id, document));
     }
+    let ready_workspace = reopened
+        .get_workspace(&workspace.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready_workspace.status, WorkspaceStatus::Ready);
+    assert!(!ready_workspace.has_pending_operation());
+    assert!(ready_workspace.work.lease.is_none());
+    let tree = reopened
+        .get_worktree(&member.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tree.status, WorktreeStatus::Ready);
+    assert_eq!(tree.agent_id.as_ref(), Some(&member.id));
+    let agent = reopened.get_agent(&member.id).await.unwrap().unwrap();
+    assert_eq!(agent.status, AgentStatus::Ready);
+    assert!(agent.operation_lease().is_none());
+    assert_eq!(agent.operation_fence(), u64::try_from(agent_fence).unwrap());
     let command = commands
         .find_one(command_filter.clone())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(command.get_i64("startup_release_fence").unwrap(), 1);
+    assert_eq!(command.get_str("status").unwrap(), "queued");
+    assert_eq!(
+        command.get_i64("startup_release_fence").unwrap(),
+        agent_fence
+    );
+    assert_eq!(command.get("_id"), admitted_command.get("_id"));
+    assert_eq!(
+        command
+            .get_document("record")
+            .unwrap()
+            .get_document("receipt")
+            .unwrap(),
+        admitted_command
+            .get_document("record")
+            .unwrap()
+            .get_document("receipt")
+            .unwrap()
+    );
+    assert_eq!(
+        reopened
+            .commit_prepared_create(&ctx, &custody, result(), &later)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(())
+    );
+    assert_eq!(
+        reopened.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        events
+    );
+    for (collection, id, document) in published {
+        assert_eq!(
+            database
+                .collection::<Document>(collection)
+                .find_one(doc! {"_id": id})
+                .await
+                .unwrap()
+                .unwrap(),
+            document,
+        );
+    }
+    assert_eq!(
+        commands.find_one(command_filter.clone()).await.unwrap(),
+        Some(command)
+    );
     assert_eq!(commands.count_documents(command_filter).await.unwrap(), 1);
     assert_eq!(provider.mint_requests().len(), 1);
     database.drop().await.unwrap();

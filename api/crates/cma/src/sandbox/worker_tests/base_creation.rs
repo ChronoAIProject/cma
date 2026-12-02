@@ -48,6 +48,8 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         "one-time-secret-1"
     );
     assert_eq!(bootstrap.request.credential.custody_generation, Some(1));
+    // Layer 4's proxy_is_absent_during_install_and_binds_after_credential
+    // observes the ordering inside the actual v4 receiver.
     assert_eq!(
         harness.actions.snapshot(),
         [
@@ -75,11 +77,20 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         .await
         .unwrap();
     assert_eq!(events[0].kind, SandboxEventKind::Created);
-    let default_workspace = &bootstrap.request.default_workspace.workspace_id;
+    assert_cold_workspace_publication_order(
+        &events,
+        &bootstrap.request.default_workspace.workspace_id,
+    );
+}
+
+pub(super) fn assert_cold_workspace_publication_order(
+    events: &[layer2_core::sandbox::SandboxEvent],
+    default_workspace: &str,
+) {
     let mut created_workspace = None;
     let mut ready_workspace = None;
     let mut activated = None;
-    for event in &events {
+    for event in events {
         match &event.kind {
             SandboxEventKind::WorkspaceCreated { workspace_id }
                 if workspace_id.as_str() == default_workspace =>
@@ -320,6 +331,13 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
     let harness = Harness::new(vec!["touch installed".into()], 0, Duration::from_secs(60)).await;
     harness.backend.record_credential_requests();
     let created = harness.create().await;
+    let admitted = created.operation_lease().unwrap();
+    let bootstrap_key = layer2_core::DeterministicKeyTree::new(
+        created.id.as_str(),
+        &admitted.op_id,
+        admitted.originating_fence(),
+    )
+    .supervisor_operation_key("bootstrap");
     let now = start_time(&created);
     harness.run(&created.id, now).await;
     let mut installing = harness.stored(&created.id).await;
@@ -363,8 +381,10 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
         panic!("expected one bootstrap after reattachment");
     };
     assert_eq!(handle.as_str(), expected_runtime);
+    assert_eq!(bootstrap.request.rt_op_id, bootstrap_key.as_str());
     assert_eq!(bootstrap.request.install.commands, ["touch installed"]);
     let provenance = bootstrap.provenance.as_ref().unwrap();
+    assert_eq!(provenance.originating_fence, admitted.originating_fence());
     assert_eq!(provenance.runtime.sandbox_id, created.id.as_str());
     assert_eq!(provenance.runtime.generation, 1);
     assert_eq!(

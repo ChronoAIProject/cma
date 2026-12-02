@@ -284,6 +284,26 @@ impl AgentWorkerStore for InMemorySandboxStore {
         })())
     }
 
+    async fn startup_recovery_custody(
+        &self,
+        claim: &AgentStartupClaim,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        let state = self.lock();
+        Ok((|| {
+            if !startup::current_hierarchy(&state, claim) {
+                return None;
+            }
+            let custody = state.agent_startup.get(&claim.agent.id)?;
+            let lease = custody.lease.as_ref()?;
+            let now = startup::millis(std::time::SystemTime::now());
+            (lease.op_kind == MajorOpKind::StartAgent
+                && custody.receiver_matches(claim)
+                && startup::same_custody(lease, &claim.lease)
+                && lease.lease_until_ms > now)
+                .then(|| lease.clone())
+        })())
+    }
+
     async fn publish_startup_ready(
         &self,
         claim: &AgentStartupClaim,

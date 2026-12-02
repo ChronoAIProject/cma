@@ -390,9 +390,9 @@ impl HostedBackend for ReceiverBackend {
     }
 }
 
-async fn receiver_adapter<S: FixtureStore>(
+pub(super) async fn receiver_adapter<S: FixtureStore>(
     harness: &Harness<S>,
-    receiver: Arc<ReceiverBackend>,
+    receiver: Arc<dyn HostedBackend>,
 ) -> Arc<dyn SandboxAdapter> {
     let sandbox = harness
         .store

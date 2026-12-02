@@ -8,7 +8,8 @@ use layer2_core::agent_ownership::{
     Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::agent_io::{
-    AgentCommandStore, AgentCommandWorker, AgentResponseStatus, CommandFailureCode,
+    AgentCommandStore, AgentCommandWorker, AgentCommandWorkerStore, AgentResponseStatus,
+    CommandFailureCode,
 };
 use layer2_core::sandbox::store::owner_restart_ready;
 use layer2_core::sandbox::{
@@ -183,7 +184,9 @@ async fn publish_ready(segmented: bool) {
         store.agent_message_checkpoint(&claimed.id).await.unwrap(),
         old_checkpoint
     );
-    let expected = owner_restart_ready(&claimed, &lease, &response, at.clone()).unwrap();
+    let mut expected = owner_restart_ready(&claimed, &lease, &response, at.clone()).unwrap();
+    expected.conversation.runtime_generation = Some(accepted.next_incarnation);
+    expected.conversation.last_seq = claimed.conversation.last_seq + 2;
     let events = store
         .sandbox_events(&claimed.sandbox_id, 0, 100)
         .await
@@ -229,6 +232,14 @@ async fn publish_ready(segmented: bool) {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        row.get_document("agent_settled_operation").unwrap(),
+        &doc! {
+            "operation_id": &lease.op_id,
+            "op_fence": i64::try_from(lease.op_fence).unwrap(),
+            "observation_generation": i64::try_from(ready.revision).unwrap(),
+        }
+    );
     let retained: AgentOpenRequest = mongodb::bson::deserialize_from_document(
         row.get_document("control_restart_connection_v1")
             .unwrap()
@@ -258,7 +269,31 @@ async fn publish_ready(segmented: bool) {
         }
     );
     let after = store.agent_log(&ready.id, 0, 20).await.unwrap();
-    assert_eq!(after, history);
+    assert_eq!(&after[..history.len()], history);
+    assert_eq!(
+        &after[history.len()..],
+        &[
+            AgentLogEntry {
+                agent_id: ready.id.clone(),
+                seq: claimed.conversation.last_seq + 1,
+                appended_at: at.clone(),
+                kind: AgentLogKind::ConversationOpened {
+                    conversation_id: source.conversation_id.clone(),
+                    runtime_generation: accepted.next_incarnation,
+                },
+            },
+            AgentLogEntry {
+                agent_id: ready.id.clone(),
+                seq: claimed.conversation.last_seq + 2,
+                appended_at: at.clone(),
+                kind: AgentLogKind::StatusChanged {
+                    from: AgentStatus::Restarting,
+                    to: AgentStatus::Ready,
+                },
+            }
+        ]
+    );
+    let restarted_history = after;
     original.target = AgentControlTarget::from(&ready);
     original.observed_process = None;
     assert_eq!(
@@ -293,8 +328,8 @@ async fn publish_ready(segmented: bool) {
         accepted.next_incarnation
     );
     let after = store.agent_log(&ready.id, 0, 20).await.unwrap();
-    assert_eq!(&after[..history.len()], history);
-    assert_eq!(after.len(), history.len() + 1);
+    assert_eq!(&after[..restarted_history.len()], restarted_history);
+    assert_eq!(after.len(), restarted_history.len() + 1);
     let ready = store.get_agent(&ready.id).await.unwrap().unwrap();
     let (execution, sends) = fixture_command_execution(&store, &ready);
     let worker =
@@ -328,7 +363,92 @@ async fn publish_ready(segmented: bool) {
         .work
         .dispatch
         .is_some());
+    let working = store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(working.status, AgentStatus::Working);
+    let turn = working.conversation.active_turn.unwrap();
+    let ended = recorder
+        .record_update(
+            &ready.id,
+            accepted.next_incarnation,
+            &mut AgentMessageAssembly::default(),
+            &ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+                layer3_adapter::TurnStopReason::EndTurn,
+            )),
+            layer2_core::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+    assert!(ended.appended.iter().any(|entry| matches!(entry.kind,
+        AgentLogKind::TurnCompleted { turn_sequence } if turn_sequence == turn)));
+    let idle = store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(idle.status, AgentStatus::Ready);
+    assert!(idle.conversation.active_turn.is_none());
+    assert_eq!(
+        store.reconcile_command(new_id).await.unwrap().status,
+        AgentResponseStatus::Completed
+    );
+    assert_restart_skill_claim(&store, &ready.id, &lease, &scope, &candidate).await;
     client.database(&name).drop().await.unwrap();
+}
+
+async fn assert_restart_skill_claim(
+    store: &Arc<MongoSandboxStore>,
+    id: &AgentId,
+    restart: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    scope: &WorkScope<'_>,
+    candidate: &ScopedCandidate<AgentId>,
+) {
+    use layer2_core::profiles::{SkillRef, SkillSource};
+    use layer2_core::sandbox::AgentOperationService;
+    use layer2_core::SkillId;
+
+    let ready = store.get_agent(id).await.unwrap().unwrap();
+    assert_eq!(ready.operation_fence(), restart.op_fence);
+    assert!(ready.operation_lease().is_none());
+    let reference = SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId::new("fixture-restart-skill"),
+        version: Some("1.0.0".into()),
+    };
+    let service = AgentOperationService::new(
+        store.clone(),
+        Arc::new(crate::sandbox::LiveAgentRegistry::default()),
+    );
+    let admitted = service
+        .install_skill(
+            &Caller::new(
+                ready.owner.clone(),
+                Authorization::new([Capability::UseOwnSandboxes]),
+            ),
+            id,
+            reference.clone(),
+        )
+        .await
+        .unwrap();
+    let pending = admitted.work.pending_skill().unwrap();
+    assert_eq!(pending.reference, reference);
+    assert_eq!(
+        pending.origin.as_ref().unwrap().originating_fence,
+        ready.work.next_fence
+    );
+    let now = SystemTime::now();
+    let due = store
+        .due_skills_in(scope, now, 10, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(due, [candidate.clone()]);
+    let claimed = store
+        .claim_skill_in(scope, candidate, now, Duration::from_secs(5))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.operation_fence(), restart.op_fence);
+    assert!(claimed.operation_lease().is_none());
+    assert_eq!(claimed.work.pending_skill(), Some(pending));
+    assert!(claimed
+        .work
+        .owns(scope.member_instance_id, ready.work.next_fence));
+    assert_eq!(store.get_agent(id).await.unwrap(), Some(claimed));
 }
 
 async fn assert_predecessor_output_refused(

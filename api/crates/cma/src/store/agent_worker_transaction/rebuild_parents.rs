@@ -5,7 +5,7 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentWorkPublicationLineage};
 use layer2_core::sandbox::AgentLogKind;
 
@@ -13,14 +13,20 @@ pub(in crate::store) async fn startup_custody(
     store: &MongoSandboxStore,
     claim: &AgentStartupClaim,
     renew: Option<&ActiveOpLease>,
+    recovery: bool,
 ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+    if claim.lease.op_kind != MajorOpKind::StartAgent
+        || (!recovery && claim.lease.phase != OpExecPhase::Executing)
+    {
+        return Ok(None);
+    }
     let unavailable =
         |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
     let mut session = store.client.start_session().await.map_err(unavailable)?;
     super::super::sandbox_mongo::start_transaction(&mut session)
         .await
         .map_err(unavailable)?;
-    let result = read_or_renew_startup(store, claim, renew, &mut session).await;
+    let result = read_or_renew_startup(store, claim, renew, recovery, &mut session).await;
     let lease = match result {
         Ok(Some(lease)) if renew.is_some() => lease,
         result => {
@@ -42,12 +48,17 @@ async fn read_or_renew_startup(
     store: &MongoSandboxStore,
     claim: &AgentStartupClaim,
     renew: Option<&ActiveOpLease>,
+    recovery: bool,
     session: &mut mongodb::ClientSession,
 ) -> Result<Option<ActiveOpLease>, GuardedWriteError> {
     use futures_util::TryStreamExt as _;
     let id = claim.agent.id.as_str();
     if check_fence(&store.agents, session, id, claim.lease.op_fence).await? != FenceCheck::Current {
         return Ok(None);
+    }
+    let mut custody = vec![doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}];
+    if !recovery {
+        custody.push(doc! {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]});
     }
     let mut cursor = store.agents.aggregate([
         doc! {"$match": {
@@ -56,10 +67,7 @@ async fn read_or_renew_startup(
             "worktree_id": claim.worktree.id.as_str(),
             "op_lease.op_id": &claim.lease.op_id, "op_lease.owner_member": &claim.lease.owner_member,
             "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid_startup_custody)?,
-            "$expr": {"$and": [
-                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-            ]},
+            "$expr": {"$and": custody},
         }},
         doc! {"$set": {"custody_time": "$$NOW"}},
     ]).session(&mut *session).await?;

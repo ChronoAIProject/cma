@@ -86,11 +86,10 @@ pub(crate) use worker_tests::exercise_native_retirement_finality;
 #[cfg(test)]
 pub(crate) use worker_tests::exercise_runtime_update_reopen_http;
 #[cfg(test)]
-pub(crate) use worker_tests::{restart_retirement_capture_fixture, restart_retirement_fixture};
+pub(crate) use worker_tests::restart_retirement_capture_fixture;
 #[cfg(test)]
 pub(crate) use worker_tests::{
-    seed_sandbox_profile_with_capacity, ActionLog, AgentStopRecorder, MemoryCredentials,
-    WorkspaceRecorder,
+    seed_sandbox_profile_with_capacity, ActionLog, MemoryCredentials, WorkspaceRecorder,
 };
 
 pub(crate) mod legacy_credentials;

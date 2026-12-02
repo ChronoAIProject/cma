@@ -21,7 +21,6 @@ use crate::{
 use super::{credential_identity, ownership::MutationTarget as Target, respond, IdentifiedPayload};
 
 mod dispatch;
-pub(crate) use dispatch::startup_access_tool;
 use dispatch::{dispatch, observe};
 
 pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>> {

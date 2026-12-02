@@ -10,8 +10,6 @@ use std::time::SystemTime;
 
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::profiles::WorkspaceProfileRef;
-#[cfg(test)]
-use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{SandboxLifecycleStore, SandboxStoreError};
 use layer2_core::sandbox::{
     AgentOperationService, AgentUpdateRecorder, Sandbox, SandboxPolicySource,
