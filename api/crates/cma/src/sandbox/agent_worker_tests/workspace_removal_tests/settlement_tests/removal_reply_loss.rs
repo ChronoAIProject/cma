@@ -79,6 +79,24 @@ async fn workspace_removal_replays_a_lost_reply_after_the_deadline() {
     super::super::settlement_fixture::run_next_removal_pass(&replacement, &workspace.id)
         .await
         .unwrap();
+    let fencing = workspaces.find_one(filter.clone()).await.unwrap().unwrap();
+    assert_eq!(fencing.get_str("status").unwrap(), "removing");
+    assert_eq!(
+        fencing
+            .get_document("op_lease")
+            .unwrap()
+            .get_str("phase")
+            .unwrap(),
+        "fencing_rollback"
+    );
+    assert_eq!(
+        fencing.get_document("workspace_effect_target").unwrap(),
+        target
+    );
+    assert_eq!(removals.lock().unwrap().len(), 1);
+    super::super::settlement_fixture::run_next_removal_pass(&replacement, &workspace.id)
+        .await
+        .unwrap();
     let removed = workspaces.find_one(filter).await.unwrap().unwrap();
     assert_eq!(removed.get_str("status").unwrap(), "removed");
     assert_eq!(
