@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { TreeRow } from '../shell/TreeRow';
-import { keyboardNavigation } from '../shell/treePresentation';
+import { NavigationTree } from '../shell/NavigationTree';
 import type { SidebarNewAgent } from '../shell/Sidebar';
 import { useChannelCatalogue } from '../data/services/channels/catalogue';
 import { IconBranchOutline16, IconRefreshOutline16 } from '../ui/icons';
@@ -10,6 +10,7 @@ import { routePath } from '../routing/routes';
 import { PageHeader, type Crumb } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { focusElement } from '../ui/focus/focusElement';
 import { can, type Denied, type ServiceSession } from './client';
 import { PageStatus } from './data';
 import { ChannelEditor, type Channel } from './ChannelEditor';
@@ -81,16 +82,14 @@ function EventGatewayBody({
     if (!active) return;
     const content = document.getElementById(contentId);
     if (creating) {
-      content?.querySelector<HTMLElement>('.gateway-create-header h1')?.focus();
+      focusElement(content?.querySelector<HTMLElement>('.gateway-create-header h1'));
     } else if (restoreRevision !== restoredRevision.current) {
       restoredRevision.current = restoreRevision;
-      if (createOrigin?.isConnected && !createOrigin.closest('[hidden], [inert]')) {
-        createOrigin.focus();
-        if (document.activeElement === createOrigin) return;
-      }
+      focusElement(createOrigin);
+      if (document.activeElement === createOrigin) return;
       const welcome = content?.querySelector<HTMLButtonElement>('.gateway-welcome button');
       const heading = content?.querySelector<HTMLElement>('.gateway-detail:not([hidden]) h1');
-      (welcome ?? heading)?.focus();
+      focusElement(welcome ?? heading);
     }
   }, [active, creating, restoreRevision, createOrigin, contentId]);
   const [createStarted, setCreateStarted] = useState(recovered !== undefined);
@@ -232,12 +231,7 @@ function EventGatewayBody({
           revision={channels.valueRevision}
         />
       ) : null}
-      <div
-        className="agent-navigation"
-        role="tree"
-        aria-label="Channels"
-        onKeyDown={keyboardNavigation}
-      >
+      <NavigationTree className="agent-navigation" aria-label="Channels">
         {items.map((channel) => (
           <TreeRow
             key={channel.record_id}
@@ -271,7 +265,7 @@ function EventGatewayBody({
             }
           />
         ))}
-      </div>
+      </NavigationTree>
       {channels.value?.next_cursor ? (
         <Button disabled={channels.busy} onClick={channels.more}>
           Load more channels
