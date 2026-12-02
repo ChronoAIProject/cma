@@ -9,6 +9,7 @@ use layer3_adapter::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
 };
 
+mod adopted_workspace_removal;
 mod adoption_tests;
 mod agent_replay_schema_tests;
 pub(in crate::store) mod agent_replay_tests;
