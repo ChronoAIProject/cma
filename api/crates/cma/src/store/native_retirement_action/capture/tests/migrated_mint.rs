@@ -1,6 +1,7 @@
 use super::*;
-use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{SandboxEventKind, TypedFailure};
+use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore, SandboxStoreError};
+use layer2_core::sandbox::{SandboxEventKind, SandboxStatus, TypedFailure};
+use layer2_core::{sandbox_shard_id, SHARD_BUCKET_COUNT};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -62,12 +63,13 @@ async fn marked_retirement_requires_valid_original_migrated_mint_evidence() {
                 "legacy_unobserved":false,
             }
         };
+        let shard = sandbox_shard_id(parent.id.as_str());
         let migrated = doc! {
             "_id":&key, "debt_key":&key, "sandbox_id":parent.id.as_str(),
             "owner_id":parent.owner.as_str(), "kind":kind.as_str(), "op_fence":1_i64,
             "payload":payload, "status":"pending", "attempts":0_i32,
             "next_attempt_at_ms":NOW, "created_at_ms":NOW,
-            "shard_id":i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+            "shard_id":i32::from(shard),
         };
         debts.insert_one(&migrated).await.unwrap();
         let request = RetireRequest {
@@ -83,26 +85,45 @@ async fn marked_retirement_requires_valid_original_migrated_mint_evidence() {
             let snapshot = parents.find_one(filter.clone()).await.unwrap();
             for (field, value, expected) in [
                 (
-                    "request_digest",
+                    "payload.request_digest",
                     Bson::String("a".repeat(63)),
                     "prepared mint digest",
                 ),
                 (
-                    "legacy_provider_key_ids",
+                    "payload.legacy_provider_key_ids",
                     Bson::Array(vec![Bson::String(" ".into())]),
                     "empty or malformed identity",
                 ),
                 (
-                    "legacy_unobserved",
+                    "payload.legacy_unobserved",
                     Bson::String("true".into()),
                     "historical issuance evidence",
                 ),
+                (
+                    "shard_id",
+                    Bson::Int32(i32::from((shard + 1) % SHARD_BUCKET_COUNT)),
+                    "stored debt envelope",
+                ),
+                (
+                    "claim_revision",
+                    Bson::String("invalid".into()),
+                    "stored debt claim metadata",
+                ),
+                (
+                    "claim_revision",
+                    Bson::Int64(i64::MAX),
+                    "stored debt counters exhausted",
+                ),
             ] {
                 let mut malformed = migrated.clone();
-                malformed
-                    .get_document_mut("payload")
-                    .unwrap()
-                    .insert(field, value);
+                if let Some(payload_field) = field.strip_prefix("payload.") {
+                    malformed
+                        .get_document_mut("payload")
+                        .unwrap()
+                        .insert(payload_field, value);
+                } else {
+                    malformed.insert(field, value);
+                }
                 assert_eq!(
                     debts
                         .replace_one(debt_filter.clone(), &malformed)
