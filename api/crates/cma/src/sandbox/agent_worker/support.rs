@@ -32,8 +32,6 @@ pub(super) struct AgentContext {
     pub(super) workspace: Workspace,
     pub(super) worktree: Worktree,
     pub(super) runtime: RuntimeHandle,
-    #[cfg(test)]
-    pub(super) agent_resource_preparation: bool,
 }
 
 impl AgentContext {
@@ -114,15 +112,6 @@ pub(super) fn claimed_fence(agent: &Agent, holder: &str) -> Result<u64, SandboxS
         .filter(|lease| lease.owner_member == holder)
         .map(|lease| lease.op_fence)
         .ok_or(SandboxStoreError::Conflict)
-}
-
-pub(super) fn bump_log_sequence(agent: &mut Agent, count: usize) -> Result<(), SandboxStoreError> {
-    agent.conversation.last_seq = agent
-        .conversation
-        .last_seq
-        .checked_add(u64::try_from(count).map_err(|_| SandboxStoreError::SequenceConflict)?)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-    Ok(())
 }
 
 pub(super) fn validate_lineage(
