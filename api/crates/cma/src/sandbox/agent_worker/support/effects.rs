@@ -14,7 +14,6 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::{MutationProvenance, WorktreeTarget};
-use layer3_adapter::AdapterError;
 
 use crate::sandbox::agent_worker::{AgentWorker, ConnectionSweep, RegisteredAgentOperations};
 use crate::sandbox::worker::fenced_timeout::{
@@ -59,23 +58,6 @@ impl From<SandboxStoreError> for AgentOpenError {
     fn from(error: SandboxStoreError) -> Self {
         match error {
             SandboxStoreError::Unavailable(_) | SandboxStoreError::Conflict => {
-                PhaseBError::RetryAfter(Duration::from_millis(250)).into()
-            }
-            _ => PhaseBError::Fatal.into(),
-        }
-    }
-}
-
-impl From<AdapterError> for AgentOpenError {
-    fn from(error: AdapterError) -> Self {
-        match error {
-            AdapterError::StaleFence { .. } => Self::StaleFence,
-            AdapterError::AccessRevoked => Self::Superseded,
-            AdapterError::RuntimeStartupHold(_) => Self::StartupHold,
-            AdapterError::Unavailable(_)
-            | AdapterError::RuntimeLedgerHold(_)
-            | AdapterError::RuntimeCapacity(_)
-            | AdapterError::AtCapacity(_) => {
                 PhaseBError::RetryAfter(Duration::from_millis(250)).into()
             }
             _ => PhaseBError::Fatal.into(),

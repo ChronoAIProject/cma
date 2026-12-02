@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use super::*;
 use layer2_core::agent_ownership::receiver_diagnostics::{with_root, Correlation, TARGET};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
+use layer2_core::sandbox::SandboxStatus;
 
 #[cfg(test)]
 #[path = "connection_diagnostics_tests.rs"]
@@ -12,8 +12,6 @@ mod diagnostics_tests;
 #[cfg(test)]
 #[path = "context_diagnostics_tests.rs"]
 mod inspection_tests;
-#[path = "context_overlap.rs"]
-mod overlap;
 
 fn report_inspection(
     fields: &Correlation,
@@ -43,68 +41,22 @@ fn report_inspection(
 }
 
 impl AgentWorker {
-    pub(in crate::sandbox::agent_worker) async fn startup_context(
-        &self,
-        agent: &Agent,
-    ) -> Result<AgentContext, WorkerFailure> {
-        if agent.status != AgentStatus::Starting {
-            return Err(WorkerFailure::terminal(
-                "agent_lifecycle_state_invalid",
-                "startup work was scheduled for a non-starting agent",
-            ));
-        }
-        let context = self.overlapped_open_context(agent, None).await?;
-        if context.sandbox.status != SandboxStatus::Active
-            || !context.sandbox.credential.delivered
-            || context.workspace.status != WorkspaceStatus::Ready
-            || context.worktree.status != WorktreeStatus::Creating
-        {
-            return Err(WorkerFailure::retryable(
-                "agent_parent_not_ready",
-                "the sandbox, workspace, or worktree is not ready for agent startup",
-            ));
-        }
-        Ok(context)
-    }
-
-    pub(in crate::sandbox::agent_worker) async fn cleanup_context(
-        &self,
-        agent: &Agent,
-    ) -> Result<AgentContext, WorkerFailure> {
-        self.context(agent).await
-    }
-
-    pub(in crate::sandbox::agent_worker) async fn owner_stop_context(
+    pub(in crate::sandbox::agent_worker) async fn control_context(
         &self,
         agent: &Agent,
         lease: &ActiveOpLease,
-    ) -> Result<Option<AgentContext>, WorkerFailure> {
+    ) -> Result<AgentContext, WorkerFailure> {
         let (sandbox, workspace, worktree) = self.read_parents(agent, None).await?;
         validate_parents(agent, &sandbox, &workspace, &worktree)?;
-        if !crate::sandbox::agent_process_proof::parents_permit_close_proof(
-            agent,
-            &sandbox,
-            &workspace,
-            &worktree,
-            crate::sandbox::agent_process_proof::CloseProofPurpose::SettleStop,
-        ) {
-            return Ok(None);
-        }
-        let inspection_expiry = self
+        // Use the same lineage rules as the unarmed control read. An in-flight
+        // Start may need to be stopped before its Worktree is Ready.
+        let expiry = self
             .config
             .inspection_refusal
             .as_ref()
             .and_then(|control| control.process_close_expiry(&sandbox.id));
-        self.inspect_context(
-            agent,
-            sandbox,
-            workspace,
-            worktree,
-            Some(lease),
-            inspection_expiry,
-        )
-        .await
-        .map(Some)
+        self.inspect_context(agent, sandbox, workspace, worktree, Some(lease), expiry)
+            .await
     }
 
     pub(in crate::sandbox::agent_worker) async fn context(
@@ -185,7 +137,7 @@ impl AgentWorker {
             false,
             attached.as_ref().err(),
         );
-        let (attached, _status) = attached.map_err(adapter_failure)?;
+        let (attached, _) = attached.map_err(adapter_failure)?;
         if let Some(lease) = lease {
             self.confirm_inspection(agent, &sandbox, lease).await?;
         }
@@ -194,9 +146,6 @@ impl AgentWorker {
             workspace,
             worktree,
             runtime: attached,
-            #[cfg(test)]
-            agent_resource_preparation: _status
-                .is_some_and(|status| status.ready_process_identity().is_ok()),
         })
     }
 
@@ -218,39 +167,6 @@ impl AgentWorker {
                     owner.instance_id.as_str()
                 }),
         )
-    }
-
-    pub(in crate::sandbox::agent_worker) async fn prepared_open_context(
-        &self,
-        agent: &Agent,
-        prepared: AgentContext,
-    ) -> Result<AgentContext, WorkerFailure> {
-        let (sandbox, workspace, worktree) = tokio::join!(
-            self.dependencies.store.get_sandbox(&agent.sandbox_id),
-            self.dependencies.store.get_workspace(&agent.workspace_id),
-            self.dependencies.store.get_worktree(&agent.worktree_id),
-        );
-        let sandbox = sandbox
-            .map_err(parent_store_failure)?
-            .ok_or_else(missing_parent)?;
-        let workspace = workspace
-            .map_err(parent_store_failure)?
-            .ok_or_else(missing_parent)?;
-        let worktree = worktree
-            .map_err(parent_store_failure)?
-            .ok_or_else(missing_parent)?;
-        if agent.status != AgentStatus::Starting
-            || sandbox != prepared.sandbox
-            || workspace != prepared.workspace
-            || worktree != prepared.worktree
-        {
-            return self.startup_context(agent).await;
-        }
-        validate_lineage(agent, &sandbox, &workspace, &worktree)?;
-        // Reuse the read only while all three records still describe the
-        // prepared attachment. The receiver verifies the live process.
-        tracing::info!(agent_id = %agent.id, "Prepared Agent Open retained unchanged parent observation");
-        Ok(prepared)
     }
 }
 
