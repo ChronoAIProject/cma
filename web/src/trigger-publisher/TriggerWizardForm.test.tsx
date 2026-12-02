@@ -36,7 +36,12 @@ it('advances on Enter in a field, keeps invalid indexed rows focused, and retrie
     expect(second.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
   expect(first.getByLabelText('Name')).not.toHaveAttribute('aria-invalid');
   await actor.type(second.getByLabelText('Name'), 'Second');
+  expect(second.getByLabelText('Name')).not.toHaveAttribute('aria-invalid');
+  expect(second.getByLabelText('Description')).toHaveAttribute('aria-invalid', 'true');
+  expect(second.getByLabelText('Message text')).toHaveAttribute('aria-invalid', 'true');
   await actor.type(second.getByLabelText('Description'), 'Description');
+  expect(second.getByLabelText('Description')).not.toHaveAttribute('aria-invalid');
+  expect(second.getByLabelText('Message text')).toHaveAttribute('aria-invalid', 'true');
   await actor.type(second.getByLabelText('Message text'), 'Text');
   await actor.click(screen.getByRole('button', { name: 'Next' }));
   expect(screen.getByRole('heading', { name: 'Where it lives' })).toHaveFocus();

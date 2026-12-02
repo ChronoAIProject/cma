@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
-import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
+import { get, useForm, useWatch, type FieldErrors, type FieldPath } from 'react-hook-form';
 import { triggerContent } from '../api-client/trigger-authoring/types';
 import { object, text } from '../api-client/schema';
 import type { TriggerContent, TriggerDocument } from '@cma/client';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
 import { createDraftsStore } from '../state/drafts';
 import { formDraftDefaults, useFormDraft } from '../ui/forms/useFormDraft';
-import { structuredResolver, triggerFormStep } from '../ui/forms/structuredResolver';
+import { setFormIssues, structuredResolver, triggerFormStep } from '../ui/forms/structuredResolver';
 import { validationResult, type FormIssue } from '../ui/forms/structuredValidation';
 import { blankContent, quickMessageIssues, validateStep, type SelectedProfiles } from './model';
 import {
@@ -151,6 +151,45 @@ export function useWizardForm(
     });
   }
 
+  function updateContent(update: SetStateAction<TriggerContent>) {
+    const previous = form.getValues('content');
+    const next = typeof update === 'function' ? update(previous) : update;
+    const knownErrors = Object.keys(messages(form.formState.errors.content));
+    const changed = (path: string) =>
+      JSON.stringify(get(previous, path)) !== JSON.stringify(get(next, path));
+    const quickMessagePath = (path: string) =>
+      path === 'quick_messages' || path.startsWith('quick_messages.');
+    const revalidateQuickMessages = changed('quick_messages') && knownErrors.some(quickMessagePath);
+    const paths = knownErrors.filter(
+      (path) => changed(path) && !(revalidateQuickMessages && quickMessagePath(path)),
+    );
+    if (revalidateQuickMessages) paths.push('quick_messages');
+    const fields = paths.map((path) => `content.${path}` as FieldPath<WizardValues>);
+    const unchangedServerErrors = revalidateQuickMessages
+      ? knownErrors.flatMap((path) => {
+          if (!quickMessagePath(path) || changed(path)) return [];
+          const field = `content.${path}` as FieldPath<WizardValues>;
+          const error = form.getFieldState(field, form.formState).error;
+          return error?.type === 'server' ? [{ field, error }] : [];
+        })
+      : [];
+
+    form.setValue('content', next, { shouldDirty: true });
+    if (fields.length === 0) return;
+    form.clearErrors(fields);
+    // Quick-message names depend on sibling names and indexes can shift on removal.
+    // Recompute that collection after it has been validated, keeping other errors intact.
+    const issues = [...contentIssues(0, next, profiles), ...contentIssues(2, next, profiles)];
+    setFormIssues(
+      form,
+      issues.filter(({ path }) => {
+        const name = path.join('.');
+        return fields.some((field) => name === field || name.startsWith(field + '.'));
+      }),
+    );
+    for (const { field, error } of unchangedServerErrors) form.setError(field, error);
+  }
+
   function resetSaved(document: TriggerDocument) {
     // Confirmed save navigation must observe the clean form synchronously.
     flushSync(() => {
@@ -176,6 +215,7 @@ export function useWizardForm(
     sourceDraft,
     errors,
     validateCurrentStep,
+    updateContent,
     resetSaved,
     navigationPrompt: draft.navigationPrompt,
   };
