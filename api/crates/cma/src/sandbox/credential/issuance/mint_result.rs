@@ -1,0 +1,63 @@
+use super::*;
+
+impl ManagedSandboxCredentials {
+    pub(super) async fn reconcile_mint_result(
+        &self,
+        custody: &dyn SandboxCredentialCustody,
+        intent: &CredentialIssuance,
+        material: CredentialMaterial,
+        token: &SecretValue,
+        accepted: Result<bool, CredentialCustodyError>,
+    ) -> Result<CredentialMaterial, CredentialError> {
+        if matches!(accepted, Ok(true)) {
+            return Ok(material);
+        }
+        if let Err(error) = &accepted {
+            tracing::warn!(sandbox_id = %intent.sandbox_id, operation_id = %intent.operation_id, error = %error,
+                "credential result persistence requires exact reconciliation");
+        }
+
+        let stored = custody
+            .get(&intent.sandbox_id, intent.generation)
+            .await
+            .map_err(custody_error)?;
+        match stored {
+            Some(stored)
+                if stored.owner == material.owner
+                    && stored.source == material.source
+                    && stored.authority == material.authority
+                    && stored.github_route == material.github_route
+                    && stored.value.expose() == material.value.expose() =>
+            {
+                return Ok(stored);
+            }
+            None if matches!(accepted, Ok(false)) => {
+                // The guarded write refused this result and a fresh read found
+                // no custody. Revoke only the exact key returned by this mint.
+                if let Err(error) = self
+                    .revoke_rejected_mint(&material.authority.provider_key_id, token.expose())
+                    .await
+                {
+                    tracing::warn!(sandbox_id = %intent.sandbox_id, operation_id = %intent.operation_id, error = %error,
+                        "rejected credential mint could not be revoked");
+                }
+            }
+            _ => {}
+        }
+        Err(CredentialError::Uncertain)
+    }
+
+    async fn revoke_rejected_mint(&self, id: &str, token: &str) -> Result<(), KeyIssuerError> {
+        let first = self.issuer.revoke(id, token).await;
+        let result = match first {
+            Err(
+                KeyIssuerError::Unavailable(_) | KeyIssuerError::Refused(408 | 429 | 500..=599),
+            ) => self.issuer.revoke(id, token).await,
+            result => result,
+        };
+        match result {
+            Ok(()) | Err(KeyIssuerError::Refused(404 | 409)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
