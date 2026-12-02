@@ -191,6 +191,10 @@ export function ConsoleContent({
           client={client.resourceViews}
           organization={route.organization}
           shared={route.shared}
+          personalStatus={route.status}
+          onPersonalStatusChange={(status) =>
+            onNavigate({ kind: 'inventory', status }, { replace: true })
+          }
           onNavigate={(next) => {
             if (next.kind === 'inventory')
               setNavigationScope(scopeValue(next.organization, next.shared));
