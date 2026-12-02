@@ -4,7 +4,7 @@ use crate::sandbox::agent_skills::{AgentSkillResolutionError, AgentSkillResolver
 
 use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
 use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
-use layer2_core::sandbox::store::{AgentWorkerStore, WorkspaceStore, MAX_PAGE_SIZE};
+use layer2_core::sandbox::store::{AgentWorkerStore, MAX_PAGE_SIZE};
 
 fn retained_runtime_image() -> String {
     format!("registry.example/runtime@sha256:{}", "a".repeat(64))
@@ -84,11 +84,6 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         .await
         .unwrap();
     let mut agent = fixture.prepare_agent(&active, now, 1).await;
-    fixture
-        .store
-        .create_workspace(creation_revival::workspace_for(&agent, now))
-        .await
-        .unwrap();
     if !retained {
         use layer2_core::sandbox::{SandboxCheckpointConversation, SandboxCheckpointRef};
         use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};

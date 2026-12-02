@@ -36,11 +36,11 @@ async fn paused_create_scenario() {
         .drive(&created.id, SandboxStatus::Active, &image)
         .await;
     let previous = fixture.prepare_agent(&active, now, 1).await;
-    let workspace = workspace_for(&previous, now);
-    fixture
+    let workspace = fixture
         .store
-        .create_workspace(workspace.clone())
+        .get_workspace(&previous.workspace_id)
         .await
+        .unwrap()
         .unwrap();
     let paused = fixture.pause(&active).await;
     assert_eq!(paused.status, SandboxStatus::Paused);
@@ -309,7 +309,7 @@ pub(super) async fn retained_agent_worker(
     worker
 }
 
-pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
+fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
     let content = WorkspaceProfileContent {
         location: WorkspaceLocation::Directory {
             name: "project-1".into(),
