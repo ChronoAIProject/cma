@@ -145,7 +145,7 @@ async fn invalidation_after_a_cache_hit_refuses_final_consumption() {
 }
 
 #[tokio::test]
-async fn logout_clears_a_hit_revokes_cookie_and_rejects_pending_publication() {
+async fn browser_logout_revokes_custody_and_explicit_invalidation_fences_bearers() {
     let f = fixture().await;
     let first = check(&f, ACCESS).await;
     let gate = f.block().await;
@@ -156,7 +156,9 @@ async fn logout_clears_a_hit_revokes_cookie_and_rejects_pending_publication() {
         .issue_browser_login(first.subject.clone())
         .await
         .unwrap();
-    let logout = Request::get("/auth/logout")
+    let logout = Request::post("/auth/logout")
+        .header("origin", "https://cma.example.test")
+        .header("x-cma-logout", "1")
         .header("cookie", format!("cma_session={cookie}"))
         .body(Body::empty())
         .unwrap();
@@ -164,6 +166,11 @@ async fn logout_clears_a_hit_revokes_cookie_and_rejects_pending_publication() {
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let login = SecretDigest::identify(crate::auth::AUTH_COOKIE_DOMAIN, &cookie);
     assert!(f.auth.store.browser_login(&login).await.unwrap().is_none());
+
+    // Browser logout acts on custody. Independent bearer evidence has its own revocation.
+    assert!(Arc::ptr_eq(&first, &check(&f, ACCESS).await));
+    f.auth.identity_store.invalidate_token(ACCESS);
+    f.auth.identity_store.invalidate_token("fixture-pending");
     gate.release.add_permits(1);
     assert!(pending.await.unwrap().is_err());
     *f.control.gate.write().await = None;
