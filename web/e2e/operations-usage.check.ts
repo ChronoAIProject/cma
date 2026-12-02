@@ -1,7 +1,11 @@
 import { test, expect, type Route } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics, renderedTextLines } from './usage-metrics.fixture';
-import { LocalUsageFilterOptions, filterOwners } from './usage-filter-options.fixture';
+import {
+  LocalUsageFilterOptions,
+  filterOwners,
+  openUsageOwnerChoices,
+} from './usage-filter-options.fixture';
 
 const measured = process.env.CMA_E2E_MEASURED_USAGE === 'true';
 
@@ -101,8 +105,8 @@ for (const theme of ['light', 'dark', 'system']) {
       fullPage: true,
       animations: 'disabled',
     });
-    await page.getByRole('button', { name: 'Owner: Everyone' }).click();
-    await page
+    const ownerChoices = await openUsageOwnerChoices(page);
+    await ownerChoices
       .getByRole('menuitemradio', { name: /Alex Chen/ })
       .first()
       .click();

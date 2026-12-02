@@ -108,10 +108,10 @@ for (const width of [390, 1600]) {
 
       const openAt = async (top: number) => {
         await trigger.evaluate(async (element, offset) => {
-          const scrollport = element.closest('main');
-          if (!scrollport) throw new Error('The Popover trigger must be inside the catalogue.');
+          if (!element.closest('main'))
+            throw new Error('The Popover trigger must be inside the catalogue.');
           element.focus({ preventScroll: true });
-          scrollport.scrollBy({
+          window.scrollBy({
             top: element.getBoundingClientRect().top - offset,
             behavior: 'instant',
           });

@@ -167,7 +167,7 @@ it.each(['successful detail', 'parent refusal', 'history refusal'] as const)(
     expect.soft(writes).not.toHaveBeenCalled();
     expect(restoreDeletions('owner')).toEqual([]);
     expect(screen.queryByRole('region', { name: 'Deletion request' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reopen request' })).toBeDisabled();
+    expect(screen.getByText('Reopen request', { selector: 'button' })).toBeDisabled();
     const readCounts = [
       readAgent.mock.calls.length,
       readSandbox.mock.calls.length,

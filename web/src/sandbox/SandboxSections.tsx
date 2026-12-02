@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail } from '../api/types';
 import type { AppRoute } from '../routing/routes';
@@ -60,7 +60,7 @@ export function SandboxSections({
   readonly createReason?: string;
   readonly runtime?: ReactNode;
   readonly selected: SandboxTab;
-  readonly activityTab?: RefObject<HTMLButtonElement | null>;
+  readonly activityTab?: Ref<HTMLButtonElement>;
   readonly onSelect: (tab: SandboxTab) => void;
   readonly onAction: (action: TreeAction) => void;
   readonly onNavigate: (route: AppRoute) => void;

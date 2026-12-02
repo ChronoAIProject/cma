@@ -2,7 +2,7 @@ import { AgentAccessPending } from './agent/AgentAccessPending';
 import { ComputerContext } from './agent/environment/context';
 import { AgentSurface, Documents, SharedAgent, TriggerPublisherPage } from './ConsolePages';
 import { BotManagement } from './BotManagement';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
 import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
@@ -19,6 +19,7 @@ import type { ConsoleProps } from './ConsoleTypes';
 import { ProfileMenu } from './profile/ProfileMenu';
 import { LegacyProfileNotice } from './profile/LegacyProfileNotice';
 import { RouteBoundary } from './routing/RouteBoundary';
+import { RouteNavigationContext } from './routing/RouteNavigation';
 import { isBotRoute, routePath } from './routing/routes';
 import { useViewArrival } from './ui/arrivalMotion';
 import { DeliverablePreviewFrame as AppFrame } from './agent/DeliverablePreviewFrame';
@@ -34,6 +35,7 @@ import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from '
 import { ConsoleLanding } from './ConsoleLanding';
 import { consoleCreationAccess } from './ConsoleCreationAccess';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
+import { openingPreparationFallback } from './preparation/OpeningPreparation';
 import './Console.css';
 import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
@@ -162,6 +164,7 @@ export function ConsoleContent({
     { accessUncertain, access: agentAccess.state, agent },
   );
   const pendingAccess = client.resourceViews && !personalAgentId && !taskPreparation.operation;
+  const routeNavigation = useContext(RouteNavigationContext);
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
       <Documents route={route} user={user} onNavigate={onNavigate} />
@@ -445,7 +448,10 @@ export function ConsoleContent({
                   if (next.kind !== 'usage') onSidebarNavigate();
                   onNavigate(next);
                 }}
-                onRestoreTaskRoute={onNavigate}
+                onRestoreTaskRoute={(target) => {
+                  routeNavigation?.retainFocusOn(target);
+                  onNavigate(target);
+                }}
                 onAgentIntent={navigationScope === '' ? onAgentIntent : undefined}
                 onAction={actions.select}
               />
@@ -482,6 +488,12 @@ export function ConsoleContent({
             <RouteBoundary
               route={route}
               managesTitle={route.kind !== 'agent' && route.kind !== 'sandbox'}
+              fallback={openingPreparationFallback(taskPreparation.operation, {
+                client,
+                viewerId: user.id,
+                authEpoch,
+                visible,
+              })}
             >
               {content}
             </RouteBoundary>

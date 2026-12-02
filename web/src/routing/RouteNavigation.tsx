@@ -5,6 +5,7 @@ interface Navigation {
   readonly path: string;
   readonly sequence: number;
   readonly restoreFocus: boolean;
+  readonly retainFocusOn: (route: AppRoute) => void;
   readonly announce: (sequence: number, title: string) => void;
 }
 
@@ -23,12 +24,21 @@ export function RouteNavigation({
   const returnPath =
     route.kind === 'usage' ? routePath(backgroundRoute ?? { kind: 'agent_manager' }) : undefined;
   const [arrival, setArrival] = useState({ path, returnPath, sequence: 0, restoreFocus: false });
+  const [focusDestination, setFocusDestination] = useState<string>();
+  const retainFocusOn = useCallback((destination: AppRoute) => {
+    setFocusDestination(routePath(destination));
+  }, []);
   if (path !== arrival.path) {
+    if (focusDestination !== undefined) setFocusDestination(undefined);
     setArrival({
       path,
       returnPath,
       sequence: arrival.sequence + 1,
-      restoreFocus: path === arrival.returnPath,
+      restoreFocus:
+        path === arrival.returnPath ||
+        path === focusDestination ||
+        // Authenticated home canonicalization should leave the skip link first in the tab order.
+        (arrival.path === routePath({ kind: 'home' }) && route.kind === 'agent_manager'),
     });
   }
   const [announcement, setAnnouncement] = useState<{ sequence: number; title: string }>();
@@ -37,7 +47,10 @@ export function RouteNavigation({
       previous?.sequence === sequence ? previous : { sequence, title },
     );
   }, []);
-  const navigation = useMemo(() => ({ ...arrival, announce }), [arrival, announce]);
+  const navigation = useMemo(
+    () => ({ ...arrival, announce, retainFocusOn }),
+    [arrival, announce, retainFocusOn],
+  );
   return (
     <RouteNavigationContext value={navigation}>
       <div className="sr-only" aria-live="polite" data-route-announcement="" aria-atomic="true">

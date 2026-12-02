@@ -85,6 +85,11 @@ for (const mode of ['unrelated', 'pending-history', 'own-sandbox'] as const) {
         });
       });
       await page.goto('/agents/agt_contract');
+      const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+      const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+      await expect(computer.or(opener).first()).toBeVisible();
+      if (!(await computer.isVisible())) await opener.click();
+      await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
       const panel = page.getByRole('region', { name: 'Machine desktop', exact: true });
       await expect(panel.getByRole('status')).toContainText('Desktop is idle');
       await expect.poll(() => fixture.streams.size).toBe(1);

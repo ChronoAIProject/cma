@@ -1,4 +1,3 @@
-import { mkdir } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import type { FeedbackDetails, FeedbackReasonRequest } from '../src/api/feedbackTypes';
@@ -7,7 +6,7 @@ for (const width of [1440, 390]) {
   test(`LOCAL independent feedback reasons and recovery at ${width}px`, async ({
     page,
     baseURL,
-  }) => {
+  }, info) => {
     await page.setViewportSize({ width, height: 1000 });
     const boundary = new LocalStartup();
     const timestamp = '2026-11-03T01:00:00Z';
@@ -117,9 +116,8 @@ for (const width of [1440, 390]) {
       if (lose) return route.abort('failed');
       return route.fulfill({ json: state });
     });
-    await mkdir('/tmp/cma-ticket10-evidence', { recursive: true });
     const screenshot = (stage: string) =>
-      page.screenshot({ path: `/tmp/cma-ticket10-evidence/${stage}-${width}.png`, fullPage: true });
+      page.screenshot({ path: info.outputPath(`${stage}-${width}.png`), fullPage: true });
     await page.goto('/agents/agt_contract');
     const reply = page.getByRole('article').filter({ hasText: 'The final answer is ready.' });
     const helpful = reply.getByRole('button', { name: 'Helpful', exact: true });
@@ -131,7 +129,8 @@ for (const width of [1440, 390]) {
     await expect(helpful).toHaveAttribute('aria-pressed', 'true');
     await screenshot('helpful');
     await down.click();
-    const panel = reply.getByRole('region', { name: 'Reasons for improvement' });
+    const dialog = page.getByRole('dialog', { name: 'Reasons for improvement' });
+    const panel = dialog.getByRole('region', { name: 'Reasons for improvement' });
     const save = panel.getByRole('button', { name: 'Save reasons', exact: true });
     await expect(save).toBeEnabled();
     expect(state.vote).toBe('down');
@@ -141,9 +140,9 @@ for (const width of [1440, 390]) {
     await panel.getByRole('checkbox', { name: 'Incomplete answer' }).check();
     const details = panel.getByRole('textbox', { name: 'Additional details (optional)' });
     await details.fill('Please check the evidence and include the missing steps.');
-    await panel.getByRole('button', { name: 'Close', exact: true }).click();
-    await expect(panel).toHaveCount(0);
-    await reply.getByRole('button', { name: 'Edit reasons' }).click();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await down.click();
     await expect(details).toHaveValue('Please check the evidence and include the missing steps.');
     await expect(inaccurate).toBeChecked();
     await screenshot('expanded');
@@ -159,7 +158,9 @@ for (const width of [1440, 390]) {
     lose = true;
     await save.click();
     await expect(panel.getByText('Saving reasons…')).toBeVisible();
-    await expect(helpful).toBeEnabled();
+    await expect(
+      reply.getByRole('button', { name: 'Helpful', exact: true, includeHidden: true }),
+    ).toBeEnabled();
     await screenshot('saving');
     await expect.poll(() => Boolean(release)).toBe(true);
     release!();
@@ -173,21 +174,24 @@ for (const width of [1440, 390]) {
     expect(writes[1]).toEqual(writes[0]);
     await screenshot('saved');
     await page.reload();
-    await reply.getByRole('button', { name: 'Edit reasons' }).click();
+    await down.click();
     await expect(inaccurate).toBeChecked();
     await expect(details).toHaveValue('Please check the evidence and include the missing steps.');
     await details.fill('🦀'.repeat(501));
     await expect(details).toHaveAttribute('aria-invalid', 'true');
     await expect(save).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await helpful.click();
-    await expect(panel).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+    await expect(helpful).toHaveAttribute('aria-pressed', 'true');
     expect(state.reasons).toEqual([]);
     expect(state.comment).toBe('');
     await down.click();
     await expect(save).toBeEnabled();
     await expect(inaccurate).not.toBeChecked();
     await expect(details).toHaveValue('');
-    await down.click();
+    await panel.getByRole('button', { name: 'Remove vote', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(reply.getByRole('status', { name: 'Vote status' })).toHaveText('Vote removed');
     await screenshot('removed');
     expect(boundary.writes).toEqual([]);

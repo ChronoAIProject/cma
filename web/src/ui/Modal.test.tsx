@@ -151,6 +151,26 @@ describe('the dialog', () => {
     expect(last).toHaveFocus();
   });
 
+  it('tabs to neighboring controls from a message in the middle of the dialog', async () => {
+    const user = userEvent.setup();
+    render(
+      <Modal open title="Review" onClose={vi.fn()} footer={<button>Continue</button>}>
+        <button>Open documents</button>
+        <p tabIndex={-1}>Review the updated content.</p>
+        <button>Refresh documents</button>
+      </Modal>,
+    );
+    const message = screen.getByText('Review the updated content.');
+
+    message.focus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Open documents' })).toHaveFocus();
+
+    message.focus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Refresh documents' })).toHaveFocus();
+  });
+
   it('contains keyboard focus when every dialog action is disabled', async () => {
     const user = userEvent.setup();
     render(

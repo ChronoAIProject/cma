@@ -159,12 +159,18 @@ for (const theme of ['light', 'dark']) {
     ] as const) {
       await page.getByRole('button', { name: control, exact: true }).click();
       await page.getByRole('textbox', { name: search }).fill(choice);
-      await expect(page.getByRole('option', { name: choice, exact: true })).toBeVisible();
+      const selection =
+        field === 'runtime_version'
+          ? page
+              .getByRole('menu', { name: 'Runtime version choices' })
+              .getByRole('menuitemradio', { name: choice, exact: true })
+          : page.getByRole('listbox').getByRole('option', { name: choice, exact: true });
+      await expect(selection).toBeVisible();
       await page.screenshot({
         path: info.outputPath(`${field}-dropdown-${theme}.png`),
         animations: 'disabled',
       });
-      await page.getByRole('option', { name: choice, exact: true }).click();
+      await selection.click();
       await apply();
       const current = metrics.creates.at(-1)!.input;
       if (field === 'range') expect(current.to! - current.from!).toBe(604800);
