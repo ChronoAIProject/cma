@@ -10,6 +10,8 @@ use layer2_core::sandbox::{
 use layer2_core::{WorkspaceId, WorkspaceProfileId};
 use mongodb::event::command::CommandEvent;
 
+mod known_abort;
+
 fn workspace(parent: &Sandbox) -> Workspace {
     Workspace {
         id: WorkspaceId("wks_fence".into()),
