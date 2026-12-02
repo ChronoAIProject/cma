@@ -319,3 +319,162 @@ async fn settle_removed_worktree(
         _ => Err(SandboxStoreError::Conflict),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{
+        agent_control_receipt::read_control_receipts,
+        agent_log_segments::mongo_tests::fixtures,
+        sandbox_mongo_integration_tests::{ready_workspace, sandbox},
+    };
+    use layer2_core::sandbox::{AgentStopReason, SandboxHome};
+    use layer3_adapter::{wire::v4::RuntimeIdentity, HomeVolumePolicy, HomeVolumeReceipt};
+
+    #[test]
+    fn removed_ready_checkout_requires_consistent_original_conversation() {
+        let mut agent = fixtures::agent();
+        let at = agent.created_at.clone();
+        let mut parent = sandbox(agent.sandbox_id.as_str());
+        parent.owner = agent.owner.clone();
+        parent.status = SandboxStatus::Paused;
+        let mut home = SandboxHome::reserve(
+            &parent.id,
+            HomeVolumePolicy {
+                mode: Default::default(),
+                storage_class: "fixture-storage".into(),
+                capacity_gib: 64,
+                template_name: "fixture-seed".into(),
+                template_generation: "fixture-generation".into(),
+            },
+        )
+        .unwrap();
+        home.bind(HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "retained-home".into(),
+            storage_generation: "retained-generation".into(),
+        })
+        .unwrap();
+        let home_identity = home.attachment().unwrap().identity().unwrap();
+        parent.lifecycle.home = Some(Box::new(home));
+        let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "fixture");
+        let operation = crate::store::agents::startup_operation_id(
+            &agent.origin,
+            &agent.owner,
+            &agent.creation_key,
+        );
+        let key = layer2_core::DeterministicKeyTree::new(agent.id.as_str(), &operation, 1)
+            .supervisor_operation_key("open_agent_complete")
+            .to_string();
+        let source = Worktree {
+            id: agent.worktree_id.clone(),
+            workspace_id: workspace.id.clone(),
+            sandbox_id: parent.id.clone(),
+            owner: agent.owner.clone(),
+            name: "wt-1".into(),
+            path: format!("{}/.worktrees/wt-1", workspace.path),
+            branch: "cma/wt-1".into(),
+            base_commit: workspace.resolved_commit.clone().unwrap(),
+            status: WorktreeStatus::Creating,
+            agent_id: Some(agent.id.clone()),
+            revision: 1,
+        };
+        let mut ready = source.clone();
+        ready.status = WorktreeStatus::Ready;
+        ready.branch = format!("{}-{key}", source.branch);
+        ready.revision += 1;
+        let mut removed = ready.clone();
+        removed.status = WorktreeStatus::Removed;
+        removed.revision += 1;
+        let proof = AgentStartupReady {
+            agent_id: agent.id.clone(),
+            effect_key: key.clone(),
+            open_request_sha256: "a".repeat(64),
+            authority_fence: 1,
+            runtime_generation: 1,
+            conversation_id: "fixture-conversation".into(),
+            worktree_path: ready.path.clone(),
+            worktree_branch: ready.branch.clone(),
+            worktree_base_commit: ready.base_commit.clone(),
+        };
+        agent.status = AgentStatus::Stopped;
+        agent.stop_reason = Some(AgentStopReason::Owner);
+        agent.stopped_at = Some(at.clone());
+        agent.ready_at = Some(at.clone());
+        agent.conversation.conversation_id = Some(proof.conversation_id.clone());
+        agent.conversation.runtime_generation = Some(proof.runtime_generation);
+        agent.work.original_open =
+            OriginalOpenReceipt::from_startup(operation.clone(), 1, &proof, at.clone());
+        assert!(agent.work.original_open.is_some());
+        let provenance = MutationProvenance {
+            originating_fence: 1,
+            runtime: RuntimeIdentity {
+                sandbox_id: parent.id.to_string(),
+                generation: 1,
+                home_identity,
+                boot_id: "a".repeat(32),
+            },
+            workspace_id: Some(workspace.id.to_string()),
+        };
+        let witness = |proof: &AgentStartupReady| {
+            let opened = AgentLogEntry {
+                agent_id: agent.id.clone(),
+                seq: 2,
+                appended_at: at.clone(),
+                kind: AgentLogKind::ConversationOpened {
+                    conversation_id: proof.conversation_id.clone(),
+                    runtime_generation: proof.runtime_generation,
+                },
+            };
+            doc! {
+                "operation_id": &operation, "originating_fence": 1_i64,
+                "agent_created_at": &at, "open_request_sha256": &proof.open_request_sha256,
+                "proof": record_bson(proof).unwrap(), "logs": [record_bson(&opened).unwrap()],
+                "worktree_source": record_bson(&source).unwrap(),
+                "worktree": record_bson(&ready).unwrap(),
+                "open_provenance": record_bson(&provenance).unwrap(),
+            }
+        };
+        let row = doc! {"startup_ready_receipt": witness(&proof)};
+        let mut snapshot = ControlSnapshot {
+            receipts: read_control_receipts(&row, &agent).unwrap(),
+            row,
+            agent: agent.clone(),
+            workspace,
+            worktree: removed,
+            sandbox: parent,
+        };
+        let expected = vec![IncarnationPath {
+            incarnation_id: agent.id.to_string(),
+            path: format!("/home/cma/.cma/agents/{}", agent.id),
+        }];
+        assert_eq!(offline_paths(&snapshot, Some(&key)).unwrap(), expected);
+
+        let mut incomplete = proof.clone();
+        incomplete.runtime_generation = 0;
+        snapshot
+            .row
+            .insert("startup_ready_receipt", witness(&incomplete));
+        assert_eq!(
+            offline_paths(&snapshot, Some(&key)),
+            Err(SandboxStoreError::Conflict)
+        );
+
+        let mut inconsistent = proof.clone();
+        inconsistent.conversation_id = "another-conversation".into();
+        snapshot
+            .row
+            .insert("startup_ready_receipt", witness(&inconsistent));
+        assert_eq!(
+            offline_paths(&snapshot, Some(&key)),
+            Err(SandboxStoreError::Conflict)
+        );
+
+        snapshot
+            .row
+            .insert("startup_ready_receipt", witness(&proof));
+        assert_eq!(offline_paths(&snapshot, Some(&key)).unwrap(), expected);
+    }
+}
