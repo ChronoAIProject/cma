@@ -317,3 +317,9 @@ async fn retained_pause_command_parks_settled_ready_agents_in_both_log_formats()
     }
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn revive_receiver_readback_requires_current_attempt_and_resume_permit() {
+    super::super::dispatch::verify_revive_receiver_readback().await;
+}

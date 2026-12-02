@@ -10,6 +10,8 @@ use layer2_core::sandbox::SandboxStatus;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use mongodb::bson::{doc, Bson, Document};
 
+mod receiver_dispatch;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn recovery_quiescence_rejects_a_delayed_attempt_with_unchanged_lease_and_revision() {
@@ -120,6 +122,11 @@ impl MongoSandboxStore {
                 .unwrap(),
             Confirmed::Applied(())
         );
+        assert!(store
+            .read_image_update_receiver_dispatch(&ctx)
+            .await
+            .unwrap()
+            .is_none());
         assert_eq!(
             store
                 .confirm_image_update_batch_dispatch(&ctx, &dispatch)

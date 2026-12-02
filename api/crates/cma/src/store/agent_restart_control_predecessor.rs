@@ -36,14 +36,6 @@ struct RestartPredecessor {
     stop: Option<ControlReceipt>,
 }
 
-pub(super) fn encode_predecessor(
-    stop: &ControlReceipt,
-    stopped_at: &str,
-    acceptance: &AgentRestartAcceptance,
-) -> Result<Document, AgentControlStoreError> {
-    encode(Some(stop), stopped_at, acceptance)
-}
-
 impl ControlSnapshot {
     pub(in crate::store) fn restart_predecessor_fields(
         &self,
@@ -149,16 +141,6 @@ fn ordered_stop(stopped_at: &str, completed_at: &str, accepted_at: &str) -> bool
         .zip(seconds_from_rfc3339(completed_at))
         .zip(seconds_from_rfc3339(accepted_at))
         .is_some_and(|((stopped, completed), accepted)| completed <= stopped && stopped <= accepted)
-}
-
-pub(in crate::store) fn restore_owner_stop(
-    row: &Document,
-) -> Result<(String, mongodb::bson::Bson), AgentControlStoreError> {
-    let invalid = || corrupt("stored Agent restart predecessor cannot restore the owner Stop");
-    let predecessor = row.get_document(FIELD).map_err(|_| invalid())?;
-    let stopped_at = predecessor.get_str("stopped_at").map_err(|_| invalid())?;
-    let receipt = predecessor.get_document("stop").map_err(|_| invalid())?;
-    Ok((stopped_at.to_owned(), receipt.clone().into()))
 }
 
 pub(super) fn validate_predecessor(

@@ -216,6 +216,12 @@ async fn explicit_update_from_paused_revives_the_original_image_before_admitting
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn explicit_update_revive_timeout_discards_followup_and_preserves_the_retained_home() {
+    MongoSandboxStore::exercise_first_image_update_leg_timeout().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn explicit_update_refusal_fences_target_before_restoring_original_image_authority() {
     MongoSandboxStore::exercise_image_update_late_target_callback().await;
 }
