@@ -43,13 +43,13 @@
   z-index: 1100;
   box-sizing: border-box;
   width: max-content;
-  min-width: 218px;
+  min-width: min(360px, calc(100vw - 16px), max(218px, var(--trigger-width, 0px)));
   max-width: min(360px, calc(100vw - 16px));
   max-height: calc(100vh - 24px);
-  padding: 4px;
+  padding: 6px;
   overflow-y: auto;
   background: var(--dsw-specific-menu);
-  border: 1px solid var(--dsw-alias-border-inverted);
+  border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 12px;
   box-shadow: var(--dsw-shadow-lv3);
   --cma-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);

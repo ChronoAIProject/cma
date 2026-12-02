@@ -24,14 +24,18 @@ it('restores legacy collapse preferences for each viewer and writes the original
 });
 
 it('keeps the in-memory collapse choice if persistence fails', () => {
-  localStorage.setItem('cma:tree:viewer-one:collapsed', 'malformed');
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+  const key = 'cma:tree:viewer-one:collapsed';
+  window.localStorage.setItem(key, '["workspace:saved"]');
+  const write = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
     throw new Error('Storage quota exceeded');
   });
   const hook = renderHook(() => useTreeCollapse('viewer-one'));
-  expect(hook.result.current.collapsed).toEqual(new Set());
+  expect(hook.result.current.collapsed).toEqual(new Set(['workspace:saved']));
   act(() => hook.result.current.toggle('workspace:one'));
-  expect(hook.result.current.collapsed).toEqual(new Set(['workspace:one']));
+  expect(write).toHaveBeenCalledWith(key, '["workspace:saved","workspace:one"]');
+  expect(window.localStorage.getItem(key)).toBe('["workspace:saved"]');
+  expect(hook.result.current.collapsed).toEqual(new Set(['workspace:saved', 'workspace:one']));
   act(() => hook.result.current.toggle('workspace:one'));
-  expect(hook.result.current.collapsed).toEqual(new Set());
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.collapsed).toEqual(new Set(['workspace:saved']));
 });

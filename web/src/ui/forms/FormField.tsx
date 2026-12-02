@@ -105,15 +105,16 @@ export function FormField({
   const generatedId = useId();
   const controlId = id ?? generatedId;
   const { message, control } = useFieldValidity(revision, state);
+  const hint = frame.hint === message ? undefined : frame.hint;
   return (
-    <FieldFrame {...frame} id={controlId} error={message}>
+    <FieldFrame {...frame} id={controlId} hint={hint} error={message}>
       {children({
         ...control,
         id: controlId,
         'aria-labelledby': frame.layout === 'checkbox' ? `${controlId}-label` : undefined,
         'aria-invalid': message || groupErrorId ? true : undefined,
         'aria-describedby': fieldDescription(
-          frame.hint ? `${controlId}-${frame.hintSuffix ?? 'hint'}` : undefined,
+          hint ? `${controlId}-${frame.hintSuffix ?? 'hint'}` : undefined,
           message ? `${controlId}-error` : undefined,
           fieldDescription(groupErrorId, undefined, describedBy),
         ),

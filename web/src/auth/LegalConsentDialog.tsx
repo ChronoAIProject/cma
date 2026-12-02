@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { Button } from '../ui/Button';
+import { focusTarget } from '../ui/focus';
 import { Modal } from '../ui/Modal';
 import { matchesRecoveredConsent, rememberRecoveredConsent } from './legalConsentRecovery';
 import { legalTermsFrom } from './nyxid';
@@ -71,9 +72,9 @@ export function LegalConsentDialog({
 
   useLayoutEffect(() => {
     if (phase.kind === 'outdated' || (phase.kind === 'required' && phase.error))
-      recoveryMessage.current?.focus();
+      focusTarget(recoveryMessage.current);
     else if (phase.kind === 'required' && (phase.accepting || phase.refreshed))
-      termsLink.current?.focus();
+      focusTarget(termsLink.current);
   }, [phase]);
   useEffect(() => {
     const request = read((signal) => client.status({ signal }));

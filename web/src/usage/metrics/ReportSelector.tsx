@@ -209,8 +209,9 @@ function ChoicePage({
           <Picker
             label={`Choose ${kind}`}
             value={value}
+            unknownValueLabel="Select a choice"
+            disabled={page.data.options.length === 0}
             options={[
-              { value: '', label: 'Select a choice' },
               ...page.data.options,
               ...(value && !page.data.options.some((option) => option.value === value)
                 ? [{ value, label: selectedName }]
@@ -218,10 +219,14 @@ function ChoicePage({
             ]}
             onChange={(id) => {
               const option = page.data?.options.find((item) => item.value === id);
-              onChange(id, option?.name);
+              if (option) onChange(option.value, option.name);
             }}
           />
-          {page.data.options.length === 0 && <p>No matching {kind} choices.</p>}
+          {page.data.options.length === 0 && (
+            <AsyncStatus as="p" live="polite">
+              No matching {kind} choices.
+            </AsyncStatus>
+          )}
           <Button
             size="sm"
             disabled={cursors.length === 1}
