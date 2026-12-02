@@ -420,3 +420,6 @@ async fn scope_roundtrip(retained_private_service: Option<&str>, custody: bool) 
     cma.close().await;
     nyxid.close().await;
 }
+
+#[path = "reconfiguration/profile_revisions.rs"]
+mod profile_revisions;

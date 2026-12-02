@@ -149,6 +149,9 @@ jobs:
             production_dependencies "$manifest" | grep -qE 'layer1-public|layer2-core|layer3-adapter|layer4-runtime|(^|[^[:alnum:]_-])cma([^[:alnum:]_-]|$)' \
               && { echo "::error::$manifest must not depend on control-plane or layer crates"; fail=1; }
           done
+          production_dependencies api/crates/cma-resource-execution-protocol/Cargo.toml \
+            | grep -qE 'path[[:space:]]*=|^(tokio|mongodb|reqwest)[[:space:]]*=' \
+            && { echo "::error::the resource execution wire contract must be independent of services and transport"; fail=1; }
           exit $fail
       -
         name: "Layer 2 is protocol- and kernel-agnostic"

@@ -157,7 +157,10 @@ pub(crate) async fn dispatch(
     request.timing = Some(timing);
     let event_id = request.activity.event_id.to_string();
     let conversation_id = request.conversation_id.to_string();
-    match state.launch_verified(request, routed_source, hold).await {
+    let (outcome, remaining_permit) = state
+        .launch_verified_with_remaining_permit(request, routed_source, hold)
+        .await;
+    match outcome {
         LaunchOutcome::Admitted {
             conversation_id, ..
         } => (
@@ -193,9 +196,10 @@ pub(crate) async fn dispatch(
                         None => false,
                     };
                     if confirmed {
-                        if let Some(reference) = notice {
+                        if let (Some(reference), Some(permit)) = (notice, &remaining_permit) {
                             explain_unknown_target(
                                 &state,
+                                permit,
                                 &channel,
                                 &event,
                                 &occurred_at,
@@ -205,6 +209,7 @@ pub(crate) async fn dispatch(
                         }
                     } else {
                         tracing::warn!("Telegram unknown-target refusal persistence unavailable");
+                        return super::callbacks::media_refusals::persistence_unavailable();
                     }
                 }
             }
@@ -222,6 +227,7 @@ pub(crate) async fn dispatch(
 
 async fn explain_unknown_target(
     state: &IngressState,
+    permit: &OwnedSemaphorePermit,
     channel: &crate::channels::resolver::ResolvedChannel,
     event: &cmaeg_core::ids::EventId,
     occurred_at: &str,
@@ -231,12 +237,9 @@ async fn explain_unknown_target(
     let Ok(opened) = reference.open(&state.master_keys, now) else {
         return;
     };
-    let Ok(permit) = state.inflight.clone().try_acquire_owned() else {
-        return;
-    };
     super::telegram_refusal_notice::send(
         state,
-        &permit,
+        permit,
         channel,
         event,
         occurred_at,

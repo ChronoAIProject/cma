@@ -7,7 +7,7 @@ descriptor families checked separately against source declarations.
 
 # Review source and membership changes with the mapping's input list before
 # refreshing this digest with legacy_scope.workspace_digest.
-LEGACY_SCOPE_DIGEST = "1623817d96e4c30ad245423255fffbc75ded685c6365a2fe2ea92e6f47fa73df"
+LEGACY_SCOPE_DIGEST = "fe3dc482414fb924b2439672c356b01be8ecfda46c2571afdab249468b454ed6"
 
 ADAPTERS = {
     (
@@ -104,7 +104,7 @@ ADAPTERS = {
         "api/crates/cma/src/config/quiet_output.rs",
         "bound",
         "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424",
-    ): "784c9e4d5fcbbba568f2589f522308ec1d77e5a5fe2a33523fc0af36f80a1a5b",
+    ): "71ed37b5810fb9af13f08ae1671e8a841b8b7f29f5848d76dd3702bb37fd2c1a",
     (
         "api/crates/cma/src/config/report_views.rs",
         "boolean",
@@ -159,7 +159,7 @@ ADAPTERS = {
         "api/crates/cma/src/config/sandbox_metrics.rs",
         "value",
         "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424",
-    ): "2ced2b9758b85b6106ad108bad5b616f7ca64970165091d9dfdbbf71419b2f13",
+    ): "efa0b419044c8082400e96bc094b509bc34a4cad81adae4ab093336b910e1e9a",
     (
         "api/crates/cma/src/config/staging_sandbox.rs",
         "sandbox_from_lookup",
@@ -184,22 +184,22 @@ ADAPTERS = {
         "api/crates/cma/src/producer_token.rs",
         "token",
         "a2f703219ec934cfb245aadd7d588d3c6374a7ff061c32f11fb41774f48c2c2f",
-    ): "6e9cd40bd3081f473ca256f06e181b840d4d644ea15b257f787d6fb34e9db128",
+    ): "c460b66fa2912f82a611945cc6d812b8f0c87a7538e32d656bb9be3eef425e77",
     (
         "api/crates/cma/src/retirement_archive/command.rs",
         "command",
         "bd9471ce5d40904f08ee5c8eb15e28ff8ba8a8612bb9824dc336ac1571cb713c",
-    ): "f1c8f2266063b19279a19868bbd1d6077a8988a35be81ad3f293a54cf0340b02",
+    ): "2a2db816c890d6428f9de0a0392d7cfa1099b97da2e8f6d5a82e0213cf7a0881",
     (
         "api/crates/cma/src/sandbox/funding/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "dc89f6b32989f0571e6839159e3ae3d7f11e4d505d28a41e91768cc126453137",
+    ): "1528b53182f9e9ca786bd1564e46bb70dafc507cc0b6cfe351eecd515a1ec7cb",
     (
         "api/crates/cma/src/sandbox_usage_export/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "3f403f88e59ae960623f23774c0e030feb88fcdf8de3a19b93227da1f40ccb2c",
+    ): "6d27f411b340eb59b224bdc5beefa7c555c5c0d1b75427522278db4a5d2c71ca",
     (
         "api/crates/cma/src/store/online_backfill/cli.rs",
         "cohort",
@@ -209,7 +209,7 @@ ADAPTERS = {
         "api/crates/cma/src/store/sandbox_usage_export/measured/cli.rs",
         "command",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "06583f3d1c46b1f5795e8afda4d4e9dcc33347c9355f3055c94e9bfcb1bb1cba",
+    ): "367f329e3030be4b53c5099c170995508dccde93bf3bead80c1906bf0a6fae30",
     (
         "api/crates/cmaeg/src/config/console.rs",
         "from_lookup",
