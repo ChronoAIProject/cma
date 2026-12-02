@@ -9,6 +9,7 @@ use crate::{
     media::{prepare::PrepareConfig, service::MediaService},
     turns::{
         routed::{
+            acceptance::StartupPolicy,
             scheduler::{ScheduleConfig, Scheduler},
             Authority, HttpExecutionPort, Journal, MediaDelivery, MediaObligationStore,
             MediaWorkIndex, MediaWorker, ProductionFrozenTurnBuilder, RoutedDelivery,
@@ -84,12 +85,11 @@ pub(crate) async fn compose(
         use crate::telemetry::provider_start::{Measurement, MAX_SAMPLES};
         plans = plans.with_start_measurement(Measurement::new(MAX_SAMPLES)?);
     }
+    let policy = StartupPolicy::new(&config.routing, deps.partitions.is_some());
     let mut journal = Journal::new((*state.records).clone(), state.master_keys.clone())
         .with_activity(state.activity.clone())
-        .with_execution_verifiers(state.providers.execution_verifiers.clone());
-    if config.routing.external_outcome_observation_enabled {
-        journal.external_outcomes = Some(Default::default());
-    }
+        .with_execution_verifiers(state.providers.execution_verifiers.clone())
+        .with_external_outcome_observation(policy.external_outcome_observation());
     journal.accepted_answer_receipts =
         config.routing.accepted_answer_receipts_enabled && deps.partitions.is_some();
     if let Some(partitions) = &deps.partitions {
@@ -199,11 +199,8 @@ pub(crate) async fn compose(
     } else {
         tools
     });
-    let mut executor = RoutedTargetExecutor::new(port, delivery, deps.tracker, &config.delivery)
-        .with_preparation_acknowledgement(config.routing.preparation_acknowledgement_enabled);
-    if deps.partitions.is_none() && config.routing.legacy_recovery_pacing_enabled {
-        executor = executor.with_legacy_recovery_pacing();
-    }
+    let executor = RoutedTargetExecutor::new(port, delivery, deps.tracker, &config.delivery)
+        .with_policy(policy.executor());
     let executor: Arc<dyn crate::turns::routed::scheduler::TargetExecutor> = Arc::new(executor);
     let (recovery, executor, replica_routes) = if deps.partitions.is_some() {
         let effects = match media_effects {

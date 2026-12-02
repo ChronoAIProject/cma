@@ -71,6 +71,12 @@ impl Journal {
         self.activity = Some(activity);
         self
     }
+
+    pub(crate) fn with_external_outcome_observation(mut self, enabled: bool) -> Self {
+        self.external_outcomes = enabled.then(Arc::default);
+        self
+    }
+
     pub(super) async fn observe(
         &self,
         identity: &crate::ingress::routing_store::EventIdentity,
