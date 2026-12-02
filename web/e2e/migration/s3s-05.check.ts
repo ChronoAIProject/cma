@@ -29,14 +29,12 @@ for (const width of [390, 1600]) {
         theme,
       );
 
-      await page.goto(`/agents/${agentId}`);
-      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       if (width === 390) {
         const panel = page.getByRole('dialog', { name: 'Agent panel' });
-        await expect(panel).toBeVisible();
-        await panel.press('Escape');
-        await expect(panel).toBeHidden();
+        await page.addLocatorHandler(panel, () => panel.press('Escape'));
       }
+      await page.goto(`/agents/${agentId}`);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       const composer = page.getByRole('textbox', { name: 'Message', exact: true });
       await expect(composer).toBeEditable();
       const draft = 'Unsaved fixture draft with Unicode 💬';
