@@ -116,3 +116,49 @@ it('dismisses each nested overlay in order before the containing modal', async (
   expect(screen.getByRole('dialog', { name: 'Outer dialog' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Open card' })).toHaveFocus();
 });
+
+function HoverPreview() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover
+      open={open}
+      autoFocus={false}
+      label="Hover preview"
+      onClose={() => setOpen(false)}
+      anchor={
+        <button
+          type="button"
+          onPointerEnter={() => setOpen(true)}
+          onPointerLeave={() => setOpen(false)}
+        >
+          Preview
+        </button>
+      }
+    >
+      <button type="button">Preview action</button>
+    </Popover>
+  );
+}
+
+it('leaves the document unfocused when a hover preview closes without ever taking focus', async () => {
+  const user = userEvent.setup();
+  render(<HoverPreview />);
+  const trigger = screen.getByRole('button', { name: 'Preview' });
+  await user.hover(trigger);
+  expect(screen.getByRole('dialog', { name: 'Hover preview' })).toBeVisible();
+  expect(document.body).toHaveFocus();
+  await user.unhover(trigger);
+  expect(screen.queryByRole('dialog', { name: 'Hover preview' })).not.toBeInTheDocument();
+  expect(document.body).toHaveFocus();
+});
+
+it('restores focus when a preview action took focus before dismissal', async () => {
+  const user = userEvent.setup();
+  render(<Harness autoFocus={false} />);
+  const trigger = screen.getByRole('button', { name: 'Open card' });
+  await user.click(trigger);
+  await user.click(screen.getByRole('button', { name: 'First control' }));
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: 'Card' })).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});

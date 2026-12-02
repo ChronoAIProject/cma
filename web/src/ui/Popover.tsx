@@ -37,6 +37,7 @@ export function Popover({
 }) {
   const root = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
+  const ownedFocus = useRef(false);
   const pressedInside = useRef<Event | undefined>(undefined);
   const parentExiting = usePresenceExiting();
   const active = open && !parentExiting;
@@ -48,11 +49,11 @@ export function Popover({
     first?.focus({ preventScroll: true });
   }, [active, autoFocus]);
 
-  const wasOpen = useRef(false);
   useEffect(() => {
-    const closing = wasOpen.current && !active;
-    wasOpen.current = active;
-    if (!closing || parentExiting) return;
+    if (active) return;
+    const restore = ownedFocus.current && !parentExiting;
+    ownedFocus.current = false;
+    if (!restore) return;
     const focused = document.activeElement;
     if (focused === document.body || card.current?.contains(focused)) {
       root.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -118,6 +119,16 @@ export function Popover({
       >
         <div
           ref={card}
+          onFocus={() => {
+            if (active) ownedFocus.current = true;
+          }}
+          onBlur={(event) => {
+            if (
+              event.relatedTarget instanceof Node &&
+              !event.currentTarget.contains(event.relatedTarget)
+            )
+              ownedFocus.current = false;
+          }}
           role="dialog"
           aria-label={label}
           className={cardClassName ? `popover ${cardClassName}` : 'popover'}
