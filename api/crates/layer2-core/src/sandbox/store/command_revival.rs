@@ -92,7 +92,6 @@ pub fn validate_command_revival_transition(
     candidate: &Sandbox,
     at: &str,
     event: &SandboxEventKind,
-    _managed_runtime_version: Option<&str>,
 ) -> Result<(), SandboxStoreError> {
     current
         .validate()

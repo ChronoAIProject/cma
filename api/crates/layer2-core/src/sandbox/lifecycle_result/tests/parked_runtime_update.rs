@@ -412,9 +412,7 @@ fn runtime_update_parked_and_numbered_operations_are_publicly_observable() {
     let mut reviving = native();
     crate::sandbox::runtime_update_lifecycle_tests::pause(&mut reviving);
     let revive = successor(&reviving, MajorOpKind::ReviveSandbox);
-    reviving
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), revive)
-        .unwrap();
+    reviving.begin_revive(NOW.into(), revive).unwrap();
     for (sandbox, kind, stored_kind) in [
         (paused, MajorOpKind::PauseSandbox, "pause_sandbox"),
         (reviving, MajorOpKind::ReviveSandbox, "revive_sandbox"),

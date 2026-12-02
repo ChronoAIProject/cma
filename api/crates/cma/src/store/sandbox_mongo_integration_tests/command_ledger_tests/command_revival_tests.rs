@@ -1,9 +1,7 @@
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{CommandRevivalStore, SandboxLifecycleCommandResult};
-use layer2_core::sandbox::{
-    SandboxCheckpointRef, SandboxLifecycleCommandDisposition, SandboxReviveCause,
-};
+use layer2_core::sandbox::{SandboxCheckpointRef, SandboxLifecycleCommandDisposition};
 use layer3_adapter::{CheckpointReceipt, WriterState};
 
 struct Fixture {
@@ -85,8 +83,7 @@ impl Fixture {
             admitted_at_ms,
         )
         .unwrap();
-        next.begin_revive(SandboxReviveCause::AgentMessage, event_at.clone(), lease)
-            .unwrap();
+        next.begin_revive(event_at.clone(), lease).unwrap();
         SandboxTransaction::SaveSandboxAndAppend {
             command_revival: Some(proof),
             released_runtime: None,

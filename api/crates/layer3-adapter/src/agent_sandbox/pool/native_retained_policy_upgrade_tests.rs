@@ -150,11 +150,7 @@ async fn assert_lost_reply_replays(
     admission: &RetainedStartupPolicyUpgrade<'_>,
 ) -> serde_json::Value {
     let next = previous
-        .retained_startup_policy_successor(
-            admission.target_image,
-            admission.successor_generation,
-            admission.journal_recovery,
-        )
+        .retained_startup_policy_successor(admission.target_image, admission.successor_generation)
         .unwrap();
     let patch = format!("PATCH {MEMBER}");
     fixture
@@ -252,7 +248,7 @@ async fn retained_upgrade_reads_version_two_proofs_and_refuses_changed_policy() 
         let original = historical_request(fixture.previous.clone(), None);
         let prior_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
         fixture.previous = original
-            .retained_startup_policy_successor(&prior_image, 2, false)
+            .retained_startup_policy_successor(&prior_image, 2)
             .unwrap();
         let historical = historical_request(fixture.previous.clone(), Some(policy));
         let prior_digest = record_version_two(&fixture, &original, &historical, policy);

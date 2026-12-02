@@ -96,6 +96,7 @@ impl RegisteredCredentialReceiver {
     }
 }
 
+#[cfg(test)]
 impl SandboxWorker {
     pub(crate) fn install_credential_receiver(
         &self,

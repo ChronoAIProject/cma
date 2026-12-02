@@ -6,7 +6,7 @@ use crate::profiles::SandboxProfileSnapshot;
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{
     SandboxCredentialState, SandboxLifecycleMetadata, SandboxModelError, SandboxOrigin,
-    SandboxReviveCause, SandboxStatus, SandboxWorkState,
+    SandboxStatus, SandboxWorkState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,7 +339,6 @@ impl Sandbox {
 
     pub fn begin_revive(
         &mut self,
-        _cause: SandboxReviveCause,
         at: String,
         lease: ActiveOpLease,
     ) -> Result<(), SandboxModelError> {

@@ -82,9 +82,7 @@ pub(super) fn seed_retained_retirement_predecessor(
     }
     if status == SandboxStatus::Reviving {
         let revive = retirement_fixture_lease(sandbox, MajorOpKind::ReviveSandbox, member, at_ms);
-        sandbox
-            .begin_revive(SandboxReviveCause::ExplicitRequest, at, revive)
-            .unwrap();
+        sandbox.begin_revive(at, revive).unwrap();
     }
 }
 

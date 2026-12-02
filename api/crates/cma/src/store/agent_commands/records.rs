@@ -274,7 +274,6 @@ impl CommandSettlementCounts {
 impl MongoSandboxStore {
     /// Settle this Agent's outstanding commands in the caller's transaction.
     /// The caller owns the lifecycle and output writes and commits the session.
-    #[allow(dead_code, reason = "Published before the C2, C5, and C5b call sites")]
     pub async fn settle_unfinished(
         &self,
         tx: &mut ClientSession,

@@ -199,13 +199,13 @@ mod tests {
     use crate::sandbox::lifecycle_test_support::{agent, NOW};
     use crate::sandbox::runtime_update_test_support::native;
     use crate::sandbox::store::{validate_lifecycle_mutation, SandboxMutationGuard};
-    use crate::sandbox::{SandboxEventKind, SandboxReviveCause, TypedFailure};
+    use crate::sandbox::{SandboxEventKind, TypedFailure};
 
     #[test]
     fn mixed_retained_reopen_requires_exact_custody_and_child_projections() {
         const AT: &str = "2026-09-05T00:30:02Z";
         let mut current = native();
-        seed_revive(&mut current, SandboxReviveCause::ExplicitRequest);
+        seed_revive(&mut current);
         let lease = current.in_flight_operation().unwrap().clone();
         let generation = current
             .reserve_lifecycle_runtime_generation(

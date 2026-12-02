@@ -4,8 +4,8 @@ use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxEventStore, 
 use layer2_core::sandbox::{
     Agent, AgentEffect, AgentLogKind, AgentOperationDelivery, AgentOperationIntent,
     AgentOperationRecord, AgentStatus, AgentStopReason, RuntimeBinding,
-    SandboxCheckpointConversation, SandboxCheckpointRef, SandboxEventKind, SandboxReviveCause,
-    SandboxStatus, TypedFailure,
+    SandboxCheckpointConversation, SandboxCheckpointRef, SandboxEventKind, SandboxStatus,
+    TypedFailure,
 };
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
 use mongodb::options::ClientOptions;

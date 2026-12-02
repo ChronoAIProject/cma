@@ -135,7 +135,6 @@ impl DesktopSession {
     /// The current boot's retained desktop session leader and its kernel start time.
     /// Callers must match both fields in the process snapshot used to prove ancestry.
     #[cfg(target_os = "linux")]
-    #[allow(dead_code)] // Used by runtime slot custody when that contract is present.
     pub(crate) fn live_process_identity(&self) -> Option<(i32, u64)> {
         match self {
             Self::Legacy(process) => process.live_process_identity(),

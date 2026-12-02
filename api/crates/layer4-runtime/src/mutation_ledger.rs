@@ -52,7 +52,6 @@ pub(crate) struct Ledger {
 }
 
 /// Reopen authority issued only for an exclusively created historical sample.
-#[allow(dead_code)] // Consumed by the retention qualification probe at integration.
 pub(crate) struct HistoricalSampleReopen {
     path: PathBuf,
     config: Arc<RuntimeConfig>,
@@ -73,7 +72,6 @@ impl Ledger {
     }
 
     /// The format publisher owns source validation, stage isolation and durable rename.
-    #[allow(dead_code)]
     pub(crate) async fn upgrade_staged_indexed_copy(
         stage: PathBuf,
         config: RuntimeConfig,
@@ -89,7 +87,6 @@ impl Ledger {
 
     /// Create an isolated sample for the shipped retirement probe.
     /// Storage refuses any existing path before opening its database.
-    #[allow(dead_code)] // Called by the retirement probe at Pod A integration.
     pub(crate) async fn create_historical_sample(
         path: PathBuf,
         config: RuntimeConfig,
@@ -108,7 +105,6 @@ impl Ledger {
         })
     }
 
-    #[allow(dead_code)] // Consumed by the retention qualification probe at integration.
     pub(crate) async fn create_historical_sample_with_reopen(
         path: PathBuf,
         config: RuntimeConfig,
@@ -138,7 +134,6 @@ impl Ledger {
         Ok((ledger, capability))
     }
 
-    #[allow(dead_code)] // Consumed by the retention qualification probe at integration.
     pub(crate) async fn reopen_historical_sample(sample: &HistoricalSampleReopen) -> Result<Self> {
         verify_sample_entries(&sample.path, &sample.entries)?;
         let path = sample.path.clone();

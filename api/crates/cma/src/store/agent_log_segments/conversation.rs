@@ -89,7 +89,6 @@ pub(in crate::store) struct RetirementPublication<'a> {
 /// Preempt a segmented child and append its terminal batch inside the
 /// caller's retirement transaction. The returned fence and cursor authorize
 /// downstream settlement in that same scope.
-#[allow(dead_code, reason = "Published before the B5 retirement caller")]
 pub(in crate::store) async fn publish_retirement(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,

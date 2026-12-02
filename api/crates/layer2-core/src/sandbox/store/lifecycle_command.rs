@@ -209,9 +209,7 @@ pub fn apply_sandbox_lifecycle_command(
         SandboxLifecycleCommandKind::Pause { notice, .. } => {
             apply_pause(current, command, notice, lease)
         }
-        SandboxLifecycleCommandKind::Revive { cause } => {
-            apply_revive(current, command, *cause, lease)
-        }
+        SandboxLifecycleCommandKind::Revive { .. } => apply_revive(current, command, lease),
     }
 }
 
@@ -263,7 +261,6 @@ fn apply_pause(
 fn apply_revive(
     current: Sandbox,
     command: &SandboxLifecycleCommand,
-    cause: SandboxReviveCause,
     lease: Option<ActiveOpLease>,
 ) -> Result<SandboxLifecycleCommandApplication, SandboxStoreError> {
     if current.status == SandboxStatus::Pausing {
@@ -344,7 +341,6 @@ fn apply_revive(
     let mut sandbox = current.clone();
     if sandbox
         .begin_revive(
-            cause,
             command.requested_at.clone(),
             lease.ok_or(SandboxStoreError::Conflict)?,
         )

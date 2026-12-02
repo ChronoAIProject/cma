@@ -218,7 +218,6 @@ impl HostedAdapter {
             let frozen_successor = previous.retained_startup_policy_successor(
                 admission.target_image,
                 admission.successor_generation,
-                admission.journal_recovery,
             )?;
             if next != frozen_successor {
                 return Err(AdapterError::Rejected(

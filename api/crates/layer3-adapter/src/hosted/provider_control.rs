@@ -378,7 +378,7 @@ impl ProviderHostedControlTransport {
                 if reads_status {
                     crate::receiver_failure::record_status(response.status());
                 }
-                super::super::provider_http::decode_control(response, request.operation()).await
+                super::super::provider_http::decode_control(response).await
             };
             let response = crate::file_read_diagnostics::transport(
                 request.operation(),

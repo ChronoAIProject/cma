@@ -11,7 +11,7 @@ use crate::sandbox::{
     Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOperationError,
     AgentOperationService, AgentStatus, AgentTaskStatus, AgentUpdateRecorder,
     DurableAgentUpdateRecorder, InMemorySandboxStore, QueuedMessageState, Sandbox,
-    SandboxReviveCause, SandboxRotationIdentity, SandboxStatus,
+    SandboxRotationIdentity, SandboxStatus,
 };
 
 use super::fixtures::*;
@@ -361,13 +361,7 @@ async fn seed_transition(store: &InMemorySandboxStore, kind: MajorOpKind) -> (Sa
                 .unwrap();
             sandbox.validate().unwrap();
             let admitted = lease(sandbox.operation_lease(), "queue-revive", kind, NOW);
-            sandbox
-                .begin_revive(
-                    SandboxReviveCause::AgentMessage,
-                    NOW.into(),
-                    admitted.clone(),
-                )
-                .unwrap();
+            sandbox.begin_revive(NOW.into(), admitted.clone()).unwrap();
             admitted
         }
         MajorOpKind::UpdateSandboxImage => {

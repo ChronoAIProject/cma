@@ -63,7 +63,6 @@ pub(super) async fn apply_at_sandbox_fence(
 
 impl MongoSandboxStore {
     /// Stage the first prompt in the session that creates the Starting Agent.
-    #[allow(dead_code, reason = "Published before the C3b startup transaction")]
     pub async fn reserve_startup(
         &self,
         tx: &mut ClientSession,
