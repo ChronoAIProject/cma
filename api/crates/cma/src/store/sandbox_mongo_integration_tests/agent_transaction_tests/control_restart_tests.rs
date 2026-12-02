@@ -131,6 +131,7 @@ async fn owner_restart_admission_reserves_one_slot_and_replays_after_supersessio
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_restart_admission_respects_the_shared_creation_capacity() {
+    use futures_util::TryStreamExt as _;
     let (client, name) = database("owner_restart_capacity").await;
     crate::store::MongoOperationStore::open_for_test(&client, &name)
         .await
@@ -214,9 +215,9 @@ async fn owner_restart_admission_respects_the_shared_creation_capacity() {
         store.schedule_agent_restart(request(&stopped, &source, "restart", [3; 32])),
         store.admit_agent(fresh_creation),
     );
-    let (restart_status, created_status) = match (restarted, created) {
+    let (restart_status, created_status, winner) = match (restarted, created) {
         (Ok(_), Err(SandboxStoreError::AgentLimitReached { limit: 1, live: 1 })) => {
-            (AgentStatus::Restarting, None)
+            (AgentStatus::Restarting, None, &stopped.id)
         }
         (
             Err(
@@ -243,7 +244,7 @@ async fn owner_restart_admission_respects_the_shared_creation_capacity() {
                     .await,
                 Err(AgentControlStoreError::LimitReached { limit: 1, live: 1 }),
             );
-            (AgentStatus::Stopped, Some(AgentStatus::Starting))
+            (AgentStatus::Stopped, Some(AgentStatus::Starting), &fresh_id)
         }
         (restarted, created) => panic!(
             "expected exactly one live slot reservation, restart {restarted:?}, create: {created:?}"
@@ -253,6 +254,14 @@ async fn owner_restart_admission_respects_the_shared_creation_capacity() {
     let persisted_creation = store.get_agent(&fresh_id).await.unwrap();
     assert_eq!(persisted_restart.status, restart_status);
     assert_eq!(persisted_creation.map(|agent| agent.status), created_status);
+    let filter = doc! {
+        "workspace_id": stopped.workspace_id.as_str(),
+        "status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused", "restarting"]},
+    };
+    let mut live = store.agents.find(filter).await.unwrap();
+    let row = live.try_next().await.unwrap().unwrap();
+    assert_eq!(row.get_str("_id").unwrap(), winner.as_str());
+    assert!(live.try_next().await.unwrap().is_none());
     client.database(&name).drop().await.unwrap();
 }
 
