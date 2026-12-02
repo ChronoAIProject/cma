@@ -244,24 +244,27 @@ async fn native_prepared_agent_pair_refuses_changed_boot_owner_profile_home_and_
             "case {kind}"
         );
     }
-    // The active Ready path consumes the exact prepared receipt and Open debt.
+    // Corrupt the consumed AddWorktree receipt in the stored Agent so the
+    // publication transaction must perform its own preparation proof check.
+    assert_eq!(agent.work.receipts[0].effect, AgentEffect::AddWorktree);
     let mut bad = agent.clone();
     bad.work.receipts[0].request_sha256 = "e".repeat(64);
+    let written = store.agents.update_one(
+        doc! { "_id": agent.id.as_str() },
+        doc! { "$set": { "record.work.receipts.0.request_sha256": &bad.work.receipts[0].request_sha256 } },
+    ).await.unwrap();
+    assert_eq!(written.matched_count, 1);
+    let stored = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(stored, bad);
     assert!(
-        open_ready_proof_revision(&store, &bad, &parent, &workspace, &tree, &mut session)
+        open_ready_proof_revision(&store, &stored, &parent, &workspace, &tree, &mut session)
             .await
             .unwrap()
             .is_none()
     );
-    let open_proof = proof(&agent, &tree);
-    let mut done = completion(&agent, &tree);
-    done.agent
-        .work
-        .original_open
-        .as_mut()
-        .unwrap()
-        .request_sha256 = "e".repeat(64);
-    assert!(matches!(
+    let open_proof = proof(&stored, &tree);
+    let done = completion(&stored, &tree);
+    assert_eq!(
         store
             .commit_prepared_agent_open_ready(
                 done,
@@ -273,9 +276,9 @@ async fn native_prepared_agent_pair_refuses_changed_boot_owner_profile_home_and_
                 &open_proof,
             )
             .await,
-        Err(SandboxStoreError::Conflict)
-    ));
-    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
+        Ok(false)
+    );
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), stored);
     client.database(&name).drop().await.unwrap();
 }
 
