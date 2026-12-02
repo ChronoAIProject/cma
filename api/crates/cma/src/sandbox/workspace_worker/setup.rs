@@ -121,7 +121,6 @@ impl WorkspaceWorker {
         workspace: Workspace,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        let workspace = self.pin_execution(workspace).await?;
         let (lease, originating_fence) = self
             .dependencies
             .store
