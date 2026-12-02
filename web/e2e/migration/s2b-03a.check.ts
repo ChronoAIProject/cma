@@ -53,3 +53,25 @@ test('Operations withdraws startup settings after a refused refresh', async ({ p
   await expect(refresh).toBeFocused();
   expect(requests).toBe(2);
 });
+
+test('Operations Usage reads the next Sandbox page for the same report', async ({
+  page,
+  baseURL,
+}) => {
+  const usage = new LocalUsageMetrics();
+  await new LocalStartup().route(page, baseURL!);
+  await usage.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
+  await usage.route(page);
+
+  await page.goto('/operations?tab=usage&range=7d');
+  await expect(page.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Next usage page' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Second page Sandbox', exact: true }),
+  ).toBeVisible();
+  expect(usage.creates).toHaveLength(1);
+  const reads = usage.reads.filter((url) => url.pathname.endsWith('/sandboxes'));
+  expect(reads).toHaveLength(2);
+  expect(new Set(reads.map((url) => url.pathname)).size).toBe(1);
+  expect(reads.at(1)?.searchParams.get('cursor')).toBeTruthy();
+});
