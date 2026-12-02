@@ -153,7 +153,7 @@ impl Fixture {
         worker
             .install_scoped_operations(
                 store.clone(),
-                SandboxReceiver(receiver.clone()),
+                SandboxReceiver(receiver),
                 RetainedSandboxEffects {
                     worker: Arc::downgrade(&worker),
                     store: store.clone(),
@@ -169,9 +169,6 @@ impl Fixture {
                     ),
                 },
             )
-            .unwrap();
-        worker
-            .install_credential_receiver(store.clone(), receiver)
             .unwrap();
         worker.install_sealed_retirements(store.clone()).unwrap();
         worker
