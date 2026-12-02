@@ -6,7 +6,9 @@ use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };
 use layer2_core::sandbox::lifecycle::OpExecPhase;
-use layer2_core::sandbox::store::AgentStore;
+use layer2_core::sandbox::store::{
+    AgentStore, SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
+};
 use layer2_core::sandbox::{
     Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOperationError,
     AgentOrigin, AgentStatus, AgentUpdateRecorder, AgentWorkState, ConversationState,
@@ -43,7 +45,7 @@ impl QueuedRevive {
             .await;
         let original = fixture.prepare_agent(&active, SystemTime::now(), 1).await;
         let paused = fixture.pause(&active).await;
-        let reviving = fixture
+        let SandboxLifecycleCommandResult::Accepted(outcome) = fixture
             .store
             .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
                 paused.id.clone(),
@@ -53,7 +55,15 @@ impl QueuedRevive {
             ))
             .await
             .unwrap()
-            .sandbox;
+        else {
+            panic!("the paused Sandbox must admit a Revive");
+        };
+        assert_eq!(
+            outcome.disposition,
+            SandboxLifecycleCommandDisposition::Scheduled
+        );
+        let reviving = fixture.stored(&paused.id).await;
+        assert_eq!(reviving, outcome.sandbox);
         assert_eq!(reviving.status, SandboxStatus::Reviving);
         let registry = Arc::new(LiveAgentRegistry::default());
         let operations = AgentOperationService::new(fixture.store.clone(), registry.clone());
