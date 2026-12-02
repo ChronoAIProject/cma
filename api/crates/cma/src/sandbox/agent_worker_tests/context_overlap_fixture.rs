@@ -67,6 +67,11 @@ pub(super) async fn admit_rollback_agent(
 
     const TEXT: &str = "Inspect the prepared workspace";
     let harness = &fixture.harness;
+    if prompt == StartupPrompt::Api {
+        return harness
+            .admit_with_first_message("rollback-original", Vec::new(), Some(TEXT))
+            .await;
+    }
     let owner = harness.workspace.owner.clone();
     let mut profile = super::fixture_models::agent_profile(Vec::new());
     profile.digest = content_digest(&profile.content).unwrap();
@@ -103,7 +108,7 @@ pub(super) async fn admit_rollback_agent(
             content_digest(&request.origin).unwrap()
         );
     }
-    if matches!(prompt, StartupPrompt::Api | StartupPrompt::Onboarding) {
+    if prompt == StartupPrompt::Onboarding {
         request.first_message =
             Some(FirstMessageRecord::new(&request.creation_key, TEXT, &request.event_at).unwrap());
     }

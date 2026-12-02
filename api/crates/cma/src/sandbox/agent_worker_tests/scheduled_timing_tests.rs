@@ -33,21 +33,22 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
     let logs = DiagnosticOutput::default();
     let _subscriber =
         tracing::subscriber::set_default(logs.subscriber(true, "agent_scheduler_failure=debug"));
-    let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    h.now = SystemTime::now();
+    let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = h.admit("scheduled-observation", vec![]).await;
+    let now = SystemTime::now();
     let store = fixture::Store::new(h.store.clone());
     let (ownership, coordinator) = owner().await;
     ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     let (routing, candidate) = route(&coordinator, &agent);
-    store.delay_read("get_agent", 2, Duration::from_millis(125));
-    store.delay_read("get_agent", 3, Duration::from_millis(600));
+    store.delay_read("get_agent", 1, Duration::from_millis(125));
+    store.delay_read("get_agent", 2, Duration::from_millis(600));
+    h.registry.install_ownership(coordinator.clone());
     let worker = runner(&h, store.clone(), Some(coordinator));
     install_memory_startup(&worker, h.store.clone());
     let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
     assert_eq!(
         worker
-            .run_scheduled_outcome_in(&candidate, h.now, &attempt, &routing)
+            .run_scheduled_outcome_in(&candidate, now, &attempt, &routing)
             .await
             .unwrap(),
         ScheduleOutcome::Completed
@@ -57,7 +58,7 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
         .with_workspace_wait_revision(agent.revision);
     assert_eq!(
         worker
-            .run_scheduled_outcome_in(&candidate, h.now, &continuation, &routing)
+            .run_scheduled_outcome_in(&candidate, now, &continuation, &routing)
             .await
             .unwrap(),
         ScheduleOutcome::WorkspaceWaitRetrySuperseded
@@ -72,7 +73,7 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
     let unavailable = LifecycleAttempt::new(Phase::Execution, Some(&agent.id))
         .with_workspace_wait_revision(agent.revision);
     let failure = worker
-        .run_scheduled_outcome_in(&candidate, h.now, &unavailable, &routing)
+        .run_scheduled_outcome_in(&candidate, now, &unavailable, &routing)
         .await
         .unwrap_err();
     assert_eq!(failure.observation.origin, Origin::ContinuationRead);
@@ -104,7 +105,7 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
     let held_attempt = LifecycleAttempt::new(Phase::Execution, Some(&held_agent.id));
     assert_eq!(
         worker
-            .run_scheduled_outcome_in(&candidate, h.now, &held_attempt, &routing)
+            .run_scheduled_outcome_in(&candidate, SystemTime::now(), &held_attempt, &routing)
             .await
             .unwrap(),
         ScheduleOutcome::Idle
