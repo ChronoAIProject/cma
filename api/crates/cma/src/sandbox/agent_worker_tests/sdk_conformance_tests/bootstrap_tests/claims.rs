@@ -26,6 +26,14 @@ impl ScopedBootstrap {
         client: Client,
         enabled: bool,
     ) -> Self {
+        Self::with_options(client, enabled, false).await
+    }
+
+    pub(super) async fn with_retry_hints(client: Client) -> Self {
+        Self::with_options(client, false, true).await
+    }
+
+    async fn with_options(client: Client, startup_hold: bool, retry_hints: bool) -> Self {
         const MEMBER: &str = "bootstrap-worker";
         let name = format!("cma_bootstrap_controls_{}", uuid::Uuid::new_v4().simple());
         let database = client.database(&name);
@@ -35,7 +43,8 @@ impl ScopedBootstrap {
                 .unwrap()
                 .enable_agent_ownership(MEMBER.into())
                 .await
-                .unwrap(),
+                .unwrap()
+                .with_ownership_retry_hints(retry_hints),
         );
         store.install_sandbox_admission_routing_fixture().unwrap();
         let ownership = store.agent_ownership.as_ref().unwrap().clone();
@@ -57,7 +66,8 @@ impl ScopedBootstrap {
             config
                 .with_ownership(Some(coordinator.clone()))
                 .with_parent_readiness(store.agent_parent_ready.clone())
-                .with_startup_sibling_hold(enabled)
+                .with_startup_sibling_hold(startup_hold)
+                .with_ownership_retry_hints(store.ownership_retry_hints())
         })
         .await;
         let h = &bootstrap.harness;
