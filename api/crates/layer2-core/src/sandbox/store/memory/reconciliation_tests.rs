@@ -254,11 +254,14 @@ async fn active_loss_fences_every_agent_and_preserves_checkpoint_lineage_and_own
         }
     )));
     assert_eq!(parked.conversation.last_seq, logs.last().unwrap().seq);
-    let stopped = store.get_agent(&newer.id).await.unwrap().unwrap();
-    assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert_eq!(stopped.stop_reason, Some(AgentStopReason::RuntimeLost));
-    let first = stopped.conversation.first_message.as_ref().unwrap();
-    assert_eq!(first.state, FirstMessageDelivery::Failed);
+    let starting = store.get_agent(&newer.id).await.unwrap().unwrap();
+    assert_eq!(starting.status, AgentStatus::Starting);
+    assert_eq!(starting.stop_reason, None);
+    assert_eq!(starting.revision, newer.revision + 1);
+    assert!(starting.work.lease.is_none());
+    assert!(!recovered.restores_agent(&starting));
+    let first = starting.conversation.first_message.as_ref().unwrap();
+    assert_eq!(first.state, FirstMessageDelivery::Queued);
     assert_eq!(first.dispatch_fenced_at, None);
     assert_eq!(first.write_confirmed_at, None);
     assert_eq!(first.text, "first work");
@@ -324,10 +327,9 @@ async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input
     live.conversation.first_message =
         Some(FirstMessageRecord::new("launch", "first work", NOW).unwrap());
     let (store, original) = fixture(vec![live.clone()], true);
-    store
-        .recover_runtime_loss(loss_request(&original))
-        .await
-        .unwrap();
+    let mut request = loss_request(&original);
+    request.retain_runtime = true;
+    store.recover_runtime_loss(request).await.unwrap();
     let mut current = store.get_sandbox(&original.id).await.unwrap().unwrap();
     let lease = current.in_flight_operation().unwrap().clone();
     let generation = current
@@ -504,19 +506,31 @@ async fn recovery_fails_attempted_first_message_without_inventing_write_confirma
 
 #[tokio::test]
 async fn lost_runtime_never_reopens_an_agent_with_prior_owner_stop_intent() {
-    let mut live = agent("agt_a", "conversation-a", 1);
-    live.request_stop(AgentStopReason::Owner, IDLE_AT.into())
-        .unwrap();
-    let (store, original) = fixture(vec![live.clone()], true);
-    store
-        .recover_runtime_loss(loss_request(&original))
-        .await
-        .unwrap();
-    let stopped = store.get_agent(&live.id).await.unwrap().unwrap();
-    assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
-    assert_eq!(stopped.requested_stop_reason, None);
-    assert!(stopped.work.is_settled());
+    for retained_home in [true, false] {
+        let mut live = agent("agt_a", "conversation-a", 1);
+        live.request_stop(AgentStopReason::Owner, IDLE_AT.into())
+            .unwrap();
+        let (store, original) = fixture(vec![live.clone()], retained_home);
+        store
+            .recover_runtime_loss(loss_request(&original))
+            .await
+            .unwrap();
+        let parent = store.get_sandbox(&original.id).await.unwrap().unwrap();
+        let after = store.get_agent(&live.id).await.unwrap().unwrap();
+        assert!(!parent.restores_agent(&after));
+        if retained_home {
+            assert_eq!(after.status, AgentStatus::Stopping);
+            assert_eq!(after.requested_stop_reason, Some(AgentStopReason::Owner));
+            assert_eq!(after.conversation.runtime_generation, Some(5));
+            assert!(after.work.lease.is_none());
+            assert_eq!(after.revision, live.revision + 1);
+        } else {
+            assert_eq!(after.status, AgentStatus::Stopped);
+            assert_eq!(after.stop_reason, Some(AgentStopReason::Owner));
+            assert_eq!(after.requested_stop_reason, None);
+            assert!(after.work.is_settled());
+        }
+    }
 }
 
 #[tokio::test]
@@ -563,7 +577,9 @@ async fn replacement_loss_allocates_new_lifecycle_authority_and_preserves_rotati
             let next = store.get_sandbox(&original.id).await.unwrap().unwrap();
             let recovery = next.in_flight_operation().unwrap();
             assert!(recovery.op_fence > lease.op_fence);
-            assert_ne!(recovery.op_id, lease.op_id);
+            assert_eq!(recovery.op_id, lease.op_id);
+            assert_eq!(recovery.originating_fence(), lease.originating_fence());
+            assert_eq!(recovery.deadline_at_ms, lease.deadline_at_ms);
             assert_eq!(recovery.op_kind, kind);
             assert!(next.runtime.is_none());
             assert_eq!(

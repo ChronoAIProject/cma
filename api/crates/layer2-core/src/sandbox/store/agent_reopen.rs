@@ -113,6 +113,23 @@ impl AgentReopenGuard {
         let lease = parent
             .operation_lease()
             .ok_or(SandboxStoreError::Conflict)?;
+        let target_generation = parent
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.provision_generation)
+            .or_else(|| {
+                (parent.status == SandboxStatus::Reviving
+                    && lease.op_kind == MajorOpKind::ReviveSandbox)
+                    .then(|| {
+                        parent
+                            .lifecycle
+                            .runtime_provision
+                            .as_ref()
+                            .filter(|reservation| reservation.operation_id == lease.op_id)
+                            .map(|reservation| reservation.generation)
+                    })
+                    .flatten()
+            });
         if !self.sandbox.matches(parent)
             || lease.phase != OpExecPhase::Executing
             || now_ms >= lease.lease_until_ms
@@ -122,11 +139,7 @@ impl AgentReopenGuard {
                 (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox)
                     | (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage)
             )
-            || parent
-                .runtime
-                .as_ref()
-                .and_then(|runtime| runtime.provision_generation)
-                != Some(self.runtime_generation)
+            || target_generation != Some(self.runtime_generation)
         {
             return Err(SandboxStoreError::Conflict);
         }

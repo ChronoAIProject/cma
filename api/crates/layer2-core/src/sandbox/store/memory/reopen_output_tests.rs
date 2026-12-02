@@ -18,21 +18,26 @@ async fn fixture() -> (ValidationFixture, AgentReopenGuard) {
             .as_millis(),
     )
     .unwrap();
+    let op_id = parent.lifecycle.runtime_provision.as_ref().map_or_else(
+        || "fixture-revive".into(),
+        |reservation| reservation.operation_id.clone(),
+    );
     parent.hydrate_operation_lease(Some(
         ActiveOpLease::successor(
             None,
-            "fixture-revive".into(),
+            op_id,
             MajorOpKind::ReviveSandbox,
             "fixture-member".into(),
             now_ms,
         )
         .unwrap(),
     ));
+    parent.validate().unwrap();
     let agent = test_agent("agt_reopen_output", AgentStatus::Paused);
     let guard = AgentReopenGuard {
         owner_restart: None,
         sandbox: SandboxMutationGuard::capture(&parent),
-        agent_fence: agent.work.next_fence,
+        agent_fence: agent.operation_fence(),
         native_conversation_id: agent.conversation.conversation_id.clone().unwrap(),
         runtime_generation: 5,
     };

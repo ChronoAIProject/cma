@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use crate::ids::{AgentId, SandboxId, SubjectId};
 use crate::sandbox::lifecycle::MajorOpKind;
-use crate::sandbox::lifecycle_test_support::{agent, log, sandbox, IDLE_AT, NOW};
+use crate::sandbox::lifecycle_test_support::{
+    agent, log, retained_launch_home, sandbox, IDLE_AT, NOW,
+};
 use crate::sandbox::store::{
     AgentStore, PageRequest, SandboxEventStore, SandboxImageRotationRequest,
     SandboxInactivityPauseRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
@@ -378,7 +380,7 @@ async fn corrupt_or_missing_inactivity_authority_never_mutates_or_emits() {
 #[tokio::test]
 async fn image_rotation_captures_all_live_identity_in_order_and_excludes_terminal_agents() {
     let store = InMemorySandboxStore::default();
-    let value = stored_sandbox("sbx_drift", "owner-a");
+    let value = rotation_sandbox("sbx_drift", "owner-a");
     store.create_sandbox(value.clone()).await.unwrap();
     store
         .append_sandbox_event(&value.id, IDLE_AT.into(), SandboxEventKind::Created)
@@ -451,7 +453,7 @@ async fn image_rotation_captures_all_live_identity_in_order_and_excludes_termina
 #[tokio::test]
 async fn image_rotation_replay_is_exact_and_a_different_target_cannot_replace_authority() {
     let store = InMemorySandboxStore::default();
-    let value = stored_sandbox("sbx_rotation_replay", "owner-a");
+    let value = rotation_sandbox("sbx_rotation_replay", "owner-a");
     let live = stored_agent(&value, "agt_rotation", "conversation-rotation", 1);
     store.create_sandbox(value.clone()).await.unwrap();
     store.create_agent(live).await.unwrap();
@@ -488,7 +490,7 @@ async fn image_rotation_replay_is_exact_and_a_different_target_cannot_replace_au
 #[tokio::test]
 async fn incomplete_rotation_identity_and_absent_drift_fail_closed() {
     let store = InMemorySandboxStore::default();
-    let value = stored_sandbox("sbx_rotation_incomplete", "owner-a");
+    let value = rotation_sandbox("sbx_rotation_incomplete", "owner-a");
     let mut incomplete = stored_agent(&value, "agt_incomplete", "conversation-a", 1);
     incomplete.conversation.runtime_generation = None;
     store.create_sandbox(value.clone()).await.unwrap();
@@ -558,7 +560,7 @@ async fn concurrent_identical_maintenance_requests_schedule_each_mutation_once()
     );
 
     let rotation_store = Arc::new(InMemorySandboxStore::default());
-    let rotation_sandbox = stored_sandbox("sbx_concurrent_rotation", "owner-a");
+    let rotation_sandbox = rotation_sandbox("sbx_concurrent_rotation", "owner-a");
     let live = stored_agent(
         &rotation_sandbox,
         "agt_concurrent",
@@ -702,6 +704,20 @@ fn stored_sandbox(id: &str, owner: &str) -> Sandbox {
     value.id = SandboxId(id.into());
     value.owner = SubjectId(owner.into());
     value.name = id.into();
+    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    value.lifecycle.runtime_generation_high_water = 1;
+    let binding = value.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(1);
+    binding.boot_id = Some("a".repeat(32));
+    value.revision = 1;
+    value
+}
+
+fn rotation_sandbox(id: &str, owner: &str) -> Sandbox {
+    let mut value = stored_sandbox(id, owner);
+    value
+        .request_runtime_update(TARGET_IMAGE.into(), false, IDLE_AT.into())
+        .unwrap();
     value.revision = 1;
     value
 }
