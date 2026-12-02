@@ -1,4 +1,3 @@
-import { focusTarget } from '../ui/focus';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
@@ -70,9 +69,9 @@ export function LegalConsentDialog({
 
   useLayoutEffect(() => {
     if (phase.kind === 'outdated' || (phase.kind === 'required' && phase.error))
-      focusTarget(recoveryMessage.current);
+      recoveryMessage.current?.focus();
     else if (phase.kind === 'required' && (phase.accepting || phase.refreshed))
-      focusTarget(termsLink.current);
+      termsLink.current?.focus();
   }, [phase]);
   useEffect(() => {
     const controller = new AbortController();
