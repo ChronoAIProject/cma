@@ -11,6 +11,8 @@ use layer3_adapter::{CheckpointReceipt, WriterState};
 
 use super::*;
 
+mod historical;
+
 const BOUND_AT: &str = "2026-09-05T00:00:30Z";
 
 #[tokio::test]
@@ -356,18 +358,7 @@ async fn admit_failed(
             "profile": mongodb::bson::serialize_to_document(&profile).unwrap(),
         }
     });
-    // This fixture represents an original Launch that predates numbered
-    // admission but persisted its exact default Workspace pin.
-    let parent = crate::store::sandboxes::sandbox_document(&fresh, 1).unwrap();
-    let event = crate::store::sandbox_events::event_document(&SandboxEvent {
-        sandbox_id: id.clone(),
-        seq: 1,
-        appended_at: NOW.into(),
-        kind: SandboxEventKind::Created,
-    })
-    .unwrap();
-    store.sandboxes.insert_one(parent).await.unwrap();
-    store.sandbox_events.insert_one(event).await.unwrap();
+    historical::seed_launch(store, fresh, workspace_pin.as_ref()).await;
     let mut failed = store.get_sandbox(&id).await.unwrap().unwrap();
     failed.status = SandboxStatus::Failed;
     failed.failure = Some(TypedFailure {
@@ -396,17 +387,17 @@ async fn admit_failed(
     failed.updated_at = MINUTE.into();
     failed.revision = 2;
     store.save_sandbox(1, failed.clone()).await.unwrap();
-    if let Some(pin) = workspace_pin {
-        let update = store
-            .sandboxes
-            .update_one(
-                doc! { "_id": id.as_str(), "status": "failed" },
-                doc! { "$set": { "op_create_workspace": pin } },
-            )
-            .await
-            .unwrap();
-        assert_eq!(update.matched_count, 1);
-    }
+    let row = store
+        .sandboxes
+        .find_one(doc! { "_id": id.as_str(), "status": "failed" })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_document("op_create_workspace").ok(),
+        workspace_pin.as_ref()
+    );
+    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(failed.clone()));
     failed
 }
 
