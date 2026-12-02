@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "CMA switch registry shard v1",
+  "title": "CMA switch registry shard v2",
   "$ref": "#/$defs/shard",
   "$defs": {
     "site": {
@@ -97,6 +97,43 @@
       "required": ["service_owner", "failure_policy", "environment_source", "platform_source"],
       "additionalProperties": false
     },
+    "environment_defaults": {
+      "type": "object",
+      "properties": {
+        "staging": {"type": "boolean"},
+        "production": {"const": false}
+      },
+      "required": ["staging", "production"],
+      "additionalProperties": false
+    },
+    "runtime_eligibility": {
+      "type": "object",
+      "properties": {
+        "profile": {"const": "acceptance-v2"},
+        "boundary": {"enum": ["operation", "request", "work_or_sweep", "message", "event"]},
+        "qualification": {
+          "type": "object",
+          "properties": {
+            "required_checks": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "uniqueItems": true,
+              "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]+$", "maxLength": 80}
+            },
+            "minimum_rollback_version": {
+              "description": "Null while the compatible rollback floor is pending qualification.",
+              "type": ["string", "null"],
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            }
+          },
+          "required": ["required_checks", "minimum_rollback_version"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["profile", "boundary", "qualification"],
+      "additionalProperties": false
+    },
     "entry": {
       "type": "object",
       "properties": {
@@ -113,6 +150,9 @@
         "service": {"enum": ["agent_manager", "event_gateway", "runtime", "web", "release"]},
         "kind": {"enum": ["bool", "enum", "int", "policy", "derived"]},
         "default": {"$ref": "#/$defs/default"},
+        "environment_defaults": {"$ref": "#/$defs/environment_defaults"},
+        "activation_class": {"enum": ["reversible", "planned_only", "lifecycle_external"]},
+        "runtime_eligibility": {"$ref": "#/$defs/runtime_eligibility"},
         "definition": {"$ref": "#/$defs/site"},
         "read_sites": {"type": "array", "uniqueItems": true, "maxItems": 160, "items": {"$ref": "#/$defs/site"}},
         "owner_role": {"enum": ["application", "configuration-controller", "web", "release"]},

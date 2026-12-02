@@ -10,7 +10,7 @@ from jsonschema import Draft202012Validator
 CATALOG = Path("config/switch-registry")
 SHARD = re.compile(r"[a-z][a-z0-9-]{0,63}\.json")
 SOURCE_PATH = re.compile(r"(?:api/|web/|\.github/)[A-Za-z0-9_./-]+")
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class InvalidRegistry(ValueError):
@@ -80,10 +80,49 @@ def check_site(root, site):
         raise InvalidRegistry("catalog points outside checked source")
 
 
+def verify_activation(row):
+    activation = row.get("activation_class")
+    defaults = row.get("environment_defaults")
+    eligibility = row.get("runtime_eligibility")
+    if activation == "planned_only" and row["expiry_policy"] not in {
+        "not_supported",
+        "manual_recovery",
+    }:
+        raise InvalidRegistry("planned-only switch cannot restore through expiry")
+    if activation == "lifecycle_external" and (
+        row["owner_role"] != "configuration-controller" or defaults is not None
+    ):
+        raise InvalidRegistry("external lifecycle switch must retain external defaults")
+    if defaults is not None and (
+        activation is None
+        or row["status"] != "active"
+        or row["kind"] != "bool"
+        or row["default"].get("literal") is not False
+        or not defaults.keys() <= set(row["supported_environments"])
+    ):
+        raise InvalidRegistry("environment defaults require an active rollout boolean")
+    if defaults and defaults["staging"] and activation != "reversible":
+        raise InvalidRegistry("staging default on requires reversible activation")
+    if eligibility is not None and (
+        activation != "reversible"
+        or defaults is None
+        or row["owner_role"] != "application"
+        or row["service"] not in {"agent_manager", "event_gateway"}
+        or row["lifecycle"] not in {"startup", "runtime"}
+        or row["rollback_class"] not in {"restore_input", "preserve_durable_state"}
+    ):
+        raise InvalidRegistry(
+            "runtime eligibility requires a reversible application switch"
+        )
+    if defaults and defaults["staging"] and eligibility is None:
+        raise InvalidRegistry("staging default on requires runtime qualification")
+
+
 def verify_entry(root, row):
     expected = f"{row['service']}:{row['key']}"
     if row["id"] != expected:
         raise InvalidRegistry("entry ID differs from service and key")
+    verify_activation(row)
     if row["status"] == "retired":
         if row["read_sites"]:
             raise InvalidRegistry("retired entry declares production reads")

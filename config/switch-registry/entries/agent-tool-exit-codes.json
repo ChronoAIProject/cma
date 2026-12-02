@@ -1,0 +1,37 @@
+{
+  "entries": [
+    {
+      "id": "agent_manager:CHRONO_TASK_EXPERIENCE_POLICY.capabilities.tool_exit_codes",
+      "key": "CHRONO_TASK_EXPERIENCE_POLICY.capabilities.tool_exit_codes",
+      "service": "agent_manager",
+      "kind": "bool",
+      "default": {"literal": false},
+      "activation_class": "reversible",
+      "environment_defaults": {"staging": true, "production": false},
+      "runtime_eligibility": {
+        "profile": "acceptance-v2",
+        "boundary": "event",
+        "qualification": {
+          "required_checks": ["mixed_release_terminal_event_decode", "account_selection_parity"],
+          "minimum_rollback_version": null
+        }
+      },
+      "definition": {"path": "api/crates/layer2-core/src/sandbox/task_experience.rs", "symbol": "TaskExperienceCapability"},
+      "read_sites": [{"path": "api/crates/layer2-core/src/sandbox/task_experience.rs", "symbol": "TaskExperienceCapability"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "preserve_durable_state",
+      "issues": [4591, 4610, 4836],
+      "expiry_policy": "not_supported",
+      "exposure": "safe_projection",
+      "read_contract": {"origin": "policy", "default_sources": ["policy-member"], "boundary": "read"},
+      "status": "active",
+      "parent_key": "CHRONO_TASK_EXPERIENCE_POLICY",
+      "member_path": "capabilities.tool_exit_codes"
+    }
+  ]
+}

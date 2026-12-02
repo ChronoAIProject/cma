@@ -1,0 +1,35 @@
+{
+  "entries": [
+    {
+      "id": "agent_manager:CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED",
+      "key": "CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED",
+      "service": "agent_manager",
+      "kind": "bool",
+      "default": {"literal": false},
+      "activation_class": "reversible",
+      "environment_defaults": {"staging": true, "production": false},
+      "runtime_eligibility": {
+        "profile": "acceptance-v2",
+        "boundary": "message",
+        "qualification": {
+          "required_checks": ["mixed_release_delta_replay", "in_flight_message_completion"],
+          "minimum_rollback_version": null
+        }
+      },
+      "definition": {"path": "api/crates/cma/src/config/features/rollout_tail.rs", "symbol": "read"},
+      "read_sites": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/features/rollout_tail.rs", "symbol": "read"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "preserve_durable_state",
+      "issues": [4249, 4312, 4521],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},
+      "status": "active"
+    }
+  ]
+}

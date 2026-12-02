@@ -158,29 +158,6 @@
       "status": "active",
       "parent_key": "CHRONO_TASK_EXPERIENCE_POLICY",
       "member_path": "capabilities.task_home_admission"
-    },
-    {
-      "id": "agent_manager:CHRONO_TASK_EXPERIENCE_POLICY.capabilities.tool_exit_codes",
-      "key": "CHRONO_TASK_EXPERIENCE_POLICY.capabilities.tool_exit_codes",
-      "service": "agent_manager",
-      "kind": "bool",
-      "default": {"literal": false},
-      "definition": {"path": "api/crates/layer2-core/src/sandbox/task_experience.rs", "symbol": "TaskExperienceCapability"},
-      "read_sites": [{"path": "api/crates/layer2-core/src/sandbox/task_experience.rs", "symbol": "TaskExperienceCapability"}],
-      "owner_role": "application",
-      "lifecycle": "startup",
-      "supported_environments": ["development", "staging", "production"],
-      "restart": "service_rollout",
-      "allowed_values": [false, true],
-      "dependencies": [],
-      "rollback_class": "restore_input",
-      "issues": [4836],
-      "expiry_policy": "not_supported",
-      "exposure": "safe_projection",
-      "read_contract": {"origin": "policy", "default_sources": ["policy-member"], "boundary": "read"},
-      "status": "active",
-      "parent_key": "CHRONO_TASK_EXPERIENCE_POLICY",
-      "member_path": "capabilities.tool_exit_codes"
     }
   ]
 }
