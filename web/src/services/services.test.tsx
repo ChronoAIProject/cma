@@ -6,7 +6,8 @@ import { AuthContextProvider } from '../auth/context';
 import { createMockAuthProvider } from '../auth/mock';
 import { ServicePage } from './ServicePage';
 import { ServiceMenu } from './ServiceMenu';
-import { WriteForm } from './data';
+import { teamChannel } from '../../build/fixtures/eventGateway';
+import { ChannelEditor } from './ChannelEditor';
 import { parseRoute, routePath } from '../routing/routes';
 afterEach(() => {
   cleanup();
@@ -14,103 +15,114 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('independent CMA service navigation', () => {
-  it.each(['refresh'] as const)(
-    'preserves an in-flight and uncertain write across a failed %s',
-    async (operation) => {
-      const session = {
-        authenticated: true,
-        subject: 'owner',
-        permissions: ['cma-eg:admin'],
-        expires_at: Math.floor(Date.now() / 1000) + 3600,
-      };
-      let failWrite!: (error: Error) => void;
-      const pendingWrite = new Promise<Response>((_resolve, reject) => {
-        failWrite = reject;
-      });
-      const writes: RequestInit[] = [];
-      let sessionChecks = 0;
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (url: string, init: RequestInit = {}) => {
-          if (url.endsWith('/auth/session')) {
-            if (++sessionChecks === 2 && operation === 'refresh')
-              throw new TypeError('Session refresh interrupted');
-            return new Response(JSON.stringify(session));
-          }
-          if (url.endsWith('/auth/logout')) throw new TypeError('Logout interrupted');
-          writes.push(init);
-          return writes.length === 1 ? pendingWrite : new Response('{}', { status: 201 });
-        }),
-      );
-      const done = vi.fn();
-      render(
-        <ServicePage service="event-gateway">
-          {(_, denied) => (
-            <WriteForm
-              service="event-gateway"
-              path="/v1/channels"
-              label="Create channel"
-              fields={[{ name: 'name', label: 'Channel name', required: true }]}
-              denied={denied}
-              onDone={done}
-            />
-          )}
-        </ServicePage>,
-      );
-      const input = await screen.findByLabelText('Channel name');
-      fireEvent.change(input, { target: { value: 'retained channel' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-      await waitFor(() => expect(writes).toHaveLength(1));
-      fireEvent.focus(window);
-      await screen.findByText('Session refresh interrupted');
-      expect(screen.getByLabelText('Channel name')).toBe(input);
-      expect(input).toHaveValue('retained channel');
-      expect(screen.getByRole('button', { name: 'Submitting…' })).toBeDisabled();
-      await act(async () => {
-        failWrite(new TypeError('Write response interrupted'));
-      });
-      expect(await screen.findByRole('button', { name: 'Retry same request' })).toBeEnabled();
-      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
-      expect(screen.getByLabelText('Channel name')).toBe(input);
-      fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));
-      await waitFor(() => expect(done).toHaveBeenCalledOnce());
-      expect(writes[1]?.body).toBe(writes[0]?.body);
-      expect(writes[1]?.headers).toEqual(writes[0]?.headers);
-    },
-  );
-
-  it('does not restore a denied service view from an earlier session check', async () => {
+  it('preserves an in-flight and uncertain Channel save across a failed refresh', async () => {
     const session = {
       authenticated: true,
       subject: 'owner',
       permissions: ['cma-eg:admin'],
       expires_at: Math.floor(Date.now() / 1000) + 3600,
     };
-    let finishCheck!: (response: Response) => void;
-    const pendingCheck = new Promise<Response>((resolve) => {
-      finishCheck = resolve;
+    let failWrite!: (error: Error) => void;
+    const pendingWrite = new Promise<Response>((_resolve, reject) => {
+      failWrite = reject;
     });
-    const fetcher = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify(session)))
-      .mockReturnValueOnce(pendingCheck);
-    vi.stubGlobal('fetch', fetcher);
+    const writes: RequestInit[] = [];
+    const saved = {
+      ...teamChannel,
+      version: teamChannel.version + 1,
+      definition: { ...teamChannel.definition, name: 'Retained channel' },
+    };
+    let sessionChecks = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        if (url.endsWith('/auth/session')) {
+          if (++sessionChecks === 2) throw new TypeError('Session refresh interrupted');
+          return new Response(JSON.stringify(session));
+        }
+        expect(url).toBe(`/api/event-gateway/v1/channels/${teamChannel.channel_id}`);
+        expect(init.method).toBe('PUT');
+        writes.push(init);
+        return writes.length === 1 ? pendingWrite : Response.json(saved);
+      }),
+    );
+    const done = vi.fn();
     render(
       <ServicePage service="event-gateway">
-        {(_, denied) => <button onClick={() => denied()}>Simulate denied write</button>}
+        {(_, denied) => <ChannelEditor channel={teamChannel} denied={denied} onDone={done} />}
       </ServicePage>,
     );
-    await screen.findByRole('button', { name: 'Simulate denied write' });
+    const input = await screen.findByLabelText('Channel name');
+    fireEvent.change(input, { target: { value: 'Retained channel' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
     fireEvent.focus(window);
-    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByRole('button', { name: 'Simulate denied write' }));
+    await screen.findByText('Session refresh interrupted');
+    expect(screen.getByLabelText('Channel name')).toBe(input);
+    expect(input).toHaveValue('Retained channel');
+    expect(screen.getByRole('button', { name: 'Submitting…' })).toBeDisabled();
     await act(async () => {
-      finishCheck(new Response(JSON.stringify(session)));
+      failWrite(new TypeError('Write response interrupted'));
     });
-    expect(screen.getByRole('link', { name: 'Sign in with NyxID' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Simulate denied write' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Retry same request' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
+    expect(screen.getByLabelText('Channel name')).toBe(input);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));
+    await waitFor(() => expect(done).toHaveBeenCalledExactlyOnceWith(saved));
+    expect(writes).toHaveLength(2);
+    expect(new Headers(writes[0]?.headers).get('Idempotency-Key')).toBeTruthy();
+    expect(writes[1]?.body).toBe(writes[0]?.body);
+    expect(writes[1]?.headers).toEqual(writes[0]?.headers);
   });
+
+  it.each([401, 403])(
+    'keeps HTTP %i Channel save refusal after a late session check',
+    async (status) => {
+      const session = {
+        authenticated: true,
+        subject: 'owner',
+        permissions: ['cma-eg:admin'],
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+      };
+      let finishCheck!: (response: Response) => void;
+      const pendingCheck = new Promise<Response>((resolve) => {
+        finishCheck = resolve;
+      });
+      let checks = 0;
+      const save = vi.fn(async () => Response.json({ detail: 'Write refused' }, { status }));
+      const fetcher = vi.fn((url: string, init: RequestInit = {}) => {
+        if (url.endsWith('/auth/session')) {
+          return ++checks === 1 ? Promise.resolve(Response.json(session)) : pendingCheck;
+        }
+        expect(url).toBe(`/api/event-gateway/v1/channels/${teamChannel.channel_id}`);
+        expect(init.method).toBe('PUT');
+        return save();
+      });
+      vi.stubGlobal('fetch', fetcher);
+      render(
+        <ServicePage service="event-gateway">
+          {(_, denied) => <ChannelEditor channel={teamChannel} denied={denied} onDone={vi.fn()} />}
+        </ServicePage>,
+      );
+      const submit = await screen.findByRole('button', { name: 'Save channel' });
+      fireEvent.focus(window);
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+      fireEvent.click(submit);
+      const refusal =
+        status === 401
+          ? screen.findByRole('link', { name: 'Sign in with NyxID' })
+          : screen.findByText("Your account doesn't have Event Gateway permissions.");
+      expect(await refusal).toBeVisible();
+      expect(save).toHaveBeenCalledOnce();
+      await act(async () => {
+        finishCheck(new Response(JSON.stringify(session)));
+      });
+      expect(await refusal).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Save channel' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Retry same request' })).toBeNull();
+    },
+  );
 
   it('keeps Image Manager unavailable through direct navigation without opening its service', async () => {
     window.history.replaceState({}, '', '/image-manager');
@@ -167,32 +179,5 @@ describe('independent CMA service navigation', () => {
     );
     expect(screen.queryByText('private channels')).toBeNull();
     expect(fetcher.mock.calls[0]?.[0]).toBe('/api/event-gateway/auth/session');
-  });
-  it('retries an uncertain channel write with its original body and key', async () => {
-    const done = vi.fn();
-    const fetcher = vi
-      .fn()
-      .mockRejectedValueOnce(new TypeError('Network failure'))
-      .mockResolvedValueOnce(new Response('{}', { status: 201 }));
-    vi.stubGlobal('fetch', fetcher);
-    render(
-      <WriteForm
-        service="event-gateway"
-        path="/v1/channels"
-        label="Create channel"
-        fields={[{ name: 'name', label: 'Channel name', required: true }]}
-        denied={vi.fn()}
-        onDone={done}
-      />,
-    );
-    fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'my-channel' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry same request' }));
-    await waitFor(() => expect(done).toHaveBeenCalledOnce());
-    expect(fetcher.mock.calls[0]?.[0]).toBe('/api/event-gateway/v1/channels');
-    expect(fetcher.mock.calls[1]?.[1].body).toBe(fetcher.mock.calls[0]?.[1].body);
-    expect(fetcher.mock.calls[1]?.[1].headers['Idempotency-Key']).toBe(
-      fetcher.mock.calls[0]?.[1].headers['Idempotency-Key'],
-    );
   });
 });
