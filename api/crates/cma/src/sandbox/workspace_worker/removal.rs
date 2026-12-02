@@ -123,6 +123,7 @@ mod removal_fixture {
         InspectionAdmission, ResourceReading, RuntimeAdoptionRequest, RuntimeHandle,
         RuntimeInspection, RuntimeObservation, SandboxAdapter, SandboxSpec,
     };
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     pub(crate) type RemovalRequests = Arc<Mutex<Vec<RemoveWorkspaceRequest>>>;
@@ -130,6 +131,7 @@ mod removal_fixture {
     struct RecordingAdapter {
         adapter: Arc<dyn SandboxAdapter>,
         removals: RemovalRequests,
+        lose_reply: AtomicBool,
     }
 
     #[async_trait::async_trait]
@@ -168,7 +170,13 @@ mod removal_fixture {
             request: &RemoveWorkspaceRequest,
         ) -> layer3_adapter::Result<RemoveWorkspaceResponse> {
             self.removals.lock().unwrap().push(request.clone());
-            self.adapter.remove_workspace(runtime, request).await
+            let response = self.adapter.remove_workspace(runtime, request).await?;
+            if self.lose_reply.swap(false, Ordering::Relaxed) {
+                return Err(AdapterError::Unavailable(
+                    "RemoveWorkspace acknowledgement was lost".into(),
+                ));
+            }
+            Ok(response)
         }
 
         async fn reconnect_agent(
@@ -193,13 +201,23 @@ mod removal_fixture {
 
     impl WorkspaceWorker {
         pub(crate) fn new_recording_removals(
+            dependencies: WorkspaceWorkerDependencies,
+            config: WorkspaceWorkerConfig,
+            removals: RemovalRequests,
+        ) -> Arc<Self> {
+            Self::new_recording_removals_with_reply_loss(dependencies, config, removals, false)
+        }
+
+        pub(crate) fn new_recording_removals_with_reply_loss(
             mut dependencies: WorkspaceWorkerDependencies,
             config: WorkspaceWorkerConfig,
             removals: RemovalRequests,
+            lose_reply: bool,
         ) -> Arc<Self> {
             dependencies.adapter = Arc::new(RecordingAdapter {
                 adapter: dependencies.adapter,
                 removals,
+                lose_reply: AtomicBool::new(lose_reply),
             });
             Self::new(dependencies, config)
         }
@@ -284,17 +302,23 @@ impl WorkspaceWorker {
         {
             return self.fence_expired_removal(workspace, &lease, now).await;
         }
-        let children = self
-            .dependencies
-            .store
-            .workspace_removal_agents(&workspace)
-            .await?;
-        if children
-            .iter()
-            .any(|child| child.status != layer2_core::sandbox::AgentStatus::Deleted)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let children = if parent.status == SandboxStatus::Active {
+            self.dependencies
+                .store
+                .advance_workspace_removal_children(&workspace, &parent, &lease, &rfc3339_at(now))
+                .await?
+        } else {
+            None
+        };
+        let Some(children) = children else {
+            return self
+                .handle_failure(
+                    workspace,
+                    WorkerFailure::retryable("Workspace removal is waiting for child settlement"),
+                    now,
+                )
+                .await;
+        };
         let (observed, runtime) = match self.runtime(&workspace).await {
             Ok(value) => value,
             Err(error) => return self.handle_failure(workspace, error, now).await,

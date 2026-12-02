@@ -1,5 +1,6 @@
 //! In-memory Workspace and removal admission.
 
+use super::removal::{can_settle_offline, validate_removal_victims, workspace_victims};
 use super::*;
 
 #[async_trait]
@@ -118,17 +119,76 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         id: &WorkspaceId,
         caller: &crate::Caller,
         operation_id: &str,
-        _now: String,
+        now: String,
     ) -> Result<Workspace, SandboxStoreError> {
-        let state = self.lock();
-        let workspace = state
+        let mut state = self.lock();
+        let mut workspace = state
             .workspaces
             .get(id)
+            .cloned()
             .ok_or(SandboxStoreError::NotFound)?;
-        workspace
+        if workspace
             .prepare_recovery_replay(caller, operation_id)?
+            .is_some()
+        {
+            return Ok(workspace);
+        }
+        let parent = state
+            .sandboxes
+            .get(&workspace.sandbox_id)
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
-        Ok(workspace.clone())
+        let has_agents = state.agents.values().any(|agent| &agent.workspace_id == id);
+        let has_worktrees = state
+            .worktrees
+            .values()
+            .any(|tree| &tree.workspace_id == id);
+        let name_is_taken = state.workspaces.values().any(|existing| {
+            &existing.id != id
+                && existing.sandbox_id == workspace.sandbox_id
+                && existing.name == workspace.name
+                && reserves_workspace_name(existing)
+        });
+        if workspace.operation_lease().is_some() || name_is_taken {
+            return Err(SandboxStoreError::WorkspaceRecoveryConflict);
+        }
+        let previous = state.workspace_effects.get(id);
+        if workspace
+            .failed
+            .as_ref()
+            .is_some_and(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
+            && previous.is_none_or(|effect| !effect.initialization_discarded())
+        {
+            return Err(SandboxStoreError::WorkspaceRecoveryConflict);
+        }
+        if !reserves_workspace_name(&workspace)
+            && state
+                .workspaces
+                .values()
+                .filter(|existing| {
+                    existing.sandbox_id == workspace.sandbox_id && reserves_workspace_name(existing)
+                })
+                .count()
+                >= usize::from(parent.limits.max_workspaces)
+        {
+            return Err(SandboxStoreError::WorkspaceRecoveryConflict);
+        }
+        workspace.admit_prepare_recovery(
+            parent,
+            caller,
+            operation_id,
+            has_agents,
+            has_worktrees,
+            now.clone(),
+        )?;
+        let effect = WorkspaceEffectState::admitted(
+            previous,
+            &workspace,
+            MajorOpKind::CreateWorkspace,
+            workspace_timestamp_ms(&now)?,
+        )?;
+        state.workspaces.insert(id.clone(), workspace.clone());
+        state.workspace_effects.insert(id.clone(), effect);
+        Ok(workspace)
     }
 
     async fn begin_workspace_removal(
@@ -147,19 +207,24 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if current.status == WorkspaceStatus::Removed {
             return Ok(current);
         }
-        let parent = state
-            .sandboxes
-            .get(&current.sandbox_id)
-            .ok_or(SandboxStoreError::SandboxNotReady)?;
-        if parent.owner != *owner {
-            return Err(SandboxStoreError::SandboxNotReady);
-        }
-        let offline = matches!(
-            parent.status,
-            SandboxStatus::Paused | SandboxStatus::Retired
-        );
+        let parent = state.sandboxes.get(&current.sandbox_id);
+        let offline = parent.is_some_and(|sandbox| {
+            matches!(
+                sandbox.status,
+                SandboxStatus::Paused | SandboxStatus::Retired
+            )
+        });
         if current.status == WorkspaceStatus::Removing && !offline {
             return Ok(current);
+        }
+        let parent = parent.ok_or(SandboxStoreError::SandboxNotReady)?;
+        if current.status == WorkspaceStatus::Removing {
+            parent.validate().map_err(|error| {
+                SandboxStoreError::Corrupt(format!("stored Sandbox is invalid: {error}"))
+            })?;
+        }
+        if parent.owner != *owner {
+            return Err(SandboxStoreError::SandboxNotReady);
         }
         if parent.status == SandboxStatus::Pausing {
             return Err(SandboxStoreError::WorkspaceRemovalSandboxPaused);
@@ -167,17 +232,6 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if parent.lifecycle.checkpoint_capture.is_some() || parent.status == SandboxStatus::Rotating
         {
             return Err(SandboxStoreError::SandboxNotReady);
-        }
-        if state.agents.values().any(|agent| {
-            agent.workspace_id == current.id
-                && (agent.owner != current.owner || agent.sandbox_id != current.sandbox_id)
-        }) || state.worktrees.values().any(|worktree| {
-            worktree.workspace_id == current.id
-                && (worktree.owner != current.owner || worktree.sandbox_id != current.sandbox_id)
-        }) {
-            return Err(SandboxStoreError::Corrupt(
-                "workspace child lineage is inconsistent".into(),
-            ));
         }
         if current.status == WorkspaceStatus::Removing {
             return settle_offline_memory(&mut state, &current, &now);
@@ -193,8 +247,18 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             workspace_timestamp_ms(&now)?,
         )?;
         (effect.agents, effect.worktrees) = workspace_victims(&state, &next);
-        if offline && (!offline_parent(parent) || !victims_are_terminal(&state, &next, &effect)) {
-            return Err(SandboxStoreError::SandboxNotReady);
+        validate_removal_victims(&state, &next, &effect)?;
+        if offline
+            && (!offline_parent(parent)
+                || (parent.status == SandboxStatus::Paused && !can_settle_offline(&state, &effect))
+                || (parent.status == SandboxStatus::Retired
+                    && !victims_are_terminal(&state, &next, &effect)))
+        {
+            return Err(if parent.status == SandboxStatus::Paused {
+                SandboxStoreError::WorkspaceRemovalSandboxPaused
+            } else {
+                SandboxStoreError::SandboxNotReady
+            });
         }
         let mut candidate = state.clone();
         candidate.workspace_effects.insert(id.clone(), effect);
@@ -252,6 +316,6 @@ fn reserves_workspace_name(workspace: &Workspace) -> bool {
     workspace.removed_at.is_none()
         && !workspace.failed.as_ref().is_some_and(|failure| {
             workspace.status == WorkspaceStatus::Failed
-                && failure.class == "workspace_initialize_discarded"
+                && failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS
         })
 }

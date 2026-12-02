@@ -17,9 +17,10 @@ use claims::{
     authorize_memory_publication, check_memory_claim, check_memory_operation, memory_target,
     operation_expiry, workspace_effect_kind,
 };
+pub(super) use removal::record_agent_delete_witness;
 use removal::{
     finish_memory_effect, finish_memory_removal, offline_parent, settle_offline_memory,
-    victims_are_terminal, workspace_victims,
+    victims_are_terminal,
 };
 
 #[async_trait]
@@ -34,24 +35,14 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         Ok((effect.lease.clone(), effect.originating_fence))
     }
 
-    async fn workspace_removal_agents(
+    async fn advance_workspace_removal_children(
         &self,
         claimed: &Workspace,
-    ) -> Result<Vec<Agent>, SandboxStoreError> {
-        let state = self.lock();
-        let effect = check_memory_claim(&state, claimed, workspace_clock_ms()?)?;
-        let (agents, worktrees) = workspace_victims(&state, claimed);
-        if effect.lease.op_kind != MajorOpKind::RemoveWorkspace
-            || agents != effect.agents
-            || worktrees != effect.worktrees
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(effect
-            .agents
-            .iter()
-            .map(|id| state.agents[id].clone())
-            .collect())
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        at: &str,
+    ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+        removal::advance_active_removal(&mut self.lock(), claimed, parent, lease, at)
     }
 
     async fn settle_offline_workspace_work(
@@ -156,6 +147,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             .resolved_commit
             .clone()
             .ok_or(SandboxStoreError::Conflict)?;
+        next.settle_prepare_recovery(&lease.op_id, None);
         finish_memory_effect(
             &mut state,
             next,
@@ -177,17 +169,21 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
         let mut state = self.lock();
-        authorize_memory_publication(&state, claimed, parent, lease, workspace_clock_ms()?)?;
+        let mut settled_effect =
+            authorize_memory_publication(&state, claimed, parent, lease, workspace_clock_ms()?)?
+                .clone();
         if lease.op_kind != MajorOpKind::CreateWorkspace {
             return Err(SandboxStoreError::Conflict);
         }
         let failure = TypedFailure {
-            class: "workspace_initialize_discarded".into(),
+            class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
             detail: "runtime confirmed Workspace initialization was discarded".into(),
         };
-        finish_memory_effect(
+        let mut next = claimed.clone();
+        next.settle_prepare_recovery(&lease.op_id, Some(&failure));
+        let workspace = finish_memory_effect(
             &mut state,
-            claimed.clone(),
+            next,
             WorkspaceStatus::Failed,
             Some(failure.clone()),
             at,
@@ -195,7 +191,12 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
                 workspace_id: claimed.id.clone(),
                 failure,
             },
-        )
+        )?;
+        settled_effect.discarded_initialization = Some((lease.op_id.clone(), lease.op_fence));
+        state
+            .workspace_effects
+            .insert(claimed.id.clone(), settled_effect);
+        Ok(workspace)
     }
 
     async fn publish_workspace_removal(

@@ -96,7 +96,7 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
         .home
         .clone_from(&claim.sandbox.lifecycle.home);
 
-    state.agent_startup.get_mut(id).unwrap().publication = None;
+    let publication = state.agent_startup.get_mut(id).unwrap().publication.take();
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
     state.agent_startup.get_mut(id).unwrap().open = pin;
     assert_eq!(materialization(state, id), expected);
@@ -131,6 +131,27 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
     tree.branch = format!("cma/{}-{key}", tree.name);
     tree.status = WorktreeStatus::Removed;
     assert_eq!(materialization(state, id), Ok(None));
+
+    // Both branch spellings can survive a pinned Open without publication.
+    state.worktrees.get_mut(&claim.worktree.id).unwrap().branch =
+        format!("cma/{}", claim.worktree.name);
+    assert_eq!(materialization(state, id), Ok(None));
+    state.worktrees.get_mut(&claim.worktree.id).unwrap().branch = "cma/other".into();
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    state.worktrees.get_mut(&claim.worktree.id).unwrap().branch =
+        format!("cma/{}-{key}", claim.worktree.name);
+
+    let pin = state.agent_startup.get_mut(id).unwrap().open.take();
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    state.agent_startup.get_mut(id).unwrap().publication = publication;
+    assert_eq!(materialization(state, id), Ok(None));
+
+    replace_home(state, &claim.sandbox);
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    let startup = state.agent_startup.get_mut(id).unwrap();
+    startup.publication = None;
+    startup.open = pin;
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
 }
 
 fn replace_home(state: &mut State, original: &Sandbox) {

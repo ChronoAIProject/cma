@@ -258,6 +258,7 @@ async fn claim_operation(
         .projection(doc! {
             "op_lease": 1,
             "workspace_operation_claim": 1,
+            "workspace_effect_target": 1,
             "claim_time_ms": {"$toLong": "$$NOW"},
             "incumbent_matches_claim": {"$and": [
                 operation_binding_matches(),
@@ -315,7 +316,14 @@ async fn claim_operation(
             {
                 return Ok(false);
             }
-            if incumbent.owner_member == *holder {
+            let successor = if row.contains_key("workspace_effect_target") {
+                None
+            } else {
+                workspace.restart_undispatched_removal(&incumbent, holder, now)
+            };
+            if successor.is_some() {
+                successor
+            } else if incumbent.owner_member == *holder {
                 incumbent.reacquire_expired(now)
             } else {
                 incumbent.take_over(holder.clone(), now)
