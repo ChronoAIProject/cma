@@ -2,7 +2,7 @@ import { raceWithAbortSignal } from '@cma/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { useQuerySession } from '../queryIdentity';
-import { useResourceQueryClient } from '../resourceQuery';
+import { resourceScopeId, useResourceQueryClient } from '../resourceQuery';
 
 /** A read that an editor or download explicitly starts retains its own cancellation. */
 export function useAgentDetailRequest(agentId: string, viewer?: string) {
@@ -36,10 +36,12 @@ export function useAgentDetailRequest(agentId: string, viewer?: string) {
       if (current?.scope !== scope)
         throw new DOMException('Agent read is no longer active.', 'AbortError');
       signal?.throwIfAborted();
-      scope.sessionSignal?.throwIfAborted();
+      const { sessionSignal } = scope;
+      sessionSignal?.throwIfAborted();
       const queryKey = [
         scope.subject ?? scope.viewer ?? observer,
         scope.epoch,
+        resourceScopeId(sessionSignal),
         'agent-detail-request',
         scope.agentId,
         purpose,
@@ -55,7 +57,7 @@ export function useAgentDetailRequest(agentId: string, viewer?: string) {
           queryFn: async ({ signal: querySignal }) => {
             const inputs = [querySignal];
             if (signal) inputs.push(signal);
-            if (scope.sessionSignal) inputs.push(scope.sessionSignal);
+            if (sessionSignal) inputs.push(sessionSignal);
             const active = AbortSignal.any(inputs);
             response = { value: await raceWithAbortSignal(active, () => read(active)) };
             // Explicit reads can return a download or a browser control token.
@@ -66,7 +68,7 @@ export function useAgentDetailRequest(agentId: string, viewer?: string) {
           retry: false,
         });
         signal?.throwIfAborted();
-        scope.sessionSignal?.throwIfAborted();
+        sessionSignal?.throwIfAborted();
         if (lifetime.current !== current)
           throw new DOMException('Agent read is no longer active.', 'AbortError');
         if (!response) throw new Error('Agent read completed without a response.');
