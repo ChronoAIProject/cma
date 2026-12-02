@@ -1,11 +1,9 @@
 //! Fresh delivery, retirement and exact checked-snapshot fences.
 use super::{context::Context, *};
-use crate::sandbox::native_retire::RetireTarget;
 use crate::store::{
     durability::majority_collection,
     outbox_debts::{DebtWriter, OutboxDebtStore, WriterError},
-    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore},
-    sandbox_transactions::{atomic_retire::retirement_allows_removal, ApplyError},
+    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
@@ -170,17 +168,21 @@ async fn check_owner_settlement(
 ) -> Result<bool, Error> {
     let mut session = db.client().start_session().await?;
     start_transaction(&mut session).await?;
+    use super::retirement_deferral::Removal;
+
     let result = check_owner_in_session(db, &mut session, owner, context).await;
     match result {
-        Ok(true) => match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(true),
-            CommitOutcome::Retry(error)
-            | CommitOutcome::Unknown(error)
-            | CommitOutcome::Failed(error) => Err(error.into()),
-        },
+        Ok(outcome @ (Removal::Ready | Removal::Deferred)) => {
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(outcome == Removal::Ready),
+                CommitOutcome::Retry(error)
+                | CommitOutcome::Unknown(error)
+                | CommitOutcome::Failed(error) => Err(error.into()),
+            }
+        }
         refused => {
             session.abort_guarded().await?;
-            refused
+            refused.map(|_| false)
         }
     }
 }
@@ -190,7 +192,9 @@ async fn check_owner_in_session(
     session: &mut ClientSession,
     owner: &SubjectId,
     context: &Context,
-) -> Result<bool, Error> {
+) -> Result<super::retirement_deferral::Removal, Error> {
+    use super::retirement_deferral::{erasure_error, qualify, Removal};
+
     let debts = OutboxDebtStore::new(db);
     if !debts
         .settled_for_owner(session, owner)
@@ -198,18 +202,19 @@ async fn check_owner_in_session(
         .map_err(debt_error)?
         .is_closed()
     {
-        return Ok(false);
+        return Ok(Removal::Blocked);
     }
     for row in &context.sandboxes {
-        if let Some(lease) =
-            retirement_lease(row).map_err(|error| error.attribute(owner.as_str()))?
-        {
-            if !settled_retirement(db, session, owner, row, &lease).await? {
-                return Ok(false);
-            }
+        let sandbox = crate::store::sandboxes::read_sandbox(row)
+            .map_err(|_| Error::InvalidRecord("sandboxes").attribute(owner.as_str()))?;
+        let outcome = qualify(db, session, row, &sandbox)
+            .await
+            .map_err(erasure_error)?;
+        if outcome != Removal::Ready {
+            return Ok(outcome);
         }
     }
-    Ok(true)
+    Ok(Removal::Ready)
 }
 
 pub(super) fn released_owner_slot(row: &Document) -> Result<bool, Error> {
@@ -247,39 +252,6 @@ pub(super) fn retirement_lease(row: &Document) -> Result<Option<ActiveOpLease>, 
         return Err(Error::InvalidRecord("retirement lease"));
     }
     Ok(None)
-}
-
-pub(super) async fn settled_retirement(
-    db: &Database,
-    session: &mut ClientSession,
-    owner: &SubjectId,
-    row: &Document,
-    lease: &ActiveOpLease,
-) -> Result<bool, Error> {
-    if row.get_str("status").ok() != Some(SandboxStatus::Retired.as_str()) {
-        return Ok(false);
-    }
-    let invalid = |_| Error::InvalidRecord("retirement settlement").attribute(owner.as_str());
-    let sandbox = layer2_core::SandboxId(row.get_str("_id").map_err(invalid)?.to_owned());
-    let shard = row
-        .get_i64("shard_id")
-        .or_else(|_| row.get_i32("shard_id").map(i64::from));
-    if shard.ok() != Some(i64::from(layer2_core::sandbox_shard_id(sandbox.as_str()))) {
-        return Ok(false);
-    }
-    let store = MongoSandboxStore::audit_handles(db.client(), db.name());
-    let target = RetireTarget {
-        sandbox_id: &sandbox,
-        owner,
-        op_id: &lease.op_id,
-        write_fence: lease.op_fence,
-    };
-    retirement_allows_removal(&store, session, &target, None)
-        .await
-        .map_err(|error| match error {
-            ApplyError::Driver(error) => error.into(),
-            ApplyError::Domain(error) => Error::Store(format!("retirement erasure: {error}")),
-        })
 }
 
 pub(super) fn debt_error(error: WriterError) -> Error {
