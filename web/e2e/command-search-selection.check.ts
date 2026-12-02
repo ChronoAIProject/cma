@@ -63,10 +63,22 @@ for (const [width, height] of [
 
       await field.fill('');
       await expect.poll(() => options.count()).toBeGreaterThan(1);
-      await field.press('End');
-      await expect(options.last()).toHaveAttribute('aria-selected', 'true');
-      await field.press('Home');
-      await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+      await field.press('ArrowDown');
+      const active = options.nth(1);
+      await expect(active).toHaveAttribute('aria-selected', 'true');
+      const activeId = await active.getAttribute('id');
+      for (const key of ['Home', 'End']) {
+        const allowed = await field.evaluate(
+          (input, key) =>
+            input.dispatchEvent(
+              new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+            ),
+          key,
+        );
+        expect(allowed).toBe(true);
+        await expect(field).toHaveAttribute('aria-activedescendant', activeId!);
+        await expect(active).toHaveAttribute('aria-selected', 'true');
+      }
       await expect(field).toBeFocused();
       await field.press('Escape');
       await expect(opener).toBeFocused();
