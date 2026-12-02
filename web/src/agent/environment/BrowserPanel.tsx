@@ -35,27 +35,31 @@ export function BrowserPanel({
   readonly onReload: () => void;
 }) {
   const current = useBrowserObservation(client, agentId, incarnation, active, controlAccountId);
-  const [decoded, setDecoded] = useState<Frame>();
+  const [decoded, setDecoded] = useState<{ frame: Frame; scope: string }>();
   const [clock, setClock] = useState(Date.now);
   const frame = current?.frame;
+  const scope = current?.frameScope;
+  if (decoded && (!frame || decoded.scope !== scope)) setDecoded(undefined);
+  const decodedFrame = frame && decoded?.scope === scope ? decoded?.frame : undefined;
+  const displayed = decodedFrame ?? frame;
+  const replacement = decodedFrame && frame !== decodedFrame ? frame : undefined;
   useEffect(() => {
-    if (!frame) return;
+    if (!displayed) return;
     const now = Date.now();
     const timer = setTimeout(
       () => setClock(Date.now()),
-      Math.max(0, Date.parse(frame.captured_at) + 3000 - now),
+      Math.max(0, Date.parse(displayed.captured_at) + 3000 - now),
     );
     return () => clearTimeout(timer);
-  }, [frame]);
+  }, [displayed]);
   const fresh =
-    frame &&
-    decoded === frame &&
-    Date.parse(frame.captured_at) <= clock + 1000 &&
-    clock - Date.parse(frame.captured_at) < 3000;
+    decodedFrame &&
+    Date.parse(decodedFrame.captured_at) <= clock + 1000 &&
+    clock - Date.parse(decodedFrame.captured_at) < 3000;
   const live = current?.state === 'live' && fresh;
   const message = live
     ? 'Live'
-    : frame
+    : displayed && (decodedFrame || current?.state === 'disconnected')
       ? 'Last frame · Reconnecting…'
       : {
           loading: 'Loading Agent browser…',
@@ -70,20 +74,23 @@ export function BrowserPanel({
           not_enabled: 'Live screen is not enabled for this environment.',
         }[current?.state ?? 'loading'];
   const hasControl = !!(controlClient && controlAccountId && current?.contextId);
-  const picture = frame ? (
+  const picture = displayed ? (
     <figure aria-label={live ? 'Live browser page' : 'Last browser frame'}>
-      <img
-        key={frame.sequence}
-        src={`data:image/jpeg;base64,${frame.data}`}
-        alt="Agent browser page"
-        width={1280}
-        height={720}
-        onLoad={() => {
-          setClock(Date.now());
-          setDecoded(frame);
-        }}
-        onError={() => setDecoded(undefined)}
-      />
+      {(replacement ? [displayed, replacement] : [displayed]).map((image) => (
+        <img
+          key={`${scope}:${image.sequence}`}
+          src={`data:image/jpeg;base64,${image.data}`}
+          alt={image === displayed ? 'Agent browser page' : ''}
+          hidden={image !== displayed}
+          width={1280}
+          height={720}
+          onLoad={() => {
+            if (image !== frame || scope === undefined) return;
+            setClock(Date.now());
+            setDecoded({ frame: image, scope });
+          }}
+        />
+      ))}
     </figure>
   ) : null;
   return (
@@ -97,7 +104,7 @@ export function BrowserPanel({
           agentId={agentId}
           incarnation={incarnation}
           contextId={current.contextId}
-          active={!!live && active}
+          active={!!live && decodedFrame === frame && active}
           running={running}
           admissionAllowed={controlAdmission}
           observationMessage={live ? undefined : message}

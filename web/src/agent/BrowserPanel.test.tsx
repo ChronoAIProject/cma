@@ -131,7 +131,11 @@ it('keeps the live Browser observer across pending environment reads and clears 
   expect(screen.getByRole('figure', { name: 'Live browser page' })).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(4000));
   expect(environmentReads).toBe(3);
-  fireEvent.load(screen.getByAltText('Agent browser page'));
+  const replacement = screen
+    .getByRole('figure', { name: 'Last browser frame' })
+    .querySelector('img[hidden]');
+  expect(replacement).not.toBeNull();
+  fireEvent.load(replacement!);
   expect(screen.getByRole('figure', { name: 'Live browser page' })).toBeInTheDocument();
   const observers = fetch.mock.calls.flatMap(([input]) => {
     const observer = new URL(String(input)).searchParams.get('observer');
@@ -202,11 +206,22 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
   expect(screen.getByLabelText('Browser location')).toHaveTextContent('localhost:5173');
   fireEvent.load(first);
   expect(screen.getByRole('figure', { name: 'Live browser page' })).toBeInTheDocument();
+  const reconnectAnnouncements = () =>
+    within(
+      document.querySelector<HTMLElement>('[data-live-announcer] [aria-live="polite"]') ??
+        document.createElement('div'),
+    ).queryAllByText('Last frame · Reconnecting…').length;
+  const initialAnnouncements = reconnectAnnouncements();
   sequence = 2;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1000);
   });
-  fireEvent.load(screen.getByAltText('Agent browser page'));
+  const live = screen.getByRole('figure', { name: 'Live browser page' });
+  expect(within(live).getByAltText('Agent browser page')).toHaveAttribute('src', initial);
+  expect(reconnectAnnouncements()).toBe(initialAnnouncements);
+  const replacement = live.querySelector('img[hidden]');
+  expect(replacement).not.toBeNull();
+  fireEvent.load(replacement!);
   const second = screen.getByAltText('Agent browser page').getAttribute('src');
   expect(screen.getByLabelText('Browser location')).toHaveTextContent('example.com');
   expect(second).not.toBe(initial);
@@ -221,12 +236,17 @@ it('shows ordered frames, rejects delayed A, loses Live on disconnect, and resum
   });
   expect(screen.queryByRole('figure', { name: 'Live browser page' })).not.toBeInTheDocument();
   expect(browserObservation().getByText('Last frame · Reconnecting…')).toBeInTheDocument();
+  expect(reconnectAnnouncements()).toBe(initialAnnouncements + 1);
   disconnected = false;
   sequence = 3;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(9000);
   });
-  fireEvent.load(screen.getByAltText('Agent browser page'));
+  const recoveryFrame = screen
+    .getByRole('figure', { name: 'Last browser frame' })
+    .querySelector('img[hidden]');
+  expect(recoveryFrame).not.toBeNull();
+  fireEvent.load(recoveryFrame!);
   expect(screen.getByRole('figure', { name: 'Live browser page' })).toBeInTheDocument();
   expect(fetch.mock.calls.some(([input]) => String(input).includes('context_id=context'))).toBe(
     true,

@@ -88,8 +88,12 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
   const image = page.getByAltText('Agent browser page');
   await expect(image).toHaveJSProperty('naturalWidth', 1280);
   await expect(image).toHaveAttribute('src', `data:image/jpeg;base64,${images[0]}`);
+  const reconnectAnnouncements = page
+    .locator('[data-live-announcer] [aria-live="polite"]')
+    .getByText('Last frame · Reconnecting…', { exact: true });
   current = 1;
   await expect(image).toHaveAttribute('src', `data:image/jpeg;base64,${images[1]}`);
+  await expect(reconnectAnnouncements).toHaveCount(0);
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
@@ -118,6 +122,7 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
       .getByRole('region', { name: 'Browser observation' })
       .getByText('Last frame · Reconnecting…'),
   ).toBeVisible();
+  await expect(reconnectAnnouncements).toHaveCount(1);
   await page.getByRole('button', { name: 'Close computer' }).click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
     'Keep this conversation draft',
