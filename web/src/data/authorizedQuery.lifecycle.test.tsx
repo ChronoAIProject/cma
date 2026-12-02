@@ -1,6 +1,8 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useAuthorizedRead, type AuthorizedValue } from './useAuthorizedRead';
+import type { AuthorizedValue } from './authorizedTypes';
+import { useAuthorizedQueryScenario } from '../test/authorizedQueryScenario';
+import { renderHookWithQueryClient } from '../test/query';
 
 afterEach(() => vi.useRealTimers());
 
@@ -14,7 +16,7 @@ it('clears previous values synchronously when the scope changes and discards lat
       }),
   );
   const third = vi.fn(async () => ({ value: 'current scope' }));
-  const hook = renderHook(({ read }) => useAuthorizedRead(read), {
+  const hook = renderHookWithQueryClient(({ read }) => useAuthorizedQueryScenario(read), {
     initialProps: { read: first as typeof second },
   });
   await waitFor(() =>
@@ -37,7 +39,7 @@ it('drops values at their authority deadline even when the refresh ignores cance
     .fn()
     .mockResolvedValueOnce({ value: 'shared secret', revalidateAt: deadline })
     .mockImplementation(() => new Promise(() => {}));
-  const hook = renderHook(() => useAuthorizedRead(read));
+  const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await act(async () => {});
   expect(hook.result.current.state.status).toBe('ready');
   await act(() => vi.advanceTimersByTimeAsync(10_000));
@@ -57,7 +59,7 @@ it('refreshes ahead of a distinct authority deadline and withdraws the value at 
       revalidateAt: new Date(Date.now() + 5000).toISOString(),
     })
     .mockImplementation(() => new Promise(() => {}));
-  const hook = renderHook(() => useAuthorizedRead(read));
+  const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await act(async () => {});
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(read).toHaveBeenCalledTimes(2);
@@ -75,9 +77,12 @@ it('removes old rows on a failed refresh and aborts a request when disabled', as
     if (signals.length > 1) throw new Error('Access removed');
     return { value: 'old row' };
   });
-  const hook = renderHook(({ enabled }) => useAuthorizedRead(enabled ? read : undefined), {
-    initialProps: { enabled: true },
-  });
+  const hook = renderHookWithQueryClient(
+    ({ enabled }) => useAuthorizedQueryScenario(enabled ? read : undefined),
+    {
+      initialProps: { enabled: true },
+    },
+  );
   await act(async () => {});
   await act(() => vi.advanceTimersByTimeAsync(30_000));
   expect(hook.result.current.state).toEqual({ status: 'error', message: 'Access removed' });
@@ -96,7 +101,7 @@ it('keeps a current value on foreground and coalesces focus and visibility into 
           finish = resolve;
         }),
     );
-  const hook = renderHook(() => useAuthorizedRead(read));
+  const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
   expect(hook.result.current.refreshing).toBe(false);
   act(() => {
@@ -123,7 +128,7 @@ it('clears retained data and refresh status when a foreground check refuses acce
           refuse = reject;
         }),
     );
-  const hook = renderHook(() => useAuthorizedRead(read));
+  const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
   act(() => window.dispatchEvent(new Event('focus')));
   expect(hook.result.current.refreshing).toBe(true);
@@ -141,7 +146,7 @@ it('withdraws a value on foreground when its deadline passed while timers were t
       revalidateAt: new Date(Date.now() + 10_000).toISOString(),
     })
     .mockImplementation(() => new Promise(() => {}));
-  const hook = renderHook(() => useAuthorizedRead(read));
+  const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await act(async () => {});
   expect(hook.result.current.state.status).toBe('ready');
   // Move the wall clock past the deadline without running the expiration timer,
@@ -155,7 +160,7 @@ it('withdraws a value on foreground when its deadline passed while timers were t
 it('does not refresh or clear when the tab becomes hidden', async () => {
   const read = vi.fn(async () => ({ value: 'fact' }));
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  const hook = renderHook(() => useAuthorizedRead(read));
+  const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
   await waitFor(() => expect(hook.result.current.state.status).toBe('ready'));
   visibility.mockReturnValue('hidden');
   act(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -168,7 +173,7 @@ it.each(['invalid timestamp', new Date(0).toISOString()])(
   'refuses expired or invalid authority: %s',
   async (revalidateAt) => {
     const read = vi.fn(async () => ({ value: 'unavailable', revalidateAt }));
-    const hook = renderHook(() => useAuthorizedRead(read));
+    const hook = renderHookWithQueryClient(() => useAuthorizedQueryScenario(read));
     await waitFor(() => expect(hook.result.current.state.status).toBe('error'));
   },
 );
