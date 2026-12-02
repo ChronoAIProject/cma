@@ -32,6 +32,20 @@ impl Journal {
         if lease.state.phase != Phase::Pending || lease.state.body.is_some() {
             return Err(ExecutionError::Invalid);
         }
+        let bound;
+        let body = if self
+            .execution_verifiers
+            .bind_nyxbot_command(target.launch.provider.slug.as_str())
+        {
+            let mut command = body.clone();
+            command.execution_binding = Some(
+                crate::turns::execution_receipt::ExecutionCommandBinding::for_target(plan, target),
+            );
+            bound = command;
+            &bound
+        } else {
+            body
+        };
         body.validate(plan, target, &self.keys, (self.clock)())?;
         match &lease.state.binding_preparation {
             Some(preparation) => preparation.require_body_generation(body.binding_generation)?,
