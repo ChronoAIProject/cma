@@ -42,6 +42,9 @@ test('checks query-key dependencies in the data layer', async () => {
 
 test.each([
   ['react-aria-components', 'Button'],
+  ['react-aria-components/locale', 'Button'],
+  ['@react-aria/live-announcer', 'announce'],
+  ['react-hook-form', 'useForm'],
   ['zustand', 'create'],
   ['zustand/middleware', 'persist'],
   ['@tanstack/react-query', 'useQuery'],
@@ -53,7 +56,7 @@ test.each([
   );
 });
 
-test('applies the useQuery restriction outside pages and the data layer', async () => {
+test('restricts Query outside its layer and permits provider wiring only at its entry points', async () => {
   await expectDiagnostics(
     'src/routing/lintExample.ts',
     "import { useQuery as read } from '@tanstack/react-query'; export { read };",
@@ -62,8 +65,16 @@ test('applies the useQuery restriction outside pages and the data layer', async 
   await expectDiagnostics(
     'src/routing/lintExample.ts',
     "import { QueryClient } from '@tanstack/react-query'; export { QueryClient };",
+    ['no-restricted-imports'],
+  );
+  await expectDiagnostics(
+    'src/App.tsx',
+    "export { QueryClientProvider } from '@tanstack/react-query';",
     [],
   );
+  await expectDiagnostics('src/App.tsx', "export { QueryClient } from '@tanstack/react-query';", [
+    'no-restricted-imports',
+  ]);
 });
 
 test('allows each component and state library at its implementation boundary', async () => {

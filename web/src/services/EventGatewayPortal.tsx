@@ -1,5 +1,4 @@
-import { QueryIdentity } from '../data/queryIdentity';
-import { useContext, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { BotManagement, canManageBots, isBotRoute } from '../BotManagement';
 import { useCmaClient } from '../api/context';
 import { useAuth } from '../auth/context';
@@ -38,7 +37,6 @@ export function EventGatewayPortal({
 }) {
   const { state, signIn, explicitlySignedOut } = useAuth();
   const client = useCmaClient();
-  const authority = useContext(QueryIdentity);
   const consumers = isBotRoute(route);
   const [visitedChannels, setVisitedChannels] = useState(!consumers);
   const [consumerRoute, setConsumerRoute] = useState<BotRoute | undefined>(
@@ -70,9 +68,9 @@ export function EventGatewayPortal({
       </div>
       {selected === 'channels' ? (
         channels
-      ) : canManage && client.botViews ? (
+      ) : client.botViews ? (
         <GatewayConsumers
-          key={authority.epoch}
+          key={state.status === 'authenticated' ? state.user.id : ''}
           client={client.botViews}
           selected={consumerRoute?.kind === 'bot' ? consumerRoute.botId : undefined}
           onNavigate={onNavigate}

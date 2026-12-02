@@ -1,13 +1,13 @@
-import { useContext } from 'react';
 import { ApiError, type Bot } from '@cma/client';
-import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
-import { QueryIdentity, runQueryRead, type QueryAuthority } from './queryIdentity';
+import { focusManager, useQuery, useQueryClient, type QueryFunction } from '@tanstack/react-query';
 import { denied, problem, type BotClient } from '../bots/model';
+import { useLayoutEffect, useRef } from 'react';
+import { useQuerySession } from './queryIdentity';
 
 const sources = new WeakMap<BotClient, number>();
 let nextSource = 0;
 
-function botKey(viewer: string, epoch: number, client: BotClient) {
+function botKey(viewer: string, client: BotClient, epoch: number) {
   // A replacement client must revalidate even when the viewer and route are the same.
   let source = sources.get(client);
   if (source === undefined) {
@@ -28,19 +28,12 @@ const botKeys = {
 type BotRead<T> = { value: T; denial?: never } | { value?: never; denial: ApiError };
 const readDeadline = 15_000;
 
-function useBotQuery<T>(
-  authority: QueryAuthority,
-  queryKey: readonly unknown[],
-  read: (signal: AbortSignal) => Promise<T>,
-) {
-  // The scope includes the authorization epoch and the requested Bot inputs.
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps
+function useBotQuery<T>(queryKey: readonly unknown[], read: QueryFunction<T>) {
   const query = useQuery({
     queryKey,
-    enabled: authority.ready,
-    queryFn: async ({ signal }): Promise<BotRead<T>> => {
+    queryFn: async (context): Promise<BotRead<T>> => {
       try {
-        return { value: await runQueryRead(authority, signal, read) };
+        return { value: await read(context) };
       } catch (error) {
         // Replace the cached record on denial so a later outage cannot reveal it again.
         if (error instanceof ApiError && denied(error)) return { denial: error };
@@ -51,50 +44,48 @@ function useBotQuery<T>(
     refetchInterval: 5_000,
     refetchOnWindowFocus: 'always',
   });
-  const data = authority.ready ? query.data : undefined;
-  const denial = data?.denial;
-  const error = authority.ready ? (query.error ?? denial) : undefined;
+  const denial = query.data?.denial;
+  const error = query.error ?? denial;
   return {
-    value: data?.value,
+    value: query.data?.value,
     error: error === undefined ? undefined : problem(error),
-    fresh:
-      authority.ready &&
-      query.isSuccess &&
-      !query.isStale &&
-      !query.isFetching &&
-      denial === undefined,
+    fresh: query.isSuccess && !query.isStale && !query.isFetching && denial === undefined,
     denial,
     reload: () => {
-      if (authority.canRead() && focusManager.isFocused())
-        void query.refetch({ cancelRefetch: false });
+      if (focusManager.isFocused()) void query.refetch({ cancelRefetch: false });
     },
   };
 }
 
 export function useBots(viewer: string, client: BotClient, after: string | undefined) {
-  const authority = useContext(QueryIdentity);
-  return useBotQuery(
-    authority,
-    botKeys.list(botKey(viewer, authority.epoch, client), after),
-    (signal) => client.bots.list({ after, limit: 50, timeoutMs: readDeadline, signal }),
+  const { epoch } = useQuerySession();
+  return useBotQuery(botKeys.list(botKey(viewer, client, epoch), after), ({ signal }) =>
+    client.bots.list({ after, limit: 50, timeoutMs: readDeadline, signal }),
   );
 }
 
 export function useBot(viewer: string, client: BotClient, id: string) {
   const queryClient = useQueryClient();
-  const authority = useContext(QueryIdentity);
-  const scope = botKey(viewer, authority.epoch, client);
+  const { epoch, ready, signal: session } = useQuerySession();
+  const committedEpoch = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    committedEpoch.current = ready ? epoch : undefined;
+    return () => {
+      committedEpoch.current = undefined;
+    };
+  }, [epoch, ready, session]);
+  const scope = botKey(viewer, client, epoch);
   const queryKey = botKeys.detail(scope, id);
-  const current = useBotQuery(authority, queryKey, (signal) =>
+  const current = useBotQuery(queryKey, ({ signal }) =>
     client.bots.get(id, { timeoutMs: readDeadline, signal }),
   );
   return {
     ...current,
     acceptCommand: async (value: Bot, signal: AbortSignal) => {
+      if (committedEpoch.current !== epoch || session?.aborted || signal.aborted) return;
       // An observation started before the command can carry the previous state.
-      if (signal.aborted || !authority.canRead()) return;
       await queryClient.cancelQueries({ queryKey, exact: true });
-      if (signal.aborted || !authority.canRead()) return;
+      if (committedEpoch.current !== epoch || session?.aborted || signal.aborted) return;
       const observed = queryClient.getQueryData<BotRead<Bot>>(queryKey);
       if (observed?.denial === undefined)
         queryClient.setQueryData<BotRead<Bot>>(queryKey, { value }, { updatedAt: 0 });
@@ -105,10 +96,8 @@ export function useBot(viewer: string, client: BotClient, id: string) {
 }
 
 export function useBotConnections(viewer: string, client: BotClient) {
-  const authority = useContext(QueryIdentity);
-  return useBotQuery(
-    authority,
-    botKeys.connections(botKey(viewer, authority.epoch, client)),
-    (signal) => client.bots.connections({ timeoutMs: readDeadline, signal }),
+  const { epoch } = useQuerySession();
+  return useBotQuery(botKeys.connections(botKey(viewer, client, epoch)), ({ signal }) =>
+    client.bots.connections({ timeoutMs: readDeadline, signal }),
   );
 }

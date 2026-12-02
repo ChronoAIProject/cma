@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Bot } from '@cma/client';
 import type { BotClient } from '../bots/model';
 import type { AppRoute } from '../routing/routes';
@@ -10,7 +10,6 @@ import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { GatewayRecordMeta } from './GatewayRecordMeta';
-import { QueryIdentity, runQueryRead } from '../data/queryIdentity';
 
 export function GatewayConsumers({
   client,
@@ -21,24 +20,18 @@ export function GatewayConsumers({
   readonly selected?: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const authority = useContext(QueryIdentity);
-  const [storedItems, setItems] = useState<readonly Bot[]>([]);
+  const [items, setItems] = useState<readonly Bot[]>([]);
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string>();
   const [revision, setRevision] = useState(0);
-  const [storedError, setError] = useState<string>();
-  const [loading, setBusy] = useState(true);
-  const items = authority.ready ? storedItems : [];
-  const error = authority.ready ? storedError : undefined;
-  const busy = !authority.ready || loading;
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(true);
   useEffect(() => {
-    if (!authority.ready) return;
     const controller = new AbortController();
-    void runQueryRead(authority, controller.signal, (signal) =>
-      client.bots.list({ after: cursor, limit: 50, signal }),
-    )
+    void client.bots
+      .list({ after: cursor, limit: 50, signal: controller.signal })
       .then((page) => {
-        if (controller.signal.aborted || !authority.canRead()) return;
+        if (controller.signal.aborted) return;
         setItems((previous) =>
           cursor
             ? [...new Map([...previous, ...page.items].map((item) => [item.bot_id, item])).values()]
@@ -48,16 +41,15 @@ export function GatewayConsumers({
         setError(undefined);
       })
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted && authority.canRead())
+        if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : 'Consumers could not be loaded.');
       })
       .finally(() => {
-        if (!controller.signal.aborted && authority.canRead()) setBusy(false);
+        if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort();
-  }, [authority, client, cursor, revision]);
+  }, [client, cursor, revision]);
   const refresh = () => {
-    if (!authority.canRead()) return;
     setBusy(true);
     setCursor(undefined);
     setRevision((value) => value + 1);
@@ -108,7 +100,7 @@ export function GatewayConsumers({
           />
         ))}
       </div>
-      {authority.ready && next ? (
+      {next ? (
         <Button
           disabled={busy}
           onClick={() => {

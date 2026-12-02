@@ -52,7 +52,7 @@ for (const width of [390, 1440]) {
       access.getByRole('button', { name: 'Admission policy', exact: true }),
     ).toBeVisible();
     await access.getByRole('button', { name: 'Admission policy', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'Allowed senders', exact: true }).click();
+    await page.getByRole('option', { name: 'Allowed senders', exact: true }).click();
     await access.getByRole('button', { name: 'Add Allowed sender IDs', exact: true }).click();
     await access.getByLabel('Allowed sender IDs 1', { exact: true }).fill('local-sender');
     await expect(
@@ -105,7 +105,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     const writes = await setup(page, baseURL!);
     await page.getByRole('button', { name: 'Messaging platform', exact: true }).click();
-    await expect(page.getByRole('menuitemradio', { name: /slack/ })).toHaveAttribute(
+    await expect(page.getByRole('option', { name: /slack/ })).toHaveAttribute(
       'aria-disabled',
       'true',
     );
@@ -122,11 +122,11 @@ for (const width of [390, 1440]) {
         .getByRole('button', { name: 'Connection admission policy', exact: true }),
     ).toContainText('Allowed senders');
     await picker.click();
-    await expect(page.getByRole('menuitemradio', { name: /Pending Telegram bot/ })).toHaveAttribute(
+    await expect(page.getByRole('option', { name: /Pending Telegram bot/ })).toHaveAttribute(
       'aria-disabled',
       'true',
     );
-    await page.getByRole('menuitemradio', { name: 'Owned Telegram bot', exact: true }).click();
+    await page.getByRole('option', { name: 'Owned Telegram bot', exact: true }).click();
     await page
       .getByLabel('Use an existing CMA-managed Telegram connection', { exact: true })
       .uncheck();

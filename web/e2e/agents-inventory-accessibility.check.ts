@@ -128,7 +128,7 @@ for (const width of [390, 1600]) {
       const liveRegion = await status.elementHandle();
       for (const option of ['Starting', 'Ready', 'Needs attention']) {
         await filter.press('Enter');
-        await page.getByRole('menuitemradio', { name: option, exact: true }).press('Enter');
+        await page.getByRole('option', { name: option, exact: true }).press('Enter');
         await expect(filter).toHaveText(option);
         await expectVisibleFocus(filter);
         if (option === 'Starting') {

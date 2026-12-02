@@ -6,7 +6,7 @@ import { lazyRoute } from './routing/lazyRoute';
 import type { AppRoute } from './routing/routes';
 import type { CmaWebClient } from './api/client';
 import { UnavailableView } from './ConsoleViews';
-import { QueryIdentity } from './data/queryIdentity';
+import { QueryIdentityReady } from './data/queryIdentity';
 
 export function canManageBots(user: User, client: CmaWebClient): boolean {
   return (
@@ -32,7 +32,7 @@ export function BotManagement({
   const client = useCmaClient();
   const profiles = useCreationClient();
   const profileViews = useProfileViewsClient();
-  const { epoch } = useContext(QueryIdentity);
+  const identityReady = useContext(QueryIdentityReady);
   const [scope, setScope] = useState({ client, viewer: user.id, generation: 0 });
   if (scope.client !== client || scope.viewer !== user.id)
     setScope({ client, viewer: user.id, generation: scope.generation + 1 });
@@ -52,10 +52,11 @@ export function BotManagement({
       Loading Bots
     </section>
   );
+  if (!identityReady) return loading;
   return (
     <Suspense fallback={loading}>
       <BotPage
-        key={JSON.stringify([epoch, scope.generation])}
+        key={scope.generation}
         client={client.botViews}
         viewer={user.id}
         viewerLabel={user.email ?? user.displayName ?? user.handle}

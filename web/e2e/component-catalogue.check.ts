@@ -41,7 +41,12 @@ for (const width of [390, 1600]) {
       await expect(action.getByRole('alert')).toHaveText('Could not save sample');
 
       const menu = page.getByRole('button', { name: 'Open menu', exact: true });
-      await menu.press('Enter');
+      await menu.evaluate((button) =>
+        button.scrollIntoView({ block: 'center', behavior: 'instant' }),
+      );
+      await menu.focus();
+      await expect(menu).toBeFocused();
+      await page.keyboard.press('Enter');
       const choices = page.getByRole('menu', { name: 'Example menu', exact: true });
       await expect(choices).toBeVisible();
       await expect(choices.getByRole('menuitemradio', { name: /Publish/ })).toHaveAttribute(

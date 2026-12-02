@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { CreateBot } from '@cma/client';
@@ -10,7 +10,6 @@ import { Input } from '../ui/Input';
 import { Picker } from '../ui/Picker';
 import { admissionFor, definiteRefusal, problem, type BotClient } from './model';
 import { BotPolicy, type PolicyDraft } from './BotPolicy';
-import { QueryIdentity } from '../data/queryIdentity';
 import { useBotConnections } from '../data/bots';
 import { useProfileViewsClient } from '../api/context';
 import { ServicePicker } from '../profiles/pickers/ServicePicker';
@@ -79,7 +78,6 @@ export function BotCreate({
   const [connectionTarget, setConnectionTarget] = useState<ConnectionTarget>();
   const active = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
-  const authority = useContext(QueryIdentity);
   const choices = useBotConnections(viewer, client);
   const selected = choices.value?.find((connection) => connection.connection_ref === botId);
   const historicalRevision =
@@ -100,13 +98,7 @@ export function BotCreate({
     heading.current?.focus();
   }, [step]);
   const submit = async () => {
-    if (
-      !authority.canRead() ||
-      active.current ||
-      busy ||
-      (intent === undefined && !ready.every(Boolean))
-    )
-      return;
+    if (busy || (intent === undefined && !ready.every(Boolean))) return;
     const command =
       intent ??
       (admission === undefined || selected === undefined
@@ -142,16 +134,15 @@ export function BotCreate({
         idempotencyKey: command.key,
         signal: request.signal,
       });
-      if (request.signal.aborted || !authority.canRead()) return;
+      if (request.signal.aborted) return;
       if (retain(undefined) === false) return;
       onNavigate({ kind: 'bot', botId: bot.bot_id });
     } catch (error) {
-      if (request.signal.aborted || !authority.canRead()) return;
+      if (request.signal.aborted) return;
       setFailure(problem(error));
       setConnectionTarget(connectionTargetFrom(error));
       if (definiteRefusal(error)) retain(undefined);
     } finally {
-      if (active.current === request) active.current = undefined;
       if (!request.signal.aborted) setBusy(false);
     }
   };
@@ -402,9 +393,7 @@ export function BotCreate({
             ) : (
               <Button
                 variant="primary"
-                disabled={
-                  !authority.ready || busy || (intent === undefined && !ready.every(Boolean))
-                }
+                disabled={busy || (intent === undefined && !ready.every(Boolean))}
                 onClick={() => void submit()}
               >
                 {busy

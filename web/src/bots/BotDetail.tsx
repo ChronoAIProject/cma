@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Bot } from '@cma/client';
@@ -10,7 +10,6 @@ import { RiskConfirmation } from '../ui/RiskConfirmation';
 import { SkeletonRows } from '../ui/Skeleton';
 import { BotStatus, BotTestResult } from './BotStatus';
 import { definiteRefusal, problem, stateLabels, stateTones, type BotClient } from './model';
-import { QueryIdentity } from '../data/queryIdentity';
 import { useBot } from '../data/bots';
 
 type Action = 'test' | 'disable' | 'enable' | 'rotateKeys' | 'delete';
@@ -32,7 +31,6 @@ export function BotDetail({
   const [deletionAttempted, setDeletionAttempted] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
-  const authority = useContext(QueryIdentity);
   const current = useBot(viewer, client, id);
   const deleted = deletionAttempted && current.denial?.status === 404;
   const bot = deleted ? null : current.value;
@@ -54,7 +52,7 @@ export function BotDetail({
   const unconfirmed = uncertain !== undefined && !confirmed;
   const available = current.fresh && settled && busy === undefined && !unconfirmed;
   const run = async (action: Action) => {
-    if (!authority.canRead() || request.current || !available || bot == null) return;
+    if (!available || bot == null) return;
     const active = new AbortController();
     request.current = active;
     setBusy(action);
@@ -67,17 +65,16 @@ export function BotDetail({
         action === 'test'
           ? { ...bot, last_test: await client.bots.test(id, options) }
           : await client.bots[action](id, options);
-      if (active.signal.aborted || !authority.canRead()) return;
+      if (active.signal.aborted) return;
       await current.acceptCommand(result, active.signal);
-      if (active.signal.aborted || !authority.canRead()) return;
+      if (active.signal.aborted) return;
       setConfirm(undefined);
     } catch (error) {
-      if (active.signal.aborted || !authority.canRead()) return;
+      if (active.signal.aborted) return;
       setFailure(problem(error));
       if (!definiteRefusal(error)) setUncertain({ action, before: bot });
       else if (action === 'delete') setDeletionAttempted(false);
     } finally {
-      if (request.current === active) request.current = undefined;
       if (!active.signal.aborted) setBusy(undefined);
     }
   };
