@@ -54,6 +54,7 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
                     Some("Run after Ready"),
                 )
                 .await;
+            assert!(agent.work.resolved_skills.is_none());
             let lease = fixture.lease(&agent.id).await;
             assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
             (agent, lease)
@@ -101,7 +102,11 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
             assert_eq!(held.status, initial.status);
             assert_eq!(held.work.receipts, initial.work.receipts);
             assert_eq!(held.work.cleanup_debt, initial.work.cleanup_debt);
-            assert_eq!(held.work.resolved_skills, initial.work.resolved_skills);
+            if kind == MajorOpKind::StartAgent {
+                assert_eq!(held.work.resolved_skills.as_deref(), Some([].as_slice()));
+            } else {
+                assert_eq!(held.work.resolved_skills, initial.work.resolved_skills);
+            }
             assert_eq!(held.failure, initial.failure);
             assert_eq!(held.requested_stop_reason, initial.requested_stop_reason);
             assert_eq!(held.stopped_at, initial.stopped_at);
@@ -167,7 +172,7 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
                 );
                 assert_eq!(
                     retry.get_str("failure_class").unwrap(),
-                    "agent_cleanup_receiver_unavailable"
+                    AGENT_RUNTIME_STARTUP_HOLD
                 );
                 assert_eq!(
                     retry.get_binary_generic("tail_digest").unwrap(),
@@ -197,7 +202,9 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
                     initial_calls + delays.len()
                 );
                 assert_eq!(receiver.count(ReceiverEffect::Purge), purges + 1);
-                assert_eq!(h.stored(&held.id).await.status, AgentStatus::Failed);
+                let failed = h.stored(&held.id).await;
+                assert_eq!(failed.status, AgentStatus::Failed);
+                assert_eq!(failed.work.resolved_skills, held.work.resolved_skills);
                 assert!(h.backend.prompt_acceptances().is_empty());
                 assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
                 assert_eq!(
