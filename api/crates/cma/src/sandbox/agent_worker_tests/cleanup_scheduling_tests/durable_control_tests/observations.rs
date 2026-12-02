@@ -172,7 +172,10 @@ async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
         retry.get("tail_digest"),
         Some(&Bson::Binary(expected_digest))
     );
-    assert_eq!(next.conversation.last_seq, stopping.conversation.last_seq);
+    assert_eq!(
+        next.conversation.last_seq,
+        stopping.conversation.last_seq + 1
+    );
     assert_eq!(
         harness
             .store
@@ -180,6 +183,29 @@ async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
             .await
             .unwrap(),
         Some(tail)
+    );
+    let marker = harness
+        .store
+        .agent_log_entry(&agent.id, next.conversation.last_seq)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(&marker.kind, AgentLogKind::ControlOperationFailed {
+        op_kind, op_id, originating_fence, failure,
+    } if *op_kind == retry_lease.op_kind && op_id == &retry_lease.op_id
+        && *originating_fence == retry_lease.originating_fence()
+        && failure.class == "agent_cleanup_unavailable")
+    );
+    assert_eq!(
+        retry.get_i64("published_tail_seq").unwrap(),
+        i64::try_from(marker.seq).unwrap()
+    );
+    assert_eq!(
+        retry.get("published_tail_digest"),
+        Some(&Bson::Binary(
+            MongoSandboxStore::agent_control_retry_tail_digest(&marker).unwrap()
+        ))
     );
     assert!(!row.contains_key("owner_stop_acknowledgement"));
     fixture.database.drop().await.unwrap();
