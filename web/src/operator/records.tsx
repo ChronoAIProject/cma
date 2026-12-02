@@ -16,7 +16,13 @@ export interface RecordPage<T> {
 
 export function useRecords<Page extends RecordPage<unknown>>(
   load: (cursor: string | undefined, signal: AbortSignal) => Promise<Page>,
-  { retainOnError = true }: { readonly retainOnError?: boolean } = {},
+  {
+    retainOnError = true,
+    describeFailure = operatorFailure,
+  }: {
+    readonly retainOnError?: boolean;
+    readonly describeFailure?: (error: unknown) => OperatorFailure;
+  } = {},
 ) {
   const [pages, setPages] = useState<readonly { cursor: string | undefined; offset: number }[]>([
     { cursor: undefined, offset: 0 },
@@ -40,13 +46,13 @@ export function useRecords<Page extends RecordPage<unknown>>(
         if (!controller.signal.aborted)
           setState((previous) => ({
             ...(retainOnError ? previous : {}),
-            error: operatorFailure(error),
+            error: describeFailure(error),
             loading: false,
           }));
       },
     );
     return () => controller.abort();
-  }, [load, cursor, reload, retainOnError]);
+  }, [load, cursor, reload, retainOnError, describeFailure]);
   const refresh = () => {
     setState((previous) => ({ ...previous, error: undefined, loading: true }));
     setReload((value) => value + 1);
@@ -122,12 +128,11 @@ export function RecordControls({
         ref={refreshRef}
         size="sm"
         aria-disabled={loading || undefined}
-        tabIndex={loading ? -1 : undefined}
-        aria-label="Refresh records"
-        title="Refresh records"
         icon={<IconRefreshOutline16 />}
         onClick={loading ? undefined : refresh}
-      />
+      >
+        Refresh records
+      </Button>
       <PageButton
         label="Previous page"
         icon={<IconChevronLeftOutline14 />}

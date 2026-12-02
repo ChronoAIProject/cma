@@ -103,6 +103,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("agent_access_tools", Linked(Agents, &["agent_id"]) => true),
     entry!("agent_access_requests", Linked(Sandboxes, &["record.requester.sandbox_id"]) => true),
     entry!("agent_log", Linked(Agents, &["agent_id"]) => true),
+    entry!(crate::store::legacy_answer::COLLECTION, Owner(&["owner"]) => true),
     entry!("agent_log_heads", Linked(Agents, &["_id"]) => true),
     entry!("agent_log_segments", Linked(Agents, &["agent_id"]) => true),
     entry!("agent_log_publications", Linked(Agents, &["agent_id"]) => true),

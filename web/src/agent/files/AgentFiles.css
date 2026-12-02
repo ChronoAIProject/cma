@@ -353,3 +353,10 @@
     min-height: 44px;
   }
 }
+
+.agent-files__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}

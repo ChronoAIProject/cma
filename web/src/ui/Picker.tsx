@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { Button, type ButtonSize } from './Button';
 import { Menu, type MenuEntry } from './Menu';
 import { IconChevronDownOutline14 } from './icons';
@@ -25,10 +25,12 @@ export interface PickerOption<Value extends string> {
 
 interface PickerProps<Value extends string> {
   readonly searchable?: boolean;
+  readonly anchorRef?: Ref<HTMLButtonElement>;
   /** Names the control for a screen reader, and never drawn by it. */
   readonly label: string;
   readonly value: Value;
   readonly options: readonly PickerOption<Value>[];
+  readonly unknownValueLabel?: string;
   readonly onChange: (value: Value) => void;
   readonly disabled?: boolean;
   /** Holds a minimum width so a filter's row does not resize as it changes. */
@@ -52,6 +54,7 @@ export function Picker<Value extends string>({
   label,
   value,
   options,
+  unknownValueLabel,
   onChange,
   disabled = false,
   filter = false,
@@ -61,6 +64,7 @@ export function Picker<Value extends string>({
   placement,
   size,
   searchable,
+  anchorRef,
 }: PickerProps<Value>) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -113,8 +117,9 @@ export function Picker<Value extends string>({
       }}
       anchor={
         <Button
+          ref={anchorRef}
           size={size}
-          title={`${label}: ${chosen?.label ?? value}`}
+          title={`${label}: ${chosen?.label ?? unknownValueLabel ?? value}`}
           id={id}
           variant="outline"
           placement="picker__anchor"
@@ -128,7 +133,7 @@ export function Picker<Value extends string>({
             setOpen((was) => !was);
           }}
         >
-          <span className="picker__value">{chosen?.label ?? ''}</span>
+          <span className="picker__value">{chosen?.label ?? unknownValueLabel ?? ''}</span>
           <IconChevronDownOutline14 className="picker__caret" />
         </Button>
       }
