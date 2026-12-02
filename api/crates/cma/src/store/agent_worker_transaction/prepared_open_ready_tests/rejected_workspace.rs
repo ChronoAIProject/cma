@@ -4,10 +4,10 @@ mod markers;
 mod trigger;
 
 pub(super) async fn assert_foreign_workspace_settles_startup() {
-    assert_settlement(false).await;
-    assert_settlement(true).await;
-    trigger::assert_trigger_settlement().await;
-    markers::assert_marked_parent_does_not_hide_healthy_startup().await;
+    Box::pin(assert_settlement(false)).await;
+    Box::pin(assert_settlement(true)).await;
+    Box::pin(trigger::assert_trigger_settlement()).await;
+    Box::pin(markers::assert_marked_parent_does_not_hide_healthy_startup()).await;
 }
 
 async fn assert_settlement(onboarding: bool) {
@@ -183,6 +183,7 @@ async fn assert_settlement(onboarding: bool) {
     assert_eq!(command.status, AgentResponseStatus::Failed);
     assert_eq!(command.receipt, original.receipt);
     assert!(command.work.dispatch.is_none());
+    assert_eq!(command.work.failure.as_ref().unwrap().at, failed.updated_at);
     assert_failure_fence(&reopened, &command_id, lease.op_fence).await;
     assert!(budget_settled(&reopened, &budget_id).await);
     let logs = reopened

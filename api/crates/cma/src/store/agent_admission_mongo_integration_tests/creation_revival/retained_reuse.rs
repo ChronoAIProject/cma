@@ -12,8 +12,8 @@ use mongodb::bson::RawDocumentBuf;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn paused_profile_reuse_reconciles_the_child_revive_lease() {
-    assert_retained_reuse("missing_reuse_lease", None).await;
-    assert_retained_reuse("null_reuse_lease", Some(Bson::Null)).await;
+    Box::pin(assert_retained_reuse("missing_reuse_lease", None)).await;
+    Box::pin(assert_retained_reuse("null_reuse_lease", Some(Bson::Null))).await;
 }
 
 async fn assert_retained_reuse(suffix: &str, predecessor_lease: Option<Bson>) {

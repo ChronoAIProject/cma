@@ -94,9 +94,12 @@ impl Rejection<'_> {
         if first.receipt.is_some() && !first.pending {
             return Ok(false);
         }
-        let at = mongodb::bson::DateTime::from_millis(now_ms)
-            .try_to_rfc3339_string()
-            .map_err(invalid)?;
+        let elapsed = std::time::Duration::from_millis(u64::try_from(now_ms).map_err(invalid)?);
+        let at = layer2_core::rfc3339_at(
+            std::time::UNIX_EPOCH
+                .checked_add(elapsed)
+                .ok_or_else(|| invalid("invalid Agent startup rejection timestamp"))?,
+        );
         let (next, logs) = agent
             .reject_startup_workspace(lease, &at)
             .map_err(invalid)?;

@@ -113,8 +113,8 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
-    super::startup::assert_pause_fences_startup().await;
-    super::rejected_workspace::assert_foreign_workspace_settles_startup().await;
+    Box::pin(super::startup::assert_pause_fences_startup()).await;
+    Box::pin(super::rejected_workspace::assert_foreign_workspace_settles_startup()).await;
 }
 
 #[tokio::test]
