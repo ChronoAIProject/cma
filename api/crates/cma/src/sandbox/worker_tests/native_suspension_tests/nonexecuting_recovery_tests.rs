@@ -431,6 +431,30 @@ async fn changed_or_running_container_after_receipt_never_authorizes_suspension(
             f.store.get_workspace(&workspace.id).await.unwrap().unwrap(),
             workspace
         );
+        let permit_version = || async {
+            let row = f
+                .database()
+                .collection::<mongodb::bson::Document>("sandboxes")
+                .find_one(mongodb::bson::doc! {"_id": admitted.id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            row.get_document("op_image_update_suspend_original")
+                .unwrap()
+                .get_document("transition")
+                .unwrap()
+                .get_str("resource_version")
+                .unwrap()
+                .to_owned()
+        };
+        let refused_version = permit_version().await;
+        let observed_version = f
+            .provider
+            .backend
+            .proof_revision
+            .load(Ordering::SeqCst)
+            .to_string();
+        assert_eq!(refused_version == observed_version, running);
         // A later safe observation may refresh the stopped witness, but retains
         // the original admitted runtime/request/home and generation floor.
         f.provider
@@ -438,6 +462,17 @@ async fn changed_or_running_container_after_receipt_never_authorizes_suspension(
             .nonexecuting
             .store(true, Ordering::SeqCst);
         let restored = f.drive(&admitted.id, SandboxStatus::Active, TARGET).await;
+        assert_eq!(permit_version().await, observed_version);
+        assert_eq!(
+            f.provider
+                .backend
+                .calls
+                .snapshot()
+                .iter()
+                .filter(|call| call.as_str() == "suspend")
+                .count(),
+            1
+        );
         assert_eq!(restored.lifecycle.home, admitted.lifecycle.home);
         assert_eq!(
             restored.runtime.as_ref().unwrap().provision_generation,
