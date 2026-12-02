@@ -6,6 +6,7 @@ use crate::sandbox::worker::credential_rotation::{
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+#[cfg(test)]
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::ServiceId;
@@ -49,6 +50,7 @@ pub(crate) struct CredentialIssuance {
     pub state: IssuanceState,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum IssuanceObservation {
     MetadataOnly { matches: usize },
@@ -56,10 +58,8 @@ pub(crate) enum IssuanceObservation {
 }
 
 enum IssuanceGrant<'a> {
-    Legacy {
-        holder: &'a str,
-        fence: u64,
-    },
+    #[cfg(test)]
+    Legacy { holder: &'a str, fence: u64 },
     Admitted {
         custody: &'a MongoSandboxCredentialStore,
         fence: CredentialIssuanceFence<'a>,
@@ -67,6 +67,7 @@ enum IssuanceGrant<'a> {
 }
 
 impl ManagedSandboxCredentials {
+    #[cfg(test)]
     pub(super) async fn issue_protected(
         &self,
         sandbox: &Sandbox,
@@ -181,6 +182,7 @@ impl ManagedSandboxCredentials {
         grant: IssuanceGrant<'_>,
     ) -> Result<CredentialMaterial, CredentialError> {
         let (keys, holder, fence, custody) = match &grant {
+            #[cfg(test)]
             IssuanceGrant::Legacy { holder, fence } => (
                 sandbox
                     .operation_lease()
@@ -233,6 +235,7 @@ impl ManagedSandboxCredentials {
             }
             if intent.state == IssuanceState::Unknown {
                 match &grant {
+                    #[cfg(test)]
                     IssuanceGrant::Legacy { .. } => {
                         return self.observe_unknown(sandbox, intent, now).await;
                     }
@@ -287,6 +290,7 @@ impl ManagedSandboxCredentials {
         let services = sandbox.credential.effective_reaches();
         let admitted_fingerprint = match grant {
             IssuanceGrant::Admitted { .. } => Some(fingerprint::admitted(&services)?),
+            #[cfg(test)]
             IssuanceGrant::Legacy { .. } => None,
         };
         let selection = sandbox.credential.selected_connection();
@@ -410,6 +414,7 @@ impl ManagedSandboxCredentials {
             state: IssuanceState::Unknown,
         };
         let reserved = match &grant {
+            #[cfg(test)]
             IssuanceGrant::Legacy { .. } => self.custody.begin_issuance(sandbox, &intent).await,
             IssuanceGrant::Admitted { custody, fence } => {
                 custody
@@ -445,6 +450,7 @@ impl ManagedSandboxCredentials {
             value: minted.value,
         };
         let accepted = match &grant {
+            #[cfg(test)]
             IssuanceGrant::Legacy { .. } => self
                 .custody
                 .accept_issuance(sandbox, &intent, &material)
@@ -463,4 +469,5 @@ impl ManagedSandboxCredentials {
 
 mod create;
 mod fingerprint;
+#[cfg(test)]
 mod observation;
