@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
-import { createClient, ValidationError } from '../index.js';
+import { createClient, ProtocolError, TransportError, ValidationError } from '../index.js';
 import { agentId, completed, request, responseId, sse } from './responses-v2-fixtures.js';
 
 const alias = `/api/v2/agents/${agentId}/responses`;
@@ -64,6 +64,56 @@ it.each([
   expect(new Headers(init?.headers).get('X-Request-Id')).toBe('request-original');
   expect(onReceipt).toHaveBeenCalledExactlyOnceWith({ responseId, commandId: 'cmd_opaque' });
 });
+
+it.each([
+  ['connection lost', TransportError],
+  ['incomplete receipt', ProtocolError],
+] as const)(
+  'preserves an unknown submission after credential rotation and %s',
+  async (failure, error) => {
+    const dispatched = deferred<void>();
+    const disconnect = deferred<void>();
+    const credential = vi.fn(async () => 'original');
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(sse());
+    fetch.mockImplementationOnce(async () => {
+      dispatched.resolve();
+      await disconnect.promise;
+      if (failure === 'connection lost') throw new TypeError('connection lost before headers');
+      return sse(undefined, { 'x-cma-command-id': '' });
+    });
+    const { responsesV2 } = createClient({ fetch, credential });
+    const body = { ...request, input: String(request.input) };
+    const original = JSON.stringify(body);
+    const options = {
+      idempotencyKey: 'original-intent',
+      onReceipt: vi.fn(),
+      onEvent: vi.fn(),
+      onRecovery: vi.fn(),
+    };
+
+    const submission = responsesV2.createForAgent(agentId, body, options);
+    const outcome = expect(submission).rejects.toBeInstanceOf(error);
+    await dispatched.promise;
+    credential.mockResolvedValue('replacement');
+    body.input = 'Changed after dispatch';
+    options.idempotencyKey = 'replacement-intent';
+    disconnect.resolve();
+
+    await outcome;
+    expect(credential).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledOnce();
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(String(url)).toBe(alias);
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBe(original);
+    const headers = new Headers(init?.headers);
+    expect(headers.get('Authorization')).toBe('Bearer original');
+    expect(headers.get('Idempotency-Key')).toBe('original-intent');
+    expect(options.onReceipt).not.toHaveBeenCalled();
+    expect(options.onEvent).not.toHaveBeenCalled();
+    expect(options.onRecovery).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   ['an unsupported undefined field', { ...request, future_field: undefined }, /unsupported/],

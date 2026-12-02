@@ -4,6 +4,8 @@ import type { TriggerDocument, TriggerPlacement } from '@cma/client';
 import type { CommandOptions } from '../api/client';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { FormField } from '../ui/forms/FormField';
+import { fieldState } from '../ui/forms/fieldBinding';
 import { InlineConfirm } from '../ui/InlineConfirm';
 import { IconPlusOutline16, IconTrashOutline16 } from '../ui/icons';
 import type { TriggerPublisherClient } from './client';
@@ -122,39 +124,44 @@ export function Placements({
       </ul>
       {sources.length === 0 ? <p>No source URLs</p> : null}
       <div className="trigger-field-pair">
-        <div className="trigger-field">
-          <label htmlFor="placement-label">Source label</label>
-          <Input
-            id="placement-label"
-            ref={labelInput}
-            value={sourceDraft.label}
-            disabled={locked}
-            aria-invalid={sourceError?.field === 'label' || undefined}
-            aria-describedby={sourceError?.field === 'label' ? 'placement-error' : undefined}
-            onChange={(event) => onEdit({ ...sourceDraft, label: event.target.value })}
-          />
-        </div>
-        <div className="trigger-field">
-          <label htmlFor="placement-source">Source URL</label>
-          <Input
-            id="placement-source"
-            ref={urlInput}
-            inputMode="url"
-            value={sourceDraft.source_url}
-            disabled={locked}
-            aria-invalid={sourceError?.field === 'source_url' || undefined}
-            aria-describedby={sourceError?.field === 'source_url' ? 'placement-error' : undefined}
-            onChange={(event) => onEdit({ ...sourceDraft, source_url: event.target.value })}
-          />
-        </div>
+        {(
+          [
+            ['label', 'placement-label', 'Source label', labelInput, undefined],
+            ['source_url', 'placement-source', 'Source URL', urlInput, 'url'],
+          ] as const
+        ).map(([field, id, label, input, inputMode]) => {
+          const value = sourceDraft[field];
+          return (
+            <FormField
+              key={field}
+              id={id}
+              label={label}
+              className="trigger-field"
+              errorClassName="trigger-error"
+              announceError
+              revision={value}
+              state={fieldState(
+                value,
+                sourceError?.field === field ? sourceError.message : undefined,
+              )}
+            >
+              {(binding) => (
+                <Input
+                  {...binding}
+                  ref={(node) => {
+                    binding.ref(node);
+                    input.current = node;
+                  }}
+                  inputMode={inputMode}
+                  value={value}
+                  disabled={locked}
+                  onChange={(event) => onEdit({ ...sourceDraft, [field]: event.target.value })}
+                />
+              )}
+            </FormField>
+          );
+        })}
       </div>
-      <Presence>
-        {sourceError === undefined ? null : (
-          <p id="placement-error" role="alert" className="trigger-error">
-            {sourceError.message}
-          </p>
-        )}
-      </Presence>
       <Button icon={<IconPlusOutline16 />} disabled={locked || sources.length >= 32} onClick={add}>
         Add source URL
       </Button>

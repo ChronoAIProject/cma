@@ -2,6 +2,7 @@ import { useState, type Ref } from 'react';
 import { Button, type ButtonSize } from './Button';
 import { Menu, type MenuEntry } from './Menu';
 import { IconChevronDownOutline14 } from './icons';
+import type { FieldBinding } from './forms/FormField';
 import './Picker.css';
 
 /**
@@ -39,6 +40,7 @@ interface PickerProps<Value extends string> {
   readonly id?: string;
   readonly describedBy?: string;
   readonly invalid?: boolean;
+  readonly field?: Pick<FieldBinding, 'id' | 'aria-invalid' | 'aria-describedby'>;
   /**
    * A class for placing this picker in its row.
    *
@@ -61,6 +63,7 @@ export function Picker<Value extends string>({
   id,
   describedBy,
   invalid,
+  field,
   placement,
   size,
   searchable,
@@ -120,14 +123,14 @@ export function Picker<Value extends string>({
           ref={anchorRef}
           size={size}
           title={`${label}: ${chosen?.label ?? unknownValueLabel ?? value}`}
-          id={id}
+          id={field ? field.id : id}
           variant="outline"
           placement="picker__anchor"
           aria-haspopup="menu"
           aria-expanded={open}
           aria-label={label}
-          aria-describedby={describedBy}
-          aria-invalid={invalid || undefined}
+          aria-describedby={field ? field['aria-describedby'] : describedBy}
+          aria-invalid={field ? field['aria-invalid'] : invalid || undefined}
           disabled={disabled}
           onClick={() => {
             setOpen((was) => !was);
