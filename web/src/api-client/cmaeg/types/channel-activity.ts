@@ -1,7 +1,7 @@
 import {
   array,
   boolean,
-  enumeration,
+  enumerationOrUnknown,
   integer,
   nullable,
   object,
@@ -17,7 +17,7 @@ import {
   SourceKindSchema,
 } from './activities.js';
 
-export const ConsumerStateSchema = enumeration(
+export const ConsumerStateSchema = enumerationOrUnknown(
   'received',
   'queued',
   'dispatching',
@@ -26,7 +26,6 @@ export const ConsumerStateSchema = enumeration(
   'completed',
   'refused',
   'failed',
-  'unknown',
 );
 export type ConsumerState = Output<typeof ConsumerStateSchema>;
 

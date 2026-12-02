@@ -179,14 +179,49 @@ it('shows the recorded refusal reason without claiming a chat reply', () => {
   act(() => Feed.instances[0]!.snapshot(page));
   expandDetails();
   expect(screen.getByText('Refusal reason')).toBeVisible();
-  expect(screen.getByText('event_expired_before_start')).toBeVisible();
+  expect(
+    within(screen.getByText('Response details').parentElement!).getByText(
+      'The event expired before the Agent started.',
+    ),
+  ).toBeVisible();
   expect(screen.getByText('Last admission refusal')).toBeVisible();
-  expect(screen.getByText('verified_sender_context_unavailable')).toBeVisible();
+  expect(screen.getByText('The sender could not be verified for this request.')).toBeVisible();
   expect(screen.getByText('No recipient delivery receipt recorded.')).toBeVisible();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   Feed.instances = [];
+});
+it('keeps known receipts and accepts another snapshot after a future consumer state', () => {
+  vi.stubGlobal('EventSource', Feed);
+  render(<ChannelActivity owner="owner" channelId="channel" active />);
+  const feed = Feed.instances[0]!;
+  const page = snapshot('produced');
+  act(() => feed.snapshot(page));
+  const event = page.items[0]!;
+  const known = event.consumers[0]!;
+  act(() =>
+    feed.snapshot({
+      ...page,
+      items: [
+        {
+          ...event,
+          consumers: [
+            known,
+            { ...known, consumer_id: 'second', state: 'future_consumer_state', produced_at: null },
+          ],
+        },
+      ],
+    }),
+  );
+  expect(feed.closed).toBe(false);
+  expect(screen.getByText('Agent response produced')).toBeVisible();
+  expect(screen.getByText('Outcome unknown')).toBeVisible();
+  expect(screen.queryByText(/future_consumer_state/)).not.toBeInTheDocument();
+  act(() => feed.snapshot(snapshot()));
+  expect(screen.getByText('Queued')).toBeVisible();
+  expect(screen.queryByText('Outcome unknown')).not.toBeInTheDocument();
+  expect(Feed.instances).toHaveLength(1);
 });
 it('shows the initial and pushed snapshots without refresh and never calls queued work delivered', async () => {
   vi.stubGlobal('EventSource', Feed);

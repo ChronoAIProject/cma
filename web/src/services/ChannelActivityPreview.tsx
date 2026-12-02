@@ -6,8 +6,7 @@ import {
   activityStateLabels,
 } from './ChannelActivityStatus';
 import type { ChannelActivityFeed } from './useChannelActivity';
-import { activityActor, activityLabel } from './channelActivityLabels';
-import { partitionRefusal } from './partitionRecovery';
+import { activityActor, activityLabel, activityRefusal } from './channelActivityLabels';
 import './ChannelActivity.css';
 
 export function ChannelActivityPreview({ feed }: { readonly feed: ChannelActivityFeed }) {
@@ -37,12 +36,12 @@ export function ChannelActivityPreview({ feed }: { readonly feed: ChannelActivit
                   {event.consumers.map((consumer) => {
                     const refusal =
                       consumer.state === 'refused'
-                        ? partitionRefusal(consumer.refusal_code)
+                        ? activityRefusal(consumer.refusal_code)
                         : undefined;
                     return (
                       <li key={consumer.consumer_id}>
                         {consumer.display_name ?? consumer.consumer_id} ·{' '}
-                        {activityStateLabels[consumer.state] ?? consumer.state}
+                        {activityStateLabels[consumer.state]}
                         {refusal ? <div>{refusal}</div> : null}
                       </li>
                     );
