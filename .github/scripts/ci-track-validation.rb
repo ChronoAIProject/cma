@@ -8,6 +8,7 @@ require_relative 'ci-track-build-validation'
 require_relative 'ci-track-mongo-harness'
 require_relative 'ci-track-pr-validation'
 require_relative 'ci-track-pr-image-validation'
+require_relative 'known-failure-ci-contract'
 
 def require_check(value, message)
   raise message unless value
@@ -69,29 +70,6 @@ def check_merge_group_artifacts(documents)
     'queue entries may restore, never save, the develop API Cargo archive')
 end
 
-def check_staging_image_adoption(documents)
-  develop = "vars.CMA_STAGING_RELEASE_ARCHIVE_HANDOFF == 'true' && github.event_name == 'push' && " \
-    "github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma' && "
-  inputs = {
-    'ci-images' => ['images', '${{ matrix.component }}',
-      "((matrix.component == 'api' && contains(fromJSON(inputs.changed_deployables), 'cma-agent-manager')) || (matrix.component == 'runtime' && contains(fromJSON(inputs.changed_deployables), 'cma-runtime')))"],
-    'ci-omarchy' => ['omarchy', 'runtime-omarchy', "(inputs.staging_lane_changed || github.workflow == 'Runtime Omarchy')"]
-  }
-  inputs.each do |file, (job, component, changed)|
-    steps = documents.fetch(file).fetch('jobs').fetch(job).fetch('steps')
-    adopters = steps.select { |step| step['id'] == 'staging-image' }
-    require_check(adopters.length == 1, "#{file} must have one staging-image loader")
-    loader = adopters.first
-    require_check(loader['if'].gsub(/\s+/, ' ').strip == develop + changed &&
-      loader['env'] == {'IMAGE_COMPONENT' => component, 'GH_TOKEN' => '${{ github.token }}'} &&
-      loader['timeout-minutes'] == 32 && loader['run'] == 'python3 -B .github/scripts/ci_staging_image.py' &&
-      !loader.key?('continue-on-error'), "#{file} may adopt only changed develop images with bounded read authority")
-    builds = steps.select { |step| step.fetch('uses', '').start_with?('docker/build-push-action@') }
-    require_check(!builds.empty? && builds.all? { |step| step['if'] == STAGING_IMAGE_FALLBACK &&
-      steps.index(loader) < steps.index(step) }, "#{file} builds from source only when there is no verified adoption")
-  end
-end
-
 # Only the read-only CI workflow may run on merge-queue refs: publication and
 # deployment authority stays with develop pushes and explicit dispatches.
 def check_merge_group_triggers(workflows)
@@ -147,7 +125,7 @@ FLAKY_STEPS = [
   {'name' => 'Disposable real Mongo persistence contracts', 'id' => 'contracts', 'timeout-minutes' => 75,
    'env' => {'MONGO_SHARD' => '${{ matrix.shard }}', 'CMA_MONGO_FLAKY_RETRIES' => '${{ steps.flaky-retry.outputs.retries }}',
              'CMA_MONGO_FLAKY_REPORT_DIR' => '${{ steps.flaky-retry.outputs.report-dir }}',
-             'CMA_NEXTEST_KNOWN_FAILURE_PROFILE' => 'mongo-ordinary'},
+             'CMA_NEXTEST_KNOWN_FAILURE_PROFILE' => 'mongo-ordinary'}.merge(KnownFailureCIContract::MONGO_ENV),
    'run' => 'bash ../.github/scripts/mongo-contract-tests.sh --shard "$MONGO_SHARD"'},
   {'name' => 'Flag tests that passed only on their retry', 'id' => 'flaky-report',
    'if' => "always() && steps.flaky-retry.outputs.retries == '1'", 'timeout-minutes' => 5, 'working-directory' => '.',
@@ -167,7 +145,8 @@ def check_mongo_flaky_retry(documents, shards)
   require_check(shards['permissions'] == {'contents' => 'read', 'actions' => 'read'}, 'Mongo shards must stay read-only')
   steps = shards.fetch('steps')
   archive = steps.index { |s| s['uses'] == './.github/actions/rust-archive' }
-  require_check(archive && steps.drop(archive + 1) == FLAKY_STEPS, 'Mongo shard execution or its merge-queue flaky retry changed')
+  require_check(archive && steps.drop(archive + 1) == FLAKY_STEPS + KnownFailureCIContract::MONGO_STEPS,
+    'Mongo shard execution, merge-queue retry, or known-failure evidence changed')
   # The count and expiry belong to this job alone: no other job, nextest
   # environment or command line may retry a test.
   serialized = JSON.generate(documents)
@@ -241,8 +220,9 @@ def validate(documents, actions)
   ci = documents.fetch('ci')
   events = ci.fetch('on', ci[true])
   require_check(events.keys.sort == %w[merge_group push schedule workflow_dispatch], 'post-merge CI must cover pushes and verification events')
-  require_check(events['schedule'] == [{'cron' => '17 */2 * * *'}] && events['workflow_dispatch'] == {},
-    'develop verification must use the scheduled or manually selected GitHub revision')
+  verification_schedule = [{'cron' => '17 0-23/3 * * *'}, {'cron' => '47 1-23/3 * * *'}]
+  require_check(events['schedule'] == verification_schedule && events['workflow_dispatch'] == {},
+    'develop verification must use a 90-minute schedule or the manually selected GitHub revision')
   require_check(events['push'] == {'branches' => ['develop', 'tl/release/**']}, 'CI push must cover develop and isolated candidates without path filters')
   # Without a branch or path filter every queue entry creates the required
   # checks; a non-develop queue is refused by the selector, not left pending.
@@ -362,6 +342,7 @@ def validate(documents, actions)
   require_check(rust.fetch('tests').fetch('strategy') == {'fail-fast' => false, 'matrix' => {'shard' => [1, 2, 3]}}, 'three test shards required')
   require_check(rust.fetch('result').fetch('if') == 'always()', 'reusable failure propagation missing')
   require_check(rust.fetch('result').fetch('needs').sort == %w[lint tests timing mongo isolation].sort, 'Rust child omitted')
+  KnownFailureCIContract.check(rust)
   mongo = rust.fetch('mongo')
   require_check(mongo.fetch('name') == 'Mongo contracts' && mongo.fetch('if') == 'always()', 'stable Mongo gate missing')
   require_check(mongo.fetch('needs').sort == %w[mongo-harness mongo-shards mongo-eg].sort, 'Mongo prerequisite omitted')

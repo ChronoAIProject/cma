@@ -1,4 +1,4 @@
-import { ApiError, type AgentTaskStatus } from '@cma/client';
+import { ApiError } from '@cma/client';
 import { scopeValue } from './scope';
 import { useAccessSummaries } from './useAccessSummaries';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
@@ -13,6 +13,7 @@ import { creationLabels } from '../agent/provenance';
 import { TreeRow } from '../shell/TreeRow';
 import '../shell/Tree.css';
 import { keyboardNavigation } from '../shell/treePresentation';
+import { isInventoryTaskStatus } from '../shell/navigationStatuses';
 import { taskStateMeta, taskStatus, taskWords } from '../shell/taskStatus';
 import { taskTitle } from '../shell/taskTitle';
 import { IconAgentPresetOutline16 } from '../ui/icons';
@@ -44,7 +45,7 @@ export function SharedAgentNavigation({
       const page = await client.agents.provenanceInventory({
         shared,
         organization,
-        taskStatus: statusFilter === 'all' ? undefined : (statusFilter as AgentTaskStatus),
+        taskStatus: isInventoryTaskStatus(statusFilter) ? statusFilter : undefined,
         cursor,
         limit: 50,
         signal,
