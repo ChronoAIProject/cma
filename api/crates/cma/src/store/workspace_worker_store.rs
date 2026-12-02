@@ -11,7 +11,6 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{Agent, Sandbox, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Bson, Document};
 
-use super::child_writer_claims::{persist, ChildWriterClaim};
 use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS};
 use super::work_publication::workspace::{commit_effect, WorkspaceEffect};
 use super::work_schema;
@@ -19,7 +18,6 @@ use super::work_schema;
 pub(super) mod cascade;
 pub(super) mod orphan;
 mod scoped;
-use orphan::OrphanDeferral;
 
 type DueKey = (String, WorkspaceId);
 type DueWorkPage = (Vec<WorkspaceId>, Option<DueKey>);
@@ -298,84 +296,29 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Workspace>, SandboxStoreError> {
-        if let Some(candidate) =
+        let Some(candidate) =
             super::workspace_admission::commit::admitted_candidate(self, id).await?
-        {
-            let scope = WorkScope {
-                member_instance_id: holder,
-                protocol: PROTOCOL_VERSION,
-                buckets: &[candidate.shard_id],
-                placement_revision: candidate.placement_revision,
-            };
-            return self
-                .claim_workspace_work_in(&scope, &candidate, now, lease_expires_at)
-                .await;
-        }
-        let mut retried_parent = false;
-        for _ in 0..TRANSACTION_ATTEMPTS {
-            let Some(mut workspace) = self.get_workspace(id).await? else {
-                return Ok(None);
-            };
-            if !workspace.operation_is_due(&now) {
-                return Ok(None);
+        else {
+            // Keep orphan maintenance separate from acquisition of effect custody.
+            if !WorkAuthority::active() {
+                if let Some(workspace) = self
+                    .get_workspace(id)
+                    .await?
+                    .filter(|workspace| workspace.operation_is_due(&now))
+                {
+                    self.defer_orphaned_workspace(&workspace).await?;
+                }
             }
-            let original = workspace.clone();
-            if self.renewable_work {
-                workspace.work.authority_protocol =
-                    Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
-            }
-            let expected = workspace.revision;
-            workspace
-                .claim_work(holder.to_string(), &now, lease_expires_at.clone())
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-            match persist(
-                self,
-                expected,
-                ChildWriterClaim::Workspace(Box::new(workspace.clone())),
-            )
+            return Ok(None);
+        };
+        let scope = WorkScope {
+            member_instance_id: holder,
+            protocol: PROTOCOL_VERSION,
+            buckets: &[candidate.shard_id],
+            placement_revision: candidate.placement_revision,
+        };
+        self.claim_workspace_work_in(&scope, &candidate, now, lease_expires_at)
             .await
-            {
-                Ok(true) => {
-                    if workspace.work.authority_protocol.is_none() {
-                        return Ok(Some(workspace));
-                    }
-                    let stored = self
-                        .get_workspace(id)
-                        .await?
-                        .ok_or(SandboxStoreError::Conflict)?;
-                    if stored
-                        .work
-                        .lease
-                        .as_ref()
-                        .map(|lease| (&lease.holder, lease.fence))
-                        != workspace
-                            .work
-                            .lease
-                            .as_ref()
-                            .map(|lease| (&lease.holder, lease.fence))
-                        || stored.status != workspace.status
-                        || stored.owner != workspace.owner
-                    {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    return Ok(Some(stored));
-                }
-                Ok(false) => return Ok(None),
-                Err(SandboxStoreError::Conflict) => tokio::task::yield_now().await,
-                Err(SandboxStoreError::NotFound) if !WorkAuthority::active() => {
-                    match self.defer_orphaned_workspace(&original).await? {
-                        OrphanDeferral::Skipped => return Ok(None),
-                        OrphanDeferral::ParentPresent if retried_parent => {
-                            return Err(SandboxStoreError::NotFound);
-                        }
-                        OrphanDeferral::ParentPresent => retried_parent = true,
-                    }
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Err(SandboxStoreError::Conflict)
     }
 }
 

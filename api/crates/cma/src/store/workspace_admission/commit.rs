@@ -41,8 +41,7 @@ pub(in crate::store) async fn admitted_candidate(
         .map(|row| read_workspace(row).map(|workspace| (row, workspace)))
         .transpose()?
         .filter(|(row, workspace)| {
-            row.get_document("op_lease").is_ok()
-                || (legacy_initialize_candidate(workspace) && workspace.work.next_fence == 1)
+            row.get_document("op_lease").is_ok() || workspace.is_unclaimed_initial_prepare()
         })
         .map(|(_, workspace)| ScopedCandidate {
             shard_id: layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str()),
@@ -50,10 +49,6 @@ pub(in crate::store) async fn admitted_candidate(
             id: workspace,
             placement_revision: 0,
         }))
-}
-
-pub(in crate::store) fn legacy_initialize_candidate(workspace: &Workspace) -> bool {
-    workspace.is_initial_preparation() && workspace.work.attempts == 0
 }
 
 pub(in crate::store) async fn operation(
