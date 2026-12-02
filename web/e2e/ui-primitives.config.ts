@@ -25,6 +25,7 @@ export default defineConfig({
     'focus-recovery-pages.check.ts',
     'agents-inventory-accessibility.check.ts',
     'artifacts-settings-focus.check.ts',
+    'migration/*.check.ts',
   ],
   workers: 1,
   retries: 0,

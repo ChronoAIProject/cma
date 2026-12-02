@@ -39,28 +39,28 @@ test('LOCAL consumer dashboard uses real CMA, Gateway and Mongo for creation, te
   await wizard.getByLabel('Consumer name', { exact: true }).fill(consumerName);
   await wizard.getByRole('button', { name: 'Event Gateway connection', exact: true }).click();
   await page
-    .getByRole('menu', { name: 'Event Gateway connection', exact: true })
-    .getByRole('menuitemradio', { name: 'Research channel', exact: true })
+    .getByRole('listbox', { name: 'Event Gateway connection', exact: true })
+    .getByRole('option', { name: 'Research channel', exact: true })
     .click();
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(wizard.getByRole('heading', { name: 'Configure the Agent inline' })).toBeVisible();
   await wizard.getByLabel('Model', { exact: true }).fill('gpt-5');
   await wizard.getByRole('button', { name: 'Reasoning effort', exact: true }).click();
   await page
-    .getByRole('menu', { name: 'Reasoning effort', exact: true })
-    .getByRole('menuitemradio', { name: 'high', exact: true })
+    .getByRole('listbox', { name: 'Reasoning effort', exact: true })
+    .getByRole('option', { name: 'high', exact: true })
     .click();
   await wizard.getByRole('button', { name: 'Permission level', exact: true }).click();
   await page
-    .getByRole('menu', { name: 'Permission level', exact: true })
-    .getByRole('menuitemradio', { name: 'Guarded', exact: true })
+    .getByRole('listbox', { name: 'Permission level', exact: true })
+    .getByRole('option', { name: 'Guarded', exact: true })
     .click();
   await wizard.getByLabel('System prompt', { exact: true }).fill('Respond with concise updates.');
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await wizard.getByRole('button', { name: 'Admission policy', exact: true }).click();
   await page
-    .getByRole('menu', { name: 'Admission policy', exact: true })
-    .getByRole('menuitemradio', { name: 'Private chats only', exact: true })
+    .getByRole('listbox', { name: 'Admission policy', exact: true })
+    .getByRole('option', { name: 'Private chats only', exact: true })
     .click();
   await wizard.getByLabel('Acknowledgement delay (seconds)', { exact: true }).fill('0');
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
