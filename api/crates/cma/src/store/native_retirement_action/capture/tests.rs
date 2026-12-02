@@ -246,7 +246,9 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
     let store = MongoSandboxStore::open(&client, database.name())
         .await
         .unwrap();
-    let parent = crate::store::sandbox_mongo_integration_tests::sandbox("sbx_migrated_collision");
+    let mut parent =
+        crate::store::sandbox_mongo_integration_tests::sandbox("sbx_migrated_collision");
+    let original_scope = credential_custody::configure_original_connection(&mut parent);
     store.create_sandbox(parent.clone()).await.unwrap();
     let parents = database.collection::<Document>("sandboxes");
     let filter = doc! { "_id": parent.id.as_str() };
@@ -269,7 +271,7 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
     debts.insert_one(migrated.clone()).await.unwrap();
     let original_grant = layer2_core::sandbox::RetirementAuthorityVersion {
         grant: [37; 16],
-        scope: [31; 32],
+        scope: original_scope,
         granted_at_ms: 1_700_000_000_000,
         token_generation: Some(6),
     };
@@ -325,6 +327,10 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
         .find(|entry| matches!(entry.target, CredentialTarget::Mint { .. }))
         .unwrap();
     assert_eq!(mint.original_grant, Some(original_grant));
+    assert_eq!(
+        mint.connection_ref.as_deref(),
+        Some(credential_custody::CONNECTION)
+    );
     assert_eq!(mint.issuance.as_ref().unwrap().generation, 1);
     assert_eq!(
         mint.issuance.as_ref().unwrap().mint_op_id,

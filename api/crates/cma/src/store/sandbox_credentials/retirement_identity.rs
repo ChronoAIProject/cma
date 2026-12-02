@@ -44,6 +44,14 @@ pub(in crate::store) struct RetirementMaterial {
 }
 
 impl RetirementMaterial {
+    pub(in crate::store) fn matches_connection(&self, expected: Option<&str>) -> bool {
+        expected.is_none_or(|id| {
+            self.github_route
+                .as_ref()
+                .is_some_and(|route| route.service_id == id)
+        })
+    }
+
     pub(in crate::store) fn qualify(
         &self,
         sandbox: &SandboxId,

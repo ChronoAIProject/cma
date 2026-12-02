@@ -11,11 +11,39 @@ use crate::store::{
     MongoSandboxCredentialStore,
 };
 use layer2_core::sandbox::store::{SandboxEventStore as _, SandboxStore as _};
-use layer2_core::sandbox::SandboxCredentialAuthority;
+use layer2_core::sandbox::{
+    InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialAuthority,
+    SandboxCredentialSource, ServiceConnectionSelection,
+};
+use layer2_core::ServiceId;
 use mongodb::Database;
+use sha2::{Digest, Sha256};
 
 const KEY: &str = "fixture-original-key";
-const CONNECTION: &str = "fixture-original-connection";
+pub(super) const CONNECTION: &str = "fixture-original-connection";
+
+pub(super) fn configure_original_connection(parent: &mut Sandbox) -> [u8; 32] {
+    let service = ServiceId::new(crate::trigger::GITHUB_SERVICE);
+    parent.profile.content.service_scopes = vec![service.clone()];
+    parent.credential.reaches = vec![service.clone()];
+    parent.credential.source = SandboxCredentialSource::ManagedConnection {
+        initial: InitialServiceConnection {
+            selection: ServiceConnectionSelection {
+                service,
+                connection_id: CONNECTION.into(),
+            },
+            requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+            repository: "fixture/private-project".into(),
+        },
+    };
+    parent.credential.current.as_mut().unwrap().provider_key_id = KEY.into();
+
+    let mut scope = Sha256::new();
+    scope.update(b"cma-retirement-service-scope-v1");
+    scope.update((CONNECTION.len() as u64).to_be_bytes());
+    scope.update(CONNECTION.as_bytes());
+    scope.finalize().into()
+}
 
 pub(super) async fn seed(database: &Database, parent: &Sandbox) {
     let custody =
@@ -77,6 +105,16 @@ pub(super) async fn reject_malformed_issuance(
             &materials,
             &material_filter,
             doc! {"$set": {"source": {"kind": "provided", "key_sha256": "a".repeat(64)}}},
+        ),
+        (
+            &materials,
+            &material_filter,
+            doc! {"$unset": {"github_route": ""}},
+        ),
+        (
+            &materials,
+            &material_filter,
+            doc! {"$set": {"github_route.service_id": "fixture-unrelated-connection"}},
         ),
     ] {
         let original = rows.find_one(filter.clone()).await.unwrap().unwrap();

@@ -7,7 +7,6 @@ use crate::store::sandbox_credentials::{
     SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS,
 };
 use layer2_core::sandbox::{RetirementAuthorityVersion, Sandbox};
-use layer3_adapter::GithubCredentialRoute;
 use mongodb::{bson::doc, ClientSession, Database};
 
 use super::{
@@ -74,8 +73,14 @@ impl OriginalIssuance {
                 .as_ref()
                 .is_some_and(|issued| issued.generation == generation)
             {
+                if !row.matches_connection(self.issuance_connection.as_deref()) {
+                    return Err(invalid(
+                        "retirement credential connection disagrees with original issuance",
+                    ));
+                }
                 if let Some(route) = row.github_route {
-                    self.record_connection(&row.provider_key_id, route)?;
+                    self.connections
+                        .insert(row.provider_key_id.clone(), route.service_id);
                 }
             }
             keys.insert((row.provider_key_id, Some(generation)));
@@ -96,24 +101,6 @@ impl OriginalIssuance {
                 .map_err(super::debt_writer_error)?;
             keys.insert((key, None));
         }
-        Ok(())
-    }
-
-    fn record_connection(
-        &mut self,
-        key: &str,
-        route: GithubCredentialRoute,
-    ) -> Result<(), RetirementApplyError> {
-        if self
-            .issuance_connection
-            .as_ref()
-            .is_some_and(|connection| connection != &route.service_id)
-        {
-            return Err(invalid(
-                "retirement credential connection crosses original issuance",
-            ));
-        }
-        self.connections.insert(key.to_owned(), route.service_id);
         Ok(())
     }
 
