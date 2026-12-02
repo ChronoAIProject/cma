@@ -7,6 +7,7 @@ import { SignInLanding } from './landing/SignInLanding';
 import { legalTermsOf, type LegalTerms } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
 import { ConsentDocuments } from './auth/ConsentDocuments';
+import { lazyRoute } from './routing/lazyRoute';
 import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
 import { parseRoute, routePath, useAppRouter } from './routing/routes';
@@ -18,7 +19,7 @@ import './styles/shiki.css';
 import './styles/base.css';
 import './styles/components.css';
 import './AppError.css';
-import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Presence } from './ui/Presence';
 import { IdentityNotice, IdentityError } from './auth/IdentityNotice';
 import { useCmaClient, useCreationClient, usePublicClient } from './api/context';
@@ -27,13 +28,13 @@ import { ReferenceProvider } from './profiles/ReferenceLink';
 import { retainFatherDraftForSignIn } from './bots/fatherDraft';
 import { forgetIntent, readIntent } from './public/intent';
 
-const UsageDialog = lazy(() =>
+const UsageDialog = lazyRoute(() =>
   import('./usage/UsageDialog').then((module) => ({ default: module.UsageDialog })),
 );
-const CreationFlow = lazy(() =>
+const CreationFlow = lazyRoute(() =>
   import('./create/CreationFlow').then((module) => ({ default: module.CreationFlow })),
 );
-const PublicJourney = lazy(() =>
+const PublicJourney = lazyRoute(() =>
   import('./public/PublicJourney').then((module) => ({ default: module.PublicJourney })),
 );
 

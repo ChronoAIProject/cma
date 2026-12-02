@@ -14,6 +14,7 @@ import { RouteQueryReset } from '../data/RouteQueryReset';
 import { Button } from '../ui/Button';
 import { canRecoverFocusWithin, isFocusAvailable } from '../ui/plate';
 import { CMA_DOCUMENT_TITLE, DocumentTitleScope } from '../ui/useDocumentTitle';
+import { RouteModuleLoadError } from './lazyRoute';
 import { RouteNavigationContext } from './RouteNavigation';
 import { routeLabels, routeLoadingLabel } from './routePresentation';
 import { routePath, type AppRoute } from './routes';
@@ -34,40 +35,57 @@ type RouteErrorProps = {
   readonly onRetry: () => void;
 };
 
-class RouteRenderError extends Component<
-  RouteErrorProps,
-  { failed: boolean; routeKey: string; attempt: number }
-> {
-  state = { failed: false, routeKey: this.props.routeKey, attempt: 0 };
+type RouteErrorState = {
+  failure: 'module' | 'render' | null;
+  routeKey: string;
+  attempt: number;
+};
 
-  static getDerivedStateFromProps(props: RouteErrorProps, state: RouteRenderError['state']) {
-    return props.routeKey === state.routeKey ? null : { failed: false, routeKey: props.routeKey };
+class RouteRenderError extends Component<RouteErrorProps, RouteErrorState> {
+  state: RouteErrorState = {
+    failure: null,
+    routeKey: this.props.routeKey,
+    attempt: 0,
+  };
+
+  static getDerivedStateFromProps(props: RouteErrorProps, state: RouteErrorState) {
+    return props.routeKey === state.routeKey ? null : { failure: null, routeKey: props.routeKey };
   }
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown): Pick<RouteErrorState, 'failure'> {
+    return { failure: error instanceof RouteModuleLoadError ? 'module' : 'render' };
   }
 
   componentDidCatch() {
     // React's error handler receives the original exception. The route diagnostic
     // and the fallback omit route parameters and error payloads.
-    console.warn('A route failed to render.');
+    console.warn(
+      this.state.failure === 'module'
+        ? 'A route module failed to load.'
+        : 'A route failed to render.',
+    );
   }
 
   render() {
-    if (!this.state.failed) {
+    if (!this.state.failure) {
       return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>;
     }
+    const reload = this.state.failure === 'module';
     return (
       <section className="console__empty" data-route-error>
         <h1>This page couldn’t open</h1>
         <Button
           onClick={() => {
+            // A new document gives a rejected import a fresh browser module map.
+            if (reload) {
+              window.location.reload();
+              return;
+            }
             this.props.onRetry();
-            this.setState(({ attempt }) => ({ failed: false, attempt: attempt + 1 }));
+            this.setState(({ attempt }) => ({ failure: null, attempt: attempt + 1 }));
           }}
         >
-          Retry
+          {reload ? 'Reload page' : 'Retry'}
         </Button>
       </section>
     );

@@ -1,10 +1,12 @@
-import { lazy } from 'react';
+import { lazyRoute } from '../routing/lazyRoute';
 import type { AppRoute } from '../routing/routes';
 
-const EventGatewayDocs = lazy(() =>
+const EventGatewayDocs = lazyRoute(() =>
   import('./EventGatewayDocs').then((module) => ({ default: module.EventGatewayDocs })),
 );
-const TaskDocs = lazy(() => import('./TaskDocs').then((module) => ({ default: module.TaskDocs })));
+const TaskDocs = lazyRoute(() =>
+  import('./TaskDocs').then((module) => ({ default: module.TaskDocs })),
+);
 
 export function DocsPage({
   view,
