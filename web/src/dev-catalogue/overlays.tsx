@@ -75,7 +75,8 @@ function MenuExample({ withChoices = false }: { readonly withChoices?: boolean }
                 setOpen(!open);
                 return;
               }
-              // Keyboard focus can queue a scroll that would dismiss the new menu.
+              // Complete focus scrolling before the menu starts tracking ancestor scrolls.
+              trigger.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
               pendingOpen.current = requestAnimationFrame(() => {
                 pendingOpen.current = requestAnimationFrame(() => {
                   pendingOpen.current = undefined;
