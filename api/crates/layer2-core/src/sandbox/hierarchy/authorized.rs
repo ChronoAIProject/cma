@@ -1,4 +1,5 @@
 use super::*;
+use crate::account_deletion::OpeningAccountStanding;
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessStoreError, ResourceCapability, ResourceLineage, ResourceOwner, ResourceTarget,
@@ -12,16 +13,33 @@ impl HierarchyReadService {
         credential: Option<&'a str>,
         id: &'a SandboxId,
     ) -> BoxFuture<'a, Result<SandboxHierarchyReading, HierarchyReadError>> {
+        self.sandbox_authorized_with_opening_standing(context, credential, id, None)
+    }
+
+    pub fn sandbox_authorized_with_opening_standing<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        id: &'a SandboxId,
+        opening: Option<&'a OpeningAccountStanding>,
+    ) -> BoxFuture<'a, Result<SandboxHierarchyReading, HierarchyReadError>> {
         // Keep authorization and hierarchy state out of the HTTP handler's polling frame.
         Box::pin(async move {
+            let opening = opening.filter(|proof| {
+                self.access.as_ref().is_some_and(|access| {
+                    access.accepts_opening_standing(proof, &context.caller.subject)
+                })
+            });
             let target = ResourceTarget::Sandbox {
                 sandbox_id: id.clone(),
             };
             let held = self
                 .detail_phase(SandboxDetailPhase::Auth)
-                .result(self.authorize(context, credential, &target))
+                .result(self.authorize(context, credential, &target, opening))
                 .await?;
-            let result = self.sandbox_held(&held, id).await?;
+            let result = self
+                .sandbox_held_with_standing(&held, id, opening.is_some())
+                .await?;
             Ok(if personal(&held, &context.caller) {
                 SandboxHierarchyReading::Personal(Box::new(result))
             } else {
@@ -41,7 +59,7 @@ impl HierarchyReadService {
         };
         let held = self
             .detail_phase(SandboxDetailPhase::Auth)
-            .result(self.authorize(context, credential, &target))
+            .result(self.authorize(context, credential, &target, None))
             .await?;
         let result = self.workspace_held(&held, id).await?;
         Ok(if personal(&held, &context.caller) {
@@ -60,7 +78,7 @@ impl HierarchyReadService {
         let target = ResourceTarget::Worktree {
             worktree_id: id.clone(),
         };
-        let held = self.authorize(context, credential, &target).await?;
+        let held = self.authorize(context, credential, &target, None).await?;
         let result = self.worktree_held(&held, id).await?;
         Ok(if personal(&held, &context.caller) {
             WorktreeHierarchyReading::Personal(result)
@@ -119,6 +137,7 @@ impl HierarchyReadService {
         context: &'a CallerContext,
         credential: Option<&'a str>,
         target: &'a ResourceTarget,
+        opening: Option<&'a OpeningAccountStanding>,
     ) -> BoxFuture<'a, Result<Box<AuthorizedResource>, HierarchyReadError>> {
         Box::pin(async move {
             if ![
@@ -133,7 +152,7 @@ impl HierarchyReadService {
             }
             tokio::time::timeout(
                 std::time::Duration::from_secs(15),
-                self.authorize_resource(context, credential, target)?,
+                self.authorize_resource(context, credential, target, opening)?,
             )
             .await
             .map_err(|_| {
@@ -150,9 +169,16 @@ impl HierarchyReadService {
         context: &'a CallerContext,
         credential: Option<&'a str>,
         target: &'a ResourceTarget,
+        opening: Option<&'a OpeningAccountStanding>,
     ) -> Result<BoxFuture<'a, Result<AuthorizedResource, ResourceAccessError>>, HierarchyReadError>
     {
-        Ok(Box::pin(self.access()?.authorize(
+        let access = self.access()?;
+        if let Some(opening) = opening {
+            return Ok(Box::pin(
+                access.authorize_sandbox_detail(context, credential, target, opening),
+            ));
+        }
+        Ok(Box::pin(access.authorize(
             context,
             credential,
             target,
@@ -178,10 +204,21 @@ impl HierarchyReadService {
         &'a self,
         held: &'a AuthorizedResource,
         target: &'a ResourceTarget,
+        reuse_final_caller_check: bool,
     ) -> BoxFuture<'a, Result<(), HierarchyReadError>> {
-        let validation = self.access().map(|access| {
-            Box::pin(access.validate_read_result(held, target, ResourceCapability::ViewDetails))
-        });
+        let validation =
+            self.access()
+                .map(|access| -> BoxFuture<'a, Result<(), ResourceAccessError>> {
+                    if reuse_final_caller_check {
+                        Box::pin(access.validate_sandbox_detail_result(held, target))
+                    } else {
+                        Box::pin(access.validate_read_result(
+                            held,
+                            target,
+                            ResourceCapability::ViewDetails,
+                        ))
+                    }
+                });
         Box::pin(async move {
             tokio::time::timeout(std::time::Duration::from_secs(15), validation?)
                 .await
@@ -196,6 +233,15 @@ impl HierarchyReadService {
         &'a self,
         held: &'a AuthorizedResource,
         id: &'a SandboxId,
+    ) -> BoxFuture<'a, Result<SandboxHierarchyView, HierarchyReadError>> {
+        self.sandbox_held_with_standing(held, id, false)
+    }
+
+    fn sandbox_held_with_standing<'a>(
+        &'a self,
+        held: &'a AuthorizedResource,
+        id: &'a SandboxId,
+        reuse_final_caller_check: bool,
     ) -> BoxFuture<'a, Result<SandboxHierarchyView, HierarchyReadError>> {
         Box::pin(async move {
             let timer = self.detail_phase(SandboxDetailPhase::Hierarchy);
@@ -224,6 +270,7 @@ impl HierarchyReadService {
                     &ResourceTarget::Sandbox {
                         sandbox_id: id.clone(),
                     },
+                    reuse_final_caller_check,
                 ))
                 .await?;
             projected
@@ -275,6 +322,7 @@ impl HierarchyReadService {
                 &ResourceTarget::Workspace {
                     workspace_id: id.clone(),
                 },
+                false,
             ))
             .await?;
         projected
@@ -298,6 +346,7 @@ impl HierarchyReadService {
             &ResourceTarget::Worktree {
                 worktree_id: id.clone(),
             },
+            false,
         )
         .await?;
         Ok(value.into())
