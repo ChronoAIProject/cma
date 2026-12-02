@@ -1,5 +1,7 @@
 use super::*;
-use crate::sandbox::worker::fenced_timeout::{OperationContext, Outcome};
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, OperationContext, Outcome, RollbackCause, TimeoutPersistence,
+};
 use crate::sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::MigrationRuntime;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
@@ -544,6 +546,7 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
     let f = Box::pin(CustomMongo::new()).await;
     let runtime = f.runtime(&f.original).await;
     let topology = runtime.topology();
+    let history = f.store.agent_log(&f.agent.id, 0, 100).await.unwrap();
     let original_admission = f.admission(&f.original, 'b').await;
     let admitted = f.admit(original_admission.clone()).await.unwrap();
     let claim = f.claim().await;
@@ -579,7 +582,7 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
         Err(SandboxStoreError::Conflict)
     ));
     assert_eq!(f.stored().await, failed);
-    assert_eq!(f.admit(original_admission).await.unwrap(), failed);
+    assert_eq!(f.admit(original_admission.clone()).await.unwrap(), failed);
     let restarted = runtime.restart().await;
     let retry = restarted.retry(&claim).await;
     assert_executing(&failed, &retry, MajorOpKind::UpdateSandboxImage);
@@ -595,10 +598,106 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
         target
     );
     restarted.hold_launch(false);
+    restarted.refuse_status(true);
+    assert_eq!(restarted.update(&retry).await, Outcome::AwaitingQuiescence);
+
+    let rollback = f.claim().await;
+    assert_eq!(rollback.lease.op_id, retry.lease.op_id);
+    assert_eq!(rollback.lease.op_fence, retry.lease.op_fence);
+    assert_eq!(rollback.lease.phase, OpExecPhase::FencingRollback);
+    let phases = f.store.sandbox_phases("rotating");
+    assert_eq!(
+        phases.mark_fencing_rollback(&rollback, None).await.unwrap(),
+        Confirmed::Replayed(RollbackCause::EffectRefused)
+    );
+    restarted.refuse_status(false);
+    restarted.allow_rollback();
     restarted.accept_batch_reply();
-    assert_eq!(restarted.update(&retry).await, Outcome::Published);
+    assert_eq!(restarted.update(&rollback).await, Outcome::RolledBack);
+    let recovered = f.stored().await;
+    assert_eq!(recovered.status, SandboxStatus::Active);
+    assert!(recovered.in_flight_operation().is_none());
+    assert_eq!(recovered.operation_lease(), Some(&rollback.lease));
+    let failure = recovered.runtime_update_request().unwrap();
+    assert_eq!(failure.target_version, target.target_image);
+    assert!(failure.failure.is_some());
+    assert!(failure.completed_at.is_none());
+    let settlement = f
+        .store
+        .read_settled_image_update(&recovered)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(settlement.rollback);
+    assert_eq!(settlement.operation_id, rollback.lease.op_id);
+    assert_eq!(settlement.origin_fence, retry.lease.originating_fence());
+    assert_eq!(settlement.write_fence, rollback.lease.op_fence);
+    assert_eq!(settlement.request_id, target.request_id);
+    assert_eq!(settlement.target_image, target.target_image);
+    assert_eq!(settlement.actual_image, image('a'));
+    f.assert_lineage(&recovered, 'a').await;
+
+    let mut restart = f.admission(&recovered, 'b').await;
+    restart.migration = original_admission.migration;
+    restart.basis.authority_id = "fixture-restart-authority-b".into();
+    restart.restart_failed = true;
+    let admitted_restart = f.admit(restart.clone()).await.unwrap();
+    let successor = f.claim().await;
+    assert_executing(
+        &admitted_restart,
+        &successor,
+        MajorOpKind::UpdateSandboxImage,
+    );
+    assert_ne!(successor.lease.op_id, rollback.lease.op_id);
+    assert_eq!(successor.lease.op_fence, rollback.lease.op_fence + 1);
+    assert_eq!(admitted_restart.profile, f.original.profile);
+    assert_eq!(admitted_restart.lifecycle.home, f.original.lifecycle.home);
+    let migration = admitted_restart.lifecycle.custom_runtime.as_ref().unwrap();
+    assert_eq!(migration.migration, restart.migration);
+    assert_eq!(migration.effective_image, image('a'));
+    assert!(admitted_restart
+        .runtime_update_request()
+        .unwrap()
+        .failure
+        .is_none());
+
+    let (_, successor_target) = f
+        .store
+        .read_image_update_target(&successor)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(successor_target.target_image, target.target_image);
+    assert_eq!(
+        successor_target.original,
+        *recovered.runtime.as_ref().unwrap()
+    );
+    assert_eq!(
+        successor_target.origin_fence,
+        successor.lease.originating_fence()
+    );
+    assert_eq!(
+        phases
+            .schedule_retry(&retry, retry.lease.deadline_at_ms)
+            .await
+            .unwrap(),
+        Confirmed::StaleFence
+    );
+    assert_eq!(f.admit(restart).await.unwrap(), admitted_restart);
+    assert_eq!(f.stored().await, admitted_restart);
+    assert_eq!(f.claim().await, successor);
+
+    let successor_runtime = f.runtime(&recovered).await;
+    successor_runtime.accept_batch_reply();
+    assert_eq!(
+        successor_runtime.update(&successor).await,
+        Outcome::Published
+    );
     let restored = f.stored().await;
     f.assert_lineage(&restored, 'b').await;
     assert_eq!(restarted.topology(), topology);
+    assert_eq!(successor_runtime.topology(), topology);
+    let final_history = f.store.agent_log(&f.agent.id, 0, 100).await.unwrap();
+    assert!(final_history.starts_with(&history));
     f.db.drop().await.unwrap();
 }
