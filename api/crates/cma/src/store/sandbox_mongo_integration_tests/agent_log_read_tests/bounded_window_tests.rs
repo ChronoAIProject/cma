@@ -282,3 +282,58 @@ async fn public_window_uses_the_proof_snapshot_across_concurrent_append() {
 }
 
 mod prepared;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn legacy_answer_range_reads_only_the_requested_page_and_refuses_missing_rows() {
+    let fixture = Fixture::new(1_200).await;
+    let agent = fixture.store.get_agent(&fixture.id).await.unwrap().unwrap();
+    fixture.commands.lock().unwrap().clear();
+    let page = fixture
+        .store
+        .agent_log_answer_range(&agent, 820, 200, 4 * 1024 * 1024)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.len(), 200);
+    assert_eq!((page[0].seq, page[199].seq), (821, 1020));
+
+    {
+        let commands = fixture.commands.lock().unwrap();
+        let reads = commands
+            .iter()
+            .filter(|cmd| cmd.get_str("find").ok() == Some(AGENT_LOG))
+            .collect::<Vec<_>>();
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].get_i64("limit").unwrap(), 200);
+        assert_eq!(
+            reads[0]
+                .get_document("filter")
+                .unwrap()
+                .get_document("seq")
+                .unwrap(),
+            &doc! {"$gt":820_i64,"$lte":1020_i64}
+        );
+        assert!(command_uses_snapshot_read(reads[0]));
+    }
+    assert!(fixture
+        .store
+        .agent_log_answer_range(&agent, 820, 200, 64)
+        .await
+        .unwrap()
+        .is_none());
+    fixture
+        .store
+        .agent_log
+        .delete_one(doc! {"agent_id":fixture.id.as_str(),"seq":900_i64})
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .agent_log_answer_range(&agent, 820, 200, 4 * 1024 * 1024)
+            .await,
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    fixture.cleanup().await;
+}
