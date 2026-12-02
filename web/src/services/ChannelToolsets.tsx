@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { Channel } from './ChannelEditor';
 import { channelNodes, consumerConfig, list, object } from './channelTopology';
 import { Section } from './channelForm/Fields';
@@ -126,7 +127,7 @@ export function ChannelToolsets({ channel }: { readonly channel: Channel }) {
             ) : null}
           </>
         ) : (
-          <p className="channel-field-hint" role="status">
+          <AsyncStatus as="p" className="channel-field-hint" live="polite">
             {discovery.agentTools
               ? 'This gateway advertises no agent tools.'
               : discovery.status === 'loading'
@@ -137,7 +138,7 @@ export function ChannelToolsets({ channel }: { readonly channel: Channel }) {
             {discovery.status === 'failed' && discovery.retry ? (
               <Button onClick={discovery.retry}>Retry capability check</Button>
             ) : null}
-          </p>
+          </AsyncStatus>
         )}
       </Section>
       <Section title="Connected agents" description="Each connected agent has its own tool setup.">

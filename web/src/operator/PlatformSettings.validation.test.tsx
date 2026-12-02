@@ -73,13 +73,16 @@ it.each([
 
     await userEvent.click(save);
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...settings,
-        limits: { ...settings.limits, [field]: boundary },
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...settings,
+          limits: { ...settings.limits, [field]: boundary },
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
     unmount();
   }
 });
@@ -100,13 +103,16 @@ it('keeps Visitor launches per day open above 65535 within u32 bounds', async ()
 
   await userEvent.click(save);
   await screen.findByText('Settings saved at revision 5.');
-  expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-    expected_revision: 4,
-    settings: {
-      ...settings,
-      limits: { ...settings.limits, visitor_max_launches_per_day: 65_536 },
+  expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+    {
+      expected_revision: 4,
+      settings: {
+        ...settings,
+        limits: { ...settings.limits, visitor_max_launches_per_day: 65_536 },
+      },
     },
-  });
+    { signal: expect.any(AbortSignal) },
+  );
 });
 
 it('validates draft numeric bounds consistently with the live policy', () => {
@@ -199,13 +205,16 @@ it('rejects combined idle thresholds below 60 seconds and re-enables save at 0h 
   expect(save).toBeEnabled();
   await user.click(save);
   await screen.findByText('Settings saved at revision 5.');
-  expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-    expected_revision: 4,
-    settings: {
-      ...settings,
-      inactivity: { auto_pause_enabled: true, pause_after_seconds: MIN_PAUSE_AFTER_SECONDS },
+  expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+    {
+      expected_revision: 4,
+      settings: {
+        ...settings,
+        inactivity: { auto_pause_enabled: true, pause_after_seconds: MIN_PAUSE_AFTER_SECONDS },
+      },
     },
-  });
+    { signal: expect.any(AbortSignal) },
+  );
 });
 
 it('rejects combined idle thresholds above 24 hours and accepts 24h 0m 0s', async () => {
@@ -255,13 +264,16 @@ it('rejects combined idle thresholds above 24 hours and accepts 24h 0m 0s', asyn
   expect(save).toBeEnabled();
   await user.click(save);
   await screen.findByText('Settings saved at revision 5.');
-  expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-    expected_revision: 4,
-    settings: {
-      ...settings,
-      inactivity: { auto_pause_enabled: true, pause_after_seconds: MAX_PAUSE_AFTER_SECONDS },
+  expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+    {
+      expected_revision: 4,
+      settings: {
+        ...settings,
+        inactivity: { auto_pause_enabled: true, pause_after_seconds: MAX_PAUSE_AFTER_SECONDS },
+      },
     },
-  });
+    { signal: expect.any(AbortSignal) },
+  );
 });
 
 it('keeps save blocked when disabling auto pause with an invalid threshold until corrected', async () => {
@@ -296,13 +308,16 @@ it('keeps save blocked when disabling auto pause with an invalid threshold until
   expect(save).toBeEnabled();
   await user.click(save);
   await screen.findByText('Settings saved at revision 5.');
-  expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-    expected_revision: 4,
-    settings: {
-      ...settings,
-      inactivity: { auto_pause_enabled: false, pause_after_seconds: 60 },
+  expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+    {
+      expected_revision: 4,
+      settings: {
+        ...settings,
+        inactivity: { auto_pause_enabled: false, pause_after_seconds: 60 },
+      },
     },
-  });
+    { signal: expect.any(AbortSignal) },
+  );
 });
 
 it('validates idle threshold bounds directly', () => {

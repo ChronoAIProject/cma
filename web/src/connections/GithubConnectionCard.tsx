@@ -124,26 +124,30 @@ function ConnectionCard({
         <p>The current GitHub connection could not be confirmed.</p>
       ) : null}
       {applyingId ? (
-        <AsyncStatus region="p">Approved, waiting to apply · {reference(applyingId)}</AsyncStatus>
+        <AsyncStatus as="p" live="polite">
+          Approved, waiting to apply · {reference(applyingId)}
+        </AsyncStatus>
       ) : null}
       {decision?.kind === 'confirming' &&
       decision.id !== applyingId &&
       decision.id !== binding.appliedId ? (
-        <AsyncStatus region="p">
+        <AsyncStatus as="p" live="polite">
           Waiting to confirm the access decision · {reference(decision.id)}
         </AsyncStatus>
       ) : null}
       {report.kind === 'loading' ? (
-        <AsyncStatus region="p">Checking GitHub connections…</AsyncStatus>
+        <AsyncStatus as="p" live="polite">
+          Checking GitHub connections…
+        </AsyncStatus>
       ) : null}
       {report.kind === 'unavailable' ? (
-        <AsyncStatus region="p">
+        <AsyncStatus as="p" live="polite">
           Connection details are unavailable. In NyxID, open External Services to manage the
           connection, then check again.
         </AsyncStatus>
       ) : null}
       {report.kind === 'limit_exceeded' ? (
-        <AsyncStatus region="p">
+        <AsyncStatus as="p" live="polite">
           Too many GitHub connections to show here. Review them in NyxID.
         </AsyncStatus>
       ) : null}

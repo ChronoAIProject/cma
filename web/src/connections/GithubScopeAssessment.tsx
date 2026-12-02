@@ -32,7 +32,11 @@ export function GitHubScopeAssessment({
 }) {
   const { report } = useGithubConnectionReport(owner, target, scope);
   if (report.kind === 'loading')
-    return <AsyncStatus region="p">Checking GitHub permissions…</AsyncStatus>;
+    return (
+      <AsyncStatus as="p" live="polite">
+        Checking GitHub permissions…
+      </AsyncStatus>
+    );
   const assessment =
     report.source === 'projection' && report.canPreview ? report.assessment : undefined;
   if (
@@ -41,12 +45,12 @@ export function GitHubScopeAssessment({
     assessment.operation !== scope.github_operation
   )
     return (
-      <AsyncStatus region="p">
+      <AsyncStatus as="p" live="polite">
         GitHub permissions could not be checked for this connection.
       </AsyncStatus>
     );
   return (
-    <AsyncStatus region="div">
+    <AsyncStatus as="div" live="polite">
       <p>{scopeLabels[assessment.scope_status]}</p>
       {assessment.accepted_scope_sets.length > 0 ? (
         <p>

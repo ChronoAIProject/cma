@@ -99,7 +99,9 @@ function Diagram({ source }: { readonly source: string }) {
           src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(current.svg)}`}
         />
       ) : (
-        <AsyncStatus region="p">{current?.error ?? 'Rendering diagram…'}</AsyncStatus>
+        <AsyncStatus as="p" live="polite">
+          {current?.error ?? 'Rendering diagram…'}
+        </AsyncStatus>
       )}
     </div>
   );

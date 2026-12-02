@@ -112,10 +112,12 @@ export function ConnectionWizardView({
     >
       <p>{description}</p>
       {report === undefined ? (
-        <AsyncStatus region="p">Checking your connections…</AsyncStatus>
+        <AsyncStatus as="p" live="polite">
+          Checking your connections…
+        </AsyncStatus>
       ) : (
         <>
-          <AsyncStatus region="p" className="connection-wizard__count">
+          <AsyncStatus as="p" live="polite" className="connection-wizard__count">
             {connected} of {report.services.length} connections verified
           </AsyncStatus>
           {(['nyxid', 'codex'] as const).map((kind) => (
@@ -169,7 +171,7 @@ export function ConnectionWizardView({
               </p>
             </>
           )}
-          <AsyncStatus region="p">
+          <AsyncStatus as="p" live="polite">
             {sameTabUrl !== undefined
               ? connectionCopy.blocked
               : blocked
@@ -179,7 +181,7 @@ export function ConnectionWizardView({
         </div>
       )}
       {resumeRequired ? (
-        <AsyncStatus region="p">
+        <AsyncStatus as="p" live="polite">
           Sign-in was interrupted. Your original action is waiting for your confirmation.
         </AsyncStatus>
       ) : null}

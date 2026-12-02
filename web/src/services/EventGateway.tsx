@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { TreeRow } from '../shell/TreeRow';
 import { keyboardNavigation } from '../shell/treePresentation';
 import type { SidebarNewAgent } from '../shell/Sidebar';
+import { useChannelCatalogue } from '../data/services/channels/catalogue';
 import { IconBranchOutline16, IconRefreshOutline16 } from '../ui/icons';
 import '../shell/Tree.css';
 import { Button } from '../ui/Button';
@@ -10,8 +11,8 @@ import { PageHeader, type Crumb } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { can, type Denied, type ServiceSession } from './client';
-import { PageStatus, usePage } from './data';
-import { ChannelEditor, type Channel, type ChannelListItem } from './ChannelEditor';
+import { PageStatus } from './data';
+import { ChannelEditor, type Channel } from './ChannelEditor';
 import { GatewayWelcome } from './GatewayWelcome';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { GatewayRecordMeta } from './GatewayRecordMeta';
@@ -46,18 +47,25 @@ export function EventGateway(props: EventGatewayProps) {
   const identity = JSON.stringify([props.session.subject, [...props.session.permissions].sort()]);
   return (
     <RelayCapabilitiesProvider key={identity} denied={props.denied} session={props.session}>
-      <EventGatewayBody {...props} />
+      <ChannelRegistry {...props} />
     </RelayCapabilitiesProvider>
   );
 }
+
+function ChannelRegistry(props: EventGatewayProps) {
+  const channels = useChannelCatalogue(props.session, props.denied);
+  if (channels.withdrawn) return null;
+  return <EventGatewayBody {...props} channels={channels} />;
+}
+
 function EventGatewayBody({
   session,
   denied,
   children,
   onNavigate,
   active = true,
-}: EventGatewayProps) {
-  const channels = usePage<ChannelListItem>('event-gateway', '/v1/channels', session, denied);
+  channels,
+}: EventGatewayProps & { readonly channels: ReturnType<typeof useChannelCatalogue> }) {
   const canCreate = can(session, 'channels:create');
   const [recovered, setRecovered] = useState(() =>
     canCreate ? readNewChannelDraft(session.subject) : undefined,

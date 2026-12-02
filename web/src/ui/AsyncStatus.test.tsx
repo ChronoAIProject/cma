@@ -23,18 +23,19 @@ function channel(priority: 'polite' | 'assertive') {
   return within(region);
 }
 
-it('keeps a named region mounted while its contents change', () => {
-  const view = render(<AsyncStatus region="span" aria-label="Save progress" />);
-  const region = screen.getByRole('status', { name: 'Save progress' });
+it('keeps a named status region mounted while rich content changes', () => {
+  const view = render(<AsyncStatus as="p" live="polite" aria-label="Copy result" />);
+  const region = screen.getByRole('status', { name: 'Copy result' });
   view.rerender(
-    <AsyncStatus region="span" aria-label="Save progress">
-      Saved
+    <AsyncStatus as="p" live="polite" aria-label="Copy result">
+      <strong>Copied</strong>
     </AsyncStatus>,
   );
-  expect(screen.getByRole('status', { name: 'Save progress' })).toBe(region);
-  expect(region).toHaveTextContent('Saved');
+  expect(screen.getByRole('status', { name: 'Copy result' })).toBe(region);
+  expect(region).toHaveTextContent('Copied');
+  expect(region).toHaveAttribute('aria-live', 'polite');
   flushAnnouncements();
-  expect(document.querySelector('[data-live-announcer]')).toBeNull();
+  expect(document.querySelector('[data-live-announcer]')).not.toBeInTheDocument();
 });
 
 it('shares a single announcer, with polite loading and empty messages and assertive errors', () => {

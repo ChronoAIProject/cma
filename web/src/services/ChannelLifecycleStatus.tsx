@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { ChannelCreationState } from './channelLifecycle';
 
 export function ChannelLifecycleStatus({
@@ -29,7 +30,7 @@ export function ChannelLifecycleStatus({
     );
   }
   return (
-    <div role="status" className="channel-field-hint">
+    <AsyncStatus live="polite" className="channel-field-hint">
       <p>
         {label}
         {stale ? ' — status stale; refresh required' : ''}
@@ -47,6 +48,6 @@ export function ChannelLifecycleStatus({
       {!addressAvailable ? (
         <p>Recover the original channel address below to manage this record.</p>
       ) : null}
-    </div>
+    </AsyncStatus>
   );
 }
