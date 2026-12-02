@@ -91,20 +91,21 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
         let mut expected_conversation = current.conversation.clone();
         if attempt == 0 {
             expected_conversation.last_seq += 1;
-            tail = store
-                .agent_log_entry(&ready.id, expected_conversation.last_seq)
-                .await
-                .unwrap()
-                .unwrap();
-            let AgentLogKind::LifecycleCapacityExhausted { failure } = &tail.kind else {
-                panic!("expected one typed capacity marker")
+            tail = layer2_core::sandbox::AgentLogEntry {
+                agent_id: ready.id.clone(),
+                seq: original_head + 1,
+                appended_at: saved.updated_at.clone(),
+                kind: AgentLogKind::LifecycleCapacityExhausted {
+                    failure: layer2_core::sandbox::TypedFailure {
+                        class: layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE.into(),
+                        detail: "Agent history has reached its normal capacity. Cleanup remains pending.".into(),
+                    },
+                },
             };
             assert_eq!(
-                failure.class,
-                layer2_core::sandbox::store::AGENT_LOG_CAPACITY_FAILURE
+                store.agent_log_entry(&ready.id, tail.seq).await.unwrap(),
+                Some(tail.clone())
             );
-            assert_eq!(tail.agent_id, ready.id);
-            assert_eq!(tail.seq, original_head + 1);
         }
         assert_eq!(saved.conversation, expected_conversation);
         assert_eq!(saved.work.receipts, current.work.receipts);
