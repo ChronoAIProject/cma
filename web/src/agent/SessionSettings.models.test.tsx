@@ -1,8 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { agentClient } from '../test/agent';
+import { chooseOptionValue } from '../test/select';
 import { SessionSettings } from './SessionSettings';
 
 const sol = { id: 'gpt-6.2-sol', label: 'GPT-6.2 (Sol)', available: true };
@@ -58,4 +59,69 @@ it.each([
   expect(await screen.findByText('Settings applied to this Agent.')).toBeVisible();
   expect(update).toHaveBeenCalledExactlyOnceWith('agent-one', nextSettings, expect.any(Object));
   expect(summary).toHaveTextContent(`${next.label} · High`);
+});
+
+it('preserves a model proposal and its label while the catalog refreshes after a turn', async () => {
+  const user = userEvent.setup();
+  const saved = {
+    model: 'gpt-6',
+    reasoning_effort: 'high',
+    permission_mode: 'autonomous',
+  } as const;
+  const next = { ...saved, model: astra.id, reasoning_effort: 'medium' };
+  let finishRefresh!: (value: typeof models) => void;
+  const readModels = vi
+    .fn()
+    .mockResolvedValueOnce(models)
+    .mockResolvedValueOnce(models)
+    .mockImplementation(
+      () =>
+        new Promise<typeof models>((resolve) => {
+          finishRefresh = resolve;
+        }),
+    );
+  const update = vi.fn().mockResolvedValue(next);
+  const client = agentClient({
+    readAgentModels: readModels,
+    readAgentSettings: async () => saved,
+    updateAgentSettings: update,
+  });
+  const draw = (busy = false) => (
+    <CmaClientProvider client={client}>
+      <SessionSettings
+        agentId="agent-one"
+        active
+        runtimeReady
+        applyBlockedBy={busy ? 'turn' : undefined}
+      />
+    </CmaClientProvider>
+  );
+  const { rerender } = render(draw());
+  await user.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
+  const chip = await screen.findByRole('button', {
+    name: 'Model and reasoning effort: GPT-6, High',
+  });
+  await user.click(chip);
+  const card = within(screen.getByRole('dialog', { name: 'Model and reasoning effort' }));
+  await chooseOptionValue(user, card.getByRole('button', { name: 'Model' }), next.model);
+  const effort = card.getByRole('slider', { name: 'Reasoning effort' });
+  effort.focus();
+  await user.keyboard('{ArrowLeft}');
+  expect(effort).toHaveAttribute('aria-valuetext', 'Medium');
+
+  rerender(draw(true));
+  await waitFor(() => expect(readModels).toHaveBeenCalledTimes(2));
+  rerender(draw());
+  await waitFor(() => expect(readModels).toHaveBeenCalledTimes(3));
+  const apply = screen.getByRole('button', { name: 'Apply settings' });
+  expect(apply).toBeDisabled();
+  expect(chip).toHaveTextContent(`${astra.label} Medium`);
+  expect(chip).toHaveAccessibleName(`Model and reasoning effort: ${astra.label}, Medium`);
+  expect(update).not.toHaveBeenCalled();
+
+  await act(async () => finishRefresh(models));
+  await waitFor(() => expect(apply).toBeEnabled());
+  await user.click(apply);
+  expect(await screen.findByText('Settings applied to this Agent.')).toBeVisible();
+  expect(update).toHaveBeenCalledExactlyOnceWith('agent-one', next, expect.any(Object));
 });
