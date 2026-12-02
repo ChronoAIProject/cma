@@ -21,6 +21,9 @@ import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
 import { clearPersistedOnSignOut, retainPersistedOwner } from '../state/persisted';
+import { tabStorage } from '../state/tabStorage';
+import { createRequestCancellation } from '../api-client/cancellation';
+import { subscribeToPageFocus } from '../data/pageFocus';
 import {
   consumeConfirmedSignOut,
   isSignOutNotice,
@@ -73,7 +76,7 @@ function clearSignedOutTab() {
   retainPreparationDraftOwner();
   clearNewChannelDraft();
   try {
-    clearAgentTransport(sessionStorage);
+    clearAgentTransport(tabStorage());
   } catch {
     // A storage failure must not keep the protected view mounted.
   }
@@ -107,7 +110,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       sessionReads.current = undefined;
       setSessionReadSignal(SESSION_READ_PAUSED);
     } else if (sessionReads.current === undefined) {
-      sessionReads.current = new AbortController();
+      sessionReads.current = createRequestCancellation();
       setSessionReadSignal(sessionReads.current.signal);
     }
   }, []);
@@ -299,12 +302,12 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       }
       refresh(true);
     };
-    const visible = () => {
-      if (document.visibilityState !== 'hidden') {
+    const stopObservingFocus = subscribeToPageFocus((focused) => {
+      if (focused) {
         observeSignOut(true);
         refresh();
       }
-    };
+    });
     const hideCachedPage = (event: PageTransitionEvent) => {
       if (!event.persisted || signedOut.current || signOutPending.current) return;
       flushSync(() => {
@@ -337,7 +340,6 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     window.addEventListener('cma:navigate', navigation);
     window.addEventListener('focus', backgroundRefresh);
     window.addEventListener('online', backgroundRefresh);
-    document.addEventListener('visibilitychange', visible);
 
     return () => {
       live = false;
@@ -356,7 +358,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       window.removeEventListener('cma:navigate', navigation);
       window.removeEventListener('focus', backgroundRefresh);
       window.removeEventListener('online', backgroundRefresh);
-      document.removeEventListener('visibilitychange', visible);
+      stopObservingFocus();
     };
   }, [provider, allowSessionReads]);
 

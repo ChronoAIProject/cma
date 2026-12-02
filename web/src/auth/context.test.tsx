@@ -129,7 +129,9 @@ describe('silent sign-in navigation and draft races', () => {
     expect(await screen.findByText('anonymous')).toBeInTheDocument();
     for (const name of ['focus', 'online', 'visibilitychange']) {
       await act(async () => {
-        (name === 'visibilitychange' ? document : window).dispatchEvent(new Event(name));
+        (name === 'visibilitychange' ? document : window).dispatchEvent(
+          new Event(name, { bubbles: name === 'visibilitychange' }),
+        );
       });
     }
     expect(silent).toHaveBeenCalledTimes(1);
@@ -250,7 +252,9 @@ it.each(['focus', 'online', 'visibilitychange'])(
     expect(screen.getByText('error')).toBeInTheDocument();
     silent.mockReturnValue(true);
     await act(async () => {
-      (event === 'visibilitychange' ? document : window).dispatchEvent(new Event(event));
+      (event === 'visibilitychange' ? document : window).dispatchEvent(
+        new Event(event, { bubbles: event === 'visibilitychange' }),
+      );
     });
     expect(screen.getByText('anonymous')).toBeInTheDocument();
     expect(silent).toHaveBeenCalledTimes(1);
