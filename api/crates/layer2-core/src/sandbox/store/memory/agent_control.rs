@@ -8,7 +8,7 @@ use crate::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
     AgentDeleteRequest, AgentStopRequest, AgentWorkMutation,
 };
-use crate::sandbox::{AgentStatus, SandboxStatus};
+use crate::sandbox::{AgentStatus, AgentStopReason, SandboxStatus, WorkspaceStatus};
 use layer3_adapter::wire::v4::{PurgeAgentSlotResponse, StopAgentResponse};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -29,7 +29,7 @@ impl AgentControlStore for InMemorySandboxStore {
         &self,
         request: AgentStopRequest,
     ) -> Result<AgentControlResult, AgentControlStoreError> {
-        stage_workspace_removal_stop(&mut self.lock(), request)
+        stage_agent_stop(&mut self.lock(), request, false)
     }
 
     async fn schedule_agent_delete(
@@ -43,6 +43,14 @@ impl AgentControlStore for InMemorySandboxStore {
 pub(super) fn stage_workspace_removal_stop(
     state: &mut State,
     request: AgentStopRequest,
+) -> Result<AgentControlResult, AgentControlStoreError> {
+    stage_agent_stop(state, request, true)
+}
+
+fn stage_agent_stop(
+    state: &mut State,
+    request: AgentStopRequest,
+    workspace_removal: bool,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
     let current = control_agent(state, &request.target)?.clone();
 
@@ -74,6 +82,8 @@ pub(super) fn stage_workspace_removal_stop(
                 Err(AgentControlStoreError::StopReasonConflict)
             };
         }
+        _ if workspace_removal
+            && workspace_removal_allows_paused_stop(state, &current, &request) => {}
         _ => return Err(status_conflict(&current)),
     }
     if current.stop_reason.is_some()
@@ -95,6 +105,56 @@ pub(super) fn stage_workspace_removal_stop(
         .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
     state.agents.insert(next.id.clone(), next.clone());
     Ok(AgentControlResult::Scheduled(next))
+}
+
+/// A Workspace removal has already captured the exact children under the
+/// store lock. A Paused child may enter Stop only under that live cascade.
+fn workspace_removal_allows_paused_stop(
+    state: &State,
+    agent: &Agent,
+    request: &AgentStopRequest,
+) -> bool {
+    if agent.status != AgentStatus::Paused
+        || request.reason != AgentStopReason::Owner
+        || state.sandboxes[&agent.sandbox_id].status != SandboxStatus::Active
+        || state.sandboxes[&agent.sandbox_id]
+            .lifecycle
+            .checkpoint_capture
+            .is_some()
+    {
+        return false;
+    }
+    let workspace = &state.workspaces[&agent.workspace_id];
+    if workspace.status != WorkspaceStatus::Removing {
+        return false;
+    }
+    let Some(now_ms) = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+    else {
+        return false;
+    };
+    state
+        .workspace_effects
+        .get(&workspace.id)
+        .is_some_and(|effect| {
+            let lease = &effect.lease;
+            lease.op_kind == MajorOpKind::RemoveWorkspace
+                && lease.phase == OpExecPhase::Executing
+                && lease.op_fence > 0
+                && lease.lease_until_ms > now_ms
+                && lease.deadline_at_ms > now_ms
+                && effect.agents.contains(&agent.id)
+                && effect.worktrees.contains(&agent.worktree_id)
+                && workspace.work.lease.as_ref().is_some_and(|claim| {
+                    claim.holder == lease.owner_member
+                        && crate::seconds_from_rfc3339(&claim.expires_at)
+                            .and_then(|seconds| i64::try_from(seconds).ok())
+                            .and_then(|seconds| seconds.checked_mul(1_000))
+                            .is_some_and(|expires_at| expires_at > now_ms)
+                })
+        })
 }
 
 pub(super) fn stage_workspace_removal_delete(
