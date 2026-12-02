@@ -1,4 +1,6 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useCommand } from '../data/command';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useContext, useRef, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Bot } from '@cma/client';
@@ -25,13 +27,11 @@ export function BotDetail({
   readonly id: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [busy, setBusy] = useState<Action>();
   const [failure, setFailure] = useState<string>();
   const [confirm, setConfirm] = useState<'delete' | 'rotateKeys'>();
   const [uncertain, setUncertain] = useState<{ action: Action; before: Bot }>();
   const [deletionAttempted, setDeletionAttempted] = useState(false);
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), []);
+  const submitting = useRef(false);
   const authority = useContext(QueryIdentity);
   const current = useBot(viewer, client, id);
   const deleted = deletionAttempted && current.denial?.status === 404;
@@ -52,33 +52,37 @@ export function BotDetail({
         bot.last_test !== null &&
         bot.last_test.tested_at !== uncertain.before.last_test?.tested_at));
   const unconfirmed = uncertain !== undefined && !confirmed;
-  const available = current.fresh && settled && busy === undefined && !unconfirmed;
+  const command = useCommand({
+    send: async ({ action, before }: { action: Action; before: Bot }, { signal }) => {
+      const options = { signal };
+      const result =
+        action === 'test'
+          ? { ...before, last_test: await client.bots.test(id, options) }
+          : await client.bots[action](id, options);
+      signal.throwIfAborted();
+      await current.acceptCommand(result, signal);
+    },
+  });
+  const busy = command.isPending;
+  const available = current.fresh && settled && !busy && !unconfirmed;
   const run = async (action: Action) => {
-    if (!authority.canRead() || request.current || !available || bot == null) return;
-    const active = new AbortController();
-    request.current = active;
-    setBusy(action);
+    if (!authority.canRead() || submitting.current || !available || bot == null) return;
+    submitting.current = true;
     setFailure(undefined);
     setUncertain(undefined);
     if (action === 'delete') setDeletionAttempted(true);
     try {
-      const options = { signal: active.signal };
-      const result =
-        action === 'test'
-          ? { ...bot, last_test: await client.bots.test(id, options) }
-          : await client.bots[action](id, options);
-      if (active.signal.aborted || !authority.canRead()) return;
-      await current.acceptCommand(result, active.signal);
-      if (active.signal.aborted || !authority.canRead()) return;
+      await command.run({ action, before: bot });
+      if (!authority.canRead()) return;
       setConfirm(undefined);
     } catch (error) {
-      if (active.signal.aborted || !authority.canRead()) return;
+      if (!authority.canRead() || (error instanceof DOMException && error.name === 'AbortError'))
+        return;
       setFailure(problem(error));
       if (!definiteRefusal(error)) setUncertain({ action, before: bot });
       else if (action === 'delete') setDeletionAttempted(false);
     } finally {
-      if (request.current === active) request.current = undefined;
-      if (!active.signal.aborted) setBusy(undefined);
+      submitting.current = false;
     }
   };
   return (
@@ -112,7 +116,9 @@ export function BotDetail({
           <SkeletonRows label="Loading consumer" />
         ) : null}
         {bot !== null ? null : (
-          <p role="status">Consumer deleted. Its channel and Agent access have been removed.</p>
+          <AsyncStatus as="p" live="polite">
+            Consumer deleted. Its channel and Agent access have been removed.
+          </AsyncStatus>
         )}
         {bot == null ? null : (
           <>
@@ -184,16 +190,18 @@ export function BotDetail({
               <p>Actions become available when the current operation finishes.</p>
             )}
             {current.fresh ? null : <p>Current status must be checked before another action.</p>}
-            {busy === undefined ? null : (
-              <p role="status">Waiting for CMA to accept the request.</p>
+            {!busy ? null : (
+              <AsyncStatus as="p" live="polite">
+                Waiting for CMA to accept the request.
+              </AsyncStatus>
             )}
             {failure === undefined ? null : <Alert tone="error">{failure}</Alert>}
             {!unconfirmed ? null : (
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 The {uncertain.action === 'rotateKeys' ? 'key rotation' : uncertain.action} outcome
                 is unconfirmed. Refresh status to inspect recorded progress. This page will not
                 repeat the request automatically.
-              </p>
+              </AsyncStatus>
             )}
             {confirm !== 'rotateKeys' ? null : (
               <div>
@@ -202,7 +210,7 @@ export function BotDetail({
                   keys.
                 </p>
                 <div className="bots__actions">
-                  <Button disabled={busy !== undefined} onClick={() => setConfirm(undefined)}>
+                  <Button disabled={busy} onClick={() => setConfirm(undefined)}>
                     Cancel rotation
                   </Button>
                   <Button disabled={!available} onClick={() => void run('rotateKeys')}>
@@ -217,7 +225,7 @@ export function BotDetail({
               description="This removes the Bot’s connection, routes and access. It stops receiving new channel messages. Existing CMA conversations remain retained."
               acknowledgeLabel="I understand this Bot connection will be removed."
               confirmLabel="Confirm deletion"
-              busy={busy !== undefined}
+              busy={busy}
               confirmDisabled={!available}
               onCancel={() => setConfirm(undefined)}
               onConfirm={() => void run('delete')}

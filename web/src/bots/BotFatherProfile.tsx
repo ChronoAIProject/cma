@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCommand } from '../data/command';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useRef, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import type { AgentProfileContent, ProfileEditorClient } from '../profiles/client';
 import { Button } from '../ui/Button';
@@ -28,28 +30,14 @@ export function BotFatherProfile({
     receipt?.draft.instructions ?? draft.instructions,
   );
   const [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), []);
-  const submit = async () => {
-    if (request.current !== undefined || !confirmed) return;
-    let reviewed: FatherDraft;
-    try {
-      reviewed = validateFatherDraft(receipt?.draft ?? { v: 1, name, instructions });
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : 'Check the name and instructions.');
-      return;
-    }
-    const abort = new AbortController();
-    request.current = abort;
-    setBusy(true);
-    setFailure(undefined);
-    const retain = (value: FatherReceipt) => {
-      retainFatherReceipt(value);
-      onRetained(value);
-    };
-    try {
+  const submitting = useRef(false);
+  const command = useCommand({
+    send: async (reviewed: FatherDraft, { signal }) => {
+      const retain = (value: FatherReceipt) => {
+        retainFatherReceipt(value);
+        onRetained(value);
+      };
       let current: FatherReceipt = receipt ?? {
         version: 1,
         owner: viewer,
@@ -62,9 +50,9 @@ export function BotFatherProfile({
       if (current.document === undefined) {
         const document = await client.createProfile(fatherProfileDraft(current.draft), {
           idempotencyKey: current.createKey,
-          signal: abort.signal,
+          signal,
         });
-        if (abort.signal.aborted) return;
+        signal.throwIfAborted();
         if (
           document.owner !== viewer ||
           !document.id ||
@@ -84,9 +72,9 @@ export function BotFatherProfile({
       const revision = await client.publishProfile(
         basis.id,
         { draftVersion: basis.draftVersion },
-        { idempotencyKey: current.publishKey, signal: abort.signal },
+        { idempotencyKey: current.publishKey, signal },
       );
-      if (abort.signal.aborted) return;
+      signal.throwIfAborted();
       if (
         revision.profileId !== basis.id ||
         !Number.isSafeInteger(revision.revision) ||
@@ -101,13 +89,27 @@ export function BotFatherProfile({
           at: revision.publishedAt,
         },
       });
+    },
+  });
+  const busy = command.isPending;
+  const submit = async () => {
+    if (submitting.current || !confirmed) return;
+    let reviewed: FatherDraft;
+    try {
+      reviewed = validateFatherDraft(receipt?.draft ?? { v: 1, name, instructions });
     } catch (error) {
-      if (!abort.signal.aborted) setFailure(problem(error));
+      setFailure(error instanceof Error ? error.message : 'Check the name and instructions.');
+      return;
+    }
+    submitting.current = true;
+    setFailure(undefined);
+    try {
+      await command.run(reviewed);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError'))
+        setFailure(problem(error));
     } finally {
-      if (!abort.signal.aborted) {
-        request.current = undefined;
-        setBusy(false);
-      }
+      submitting.current = false;
     }
   };
   const locked = busy || receipt !== undefined;
@@ -156,10 +158,10 @@ export function BotFatherProfile({
             these instructions.
           </p>
           {receipt === undefined ? null : (
-            <p role="status">
+            <AsyncStatus as="p" live="polite">
               Profile creation is retained for this account. Continue the same request to avoid
               creating another profile. The reviewed name and instructions are locked.
-            </p>
+            </AsyncStatus>
           )}
           <label className="bots__check">
             <input
