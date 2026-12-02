@@ -684,18 +684,21 @@ async fn retained_agent_page_detects_valid_and_mixed_bson_overflow_in_scope() {
         store.agents.insert_one(extra).await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let outcome = store
-            .retained_agents_in_scope(&mut scope, filter.clone())
+            .try_retained_agents_in_scope(&mut scope, filter.clone())
             .await;
         match overflow_id {
-            Bson::String(_) => assert!(matches!(
-                outcome,
-                Err(ApplyError::Domain(SandboxStoreError::Conflict))
-            )),
+            Bson::String(_) => assert!(matches!(outcome, Ok(None))),
             _ => assert!(matches!(
                 outcome,
                 Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
             )),
         }
+        assert!(matches!(
+            store
+                .retained_agents_in_scope(&mut scope, filter.clone())
+                .await,
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+        ));
         scope.release().abort_guarded().await.unwrap();
         assert_eq!(
             store
