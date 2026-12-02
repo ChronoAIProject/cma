@@ -137,9 +137,19 @@ fn eligible(
         && sandbox.credential.delivered
         // A numbered parent requires conversation lineage. The guard captures
         // the parent binding and the Agent's conversation generation separately.
-        && sandbox.runtime.as_ref().is_some_and(|runtime| {
-            runtime.provision_generation.is_none() || agent.conversation.runtime_generation.is_some()
-        })
+        && sandbox
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| match runtime.provision_generation {
+                None => true,
+                Some(generation) => {
+                    generation > 0
+                        && agent
+                            .conversation
+                            .runtime_generation
+                            .is_some_and(|generation| generation > 0)
+                }
+            })
         && workspace.id == agent.workspace_id
         && workspace.sandbox_id == sandbox.id
         && workspace.owner == agent.owner
@@ -166,10 +176,12 @@ mod tests {
     use crate::operation_keys::DeterministicKeyTree;
     use crate::sandbox::agent_live_skills::AgentSkillAdmissionOrigin;
     use crate::sandbox::tests::{agent, sandbox, workspace, worktree};
-    use crate::sandbox::{AgentSkillInstallation, AgentStatus, AgentWorkLease, RuntimeBinding};
+    use crate::sandbox::{
+        Agent, AgentSkillInstallation, AgentStatus, AgentWorkLease, RuntimeBinding, Sandbox,
+        Workspace, Worktree,
+    };
 
-    #[test]
-    fn skill_result_accepts_a_historical_or_atomic_worktree_branch() {
+    fn skill_result_fixture() -> (Agent, Sandbox, Workspace, Worktree) {
         let mut agent = agent();
         agent.status = AgentStatus::Ready;
         agent.conversation.runtime_generation = Some(1);
@@ -202,6 +214,12 @@ mod tests {
         let workspace = workspace();
         let mut worktree = worktree();
         worktree.base_commit = workspace.resolved_commit.clone().unwrap();
+        (agent, sandbox, workspace, worktree)
+    }
+
+    #[test]
+    fn skill_result_accepts_a_historical_or_atomic_worktree_branch() {
+        let (agent, sandbox, workspace, mut worktree) = skill_result_fixture();
         let historical =
             AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree).unwrap();
         let key = DeterministicKeyTree::new(agent.id.as_str(), "open-fixture", 1)
@@ -215,26 +233,6 @@ mod tests {
         assert!(historical
             .validate(&agent, &sandbox, &workspace, &worktree)
             .is_err());
-
-        let mut successor_sandbox = sandbox.clone();
-        successor_sandbox
-            .runtime
-            .as_mut()
-            .unwrap()
-            .provision_generation = Some(3);
-        assert!(atomic
-            .validate(&agent, &successor_sandbox, &workspace, &worktree)
-            .is_err());
-
-        let mut reattached = agent.clone();
-        reattached.conversation.runtime_generation = Some(2);
-        assert!(atomic
-            .validate(&reattached, &sandbox, &workspace, &worktree)
-            .is_err());
-        reattached.conversation.runtime_generation = None;
-        assert!(
-            AgentSkillResultGuard::capture(&reattached, &sandbox, &workspace, &worktree).is_err()
-        );
 
         let mut successor = agent.clone();
         successor.work.lease.as_mut().unwrap().fence += 1;
@@ -263,5 +261,46 @@ mod tests {
                 AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree).is_err()
             );
         }
+    }
+
+    #[test]
+    fn skill_result_fences_each_numbered_generation() {
+        let (mut agent, mut sandbox, workspace, worktree) = skill_result_fixture();
+        let guard = AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree)
+            .expect("conversation generation 1 and provision generation 2 are independent");
+        guard
+            .validate(&agent, &sandbox, &workspace, &worktree)
+            .unwrap();
+
+        for (conversation, provision) in [(Some(0), 2), (Some(1), 0), (None, 2)] {
+            agent.conversation.runtime_generation = conversation;
+            sandbox.runtime.as_mut().unwrap().provision_generation = Some(provision);
+            assert!(
+                AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree).is_err(),
+                "captured conversation generation {conversation:?}, provision generation {provision}"
+            );
+            assert!(guard
+                .validate(&agent, &sandbox, &workspace, &worktree)
+                .is_err());
+        }
+
+        for (conversation, provision) in [(2, 2), (1, 3)] {
+            agent.conversation.runtime_generation = Some(conversation);
+            sandbox.runtime.as_mut().unwrap().provision_generation = Some(provision);
+            assert!(guard
+                .validate(&agent, &sandbox, &workspace, &worktree)
+                .is_err());
+        }
+    }
+
+    #[test]
+    fn skill_result_accepts_a_historical_unnumbered_runtime() {
+        let (mut agent, mut sandbox, workspace, worktree) = skill_result_fixture();
+        agent.conversation.runtime_generation = None;
+        sandbox.runtime.as_mut().unwrap().provision_generation = None;
+        AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree)
+            .unwrap()
+            .validate(&agent, &sandbox, &workspace, &worktree)
+            .unwrap();
     }
 }
