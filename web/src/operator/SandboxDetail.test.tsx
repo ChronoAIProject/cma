@@ -197,10 +197,15 @@ describe('SandboxDetail lifecycle status presentation', () => {
     const user = userEvent.setup();
     render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
 
+    expect(screen.getByRole('status', { name: 'Loading details' })).toHaveAttribute(
+      'aria-live',
+      'polite',
+    );
     expect((await screen.findByText('Updating runtime')).closest('.badge')).toHaveAttribute(
       'data-tone',
       'active',
     );
+    expect(screen.queryByRole('status', { name: 'Loading details' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Refresh details' }));
     expect((await screen.findByText('Live')).closest('.badge')).toHaveAttribute(
       'data-tone',
