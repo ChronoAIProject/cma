@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
+import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
 import type { ChannelListItem } from './channelTypes';
 import { teamChannel } from '../../build/fixtures/eventGateway';
@@ -123,7 +124,7 @@ it('retains a submitted record across reload, isolates owners, and resolves it b
   expect(screen.queryByRole('button', { name: 'Check original channel' })).not.toBeInTheDocument();
   other.unmount();
 
-  render(<EventGateway session={session} denied={vi.fn()} />);
+  const recovering = render(<EventGateway session={session} denied={vi.fn()} />);
   const check = screen.getByRole('button', { name: 'Check original channel' });
   expect(screen.queryByRole('button', { name: 'Create channel' })).not.toBeInTheDocument();
   await act(async () => fireEvent.click(check));
@@ -133,6 +134,18 @@ it('retains a submitted record across reload, isolates owners, and resolves it b
   await act(async () => fireEvent.click(check));
   const row = within(screen.getByRole('tree')).getByRole('button', { name: /Team workspace/ });
   expect(row).toHaveTextContent('Creation incomplete');
+  const recoveryMethods = fetcher.mock.calls
+    .filter(([url]) => url === `/api/event-gateway/v1/channel-records/${record}`)
+    .map(([, init]) => init?.method ?? 'GET');
+  expect(recoveryMethods).toEqual(['GET', 'GET']);
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
-  expect(sessionStorage.length).toBe(0);
+  const cleared = sessionStorage.getItem(channelDraftStorageKey(session.subject));
+  expect(JSON.parse(cleared ?? 'null')).toMatchObject({
+    owner: session.subject,
+    state: { draft: null },
+  });
+
+  recovering.unmount();
+  render(<EventGateway session={session} denied={vi.fn()} />);
+  expect(screen.queryByRole('button', { name: 'Check original channel' })).not.toBeInTheDocument();
 });
