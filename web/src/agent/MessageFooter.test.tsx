@@ -29,7 +29,7 @@ it('keeps a semantic timestamp and refreshes relative labels at their boundaries
   await act(async () => window.dispatchEvent(new Event('focus')));
   expect(time).toHaveTextContent('3 hours ago');
   vi.setSystemTime(new Date('2026-11-07T00:00:00Z'));
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   expect(time).toHaveTextContent('2 days ago');
   view.rerender(<MessageTimestamp at="invalid" />);
   expect(view.container.querySelector('time')).toBeNull();
@@ -246,7 +246,7 @@ it('coalesces foreground events and waits for an active vote write before refres
   expect(set).toHaveBeenCalledTimes(1);
 
   fireEvent(window, new Event('focus'));
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   expect(read).toHaveBeenCalledTimes(1);
   expect(button('event:16')).toBeDisabled();
   await act(async () => finishWrite({ message_id: 'event:12', vote: 'up' }));
@@ -336,9 +336,9 @@ function foregroundRefreshFixture() {
     },
     returnToForeground() {
       visibility = 'hidden';
-      fireEvent(document, new Event('visibilitychange'));
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
       visibility = 'visible';
-      fireEvent(document, new Event('visibilitychange'));
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
       fireEvent.focus(window);
       fireEvent.focus(window);
       expect(read).toHaveBeenCalledTimes(2);
