@@ -267,7 +267,7 @@ async function run(fixture, scenario = 'active-update') {
       return matchOperation(output.rows, kind, sandboxHash);
     }, Boolean, kind + ' with matching receiver custody');
     const status = expected => until(() => request(sandboxPath, 200),
-      detail => detail.sandbox?.status === expected, expected);
+      detail => detail.status === expected, expected);
     admission = await until(() => {
       assert(!serving.exited, 'composed CMA exited while waiting for Create admission');
       assertDispatchHealthy(output);
@@ -276,7 +276,7 @@ async function run(fixture, scenario = 'active-update') {
     const createKind = admission.outcome === 'hit' ? 'ClaimPreparedSandbox' : 'ProvisionSandbox';
     operations.push(await witness(createKind));
     const original = await status('active');
-    const originalImage = original.sandbox.runtime_update?.current_version;
+    const originalImage = original.runtime_update?.current_version;
     assert(typeof originalImage === 'string' && originalImage.length > 0);
     await request(sandboxPath + '/pause', 202, 'POST');
     await status('paused');
@@ -294,7 +294,7 @@ async function run(fixture, scenario = 'active-update') {
       assert.equal(serving.code, 0, 'initial CMA generation failed to shut down cleanly');
       serving = start(binary, updated, output);
       await ready();
-      const selected = (await status(updateWhilePaused ? 'paused' : 'active')).sandbox.runtime_update;
+      const selected = (await status(updateWhilePaused ? 'paused' : 'active')).runtime_update;
       assert.equal(selected?.latest_version, target, 'qualified image target changed');
       assert.equal(selected?.current_version, originalImage, 'retained image changed before Update');
       assert(selected?.can_update === true && selected?.current_version !== target,
@@ -302,10 +302,10 @@ async function run(fixture, scenario = 'active-update') {
       await request(sandboxPath + '/runtime-update', 202, 'POST', {target_version: target});
       if (updateWhilePaused) operations.push(await witness('ReviveSandbox'));
       await until(() => request(sandboxPath, 200), detail => {
-        assert.notEqual(detail.sandbox.runtime_update?.state, 'failed');
-        return detail.sandbox.status === 'active'
-          && detail.sandbox.runtime_update?.state === 'up_to_date'
-          && detail.sandbox.runtime_update?.current_version === target;
+        assert.notEqual(detail.runtime_update?.state, 'failed');
+        return detail.status === 'active'
+          && detail.runtime_update?.state === 'up_to_date'
+          && detail.runtime_update?.current_version === target;
       }, 'Image Update');
       operations.push(await witness('UpdateSandboxImage'));
     }

@@ -71,21 +71,36 @@ impl MongoAgentAccessToolSource {
             .current_record(&scope, session)
             .await?
             .ok_or(Error::Refused)?;
-        validation::retained_request(&snapshot, &record.request, fence)?;
+        if let Some(numbered) = record.numbered.as_ref() {
+            if self
+                .numbered_publication(
+                    &snapshot.resource.lineage,
+                    &record.request,
+                    (fence, numbered, Some(conversation)),
+                    session,
+                )
+                .await?
+                != Some(crate::store::agent_tool_open::OpenPublication::Published)
+            {
+                return Err(Error::Refused);
+            }
+        } else {
+            validation::retained_request(&snapshot, &record.request, fence)?;
+        }
         if record.scope != scope
             || record.fence != fence
-            || record.request.request_sha256 != request_hash
             || record.conversation.as_deref() != Some(conversation)
         {
             return Err(Error::Refused);
         }
+        let request = record.binding_request(request_hash).ok_or(Error::Refused)?;
         let capability = self.capability_at(&scope, record.authority)?;
         let make = |origin: &str| {
             HostedAccessToolBinding::new(
                 origin,
                 capability.clone().into(),
                 runtime.clone(),
-                &record.request,
+                &request,
                 fence,
                 Some(conversation.into()),
             )

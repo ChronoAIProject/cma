@@ -438,7 +438,7 @@ async fn admit_initial_dispatch(
     sandbox.credential.source = SandboxCredentialSource::Provided {
         key_sha256: "c".repeat(64),
     };
-    let ctx = create_admission_context(store, &sandbox, false, now).unwrap();
+    let ctx = create_admission_context(store, &sandbox, false, None, now).unwrap();
     let document = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
     let mut session = store.client.start_session().await.unwrap();
     crate::store::sandbox_mongo::start_transaction(&mut session)
@@ -450,6 +450,7 @@ async fn admit_initial_dispatch(
         &sandbox,
         &ctx,
         document,
+        None,
         now.timestamp_millis(),
     )
     .await

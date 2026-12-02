@@ -33,7 +33,7 @@ pub(super) async fn ready_machine(store: &MongoSandboxStore) -> Record {
     let record = ready(original);
     let mut value = document(&record).unwrap();
     value.insert("lease_until", NOW);
-    value.insert("lease_token", mongodb::bson::Bson::Null);
+    value.insert("lease_token", super::ready_receiver_token(&record));
     value.insert("check_after", LATER);
     store
         .native_prepared
