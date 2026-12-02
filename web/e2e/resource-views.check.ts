@@ -19,6 +19,12 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
     created_at: localTime,
     updated_at: localTime,
   };
+  const retained = {
+    ...agent,
+    id: 'agt_shared_retained',
+    title: 'Retained investigation',
+    status: 'deleted',
+  };
   const row = {
     agent_id: agent.id,
     title: agent.title,
@@ -36,7 +42,12 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
       return reply({
         items: [{ id: 'org', role: admin ? 'admin' : 'viewer', display_name: 'Research' }],
       });
-    if (revoked)
+    if (
+      revoked &&
+      (path.startsWith(`/api/v1/agents/${agent.id}/`) ||
+        path === `/api/v1/agents/${agent.id}` ||
+        path === `/api/v1/resource-access/agent/${agent.id}`)
+    )
       return reply(
         { code: 'resource_not_found', detail: 'Resource access is no longer available.' },
         404,
@@ -46,12 +57,12 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
         return reply({ items: [], next: 'agt_previous' });
       return reply({
         items: [
-          row,
+          ...(revoked ? [] : [row]),
           {
             ...row,
-            agent_id: 'agt_shared_retained',
-            title: 'Retained investigation',
-            status: 'deleted',
+            agent_id: retained.id,
+            title: retained.title,
+            status: retained.status,
           },
         ],
       });
@@ -72,7 +83,7 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
         policy_revision: 1,
       });
     if (path === '/api/v1/agents/agt_shared') return reply(agent);
-    if (path === '/api/v1/agents/agt_shared_retained')
+    if (path === `/api/v1/agents/${retained.id}`)
       return reply({ code: 'resource_not_found', detail: 'The retained Agent was deleted.' }, 404);
     if (path === '/api/v1/agents/agt_shared/channel-usage')
       return reply({
@@ -111,9 +122,13 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
     });
   });
   await page.goto('/organizations/org/agents');
-  const inventory = page.getByRole('region', { name: 'Agents', exact: true });
-  const project = inventory.getByRole('link', { name: 'Project review', exact: true });
+  const inventory = page.getByRole('main').getByRole('region', { name: 'Agents', exact: true });
+  const project = inventory
+    .getByRole('list', { name: 'Agents in this scope' })
+    .getByRole('link', { name: agent.title, exact: true });
   await expect(project).toBeVisible();
+  const navigation = page.getByRole('tree', { name: 'Organization Agents' });
+  await expect(navigation.getByRole('link', { name: new RegExp(agent.title) })).toBeVisible();
   await expect(inventory.getByText('Research (Organization) · Organization viewer')).toBeVisible();
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {
@@ -175,10 +190,12 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
   await page.keyboard.press('Escape');
   const showDetails = page.getByRole('button', { name: 'Show Agent details', exact: true });
   const details = page.getByRole('complementary', { name: 'Agent details' });
-  admin = true;
+  const refreshAccess = details.getByRole('button', { name: 'Refresh access', exact: true });
   await showDetails.click();
-  await details.getByRole('button', { name: 'Refresh access' }).click();
-  await details.getByRole('button', { name: 'Close Agent details' }).click();
+  await expect(details.getByText('Created manually', { exact: true })).toBeVisible();
+  admin = true;
+  await refreshAccess.click();
+  await details.getByRole('button', { name: 'Close Agent details', exact: true }).click();
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Review from the current organization admin.');
@@ -187,14 +204,14 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
   expect(writes).toEqual([{ text: 'Review from the current organization admin.' }]);
   await showDetails.click();
   revoked = true;
-  await details.getByRole('button', { name: 'Refresh access' }).click();
+  await refreshAccess.click();
   await expect(page.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
-  const main = page.getByRole('main');
-  await expect(main.getByText('Project review')).toHaveCount(0);
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole('button', { name: 'Refresh Agents', exact: true }).click();
-  await expect(page.getByText('Project review')).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0);
+  await expect(page.getByRole('main').getByText(agent.title, { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+  await page.getByRole('button', { name: 'Refresh Agents', exact: true }).click();
+  await expect(page.getByText('No Agents match this scope and status on this page.')).toBeVisible();
+  await expect(page.getByText(agent.title, { exact: true })).toHaveCount(0);
   expect(forbidden).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.errors).toEqual([]);

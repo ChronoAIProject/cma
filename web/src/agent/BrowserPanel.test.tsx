@@ -1,3 +1,4 @@
+import { resetAnnouncements } from '../ui/announcementTestSupport';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentEnvironment } from '@cma/client';
@@ -19,6 +20,7 @@ function loadPendingFrame() {
 }
 
 afterEach(() => {
+  resetAnnouncements();
   vi.useRealTimers();
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 });
@@ -67,7 +69,7 @@ it('releases hidden and closed observation, reconnects without enablement, and w
   expect(
     browserObservation().getByText('Live view pauses while this tab is in the background.'),
   ).toBeInTheDocument();
-  expect(screen.queryByText(/Agent paused/)).not.toBeInTheDocument();
+  expect(browserObservation().queryByText(/Agent paused/)).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(0));
   const count = fetch.mock.calls.length;
   await act(() => vi.advanceTimersByTimeAsync(10000));
@@ -462,5 +464,6 @@ it('returns to Screen when a selected Operations tab is unavailable for the next
   );
   await act(async () => {});
   expect(screen.queryByRole('tab', { name: 'Operations' })).not.toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'Screen' })).toHaveAttribute('aria-selected', 'true');
   expect(onSelect).toHaveBeenCalledExactlyOnceWith('browser', 'activity');
 });

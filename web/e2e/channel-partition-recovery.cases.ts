@@ -26,6 +26,99 @@ const consumers: ActivityConsumer[] = [
   },
 ];
 
+const resetReceipt = {
+  consumer_id: 'default',
+  transport_conversation_id: 'example-transport',
+  reset: {
+    binding_id: 'binding-local',
+    generation: 1,
+    conversation_id: 'example-successor',
+    previous_conversation_id: 'example-previous',
+    previous_agent_id: 'example-deleted-agent',
+    successor_agent_id: 'example-next-agent',
+    state: 'reserved',
+    incarnation: 1,
+  },
+};
+
+function inspection(eligible: boolean) {
+  return {
+    consumer_id: 'default',
+    transport_conversation_id: 'example-transport',
+    reset_advice: {
+      eligible,
+      reason: eligible ? null : 'partition_reset_eligibility_unknown',
+    },
+    assigned_profile_digest: 'assigned',
+    desired_profile_drift: {
+      profile_digest: 'current',
+      prompt: true,
+      skills: false,
+      model: false,
+      service_scope: false,
+    },
+    mapping: {
+      binding_id: 'binding-local',
+      generation: 1,
+      conversation_id: 'example-previous',
+      agent_id: 'example-deleted-agent',
+      state: 'ready',
+      agent_status: 'deleted',
+    },
+  };
+}
+
+export function registerUncertainPartitionResetCase() {
+  test('LOCAL partition recovery after a lost response retries the original request', async ({
+    page,
+    baseURL,
+  }) => {
+    const { view, boundary, state, browserErrors } = await setupActivity(
+      page,
+      baseURL!,
+      'light',
+      activityPage(consumers),
+    );
+    const routedPartition = '**/api/event-gateway/v1/channels/channel-local/partition';
+    const writes: { key: string | undefined; body: unknown }[] = [];
+    await page.route(routedPartition + '?*', (route) => route.fulfill({ json: inspection(true) }));
+    await page.route(routedPartition + '/resets', (route) => {
+      const request = route.request();
+      writes.push({ key: request.headers()['idempotency-key'], body: request.postDataJSON() });
+      return writes.length === 1 ? route.abort('failed') : route.fulfill({ json: resetReceipt });
+    });
+    await view
+      .getByRole('region', { name: 'Response and delivery for CMA Agent' })
+      .getByRole('button', { name: 'Inspect partition' })
+      .press('Enter');
+    const recovery = view.locator('.channel-partition-recovery');
+    await recovery.getByRole('textbox', { name: 'Exact partition key' }).fill('demo');
+    await recovery.getByRole('button', { name: 'Inspect partition' }).press('Enter');
+    await recovery.getByRole('button', { name: 'Reset deleted partition' }).press('Enter');
+    await recovery.getByRole('button', { name: 'Confirm reset' }).press('Enter');
+
+    await expect(recovery.getByText(/A previous reset is awaiting confirmation/)).toBeVisible();
+    const retry = recovery.getByRole('button', { name: 'Retry original reset' });
+    expect(writes).toEqual([
+      {
+        key: expect.any(String),
+        body: {
+          partition_key: 'demo',
+          expected_version: 3,
+          expected_agent_id: 'example-deleted-agent',
+        },
+      },
+    ]);
+    await retry.press('Enter');
+    await expect(recovery.getByText(/successor Agent is reserved/)).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    expect(writes).toEqual([writes[0], writes[0]]);
+    expect(state.writes).toEqual([]);
+    expect(boundary.unexpected).toEqual([]);
+    expect(browserErrors).toEqual([]);
+  });
+}
+
 export function registerChannelPartitionRecoveryCases() {
   for (const theme of ['light', 'dark'] as const) {
     for (const width of [390, 1600]) {
@@ -48,30 +141,7 @@ export function registerChannelPartitionRecoveryCases() {
           calls.push(route.request().method());
           expect(new URL(route.request().url()).searchParams.get('partition_key')).toBe('demo');
           return route.fulfill({
-            json: {
-              consumer_id: 'default',
-              transport_conversation_id: 'example-transport',
-              reset_advice: {
-                eligible,
-                reason: eligible ? null : 'partition_reset_eligibility_unknown',
-              },
-              assigned_profile_digest: 'assigned',
-              desired_profile_drift: {
-                profile_digest: 'current',
-                prompt: true,
-                skills: false,
-                model: false,
-                service_scope: false,
-              },
-              mapping: {
-                binding_id: 'binding-local',
-                generation: 1,
-                conversation_id: 'example-previous',
-                agent_id: 'example-deleted-agent',
-                state: 'ready',
-                agent_status: 'deleted',
-              },
-            },
+            json: inspection(eligible),
           });
         });
         await page.route(
@@ -92,20 +162,7 @@ export function registerChannelPartitionRecoveryCases() {
               });
             }
             return route.fulfill({
-              json: {
-                consumer_id: 'default',
-                transport_conversation_id: 'example-transport',
-                reset: {
-                  binding_id: 'binding-local',
-                  generation: 1,
-                  conversation_id: 'example-successor',
-                  previous_conversation_id: 'example-previous',
-                  previous_agent_id: 'example-deleted-agent',
-                  successor_agent_id: 'example-next-agent',
-                  state: 'reserved',
-                  incarnation: 1,
-                },
-              },
+              json: resetReceipt,
             });
           },
         );

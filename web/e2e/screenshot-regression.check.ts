@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { routeHistoryBot } from './bot-history.fixture';
 import { test } from './screenshot-regression.fixture';
@@ -32,10 +32,32 @@ test('Home and navigation', async ({ page, baseURL, viewport, capture }) => {
 
 test('Agent conversation', async ({ page, capture }) => {
   await page.goto('/agents/agt_contract');
-  await expect(page.getByText('It passes locally.', { exact: false })).toBeInViewport();
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeInViewport();
+  await prepareAgentConversation(page);
   await capture('agent-conversation');
 });
+
+test('Agent conversation capture restores the mobile conversation from an open Computer', async ({
+  page,
+  viewport,
+}) => {
+  test.skip(viewport?.width !== 390, 'The mobile Computer overlays the conversation');
+  await page.goto('/agents/agt_contract');
+  await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Close computer', exact: true })).toBeVisible();
+  await prepareAgentConversation(page);
+});
+
+async function prepareAgentConversation(page: Page) {
+  const response = page.getByText('It passes locally.', { exact: false });
+  await expect(response).toBeAttached();
+  const close = page.getByRole('button', { name: 'Close computer', exact: true });
+  if (await close.isVisible()) await close.click();
+  await expect(close).toBeHidden();
+  await expect(response).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+}
 
 test('Consumers connection picker', async ({ page, baseURL, capture }) => {
   await new LocalStartup().route(page, baseURL!);

@@ -62,6 +62,37 @@ test('shared collection examples respond to keyboard and pointer input', async (
   await expect(page.getByRole('tooltip')).toHaveText('Only people with access can open this item.');
 });
 
+test('ActionButton demonstrates an unknown result and a separate reconciliation', async ({
+  page,
+}) => {
+  await page.goto('/_dev/components#ActionButton');
+  const sample = page.locator('#ActionButton');
+  const start = sample.getByRole('button', { name: 'Start save', exact: true });
+  await start.press('Enter');
+  await sample.getByRole('button', { name: 'Mark result unknown' }).press('Enter');
+  await expect(sample.getByRole('alert')).toHaveText('Sample result unknown');
+  await expect(start).toBeDisabled();
+  await sample.getByRole('button', { name: 'Reconcile sample' }).press('Enter');
+  const checking = sample.getByRole('button', { name: 'Checking result…' });
+  await expect(checking).toHaveAttribute('aria-busy', 'true');
+  await sample.getByRole('button', { name: 'Confirm saved result' }).press('Enter');
+  await expect(sample.getByRole('status')).toHaveText('Sample save confirmed');
+  await expect(start).toBeEnabled();
+});
+
+test('Form exposes a visible label and reports a native keyboard submission', async ({ page }) => {
+  await page.goto('/_dev/components#Form');
+  const sample = page.locator('#Form');
+  await expect(sample.locator('label')).toHaveText('Example project name');
+  await expect(sample.locator('label')).toBeVisible();
+  const field = sample.getByRole('textbox', { name: 'Example project name' });
+  await field.press('Enter');
+  await expect(sample.getByText(/^Saved sample project/)).toHaveCount(0);
+  await field.fill('Field notes');
+  await field.press('Enter');
+  await expect(sample.getByText('Saved sample project “Field notes”')).toBeVisible();
+});
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`Popover stays usable near the viewport edge at ${width}px in ${theme}`, async ({
@@ -254,3 +285,21 @@ for (const width of [390, 1600]) {
     });
   }
 }
+test('AsyncStatus announces the sample only after the demo action', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/_dev/components#AsyncStatus');
+  const sample = page.locator('#AsyncStatus');
+  await expect(sample.getByRole('heading', { name: 'AsyncStatus', exact: true })).toBeVisible();
+  await page.clock.runFor(100);
+  const announcement = page
+    .locator('[aria-live="polite"]')
+    .getByText('No sample items', { exact: true });
+  await expect(announcement).toHaveCount(0);
+
+  const show = sample.getByRole('button', { name: 'Announce sample empty state' });
+  await show.press('Enter');
+  await page.clock.runFor(100);
+  await expect(sample.getByText('No sample items', { exact: true })).toBeVisible();
+  await expect(announcement).toHaveCount(1);
+  await expect(show).toBeFocused();
+});
