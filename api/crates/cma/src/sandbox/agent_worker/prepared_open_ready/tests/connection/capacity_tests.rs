@@ -28,7 +28,7 @@ async fn prepared_connection_settles_capacity_under_its_new_claim() {
         .save_agent(revision, full.clone())
         .await
         .unwrap();
-    fill_count_boundary(&fixture, &full).await;
+    fill_count_boundary(&fixture.client.database(&fixture.name), &full).await;
 
     let result = finish_connection(&fixture).await;
     // Eventless retained connection replay uses no additional history capacity.
@@ -43,7 +43,7 @@ async fn prepared_connection_settles_capacity_under_its_new_claim() {
     fixture.cleanup().await;
 }
 
-async fn fill_count_boundary(fixture: &Fixture, full: &Agent) {
+async fn fill_count_boundary(database: &mongodb::Database, full: &Agent) {
     let entries: Vec<_> = (full.conversation.last_seq + 1..=10_000)
         .map(|seq| {
             let entry = AgentLogEntry {
@@ -56,7 +56,6 @@ async fn fill_count_boundary(fixture: &Fixture, full: &Agent) {
             "agent_id":full.id.as_str(), "seq":seq as i64, "record":serialize_to_bson(&entry).unwrap()}
         })
         .collect();
-    let database = fixture.client.database(&fixture.name);
     database
         .collection::<Document>("agent_log")
         .insert_many(entries)
@@ -105,7 +104,7 @@ async fn initialize_connection(fixture: &Fixture) -> Agent {
         .save_agent(revision, full.clone())
         .await
         .unwrap();
-    fill_count_boundary(fixture, &full).await;
+    fill_count_boundary(&fixture.client.database(&fixture.name), &full).await;
     current(fixture).await
 }
 
@@ -205,7 +204,7 @@ async fn initialize_ready(fixture: &Fixture) -> Agent {
         .save_agent(revision, staged.clone())
         .await
         .unwrap();
-    fill_count_boundary(fixture, &staged).await;
+    fill_count_boundary(&fixture.client.database(&fixture.name), &staged).await;
     current(fixture).await
 }
 

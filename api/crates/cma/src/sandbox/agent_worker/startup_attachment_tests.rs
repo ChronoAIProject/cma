@@ -366,7 +366,6 @@ async fn fixture(
             workspace,
             worktree,
             runtime,
-            agent_resource_preparation: false,
         },
     }
 }
@@ -403,7 +402,7 @@ async fn startup_attachment_non_quiet_reattach_times_out_when_settings_send_stal
         [ConversationInput::Configure { model, .. }] if model == "gpt-reattach"
     ));
     assert!(!f.registry.target_is_staged(&f.target));
-    assert!(!f.registry.published_target_is_attached(&f.target));
+    assert!(!f.registry.target_is_attached(&f.target));
 }
 
 #[tokio::test(start_paused = true)]
@@ -477,5 +476,5 @@ async fn startup_attachment_timeout_cannot_publish_the_recording_or_agent() {
     assert_eq!(stored.work, f.agent.work);
     assert!(stored.settings_pending());
     assert!(!f.registry.target_is_staged(&f.target));
-    assert!(!f.registry.published_target_is_attached(&f.target));
+    assert!(!f.registry.target_is_attached(&f.target));
 }

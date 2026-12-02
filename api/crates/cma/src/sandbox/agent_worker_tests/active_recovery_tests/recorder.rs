@@ -12,6 +12,29 @@ pub(in crate::sandbox::agent_worker_tests) struct Store {
     pub fault: AtomicU8,
     pub entered: Notify,
     pub release: Notify,
+    message_error: Option<SandboxStoreError>,
+}
+
+impl Store {
+    fn new(inner: Arc<InMemorySandboxStore>, cursor: u64, fault: u8) -> Self {
+        Self {
+            inner,
+            cursor,
+            fault: AtomicU8::new(fault),
+            entered: Notify::new(),
+            release: Notify::new(),
+            message_error: None,
+        }
+    }
+
+    pub(in crate::sandbox::agent_worker_tests) fn refusing_messages(
+        inner: Arc<InMemorySandboxStore>,
+        error: SandboxStoreError,
+    ) -> Arc<Self> {
+        let mut store = Self::new(inner, 0, 0);
+        store.message_error = Some(error);
+        Arc::new(store)
+    }
 }
 
 #[async_trait::async_trait]
@@ -75,6 +98,9 @@ impl AgentConversationStore for Store {
         next: AgentMessageCheckpoint,
         mutation: Option<AgentConversationMutation>,
     ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
+        if let Some(error) = &self.message_error {
+            return Err(error.clone());
+        }
         let fault = if next
             .output
             .as_ref()
@@ -117,13 +143,7 @@ impl AgentConversationStore for Store {
 }
 
 pub(super) fn install(h: &mut Harness, cursor: u64, fault: u8) -> Arc<Store> {
-    let store = Arc::new(Store {
-        inner: h.store.clone(),
-        cursor,
-        fault: AtomicU8::new(fault),
-        entered: Notify::new(),
-        release: Notify::new(),
-    });
+    let store = Arc::new(Store::new(h.store.clone(), cursor, fault));
     h.updates = DurableAgentUpdateRecorder::new(store.clone());
     store
 }

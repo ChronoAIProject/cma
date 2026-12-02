@@ -1,30 +1,13 @@
-use std::time::{Duration, SystemTime};
-
-use layer2_core::rfc3339_at;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    PageRequest, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
-    SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore, SandboxStoreError,
-    MAX_SANDBOX_LIFECYCLE_AGENTS,
+    PageRequest, SandboxStore, SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS,
 };
-use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind};
+use layer2_core::sandbox::{Agent, Sandbox};
 
-use super::super::support::WorkerFailure;
 use super::super::SandboxWorker;
 use crate::sandbox::worker::fenced_timeout::PhaseBError;
 use layer3_adapter::AdapterError;
 
 impl SandboxWorker {
-    #[cfg(test)]
-    pub(in crate::sandbox) async fn quiesce_unpublished_runtime_for_test(
-        &self,
-        claim: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        self.quiesce_unpublished_runtime_for_legacy_fixture(claim, now)
-            .await
-    }
-
     pub(super) async fn lifecycle_agents(
         &self,
         sandbox: &Sandbox,
@@ -62,157 +45,6 @@ impl SandboxWorker {
         Ok(agents)
     }
 
-    pub(super) async fn commit_lifecycle_phase(
-        &self,
-        current: &Sandbox,
-        next: Sandbox,
-        agents: Vec<SandboxLifecycleAgentMutation>,
-        agent_scope: SandboxLifecycleAgentScope,
-        at: String,
-        events: Vec<SandboxEventKind>,
-    ) -> Result<(), SandboxStoreError> {
-        let mutation = SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(current),
-            sandbox: next,
-            agents,
-            agent_scope,
-            appended_at: at,
-            events,
-        };
-        // Pure retry publication has no runtime/credential effect and remains
-        // possible after human authority disappears. Every advancing revival
-        // phase fences the same human grant inside its Agent/Sandbox commit.
-        let retry = mutation.sandbox.lifecycle == current.lifecycle
-            && mutation.sandbox.runtime == current.runtime
-            && mutation.sandbox.credential == current.credential
-            && mutation.sandbox.status == current.status
-            && mutation.agents.is_empty()
-            && mutation.events.is_empty();
-        if !retry
-            && current
-                .in_flight_operation()
-                .is_some_and(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
-        {
-            match self
-                .dependencies
-                .credentials
-                .commit_channel_phase(current, &mutation)
-                .await
-            {
-                Ok(true) => return Ok(()),
-                Ok(false) => {}
-                Err(_) => {
-                    return Err(SandboxStoreError::Unavailable(
-                        "Channel revival publication requires current original human authority"
-                            .into(),
-                    ))
-                }
-            }
-        }
-        self.dependencies
-            .store
-            .commit_sandbox_lifecycle(mutation)
-            .await
-    }
-
-    pub(super) async fn complete_sandbox_only_phase(
-        &self,
-        current: Sandbox,
-        next: Sandbox,
-        at: String,
-    ) -> Result<(), SandboxStoreError> {
-        self.commit_lifecycle_phase(
-            &current,
-            next,
-            Vec::new(),
-            SandboxLifecycleAgentScope::Touched,
-            at,
-            Vec::new(),
-        )
-        .await
-    }
-
-    pub(in crate::sandbox::worker) async fn handle_lifecycle_failure(
-        &self,
-        sandbox: Sandbox,
-        failure: WorkerFailure,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        self.handle_lifecycle_failure_after(sandbox, failure, now, self.config.retry_delay)
-            .await
-    }
-
-    pub(super) async fn handle_lifecycle_failure_after(
-        &self,
-        sandbox: Sandbox,
-        failure: WorkerFailure,
-        now: SystemTime,
-        retry_delay: Duration,
-    ) -> Result<(), SandboxStoreError> {
-        if failure.is_stale_fence() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let stamp = rfc3339_at(now);
-        let lease = sandbox
-            .in_flight_operation()
-            .filter(|lease| {
-                lease.owner_member == self.config.holder && lease.phase == OpExecPhase::Executing
-            })
-            .ok_or(SandboxStoreError::Conflict)?;
-        let mut next = sandbox.clone();
-        let decision = self.retry_decision(&sandbox, &failure, retry_delay);
-        let telemetry = if failure.is_retryable() {
-            self.retry_telemetry(&sandbox, &failure, decision, now)
-        } else {
-            None
-        };
-        if failure.is_retryable() && !self.should_park_rotation(&sandbox, decision) {
-            next.retry_lifecycle(
-                rfc3339_at(now + decision.delay),
-                &lease.owner_member,
-                lease.op_fence,
-                stamp.clone(),
-            )
-            .map_err(model_error)?;
-        } else if lease.op_kind == MajorOpKind::UpdateSandboxImage
-            && sandbox.admitted_runtime_update_target().is_some()
-        {
-            next.park_failed_runtime_update(failure.typed(), lease, stamp.clone())
-                .map_err(model_error)?;
-        } else {
-            // Pause and Revive terminal settlement requires the fenced rollback
-            // driver to prove the runtime outcome before publishing.
-            return Err(SandboxStoreError::Unavailable(failure.detail().into()));
-        }
-        self.commit_lifecycle_phase(
-            &sandbox,
-            next,
-            Vec::new(),
-            SandboxLifecycleAgentScope::Touched,
-            stamp,
-            Vec::new(),
-        )
-        .await?;
-        if let Some(telemetry) = telemetry {
-            telemetry.published();
-        }
-        Ok(())
-    }
-
-    pub(super) fn should_park_rotation(
-        &self,
-        sandbox: &Sandbox,
-        decision: layer2_core::sandbox::work_retry::WorkRetryDecision,
-    ) -> bool {
-        decision.parked
-            && Self::is_image_rotation(sandbox)
-            && sandbox.runtime_update_request().is_some_and(|request| {
-                request.completed_at.is_none()
-                    && sandbox.admitted_runtime_update_target()
-                        == Some(request.target_version.as_str())
-            })
-    }
-
     pub(super) async fn lifecycle_state_matches(
         &self,
         expected: &Sandbox,
@@ -225,18 +57,6 @@ impl SandboxWorker {
                 }),
         )
     }
-}
-
-pub(super) fn lifecycle_lease<'a>(
-    sandbox: &'a Sandbox,
-    holder: &str,
-) -> Result<&'a layer2_core::sandbox::SandboxWorkLease, SandboxStoreError> {
-    sandbox
-        .work
-        .lease
-        .as_ref()
-        .filter(|lease| lease.holder == holder)
-        .ok_or(SandboxStoreError::Conflict)
 }
 
 pub(super) fn model_error(error: layer2_core::sandbox::SandboxModelError) -> SandboxStoreError {

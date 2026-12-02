@@ -14,6 +14,7 @@ pub(in crate::sandbox::agent_worker_tests) struct Store {
     pub failures: Mutex<BTreeMap<(&'static str, usize), SandboxStoreError>>,
     pub calls: Mutex<BTreeMap<&'static str, usize>>,
     pub cancel_claim: Mutex<Option<Arc<Authority>>>,
+    pub observed_startup: Mutex<Option<AgentStartupClaim>>,
 }
 impl Store {
     pub fn new(inner: Arc<InMemorySandboxStore>) -> Arc<Self> {
@@ -25,6 +26,7 @@ impl Store {
             failures: Mutex::default(),
             calls: Mutex::default(),
             cancel_claim: Mutex::default(),
+            observed_startup: Mutex::default(),
         })
     }
     pub fn fail(&self, method: &'static str, call: usize, error: SandboxStoreError) {
@@ -234,7 +236,8 @@ impl AgentWorkerStore for Store {
             .inner
             .claim_in(scope, candidate, now, retry_revision)
             .await?;
-        if claim.is_some() {
+        if let Some(startup) = &claim {
+            *self.observed_startup.lock().unwrap() = Some(startup.clone());
             self.cancel_after_claim().await;
         }
         Ok(claim)
