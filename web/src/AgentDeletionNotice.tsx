@@ -68,7 +68,6 @@ export function AgentDeletionNotice({
   }, [client, request]);
 
   if (read?.observation?.complete) return null;
-  const failure = read?.observation?.failure;
   const acceptedAt = provisioningDuration(request.acceptedAt, now);
   const elapsed = acceptedAt ?? provisioningDuration(started, now);
   return (
@@ -83,7 +82,6 @@ export function AgentDeletionNotice({
             {acceptedAt ? 'Elapsed' : 'Watching for'} {elapsed}
           </p>
         ) : null}
-        {failure ? <p>Cleanup reported a problem. {failure.detail}</p> : null}
       </div>
       <Button size="sm" onClick={onViewStatus} disabled={disabled}>
         View status
