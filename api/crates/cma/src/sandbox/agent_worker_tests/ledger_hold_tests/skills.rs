@@ -47,6 +47,8 @@ async fn ledger_hold_live_skill_keeps_material_pending_until_success() {
             held.work.live_skills[0].status,
             AgentSkillInstallStatus::Pending
         );
+        assert!(held.work.live_skills[0].material.is_some());
+        assert_eq!(held.work.live_skills[0].preparation_retries, 0);
         if let Some(expected) = &material {
             assert_eq!(&held.work.live_skills[0].material, expected);
         }
