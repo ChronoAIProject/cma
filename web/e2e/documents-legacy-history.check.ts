@@ -191,8 +191,17 @@ test('LOCAL successful Bot creation preserves dirty-document history without a n
       new CustomEvent('cma:route-request', { detail: '/artifacts', cancelable: true }),
     ),
   );
+  await page.getByRole('button', { name: 'Yours', exact: true }).click();
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
-  entries.push(await entry());
+  const library = await entry();
+  entries.push({
+    ...library,
+    state: {
+      ...library.state,
+      // Opening a document saves the active filters on the outgoing entry.
+      artifactLibrary: { viewer: 'local-owner', scope: 'owned', query: '' },
+    },
+  });
   await page.getByRole('link', { name: /Product brief/ }).click();
   const title = page.getByRole('textbox', { name: 'Document title' });
   await title.fill('Draft after creation');

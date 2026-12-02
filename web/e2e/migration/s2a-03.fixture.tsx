@@ -29,16 +29,11 @@ function Fixture() {
           side="bottom"
           align="start"
           onClose={closeCard}
-          anchor={
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded={card}
-              onClick={() => setCard(!card)}
-            >
+          anchor={(trigger) => (
+            <button {...trigger} type="button" onClick={() => setCard(!card)}>
               Open card
             </button>
-          }
+          )}
         >
           <button type="button">First control</button>
           <Menu
