@@ -9,6 +9,7 @@ publish = false
 qualification-hooks = []
 
 [dependencies]
+cma-resource-execution-protocol = { path = "../cma-resource-execution-protocol" }
 agent-client-protocol-schema = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
