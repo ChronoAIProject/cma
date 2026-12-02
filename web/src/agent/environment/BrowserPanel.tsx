@@ -35,28 +35,31 @@ export function BrowserPanel({
   readonly onReload: () => void;
 }) {
   const current = useBrowserObservation(client, agentId, incarnation, active, controlAccountId);
-  const [decoded, setDecoded] = useState<Frame>();
+  const [decoded, setDecoded] = useState<{ frame: Frame; scope: string }>();
+  const [failedFrameKey, setFailedFrameKey] = useState<string>();
   const [clock, setClock] = useState(Date.now);
   const frame = current?.frame;
+  const frameScope = current?.frameScope;
+  const frameKey = frame ? `${frameScope}:${frame.sequence}` : undefined;
+  const retained = frame && decoded?.scope === frameScope ? decoded?.frame : undefined;
+  if (decoded && !retained) setDecoded(undefined);
+  const capturedAt = retained ? Date.parse(retained.captured_at) : undefined;
   useEffect(() => {
-    if (!frame) return;
-    const now = Date.now();
+    if (capturedAt === undefined) return;
     const timer = setTimeout(
       () => setClock(Date.now()),
-      Math.max(0, Date.parse(frame.captured_at) + 3000 - now),
+      Math.max(0, capturedAt + 3000 - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [frame]);
-  const fresh =
-    frame &&
-    decoded === frame &&
-    Date.parse(frame.captured_at) <= clock + 1000 &&
-    clock - Date.parse(frame.captured_at) < 3000;
+  }, [capturedAt]);
+  const fresh = capturedAt !== undefined && capturedAt <= clock + 1000 && clock - capturedAt < 3000;
   const live = current?.state === 'live' && fresh;
   const message = live
     ? 'Live'
     : frame
-      ? 'Last frame · Reconnecting…'
+      ? current.state === 'live' && !retained && failedFrameKey !== frameKey
+        ? 'Waiting for a browser frame…'
+        : 'Last frame · Reconnecting…'
       : {
           loading: 'Loading Agent browser…',
           ready: 'Waiting for a browser frame…',
@@ -70,22 +73,33 @@ export function BrowserPanel({
           not_enabled: 'Live screen is not enabled for this environment.',
         }[current?.state ?? 'loading'];
   const hasControl = !!(controlClient && controlAccountId && current?.contextId);
-  const picture = frame ? (
-    <figure aria-label={live ? 'Live browser page' : 'Last browser frame'}>
-      <img
-        key={frame.sequence}
-        src={`data:image/jpeg;base64,${frame.data}`}
-        alt="Agent browser page"
-        width={1280}
-        height={720}
-        onLoad={() => {
-          setClock(Date.now());
-          setDecoded(frame);
-        }}
-        onError={() => setDecoded(undefined)}
-      />
-    </figure>
-  ) : null;
+  const picture =
+    frame && frameScope ? (
+      <figure aria-label={live ? 'Live browser page' : 'Last browser frame'}>
+        {(retained && retained !== frame ? [retained, frame] : [frame]).map((image) => {
+          // Keep the decoded image visible until the replacement can take its place.
+          const hidden = !!retained && image !== retained;
+          return (
+            <img
+              key={`${frameScope}:${image.sequence}`}
+              src={`data:image/jpeg;base64,${image.data}`}
+              alt={hidden ? '' : 'Agent browser page'}
+              hidden={hidden}
+              width={1280}
+              height={720}
+              onLoad={() => {
+                if (image !== frame) return;
+                setClock(Date.now());
+                setDecoded({ frame: image, scope: frameScope });
+              }}
+              onError={() => {
+                if (image === frame) setFailedFrameKey(frameKey);
+              }}
+            />
+          );
+        })}
+      </figure>
+    ) : null;
   return (
     <section className="agent-browser" aria-label="Browser observation">
       {!live && !hasControl ? <AsyncStatus kind="refresh" message={message} /> : null}
@@ -97,7 +111,7 @@ export function BrowserPanel({
           agentId={agentId}
           incarnation={incarnation}
           contextId={current.contextId}
-          active={!!live && active}
+          active={live && frame === retained && active}
           running={running}
           admissionAllowed={controlAdmission}
           observationMessage={live ? undefined : message}

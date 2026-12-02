@@ -59,7 +59,7 @@ export function useBrowserObservation(
   incarnation: string,
   active: boolean,
   viewer?: string,
-): Observation | undefined {
+): (Observation & { readonly frameScope: string }) | undefined {
   const client = useQueryClient(useResourceQueryClient());
   const visible = useReadVisible(active);
   const readDetail = useAgentDetailRequest(agentId, viewer);
@@ -184,16 +184,19 @@ export function useBrowserObservation(
     }
   }, [active, client, observer, queryKey]);
   if (!active) return undefined;
+  const frameScope = `${observer.id}:${observer.version}`;
   if (!visible) {
     return {
       ...query.data?.value,
       state: 'background_paused',
       frame: undefined,
+      frameScope,
     };
   }
   const value = query.data?.value;
+  if (!value) return undefined;
   // A frame from before the tab hid cannot restore input until a new read confirms it.
-  if (value && query.data?.version !== observer.version && !observer.terminal)
-    return { ...value, state: 'loading' };
-  return value;
+  if (query.data?.version !== observer.version && !observer.terminal)
+    return { ...value, state: 'loading', frameScope };
+  return { ...value, frameScope };
 }
