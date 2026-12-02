@@ -170,8 +170,8 @@ async fn admit_control(
     .ok_or_else(conflict)?;
     if let Some(previous_fence) = previous_fence {
         let successor = advance_fence(previous_fence)?;
-        lease.op_fence = match previous_lease {
-            Some(previous) => successor_fence(&current.row, &previous, successor)?,
+        lease.op_fence = match previous_lease.as_ref() {
+            Some(previous) => successor_fence(&current.row, previous, successor)?,
             None => super::super::agent_control_lineage::settled_startup_authority(
                 &current.row,
                 previous_fence,

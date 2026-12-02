@@ -29,13 +29,17 @@ pub(super) fn preserve_closed_stop(
             .clone(),
     )
     .map_err(|_| conflict())?;
-    super::restart::qualified_restart_source(&current.row, &current.agent, lease, &acceptance)
-        .ok_or_else(conflict)?;
+    let source =
+        super::restart::qualified_restart_source(&current.row, &current.agent, lease, &acceptance)
+            .ok_or_else(conflict)?;
     let predecessor = current
         .row
         .get_document(RESTART_PREDECESSOR_FIELD)
         .map_err(|_| conflict())?;
     let stopped_at = predecessor.get_str("stopped_at").map_err(|_| conflict())?;
+    if stopped_at != source.stop.completed_at.as_str() {
+        return Err(conflict());
+    }
     next.stopped_at = Some(stopped_at.to_owned());
     next.stop_reason = Some(AgentStopReason::Owner);
     Ok(())
