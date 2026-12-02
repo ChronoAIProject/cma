@@ -1,10 +1,22 @@
 use super::*;
-use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::auth::persistence::SecretValue;
+use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::sandbox::worker::native_create::{
+    ColdCreateReceipt, PreparedCreateLineage, PreparedCreateReceipt,
+};
+use crate::sandbox::{CredentialIssuance, CredentialMaterial, IssuanceIdentity, IssuanceState};
 use crate::store::sandboxes::sandbox_replacement_fields;
-use cma_am_mongo_primitives::guarded::{transition_with_fence, TransitionOutcome};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::store::MongoSandboxCredentialStore;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::WorkspaceId;
+use layer3_adapter::wire::v4::{
+    BootstrapRuntimeReceipt, BootstrapRuntimeResponse, PrepareAgentResourcesReceipt,
+    PrepareAgentResourcesResponse, PreparedAgentResources, PublishedWorkspace,
+};
 use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource};
 use mongodb::options::ClientOptions;
+use std::future::Future;
 use std::sync::Arc;
 
 #[tokio::test]
@@ -40,6 +52,8 @@ async fn first_machine_activations(
         .with_machine_runtime_version(Some(machine.warm.runtime_version.clone()));
     store.runtime_image_origin_enabled = true;
     store.fresh_machine_image_origin_enabled = true;
+    open_ready_fixture::install_admission_routing(&store);
+    let custody = store.create_credential_custody_fixture().await;
     let mut operations = crate::store::MongoAgentLifecycleStore::open(&database)
         .await
         .unwrap();
@@ -136,65 +150,93 @@ async fn first_machine_activations(
             .unwrap();
         let original_image = sandbox.profile.content.runtime_image.clone();
         let original_home = sandbox.lifecycle.home.clone();
+        let mut ctx = store
+            .read_admitted_sandbox_operation(
+                &sandbox.id,
+                layer2_core::sandbox_shard_id(sandbox.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         sandbox.lifecycle.runtime_generation_high_water = 1;
-        sandbox.credential.key_generation = 1;
-        sandbox.credential.delivered = true;
-        sandbox.credential.current = Some(SandboxCredentialAuthority {
-            generation: 1,
-            provider_key_id: "fixture-provider-receipt".into(),
-            provider_state_version: 1,
-            issued_at: NOW.into(),
-            expires_at: EXPIRED.into(),
-            grant_fingerprint: "a".repeat(64),
-        });
-        let now = mongodb::bson::DateTime::now().timestamp_millis();
-        let origin_kind = if prepared {
-            MajorOpKind::ClaimPreparedSandbox
-        } else {
-            MajorOpKind::ProvisionSandbox
-        };
-        let create_id = format!("create:{}", sandbox.id);
-        let admitted = ActiveOpLease::successor(
-            None,
-            create_id,
-            origin_kind,
-            "first-worker".into(),
-            if enabled { now - 6_000 } else { now },
-        )
-        .unwrap();
         sandbox.revision += 1;
-        seed_create_snapshot(&store, &mut sandbox, &admitted).await;
-        let active_lease = if enabled {
-            assert_eq!(
-                publish_activation(&store, &sandbox, &admitted).await,
-                Err(SandboxStoreError::Conflict)
-            );
-            let successor = admitted
-                .take_over("replacement-worker".into(), now)
+        seed_create_snapshot(&store, &mut sandbox, &ctx).await;
+        let proof = if prepared {
+            assert_eq!(ctx.lease.op_kind, MajorOpKind::ClaimPreparedSandbox);
+            CreateProof::Prepared(Box::new(
+                store
+                    .read_owned_prepared_create(&sandbox)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            ))
+        } else {
+            assert_eq!(ctx.lease.op_kind, MajorOpKind::ProvisionSandbox);
+            let (stored, workspace_id, workspace) = store
+                .read_cold_create_workspace(&ctx)
+                .await
+                .unwrap()
                 .unwrap();
-            assert_eq!(successor.op_id, admitted.op_id);
-            assert_eq!(successor.deadline_at_ms, admitted.deadline_at_ms);
-            assert_eq!(successor.op_fence, admitted.op_fence + 1);
-            seed_create_snapshot(&store, &mut sandbox, &successor).await;
+            assert_eq!(stored, sandbox);
+            CreateProof::Cold(workspace_id, Box::new(workspace))
+        };
+        let credential = issue_create_credential(&custody, &sandbox, &ctx).await;
+        let at = layer2_core::now_rfc3339();
+        let events_before = store.sandbox_events(&sandbox.id, 0, 10).await.unwrap();
+        if enabled {
+            let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+            ctx.lease.lease_until_ms = now_ms - 1_000;
+            seed_create_snapshot(&store, &mut sandbox, &ctx).await;
             assert_eq!(
-                publish_activation(&store, &sandbox, &admitted).await,
-                Err(SandboxStoreError::Conflict)
+                proof
+                    .publish(&store, &custody, &sandbox, &ctx, &credential, &at)
+                    .await
+                    .unwrap(),
+                Confirmed::Superseded
             );
-            successor
-        } else {
-            admitted
-        };
+            let expired = ctx.clone();
+            ctx.lease = expired
+                .lease
+                .take_over(
+                    "replacement-worker".into(),
+                    mongodb::bson::DateTime::now().timestamp_millis(),
+                )
+                .unwrap();
+            assert_eq!(ctx.lease.op_id, expired.lease.op_id);
+            assert_eq!(ctx.lease.deadline_at_ms, expired.lease.deadline_at_ms);
+            assert_eq!(ctx.lease.op_fence, expired.lease.op_fence + 1);
+            seed_create_snapshot(&store, &mut sandbox, &ctx).await;
+            let mut stale_parent = sandbox.clone();
+            stale_parent.hydrate_operation_lease(Some(expired.lease.clone()));
+            assert_eq!(
+                proof
+                    .publish(&store, &custody, &stale_parent, &expired, &credential, &at)
+                    .await
+                    .unwrap(),
+                Confirmed::StaleFence
+            );
+            assert_eq!(
+                store.get_sandbox(&sandbox.id).await.unwrap().as_ref(),
+                Some(&sandbox)
+            );
+            assert_eq!(
+                store.sandbox_events(&sandbox.id, 0, 10).await.unwrap(),
+                events_before
+            );
+        }
+        let publish = || proof.publish(&store, &custody, &sandbox, &ctx, &credential, &at);
         let committed = if enabled && ambiguous_commit {
-            commit_without_ack(&client, name, &store, &sandbox, &active_lease).await
+            let committed = commit_without_ack(&client, name, publish()).await;
+            assert_eq!(committed, Confirmed::Replayed(()));
+            committed
         } else {
-            publish_activation(&store, &sandbox, &active_lease).await
+            publish().await.unwrap()
         };
-        let committed = committed.unwrap();
-        assert_eq!(
-            publish_activation(&store, &sandbox, &active_lease).await,
-            Err(SandboxStoreError::Conflict)
-        );
-        assert_eq!(committed.operation_lease(), Some(&active_lease));
+        assert!(matches!(
+            committed,
+            Confirmed::Applied(()) | Confirmed::Replayed(())
+        ));
+        assert_eq!(publish().await.unwrap(), Confirmed::Replayed(()));
         let events = store.sandbox_events(&sandbox.id, 0, 10).await.unwrap();
         assert_eq!(
             events
@@ -209,7 +251,10 @@ async fn first_machine_activations(
                 .count(),
             1
         );
-        let activated = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        let restarted = MongoSandboxStore::open(&client, name).await.unwrap();
+        let activated = restarted.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        assert_eq!(activated.status, SandboxStatus::Active);
+        assert_eq!(activated.operation_lease(), Some(&ctx.lease));
         assert_eq!(activated.profile.content.runtime_image, original_image);
         assert_eq!(activated.lifecycle.home, original_home);
         assert_eq!(
@@ -246,13 +291,13 @@ async fn first_machine_activations(
 async fn seed_create_snapshot(
     store: &MongoSandboxStore,
     sandbox: &mut Sandbox,
-    lease: &ActiveOpLease,
+    ctx: &OperationContext,
 ) {
-    sandbox.hydrate_operation_lease(Some(lease.clone()));
+    sandbox.hydrate_operation_lease(Some(ctx.lease.clone()));
     let mut fields = sandbox_replacement_fields(sandbox).unwrap();
     fields.insert(
         "op_lease",
-        mongodb::bson::serialize_to_document(lease).unwrap(),
+        mongodb::bson::serialize_to_document(&ctx.lease).unwrap(),
     );
     let seeded = store
         .sandboxes
@@ -265,80 +310,132 @@ async fn seed_create_snapshot(
     assert_eq!(seeded.matched_count, 1);
 }
 
-// B2 performs the guarded transition immediately before calling the same-session
-// origin handoff. Exercise the handoff under that write and event boundary.
-async fn publish_activation(
-    store: &MongoSandboxStore,
-    current: &Sandbox,
-    lease: &ActiveOpLease,
-) -> Result<Sandbox, SandboxStoreError> {
-    let unavailable =
-        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-    let mut session = store.client.start_session().await.map_err(unavailable)?;
-    start_transaction(&mut session).await.map_err(unavailable)?;
-    let at = layer2_core::now_rfc3339();
-    let mut next = current.clone();
-    next.status = SandboxStatus::Active;
-    next.revision += 1;
-    next.updated_at.clone_from(&at);
-    let fields = sandbox_replacement_fields(&next)?;
-    let staged = transition_with_fence(
-        &store.sandboxes,
-        &mut session,
-        next.id.as_str(),
-        lease.op_fence,
-        "provisioning",
-        doc! {"$set": fields},
-    )
-    .await
-    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let qualify = match staged {
-        TransitionOutcome::Applied => {
-            crate::store::fresh_machine_origin::activate(store, current, &next, lease, &mut session)
-                .await
-                .map_err(event_error)
-        }
-        _ => Err(SandboxStoreError::Conflict),
-    };
-    let next = match qualify {
-        Ok(qualified) => qualified.unwrap_or(next),
-        Err(error) => {
-            session.abort_transaction().await.map_err(unavailable)?;
-            return Err(error);
-        }
-    };
-    let event = crate::store::sandbox_events::append_in_transaction(
-        store,
-        &mut session,
-        &next.id,
-        at,
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Provisioning,
-            to: SandboxStatus::Active,
+async fn issue_create_credential(
+    custody: &MongoSandboxCredentialStore,
+    sandbox: &Sandbox,
+    ctx: &OperationContext,
+) -> SandboxCredentialAuthority {
+    let now = std::time::SystemTime::now();
+    let at = layer2_core::rfc3339_at(now);
+    let mint = CredentialIssuance {
+        operation_id: ctx.keys().credential_issuance_key().to_string(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        generation: 1,
+        identity: IssuanceIdentity::Prepared {
+            provider_identity: "a".repeat(64),
+            request_digest: "b".repeat(64),
         },
-    )
-    .await
-    .map_err(event_error)?;
-    match commit_transaction(&mut session).await {
-        CommitOutcome::Committed => Ok(next),
-        CommitOutcome::Unknown(error) => {
-            let parent = store.get_sandbox(&next.id).await?;
-            let events = store.sandbox_events(&next.id, event.seq - 1, 1).await?;
-            if parent.as_ref() == Some(&next) && events.as_slice() == [event] {
-                Ok(next)
-            } else {
-                Err(unavailable(error))
-            }
-        }
-        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
-    }
+        owner_authority: None,
+        original_holder: ctx.lease.owner_member.clone(),
+        original_fence: ctx.lease.originating_fence(),
+        created_at: at.clone(),
+        next_check_at: lease_deadline(),
+        state: IssuanceState::Unknown,
+    };
+    let material = CredentialMaterial {
+        source: sandbox.credential.source.clone(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        authority: SandboxCredentialAuthority {
+            generation: 1,
+            provider_key_id: "fixture-provider-receipt".into(),
+            provider_state_version: 1,
+            issued_at: at,
+            expires_at: lease_deadline(),
+            grant_fingerprint: "c".repeat(64),
+        },
+        value: SecretValue::new("example".into()),
+        github_route: None,
+    };
+    let fence = CredentialIssuanceFence::Create(ctx);
+    assert!(custody
+        .reserve_issued_credential(sandbox, fence, &mint)
+        .await
+        .unwrap());
+    custody
+        .accept_issued_credential(sandbox, fence, &mint, &material)
+        .await
+        .unwrap();
+    material.authority
 }
 
-fn event_error(error: crate::store::sandbox_events::TransactionEventError) -> SandboxStoreError {
-    match error {
-        crate::store::sandbox_events::TransactionEventError::Domain(error) => error,
-        crate::store::sandbox_events::TransactionEventError::Driver(error) => {
-            SandboxStoreError::Unavailable(error.to_string())
+enum CreateProof {
+    Cold(WorkspaceId, Box<WorkspaceProfileSnapshot>),
+    Prepared(Box<PreparedCreateLineage>),
+}
+
+impl CreateProof {
+    async fn publish(
+        &self,
+        store: &MongoSandboxStore,
+        custody: &MongoSandboxCredentialStore,
+        parent: &Sandbox,
+        ctx: &OperationContext,
+        credential: &SandboxCredentialAuthority,
+        at: &str,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        match self {
+            Self::Cold(id, profile) => {
+                let name = profile.content.workspace_name().unwrap();
+                let response = BootstrapRuntimeResponse::new(
+                    ctx.lease.op_fence,
+                    BootstrapRuntimeReceipt {
+                        rt_op_id: ctx.keys().supervisor_operation_key("bootstrap").to_string(),
+                        default_workspace: PublishedWorkspace {
+                            workspace_id: id.to_string(),
+                            path: format!("/home/cma/{name}"),
+                            name,
+                            resolved_commit: "a".repeat(40),
+                            source_commit: None,
+                        },
+                        install_commands: vec![],
+                    },
+                );
+                let receipt = ColdCreateReceipt::for_publication_fixture(
+                    parent.clone(),
+                    credential.clone(),
+                    response,
+                    id.clone(),
+                    profile.as_ref().clone(),
+                );
+                store.commit_cold_create(ctx, custody, receipt, at).await
+            }
+            Self::Prepared(lineage) => {
+                let workspace = &lineage.reserved.workspaces[0];
+                let member = &workspace.agents[0];
+                let tree = store.get_worktree(&member.worktree_id).await?.unwrap();
+                let receipt = PreparedCreateReceipt {
+                    parent: parent.clone(),
+                    lineage: lineage.as_ref().clone(),
+                    credential: credential.clone(),
+                    resources: PrepareAgentResourcesResponse::new(
+                        ctx.lease.op_fence,
+                        PrepareAgentResourcesReceipt {
+                            rt_op_id: ctx
+                                .keys()
+                                .supervisor_operation_key("prepare_agent_resources")
+                                .to_string(),
+                            resources: PreparedAgentResources {
+                                agent_id: layer3_adapter::AgentSlot::new(member.id.as_str()),
+                                worktree_path: tree.path,
+                                branch: crate::sandbox::native_prepared::prepared_worktree_branch(
+                                    parent.id.as_str(),
+                                ),
+                                base_commit: workspace.resolved_commit.clone().unwrap(),
+                                home: format!("/home/cma/.cma/agents/{}/home", member.id),
+                            },
+                            conversation_id: layer3_adapter::ConversationId::new(
+                                member.conversation_id.as_deref().unwrap(),
+                            ),
+                            output_stream_id: uuid::Uuid::from_u128(1),
+                        },
+                    ),
+                };
+                store
+                    .commit_prepared_create(ctx, custody, receipt, at)
+                    .await
+            }
         }
     }
 }
@@ -346,10 +443,8 @@ fn event_error(error: crate::store::sandbox_events::TransactionEventError) -> Sa
 async fn commit_without_ack(
     client: &mongodb::Client,
     app_name: &str,
-    store: &MongoSandboxStore,
-    sandbox: &Sandbox,
-    lease: &ActiveOpLease,
-) -> Result<Sandbox, SandboxStoreError> {
+    publish: impl Future<Output = Result<Confirmed<()>, SandboxStoreError>>,
+) -> Confirmed<()> {
     let admin = client.database("admin");
     admin
         .run_command(doc! {
@@ -367,7 +462,7 @@ async fn commit_without_ack(
         })
         .await
         .unwrap();
-    let result = publish_activation(store, sandbox, lease).await;
+    let result = publish.await;
     let disabled = admin
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await
@@ -380,5 +475,5 @@ async fn commit_without_ack(
             >= 5,
         "commit fault must be exercised"
     );
-    result
+    result.unwrap()
 }
