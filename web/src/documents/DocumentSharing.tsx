@@ -1,5 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DocumentShareRecipient } from '@cma/client';
 import {
   DocumentError,
@@ -18,6 +18,7 @@ import { Input } from '../ui/Input';
 import { Alert } from '../ui/Alert';
 import { Picker } from '../ui/Picker';
 import { ShareRecipientSearch } from '../ui/ShareRecipientSearch';
+import { recoverFocus } from '../ui/plate';
 
 import { useDocumentQuery } from '../data/documents/query';
 import {
@@ -27,6 +28,11 @@ import {
 } from '../data/documents/requests';
 
 type Revocation = { kind: 'person' | 'link'; id: string };
+type LinkFocus = {
+  readonly origin: HTMLButtonElement;
+  readonly createdId?: string;
+  readonly revokedId?: string;
+};
 type Intent = {
   key: string;
   action: (options: CommandOptions) => Promise<DocumentView>;
@@ -60,6 +66,10 @@ export function DocumentSharing({
   const [reload, setReload] = useState(0);
   const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [inventoryReady, setInventoryReady] = useState(false);
+  const [linkFocus, setLinkFocus] = useState<LinkFocus>();
+  const completedLinkFocus = useRef<LinkFocus>(undefined);
+  const createLinkButton = useRef<HTMLButtonElement>(null);
+  const linksList = useRef<HTMLUListElement>(null);
   const [refreshTarget, setRefreshTarget] = useState<Revocation>();
   const [intent, setIntent] = useState<Intent>();
   const request = useDocumentRequest(client, document.id);
@@ -79,6 +89,22 @@ export function DocumentSharing({
   const shares = enabled ? retainedShares : [];
   const links = enabled ? retainedLinks : [];
   const locked = busy || intent !== undefined || !inventoryReady || !enabled;
+  useLayoutEffect(() => {
+    if (!open || locked || !linkFocus || completedLinkFocus.current === linkFocus) return;
+    completedLinkFocus.current = linkFocus;
+    const { origin, createdId, revokedId } = linkFocus;
+    const active = origin.ownerDocument.activeElement;
+    if (active !== origin && (origin.isConnected || active !== origin.ownerDocument.body)) return;
+    if (createdId) {
+      const copy = linksList.current?.querySelector<HTMLButtonElement>(
+        `[data-copy-link="${CSS.escape(createdId)}"]`,
+      );
+      recoverFocus(copy, { preventScroll: true });
+    } else if (revokedId && !retainedLinks.some((link) => link.id === revokedId)) {
+      const remaining = linksList.current?.querySelector<HTMLButtonElement>('[data-revoke-link]');
+      recoverFocus(remaining ?? createLinkButton.current, { preventScroll: true });
+    }
+  }, [open, locked, linkFocus, retainedLinks]);
   const [lastRead, setLastRead] = useState({ access, accessError });
   if (lastRead.access !== access || lastRead.accessError !== accessError) {
     setLastRead({ access, accessError });
@@ -123,7 +149,7 @@ export function DocumentSharing({
         : values.some((link) => link.id === target?.id);
     setNotice(target && !present ? 'This share is no longer active.' : 'Access refreshed.');
   };
-  const run = async (action?: Intent['action'], revocation?: Revocation) => {
+  const run = async (action?: Intent['action'], revocation?: Revocation, focus?: LinkFocus) => {
     if (
       request.pending() ||
       !enabled ||
@@ -136,6 +162,7 @@ export function DocumentSharing({
     if (!retained) return;
     const mutation = request.begin();
     if (!mutation) return;
+    setLinkFocus(focus);
     setIntent(retained);
     setError(undefined);
     setNotice(undefined);
@@ -158,12 +185,15 @@ export function DocumentSharing({
               try {
                 await readAccess(mutation.signal, retained.revocation);
               } catch {
-                if (!mutation.signal.aborted)
+                if (!mutation.signal.aborted) {
+                  setLinkFocus(undefined);
                   setError('Sharing could not be confirmed. Refresh access to check the grant.');
+                }
               }
               return;
             }
           }
+          setLinkFocus(undefined);
           if (retained.revocation) {
             setError('Revocation has not been confirmed. The last confirmed access is shown.');
           } else if (
@@ -185,6 +215,7 @@ export function DocumentSharing({
     });
   };
   const close = () => {
+    setLinkFocus(undefined);
     setReload((value) => value + 1);
     setInventoryReady(false);
     onClose();
@@ -206,18 +237,26 @@ export function DocumentSharing({
       }
     });
   };
-  const createLink = () => {
+  const createLink = (origin: HTMLButtonElement) => {
+    if (locked) return;
     const token = newDocumentShareToken();
-    void run(async (options) => {
-      const value = await client.createLink(
-        document.id,
-        { expected_revision: document.revision, permission, token },
-        options,
-      );
-      if (value.link && !options.signal?.aborted)
-        setUrls((old) => new Map(old).set(value.link!.id, documentShareUrl(document.id, token)));
-      return value.document;
-    });
+    const focus = origin.ownerDocument.activeElement === origin ? { origin } : undefined;
+    void run(
+      async (options) => {
+        const value = await client.createLink(
+          document.id,
+          { expected_revision: document.revision, permission, token },
+          options,
+        );
+        if (value.link && !options.signal?.aborted) {
+          setUrls((old) => new Map(old).set(value.link!.id, documentShareUrl(document.id, token)));
+          if (focus) setLinkFocus({ ...focus, createdId: value.link.id });
+        }
+        return value.document;
+      },
+      undefined,
+      focus,
+    );
   };
   return (
     <Modal
@@ -295,10 +334,15 @@ export function DocumentSharing({
         </ul>
         <section>
           <h2>Share links</h2>
-          <Button disabled={locked} onClick={createLink}>
+          <Button
+            ref={createLinkButton}
+            disabled={locked && !(linkFocus && !linkFocus.revokedId)}
+            aria-disabled={locked}
+            onClick={(event) => createLink(event.currentTarget)}
+          >
             Create {permission === 'comment' ? 'comment' : 'view'} link
           </Button>
-          <ul className="document-sharing__list" aria-label="Active share links">
+          <ul ref={linksList} className="document-sharing__list" aria-label="Active share links">
             {links.map((link) => (
               <li key={link.id} className="document-sharing__link">
                 <span>
@@ -310,6 +354,7 @@ export function DocumentSharing({
                     <Input readOnly aria-label="Document share link" value={urls.get(link.id)} />
                     <Button
                       size="sm"
+                      data-copy-link={link.id}
                       onClick={() =>
                         void navigator.clipboard.writeText(urls.get(link.id)!).then(
                           () => setNotice('Link copied.'),
@@ -328,14 +373,21 @@ export function DocumentSharing({
                 )}
                 <Button
                   size="sm"
-                  disabled={locked}
-                  onClick={() =>
+                  data-revoke-link={link.id}
+                  disabled={locked && linkFocus?.revokedId !== link.id}
+                  aria-disabled={locked}
+                  onClick={(event) => {
+                    if (locked) return;
+                    const origin = event.currentTarget;
                     void run(
                       (options) =>
                         client.revokeLink(document.id, link.id, document.revision, options),
                       { kind: 'link', id: link.id },
-                    )
-                  }
+                      origin.ownerDocument.activeElement === origin
+                        ? { origin, revokedId: link.id }
+                        : undefined,
+                    );
+                  }}
                 >
                   Revoke
                 </Button>

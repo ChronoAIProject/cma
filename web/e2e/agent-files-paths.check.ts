@@ -79,8 +79,10 @@ async function files(page: Page) {
 }
 
 async function openComputer(page: Page) {
-  await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
   const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+  const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+  await expect(computer.or(opener).first()).toBeVisible();
+  if (!(await computer.isVisible())) await opener.click();
   await computer.getByRole('tab', { name: 'Files', exact: true }).click();
   return computer;
 }
@@ -236,6 +238,24 @@ for (const [width, theme] of [
       await expect(editor).toHaveValue(concurrentEdit);
       const location = computer.locator('.agent-files__location');
       const preview = computer.getByRole('region', { name: 'File preview', exact: true });
+      const deleteFile = preview.getByRole('button', { name: 'Delete file', exact: true });
+      await deleteFile.press('Enter');
+      const deletePrompt = computer
+        .getByRole('alert')
+        .filter({ hasText: `Delete /home/${filePath}?` });
+      const cancelDeletion = deletePrompt.getByRole('button', { name: 'Cancel', exact: true });
+      await expect(cancelDeletion).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(
+        deletePrompt.getByRole('button', { name: 'Confirm', exact: true }),
+      ).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Enter');
+      await expect(deleteFile).toBeFocused();
+      await expect(deletePrompt).toHaveCount(0);
+      await page.keyboard.press('Tab');
+      await expect(preview.getByRole('button', { name: 'Copy path', exact: true })).toBeFocused();
+      expect(filesystem.contents.get(filePath)).toBe(concurrentEdit);
       const previewBottom = await preview.evaluate(
         (element) => element.getBoundingClientRect().bottom,
       );

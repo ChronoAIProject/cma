@@ -72,6 +72,8 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
         policy_revision: 1,
       });
     if (path === '/api/v1/agents/agt_shared') return reply(agent);
+    if (path === '/api/v1/agents/agt_shared_retained')
+      return reply({ code: 'resource_not_found', detail: 'The retained Agent was deleted.' }, 404);
     if (path === '/api/v1/agents/agt_shared/channel-usage')
       return reply({
         agent_id: agent.id,
@@ -101,11 +103,18 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
     forbidden.push(path);
     return reply({ code: 'fixture_forbidden', detail: 'No grant for this resource.' }, 403);
   });
+  await page.route('**/api/v2/agents/agt_shared/events/head', (route) => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({
+      status: 503,
+      json: { code: 'unavailable', detail: 'Optional live head unavailable.' },
+    });
+  });
   await page.goto('/organizations/org/agents');
-  await expect(page.getByRole('link', { name: 'Project review' })).toBeVisible();
-  await expect(
-    page.locator('.agent-inventory').getByText('Research · Organization viewer'),
-  ).toBeVisible();
+  const inventory = page.getByRole('region', { name: 'Agents', exact: true });
+  const project = inventory.getByRole('link', { name: 'Project review', exact: true });
+  await expect(project).toBeVisible();
+  await expect(inventory.getByText('Research (Organization) · Organization viewer')).toBeVisible();
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {
       document.body.toggleAttribute('data-ds-dark-theme', value === 'dark');
@@ -125,13 +134,11 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
         .toBe(true);
       await expect
         .poll(() =>
-          page
-            .locator('.agent-inventory')
-            .evaluate((element) =>
-              [...element.querySelectorAll('button, a, time')].every(
-                (item) => item.getBoundingClientRect().right <= innerWidth + 1,
-              ),
+          inventory.evaluate((element) =>
+            [...element.querySelectorAll('button, a, time')].every(
+              (item) => item.getBoundingClientRect().right <= innerWidth + 1,
             ),
+          ),
         )
         .toBe(true);
       await page.screenshot({
@@ -147,37 +154,45 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
     page.getByText('No matches on this page. Continue to check the next page.'),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Next page', exact: true }).click();
-  await expect(page.getByRole('link', { name: 'Project review' })).toBeVisible();
+  await expect(project).toBeVisible();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export this page' }).click();
   expect((await download).suggestedFilename()).toBe('cma-agents-page.json');
-  await page.getByRole('link', { name: 'Project review' }).click();
+  await project.click();
   await expect(
     page.getByText('You can view this Agent. Your current access does not allow interaction.'),
   ).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0);
-  await expect(page.getByText('Created manually')).toBeVisible();
   await page.screenshot({
     path: info.outputPath('shared-viewer-320.png'),
     fullPage: true,
     animations: 'disabled',
   });
-  admin = true;
   await page.getByRole('button', { name: 'More Agent actions' }).click();
-  await page.getByRole('menuitem', { name: 'Show Agent details' }).click();
-  await page.getByRole('button', { name: 'Refresh access' }).click();
-  await page.getByRole('button', { name: 'Close Agent details' }).click();
+  await expect(
+    page.getByRole('menu', { name: 'More Agent actions' }).getByText('Created manually'),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  const showDetails = page.getByRole('button', { name: 'Show Agent details', exact: true });
+  const details = page.getByRole('complementary', { name: 'Agent details' });
+  admin = true;
+  await showDetails.click();
+  await details.getByRole('button', { name: 'Refresh access' }).click();
+  await details.getByRole('button', { name: 'Close Agent details' }).click();
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Review from the current organization admin.');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes).toEqual([{ text: 'Review from the current organization admin.' }]);
-  await page.getByRole('button', { name: 'More Agent actions' }).click();
-  await page.getByRole('menuitem', { name: 'Show Agent details' }).click();
+  await showDetails.click();
   revoked = true;
-  await page.getByRole('button', { name: 'Refresh access' }).click();
+  await details.getByRole('button', { name: 'Refresh access' }).click();
   await expect(page.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
+  const main = page.getByRole('main');
+  await expect(main.getByText('Project review')).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole('button', { name: 'Refresh Agents', exact: true }).click();
   await expect(page.getByText('Project review')).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0);
   expect(forbidden).toEqual([]);

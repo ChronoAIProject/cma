@@ -204,3 +204,24 @@ it('times out a stalled read and preserves a separate explicit history retry', a
   await act(() => vi.advanceTimersByTimeAsync(120_000));
   expect(read).toHaveBeenCalledTimes(1);
 });
+
+it('reports a permanent denial and never reuses a retained conversation on retry', async () => {
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(403, 'Retained history denied'))
+    .mockResolvedValueOnce({ ...AGENT_TRANSCRIPT, turns: [] });
+  const client = agentClient({ readAgentTranscript: read });
+  const { result } = renderHook(() => useRetainedHistory(client, presentation));
+  expect(result.current.status).toBe('loading');
+  await waitFor(() => expect(result.current.status).toBe('error'));
+  expect(result.current).not.toHaveProperty('conversation');
+  expect(read).toHaveBeenCalledOnce();
+  act(() => result.current.retry());
+  await waitFor(() =>
+    expect(result.current).toMatchObject({
+      status: 'ready',
+      conversation: { messages: [] },
+    }),
+  );
+  expect(read).toHaveBeenCalledTimes(2);
+});

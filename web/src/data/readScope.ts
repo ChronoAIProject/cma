@@ -81,6 +81,7 @@ export function useDomainQuery<Value>(
     isFetching: query.isFetching,
     isSuccess: query.isSuccess,
     isError: query.isError,
+    errorUpdateCount: query.errorUpdateCount,
     errorUpdatedAt: query.errorUpdatedAt,
     refetch: query.refetch,
     data: authority.ready ? query.data : undefined,

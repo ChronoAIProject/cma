@@ -33,6 +33,18 @@ export function CommandListBox({
   readonly exiting: boolean;
   readonly empty: ReactNode;
 }) {
+  if (options.length === 0) {
+    return (
+      <div
+        ref={listRef}
+        className={className}
+        style={{ visibility: 'hidden' }}
+        {...presenceAttributes(exiting)}
+      >
+        {empty}
+      </div>
+    );
+  }
   return (
     <SelectableCollectionContext value={{ shouldUseVirtualFocus: true, disallowTypeAhead: true }}>
       <ListBox
@@ -45,7 +57,6 @@ export function CommandListBox({
         render={(props) => (
           <div {...props} {...presenceAttributes(exiting)} tabIndex={-1}>
             {props.children}
-            {options.length === 0 ? empty : null}
           </div>
         )}
       >

@@ -53,6 +53,22 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
       },
     }),
   );
+  await page.route('**/api/v2/ui/task-experience', (route) =>
+    route.fulfill({
+      json: {
+        object: 'cma.ui.task_experience',
+        schema_version: 1,
+        account_id: 'owner-a',
+        capabilities: {
+          task_home_admission: false,
+          suggested_followup_admission: false,
+          desktop_enable: true,
+          browser_takeover: false,
+          replay_presentation: false,
+        },
+      },
+    }),
+  );
   await page.route(
     /\/api\/v1\/agents\/agt_shared_read\/(browser|environment)(\?|$)/,
     async (route) => {
@@ -96,13 +112,15 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
   await page.goto('/agents/agt_shared_read');
   await page.getByRole('textbox', { name: 'Message' }).fill('Preserve the browser conversation');
   const openComputer = page.getByRole('button', { name: 'Show Agent computer', exact: true });
-  if (await openComputer.isVisible()) await openComputer.click();
-  await page.getByRole('tab', { name: 'Browser', exact: true }).click();
-  await page.getByRole('button', { name: 'Enable browser', exact: true }).click();
+  const closeComputer = page.getByRole('button', { name: 'Close computer', exact: true });
+  const screenTab = page.getByRole('tab', { name: 'Screen', exact: true });
   const observation = page.getByRole('region', { name: 'Browser observation' });
   const live = observation.getByRole('figure', { name: 'Live browser page' });
+  if (await openComputer.isVisible()) await openComputer.click();
+  await screenTab.click();
+  await page.getByRole('button', { name: 'Enable browser', exact: true }).click();
   await expect(live).toBeVisible({ timeout: 15000 });
-  const image = page.getByAltText('Agent browser page');
+  const image = observation.getByAltText('Agent browser page');
   let previous = await image.getAttribute('src');
   const frames = [];
   for (const destination of ['a', 'b'] as const) {
@@ -168,7 +186,7 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
   disconnected = false;
   await expect(live).toBeVisible({ timeout: 10000 });
   expect(await image.getAttribute('src')).toBe(previous);
-  await page.getByRole('button', { name: 'Back to conversation' }).click();
+  await closeComputer.click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
     'Preserve the browser conversation',
   );
@@ -177,10 +195,7 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
   await page.waitForTimeout(1500);
   expect(reads).toBe(closedReads);
   await openComputer.click();
-  await expect(page.getByRole('tab', { name: 'Browser', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(screenTab).toHaveAttribute('aria-selected', 'true');
   await expect(live).toBeVisible();
   expect(await image.getAttribute('src')).toBe(previous);
   for (const width of [390, 320]) {
@@ -204,7 +219,7 @@ test('NATIVE Agent navigation reaches authorized public browser observations and
       .toBe(true);
     await page.screenshot({ path: info.outputPath(`native-mobile-${width}.png`), fullPage: true });
   }
-  await page.getByRole('button', { name: 'Back to conversation' }).click();
+  await closeComputer.click();
   const finalRead = await request.get(origins.owner + root + '/browser' + query);
   expect(finalRead.status()).toBe(200);
   const finalFrame = await finalRead.json();
