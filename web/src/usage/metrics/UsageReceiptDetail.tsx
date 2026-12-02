@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import type { UsageReceipt, UsageReceiptView } from '@cma/client';
+import type { UsageReceipt } from '@cma/client';
 import { useReceiptDownload } from '../../data/usage';
 import { Button } from '../../ui/Button';
 import { downloadSavedDocument } from '../../documents/savedExport';
+import type { MetricsClient } from './model';
 
 type Interval = UsageReceipt['metrics'][number]['intervals'][number];
 const statusLabel: Record<Interval['measurement_status'], string> = {
@@ -47,15 +48,17 @@ const quantity = (value: Interval['measured_quantity']) =>
       : `${value.numerator}/${value.denominator}`;
 
 export function UsageReceiptDetail({
+  api,
+  sandbox,
   receipt,
   onPrevious,
-  readExact,
 }: {
+  readonly api: MetricsClient;
+  readonly sandbox: string;
   readonly receipt: UsageReceipt;
   readonly onPrevious: () => void;
-  readonly readExact: (signal: AbortSignal) => Promise<UsageReceiptView | undefined> | undefined;
 }) {
-  const downloadRead = useReceiptDownload([receipt.from_ms, receipt.revision], readExact);
+  const downloadRead = useReceiptDownload(api, sandbox, receipt);
   const [unavailable, setUnavailable] = useState(false);
   async function download() {
     if (downloadRead.pending) return;

@@ -3,15 +3,17 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it } from 'vitest';
 import { Menu } from './Menu';
+import { Modal } from './Modal';
 import { Popover } from './Popover';
 
-function Harness() {
+function Harness({ autoFocus = true }: { readonly autoFocus?: boolean }) {
   const [open, setOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   return (
     <>
       <Popover
         open={open}
+        autoFocus={autoFocus}
         label="Card"
         onClose={() => setOpen(false)}
         anchor={
@@ -41,10 +43,11 @@ function Harness() {
 
 it('draws the card on the body, focuses its first control and returns focus on Escape', async () => {
   const user = userEvent.setup();
-  render(<Harness />);
+  const { container } = render(<Harness />);
   await user.click(screen.getByRole('button', { name: 'Open card' }));
   const card = screen.getByRole('dialog', { name: 'Card' });
-  expect(card.parentElement).toBe(document.body);
+  expect(document.body).toContainElement(card);
+  expect(container).not.toContainElement(card);
   expect(screen.getByRole('button', { name: 'First control' })).toHaveFocus();
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog', { name: 'Card' })).not.toBeInTheDocument();
@@ -80,4 +83,36 @@ it('closes when focus or a press leaves the card for anywhere else', async () =>
   await user.click(screen.getByRole('button', { name: 'Open card' }));
   await user.click(document.body);
   expect(screen.queryByRole('dialog', { name: 'Card' })).not.toBeInTheDocument();
+});
+
+it('leaves focus on the trigger when automatic focus is disabled', async () => {
+  const user = userEvent.setup();
+  render(<Harness autoFocus={false} />);
+  const trigger = screen.getByRole('button', { name: 'Open card' });
+  await user.click(trigger);
+  expect(screen.getByRole('dialog', { name: 'Card' })).toBeVisible();
+  expect(trigger).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: 'Card' })).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+it('dismisses each nested overlay in order before the containing modal', async () => {
+  const user = userEvent.setup();
+  render(
+    <Modal open title="Outer dialog" onClose={() => {}}>
+      <Harness />
+    </Modal>,
+  );
+  await user.click(screen.getByRole('button', { name: 'Open card' }));
+  expect(screen.getByRole('button', { name: 'First control' })).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: 'Open list' }));
+  expect(screen.getByRole('menuitem', { name: 'One' })).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('menu', { name: 'Nested' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Open list' })).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: 'Card' })).not.toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Outer dialog' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Open card' })).toHaveFocus();
 });

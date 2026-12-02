@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
+import { useState } from 'react';
+import {
+  DocumentError,
+  type DocumentsClient,
+  type DocumentView,
+  type DocumentDeletionReceipt,
+} from '../api/documents';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+
+import { useDocumentCommand, useDocumentRequest } from '../data/documents/requests';
 
 type DeleteIntent = { id: string; title: string; revision: number; key: string };
 
@@ -24,30 +31,31 @@ export function DocumentDeletion({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [refused, setRefused] = useState(false);
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), [client, document.id]);
+  const request = useDocumentRequest(client, document.id);
+  const runDelete = useDocumentCommand<DocumentDeletionReceipt>();
 
   const close = () => {
-    if (request.current) return;
+    if (request.pending()) return;
     setOpen(false);
   };
 
   const confirm = async () => {
-    if (request.current || refused || document.access !== 'owner' || !intent) return;
+    if (request.pending() || refused || document.access !== 'owner' || !intent) return;
     if (!error && (disabled || intent.revision !== document.revision)) {
       setRefused(true);
       setError('The document changed. Reload it and confirm deletion again.');
       return;
     }
-    const current = new AbortController();
-    request.current = current;
+    const current = request.begin();
+    if (!current) return;
     setBusy(true);
     setError(undefined);
     try {
-      await client.delete(intent.id, intent.revision, {
-        signal: current.signal,
-        idempotencyKey: intent.key,
-      });
+      await runDelete(
+        (options) => client.delete(intent.id, intent.revision, options),
+        current.signal,
+        intent.key,
+      );
       if (!current.signal.aborted) {
         setOpen(false);
         setIntent(undefined);
@@ -66,10 +74,8 @@ export function DocumentDeletion({
         );
       }
     } finally {
-      if (request.current === current) {
-        request.current = undefined;
-        if (!current.signal.aborted) setBusy(false);
-      }
+      current.finish();
+      if (!current.signal.aborted) setBusy(false);
     }
   };
 

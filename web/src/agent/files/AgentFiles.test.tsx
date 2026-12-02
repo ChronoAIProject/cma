@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { FileExplorer } from './AgentFiles';
@@ -422,7 +422,8 @@ it('blocks file mutations when the runtime is unavailable and restores them afte
   for (const label of ['New file', 'New folder', 'Upload', 'Save', 'Delete file', 'Delete folder'])
     expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Refresh files' })).toBeEnabled();
-  await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  const alert = screen.getByRole('alert');
+  await userEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
   expect(screen.getByText('Runtime unavailable')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'New file' })).not.toBeInTheDocument();
   unavailable = false;

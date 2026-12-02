@@ -1,0 +1,62 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import { releaseNavigationGuard } from '../routing/navigationGuard';
+import { clearPersistedOnSignOut } from '../state/persisted';
+import { TriggerPublisherPage } from './TriggerPublisherPage';
+import { publisherFixture } from './fixtures';
+
+afterEach(() => {
+  releaseNavigationGuard();
+  clearPersistedOnSignOut();
+});
+
+it('advances on Enter in a field, keeps invalid indexed rows focused, and retries after editing', async () => {
+  const fixture = publisherFixture();
+  const actor = userEvent.setup();
+  render(
+    <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />,
+  );
+  const model = await screen.findByRole('textbox', { name: 'Model' });
+  await actor.type(model, 'example-model{Enter}');
+  expect(screen.getByRole('heading', { name: 'When someone clicks again' })).toHaveFocus();
+  await actor.click(screen.getByRole('button', { name: 'Next' }));
+  await actor.type(screen.getByRole('textbox', { name: 'title' }), 'Example');
+  const add = screen.getByRole('button', { name: 'Add quick message' });
+  await actor.click(add);
+  const first = within(screen.getByRole('group', { name: 'Quick message 1' }));
+  await actor.type(first.getByLabelText('Name'), 'First');
+  await actor.type(first.getByLabelText('Description'), 'Description');
+  await actor.type(first.getByLabelText('Message text'), 'Text');
+  await actor.click(add);
+  const second = within(screen.getByRole('group', { name: 'Quick message 2' }));
+  await actor.click(screen.getByRole('button', { name: 'Next' }));
+  expect(second.getByLabelText('Name')).toHaveFocus();
+  for (const label of ['Name', 'Description', 'Message text'])
+    expect(second.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
+  expect(first.getByLabelText('Name')).not.toHaveAttribute('aria-invalid');
+  await actor.type(second.getByLabelText('Name'), 'Second');
+  await actor.type(second.getByLabelText('Description'), 'Description');
+  await actor.type(second.getByLabelText('Message text'), 'Text');
+  await actor.click(screen.getByRole('button', { name: 'Next' }));
+  expect(screen.getByRole('heading', { name: 'Where it lives' })).toHaveFocus();
+  expect(fixture.triggers.create).not.toHaveBeenCalled();
+});
+
+it('confirms a same-route new Trigger before discarding the local draft', async () => {
+  const fixture = publisherFixture();
+  const actor = userEvent.setup();
+  render(
+    <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />,
+  );
+  const model = await screen.findByRole('textbox', { name: 'Model' });
+  await actor.type(model, 'example-model');
+  await actor.click(screen.getByRole('button', { name: 'New Trigger' }));
+  expect(screen.getByRole('dialog', { name: 'Leave without saving?' })).toBeVisible();
+  await actor.click(screen.getByRole('button', { name: 'Stay' }));
+  expect(model).toHaveValue('example-model');
+  await actor.click(screen.getByRole('button', { name: 'New Trigger' }));
+  await actor.click(screen.getByRole('button', { name: 'Leave without saving' }));
+  expect(await screen.findByRole('textbox', { name: 'Model' })).toHaveValue('');
+  expect(fixture.triggers.create).not.toHaveBeenCalled();
+});

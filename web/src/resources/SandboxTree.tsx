@@ -1,10 +1,10 @@
 import { useAccessSummaries, type AccessSummaries } from './useAccessSummaries';
-import { useCallback, useId, useMemo, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { type AccessibleSandboxSummary } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
 import { Button } from '../ui/Button';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useSandboxList } from '../data/resourceLists';
 import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
 import { scopeValue } from './scope';
 import { SandboxBranch, type TreeExpansion } from './HierarchyTree';
@@ -53,31 +53,7 @@ function SandboxTreePage({
   const expansion = { collapsed, toggle, collapse };
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      const page = await client.sandboxes.listAccessible({
-        organization,
-        shared,
-        cursor,
-        limit: 50,
-        signal,
-      });
-      if (
-        page.next !== undefined &&
-        (page.next === '' || (cursor !== undefined && page.next <= cursor))
-      )
-        throw new Error('Sandbox pagination did not advance. Refresh this scope.');
-      let previous = cursor;
-      for (const row of page.items) {
-        if (previous !== undefined && row.id <= previous)
-          throw new Error('Sandbox inventory order changed. Refresh this scope.');
-        previous = row.id;
-      }
-      return { value: page };
-    },
-    [client, organization, shared, cursor],
-  );
-  const current = useAuthorizedRead(read);
+  const current = useSandboxList(client, organization, shared, cursor);
   const focus = useTreeFocus();
   const items = current.state.status === 'ready' ? current.state.value.items : [];
   const { groups, deleting } = sandboxNavigation(items, (sandbox) => sandbox, statusFilter);

@@ -40,6 +40,8 @@ export function useOperatorRecords<Page extends RecordPage<unknown>>(
         ? () => setPages([...pages, { cursor: next, offset: offset + (page?.items.length ?? 0) }])
         : undefined,
     refresh: async (): Promise<ActionOutcome> => {
+      if (!query.authority.canRead())
+        return { kind: 'rejected', message: 'Identity verification paused.' };
       const result = await query.refetch();
       if (result.isSuccess) return { kind: 'succeeded', message: 'Records updated.' };
       return {
