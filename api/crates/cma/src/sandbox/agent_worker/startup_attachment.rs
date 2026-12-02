@@ -25,9 +25,7 @@ impl AgentWorker {
                 turn,
             )
         });
-        let (updates, mut receiver) = mpsc::channel(UPDATE_BUFFER);
-        let quiet =
-            recovered_prompt.is_none() && agent.status == layer2_core::sandbox::AgentStatus::Ready;
+        let (updates, receiver) = mpsc::channel(UPDATE_BUFFER);
         let restoring = async {
             let channel = self
                 .reconnect(
@@ -166,19 +164,14 @@ impl AgentWorker {
             }
             return recovery.finish(channel.input).map_err(registry_failure);
         }
-        let channel = if quiet {
-            self.drain_connection_output(agent, restoring, &mut receiver)
-                .await?
-        } else {
-            tokio::time::timeout(self.config.open_timeout, restoring)
-                .await
-                .map_err(|_| {
-                    WorkerFailure::retryable(
-                        "agent_conversation_open_timeout",
-                        "conversation reattachment timed out",
-                    )
-                })??
-        };
+        let channel = tokio::time::timeout(self.config.open_timeout, restoring)
+            .await
+            .map_err(|_| {
+                WorkerFailure::retryable(
+                    "agent_conversation_open_timeout",
+                    "conversation reattachment timed out",
+                )
+            })??;
         let conversation_id = valid_conversation_id(channel.conversation_id)?;
         if conversation_id != target.conversation_id {
             return Err(WorkerFailure::terminal(
