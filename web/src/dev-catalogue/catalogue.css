@@ -1,6 +1,16 @@
+/* Let full-page captures follow the catalogue's document scroll. */
+.catalogue-document,
+.catalogue-document body,
+.catalogue-document #root {
+  height: auto;
+  overflow: visible;
+}
+
 .catalogue {
-  height: 100%;
-  overflow: auto;
+  position: relative;
+  min-height: 100dvh;
+  /* Keep offscreen assistive text inside the catalogue's capture width. */
+  overflow-x: clip;
   padding: var(--space-6);
 }
 

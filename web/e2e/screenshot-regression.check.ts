@@ -4,9 +4,62 @@ import { routeHistoryBot } from './bot-history.fixture';
 import { test } from './screenshot-regression.fixture';
 import { routePolicy, settleShell } from './shell-layout.fixture';
 
-test('component catalogue', async ({ page, appearance, capture }) => {
+test('component catalogue', async ({ page, appearance, viewport, capture }) => {
   await page.goto(`/_dev/components?theme=${appearance}`);
   await expect(page.getByRole('heading', { name: 'Component catalogue', level: 1 })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const main = page.getByRole('main');
+  const sectionNames = await main
+    .getByRole('navigation', { name: 'Components' })
+    .getByRole('link')
+    .allTextContents();
+  await expect(main.locator(':scope > section > h2')).toHaveText(sectionNames);
+  const lastIcon = page
+    .getByRole('region', { name: 'Icons', exact: true })
+    .getByRole('listitem')
+    .last();
+  await lastIcon.scrollIntoViewIfNeeded();
+  await expect(lastIcon).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(viewport!.height);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const { width, height, contentWidth, contentHeight } = await main.evaluate((element) => ({
+    width: document.documentElement.scrollWidth,
+    height: document.documentElement.scrollHeight,
+    contentWidth: element.scrollWidth,
+    contentHeight: element.scrollHeight,
+  }));
+  expect(width).toBe(viewport!.width);
+  expect(contentWidth).toBe(width);
+  expect(height).toBeGreaterThanOrEqual(contentHeight);
+  const fullPageOptions = {
+    fullPage: true,
+    animations: 'disabled',
+    caret: 'hide',
+    scale: 'css',
+  } as const;
+  let original = await page.screenshot(fullPageOptions);
+  await expect
+    .poll(async () => {
+      const next = await page.screenshot(fullPageOptions);
+      const stable = next.equals(original);
+      original = next;
+      return stable;
+    })
+    .toBe(true);
+  await expect(lastIcon).not.toBeInViewport();
+  const originalStyle = await lastIcon.evaluate((icon) => {
+    const previous = icon.style.backgroundColor;
+    icon.style.backgroundColor = 'magenta';
+    return previous;
+  });
+  try {
+    expect((await page.screenshot(fullPageOptions)).equals(original)).toBe(false);
+  } finally {
+    await lastIcon.evaluate(
+      (icon, previous) => (icon.style.backgroundColor = previous),
+      originalStyle,
+    );
+  }
   await capture('component-catalogue', { fullPage: true, audit: false });
 });
 
