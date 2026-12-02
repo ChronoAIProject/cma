@@ -7,7 +7,7 @@ descriptor families checked separately against source declarations.
 
 # Review source and membership changes with the mapping's input list before
 # refreshing this digest with legacy_scope.workspace_digest.
-LEGACY_SCOPE_DIGEST = "8386b6fa79b7993a33b61fd14439c53e81bcb1cce16fc10ddf649d7a62c8d95f"
+LEGACY_SCOPE_DIGEST = "e22cf573f785a135745db89869ed033e5d4546b4d5ab3a7eb3378a16c4f1fa79"
 
 ADAPTERS = {
     (
@@ -164,7 +164,7 @@ ADAPTERS = {
         "api/crates/cma/src/config/sandbox_metrics.rs",
         "value",
         "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424",
-    ): "f28f52dc194bbd2a9b41c5b896a62d8416ae81562585582cf1fa3fb868d72709",
+    ): "d44be75167877683a324d526299bf6aded4e84464194017a4d9ef7425341b706",
     (
         "api/crates/cma/src/config/staging_sandbox.rs",
         "sandbox_from_lookup",
@@ -189,7 +189,7 @@ ADAPTERS = {
         "api/crates/cma/src/producer_token.rs",
         "token",
         "a2f703219ec934cfb245aadd7d588d3c6374a7ff061c32f11fb41774f48c2c2f",
-    ): "21355cc6aa2f84dcb18a9f2faadf0fcd7fe1a4c463528cb8b15635d8a31a94e4",
+    ): "2f3a9c07dc25e08919e50b549133d8c5cdde46f73ddd18c26edf4221e209a06f",
     (
         "api/crates/cma/src/retirement_archive/command.rs",
         "command",
@@ -199,12 +199,12 @@ ADAPTERS = {
         "api/crates/cma/src/sandbox/funding/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "35501bbde8a32fe18b4913485ce81e27d62c35c3b66519b55156e9343ed58a08",
+    ): "502c9103b6dad73123b49bb2096a7afba3ad28c9bab3408aa0de3f087ba79d38",
     (
         "api/crates/cma/src/sandbox_usage_export/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "407620b22c260b2693ba0f9660f7764f0591450979d4ab1c575b630efd4a9b5c",
+    ): "b10641b107767c68d60c2340d7d24b167f4305b20a582a0164ede9606e5f4cdd",
     (
         "api/crates/cma/src/store/online_backfill/cli.rs",
         "cohort",

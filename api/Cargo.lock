@@ -594,6 +594,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-resource-execution-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cma-runtime-policy"
 version = "0.1.0"
 dependencies = [
@@ -648,6 +658,7 @@ dependencies = [
  "cfb",
  "cma-allocator-qualification",
  "cma-effective-config",
+ "cma-resource-execution-protocol",
  "cma-runtime-policy",
  "cma-service-auth",
  "cma-service-migrations",
@@ -685,6 +696,7 @@ dependencies = [
  "serde_path_to_error",
  "sha2 0.10.9",
  "subtle",
+ "thiserror 2.0.21",
  "time",
  "tokio",
  "tokio-rustls",
@@ -2369,6 +2381,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
+ "cma-resource-execution-protocol",
  "flate2",
  "futures-util",
  "http",
