@@ -307,7 +307,7 @@ fn qualify_retired_target(
     target: &CredentialTarget,
     lineage: Option<&SealedCredentialTargetAuthority>,
 ) -> Result<Option<u64>, WriterError> {
-    use crate::sandbox::IssuanceIdentity;
+    use crate::sandbox::{IssuanceIdentity, IssuanceState};
     let (expected_issuer, mint) = match target {
         CredentialTarget::Mint {
             mint_op_id,
@@ -325,11 +325,18 @@ fn qualify_retired_target(
         }
     };
     let captured = lineage.and_then(|entry| entry.issuance.as_ref());
+    if captured.is_none() && mint.is_none() {
+        return Ok(issuance
+            .filter(|row| {
+                row.state == IssuanceState::Accepted
+                    && matches!(&row.identity, IssuanceIdentity::Prepared { provider_identity, .. } if provider_identity == expected_issuer)
+            })
+            .map(|row| row.generation));
+    }
     if let Some(issued) = issuance.filter(|row| {
         captured.is_some_and(|reference| {
             reference.generation == row.generation || reference.mint_op_id == row.operation_id
         }) || mint.is_some_and(|(op, _)| op == &row.operation_id)
-            || (captured.is_none() && mint.is_none())
     }) {
         let IssuanceIdentity::Prepared {
             provider_identity,
@@ -381,7 +388,7 @@ async fn delete_retired_key(
             || row.provider_key_id != key
             || !row.source.is_managed()
             || current_generation == 0
-            || generation.is_some_and(|value| value != current_generation)
+            || generation != Some(current_generation)
             || row.id != credential_id(&sandbox.id, current_generation)
         {
             return Err(retirement_authority_error());
@@ -412,6 +419,7 @@ async fn delete_retired_key(
             || row.owner != sandbox.owner.as_str()
             || row.sandbox_id != sandbox.id.as_str()
             || row.provider_key_id != key
+            || generation.is_none()
             || row.id != id
         {
             return Err(retirement_authority_error());
