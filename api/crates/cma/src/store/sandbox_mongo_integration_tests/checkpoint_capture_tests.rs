@@ -23,13 +23,28 @@ const QUIET_AT: &str = "2026-09-04T23:58:00Z";
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transaction() {
-    let (client, name) = database("capture_profile_priority").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut parent = active_sandbox("sbx_capture_profile_priority");
-    parent.work = SandboxWorkState::settled(NOW.into());
+async fn retained_pause_waits_for_missing_pinned_agents_in_the_same_transaction() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Method, Request, StatusCode},
+    };
+    use layer1_public::{
+        rest::{hierarchy_router, HierarchyState},
+        AuthenticatedSubject,
+    };
+    use layer2_core::profiles::store::InMemoryProfileStore;
+    use layer2_core::sandbox::store::{SandboxLifecycleCommand, SandboxLifecycleCommandStore};
+    use layer2_core::sandbox::{
+        FixedSandboxCredentialPrerequisite, HierarchyReadService, SandboxPolicy, SandboxService,
+    };
+    use tower::ServiceExt as _;
+
+    let (client, name) = database("pause_profile_priority").await;
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let parent = MongoSandboxStore::retained_pause_fixture_sandbox();
     store.create_sandbox(parent.clone()).await.unwrap();
-    let mut agent = ready_agent(&parent, "agt_capture_profile_priority");
+    let mut agent = ready_agent(&parent, "agt_pause_profile_priority");
     let mut workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
     workspace
         .profile
@@ -39,12 +54,56 @@ async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transact
             id: agent.profile.id.clone(),
             revision: agent.profile.revision,
         });
-    agent.origin = layer2_core::sandbox::AgentOrigin::WorkspaceProfile { index: 0 };
+    workspace.profile.digest =
+        layer2_core::profiles::content_digest(&workspace.profile.content).unwrap();
+    agent.origin = AgentOrigin::WorkspaceProfile { index: 0 };
     agent.creation_key = format!("workspace-profile:{}:0", workspace.id);
     store.create_workspace(workspace.clone()).await.unwrap();
-    let request = begin(&parent);
+
+    let profiles = Arc::new(InMemoryProfileStore::default());
+    let operations = crate::store::operation::MongoOperationStore::open(&client, &name)
+        .await
+        .unwrap();
+    let app = hierarchy_router(HierarchyState::new(
+        SandboxService::new(
+            store.clone(),
+            profiles.clone(),
+            SandboxPolicy::default(),
+            Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+        ),
+        WorkspaceService::new(store.clone(), profiles),
+        HierarchyReadService::new(store.clone()),
+        Arc::new(operations),
+    ));
+    let pause = |key: &str| {
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/v1/sandboxes/{}/pause", parent.id))
+            .header("Idempotency-Key", key)
+            .body(Body::empty())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(AuthenticatedSubject(parent.owner.clone()));
+        request
+            .extensions_mut()
+            .insert(Authorization::new([Capability::UseOwnSandboxes]));
+        app.clone().oneshot(request)
+    };
+    let refused = pause("pause-missing-profile-agent").await.unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(refused.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(body["code"], "sandbox_lifecycle_unavailable");
+    let command = SandboxLifecycleCommand::pause(
+        parent.id.clone(),
+        parent.owner.clone(),
+        layer2_core::now_rfc3339(),
+        None,
+    )
+    .at_revision(parent.revision);
     assert_eq!(
-        store.commit_sandbox_lifecycle(request.clone()).await,
+        store.schedule_sandbox_lifecycle(command).await,
         Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
@@ -55,20 +114,52 @@ async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transact
         store.get_workspace(&workspace.id).await.unwrap(),
         Some(workspace)
     );
+    assert!(store.get_agent(&agent.id).await.unwrap().is_none());
     assert!(store
         .sandbox_events(&parent.id, 0, 10)
         .await
         .unwrap()
         .is_empty());
+
     insert_agent(&store, &agent, QUIET_AT).await;
-    store
-        .commit_sandbox_lifecycle(request.clone())
-        .await
-        .unwrap();
+    let accepted = pause("pause-with-profile-agent").await.unwrap();
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let pausing = reopened.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(pausing.status, SandboxStatus::Pausing);
+    assert_eq!(pausing.revision, parent.revision + 1);
+    let lease = pausing.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(lease.op_fence, 1);
+    let stored = reopened
+        .sandboxes
+        .find_one(doc! {"_id": parent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let persisted_lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(stored.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    assert_eq!(&persisted_lease, lease);
+    super::sandbox_lifecycle_tests::assert_parked_cohort(&reopened, &[agent], lease).await;
+    let events = reopened.sandbox_events(&parent.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Active,
+            to: SandboxStatus::Pausing,
+        }
+    );
+    let replay = pause("pause-with-profile-agent").await.unwrap();
+    assert_eq!(replay.status(), StatusCode::ACCEPTED);
     assert_eq!(
         reopened.get_sandbox(&parent.id).await.unwrap(),
-        Some(request.sandbox)
+        Some(pausing)
+    );
+    assert_eq!(
+        reopened.sandbox_events(&parent.id, 0, 10).await.unwrap(),
+        events
     );
     client.database(&name).drop().await.unwrap();
 }

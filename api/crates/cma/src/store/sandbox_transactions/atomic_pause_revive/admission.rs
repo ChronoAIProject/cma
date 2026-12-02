@@ -169,6 +169,8 @@ impl MongoSandboxStore {
         use crate::store::agents::read_agent;
         use layer2_core::sandbox::AgentLogEntry;
 
+        self.verify_pause_profile_roster(&mut scope, expected)
+            .await?;
         let rows = self.retained_agents_in_scope(
             &mut scope,
             doc! {

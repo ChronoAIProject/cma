@@ -1,8 +1,7 @@
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{CommandRevivalStore, SandboxLifecycleCommandResult};
-use layer2_core::sandbox::{SandboxCheckpointRef, SandboxLifecycleCommandDisposition};
-use layer3_adapter::{CheckpointReceipt, WriterState};
+use layer2_core::sandbox::SandboxLifecycleCommandDisposition;
 
 struct Fixture {
     store: Arc<MongoSandboxStore>,
@@ -31,22 +30,13 @@ impl Fixture {
             .unwrap()
             .unwrap();
         let revision = parent.revision;
+        let retained = crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::paused_retained_sandbox(parent.id.as_str());
         parent.status = SandboxStatus::Paused;
         parent.runtime = None;
         parent.work = SandboxWorkState::settled(NOW.into());
-        parent.lifecycle.checkpoints.latest = Some(
-            SandboxCheckpointRef::seal(
-                &CheckpointReceipt {
-                    epoch: 1,
-                    object_reference: "checkpoints/revival".into(),
-                    sha256: "a".repeat(64),
-                    writers: WriterState::Resumed,
-                },
-                &[],
-                NOW,
-            )
-            .unwrap(),
-        );
+        parent.lifecycle.home = retained.lifecycle.home;
+        parent.lifecycle.suspended_runtime = retained.lifecycle.suspended_runtime;
+        parent.lifecycle.home_recovery = retained.lifecycle.home_recovery;
         parent.revision += 1;
         parent.validate().unwrap();
         store.save_sandbox(revision, parent.clone()).await.unwrap();

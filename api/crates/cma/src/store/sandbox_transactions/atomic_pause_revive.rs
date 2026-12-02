@@ -29,6 +29,8 @@ mod readback;
 mod revive;
 #[path = "atomic_pause_revive/rollback.rs"]
 mod rollback;
+#[path = "atomic_pause_revive/roster.rs"]
+mod roster;
 
 pub(in crate::store) use command::retained_command_epoch;
 pub(in crate::store) use revive::retained_revive_fields;
