@@ -64,6 +64,17 @@ impl CustodyRequest<'_> {
                     && grant.target.member == ctx.lease.owner_member
                     && grant.target.epoch == ctx.owner_epoch
                     && match &ctx.quiescence_target {
+                        QuiescenceTarget::RetainedRuntime { .. }
+                            if ctx.lease.op_kind == MajorOpKind::ReviveSandbox =>
+                        {
+                            grant.target.runtime.generation == ctx.runtime_generation
+                                && ReceiverTarget::matches_revive_replacement(
+                                    ctx,
+                                    grant.target.handle.as_str(),
+                                    &grant.target.runtime.boot_id,
+                                    &grant.target.runtime.home_identity,
+                                )
+                        }
                         QuiescenceTarget::RetainedRuntime { .. } => {
                             ReceiverTarget::retained_operation(ctx).as_ref() == Some(&grant.target)
                         }
