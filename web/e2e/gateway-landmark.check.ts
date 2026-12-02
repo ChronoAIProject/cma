@@ -167,6 +167,72 @@ test('LOCAL signed-out Consumer landing uses a single main landmark', async ({ p
   await expect(main).toHaveCount(1);
 });
 
+test('LOCAL same channel outcomes announce again after explicit refresh settles', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
+  await page.route('**/api/v1/bots*', (route) =>
+    route.fulfill({ json: { items: [], next_after: null } }),
+  );
+  const message = 'Channels are temporarily unavailable.';
+  let reads = 0;
+  let failed = true;
+  let pending: Promise<void> | undefined;
+  await page.route('**/api/event-gateway/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+    if (path.endsWith('/v1/channel-capabilities'))
+      return route.fulfill({ json: channelCapabilities });
+    if (path.endsWith('/v1/connections')) return route.fulfill({ json: { items: [] } });
+    expect(path).toBe('/api/event-gateway/v1/channels');
+    reads++;
+    await pending;
+    return failed
+      ? route.fulfill({ status: 503, json: { detail: message } })
+      : route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/event-gateway');
+  const announcer = page.locator('[data-live-announcer]');
+  const assertive = announcer.locator('[aria-live="assertive"]');
+  const polite = announcer.locator('[aria-live="polite"]');
+  const refresh = page.getByRole('button', { name: 'Refresh channels', exact: true });
+  const failure = assertive.getByRole('img', { name: message });
+  const empty = polite.getByRole('img', { name: 'No channels yet.' });
+  await expect(failure).toHaveCount(1);
+  async function retryWith(outcome: boolean, result: typeof failure) {
+    let release!: () => void;
+    pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    failed = outcome;
+    const previous = await result.getAttribute('aria-labelledby');
+    const before = reads;
+    await refresh.press('Enter');
+    try {
+      await expect.poll(() => reads).toBe(before + 1);
+      await expect(result).toHaveAttribute('aria-labelledby', previous!);
+      await expect(refresh).toBeFocused();
+    } finally {
+      release();
+    }
+    await expect(refresh).toHaveAttribute('aria-disabled', 'false');
+    await expect(refresh).toBeFocused();
+    await expect(result).not.toHaveAttribute('aria-labelledby', previous!);
+    await expect(result).toHaveCount(1);
+  }
+  await retryWith(true, failure);
+  failed = false;
+  await refresh.press('Enter');
+  await expect(empty).toHaveCount(1);
+  await retryWith(false, empty);
+  await expect(failure).toHaveCount(0);
+  expect(boundary.writes).toEqual([]);
+});
+
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1600]) {
     test(`LOCAL channel list retry stays in main at ${width}px in ${theme} mode`, async ({

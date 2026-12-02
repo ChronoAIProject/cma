@@ -10,13 +10,10 @@ import {
   reportKey,
   retainVisible,
 } from './reportCache';
-import {
-  UsageReportOwnerContext,
-  anonymousReportOwner,
-  type UsageReportOwner,
-} from '../usage/metrics/reportOwner';
+import { UsageReportOwnerContext, type UsageReportOwner } from '../usage/metrics/reportOwner';
 
 import { useDomainQuery, useReadVisible } from './readScope';
+import { QueryIdentity, type QueryAuthority } from './queryIdentity';
 
 export { useReadVisible as useUsageVisible } from './readScope';
 
@@ -25,9 +22,10 @@ export function prefetchUsageReport(
   api: MetricsClient,
   selection: Selection,
   admin: boolean,
-  owner: UsageReportOwner = anonymousReportOwner,
+  owner: UsageReportOwner,
+  authority: QueryAuthority,
 ) {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return () => {};
+  if (!authority.canRead() || document.visibilityState === 'hidden') return () => {};
   const scope = owner;
   bindCacheOwner(api, scope.cacheKey);
   const key = reportKey(selection, admin, scope.cacheKey);
@@ -48,6 +46,10 @@ export function prefetchUsageReport(
     true,
     false,
     scope.principal,
+    false,
+    false,
+    false,
+    authority.sessionSignal,
   );
 }
 
@@ -63,6 +65,7 @@ export function useUsageReport(
   initialEnabled = false,
 ) {
   const visible = useReadVisible(active);
+  const authority = useContext(QueryIdentity);
   const forceRefresh = useRef(false);
   const [, redraw] = useState(0);
   // Sorting only changes a page of the existing report.
@@ -121,6 +124,7 @@ export function useUsageReport(
         false,
         measured,
         initialEnabled,
+        authority.sessionSignal,
       );
       signal.addEventListener('abort', release, { once: true });
       try {
@@ -147,33 +151,34 @@ export function useUsageReport(
     },
   );
   const refresh = () => {
-    if (!visible || entry.inFlight || Date.now() < entry.retryAt) return false;
+    if (!visible || !authority.canRead() || entry.inFlight || Date.now() < entry.retryAt)
+      return false;
     allowReportRetry(entry);
     forceRefresh.current = true;
     void read.refetch();
     return true;
   };
 
-  const report = entry.report;
+  const report = authority.ready ? entry.report : undefined;
   const busy = visible && !report && (entry.inFlight !== undefined || !entry.attempted);
   return {
     report,
     fallback:
-      !report && !entry.authorityBlocked
+      authority.ready && !report && !entry.authorityBlocked
         ? nearestCommittedReport(api, selection, admin, scope.cacheKey)
         : undefined,
     startedAt: entry.observationStartedAt,
     nextCheckAt: Math.max(entry.pollAt, entry.retryAt),
     retrying: entry.retrying,
     stopped: entry.stopped,
-    generatedAt: entry.generatedAt,
-    pending: entry.pending,
-    initial: entry.initial,
-    initialProjection: entry.initialProjection,
+    generatedAt: authority.ready ? entry.generatedAt : undefined,
+    pending: authority.ready ? entry.pending : undefined,
+    initial: authority.ready ? entry.initial : undefined,
+    initialProjection: authority.ready ? entry.initialProjection : undefined,
     refreshing: entry.refreshing,
     stale: Boolean(report && (entry.stale || entry.refreshing)),
-    error: entry.error,
-    busy,
+    error: authority.ready ? entry.error : undefined,
+    busy: busy || (active && !authority.ready),
     inFlight: entry.inFlight !== undefined,
     settledCount: entry.settledCount,
     refresh,

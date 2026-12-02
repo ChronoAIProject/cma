@@ -7,13 +7,13 @@ import {
 } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 import { createQueryClient } from '../data/queryClient';
-import { flushQueryNotificationsWithAct } from '../data/testing/notifications';
+import { flushQueryNotificationsInAct } from '../data/testing/suspenseQuery';
 
 function queryWrapper(Outer?: RenderOptions['wrapper']) {
   const client = createQueryClient();
   const defaults = client.getDefaultOptions();
   client.setDefaultOptions({ queries: { ...defaults.queries, retry: false } });
-  flushQueryNotificationsWithAct();
+  flushQueryNotificationsInAct();
   return function Wrapper({ children }: { children: ReactNode }) {
     const content = <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     return Outer ? <Outer>{content}</Outer> : content;

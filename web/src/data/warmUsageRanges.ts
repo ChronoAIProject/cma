@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useContext, useEffect } from 'react';
 import type { MetricsClient, Selection } from '../usage/metrics/model';
 import type { LatestMetricsClient } from '../usage/metrics/latest';
 import type { UsageReportOwner } from '../usage/metrics/reportOwner';
 import { bindCacheOwner, entryFor, notify, reportKey } from './reportCache';
+import { QueryIdentity } from './queryIdentity';
 import { startReportLoad } from './reportLoad';
 import { viewUnavailable } from '../usage/metrics/viewCapability';
 
@@ -15,8 +16,15 @@ export function useWarmUsageRanges(
   active: boolean,
   dailyPreviewOnly = false,
 ) {
+  const authority = useContext(QueryIdentity);
   useEffect(() => {
-    if (!active || !(api as LatestMetricsClient).latest || selection.range === 'custom') return;
+    if (
+      !authority.canRead() ||
+      !active ||
+      !(api as LatestMetricsClient).latest ||
+      selection.range === 'custom'
+    )
+      return;
     let cancelled = false;
     let release: (() => void) | undefined;
     bindCacheOwner(api, owner.cacheKey);
@@ -32,6 +40,7 @@ export function useWarmUsageRanges(
       for (const range of ranges) {
         if (
           cancelled ||
+          !authority.canRead() ||
           document.visibilityState === 'hidden' ||
           viewUnavailable(api, owner.cacheKey, admin, 'latest')
         )
@@ -59,6 +68,9 @@ export function useWarmUsageRanges(
           false,
           owner.principal,
           true,
+          false,
+          false,
+          authority.sessionSignal,
         );
         try {
           await entry.inFlight;
@@ -70,12 +82,12 @@ export function useWarmUsageRanges(
           release();
           release = undefined;
         }
-        if (!cancelled) notify(selected);
+        if (!cancelled && authority.canRead()) notify(selected);
       }
     })();
     return () => {
       cancelled = true;
       release?.();
     };
-  }, [api, selection, admin, owner, active, dailyPreviewOnly]);
+  }, [authority, api, selection, admin, owner, active, dailyPreviewOnly]);
 }

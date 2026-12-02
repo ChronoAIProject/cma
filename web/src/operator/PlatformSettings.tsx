@@ -1,5 +1,5 @@
 import { Presence } from '../ui/Presence';
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
 import { platformSettings, type ReplaceSettingsRequest } from '../api-client/admin/settings';
@@ -12,6 +12,7 @@ import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
+import { QueryIdentity } from '../data/queryIdentity';
 import { useOperatorReadActions, usePlatformSettings } from '../data/operator';
 import { FailureNotice } from './records';
 import { usageSettingsChanged } from '../data/usage';
@@ -49,7 +50,7 @@ export function PlatformSettings({
   readonly canReadAudit?: boolean;
 }) {
   const read = usePlatformSettings(client);
-  const stored = read.error === null ? read.data : undefined;
+  const stored = read.error === null ? read.editorBasis : undefined;
   const failure = read.isFetching || read.error === null ? undefined : operatorFailure(read.error);
   const heading = useRef<HTMLHeadingElement>(null);
   const rootRef = useRef<HTMLElement>(null);
@@ -123,6 +124,7 @@ function SettingsEditor({
   readonly initial: StoredPlatformSettings;
   readonly canReadAudit: boolean;
 }) {
+  const authority = useContext(QueryIdentity);
   const reads = useOperatorReadActions(client);
   const [availability, setAvailability] = useState<SpendAvailability>(initial);
   const form = useForm<{ settings: Settings }>({
@@ -163,6 +165,7 @@ function SettingsEditor({
   const reread = async () => {
     try {
       const latest = await reads.settings();
+      if (!authority.canRead()) return;
       setCurrent(latest);
       setAvailability(latest);
     } catch (error) {
@@ -170,7 +173,7 @@ function SettingsEditor({
     }
   };
   const refresh = async () => {
-    if (submitting.current) return;
+    if (!authority.canRead() || submitting.current) return;
     // Uncertain writes still require review even when the visible draft is clean.
     const retainDraft = needsReview === 'write' || isDirty;
     submitting.current = true;
@@ -179,6 +182,7 @@ function SettingsEditor({
     setFailure(undefined);
     try {
       const latest = await reads.settings();
+      if (!authority.canRead()) return;
       setAvailability(latest);
       if (retainDraft) {
         setCurrent(latest);
@@ -202,7 +206,14 @@ function SettingsEditor({
     }
   };
   const save = async ({ settings }: { settings: Settings }) => {
-    if (submitting.current || needsReview || spendSaveBlocked || hasNumericErrors) return;
+    if (
+      !authority.canRead() ||
+      submitting.current ||
+      needsReview ||
+      spendSaveBlocked ||
+      hasNumericErrors
+    )
+      return;
     const budget = spendBudget(settings.model_budget);
     const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
     setSpendErrors(errors);
@@ -216,6 +227,10 @@ function SettingsEditor({
     setSaved(false);
     try {
       const stored = await command.run({ expected_revision: revision, settings });
+      if (!authority.canRead()) {
+        setNeedsReview('write');
+        return;
+      }
       form.reset({ settings: stored.settings });
       setBase(stored.settings);
       setRevision(stored.revision);
@@ -225,6 +240,10 @@ function SettingsEditor({
       setSaved(true);
       usageSettingsChanged();
     } catch (error) {
+      if (!authority.canRead()) {
+        setNeedsReview('write');
+        return;
+      }
       const problem = operatorFailure(error);
       setFailure(problem);
       if (problem.code === 'model_budget_writes_unavailable') setAvailability({});
@@ -282,6 +301,7 @@ function SettingsEditor({
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasSpendFieldAlert =
     hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
+  if (!authority.ready) return null;
   return (
     <Form
       invalidSubmit={validationAttempt}

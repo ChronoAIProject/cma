@@ -29,7 +29,7 @@ export function jobRunning(workflow, name) {
 /** The one parsed job with a step matching `predicate`. */
 export function jobWith(workflow, predicate, label) {
   const holders = Object.values(workflow.jobs).filter((job) =>
-    job.steps.some(predicate),
+    job.steps?.some(predicate),
   );
   assert.equal(holders.length, 1, `exactly one Web job must run ${label}`);
   return holders[0];

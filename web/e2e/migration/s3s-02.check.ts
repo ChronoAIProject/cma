@@ -4,7 +4,7 @@ import { LocalStartup } from '../agent-startup-fixtures';
 async function chooseStatus(page: Page, sidebar: Locator, picker: string, status: string) {
   await sidebar.getByRole('button', { name: 'Filter', exact: true }).click();
   await sidebar.getByRole('button', { name: picker, exact: true }).click();
-  await page.getByRole('menuitemradio', { name: status, exact: true }).click();
+  await page.getByRole('option', { name: status, exact: true }).click();
 }
 
 for (const width of [390, 1600]) {

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { loadUiContracts } from "../../web/scripts/ui-contracts/load.mjs";
@@ -269,6 +271,14 @@ test("ESLint rejects primitive bypasses only in opted-in source files", async ()
       "no-local-visibility-change",
       "document.removeEventListener(`visibilitychange`, () => {});",
     ],
+    [
+      "no-local-visibility-change",
+      "const visible = 'visibilitychange'; document.addEventListener(visible, () => {});",
+    ],
+    [
+      "no-local-visibility-change",
+      "const eventName = 'visibilitychange'; const alias = eventName; document.removeEventListener(alias, () => {});",
+    ],
     ["no-local-visibility-change", "document.onvisibilitychange = null;"],
     ["no-direct-browser-storage", "sessionStorage.getItem('draft');"],
     [
@@ -320,11 +330,75 @@ test("ESLint rejects primitive bypasses only in opted-in source files", async ()
       AbortController: new () => object,
     ) {
       void new AbortController();
-      document.addEventListener('click', () => {});
+      const event = 'click';
+      document.addEventListener(event, () => {});
+      document.removeEventListener(event, () => {});
       return <p role="alert">{localStorage.value}{window.localStorage}</p>;
     }
   `,
     { filePath },
   );
   assert.equal(valid.errorCount, 0, JSON.stringify(valid.messages));
+});
+
+test("the browser gate rejects a registered contract skipped inside its test body", (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "cma-ui-contract-results-"));
+  t.after(() => rmSync(scratch, { force: true, recursive: true }));
+  const browserSpec = "primitive.check.mjs";
+  const scenario = "Registered browser contract";
+  const fixture = join(scratch, browserSpec);
+  const fixtureConfig = join(scratch, "playwright.config.mjs");
+  const configPath = fileURLToPath(new URL("e2e/ui-primitives.config.ts", web));
+  const reporterPath = fileURLToPath(
+    new URL("e2e/ui-primitive-contract-reporter.mjs", web),
+  );
+  const playwright = createRequire(new URL("package.json", web)).resolve(
+    "@playwright/test",
+  );
+  writeFileSync(
+    fixtureConfig,
+    `
+      import base from ${JSON.stringify(configPath)};
+      const reporter = Array.isArray(base.reporter)
+        ? base.reporter.map(([name, options]) => name.endsWith('ui-primitive-contract-reporter.mjs')
+          ? [${JSON.stringify(reporterPath)}, { contracts: ${JSON.stringify([{ browserSpec, scenario }])} }]
+          : [name, options])
+        : base.reporter;
+      export default { ...base, testDir: '.', testMatch: '*.check.mjs',
+        projects: [{ name: 'fixture' }], outputDir: 'results', webServer: undefined, reporter };
+    `,
+  );
+  const run = (title, body) => {
+    writeFileSync(
+      fixture,
+      `import playwright from ${JSON.stringify(playwright)};
+       const { test } = playwright;
+       test(${JSON.stringify(title)}, () => { ${body} });`,
+    );
+    const result = spawnSync(
+      process.execPath,
+      ["node_modules/playwright/cli.js", "test", "--config", fixtureConfig],
+      { cwd: web, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.ifError(result.error);
+    return { code: result.status, output: result.stdout + result.stderr };
+  };
+
+  const passed = run(scenario, "");
+  assert.equal(passed.code, 0, passed.output);
+
+  const skipped = run(scenario, "test.skip(true, 'body-level skip');");
+  assert.equal(skipped.code, 1, skipped.output);
+  assert.match(skipped.output, /Registered browser contract.*skipped/);
+
+  const missing = run("Different browser contract", "");
+  assert.equal(missing.code, 1, missing.output);
+  assert.match(missing.output, /Registered browser contract.*missing/);
+
+  const failed = run(
+    scenario,
+    "test.fail(); throw new Error('expected failure');",
+  );
+  assert.equal(failed.code, 1, failed.output);
+  assert.match(failed.output, /Registered browser contract.*failed/);
 });
