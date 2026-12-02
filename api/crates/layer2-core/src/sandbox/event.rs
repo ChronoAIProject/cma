@@ -460,7 +460,6 @@ mod tests {
     #[test]
     fn initial_preparation_diagnostics_keep_the_stage_and_exclude_cleanup() {
         use AgentPreparationStage::*;
-
         let failure = TypedFailure {
             class: "runtime_unavailable".into(),
             detail: "runtime did not respond".into(),
