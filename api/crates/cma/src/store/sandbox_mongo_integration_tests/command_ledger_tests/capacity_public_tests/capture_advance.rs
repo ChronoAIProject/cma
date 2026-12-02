@@ -226,15 +226,7 @@ async fn exercise(reason: TurnStopReason, indexed: bool, shared: bool) {
         )
         .await;
     }
-    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
-        writer.clone(),
-        Arc::default(),
-        None,
-        false,
-        false,
-        None,
-        true,
-    );
+    let recorder = DurableAgentUpdateRecorder::new(writer.clone());
     let mut assembly = AgentMessageAssembly::default();
     let mut body = post.into_body().into_data_stream();
     let mut frames = Vec::new();

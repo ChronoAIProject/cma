@@ -85,7 +85,8 @@ async fn crash_replay_and_disabled_rollback_preserve_durable_logs_assembly_and_t
                 "live_message",
                 "live_thought",
                 "message_id",
-                "prompt_evidence"
+                "prompt_evidence",
+                "text_published"
             ]
         );
         // The disabled reader restores the exact durable prefix from the same version-1 sidecar.

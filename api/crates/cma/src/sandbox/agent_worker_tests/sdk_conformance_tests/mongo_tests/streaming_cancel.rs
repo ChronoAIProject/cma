@@ -52,15 +52,7 @@ async fn exercise(client: &Client, name: &str, scenario: Scenario) {
     let agent = harness.admit("streaming-response-cancel", vec![]).await;
     let agent = harness.drive_ready(&agent.id).await;
     let harness = Harness {
-        updates: DurableAgentUpdateRecorder::with_incremental_output_policy(
-            harness.store.clone(),
-            Arc::default(),
-            None,
-            false,
-            false,
-            None,
-            true,
-        ),
+        updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
         ..harness
     };
     let probe = runtime_tests::RuntimeProbe::interruptible();

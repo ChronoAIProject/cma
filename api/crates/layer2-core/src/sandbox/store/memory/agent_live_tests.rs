@@ -6,7 +6,7 @@ use tokio::sync::broadcast::error::TryRecvError;
 #[tokio::test]
 async fn subscription_precedes_admission_and_survives_turns_without_persisting_fragments() {
     let (store, ready) = ready_agent(None).await;
-    let recorder = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
+    let recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(Arc::new(store.clone()));
     let mut live = recorder.subscribe_live(&ready.id).unwrap();
     let mut unrelated = recorder
         .subscribe_live(&crate::AgentId("agt_unrelated".into()))
@@ -121,7 +121,7 @@ async fn unseen_message_identity_survives_the_first_evidence_commit() {
         .conversation
         .last_seq;
     assert!(committed_seq > working.conversation.last_seq);
-    assert_eq!(first.after_seq, committed_seq);
+    assert_eq!(first.after_seq + 1, committed_seq);
     assert_eq!(second.after_seq, committed_seq);
     assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
     recorder
@@ -169,6 +169,13 @@ async fn stale_and_rejected_updates_never_emit_live_fragments() {
         .unwrap();
     live.try_recv().unwrap();
     let before = assembly.clone();
+    let accepted_head = store
+        .get_agent(&working.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .conversation
+        .last_seq;
     store
         .lock()
         .agent_logs
@@ -176,7 +183,7 @@ async fn stale_and_rejected_updates_never_emit_live_fragments() {
         .unwrap()
         .push(AgentLogEntry {
             agent_id: working.id.clone(),
-            seq: working.conversation.last_seq + 1,
+            seq: accepted_head + 1,
             appended_at: NOW.into(),
             kind: AgentLogKind::ConversationGap { frames: 1 },
         });
@@ -332,12 +339,7 @@ async fn head_hints_follow_successful_durable_commits_only() {
         )
         .await
         .unwrap();
-    // Checkpoint-only output does not change the durable event head.
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(1), heads.recv())
-            .await
-            .is_err()
-    );
+    heads.recv().await.unwrap();
     assert!(recorder
         .record_update(&working.id, 2, &mut assembly, &turn_ended(), NOW.into())
         .await

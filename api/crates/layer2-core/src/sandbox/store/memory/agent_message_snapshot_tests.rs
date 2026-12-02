@@ -13,7 +13,7 @@ async fn recorder_observes_actual_fold_effects_without_changing_failure_results(
         (quiet, AgentOutputCategory::QuietReceipt),
         (
             message_chunk("reply", "durable"),
-            AgentOutputCategory::DurableAssembly,
+            AgentOutputCategory::AppendedLog,
         ),
         (turn_ended(), AgentOutputCategory::AppendedLog),
     ] {
@@ -65,7 +65,14 @@ async fn atomic_message_snapshot_matches_persisted_assembly_and_rejects_corrupti
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(snapshot.agent, working);
+    assert_eq!(
+        snapshot.agent.conversation.last_seq,
+        working.conversation.last_seq + 1
+    );
+    assert_eq!(
+        store.get_agent(&working.id).await.unwrap(),
+        Some(snapshot.agent.clone())
+    );
     let checkpoint = snapshot.checkpoint.unwrap();
     assert_eq!(checkpoint.assembly.content, "durable prefix");
     assert!(checkpoint.matches(&snapshot.agent));
@@ -84,4 +91,45 @@ async fn atomic_message_snapshot_matches_persisted_assembly_and_rejects_corrupti
         store.agent_message_snapshot(&working.id).await,
         Err(SandboxStoreError::Corrupt(_))
     ));
+}
+
+#[tokio::test]
+async fn stale_log_anchor_or_oversized_checkpoint_fails_without_public_mutation() {
+    for oversized in [false, true] {
+        let (store, working, recorder) = working_agent().await;
+        recorder
+            .record_update(
+                &working.id,
+                1,
+                &mut AgentMessageAssembly::default(),
+                &message_chunk("reply", "prefix"),
+                NOW.into(),
+            )
+            .await
+            .unwrap();
+        let expected = store.get_agent(&working.id).await.unwrap();
+        let before = store.agent_log(&working.id, 0, 200).await.unwrap();
+        {
+            let mut state = store.lock();
+            let checkpoint = state
+                .agent_message_checkpoints
+                .get_mut(&working.id)
+                .unwrap();
+            if oversized {
+                checkpoint.assembly.content = "x".repeat(MAX_DURABLE_AGENT_MESSAGE_BYTES + 1);
+            } else {
+                checkpoint.after_seq += 1;
+            }
+        }
+        let mut fresh = AgentMessageAssembly::default();
+        assert!(matches!(
+            recorder
+                .record_update(&working.id, 1, &mut fresh, &turn_ended(), NOW.into())
+                .await,
+            Err(AgentConversationError::Corrupt(_))
+        ));
+        assert!(fresh.is_empty());
+        assert_eq!(store.agent_log(&working.id, 0, 200).await.unwrap(), before);
+        assert_eq!(store.get_agent(&working.id).await.unwrap(), expected);
+    }
 }

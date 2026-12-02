@@ -308,8 +308,6 @@ impl FeatureFlags {
             capacity_recovery_enabled: flag(lookup, "CHRONO_AGENT_CAPACITY_RECOVERY_ENABLED")?,
             segment_adoption_enabled: tail.segment_adoption_enabled,
             paged_response_events: tail.paged_response_events,
-            incremental_text: tail.incremental_text,
-            v2_ui_transport: tail.v2_ui_transport,
             trigger_command_admission: tail.trigger_command_admission,
             github_repository_preflight: tail.github_repository_preflight,
             github_connection_approval: tail.github_connection_approval,

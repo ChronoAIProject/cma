@@ -47,9 +47,9 @@ impl Fixture {
     }
 }
 
-pub(crate) async fn fixture(bound: bool, flag: bool) -> Fixture {
+pub(crate) async fn fixture(bound: bool, transport_dependencies_ready: bool) -> Fixture {
     let original = crate::responses::v2::controls::fixtures::fixture(bound).await;
-    compose(original, flag)
+    compose(original, transport_dependencies_ready)
 }
 
 pub(crate) async fn fixture_with_control_receipt() -> Fixture {
@@ -57,7 +57,10 @@ pub(crate) async fn fixture_with_control_receipt() -> Fixture {
     compose(original, false)
 }
 
-fn compose(original: crate::responses::v2::controls::fixtures::Fixture, flag: bool) -> Fixture {
+fn compose(
+    original: crate::responses::v2::controls::fixtures::Fixture,
+    transport_dependencies_ready: bool,
+) -> Fixture {
     let reads = AgentReadService::new(original.store.clone(), Arc::new(NoResources))
         .with_resource_access(original.access.clone());
     let commands = AgentCommandService::new(
@@ -67,13 +70,10 @@ fn compose(original: crate::responses::v2::controls::fixtures::Fixture, flag: bo
     );
     let state = AgentV2State::new(reads, commands)
         .with_updates(DurableAgentUpdateRecorder::new(original.store.clone()))
-        .with_ui_transport(
-            flag,
-            UiTransportDependencies {
-                responses: true,
-                controls: true,
-            },
-        );
+        .with_ui_transport(UiTransportDependencies {
+            responses: transport_dependencies_ready,
+            controls: transport_dependencies_ready,
+        });
     Fixture {
         router: router(state.clone()).merge(original.router),
         state,

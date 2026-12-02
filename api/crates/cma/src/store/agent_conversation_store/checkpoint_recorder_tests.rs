@@ -280,15 +280,7 @@ async fn incremental_working(
 }
 
 fn incremental_recorder(store: &MongoSandboxStore) -> Arc<DurableAgentUpdateRecorder> {
-    DurableAgentUpdateRecorder::with_incremental_output_policy(
-        Arc::new(store.clone()),
-        Arc::default(),
-        None,
-        false,
-        false,
-        None,
-        true,
-    )
+    DurableAgentUpdateRecorder::new(Arc::new(store.clone()))
 }
 
 async fn record_incremental_terminal(store: &MongoSandboxStore, current: &Agent) {

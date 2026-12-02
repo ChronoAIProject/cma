@@ -23,7 +23,8 @@ fn messages(entries: &[AgentLogEntry]) -> Vec<String> {
 
 #[tokio::test]
 async fn replacement_recorder_recovers_private_prefix_before_suffix_and_terminal() {
-    let (store, working, recorder) = working_agent().await;
+    let (store, working, _) = working_agent().await;
+    let recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(Arc::new(store.clone()));
     let original_agent_json = serde_json::to_value(&working).unwrap();
     let original_log = store.agent_log(&working.id, 0, 200).await.unwrap();
     let mut assembly = AgentMessageAssembly::default();
@@ -206,48 +207,9 @@ async fn foreign_native_generation_or_turn_cannot_restore_message_content() {
 }
 
 #[tokio::test]
-async fn stale_log_anchor_or_oversized_checkpoint_fails_without_public_mutation() {
-    for oversized in [false, true] {
-        let (store, working, recorder) = working_agent().await;
-        recorder
-            .record_update(
-                &working.id,
-                1,
-                &mut AgentMessageAssembly::default(),
-                &message_chunk("reply", "prefix"),
-                NOW.into(),
-            )
-            .await
-            .unwrap();
-        let before = store.agent_log(&working.id, 0, 200).await.unwrap();
-        {
-            let mut state = store.lock();
-            let checkpoint = state
-                .agent_message_checkpoints
-                .get_mut(&working.id)
-                .unwrap();
-            if oversized {
-                checkpoint.assembly.content = "x".repeat(MAX_DURABLE_AGENT_MESSAGE_BYTES + 1);
-            } else {
-                checkpoint.after_seq += 1;
-            }
-        }
-        let mut fresh = AgentMessageAssembly::default();
-        assert!(matches!(
-            recorder
-                .record_update(&working.id, 1, &mut fresh, &turn_ended(), NOW.into())
-                .await,
-            Err(AgentConversationError::Corrupt(_))
-        ));
-        assert!(fresh.is_empty());
-        assert_eq!(store.agent_log(&working.id, 0, 200).await.unwrap(), before);
-        assert_eq!(store.get_agent(&working.id).await.unwrap(), Some(working));
-    }
-}
-
-#[tokio::test]
 async fn unrelated_semantic_write_advances_private_anchor_without_public_message() {
-    let (store, working, recorder) = working_agent().await;
+    let (store, working, _) = working_agent().await;
+    let recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(Arc::new(store.clone()));
     recorder
         .record_update(
             &working.id,
