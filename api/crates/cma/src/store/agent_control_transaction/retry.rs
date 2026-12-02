@@ -202,22 +202,9 @@ impl MongoSandboxStore {
             } else {
                 let session = scope.release();
                 let retained_marker = is_capacity_marker(observed_tail);
-                let caller = if legacy_capacity_hint(agent, &row, &pending, retained_marker) {
-                    ScanCaller::CapacitySettlement(lease.op_kind)
-                } else {
-                    ScanCaller::WorkerPublication(lease.op_kind)
-                };
-                let (summary, audited_at) = legacy_history(
-                    self,
-                    agent,
-                    lease,
-                    &row,
-                    observed_tail,
-                    caller,
-                    logs.is_empty() || retained_marker,
-                    session,
-                )
-                .await?;
+                let (summary, audited_at) =
+                    legacy_history(self, agent, lease, &row, observed_tail, &pending, session)
+                        .await?;
                 let capacity = legacy_retry_capacity(&summary, &pending, retained_marker)?;
                 if capacity == AppendCapacity::StopOrFailure {
                     select_capacity_marker(agent, &mut next, retained_marker, &mut logs);
@@ -423,10 +410,11 @@ async fn legacy_history(
     lease: &ActiveOpLease,
     row: &Document,
     observed_tail: Option<&AgentLogEntry>,
-    caller: ScanCaller,
-    repeated: bool,
+    pending: &[RawDocumentBuf],
     session: &mut ClientSession,
 ) -> Result<(LogSummary, Option<Instant>), SandboxStoreError> {
+    let retained_marker = is_capacity_marker(observed_tail);
+    let repeated = pending.is_empty() || retained_marker;
     if repeated
         && store.bounded_close_retries
         && store.bounded_log_enabled(&agent.id)
@@ -444,6 +432,11 @@ async fn legacy_history(
             Err(error) => return Err(log_error(error)),
         }
     }
+    let caller = if legacy_capacity_hint(agent, row, pending, retained_marker) {
+        ScanCaller::CapacitySettlement(lease.op_kind)
+    } else {
+        ScanCaller::WorkerPublication(lease.op_kind)
+    };
     let mut entries = Vec::new();
     let summary = scan_complete_log_with_policy(
         caller,
