@@ -44,11 +44,8 @@ pub(super) mod mongo {
             async move {
                 assert!(path.path().starts_with("/apis/"));
                 if path.path().ends_with("/sandboxes") {
-                    // Composition checks provider access before starting reconciliation.
                     inventory_seen.send_modify(|calls| *calls += 1);
-                    if *inventory_seen.borrow() > 1 {
-                        held.wait_for(|released| *released).await.unwrap();
-                    }
+                    held.wait_for(|released| *released).await.unwrap();
                 }
                 axum::Json(serde_json::json!({
                     "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
@@ -68,11 +65,12 @@ pub(super) mod mongo {
         let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
         let first_response = profile::clock(&fixture.db).await;
         let ready = until_ready(&http, &origin, "/ready", &mut process, started).await;
+        profile::assert_no_startup_ddl(&fixture.db, launched, first_response).await;
         profile::assert_no_historical_scan(&fixture.db, launched, first_response).await;
-        let reconciliation_started = observed.wait_for(|count| *count > 1);
+        let reconciliation_started = observed.wait_for(|count| *count > 0);
         timeout(Duration::from_secs(35), reconciliation_started)
             .await
-            .expect("supervised reconciliation must call inventory")
+            .expect("supervised initialization must call inventory")
             .unwrap();
         for path in ["/readyz", "/ready"] {
             let response = http.get(format!("{origin}{path}")).send().await.unwrap();
@@ -135,16 +133,27 @@ pub(super) mod mongo {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn missing_index_or_membership_refuses_readyz() {
-        for missing_index in [true, false] {
+        for (missing_index, drifted_index) in [(true, false), (true, true), (false, false)] {
             let fixture = Fixture::start(0, false).await;
             let expected_error = if missing_index {
-                fixture
+                let debts = fixture
                     .db
-                    .collection::<Document>(atomic_lifecycle::OUTBOX_DEBTS)
-                    .drop_index("debt_key_1")
-                    .await
-                    .unwrap();
-                "Required lifecycle indexes are missing"
+                    .collection::<Document>(atomic_lifecycle::OUTBOX_DEBTS);
+                debts.drop_index("debt_key_1").await.unwrap();
+                if drifted_index {
+                    // The same name and key must not qualify a nonunique replacement.
+                    debts
+                        .create_index(
+                            mongodb::IndexModel::builder()
+                                .keys(doc! {"debt_key": 1})
+                                .build(),
+                        )
+                        .await
+                        .unwrap();
+                    "Lifecycle migration or index verification failed"
+                } else {
+                    "Required lifecycle indexes are missing"
+                }
             } else {
                 fixture
                     .db
@@ -275,6 +284,13 @@ pub(super) mod mongo {
             .await
             .unwrap();
         assert_startup_refused(&fixture, "Invalid lifecycle migration completion").await;
+        fixture
+            .db
+            .collection::<Document>(atomic_lifecycle::LEDGER)
+            .delete_one(doc! {"_id": format!("completed:{}", atomic_lifecycle::MIGRATION_ID)})
+            .await
+            .unwrap();
+        assert_startup_refused(&fixture, "Lifecycle migration completion is missing").await;
         fixture.cleanup().await;
     }
 

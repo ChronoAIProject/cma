@@ -375,6 +375,32 @@ pub(super) mod profile {
             .unwrap()
     }
 
+    pub(in crate::startup::recovery) async fn assert_no_startup_ddl(
+        db: &Database,
+        launched: DateTime,
+        first_response: DateTime,
+    ) {
+        let unexpected = db
+            .collection::<Document>("system.profile")
+            .find_one(doc! {
+                "appName": APP, "ts": {"$gte": launched, "$lte": first_response},
+                "$or": [
+                    {"command.create": {"$exists": true}},
+                    {"command.createIndexes": {"$exists": true}},
+                    {"command.collMod": {"$exists": true}},
+                    {"command.dropIndexes": {"$exists": true}},
+                    {"command.drop": {"$exists": true}},
+                    {"command.renameCollection": {"$exists": true}},
+                ],
+            })
+            .await
+            .unwrap();
+        assert!(
+            unexpected.is_none(),
+            "runtime issued MongoDB DDL before readiness: {unexpected:?}"
+        );
+    }
+
     pub(in crate::startup::recovery) async fn assert_no_historical_scan(
         db: &Database,
         launched: DateTime,

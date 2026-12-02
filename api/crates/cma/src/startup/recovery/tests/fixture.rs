@@ -28,7 +28,7 @@ pub(super) fn historical_sandbox(number: u32) -> Document {
             "content": {"cpu_millis": 1000, "memory_mib": 2048, "agent_provider": "codex",
                 "model_access": "chronoai_managed", "max_workspaces": 4, "max_agents_per_workspace": 4}},
         "credential": {"key_generation": 0_i64, "delivered": false, "sign_in": "not_required"},
-        "work": {"step": {"kind": "none"}, "ready_at": AT, "next_fence": 1_i64, "attempts": 0},
+        "work": {"ready_at": AT, "next_fence": 1_i64, "attempts": 0},
         "limits": {"max_workspaces": 4, "max_agents_per_workspace": 4},
         "created_at": AT, "updated_at": AT, "last_activity_at": AT, "revision": 1_i64,
     };
