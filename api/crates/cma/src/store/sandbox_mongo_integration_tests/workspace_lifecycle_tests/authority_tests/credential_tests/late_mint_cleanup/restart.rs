@@ -223,6 +223,14 @@ async fn verify_late_mint_after_empty_settlement(failure: LateMintFailure) {
         fixture.cleanup().await;
         return;
     }
+    let publication = fixture
+        .store
+        .publish_retirement(&target, now_ms, Duration::ZERO)
+        .await
+        .unwrap();
+    let RetirementPublication::Retired { purge_after } = &publication else {
+        panic!("the original empty Mint settlement must permit Retired publication");
+    };
     accepted(mint);
     for _ in 0..2 {
         let revoke = tokio::select! {
@@ -297,8 +305,21 @@ async fn verify_late_mint_after_empty_settlement(failure: LateMintFailure) {
             .publish_retirement(&target, now_ms, Duration::ZERO)
             .await
             .unwrap(),
-        RetirementPublication::Pending
+        publication
     );
+    let retired = reopened.get_sandbox(&sandbox_id).await.unwrap().unwrap();
+    assert_eq!(retired.purge_after.as_deref(), Some(purge_after.as_str()));
+    assert!(matches!(
+        reopened
+            .purge_sandbox_with_outcome(&sandbox_id, retired.revision, purge_after)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(
+        parents.find_one(parent_filter.clone()).await.unwrap(),
+        Some(preserved)
+    );
+    assert_eq!(read_debt(&fixture, &key_debt.debt_key).await, durable_key);
 
     let issuer_after_restart = Arc::new(KeyIssuer::new(
         reqwest::Client::new(),
