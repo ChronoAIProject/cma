@@ -13,6 +13,8 @@ use super::{
     Agent, Sandbox, SandboxStoreError, Workspace, WorkspaceEffectState, WorkspaceEffectTarget,
 };
 
+mod removal_lease;
+
 pub type WorkspaceDueKey = (String, WorkspaceId);
 pub type WorkspaceDuePage = (Vec<WorkspaceId>, Option<WorkspaceDueKey>);
 
@@ -151,38 +153,6 @@ impl Sandbox {
 }
 
 impl Workspace {
-    /// Qualify the numbered admission before publishing Workspace removal.
-    pub fn has_valid_removal_lease(&self, lease: &ActiveOpLease) -> bool {
-        self.status == WorkspaceStatus::Removing
-            && lease.op_kind == MajorOpKind::RemoveWorkspace
-            && !lease.op_id.is_empty()
-            && !lease.owner_member.is_empty()
-            && (1..=lease.op_fence).contains(&lease.originating_fence())
-    }
-
-    /// Replace an expired removal whose effect never acquired a runtime target.
-    /// Callers must prove absence of the target under the same write fence.
-    pub fn restart_undispatched_removal(
-        &self,
-        previous: &ActiveOpLease,
-        holder: &str,
-        now_ms: i64,
-    ) -> Option<ActiveOpLease> {
-        if self.status != WorkspaceStatus::Removing
-            || previous.op_kind != MajorOpKind::RemoveWorkspace
-            || previous.deadline_at_ms > now_ms
-        {
-            return None;
-        }
-        ActiveOpLease::successor(
-            Some(previous),
-            format!("workspace:{}:remove-after:{}", self.id, previous.op_fence),
-            MajorOpKind::RemoveWorkspace,
-            holder.to_owned(),
-            now_ms,
-        )
-    }
-
     /// Identify the root checkout and any Agent directories outside it.
     pub fn removal_directory_paths<'a>(
         &self,
