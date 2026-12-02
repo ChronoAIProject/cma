@@ -5,6 +5,9 @@ use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 use crate::store::MongoSandboxStore;
 use mongodb::bson::doc;
 
+#[path = "native_pool_lifecycle_tests/retirement.rs"]
+mod retirement;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_image() {
@@ -23,7 +26,14 @@ async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_ima
     let mut request = None;
 
     for stage in ["claim", "observe", "adopt"] {
-        let worker = fenced_native_pool_worker(&fixture, &store, &pools, &context, image);
+        let worker = fenced_native_pool_worker(
+            &fixture,
+            &store,
+            &pools,
+            &context,
+            image,
+            home_tests::home_policy(),
+        );
         let outcome = fixture.execute(&worker, &store, &context).await;
         assert!(
             matches!(outcome, Err(PhaseBError::RetryAfter(_))),
@@ -97,7 +107,14 @@ async fn native_claim_restart_replays_every_persisted_stage_and_pins_default_ima
         image = &changed_default;
     }
 
-    let worker = fenced_native_pool_worker(&fixture, &store, &pools, &context, image);
+    let worker = fenced_native_pool_worker(
+        &fixture,
+        &store,
+        &pools,
+        &context,
+        image,
+        home_tests::home_policy(),
+    );
     let receipt = fixture.execute(&worker, &store, &context).await.unwrap();
     assert_eq!(
         store
@@ -148,6 +165,7 @@ fn fenced_native_pool_worker(
     pools: &Arc<Pools>,
     context: &OperationContext,
     image: &str,
+    home_policy: layer3_adapter::HomeVolumePolicy,
 ) -> Arc<SandboxWorker> {
     let mut spec = CodexSandboxSpec::default();
     spec.deployment.image.uri = image.into();
@@ -173,50 +191,15 @@ fn fenced_native_pool_worker(
             image,
             fixture.harness.policy.clone(),
         )
-        .with_home_policy(Some(home_tests::home_policy())),
+        .with_home_policy(Some(home_policy)),
     )
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_retirement_recovers_unpublished_claim_and_disk_then_cleans_before_home_release() {
     for interruption in ["claim", "observe", "adopt"] {
-        let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let created = harness.create().await;
-        let pools = pools(&harness, &[interruption, "cleanup"]);
-        let now = start_time(&created);
-        worker(&harness, pools.clone())
-            .run_one(&created.id, now)
-            .await
-            .unwrap();
-        assert!(harness.stored(&created.id).await.runtime.is_none());
-        harness
-            .service
-            .delete(
-                &caller("owner", [Capability::DeleteOwnSandbox]),
-                &created.id,
-            )
-            .await
-            .unwrap();
-        for step in 1..12 {
-            worker(&harness, pools.clone())
-                .run_one(&created.id, now + Duration::from_secs(step * 31))
-                .await
-                .unwrap();
-            if harness.stored(&created.id).await.status == SandboxStatus::Retired {
-                break;
-            }
-        }
-        let retired = harness.stored(&created.id).await;
-        assert_eq!(retired.status, SandboxStatus::Retired, "{interruption}");
-        let home = retired.lifecycle.home.unwrap();
-        assert!(home.released && home.native_pool.unwrap().cleaned);
-        assert!(pools.claim.lock().unwrap().is_none());
-        assert!(pools.disk.lock().unwrap().is_none());
-        assert!(!harness
-            .actions
-            .snapshot()
-            .iter()
-            .any(|v| v.starts_with("mint:")));
+        retirement::exercise(interruption).await;
     }
 }
 
