@@ -305,17 +305,17 @@ describe('the value picker', () => {
     // following it.
     const css = readFileSync(join(SRC, 'ui', 'Menu.css'), 'utf8');
     expect(css).toMatch(/\.menu__check\s*\{[^}]*color: var\(--/);
-    expect(css).not.toMatch(/\.menu__item\[aria-checked='true'\]\s*\{[^}]*background:/);
+    expect(css).not.toMatch(/\.react-aria-MenuItem\[data-selected\]\s*\{[^}]*background:/);
   });
 
   it('uses the shared menu geometry and keeps danger rows in their own tone', () => {
     const css = readFileSync(join(SRC, 'ui', 'Menu.css'), 'utf8');
-    expect(css).toMatch(/\.menu__item\s*\{[^}]*min-height: 40px[^}]*border-radius: 7px/);
+    expect(css).toMatch(/\.react-aria-MenuItem\s*\{[^}]*min-height: 40px[^}]*border-radius: 7px/);
     expect(css).toMatch(
-      /\.menu__item:hover:not\(\[aria-disabled='true'\]\)\s*\{[^}]*color: var\(--dsw-alias-label-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover\)/,
+      /\.react-aria-MenuItem\[data-hovered\]:not\(\[data-disabled\]\)\s*\{[^}]*color: var\(--dsw-alias-label-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover\)/,
     );
     expect(css).toMatch(
-      /\.menu__item--danger:hover:not\(\[aria-disabled='true'\]\)[^{]*\{[^}]*color: var\(--dsw-alias-state-error-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover-danger\)/,
+      /\.menu__item--danger\[data-hovered\]:not\(\[data-disabled\]\)[^{]*\{[^}]*color: var\(--dsw-alias-state-error-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover-danger\)/,
     );
   });
 

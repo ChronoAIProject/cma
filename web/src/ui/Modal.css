@@ -7,7 +7,7 @@
  * the card takes the width less a 16px gutter on each side instead.
  */
 
-.modal {
+.react-aria-ModalOverlay {
   position: fixed;
   z-index: 1000;
   display: flex;
@@ -17,24 +17,19 @@
   padding: 20vh 20vw;
   padding-block: 20dvh;
   inset: 0;
-}
-.modal[hidden] {
-  display: none;
-}
-
-/*
- * The mask blurs as well as dims. Dimming alone leaves the page behind
- * legible enough to keep reading, which is the one thing a modal exists to
- * stop.
- */
-.modal__mask {
-  position: absolute;
   background: var(--dsw-alias-bg-mask-1);
   backdrop-filter: var(--dsw-mask-blur);
-  inset: 0;
 }
 
-.modal__card {
+.react-aria-ModalOverlay > .react-aria-Modal {
+  display: contents;
+}
+
+.react-aria-ModalOverlay[data-retained-closed] {
+  visibility: hidden;
+}
+
+.react-aria-ModalOverlay .react-aria-Dialog {
   position: relative;
   z-index: 1;
   display: flex;
@@ -47,6 +42,7 @@
   max-height: 60dvh;
   padding: 0 0 24px;
   overflow: hidden;
+  outline: none;
   background: var(--dsw-alias-bg-layer-2);
   border: 1px solid var(--dsw-alias-border-inverted);
   border-radius: 16px;
@@ -127,7 +123,7 @@
 
 /* A short card must not spend its entire height on fixed header/footer chrome. */
 @media (max-width: 480px), (max-height: 480px) {
-  .modal__card {
+  .react-aria-ModalOverlay .react-aria-Dialog {
     overflow: auto;
     overscroll-behavior: contain;
   }
@@ -140,12 +136,12 @@
 }
 
 @media (max-width: 480px) {
-  .modal {
+  .react-aria-ModalOverlay {
     padding-inline: 16px;
     padding-block: 16px;
   }
 
-  .modal__card {
+  .react-aria-ModalOverlay .react-aria-Dialog {
     width: 100%;
     max-width: 100%;
     /* A phone keeps the footer action on screen instead of 40% of the height empty. */
@@ -155,7 +151,7 @@
 }
 
 /* Sectioned editors keep navigation visible while their own content scrolls. */
-.modal__card[data-layout='sections'] {
+.react-aria-ModalOverlay .react-aria-Dialog[data-layout='sections'] {
   width: min(960px, 60vw);
   max-width: 60vw;
   height: 60dvh;
@@ -163,23 +159,23 @@
   padding-bottom: 0;
   overflow: hidden;
 }
-.modal__card[data-layout='sections'] .modal__content,
-.modal__card[data-layout='sections'] .modal__body {
+.react-aria-ModalOverlay .react-aria-Dialog[data-layout='sections'] .modal__content,
+.react-aria-ModalOverlay .react-aria-Dialog[data-layout='sections'] .modal__body {
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
-.modal__card[data-layout='sections'] .modal__body {
+.react-aria-ModalOverlay .react-aria-Dialog[data-layout='sections'] .modal__body {
   padding: 0;
   margin-top: 12px;
 }
 
 @media (max-width: 720px) {
-  .modal:has(> .modal__card[data-layout='sections']) {
+  .react-aria-ModalOverlay:has(.react-aria-Dialog[data-layout='sections']) {
     padding: 16px;
   }
 
-  .modal__card[data-layout='sections'] {
+  .react-aria-ModalOverlay .react-aria-Dialog[data-layout='sections'] {
     width: 100%;
     max-width: 100%;
     height: calc(100dvh - 32px);
@@ -188,10 +184,10 @@
 }
 
 /* Account Usage retains the shared dialog mechanics with a wider resource surface. */
-.modal:has(> .usage-dialog) {
+.react-aria-ModalOverlay:has(.usage-dialog) {
   padding: 16px;
 }
-.usage-dialog {
+.react-aria-ModalOverlay .usage-dialog {
   width: min(960px, calc(100vw - 32px));
   max-width: calc(100vw - 32px);
   max-height: calc(100dvh - 32px);
@@ -208,10 +204,10 @@
   padding-inline-end: calc(24px - var(--cma-scrollbar-width));
 }
 @media (max-width: 767px) {
-  .modal:has(> .usage-dialog) {
+  .react-aria-ModalOverlay:has(.usage-dialog) {
     padding: 0;
   }
-  .usage-dialog {
+  .react-aria-ModalOverlay .usage-dialog {
     width: 100vw;
     max-width: 100vw;
     height: 100dvh;
@@ -224,11 +220,11 @@
   }
 }
 
-.modal:has(> .image-viewer-dialog) {
+.react-aria-ModalOverlay:has(.image-viewer-dialog) {
   padding: 12px;
 }
 
-.modal__card.image-viewer-dialog {
+.react-aria-ModalOverlay .image-viewer-dialog {
   width: 100%;
   height: 100%;
   max-width: none;
@@ -237,14 +233,12 @@
 }
 
 /* The task repository specialization keeps the shared modal lifecycle. */
-.modal[data-presentation='repository'] {
+.react-aria-ModalOverlay[data-presentation='repository'] {
   padding: 16px;
-}
-.modal[data-presentation='repository'] .modal__mask {
   background: var(--dsw-specific-task-scrim);
   backdrop-filter: blur(8px);
 }
-.modal[data-presentation='repository'] .modal__card {
+.react-aria-ModalOverlay[data-presentation='repository'] .react-aria-Dialog {
   width: 480px;
   max-width: 100%;
   max-height: calc(100dvh - 32px);
@@ -255,10 +249,10 @@
   background: var(--dsw-specific-task-shell);
 }
 
-.modal[data-presentation='task'] {
+.react-aria-ModalOverlay[data-presentation='task'] {
   padding: 16px;
 }
-.modal[data-presentation='task'] .modal__card {
+.react-aria-ModalOverlay[data-presentation='task'] .react-aria-Dialog {
   width: 700px;
   max-width: 100%;
   max-height: calc(100dvh - 32px);
@@ -266,6 +260,6 @@
   border-color: var(--dsw-specific-task-panel-border);
   background: var(--dsw-specific-task-shell);
 }
-.modal[data-presentation='task'] .modal__body {
+.react-aria-ModalOverlay[data-presentation='task'] .modal__body {
   margin-top: 16px;
 }
