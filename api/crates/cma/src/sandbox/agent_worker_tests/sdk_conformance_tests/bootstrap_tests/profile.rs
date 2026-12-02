@@ -9,8 +9,7 @@ pub(super) fn initial_workspace_id(sandbox: &SandboxId) -> WorkspaceId {
 }
 
 pub(super) fn cold_workspace_id(keys: DeterministicKeyTree) -> WorkspaceId {
-    let key = keys.supervisor_operation_key("default-workspace");
-    WorkspaceId(format!("wks_{key}"))
+    keys.bootstrap_workspace_id(0)
 }
 
 fn create_operation_id(sandbox: &SandboxId) -> String {
