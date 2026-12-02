@@ -3,7 +3,7 @@ import inventory from '../ui-contract-inventory.json' with { type: 'json' };
 
 export const guardRules = {
   focus: ['no-local-focus-recovery', 'error'],
-  action: ['require-action-handle', 'warn'],
+  action: ['require-action-handle', 'error'],
   live: ['no-ad-hoc-live-region', 'warn'],
 };
 const primitives = {
@@ -37,12 +37,42 @@ function validateCases(cases) {
   unique(cases, (item) => JSON.stringify([item.project, item.suffix]), 'Duplicate browser case');
 }
 
+function expandMatrix({ project, suffix, axes }, dimensions) {
+  assert.ok(
+    identifier(project) && text(suffix) && Array.isArray(axes),
+    'Invalid named browser matrix',
+  );
+  const expanded = axes.reduce(
+    (labels, axis) => {
+      const token = `{${axis}}`;
+      assert.ok(identifier(axis) && suffix.includes(token), 'Unknown browser matrix axis');
+      const values = dimensions[axis];
+      assert.ok(Array.isArray(values) && values.length > 0, 'Empty browser matrix axis');
+      return labels.flatMap((label) =>
+        values.map((value) => label.replaceAll(token, String(value))),
+      );
+    },
+    [suffix],
+  );
+  const cases = expanded.map((label) => ({ project, suffix: label }));
+  assert.ok(
+    expanded.every((label) => !/[{}]/.test(label)),
+    'Unresolved browser matrix axis',
+  );
+  validateCases(cases);
+  return cases;
+}
+
 export function validateInventory(data) {
   assert.equal(data?.version, 2, 'Expected UI contract inventory version 2');
   assert.ok(Array.isArray(data.entries) && data.entries.length, 'Missing contract entries');
   assert.ok(Array.isArray(data.exceptions), 'Missing guard exception list');
-  const matrices = new Map(Object.entries(data.matrices ?? {}));
-  for (const cases of matrices.values()) validateCases(cases);
+  const matrices = new Map(
+    Object.entries(data.matrices ?? {}).map(([name, matrix]) => [
+      name,
+      expandMatrix(matrix, data.dimensions ?? {}),
+    ]),
+  );
   const entries = data.entries.map((entry) => {
     const { id, issue, source, primitive, status, checks, browser, owner } = entry;
     assert.ok(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && text(id), 'Invalid contract ID');
@@ -135,6 +165,16 @@ export function browserCoordinates(config, data = contracts) {
     }
   }
   return coordinates;
+}
+
+export function browserSpecs(config, data = contracts) {
+  return [
+    ...new Set(
+      migrated(data).flatMap(({ browser }) =>
+        browser.filter((ref) => ref.config === config).map(({ spec }) => spec),
+      ),
+    ),
+  ];
 }
 
 export function guardConfig(check) {

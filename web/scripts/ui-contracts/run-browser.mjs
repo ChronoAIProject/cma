@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { browserConfigs } from './inventory.mjs';
+import { browserConfigs, browserSpecs } from './inventory.mjs';
 import { verifyBrowserReport } from './browser-report.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
 export function browserReport(config, run) {
   assert.ok(browserConfigs().includes(config), `Unregistered config ${config}`);
-  const source = readFileSync(new URL(config, new URL('../../', import.meta.url)), 'utf8');
-  assert.match(source, /\bforbidOnly:\s*true\b/, 'The browser config must forbid focused tests');
   const result = spawnSync(
     process.execPath,
     [
@@ -20,6 +17,7 @@ export function browserReport(config, run) {
       config,
       '--reporter=json',
       ...(run ? [] : ['--list']),
+      ...browserSpecs(config).map((spec) => spec.replaceAll('.', '\\.').concat('$')),
     ],
     {
       cwd: root,

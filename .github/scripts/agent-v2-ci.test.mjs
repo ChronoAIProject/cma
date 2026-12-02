@@ -128,6 +128,7 @@ function verifyUsageAccessibility(usageConfig) {
   assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
   assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
   assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
+  assert.match(matches, /'binding-holds\.check\.ts'/);
   assert.match(matches, /'account-deletion-scope\.check\.ts'/);
 }
 
@@ -142,6 +143,29 @@ test("Usage shards include the Activity, inventory sort and account deletion acc
       usageConfig.replace("'account-deletion-scope.check.ts',", ""),
     ),
   );
+});
+
+test("ESLint rejects a local button and a missing action handle on a migrated refresh", async () => {
+  const { ESLint } = require("eslint");
+  const cwd = new URL("../../web/", import.meta.url);
+  const filePath = "src/operator/BindingHolds.tsx";
+  const eslint = new ESLint({ cwd: decodeURIComponent(cwd.pathname) });
+  const source = readFileSync(new URL(filePath, cwd), "utf8");
+  const [valid] = await eslint.lintText(source, { filePath });
+  assert.equal(valid.errorCount, 0);
+  for (const [changed, messageId] of [
+    [source.replaceAll("ActionButton", "Button"), "missing"],
+    [source.replace("action={refreshAction}", ""), "missing"],
+  ]) {
+    const [result] = await eslint.lintText(changed, { filePath });
+    assert(
+      result.messages.some(
+        (message) =>
+          message.ruleId === "ui-contracts/require-action-handle" &&
+          message.messageId === messageId,
+      ),
+    );
+  }
 });
 
 test("omitting, duplicating or filtering a shard fails the contract", () => {

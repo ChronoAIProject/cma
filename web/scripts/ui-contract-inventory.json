@@ -1,22 +1,26 @@
 {
   "version": 2,
+  "dimensions": {
+    "width": [390, 1600],
+    "theme": ["light", "dark"],
+    "motion": ["reduce", "no-preference"]
+  },
   "matrices": {
-    "viewport-color-motion": [
-      { "project": "chromium", "suffix": " at 390px light no-preference" },
-      { "project": "chromium", "suffix": " at 390px light reduce" },
-      { "project": "chromium", "suffix": " at 390px dark no-preference" },
-      { "project": "chromium", "suffix": " at 390px dark reduce" },
-      { "project": "chromium", "suffix": " at 1600px light no-preference" },
-      { "project": "chromium", "suffix": " at 1600px light reduce" },
-      { "project": "chromium", "suffix": " at 1600px dark no-preference" },
-      { "project": "chromium", "suffix": " at 1600px dark reduce" }
-    ],
-    "viewport-color": [
-      { "project": "chromium", "suffix": " (390px, light)" },
-      { "project": "chromium", "suffix": " (390px, dark)" },
-      { "project": "chromium", "suffix": " (1600px, light)" },
-      { "project": "chromium", "suffix": " (1600px, dark)" }
-    ]
+    "usage-viewport-color-motion": {
+      "project": "chromium",
+      "suffix": " ({width}px, {theme}, {motion})",
+      "axes": ["width", "theme", "motion"]
+    },
+    "viewport-color-motion": {
+      "project": "chromium",
+      "suffix": " at {width}px {theme} {motion}",
+      "axes": ["width", "theme", "motion"]
+    },
+    "viewport-color": {
+      "project": "chromium",
+      "suffix": " ({width}px, {theme})",
+      "axes": ["width", "theme"]
+    }
   },
   "entries": [
     {
@@ -337,12 +341,19 @@
     },
     {
       "id": "binding-holds-refresh",
-      "issue": 5244,
+      "issue": 4930,
       "source": "src/operator/BindingHolds.tsx",
       "primitive": "useAsyncAction",
-      "status": "planned",
+      "status": "migrated",
       "checks": ["action"],
-      "browser": [],
+      "browser": [
+        {
+          "config": "e2e/usage.config.ts",
+          "spec": "e2e/binding-holds.check.ts",
+          "title": "LOCAL binding refresh admits one activation and preserves the next Tab stop",
+          "cases": "usage-viewport-color-motion"
+        }
+      ],
       "entry": "BindingHolds"
     },
     {
@@ -350,9 +361,16 @@
       "issue": 5174,
       "source": "src/operator/records.tsx",
       "primitive": "useAsyncAction",
-      "status": "planned",
+      "status": "migrated",
       "checks": ["action"],
-      "browser": [],
+      "browser": [
+        {
+          "config": "e2e/usage.config.ts",
+          "spec": "e2e/operations-activity-refresh.check.ts",
+          "title": "Operations Activity keeps keyboard focus through a failed refresh and retry",
+          "cases": "usage-viewport-color-motion"
+        }
+      ],
       "entry": "RecordControls"
     },
     {
@@ -398,8 +416,7 @@
       "primitive": "Modal/usePlateFocus",
       "status": "planned",
       "checks": ["plate"],
-      "browser": [],
-      "entry": "DocumentRegistry"
+      "browser": []
     },
     {
       "id": "modal-delete-return",
@@ -408,8 +425,7 @@
       "primitive": "Modal/usePlateFocus",
       "status": "planned",
       "checks": ["plate"],
-      "browser": [],
-      "entry": "DocumentDeleteDialog"
+      "browser": []
     },
     {
       "id": "modal-inner-escape",
@@ -418,8 +434,7 @@
       "primitive": "Modal/usePlateFocus",
       "status": "planned",
       "checks": ["plate"],
-      "browser": [],
-      "entry": "Menu"
+      "browser": []
     },
     {
       "id": "collection-tree-tab-stop",
@@ -428,8 +443,7 @@
       "primitive": "useRovingCollection",
       "status": "planned",
       "checks": ["collection"],
-      "browser": [],
-      "entry": "PersonalAgentTree"
+      "browser": []
     },
     {
       "id": "collection-tree-collapse",
@@ -438,8 +452,7 @@
       "primitive": "useRovingCollection",
       "status": "planned",
       "checks": ["collection"],
-      "browser": [],
-      "entry": "EnvironmentTree"
+      "browser": []
     },
     {
       "id": "collection-search-editing",
@@ -448,8 +461,7 @@
       "primitive": "useRovingCollection",
       "status": "planned",
       "checks": ["collection"],
-      "browser": [],
-      "entry": "CommandList"
+      "browser": []
     }
   ],
   "exceptions": [

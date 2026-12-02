@@ -93,6 +93,9 @@ test("discovery refuses omitted spec, a partial matrix and changed runner settin
       data.config.workers++;
     },
     (data) => {
+      data.config.forbidOnly = false;
+    },
+    (data) => {
       data.suites[0].specs[0].tests[0].expectedStatus = "skipped";
     },
     (data) => data.suites[0].specs.push(data.suites[0].specs[0]),

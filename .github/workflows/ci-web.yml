@@ -180,6 +180,12 @@ jobs:
           CMA_UI_PRIMITIVES_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-primitives"
         run: "node scripts/ui-contracts/run-browser.mjs run e2e/ui-primitives.config.ts"
       -
+        name: "Local shared action contracts"
+        timeout-minutes: 5
+        env:
+          CMA_USAGE_EVIDENCE_DIR: "${{ runner.temp }}/cma-ui-action"
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/usage.config.ts"
+      -
         name: "UI primitive failure evidence"
         if: "failure() && steps.ui_primitives.outcome == 'failure'"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"

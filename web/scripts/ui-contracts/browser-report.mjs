@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import { relative, resolve } from 'node:path';
 import { browserCoordinates } from './inventory.mjs';
 
+export function verifyAttempt(test, description) {
+  assert.equal(test.results.length, 1, `Expected a single attempt for ${description}`);
+  assert.equal(test.results[0].status, 'passed', `Contract failed ${description}`);
+}
+
 export function verifyBrowserReport(report, { root, config, run = false, data }) {
   assert.equal(report.config.configFile, resolve(root, config), 'Wrong browser config');
   assert.equal(report.config.workers, 1, 'Use a single browser worker');
+  assert.equal(report.config.forbidOnly, true, 'Forbid focused browser tests');
   for (const project of report.config.projects) {
     assert.equal(project.retries, 0, `Retries enabled for ${project.name}`);
     assert.equal(project.repeatEach, 1, `Repeated project ${project.name}`);
@@ -24,9 +30,7 @@ export function verifyBrowserReport(report, { root, config, run = false, data })
         assert.ok(!found.has(key), `Duplicate contract case ${id}: ${title}`);
         found.add(key);
         assert.equal(test.expectedStatus, 'passed', `Disabled contract case ${id}: ${title}`);
-        if (!run) continue;
-        assert.equal(test.results.length, 1, `Expected a single attempt for ${id}: ${title}`);
-        assert.equal(test.results[0].status, 'passed', `Contract failed ${id}: ${title}`);
+        if (run) verifyAttempt(test, `${id}: ${title}`);
       }
     }
     for (const group of suite.suites ?? []) collect(group, file, [...groups, group.title]);
