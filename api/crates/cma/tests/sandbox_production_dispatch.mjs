@@ -11,10 +11,9 @@ import {pathToFileURL} from 'node:url';
 // Run this against a stamped CMA executable and two releases of the same
 // disposable provider fixture: node sandbox_production_dispatch.mjs <fixture.json>.
 // The fixture's OAuth provider must authorize a disposable owner and return
-// renewable credentials when CMA exchanges the authorization code. For a new
-// replica set, provide a loopback prepared_inventory_url that reports 200
-// once CMA has published a Ready prepared reservation.
+// renewable credentials when CMA exchanges the authorization code.
 const trace = 'cma_sandbox_dispatch';
+const admissionTrace = 'cma::store::sandbox_admission::retry';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const hexSha = /^[a-f0-9]{64}$/;
 
@@ -30,7 +29,8 @@ export function parseWitness(line) {
   }
   assert(hexSha.test(fields.sandbox_sha256) && hexSha.test(fields.operation_sha256),
     'dispatch identity is missing');
-  assert(['custody_confirmed', 'terminal_applied'].includes(fields.event), 'unknown dispatch event');
+  assert(['custody_confirmed', 'undispatched_create_confirmed', 'terminal_applied'].includes(fields.event),
+    'unknown dispatch event');
   return fields;
 }
 
@@ -40,16 +40,25 @@ export function matchOperation(rows, kind, sandbox) {
   if (!terminals.length) return undefined;
   assert.equal(terminals.length, 1, kind + ' applied more than once');
   const terminal = terminals[0];
-  const custody = scoped.find(row => row.event === 'custody_confirmed'
+  const custody = scoped.find(row => (row.event === 'custody_confirmed'
+    || (kind === 'ProvisionSandbox' && row.event === 'undispatched_create_confirmed'))
     && row.operation_sha256 === terminal.operation_sha256
     && row.op_fence === terminal.op_fence
     && row.receiver_epoch === terminal.receiver_epoch
     && row.runtime_generation === terminal.runtime_generation);
   if (!custody) return undefined;
-  assert(rows.indexOf(custody) < rows.indexOf(terminal), kind + ' applied before receiver custody');
+  assert(rows.indexOf(custody) < rows.indexOf(terminal), kind + ' applied before custody confirmation');
   return {kind, sandbox_sha256: sandbox, operation_sha256: terminal.operation_sha256,
     op_fence: terminal.op_fence, receiver_epoch: terminal.receiver_epoch,
-    runtime_generation: terminal.runtime_generation};
+    runtime_generation: terminal.runtime_generation, authority: custody.event};
+}
+
+function parseAdmission(line) {
+  if (!line.includes(admissionTrace + ': native prepared admission completed')) return undefined;
+  const outcome = line.match(/\boutcome="?(hit|miss_[a-z0-9_]+)"?(?=\s|$)/)?.[1];
+  const sandbox = line.match(/\bsandbox_id=([A-Za-z0-9_.:-]+)(?=\s|$)/)?.[1];
+  assert(outcome && sandbox, 'prepared admission outcome is missing');
+  return {outcome, sandbox_sha256: digest(sandbox)};
 }
 
 async function until(read, accepted, label, interval = 250, timeout = 180000) {
@@ -62,22 +71,9 @@ async function until(read, accepted, label, interval = 250, timeout = 180000) {
   throw Error(label + ' did not complete');
 }
 
-async function waitForPreparedInventory(inventory, check) {
-  await until(async () => {
-    check();
-    try {
-      const response = await fetch(inventory, {redirect: 'error', signal: AbortSignal.timeout(2000)});
-      const state = await response.json();
-      return response.status === 200 && state.ready === true;
-    } catch {
-      return false;
-    }
-  }, Boolean, 'prepared inventory');
-}
-
 function start(binary, env, output, args = []) {
   const child = spawn(binary, args, {
-    env: {...env, RUST_LOG: 'warn,' + trace + '=debug,cma::store::sandbox_admission::retry=info'},
+    env: {...env, RUST_LOG: `warn,${trace}=debug,${admissionTrace}=info`},
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const state = {child, exited: false, closed: false, code: null};
@@ -103,6 +99,8 @@ function start(binary, env, output, args = []) {
           }
           const evidence = parseWitness(line);
           if (evidence) output.rows.push(evidence);
+          const admission = parseAdmission(line);
+          if (admission) output.admissions.push(admission);
         } catch (error) {
           output.issues.push(error);
         }
@@ -197,19 +195,15 @@ async function run(fixture) {
   }));
   assert.equal(stamp.source_sha, sha, 'CMA executable candidate differs');
   assert(typeof target === 'string' && target.length > 0, 'image target required');
-  const inventory = fixture.prepared_inventory_url && new URL(fixture.prepared_inventory_url);
-  if (inventory) {
-    assert(inventory.protocol === 'http:' && inventory.hostname === '127.0.0.1'
-      && !inventory.username && !inventory.password, 'prepared inventory probe must use loopback');
-  }
   const base = 'http://' + initial.CHRONO_SERVER_BIND;
   const publicOrigin = new URL(initial.CHRONO_SERVER_PUBLIC_URL);
-  const output = {rows: [], issues: []};
+  const output = {rows: [], issues: [], admissions: []};
   const operations = [];
   let serving;
   let ownerCookie;
   let sandboxPath;
   let sandboxHash;
+  let admission;
 
   function send(path, options = {}) {
     assert(!serving.exited, 'composed CMA exited');
@@ -242,12 +236,6 @@ async function run(fixture) {
     serving = start(binary, initial, output);
     await ready();
     ownerCookie = await ownerLogin(send, publicOrigin, initial);
-    if (inventory) {
-      await waitForPreparedInventory(inventory, () => {
-        assert(!serving.exited, 'composed CMA exited while preparing inventory');
-        assertDispatchHealthy(output);
-      });
-    }
     const admitted = await request('/api/v1/agents', 202, 'POST',
       {...createBody, name: 's1-dispatch-' + randomUUID()});
     assert(typeof admitted.id === 'string' && admitted.id.length > 0);
@@ -270,7 +258,10 @@ async function run(fixture) {
     }, Boolean, kind + ' with matching receiver custody');
     const status = expected => until(() => request(sandboxPath, 200),
       detail => detail.sandbox?.status === expected, expected);
-    operations.push(await witness('ClaimPreparedSandbox'));
+    admission = await until(() => output.admissions.find(row => row.sandbox_sha256 === sandboxHash),
+      Boolean, 'Sandbox Create admission outcome');
+    const createKind = admission.outcome === 'hit' ? 'ClaimPreparedSandbox' : 'ProvisionSandbox';
+    operations.push(await witness(createKind));
     const original = await status('active');
     const originalImage = original.sandbox.runtime_update?.current_version;
     assert(typeof originalImage === 'string' && originalImage.length > 0);
@@ -305,6 +296,7 @@ async function run(fixture) {
       if (sandboxPath && !serving?.exited) await request(sandboxPath, 202, 'DELETE');
     } finally {
       await stop(serving);
+      console.log(JSON.stringify({sandbox_admissions: output.admissions}));
       assertDispatchHealthy(output);
     }
   }
@@ -315,30 +307,26 @@ async function run(fixture) {
   assert.equal(new Set(operations.map(row => row.operation_sha256)).size, operations.length);
   assert(operations.every((row, index) => index === 0 || row.op_fence > operations[index - 1].op_fence),
     'successive requests did not advance the Sandbox fence');
-  console.log(JSON.stringify({candidate: sha, replicated: true, operations}));
+  console.log(JSON.stringify({candidate: sha, replicated: true, admission, operations}));
 }
 
 async function testWitness() {
   const {test} = await import('node:test');
-  const {createServer} = await import('node:http');
-  test('waits for a durable prepared reservation before admitting Create', async () => {
-    let probes = 0;
-    const server = createServer((_request, response) => {
-      probes += 1;
-      response.writeHead(probes === 1 ? 503 : 200, {'Content-Type': 'application/json'});
-      response.end(JSON.stringify({ready: probes >= 3}));
-    });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    try {
-      let checks = 0;
-      await waitForPreparedInventory(new URL('http://127.0.0.1:' + server.address().port), () => {
-        checks += 1;
-      });
-      assert.equal(probes, 3);
-      assert.equal(checks, 3);
-    } finally {
-      await new Promise(resolve => server.close(resolve));
-    }
+  test('matches a cold Create terminal to its own durable allocation authority', () => {
+    const admission = parseAdmission(admissionTrace + ': native prepared admission completed '
+      + 'outcome="miss_no_candidate" sandbox_id=fixture-sandbox');
+    assert.equal(admission.outcome, 'miss_no_candidate');
+    const identity = {kind: 'ProvisionSandbox', sandbox_sha256: admission.sandbox_sha256,
+      operation_sha256: digest('fixture-operation'), op_fence: 1, receiver_epoch: 1, runtime_generation: 1};
+    const proof = {...identity, event: 'undispatched_create_confirmed'};
+    const terminal = {...identity, event: 'terminal_applied'};
+    assert.equal(matchOperation([proof, terminal], identity.kind, identity.sandbox_sha256).authority,
+      proof.event);
+    assert.equal(matchOperation([{...proof, op_fence: 2}, terminal], identity.kind, identity.sandbox_sha256),
+      undefined);
+    const pauseProof = {...proof, kind: 'PauseSandbox'};
+    assert.equal(matchOperation([pauseProof, {...terminal, kind: 'PauseSandbox'}],
+      pauseProof.kind, identity.sandbox_sha256), undefined);
   });
   const identity = 'kind=PauseSandbox sandbox_sha256=' + digest('fixture-sandbox')
     + ' operation_sha256=' + digest('fixture-operation')
@@ -367,7 +355,7 @@ async function testWitness() {
   for (const stream of ['stdout', 'stderr']) {
     for (const generation of [1, 2]) {
       test(`retains the last ${stream} dispatch error from generation ${generation}`, async () => {
-        const output = {rows: [], issues: []};
+        const output = {rows: [], issues: [], admissions: []};
         await collect(output, stream, generation === 1 ? dispatchError : '', 1);
         await collect(output, stream, generation === 2 ? dispatchError : '', 2);
         assert.throws(() => assertDispatchHealthy(output), /handlers are unregistered/);
@@ -375,7 +363,7 @@ async function testWitness() {
     }
   }
   test('rejects a duplicate terminal delivered during shutdown', async () => {
-    const output = {rows: [], issues: []};
+    const output = {rows: [], issues: [], admissions: []};
     const terminal = witnessLine('terminal_applied');
     await collect(output, 'stdout', terminal, 1);
     assert(matchOperation(output.rows, 'PauseSandbox', digest('fixture-sandbox')));
