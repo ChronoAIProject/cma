@@ -195,7 +195,7 @@ async fn native_home_retry_keeps_the_original_due_time_when_mint_finishes_later(
             result
         };
         let result = FencedTimeoutGuard::new(&execution, &clock)
-            .run(
+            .run::<(), QuiescenceProof>(
                 &ctx,
                 effect,
                 async |_| panic!("retry must not attempt provider rollback"),
