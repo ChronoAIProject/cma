@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
 import { LocalStartup } from './agent-startup-fixtures';
 import { channelCapabilities, cmaSession, gatewaySession } from '../build/fixtures/eventGateway';
 
@@ -118,7 +119,8 @@ for (const theme of ['light', 'dark'] as const) {
       baseURL,
     }, info) => {
       const boundary = new LocalStartup();
-      let requests = 0;
+      let retryRequested = false;
+      let retryRequests = 0;
       let releaseRetry!: () => void;
       const retryReady = new Promise<void>((resolve) => {
         releaseRetry = resolve;
@@ -140,11 +142,12 @@ for (const theme of ['light', 'dark'] as const) {
         if (pathname.endsWith('/v1/connections'))
           return route.fulfill({ json: { items: [], next_cursor: null } });
         expect(pathname).toBe('/api/event-gateway/v1/channels');
-        if (++requests === 1)
+        if (!retryRequested)
           return route.fulfill({
             status: 503,
             json: { detail: 'Channels are temporarily unavailable.' },
           });
+        retryRequests += 1;
         await retryReady;
         return route.fulfill({ json: { items: [], next_cursor: null } });
       });
@@ -161,6 +164,16 @@ for (const theme of ['light', 'dark'] as const) {
           timeout: 2500,
         });
         await expect(welcome).toBeHidden();
+        await page.addScriptTag({ content: axe.source });
+        const headingViolations = await page.evaluate(async () => {
+          const engine = (window as unknown as { axe: typeof axe }).axe;
+          const { violations } = await engine.run({ runOnly: ['page-has-heading-one'] });
+          return violations.map(({ id }) => id);
+        });
+        expect.soft(headingViolations).toEqual([]);
+        await expect
+          .soft(main.getByRole('heading', { level: 1, name: 'Channels unavailable' }))
+          .toBeVisible();
         await expect(retry).toBeInViewport();
         await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(1);
         await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
@@ -171,8 +184,10 @@ for (const theme of ['light', 'dark'] as const) {
           animations: 'disabled',
         });
 
-        await retry.click();
-        await expect.poll(() => requests).toBe(2);
+        await retry.focus();
+        retryRequested = true;
+        await page.keyboard.press('Enter');
+        await expect.poll(() => retryRequests).toBe(1);
         await expect(retry).toBeDisabled();
         releaseRetry();
         await expect(welcome).toBeVisible();

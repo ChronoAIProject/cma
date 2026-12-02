@@ -73,6 +73,16 @@ it('shows reaction changes using the same receipt layout', () => {
   expect(screen.getByText('Reaction updated · discord')).toBeVisible();
 });
 
+it('recovers focus to the connection status when the preview reconnect button disappears', () => {
+  const activity = feed(receipt);
+  const { rerender } = render(
+    <ChannelActivityPreview feed={{ ...activity, connection: 'disconnected' }} />,
+  );
+  screen.getByRole('button', { name: 'Reconnect activity' }).focus();
+  rerender(<ChannelActivityPreview feed={{ ...activity, connection: 'connecting' }} />);
+  expect(screen.getByRole('status')).toHaveFocus();
+});
+
 const actorId = 'ou_synthetic_sender_sentinel';
 const names = [undefined, '', '   ', '合成表示名', 'x'.repeat(1024), '<b>sender</b>', actorId];
 const sources = [
