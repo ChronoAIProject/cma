@@ -3,7 +3,7 @@ import type { Bot } from '@cma/client';
 import type { BotClient } from '../bots/model';
 import type { AppRoute } from '../routing/routes';
 import { TreeRow } from '../shell/TreeRow';
-import { keyboardNavigation } from '../shell/treePresentation';
+import { Tree } from '../ui/Tree';
 import { IconRefreshOutline16 } from '../ui/icons';
 import '../shell/Tree.css';
 import { Button } from '../ui/Button';
@@ -79,11 +79,10 @@ export function GatewayConsumers({
       {!busy && !error && items.length === 0 ? (
         <AsyncStatus kind="empty" className="gateway-sidebar__empty" message="No consumers yet." />
       ) : null}
-      <div
+      <Tree
         className="agent-navigation"
-        role="tree"
         aria-label="Consumers"
-        onKeyDown={keyboardNavigation}
+        selectedKey={selected === undefined ? undefined : 'consumer:' + selected}
       >
         {items.map((item) => (
           <TreeRow
@@ -99,7 +98,7 @@ export function GatewayConsumers({
             meta={<GatewayRecordMeta compact createdAt={item.created_at} owner={item.owner} />}
           />
         ))}
-      </div>
+      </Tree>
       {next ? (
         <Button
           disabled={busy}

@@ -4,9 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { bot, botClient } from '../bots/fixtures.test-support';
 import { GatewayConsumers } from './GatewayConsumers';
 
-afterEach(() => vi.restoreAllMocks());
-it('lists authoritative consumer names and short creation dates without polling', async () => {
-  const interval = vi.spyOn(window, 'setInterval');
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+it('lists authoritative consumer names and short creation dates', async () => {
   const client = botClient();
   const navigate = vi.fn();
   render(<GatewayConsumers client={client} selected={bot.bot_id} onNavigate={navigate} />);
@@ -21,7 +23,17 @@ it('lists authoritative consumer names and short creation dates without polling'
   await userEvent.click(row);
   expect(navigate).toHaveBeenCalledWith({ kind: 'bot', botId: bot.bot_id });
   expect(client.bots.list).toHaveBeenCalledOnce();
-  expect(interval).not.toHaveBeenCalled();
+});
+
+it('leaves the consumer list idle without polling', async () => {
+  vi.useFakeTimers();
+  const client = botClient();
+  render(<GatewayConsumers client={client} onNavigate={vi.fn()} />);
+  await act(async () => {});
+  expect(screen.getByRole('tree', { name: 'Consumers' })).toBeVisible();
+  expect(client.bots.list).toHaveBeenCalledOnce();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.bots.list).toHaveBeenCalledOnce();
 });
 
 it('keeps same-name consumers selectable without reading internal owner IDs', async () => {
