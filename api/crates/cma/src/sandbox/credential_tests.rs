@@ -197,6 +197,21 @@ async fn services() -> Json<serde_json::Value> {
         "slug": "api-github",
         "name": "GitHub",
         "is_active": true
+    }, {
+        "id": "provider-baseline-model-id",
+        "slug": "baseline-model",
+        "name": "Baseline Model",
+        "is_active": true
+    }, {
+        "id": "provider-chrono-model-id",
+        "slug": "chrono-llm-public",
+        "name": "Public Model",
+        "is_active": true
+    }, {
+        "id": "provider-profile-service-id",
+        "slug": "profile-service",
+        "name": "Profile Service",
+        "is_active": true
     }]))
 }
 
