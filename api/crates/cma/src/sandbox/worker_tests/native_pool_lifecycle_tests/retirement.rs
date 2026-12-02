@@ -228,6 +228,7 @@ pub(super) async fn exercise(interruption: &'static str) {
                 database.collection("outbox_debts"),
                 debt.debt_key.clone(),
                 fixture.harness.backend.clone(),
+                None,
             );
         }
         let holder = if attempt == 0 {

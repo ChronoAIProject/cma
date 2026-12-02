@@ -21,7 +21,7 @@ use layer2_core::sandbox::{
     AgentService, AgentStopReason, FixedSandboxCredentialPrerequisite, WorkspaceService,
 };
 use layer2_core::{sandbox_shard_id, Caller, Capability, OutboxStatus};
-use layer3_adapter::agent_sandbox::NativePoolControl;
+use layer3_adapter::agent_sandbox::{NativePoolClaim, NativePoolControl};
 use layer3_adapter::hosted::HostedBackend;
 use layer3_adapter::HomeVolumeStore;
 use mongodb::bson::DateTime;
@@ -394,10 +394,31 @@ async fn settle_binding_home(
         Some(sealed.in_flight_operation().unwrap().op_fence)
     );
     let database = fixture.database();
+    let controller = native.clone();
+    let retained_handle = RuntimeHandle::new(&binding.runtime_id);
+    let original_claim = original
+        .receipt
+        .native_authority
+        .as_ref()
+        .unwrap()
+        .claim
+        .clone();
     pools.require_home_debt_checkpoint(
         database.collection("outbox_debts"),
         debt.debt_key.clone(),
         backend.clone(),
+        Some(Box::new(move |removed_claim: NativePoolClaim| {
+            let controller = controller.clone();
+            let retained_handle = retained_handle.clone();
+            let original_claim = original_claim.clone();
+            Box::pin(async move {
+                assert_eq!(removed_claim, original_claim);
+                controller
+                    .teardown_retained(&retained_handle)
+                    .await
+                    .unwrap();
+            })
+        })),
     );
     let ClaimOutcome::Claimed(claim) = outbox
         .claim_in(debt, MEMBER, now, now + 30_000)
@@ -407,22 +428,15 @@ async fn settle_binding_home(
         panic!("expected the original Home debt to be claimable");
     };
 
-    // The native controller removes the suspended member without contacting
-    // a runtime receiver. The outbox still has to prove its Claim/PVC finality.
-    native
-        .teardown_retained(&RuntimeHandle::new(&binding.runtime_id))
-        .await
-        .unwrap();
-    assert!(adapter.runtime_inventory().await.unwrap().is_empty());
-    assert_eq!(
-        HomeVolumeStore::inventory(pools.as_ref()).await.unwrap(),
-        vec![original]
+    let release = HomeRelease::new(
+        adapter.clone(),
+        Arc::new(StoredHomeAuthority::new(outbox.clone())),
     );
-    let release = HomeRelease::new(adapter, Arc::new(StoredHomeAuthority::new(outbox.clone())));
     let current = || DateTime::now().timestamp_millis() < claim.expires_at_ms;
     let settlement = settle_claimed_home(&release, debt, &claim, &current)
         .await
         .unwrap();
+    assert!(adapter.runtime_inventory().await.unwrap().is_empty());
     assert_eq!(
         outbox
             .finish_claim(&claim, settlement, DateTime::now().timestamp_millis())
