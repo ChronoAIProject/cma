@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SandboxDetail } from '../api/types';
+import { revealHorizontalItem } from '../ui/revealHorizontalItem';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { readSandboxTab, rememberSandboxTab, type SandboxTab } from './sandboxTabRoute';
 
@@ -28,7 +29,9 @@ export function useSandboxPageNavigation(
   useLayoutEffect(() => {
     if (tab !== 'activity' || !focusProgress.current) return;
     focusProgress.current = false;
-    activityTab.current?.focus({ preventScroll: true });
+    const button = activityTab.current;
+    button?.focus({ preventScroll: true });
+    revealHorizontalItem(button?.parentElement, button);
   }, [tab]);
 
   const selectTab = (next: SandboxTab) => {
