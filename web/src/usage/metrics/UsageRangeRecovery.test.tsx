@@ -1,9 +1,13 @@
-import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import {
+  renderWithQueryClient as render,
+  renderHookWithQueryClient as renderHook,
+} from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TransportError } from '@cma/client';
 import { defaultSelection, type Selection } from './model';
 import { asOf, metricRow, metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
 import { MetricsDashboard } from './MetricsDashboard';
 
 const flush = () => act(async () => {});

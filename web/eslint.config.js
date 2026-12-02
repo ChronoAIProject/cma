@@ -77,6 +77,31 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/operator/**/*.{ts,tsx}', 'src/usage/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}', '**/*test-support*'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { paths: [{ name: '@tanstack/react-query', message: 'Define queries in src/data.' }] },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "NewExpression[callee.name='AbortController']",
+          message: 'Use the query signal from src/data.',
+        },
+        {
+          selector: "CallExpression[arguments.0.value='visibilitychange']",
+          message: 'Use the data layer focus subscription.',
+        },
+        {
+          selector: 'MemberExpression[object.name=/^(sessionStorage|localStorage)$/]',
+          message: 'Use a storage adapter from src/state.',
+        },
+      ],
+    },
+  },
+  {
     files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep,Placements,ProfilePicker}.tsx'],
     rules: {
       'no-restricted-syntax': [

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { useEscapeDismiss } from '../../ui/plate';
@@ -10,7 +10,7 @@ import { MetricChart } from './MetricChart';
 import { AllocatedCapacity, AllocatedPeriod, MetricReading } from './MetricSummary';
 import { MetricsNotice } from './MetricsNotice';
 import { usageRowStatusPresentation } from './lifecyclePresentation';
-import { useUsageRead } from './useReport';
+import { useUsageSandboxDetail } from '../../data/usageMembers';
 import { metricLabels, type MetricsClient } from './model';
 import { invalidatesUsageReport, type MetricsFailure } from './failure';
 import { sandboxRowIdentity } from './sandboxRowIdentity';
@@ -61,20 +61,8 @@ export function MetricDetail({
     historyToggle.current?.focus();
     setShowHistory(false);
   }
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      const [row, ...series] = await Promise.all([
-        api.sandbox(reportId, sandboxId, { signal }),
-        ...(measured ? (['cpu', 'memory', 'disk'] as const) : []).map((metric) =>
-          api.series(reportId, { metric, group_by: 'sandbox', series_id: sandboxId, signal }),
-        ),
-      ]);
-      return { row, series };
-    },
-    [api, reportId, sandboxId, measured],
-  );
   // Keep the mounted detail interactive while the same selection is revalidated.
-  const detail = useUsageRead(load, active, api, measured ? 'measured' : 'allocated');
+  const detail = useUsageSandboxDetail(api, reportId, sandboxId, measured, active);
   useEffect(() => {
     if (detail.error && invalidatesUsageReport(detail.error)) onFailure(detail.error);
   }, [detail.error, onFailure]);

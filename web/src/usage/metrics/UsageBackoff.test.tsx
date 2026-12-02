@@ -1,9 +1,14 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import {
+  renderWithQueryClient as render,
+  renderHookWithQueryClient as renderHook,
+} from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { defaultSelection } from './model';
 import { metricsClient } from './testFixtures';
-import { useUsageRead, useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
+import { useUsageRead } from '../../data/usage';
 import { FilterOptionPicker } from './FilterOptionPicker';
 
 afterEach(() => vi.useRealTimers());
@@ -65,7 +70,7 @@ it('shares a failed member read with discovery, including remounts and rapid ret
   vi.useFakeTimers();
   const api = metricsClient();
   const load = vi.fn().mockRejectedValue(new ApiError(429, 'Busy'));
-  const read = renderHook(() => useUsageRead(load, true, api));
+  const read = renderHook(() => useUsageRead(['test-member'], load, true, api));
   await act(async () => {});
   const deadline = Date.now() + 66000;
   act(() => read.result.current.retry());

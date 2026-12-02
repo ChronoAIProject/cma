@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { focusLostToDocument } from '../../ui/focus';
 import { UsageReportProgress } from './UsageReportProgress';
-import { useWarmUsageRanges } from './warmRanges';
+import { useWarmUsageRanges } from '../../data/warmUsageRanges';
 import { formatUsageDateTime, UsageOverviewHeader } from './UsageOverviewHeader';
 import { Picker } from '../../ui/Picker';
 import { MetricCharts } from './MetricCharts';
@@ -13,8 +13,8 @@ import { MetricSummary } from './MetricSummary';
 import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricTable } from './MetricTable';
 import { MetricsNotice } from './MetricsNotice';
-import { useUsageReport, useUsageVisible } from './useReport';
-import { clearReportOwner, reportKey } from './reportCache';
+import { useUsageReport, useUsageVisible } from '../../data/usageReport';
+import { clearReportOwner, reportKey } from '../../data/reportCache';
 import {
   UsageReportOwnerContext,
   anonymousReportOwner,
@@ -22,7 +22,7 @@ import {
 } from './reportOwner';
 import type { MetricsFailure } from './failure';
 import type { Group, Metric, MetricsClient, Selection } from './model';
-import { allocationSelection } from './selection';
+import { allocationSelection } from '../../state/usageSelection';
 import { SelectedResourceLabels } from './selectedResourceLabel';
 import './Metrics.css';
 

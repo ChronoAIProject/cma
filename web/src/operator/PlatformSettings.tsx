@@ -6,8 +6,9 @@ import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
+import { useOperatorReadActions, usePlatformSettings } from '../data/operator';
 import { FailureNotice } from './records';
-import { usageSettingsChanged } from '../usage/metrics/useMeasuredUsage';
+import { usageSettingsChanged } from '../data/usage';
 import {
   SETTING_FIELD_PATHS,
   revertSettingDraft,
@@ -31,10 +32,9 @@ export function PlatformSettings({
   readonly client: OperatorClient;
   readonly canReadAudit?: boolean;
 }) {
-  const [state, setState] = useState<{ stored?: StoredPlatformSettings; error?: OperatorFailure }>(
-    {},
-  );
-  const [reload, setReload] = useState(0);
+  const read = usePlatformSettings(client);
+  const stored = read.error === null ? read.data : undefined;
+  const failure = read.isFetching || read.error === null ? undefined : operatorFailure(read.error);
   const heading = useRef<HTMLHeadingElement>(null);
   const rootRef = useRef<HTMLElement>(null);
   const { itemRef } = useFocusRecovery({
@@ -42,18 +42,6 @@ export function PlatformSettings({
     keys: ['retry'],
     fallbackRef: heading,
   });
-  useEffect(() => {
-    const controller = new AbortController();
-    client.admin.readSettings({ signal: controller.signal }).then(
-      (stored) => {
-        if (!controller.signal.aborted) setState({ stored });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) setState({ error: operatorFailure(error) });
-      },
-    );
-    return () => controller.abort();
-  }, [client, reload]);
   return (
     <section
       ref={rootRef}
@@ -64,10 +52,10 @@ export function PlatformSettings({
       <h2 ref={heading} tabIndex={-1}>
         Platform settings
       </h2>
-      <FailureNotice failure={state.error} />
-      {state.stored === undefined ? (
+      <FailureNotice failure={failure} />
+      {stored === undefined ? (
         <>
-          {state.error === undefined ? (
+          {failure === undefined ? (
             <div className="operator-skeleton" role="status" aria-label="Loading settings">
               <span />
               <span />
@@ -77,17 +65,14 @@ export function PlatformSettings({
             <Button
               icon={<IconRefreshOutline16 />}
               ref={itemRef('retry')}
-              onClick={() => {
-                setState({});
-                setReload((value) => value + 1);
-              }}
+              onClick={() => void read.refetch()}
             >
               Retry settings
             </Button>
           )}
         </>
       ) : (
-        <SettingsEditor client={client} initial={state.stored} canReadAudit={canReadAudit} />
+        <SettingsEditor client={client} initial={stored} canReadAudit={canReadAudit} />
       )}
     </section>
   );
@@ -122,6 +107,7 @@ function SettingsEditor({
   readonly initial: StoredPlatformSettings;
   readonly canReadAudit: boolean;
 }) {
+  const reads = useOperatorReadActions(client);
   const [draft, setDraft] = useState<Settings>(initial.settings);
   const [base, setBase] = useState<Settings>(initial.settings);
   const [revision, setRevision] = useState(initial.revision);
@@ -157,7 +143,7 @@ function SettingsEditor({
   };
   const reread = async () => {
     try {
-      const latest = await client.admin.readSettings();
+      const latest = await reads.settings();
       setCurrent(latest);
       setAvailability(latest);
     } catch (error) {
@@ -173,7 +159,7 @@ function SettingsEditor({
     setBusy(true);
     setFailure(undefined);
     try {
-      const latest = await client.admin.readSettings();
+      const latest = await reads.settings();
       setAvailability(latest);
       if (retainDraft) {
         setCurrent(latest);

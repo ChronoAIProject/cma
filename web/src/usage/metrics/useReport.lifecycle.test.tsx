@@ -1,10 +1,11 @@
-import { act, renderHook } from '@testing-library/react';
+import { act } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { defaultSelection } from './model';
 import { asOf, metricsClient, reportFixture } from './testFixtures';
-import { prefetchUsageReport, useUsageReport } from './useReport';
-import { liveEntries } from './reportCache';
+import { prefetchUsageReport, useUsageReport } from '../../data/usageReport';
+import { liveEntries } from '../../data/reportCache';
 import { useReportOwner } from './reportOwner';
 
 afterEach(() => {
@@ -142,13 +143,13 @@ it('pauses and resumes an actual document visibility change', async () => {
   await flush();
   act(() => {
     visibility.mockReturnValue('hidden');
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(latest).toHaveBeenCalledTimes(1);
   act(() => {
     visibility.mockReturnValue('visible');
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await flush();
   expect(latest).toHaveBeenCalledTimes(2);

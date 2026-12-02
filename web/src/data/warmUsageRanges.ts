@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
-import type { MetricsClient, Selection } from './model';
-import type { LatestMetricsClient } from './latest';
-import type { UsageReportOwner } from './reportOwner';
+import type { MetricsClient, Selection } from '../usage/metrics/model';
+import type { LatestMetricsClient } from '../usage/metrics/latest';
+import type { UsageReportOwner } from '../usage/metrics/reportOwner';
 import { bindCacheOwner, entryFor, notify, reportKey } from './reportCache';
 import { startReportLoad } from './reportLoad';
-import { viewUnavailable } from './viewCapability';
+import { viewUnavailable } from '../usage/metrics/viewCapability';
 
 /** Two one-shot admissions, not hidden poll loops. Selected work retains priority. */
 export function useWarmUsageRanges(
