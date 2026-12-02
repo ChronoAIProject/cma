@@ -22,8 +22,8 @@ impl MongoSandboxPhases<'_> {
             .timestamp_millis())
     }
 
-    /// Reclaim an expired operation after the acquire path confirms
-    /// membership, placement and the receiver epoch.
+    /// Reclaim an expired operation after the acquire path confirms membership
+    /// and placement. Commit the successor before challenging its receiver.
     pub(crate) async fn claim_expired_operation(
         &self,
         ctx: &OperationContext,

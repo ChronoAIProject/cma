@@ -13,6 +13,7 @@ use layer2_core::{
         Sandbox,
     },
 };
+use layer3_adapter::RetainedStartupPolicyPredecessor;
 
 use super::{
     credential::ManagedSandboxCredentials,
@@ -30,9 +31,10 @@ use super::{
         SandboxReceiverCustody, SandboxWorker,
     },
 };
+use crate::agent_manager::takeover::SandboxOperationAuthority;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
-fn trace_dispatch(ctx: &OperationContext, event: &'static str) {
+pub(in crate::sandbox) fn trace_dispatch(ctx: &OperationContext, event: &'static str) {
     if tracing::enabled!(target: "cma_sandbox_dispatch", tracing::Level::DEBUG) {
         use sha2::{Digest, Sha256};
         tracing::debug!(
@@ -55,16 +57,12 @@ pub(super) struct SandboxReceiver(pub(super) Arc<dyn SandboxReceiverCustody>);
 
 #[async_trait::async_trait]
 impl SandboxReceiverCustody for SandboxReceiver {
-    async fn confirm_epoch(
+    async fn confirm_operation(
         &self,
         scope: &WorkScope<'_>,
-        incumbent: &OperationContext,
-    ) -> Result<Option<u64>, SandboxStoreError> {
-        let epoch = self.0.confirm_epoch(scope, incumbent).await?;
-        if epoch == Some(incumbent.owner_epoch) && incumbent.owner_epoch > 0 {
-            trace_dispatch(incumbent, "custody_confirmed");
-        }
-        Ok(epoch)
+        claim: &OperationContext,
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+        self.0.confirm_operation(scope, claim).await
     }
 
     async fn confirm_active_credential_receiver(
@@ -125,6 +123,26 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
                 | MajorOpKind::ReviveSandbox
                 | MajorOpKind::UpdateSandboxImage
         )
+    }
+
+    async fn prove_stopped_source(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RetainedStartupPolicyPredecessor>, PhaseBError> {
+        match ctx.lease.op_kind {
+            MajorOpKind::ReviveSandbox => {
+                self.worker()
+                    .map_err(|_| PhaseBError::CustodyLost)?
+                    .prove_stopped_without_revive_launch(&self.store, ctx)
+                    .await
+            }
+            MajorOpKind::UpdateSandboxImage => {
+                self.image_update
+                    .prove_stopped_without_image_update_launch(ctx)
+                    .await
+            }
+            _ => Ok(None),
+        }
     }
 
     async fn create(

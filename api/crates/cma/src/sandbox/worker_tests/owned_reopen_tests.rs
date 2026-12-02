@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_manager::relay::tests::Instance;
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
 use layer2_core::sandbox::{Agent, AgentStatus};
 
 #[tokio::test]
@@ -168,13 +169,17 @@ mod b3b_mongo_contracts {
                 now_ms,
             )
         };
-        let dispatch = worker.dispatch_retained_reopen(
+        let dispatch = retained_dispatch_fixture_scope(
             &store,
             &ctx,
-            &reviving,
-            &handle,
-            &observed,
-            batch(&original),
+            worker.dispatch_retained_reopen(
+                &store,
+                &ctx,
+                &reviving,
+                &handle,
+                &observed,
+                batch(&original),
+            ),
         );
         let (first, successor) = if replace_owner {
             let (first, successor) = tokio::time::timeout(Duration::from_secs(15), async {
@@ -254,28 +259,34 @@ mod b3b_mongo_contracts {
             );
             let original_position = readback.get_agent(&original.id).await.unwrap().unwrap();
             assert_eq!(original_position, original);
-            let retry = worker
-                .dispatch_retained_reopen(
+            let retry = retained_dispatch_fixture_scope(
+                &readback,
+                &ctx,
+                worker.dispatch_retained_reopen(
                     &readback,
                     &ctx,
                     &reviving,
                     &handle,
                     &observed,
                     batch(&original_position),
-                )
-                .await
-                .unwrap();
-            let duplicate = worker
-                .dispatch_retained_reopen(
+                ),
+            )
+            .await
+            .unwrap();
+            let duplicate = retained_dispatch_fixture_scope(
+                &readback,
+                &ctx,
+                worker.dispatch_retained_reopen(
                     &readback,
                     &ctx,
                     &reviving,
                     &handle,
                     &observed,
                     batch(&original_position),
-                )
-                .await
-                .unwrap();
+                ),
+            )
+            .await
+            .unwrap();
             assert!(matches!(
                 retry.publish(&readback, &ctx, now_ms, &at).await.unwrap(),
                 Confirmed::Applied(())

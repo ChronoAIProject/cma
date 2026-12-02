@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 use super::super::deployment::provider_request_identity;
 use super::{HostedMutation, InMemoryHostedBackend, MemoryRuntime, WorkspaceRecoveryRequests};
+use crate::owner_protocol::SandboxTransportOwner;
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4::{
     BootstrapRuntimeRequest, InstallSkillRequest, PreparedAgentResources, PublishedWorkspace,
@@ -22,6 +23,7 @@ use tokio::sync::oneshot;
 #[derive(Default)]
 pub(super) struct CredentialRequests {
     bootstrap: Mutex<Vec<(RuntimeHandle, BootstrapRuntimeRequest)>>,
+    bootstrap_owners: Mutex<Vec<SandboxTransportOwner>>,
     rotations: Mutex<Vec<(RuntimeHandle, RotateCredentialRequest)>>,
 }
 
@@ -31,10 +33,15 @@ impl CredentialRequests {
         handle: &RuntimeHandle,
         request: &BootstrapRuntimeRequest,
     ) {
-        self.bootstrap
-            .lock()
-            .unwrap()
-            .push((handle.clone(), request.clone()));
+        let mut bootstrap = self.bootstrap.lock().unwrap();
+        bootstrap.push((handle.clone(), request.clone()));
+        if let Some(provenance) = &request.provenance {
+            if let Ok(Some(owner)) =
+                super::super::sandbox_owner::matching_sandbox_owner(handle, &provenance.runtime)
+            {
+                self.bootstrap_owners.lock().unwrap().push(owner);
+            }
+        }
     }
 
     pub(super) fn record_rotation(
@@ -169,6 +176,14 @@ impl InMemoryHostedBackend {
         self.credential_requests
             .get()
             .map(|requests| requests.bootstrap.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
+    #[doc(hidden)]
+    pub fn bootstrap_sandbox_owners(&self) -> Vec<SandboxTransportOwner> {
+        self.credential_requests
+            .get()
+            .map(|requests| requests.bootstrap_owners.lock().unwrap().clone())
             .unwrap_or_default()
     }
 
