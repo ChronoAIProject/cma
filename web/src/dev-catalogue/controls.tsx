@@ -79,6 +79,15 @@ function PickerExamples() {
   );
 }
 
+function PickerPopupExample() {
+  const [value, setValue] = useState('recent');
+  return (
+    <Sample state="Open, positioned, and dismissed">
+      <Picker label="Popup sort order" value={value} options={options} onChange={setValue} />
+    </Sample>
+  );
+}
+
 function PillExamples() {
   const [active, setActive] = useState(false);
   return (
@@ -176,6 +185,7 @@ export const controlExamples: readonly Example[] = [
     ),
   },
   { name: 'Picker', render: PickerExamples },
+  { name: 'PickerPopup', render: PickerPopupExample },
   { name: 'Pill', render: PillExamples },
   { name: 'InlineConfirm', render: ConfirmExamples },
   {

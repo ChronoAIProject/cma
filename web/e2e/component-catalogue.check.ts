@@ -303,3 +303,50 @@ test('AsyncStatus announces the sample only after the demo action', async ({ pag
   await expect(announcement).toHaveCount(1);
   await expect(show).toBeFocused();
 });
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`catalogue menus stay open through keyboard scroll and reopen in ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.goto(`/_dev/components?theme=${theme}`);
+    const example = page.getByRole('region', { name: 'Menu', exact: true });
+
+    for (const [label, name, choice] of [
+      ['Open menu', 'Example menu', 'Remove'],
+      ['Open menu rows', 'Example menu rows', 'Down'],
+    ]) {
+      const trigger = example.getByRole('button', { name: label, exact: true });
+      const menu = page.getByRole('menu', { name, exact: true });
+      const option = menu.getByRole('menuitemradio', { name: choice, exact: true });
+      await trigger.evaluate((button) => {
+        const catalogue = button.closest('main')!;
+        catalogue.scrollTop = 0;
+        button.focus({ preventScroll: true });
+        // Queue the scroll caused by keyboard navigation in the opening key's frame.
+        button.addEventListener(
+          'keydown',
+          () => button.scrollIntoView({ block: 'center', behavior: 'instant' }),
+          { once: true },
+        );
+      });
+      await page.keyboard.press('Enter');
+      await expect(menu.getByRole('menuitemradio', { name: /Publish/ })).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+      await expect(trigger).toBeFocused();
+
+      await page.keyboard.press('Enter');
+      await expect(option).toBeVisible();
+      await option.press('Enter');
+      await expect(menu).toBeHidden();
+      await expect(trigger).toBeFocused();
+
+      await page.keyboard.press('Enter');
+      await expect(option).toHaveAttribute('aria-checked', 'true');
+      await example.getByRole('heading', { name: 'Menu', exact: true }).click();
+      await expect(menu).toBeHidden();
+    }
+  });
+}

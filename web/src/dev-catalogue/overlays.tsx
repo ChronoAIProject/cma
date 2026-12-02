@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Button } from '../ui/Button';
 import { Menu, type MenuEntry } from '../ui/Menu';
 import { MoreActions } from '../ui/MoreActions';
@@ -17,27 +17,79 @@ const menuItems: readonly MenuEntry[] = [
   { id: 'remove', label: 'Remove', danger: true },
 ];
 
-function MenuExample() {
+function CatalogueMenu({
+  trigger,
+  onSelect,
+  ...menu
+}: Omit<ComponentProps<typeof Menu>, 'anchor' | 'open' | 'onClose' | 'returnFocusRef'> & {
+  readonly trigger: string;
+}) {
   const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const opening = useRef<number | undefined>(undefined);
+
+  function cancelOpening() {
+    if (opening.current === undefined) return;
+    cancelAnimationFrame(opening.current);
+    opening.current = undefined;
+  }
+  useEffect(() => cancelOpening, []);
+
+  return (
+    <Menu
+      {...menu}
+      open={open}
+      onClose={() => setOpen(false)}
+      onSelect={(id) => {
+        onSelect(id);
+        setOpen(false);
+      }}
+      returnFocusRef={anchor}
+      anchor={
+        <Button
+          ref={anchor}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onBlur={cancelOpening}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') cancelOpening();
+          }}
+          onClick={(event) => {
+            if (open || opening.current !== undefined) {
+              cancelOpening();
+              setOpen(false);
+              return;
+            }
+            if (event.detail !== 0) {
+              setOpen(true);
+              return;
+            }
+            const button = event.currentTarget;
+            button.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+            // A queued keyboard scroll would dismiss the popover if it were opened in this frame.
+            opening.current = requestAnimationFrame(() => {
+              opening.current = undefined;
+              setOpen(true);
+            });
+          }}
+        >
+          {trigger}
+        </Button>
+      }
+    />
+  );
+}
+
+function MenuExample() {
   const [selection, setSelection] = useState('rename');
-  const close = () => setOpen(false);
   return (
     <Sample state="Closed, open, selected, and disabled rows">
-      <Menu
-        open={open}
+      <CatalogueMenu
+        trigger="Open menu"
         items={menuItems}
         selectedId={selection}
         label="Example menu"
-        onClose={close}
-        onSelect={(id) => {
-          setSelection(id);
-          close();
-        }}
-        anchor={
-          <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-            Open menu
-          </Button>
-        }
+        onSelect={setSelection}
       />
     </Sample>
   );
@@ -173,7 +225,6 @@ function ScrimExample() {
 }
 
 function MenuRowsExample() {
-  const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState('rename');
   const entries: readonly MenuEntry[] = [
     ...menuItems,
@@ -190,21 +241,12 @@ function MenuRowsExample() {
   ];
   return (
     <Sample state="Label, selected, disabled, separator, destructive, and choices">
-      <Menu
-        open={open}
+      <CatalogueMenu
+        trigger="Open menu rows"
         items={entries}
         selectedId={selected}
         label="Example menu rows"
-        onClose={() => setOpen(false)}
-        onSelect={(id) => {
-          setSelected(id);
-          setOpen(false);
-        }}
-        anchor={
-          <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-            Open menu rows
-          </Button>
-        }
+        onSelect={setSelected}
       />
     </Sample>
   );
