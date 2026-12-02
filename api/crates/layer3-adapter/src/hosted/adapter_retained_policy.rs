@@ -20,6 +20,14 @@ impl crate::RetainedStartupPolicyControl for HostedAdapter {
         self.upgrade_retained_exact(request, next, admission).await
     }
 
+    async fn park_retained_runtime_policy(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        admission: &crate::RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<()> {
+        self.park_retained_exact(request, admission).await
+    }
+
     async fn verify_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,
