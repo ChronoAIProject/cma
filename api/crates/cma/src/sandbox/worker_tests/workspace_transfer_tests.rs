@@ -1,5 +1,6 @@
 //! The production transfer/publication seam; Mongo separately proves owner-only proof selection.
 use super::*;
+use crate::sandbox::credential::ManagedSandboxCredentials;
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
@@ -7,6 +8,7 @@ use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
+use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     WorkspacePreparationCompletion, WorkspaceStore, WorkspaceWorkerStore,
@@ -19,6 +21,7 @@ mod mongo_publication;
 
 async fn owned(
     harness: &Harness,
+    supplied_credential: Option<&ProvidedCredential>,
 ) -> (
     Arc<Pools>,
     Sandbox,
@@ -87,7 +90,17 @@ async fn owned(
     };
     prepared.state = WarmSandboxState::Claimed;
     parent.work.prepared_installation_digest = prepared.installed_request_sha256.clone();
-    let material = harness.credentials.issue(&parent, 1, now).await.unwrap();
+    let material = if let Some(credential) = supplied_credential {
+        ManagedSandboxCredentials::provided_material(
+            &parent.id,
+            &parent.owner,
+            &parent.credential.effective_reaches(),
+            credential,
+        )
+        .unwrap()
+    } else {
+        harness.credentials.issue(&parent, 1, now).await.unwrap()
+    };
     let request = crate::sandbox::native_prepared::prepared_create_request(
         &parent,
         &prepared,
@@ -109,17 +122,21 @@ async fn owned(
         &crate::sandbox::native_prepared::prepared_worktree_branch(parent.id.as_str()),
     )
     .unwrap();
+    parent.credential.source = material.source;
     parent.credential.key_generation = material.authority.generation;
     parent.credential.current = Some(material.authority);
     parent.credential.delivered = true;
     parent.hydrate_operation_lease(Some(ctx.lease));
     parent.revision += 1;
-    harness
-        .store
-        .save_sandbox(previous, parent.clone())
-        .await
-        .unwrap();
-    parent = harness.stored(&parent.id).await;
+    // The supplied variant starts durable custody in its Mongo fixture.
+    if supplied_credential.is_none() {
+        harness
+            .store
+            .save_sandbox(previous, parent.clone())
+            .await
+            .unwrap();
+        parent = harness.stored(&parent.id).await;
+    }
     assert!(parent.credential.delivered);
     let mut workspace = crate::store::agent_access_fixtures::workspace(&parent, "transfer");
     workspace.id = prepared.workspaces[0].id.clone();
@@ -182,7 +199,7 @@ fn worker(harness: &Harness, pools: Arc<Pools>, holder: &str) -> Arc<WorkspaceWo
 #[tokio::test]
 async fn workspace_transfer_publishes_once_after_one_inspection_without_replays() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, parent, workspace, completed, now) = owned(&harness).await;
+    let (pools, parent, workspace, completed, now) = owned(&harness, None).await;
     let claimed = claim(&harness, &workspace, "transfer", now).await;
     let before = harness.backend.requests().await.len();
     harness.backend.record_workspace_recovery_requests();
@@ -237,7 +254,7 @@ async fn workspace_transfer_publishes_once_after_one_inspection_without_replays(
 async fn workspace_transfer_refuses_replaced_runtime_and_stale_workspace_lease() {
     for replace_runtime in [false, true] {
         let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let (pools, parent, workspace, completed, now) = owned(&harness).await;
+        let (pools, parent, workspace, completed, now) = owned(&harness, None).await;
         let claimed = claim(&harness, &workspace, "stale", now).await;
         if replace_runtime {
             harness
